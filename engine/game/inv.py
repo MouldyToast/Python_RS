@@ -43,6 +43,7 @@ __all__ = [
 import logging
 from pathlib import Path
 
+from api.sailing.cargo import INV_CARGO_HOLD
 from engine.game.item import item_meta, item_stack
 
 logger = logging.getLogger("rsprox.inv")
@@ -83,7 +84,7 @@ INV_CAPACITY = 28         # legacy alias for INV_SIZES[INV_INVENTORY]
 INV_SIZES = {INV_INVENTORY: 28, INV_WORN: 14, INV_BANK: 1410,
              INV_GROUP_STORAGE: 200, INV_PLAYER_TEMP: 28,
              INV_LOOTING_BAG: 28,
-             963: 240,              # sailing_boat_1_cargohold (dump.inv)
+             **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds (dump.inv)
              207: 42,                 # trail_puzzlehintinv (loadout preview)
              # Revision 243 InvType capacity. GE payouts use slots 0 and 1.
              518: 3, 519: 3, 520: 3, 521: 3,   # tradingpost_sell_0..3

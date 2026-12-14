@@ -3,9 +3,11 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 
-from api.cache.cache_store import CacheStore, container_size
+from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.sailing.boat_definitions import load_sailing_boat_definitions
+from api.sailing.cargo import INV_CARGO_HOLD
+from engine.game.inv import INV_SIZES
 
 
 class DbDecoderTests(unittest.TestCase):
@@ -47,6 +49,14 @@ class DbDecoderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
 class SailingPackedCacheTests(unittest.TestCase):
+    def test_cargo_inventory_sizes_match_the_packed_inv_types(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 5)
+        self.assertEqual(tuple(INV_CARGO_HOLD.values()), (963, 964, 965, 966, 967))
+        for inv_id in INV_CARGO_HOLD.values():
+            self.assertEqual(files[inv_id], b"\x02" + INV_SIZES[inv_id].to_bytes(2, "big") + b"\x00")
+
     def test_revision_243_boat_definitions(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

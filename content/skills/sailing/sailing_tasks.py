@@ -32,6 +32,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
+from api.sailing.cargo import cargo_inventory_id
 from content.skills.sailing.sailing_task_registry import (
     TASK_REGISTRY,
     DBROW_TO_TASK_ID,
@@ -90,7 +91,6 @@ COMP_COMBAT_TITLE       = refs.components.combat_interface_title
 COMP_COMBAT_CATEGORY    = refs.components.combat_interface_category
 CS2_PVP_ICONS           = refs.client_scripts.pvp_icons_comlevelrange
 
-INV_CARGOHOLD = 963
 OBJ_COINS     = 995
 
 # Multiloc-resolved ledger variants (all 23 dock ledgers resolve to these)
@@ -539,25 +539,27 @@ def deposit_carried_cargo(session, server):
 
     worn = get_inv(session, INV_WORN)
     entry = worn[CARGO_WORN_SLOT]
-    if entry is None:
+    if entry is None or entry[0] not in ALL_CARGO_OBJ_IDS:
         return
     cargo_obj_id = entry[0]
+    cargo_inv = get_inv(session, cargo_inventory_id(session))
+    if inv_add(cargo_inv, server, cargo_obj_id, 1) != 1:
+        mes(session, "Your cargo hold is too full to hold any more cargo.")
+        return
 
     pis = session.player_info_state
     pis.set_sequence(SEQ_PICKUP_TABLE)
     worn[CARGO_WORN_SLOT] = None
     inv_send(session, worn)
+    inv_send(session, cargo_inv, other=True)
     _refresh_appearance(session, server)
     pis.set_bas_override(None)
+    session.varps.set_varbit(VB_CARRYING_CARGO, 0)
+    _flush_varps(session)
 
     def _deposit_tick2(session):
-        session.varps.set_varbit(VB_CARRYING_CARGO, 0)
-        _flush_varps(session)
         mes(session, MSG_CARGO_DEPOSIT)
         _synth_sound(session, SYNTH_CARGO_DEPOSIT)
-        cargo_inv = get_inv(session, INV_CARGOHOLD)
-        inv_add(cargo_inv, server, cargo_obj_id, 1)
-        inv_send(session, cargo_inv, other=True)
         logger.info(f"[{session.username}] Deposited cargo "
                     f"obj {cargo_obj_id}")
 
@@ -571,22 +573,26 @@ def deposit_carried_cargo(session, server):
 def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
     """Withdraw cargo crate from hold to worn weapon slot."""
     from api.player_output.output import _flush_varps, _synth_sound
-    from api.player_output.ui_api import _close_sub
+    from api.player_output.ui_api import _close_sub, mes
     from content.skills.sailing.sailing_task_defs import (
         SYNTH_CARGO_WITHDRAW, SYNTH_HOLD_CLOSE_WITHDRAW,
     )
-    from engine.game.inv import get_inv, inv_remove, inv_send
-    from engine.game.player_queue import queue_action
+    from engine.game.inv import get_inv, inv_send
 
-    if session.varps.get_varbit(VB_CARRYING_CARGO) == 1:
-        from api.player_output.ui_api import mes
-        mes(session, "You are already carrying cargo.")
+    worn = get_inv(session, INV_WORN)
+    if session.varps.get_varbit(VB_CARRYING_CARGO) == 1 or worn[CARGO_WORN_SLOT] is not None:
+        mes(session, "You cannot pick up any cargo as your hands are full.")
+        return
+
+    cargo_inv = get_inv(session, cargo_inventory_id(session))
+    entry = cargo_inv[slot]
+    if entry is None or entry[0] != obj_id:
         return
 
     pis = session.player_info_state
     pis.set_sequence(SEQ_PICKUP_TABLE)
 
-    worn = get_inv(session, INV_WORN)
+    cargo_inv[slot] = (obj_id, entry[1] - 1) if entry[1] > 1 else None
     worn[CARGO_WORN_SLOT] = (obj_id, 1)
     inv_send(session, worn)
     _refresh_appearance(session, server)
@@ -595,18 +601,13 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
     _synth_sound(session, SYNTH_CARGO_WITHDRAW)
     _synth_sound(session, SYNTH_HOLD_CLOSE_WITHDRAW)
 
-    cargo_inv = get_inv(session, INV_CARGOHOLD)
-    inv_remove(cargo_inv, obj_id, 1)
     inv_send(session, cargo_inv, other=True)
 
     _close_sub(session, 161, 74, "cargo_side")
     _close_sub(session, 161, 16, "cargo_main")
 
-    def _withdraw_tick2(session):
-        session.varps.set_varbit(VB_CARRYING_CARGO, 1)
-        _flush_varps(session)
-
-    queue_action(session, 1, _withdraw_tick2)
+    session.varps.set_varbit(VB_CARRYING_CARGO, 1)
+    _flush_varps(session)
 
 
 # ═══════════════════════════════════════════════════════════════════

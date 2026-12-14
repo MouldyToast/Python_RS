@@ -54,6 +54,8 @@ Install: api/sailing/boat_lifecycle.py
 import logging
 from collections import namedtuple
 
+from api.sailing.cargo import INV_CARGO_HOLD
+
 logger = logging.getLogger("rsprox.sailing.lifecycle")
 
 # purpose -> VB_BOAT_SELECTION_TYPE (18553) value. script8621
@@ -98,7 +100,7 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
         IF_BOAT_SELECTION, COMP_BOAT_SEL_CLICK_LAYER,
         VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
         CS2_MAINMODAL_OPEN, CS2_BOAT_SELECTION_INIT,
-        SLOT_MAINMODAL, INV_CARGO_HOLD, INV_BANK_ID,
+        SLOT_MAINMODAL, INV_BANK_ID,
     )
 
     # Selection varbits BEFORE the modal — script8621 reads them onload
@@ -110,11 +112,8 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
     # Bank + all 5 cargo holds — the interface renders their contents
     inv_send(session, get_inv(session, INV_BANK_ID),
              force_full=True, other=True)
-    for slot_id in range(1, 6):
-        inv_id = INV_CARGO_HOLD.get(slot_id)
-        if inv_id is not None:
-            inv_send(session, get_inv(session, inv_id),
-                     force_full=True, other=True)
+    for inv_id in INV_CARGO_HOLD.values():
+        inv_send(session, get_inv(session, inv_id), force_full=True, other=True)
 
     # Open the modal
     run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
@@ -204,7 +203,7 @@ def _teardown_selection(session, *, close=True):
     from content.skills.sailing.sailing_defs import (
         IF_BOAT_SELECTION, VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
         VB_MINIMAP_STATE, CS2_CHAT_RESTORE_INPUT, SLOT_MAINMODAL,
-        INV_CARGO_HOLD, INV_BANK_ID,
+        INV_BANK_ID,
     )
 
     for inv_id in [INV_BANK_ID] + list(INV_CARGO_HOLD.values()):

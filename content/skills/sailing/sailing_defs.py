@@ -326,14 +326,6 @@ CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init   
 CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
 SLOT_MAINMODAL              = (161, 16)
 
-# Cargo hold inventory IDs (per data slot)
-INV_CARGO_HOLD = {
-    1: 963,   # sailing_boat_1_cargohold
-    2: 964,   # sailing_boat_2_cargohold
-    3: 965,   # sailing_boat_3_cargohold
-    4: 966,   # sailing_boat_4_cargohold
-    5: 967,   # sailing_boat_5_cargohold
-}
 INV_BANK_ID = 95
 
 # ═══════════════════════════════════════════════════════════════════
