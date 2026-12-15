@@ -18,6 +18,7 @@ class GameCycle:
                  input_process, main_process, post_tick_process,
                  players, login_process=None, bus=None, combat_system=None, *, boat_tick=None):
         self.npc_world = npc_world
+        self.loc_world = loc_world
         self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world)
         self.bus = bus
         self.combat_system = combat_system
@@ -61,6 +62,7 @@ class GameCycle:
 
     async def run_cycle(self):
         """Advance one production cycle without waiting for the scheduler."""
+        self.loc_world.begin_cycle(self.tick + 1)
         if self.bus is not None:
             self.bus.publish_unbound("start_cycle", tick=self.tick)
         active = await self._pre_tick()

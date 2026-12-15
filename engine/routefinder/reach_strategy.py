@@ -211,6 +211,12 @@ def reached(collision, level, src_x, src_z, dest_x, dest_z,
             return True
 
     if strategy == _WALL_STRATEGY:
+        access = _rotate_flags(loc_angle, block_access_flags)
+        if ((src_x + src_size <= dest_x and access & BLOCK_ACCESS_WEST)
+                or (src_x > dest_x and access & BLOCK_ACCESS_EAST)
+                or (src_z + src_size <= dest_z and access & BLOCK_ACCESS_SOUTH)
+                or (src_z > dest_z and access & BLOCK_ACCESS_NORTH)):
+            return False
         return _reach_wall(collision, level, src_x, src_z,
                            dest_x, dest_z, src_size,
                            loc_shape, loc_angle)

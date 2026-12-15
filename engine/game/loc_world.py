@@ -239,6 +239,7 @@ class LocWorld:
         self.loc_types = loc_types
         # (x, z, level, layer) → {id, shape, angle}  or  None (deleted)
         self._changes = {}
+        self._visual_changes = {}
         # static_locs set externally by GameServer from map_loader
         self.static_locs = {}
         # loc_angles: (x,z,level,id) → (shape, angle) for ALL shapes.
@@ -249,10 +250,7 @@ class LocWorld:
         # reverted — used to REPLACE a pending revert when the same loc
         # is re-scheduled (rsmod LocRepository removeExisting).
         self._revert_queue = []
-        # mapClock as of the last process_reverts call — used by
-        # schedule_revert. Scheduling happens in preTick (door
-        # handlers), the update in postTick, so timers run
-        # REVERT_TICKS +/- 1 tick.
+        # Tick number of the snapshot that will publish changes made this cycle.
         self._current_tick = 0
 
     @staticmethod
@@ -293,31 +291,67 @@ class LocWorld:
             "id": loc_id, "shape": shape, "angle": angle,
         }
 
+    def begin_cycle(self, tick):
+        self._current_tick = tick
+
     def process_reverts(self, current_tick, all_sessions):
-        """World postTick step (rsmod locRepo.processDurations, run from
-        WorldPostTickProcess BEFORE playerPostTick): fires expired loc
-        reverts. Runs before the per-player encode loop so a fired
-        revert's zone events flush to observers the same tick."""
+        """Expire locs before the per-player zone output for this tick."""
         self._current_tick = current_tick
-        still_pending = []
-        for revert_tick, key, revert_fn in self._revert_queue:
-            if current_tick >= revert_tick:
-                revert_fn(all_sessions)
-            else:
-                still_pending.append((revert_tick, key, revert_fn))
-        self._revert_queue = still_pending
+        if not self._revert_queue:
+            return
+        due = [entry for entry in self._revert_queue if entry[0] <= current_tick]
+        for entry in due:
+            if entry in self._revert_queue:
+                self._revert_queue.remove(entry)
+                entry[2](all_sessions)
 
     def schedule_revert(self, key, revert_fn, ticks=None):
-        """Schedule revert_fn to fire REVERT_TICKS from now. Any pending
-        revert for the same key is REPLACED (rsmod LocRepository
-        removeExisting: re-opening a door restarts its timer instead of
-        leaving a stale early-firing one)."""
-        self._revert_queue = [(t, k, f) for (t, k, f) in self._revert_queue
-                              if k != key]
+        """Schedule or replace a revert relative to the current world update."""
+        self.cancel_revert(key)
         if ticks is None:
             ticks = self.REVERT_TICKS
-        self._revert_queue.append(
-            (self._current_tick + ticks, key, revert_fn))
+        self._revert_queue.append((self._current_tick + ticks, key, revert_fn))
+
+    def cancel_revert(self, key):
+        self._revert_queue = [(at, saved_key, fn) for at, saved_key, fn in self._revert_queue
+                              if saved_key != key]
+
+    def visual_changes(self):
+        """World loc state and the short-lived, client-only overlays above it."""
+        changes = self._changes | self._visual_changes if self._visual_changes else self._changes
+        return changes.items()
+
+    def begin_loc_overlay(self, removed, displayed):
+        """Change the visible locs while leaving routing and interaction on the base map."""
+        for loc_id, x, z, level, shape, angle in removed:
+            key = (x, z, level, self._shape_to_layer(shape))
+            self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle, deleted=True)
+            _send_zone_loc_del(None, x, z, level, shape, angle)
+        for loc_id, x, z, level, shape, angle in displayed:
+            key = (x, z, level, self._shape_to_layer(shape))
+            self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle)
+            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+
+    def end_loc_overlay(self, restored, displayed):
+        restored_slots = {(x, z, level, self._shape_to_layer(shape))
+                          for _, x, z, level, shape, _ in restored}
+        for _, x, z, level, shape, angle in displayed:
+            key = (x, z, level, self._shape_to_layer(shape))
+            self._visual_changes.pop(key, None)
+            if key not in restored_slots:
+                _send_zone_loc_del(None, x, z, level, shape, angle)
+        for loc_id, x, z, level, shape, angle in restored:
+            key = (x, z, level, self._shape_to_layer(shape))
+            self._visual_changes.pop(key, None)
+            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+
+    @staticmethod
+    def play_loc_sound(x, z, level, sound_id, viewers, radius=0):
+        broadcast_radius = max(15, radius + 1)
+        for viewer in viewers:
+            if viewer.cur_level == level and max(abs(viewer.cur_x - x),
+                                                abs(viewer.cur_z - z)) <= broadcast_radius:
+                _send_sound_area_to(viewer, sound_id, x, z, level, range_tiles=radius, drop_off=0)
 
     # ------------------------------------------------------------------
     # Pattern 2 delivery moved to engine/process/
@@ -427,7 +461,8 @@ class LocWorld:
         shape, angle = placed
         e = self._changes.get(
             (x, z, level, self._shape_to_layer(shape)))
-        if e is not None and (e.get("deleted")
-                              or e.get("id") != loc_id):
-            return (None, None)         # swapped / removed
+        if e is not None:
+            if e.get("deleted") or e.get("id") != loc_id:
+                return (None, None)  # swapped / removed
+            return (e["shape"], e["angle"])
         return (shape, angle)

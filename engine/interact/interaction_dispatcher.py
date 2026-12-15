@@ -273,10 +273,10 @@ class InteractionDispatcher:
 
         # The server can place a variant directly, independently of its multiloc base.
         placed_id = visible_id
-        shape, _ = _lookup_loc(world, x, z, level, placed_id)
+        shape, angle = _lookup_loc(world, x, z, level, placed_id)
         if shape is None and base_id != visible_id:
             placed_id = base_id
-            shape, _ = _lookup_loc(world, x, z, level, placed_id)
+            shape, angle = _lookup_loc(world, x, z, level, placed_id)
         if shape is None:
             # Some client-visible locs have no entry in the loaded placement index.
             return None
@@ -284,7 +284,7 @@ class InteractionDispatcher:
         def is_present():
             return (
                 self._loc_target_level(session, x) == level
-                and world.live_loc_is(x, z, level, placed_id)[0] is not None
+                and world.live_loc_is(x, z, level, placed_id) == (shape, angle)
                 and (placed_id == visible_id
                      or self._resolve_multiloc(session, placed_id) == visible_id)
             )
@@ -386,8 +386,13 @@ class InteractionDispatcher:
 
         exact_goal = None
         if kind == "loc":
-            from engine.interact.loc_route_goals import route_goal_for
+            from engine.interact.loc_route_goals import LocRoute, route_goal_for
             exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
+            if exact_goal is None and self.bus is not None:
+                route = LocRoute(loc_shape, loc_angle, block_access_flags, exact_goal)
+                self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
+                loc_shape, loc_angle = route.shape, route.angle
+                block_access_flags, exact_goal = route.block_access_flags, route.destination
         if exact_goal is not None:
             from engine.game.movement import set_route
             set_route(session, exact_goal[0], exact_goal[1], client_request=True)

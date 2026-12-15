@@ -19,7 +19,6 @@ Install: content/skills/sailing/sailing_tasks.py
 
 from __future__ import annotations
 
-from net import interface_output
 import logging
 import random
 from typing import Dict, Optional
@@ -29,6 +28,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
+from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN
 from api.mechanics.task_slots import TaskSlot
@@ -76,8 +76,6 @@ TASK_BOARD_WIDGET_STRIDE = 6
 MSG_TASK_CANCELLED = ("You have cancelled the <col=0090bc>{name}</col> "
                       "port task.")
 
-EV_PAUSEBUTTON          = 1 << 0
-CHAT_MODAL              = (162, 568)
 
 COMP_COMBAT_TITLE       = refs.components.combat_interface_title
 COMP_COMBAT_CATEGORY    = refs.components.combat_interface_category
@@ -86,15 +84,6 @@ CS2_PVP_ICONS           = refs.client_scripts.pvp_icons_comlevelrange
 OBJ_COINS     = 995
 
 # Chat left (NPC dialog) components
-IF_CHAT_LEFT            = refs.interfaces.chat_left
-COMP_CHAT_LEFT_HEAD     = refs.components.chat_left_head
-COMP_CHAT_LEFT_NAME     = refs.components.chat_left_name
-COMP_CHAT_LEFT_TEXT     = refs.components.chat_left_text
-COMP_CHAT_LEFT_CONTINUE = refs.components.chat_left_continue
-CHATHEAD_ANIM_HAPPY     = 567         # chathap1 (happy) — capture-confirmed
-VB_CHATMODAL_UNCLAMP    = refs.varbits.chatmodal_unclamp       # varbit.sym: chatmodal_unclamp
-CS2_CHATBOX_RESETBACKGROUND = refs.client_scripts.toplevel_chatbox_resetbackground    # toplevel_chatbox_resetbackground
-CS2_IF_SETTEXTALIGN     = refs.client_scripts.if_settextalign         # if_settextalign(xalign, yalign, flags, com)
 
 # Task master NPCs per dock dbrow (capture-confirmed subset,
 # expand as more docks are captured).
@@ -218,76 +207,6 @@ def _show_objectbox(session, obj_id, text, callback=None):
     from api.player_output.dialogs import item_statement
 
     item_statement(session, obj_id, text, callback, announce=False)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# NPC CHAT-LEFT DIALOG
-# ═══════════════════════════════════════════════════════════════════
-
-def _show_npc_dialog(session, npc_id: int, npc_name: str,
-                     text: str, callback=None):
-    """Open chat_left (231) with NPC chathead + text + continue.
-
-    Capture-confirmed sequence (tick 195):
-      chatmodal_unclamp=1 → cs2 2379 → if_opensub chat_left →
-      if_setnpchead → if_setanim 567 → if_settext name →
-      if_settext text → cs2 600 (textalign) → if_setevents
-      PAUSEBUTTON → if_settext "Click here to continue"
-    """
-    from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, run_client_script, if_set_events, if_set_text,
-    )
-    from api.player_output.output import _send, _flush_varps
-
-    # Unclamp the chatmodal slot so the NPC dialog renders at full size
-    session.varps.set_varbit(VB_CHATMODAL_UNCLAMP, 1)
-    _flush_varps(session)
-
-    # Reset chatbox background before opening
-    run_client_script(session, CS2_CHATBOX_RESETBACKGROUND)
-
-    _open_sub(session, IF_CHAT_LEFT,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "chat_left")
-
-    # NPC chathead model
-    _send(session, *interface_output.set_npc_head(COMP_CHAT_LEFT_HEAD[0],
-                                COMP_CHAT_LEFT_HEAD[1], npc_id),
-          f"npc_head_{npc_id}")
-
-    # Chathead animation (happy expression for thank-you)
-    _send(session, *interface_output.set_anim(COMP_CHAT_LEFT_HEAD[0],
-                            COMP_CHAT_LEFT_HEAD[1],
-                            CHATHEAD_ANIM_HAPPY),
-          "chathead_anim")
-
-    # Name + text
-    if_set_text(session, COMP_CHAT_LEFT_NAME, npc_name)
-    if_set_text(session, COMP_CHAT_LEFT_TEXT, text)
-
-    # Text alignment (cs2 600 = if_settextalign)
-    run_client_script(session, CS2_IF_SETTEXTALIGN,
-                      1, 1, 16,
-                      (COMP_CHAT_LEFT_TEXT[0] << 16) | COMP_CHAT_LEFT_TEXT[1])
-
-    # Continue button — events + visible text
-    if_set_events(session, COMP_CHAT_LEFT_CONTINUE,
-                  -1, -1, EV_PAUSEBUTTON)
-    if_set_text(session, COMP_CHAT_LEFT_CONTINUE, "Click here to continue")
-
-    session._chat_left_callback = callback
-
-
-def _on_chat_left_continue(session, child, sub):
-    """RESUME_PAUSEBUTTON for interface 231."""
-    from api.player_output.ui_api import _close_sub
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "chat_left")
-    cb = getattr(session, "_chat_left_callback", None)
-    session._chat_left_callback = None
-    if cb is not None:
-        try:
-            cb()
-        except Exception:
-            logger.exception(f"[{session.username}] chat_left cb failed")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -880,7 +799,6 @@ def _npc_display_name(server, npc_id: int) -> str:
 def register_tasks(bus, server):
     """Wire all task handlers onto the event bus."""
     from api.script.script_dsl import on_if_button_id, on_if_close_id
-    from api.player_output.dialogs import register_pausebutton_handler
 
     global _task_tables
     _task_tables = server.sailing_port_task_tables
@@ -903,7 +821,6 @@ def register_tasks(bus, server):
         bus.subscribe("loc_op1", loc_id, _ledger_handler)
 
     # Pausebutton handlers
-    register_pausebutton_handler(IF_CHAT_LEFT, _on_chat_left_continue)
 
     logger.info(f"Sailing tasks: {len(_DOCK_BY_NOTICEBOARD)} noticeboards "
                 f"+ {len(_DOCK_BY_LEDGER)} ledgers + board click + "

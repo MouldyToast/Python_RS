@@ -131,6 +131,7 @@ class interfaces:
     bankmain = 12
     bankside = 15
     chat_left = 231
+    chat_right = 217
     crafting_gold = 446
     fade_overlay = 174
     fairyrings = 398
@@ -592,6 +593,11 @@ class components:
     chat_left_name = Comp(interfaces.chat_left, 4, "chat_left:name")
     chat_left_continue = Comp(interfaces.chat_left, 5, "chat_left:continue")
     chat_left_text = Comp(interfaces.chat_left, 6, "chat_left:text")
+
+    chat_right_head = Comp(interfaces.chat_right, 2, "chat_right:head")
+    chat_right_name = Comp(interfaces.chat_right, 4, "chat_right:name")
+    chat_right_continue = Comp(interfaces.chat_right, 5, "chat_right:continue")
+    chat_right_text = Comp(interfaces.chat_right, 6, "chat_right:text")
 
     # Fairy ring control and travel log
     fairyrings_confirm = Comp(interfaces.fairyrings, 26, "fairyrings:confirm")
