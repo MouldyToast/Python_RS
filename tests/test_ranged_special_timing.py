@@ -38,6 +38,27 @@ class RangedSpecialTimingTests(unittest.TestCase):
         return try_spec_attack(None, self.equipment, self.npc_combat, self.player, self.player.combat,
                                self.npc, "ranged", 100)
 
+    def test_powershot_rejects_wrong_ammo_before_energy_and_uses_composite_delay(self):
+        self.player.worn[3], self.player.worn[13] = (10284, 1), (9144, 1)
+        with patch("api.combat.combat_manager.ranged_ammo._msg"):
+            self.assertFalse(self.swing())
+        self.assertEqual(self.varps[300], 1000)
+        self.assertFalse(self.player.combat.pending_hits)
+        self.player.worn[13] = (892, 1)
+        module = "content.combat.specials.magic_longbow."
+        with (patch(module + "_play_player_anim"), patch(module + "_send_player_spotanim"),
+              patch(module + "_synth_sound"), patch(module + "_broadcast_proj_anim") as launch,
+              patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
+              patch("api.player_output.output._send_inv"),
+              patch("api.combat.method.impl.ranged_combat_method.add_ranged_xp"),
+              patch("api.combat.method.impl.ranged_combat_method.random.randint") as roll):
+            roll.return_value = 0
+            self.assertTrue(self.swing())
+        self.assertEqual(launch.call_args.args[1].end_time, 71)
+        self.assertEqual(self.player.combat.action_delay, 100 + self.equipment.weapon_fx(10284).speed)
+        self.assertIsNone(self.player.worn[13])
+        roll.assert_called_once_with(0, 11)
+
     def test_snapshot_queues_separate_hits_using_actor_tile_distance(self):
         self.player.worn[3], self.player.worn[13] = (12788, 1), (892, 3)
         module = "content.combat.specials.magic_shortbow."

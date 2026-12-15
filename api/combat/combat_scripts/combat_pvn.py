@@ -47,7 +47,7 @@ from engine.game.step_validator import can_travel
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatAttack, FACE_RESET,
     HitType, MAX_ATTACK_RANGE, MSG_NO_AMMO,
-    NPC_ATTACK_RANGE, PendingHit, RANGED_CATEGORIES,
+    NPC_ATTACK_RANGE, PendingHit,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
 )
 from api.combat.combat_weapon.ascension_crossbows import (
@@ -60,12 +60,13 @@ from api.combat.combat_weapon.combat_equipment import (
     worn_bonuses,
 )
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
-from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
+from api.combat.combat_manager.ranged_ammo import (
+    ETHER_BOWS, check_ammo, shot_ammo, spend_quiver_shot, spend_weapon_charge,
+)
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
-    BALLISTA_WEAPONS, CROSSBOW_WEAPONS, DARK_BOW_WEAPONS, DART_AMMUNITION, VENATOR_BOWS,
-    RANGED_WEAPONS, SCORCHING_BOW,
+    CRYSTAL_BOWS, DART_AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS,
 )
 from api.combat.combat_position import edge_distance
 from api.combat.method.impl.melee_combat_method import melee_rolls
@@ -99,9 +100,6 @@ from api.combat.combat_formulas.prayer_bonuses import (
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACKRANGE
 from api.combat.combat_scripts.spells_fx_data import (
     MSG_LOW_MAGIC, SPELL_ATTACK_RANGE,
-)
-from engine.game.proj_types import (
-    PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT,
 )
 from api.combat.attack_manager import (
     MAGIC_SPELL_ATTACK_RATE, MAGIC_STAFF_ATTACK_RATE,
@@ -441,7 +439,6 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
     if wid not in ATLATL_DARTS and wid not in ralos.RALOS_IDS \
             and ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
         return ("magic", SPELL_ATTACK_RANGE)
-    fx = equipment.weapon_fx(wid)
     # Magic-typed weapon (powered staff) with no spell: attacks with
     # CombatAttack.Staff at the weapon's attackrange (PlayerCommons.
     # weaponAttackRange -> params.attackrange; vanilla param 13 —
@@ -454,7 +451,9 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
     if atk_type is not None and atk_type.is_magic:
         rng = equipment.param(wid, PARAM_ATTACKRANGE, 0) if wid else 0
         return ("magic", min(MAX_ATTACK_RANGE, max(1, rng)))
-    if fx.category in RANGED_CATEGORIES:
+    # A tab alone does not register a ranged combat method. Keep empty
+    # variants on the ammo gate so their charge handlers can explain the failure.
+    if wid in RANGED_WEAPONS or wid in PIPES or wid in EMPTY_CRYSTAL_BOW_COPIES:
         style = get_attack_style(session, equipment)
         return ("ranged", weapon_attack_range(session, equipment, style))
     return ("melee", NPC_ATTACK_RANGE)
@@ -770,12 +769,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
     rstyle = style.name
 
-    quiver = session.worn[WEARPOS_QUIVER]
     ranged_weapon = RANGED_WEAPONS.get(wid)
     quiver_pipe = ranged_weapon is not None and ranged_weapon.projectile_type == "blowpipe"
-    thrown = fx.category == "Thrown" and not quiver_pipe
-    weapon_slot_ammo = thrown or (ranged_weapon is not None and ranged_weapon.uses_weapon_slot_ammo(wid))
-    ammo = weapon if weapon_slot_ammo else quiver
+    ammo_slot, ammo, ammo_id = shot_ammo(wid, session.worn)
     # Validate compatibility before looking up projectile graphics.
     if not check_ammo(equipment, session, wid, ammo):
         return False
@@ -783,35 +779,24 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     interface = weapon_interface(wid)
     projectile_type = ranged_weapon.projectile_type if ranged_weapon is not None else None
     weapon_profile = ranged_profile(wid, interface, "thrown" if pipe is not None else projectile_type)
-    shot_count = 1
-    profiles = ()
-    if weapon_profile is not None:
-        profiles = weapon_profile.shots
-        if weapon_profile.ammo_required > 1:
-            shot_count = min(weapon_profile.ammo_required, ammo[1])
-            profiles = profiles[:shot_count]
-    profile = profiles[0] if profiles else None
-    legacy_projectile = None
-    launch_height = SPOT_LAUNCH_HEIGHT
+    if weapon_profile is None:
+        return False
+    shot_count = min(weapon_profile.ammo_required, ammo[1])
+    profiles = weapon_profile.shots[:shot_count]
+    profile = profiles[0]
+    launch_height = profile.launch_height
     if pipe is not None:
         travel = DARTS[BlowpipeState.read(weapon).dart_id][1]
         launch = None
     elif quiver_pipe:
         travel, launch = DART_AMMUNITION[ammo[0]].projectile_id, None
     else:
-        if ammo is None or ammo[1] <= 0:
-            _msg(session, MSG_NO_AMMO)
-            return False
-        travel, launch = equipment.ammo_fx(ammo[0])
-        if profile is not None:
-            launch_height = profile.launch_height
-            if profile.travel_graphic is not None:
-                travel, launch = profile.travel_graphic, profile.launch_graphic
-            if weapon_profile.double_start_graphic and shot_count > 1:
-                launch = start_graphic(ammo[0], launch)
-        else:
-            legacy_projectile = PROJ_BY_NAME.get(fx.proj_anim)
-        if travel is None or (profile is None and legacy_projectile is None):
+        travel, launch = equipment.ammo_fx(ammo_id)
+        if profile.travel_graphic is not None:
+            travel, launch = profile.travel_graphic, profile.launch_graphic
+        if weapon_profile.double_start_graphic and shot_count > 1:
+            launch = start_graphic(ammo_id, launch)
+        if travel is None:
             _msg(session, MSG_NO_AMMO)
             return False
 
@@ -836,16 +821,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z)) if ralos_shot else dist
     launches = tuple(ranged_launches(
         session, npc, profiles, travel, dist, hit_distance,
-        legacy_projectile=legacy_projectile, pipe_special=pipe_special,
+        pipe_special=pipe_special,
     ))
     for projectile, _ in launches:
-        if profiles and not pipe_special:
+        if not pipe_special:
             _broadcast_proj_anim(session, projectile, target=npc)
         else:
             _broadcast_proj_anim(session, projectile)
     first_projectile, hit_delay = launches[0]
     end_time = first_projectile.end_time
-    sound = weapon_profile.single_fire_sound if weapon_profile is not None and shot_count == 1 else None
+    sound = weapon_profile.single_fire_sound if shot_count == 1 else None
     _synth_sound(session, style.launch_sound if sound is None else sound)
     if rapid_burst is not None:
         _play_player_anim(session, st, rapid_burst.seq_id, ANIM_PRIO_ATTACK)
@@ -854,7 +839,6 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         division_special.play_special(session, st, charged_throw)
     if pipe_special:
         _synth_sound(session, 800)
-    ammo_slot = WEARPOS_RIGHTHAND if weapon_slot_ammo else WEARPOS_QUIVER
     defs = npc_combat.get(npc.type_id)
 
     # --- PvN ranged formula services (attribute pipeline) ---
@@ -969,17 +953,18 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
     elif ralos_shot:
         ralos.spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
-    elif wid in DARK_BOW_WEAPONS or wid in BALLISTA_WEAPONS:
+    elif wid in CRYSTAL_BOWS or wid in ETHER_BOWS:
+        spend_weapon_charge(session, ammo_slot, weapon, equip_ctx)
+    elif ranged_weapon.spends_ammo:
         landing_tick = tick + max(delay for _, delay in launches)
-        spend_quiver_shot(session, npc, ammo_slot, landing_tick, amount=shot_count)
-    elif wid in CROSSBOW_WEAPONS or wid in VENATOR_BOWS or wid == SCORCHING_BOW:
-        # An empty quiver is reported when the next swing checks ammunition.
-        spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
-    elif quiver_pipe or atlatl:
-        spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
-        ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
-    elif ranged_weapon is None or ranged_weapon.spends_ammo:
-        consume_ammo(session, npc, ammo_slot, equip_ctx=equip_ctx)
+        if ammo_slot == WEARPOS_RIGHTHAND:
+            spend_quiver_shot(session, npc, ammo_slot, landing_tick, equip_ctx=equip_ctx)
+        elif shot_count > 1:
+            spend_quiver_shot(session, npc, ammo_slot, landing_tick, amount=shot_count)
+        else:
+            spend_quiver_shot(session, npc, ammo_slot, landing_tick)
+        if quiver_pipe or atlatl:
+            ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
 
     # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
     npc.retaliate_queue.append((session.player_index, tick + hit_delay))

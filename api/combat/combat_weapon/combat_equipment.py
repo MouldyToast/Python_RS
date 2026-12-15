@@ -81,9 +81,9 @@ from api.combat.combat_weapon.weapon_attack_animations import (
 )
 from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
-from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN
+from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN, stage_bonuses
 from api.combat.ranged.ranged_data import (
-    AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ROSEWOOD_BLOWPIPE,
+    AMMUNITION, CHINCHOMPAS, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ROSEWOOD_BLOWPIPE,
     UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
 from api.combat.weapon_profile import ITEM_ATTACK_SPEEDS, ranged_attack_distance
@@ -326,7 +326,11 @@ class EquipmentDefs:
 
     def bonuses(self, obj_id):
         """{param_id: value} for params 0..12 (attack/def/str/prayer)."""
-        return {p: self.param(obj_id, p) for p in range(13)}
+        bonuses = {p: self.param(obj_id, p) for p in range(13)}
+        crystal = stage_bonuses(obj_id)
+        if crystal is not None:
+            bonuses[PARAM_ATTACK_RANGED], bonuses[PARAM_RANGED_STRENGTH] = crystal
+        return bonuses
 
     # -- weapon FX --------------------------------------------------------
     def weapon_fx(self, obj_id):
@@ -388,7 +392,8 @@ class EquipmentDefs:
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 5
         ranged_weapon = RANGED_WEAPONS.get(obj_id)
         if ranged_weapon is not None:
-            category = _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type]
+            category = ("Chinchompas" if obj_id in CHINCHOMPAS else
+                        _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type])
             proj = ranged_weapon.projectile_type
         elif obj_id in PIPES:
             category = "Thrown"
@@ -432,21 +437,13 @@ class EquipmentDefs:
         return self.weapon_fx(obj_id).category
 
     def ammo_fx(self, obj_id):
-        """(travel_spot, launch_spot) for a quiver item — from
-        TSPS ammunition or the legacy item gameplay catalogue.
-        -1 in the legacy data -> None here."""
+        """Registered item graphics, independent of the equipped weapon."""
         if obj_id in ASCENSION_BOLT_PROJECTILES:
             return ASCENSION_BOLT_PROJECTILES[obj_id], None
         ammunition = AMMUNITION.get(ammunition_base_id(obj_id))
         if ammunition is not None:
             return ammunition.projectile_id, ammunition.launch_graphic
-        d = self.defs.objs.get(obj_id)
-        row = load_legacy_item_gameplay().ammo_fx(d.sym_name) if d is not None else None
-        if row is None:
-            return (None, None)
-        travel, launch = row
-        return (travel if travel != -1 else None,
-                launch if launch != -1 else None)
+        return None, None
 
     def melee_fight_style(self, obj_id, com_mode):
         category = self.weapon_fx(obj_id).category
@@ -535,8 +532,7 @@ def _ignore_quiver_bonuses(equipment, session):
     ranged_weapon = RANGED_WEAPONS.get(weapon[0])
     if weapon[0] in PIPES:
         return True
-    if ranged_weapon is not None and (ranged_weapon.projectile_type == "thrown"
-                                      or ranged_weapon.uses_weapon_slot_ammo(weapon[0])):
+    if ranged_weapon is not None and ranged_weapon.uses_weapon_slot_ammo:
         return True
     d = equipment.defs.objs.get(weapon[0])
     return (d is not None

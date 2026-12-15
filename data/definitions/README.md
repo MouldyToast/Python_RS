@@ -9,18 +9,17 @@ the relevant combat modules, not in the definition files.
 
 - `tsps_weapon_attacks.json` and `tsps_weapon_stances.json`: validated
   TSPS imports, with original import metadata and importer checks.
-- `item-gameplay-legacy.json` holds 984 raw weapon FX and 80 ammunition
-  definitions across 987 items, indexed by ID and dump symbol through
+- `item-gameplay-legacy.json` holds only the 984 raw weapon FX
+  definitions, indexed by ID and dump symbol through
   `api/parsers/item_gameplay_definitions.py`.
   Raw `weaponFx.blockAnim` remains independent of the equipped block.
-  Appearance and equipped defence no longer read this catalogue.
+  Appearance, equipped defence and ammunition no longer read this catalogue.
 
 - `EquipmentDefs.weapon_fx` reads legacy raw FX before applying existing
   TSPS interface, ranged, attack speed and block overrides.
 - `EquipmentDefs.weapon_attack_animation` uses TSPS resolution first and
   falls back to the existing FX stance.
-- `EquipmentDefs.ammo_fx` uses Ascension and imported ammunition first,
-  then the legacy entry.
+- `EquipmentDefs.ammo_fx` uses only registered ammunition and aliases.
 - `resolve_bas` checks the gender-specific and standard imported sequences,
   then uses the default human movement set. Transformations and temporary
   overrides remain in `PlayerInfoState.render_animations`.
@@ -102,48 +101,66 @@ override in the generic melee pipeline. The underlying sweep behavior
 
 ## Ranged registrations and weapon profiles
 
-- `ranged-registrations.json`: the existing Python_RS RangedData port,
-  shared by equipment, ranged ammo validation and consumption, projectile
-  graphics, equipment checks, and weapon-specific handlers. Contains
-  104 distinct ammunition rows (91 normal, 9 dart and 5 Ascension
-  registrations; amethyst dart shares both normal and dart views), 60
-  registered weapons in 30 compatibility groups, and 106 ammo aliases.
-  It also records the existing unregistered dart and empty crystal bow
-  exceptions. `api/combat/ranged/ranged_data.py` owns loading and alias
-  resolution. Crystal-bow arrows, Ascension bolt graphics and Eclipse
-  atlatl ammo now use these same records. Dart, normal and Ascension
-  lookup boundaries are intentionally unchanged.
-- `weapon-profiles.json`: 58 existing item profile rows, 14 interface
-  profiles and 10 reusable shot descriptions. The data supplies reach,
-  attack speed, attack-animation overrides, launch sound, defence type,
-  damage source, bolt proc chance multiplier and projectile/timing
-  parameters to `api/combat/weapon_profile.py`. Existing engine
-  projectile presets remain referenced by name, not copied. Dark
-  bow's two shots and single-arrow sound, and King's Barrage's special
-  shot profile, keep their original values. The latter's old data-only
-  item file is no longer needed.
+Reference TSPS `a29c01a769cea3029e05a7c20fdcfd1481c3f291`. These are
+maintained shared definitions, separate from the pinned generated imports.
 
-TSPS reference: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
-`game/content/combat/ranged/RangedData.ts` owns
-`Ammunition.getFor` and `RangedWeapon.getFor`;
-`CombatFactory.getMethod` resolves these before selecting the combat
-method. `method/impl/RangedCombatMethod.ts` resolves the weapon/ammunition
-and reads `WeaponProfiles.ranged` for shot count and projectile timing.
-In Python_RS, `combat_pvn.swing_ranged` still selects ammo slot,
-validates ammo, resolves the profile, resolves graphics, starts the
-animation and flight, then rolls hits and pays for ammo in the same
-execution order. The profile resolver still uses item, interface and
-registered projectile type in that order. Reach retains item override,
-cache param, interface default precedence; animation retains item
-profile, imported item override, interface profile, then fight style.
-These files extract the existing port, not a new TSPS import.
+- `ranged-registrations.json` contains 145 distinct ammunition rows, 214
+  weapons in 95 compatibility groups and 103 explicit ammunition aliases.
+  All nine plain dart registrations share their graphics with normal
+  ammunition. Poisoned throws resolve through the weapon group. Loaded
+  pipes keep their plugin data and the Rosewood quiver gate checks raw
+  dart IDs. Ascension bolts stay in their own five-item view.
+- `weapon-profiles.json` contains 58 item overrides, 14 interfaces and ten
+  shot descriptions. Item overrides precede interface and registered
+  projectile families. Darts start at 142 quarter-units, other ordinary
+  throws at 163. Both use delay 32 and five cycles per tile.
+- TSPS `CombatFactory.getMethod` resolves `RangedData.ts` before choosing
+  ranged combat. `RangedWeapon.getSelfAmmo` checks the complete weapon ID
+  group. A single allowed ammunition type by itself does not imply a
+  weapon-slot shot. Python_RS `shot_ammo` returns the paying slot, the
+  actual worn stack and the flight ID for normal and generic special shots.
+  Poisoned dragon knives 22806, 22808 and 22810 have direct graphic 697
+  but throw the base knife's projectile 28 and pay the poisoned stack.
+- `combat_pvn.swing_ranged` follows `RangedCombatMethod.start/finished`.
+  It validates the registration, launches profile shots, rolls while
+  ammunition is still worn, then pays and schedules ground items for
+  landing. `CombatFactory.decrementAmmo` uses a 20% break rate and Ava's
+  recovery. Chinchompas are always spent without a floor drop. Dedicated
+  specials keep their own payment points. Powershot follows
+  `MagicLongbow.SpecialAttack.js` with draw 250, projectile 249 and sound
+  2536. The magic composite bow adds a tick to its special.
+- `CrystalBow.ts` defines stages 4214–4223 and 11749–11758. The counter
+  stays on the bow and advances after 250 shots. The final stages become
+  4212 and 11748. Static bows and Gauntlet bows do not consume quiver
+  items. Craw's bow and Webweaver require the positive item metadata
+  counters from `RevenantWeapons.plugin.js` and `WebweaverBow.plugin.js`.
+  Their inventory charging interfaces are outside this ammo migration.
+- The five items 4236, 7170, 11708, 22333 and 23357 have no TSPS ranged
+  registration. Their tab no longer grants them ranged shots. The LMS
+  copies 23601 and 27157 match 9185 and 22804 by cache name, model, slot
+  and category. Empty crystal and blowpipe variants retain explicit gates.
 
-Compared with TSPS `a29c01a769cea3029e05a7c20fdcfd1481c3f291`.
-Removed the unused special projectile view and 95 duplicated ammo definitions.
-The 14 dragon bolt variants with different legacy graphics retain their
-registered values. All 382,032 equipment lookups matched the parent.
-Normal and special dark bow shots use the registered arrow's double launch,
-including poisoned aliases. The remaining 80 items still use legacy ammo.
+### Migration checks
+
+The first cleanup removed the unused special projectile view and 95 ammo
+copies without changing any of 382,032 lookups. The 14 differing dragon
+bolt variants retained their registered graphics. The following change
+retired the final 80 legacy ammunition entries and the category and raw
+projectile fallbacks. The legacy catalogue now holds weapon FX only.
+
+Compared with `2b38231a43c6d7ab008df24317b2064e88f33e6c`, 45 additional
+IDs resolve ammunition. Six existing direct values changed to match TSPS.
+Mithril knives 866, 873, 5657 and 5664 use travel 215, bolt racks 4740
+use 27, and Morrigan's javelin 22636 no longer launches graphic 1619.
+Chinchompas 10033, 10034 and 11959 now route through ranged shots and
+LMS dragon thrownaxe 21207 gains its registered weapon category and style.
+All stance and defence results matched. Packed cache 2796 groups 10 and
+13 were checked for registered items and graphics. The registration tests
+cover 1,246 weapon and ammunition pairs, with separate charge checks.
+
+This covers ammunition and projectile selection. Chinchompa area damage,
+fuse accuracy, encounter-specific plugins and the remaining per-special
+mechanics require separate gameplay verification.
 
 ## Blowpipe and ammunition recovery
 

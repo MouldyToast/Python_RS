@@ -30,15 +30,13 @@ class LegacyItemGameplayTests(unittest.TestCase):
                 self.assertEqual(item.symbol, self.objs[item_id].sym_name)
                 self.assertIs(item, self.catalogue.by_symbol[item.symbol])
 
-    def test_legacy_records_only_keep_weapon_fx_and_ammo(self):
+    def test_legacy_records_only_keep_weapon_fx(self):
         rows = self.catalogue.by_id
-        self.assertEqual(len(rows), 987)
+        self.assertEqual(len(rows), 984)
         self.assertEqual(sum(r.weapon_fx is not None for r in rows.values()), 984)
-        self.assertEqual(sum(r.ammo_fx is not None for r in rows.values()), 80)
         data = json.loads(LEGACY_ITEM_GAMEPLAY_PATH.read_text(encoding="utf-8"))
         for row in data["items"]:
-            self.assertTrue(row.keys() <= {"id", "symbol", "weaponFx", "ammo"}, row["id"])
-            self.assertTrue("weaponFx" in row or "ammo" in row, row["id"])
+            self.assertEqual(row.keys(), {"id", "symbol", "weaponFx"}, row["id"])
         # Raw weapon FX remains independent of the equipped block sequence.
         self.assertEqual(rows[1321].weapon_fx.block_anim, -1)
         self.assertEqual(resolve_defend_anim(1321, None), 388)
@@ -92,8 +90,8 @@ class LegacyItemGameplayTests(unittest.TestCase):
             session.worn[5] = None if shield is None else (shield, 1)
             self.assertEqual(_player_block_anim(self.equipment, session), expected, shield)
 
-    def test_ammunition_fallback_and_tsps_priority(self):
-        # Bronze thrownaxe and adamant javelin retain legacy projectile FX.
+    def test_registered_ammunition_and_unknown_items(self):
+        # Bronze thrownaxe and adamant javelin resolve through RangedData.
         self.assertEqual(self.equipment.ammo_fx(800), (36, 43))
         self.assertEqual(self.equipment.ammo_fx(829), (204, None))
         self.assertEqual(self.equipment.ammo_fx(995), (None, None))

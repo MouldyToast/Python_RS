@@ -3,12 +3,11 @@
 from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MSG_NO_AMMO
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
-from api.combat.combat_weapon.combat_equipment import PARAM_RANGED_STRENGTH, WEARPOS_QUIVER
-from api.combat.method.impl.ranged_combat_method import queue_ranged_hits, roll_ranged_hits
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER
+from api.combat.method.impl.ranged_combat_method import magic_bow_max_hit, queue_ranged_hits, roll_ranged_hits
 from api.player_output.output import (
     _broadcast_proj_anim, _msg, _play_player_anim, _send_player_spotanim, _synth_sound,
 )
-from api.stats.stats import STAT_RANGED
 from engine.game.proj_types import ProjAnimType, proj_end_time
 from engine.game.projectile import create_projectile, tile_distance
 
@@ -31,15 +30,6 @@ def can_attack(equipment, session, weapon_id):
     return True
 
 
-def snapshot_max_hit(equipment, session):
-    # TSPS calculates this from the equipped ammunition when PendingHit rolls,
-    # after start has paid for the arrows.
-    ammo = session.worn[WEARPOS_QUIVER]
-    strength = equipment.param(ammo[0], PARAM_RANGED_STRENGTH) if ammo else 0
-    level = session.stats[STAT_RANGED][0]
-    return max(0, (320 + (level + 10) * (strength + 64)) // 640)
-
-
 def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid")) + 1
@@ -59,7 +49,7 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
     defs = npc_combat.get(npc.type_id)
     rolled = roll_ranged_hits(
         equipment, npc_combat, session, npc, defs, style, spec, len(PROJECTILES),
-        max_hit_override=snapshot_max_hit(equipment, session),
+        max_hit_override=magic_bow_max_hit(equipment, session),
     )
     # Snapshot subtracts the NPC processing tick from PendingHit's delay;
     # CombatFactory adds it back, so the queued delay is exactly ceil(end / 30).

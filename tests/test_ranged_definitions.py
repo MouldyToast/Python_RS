@@ -2,10 +2,13 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
+from api.combat.combat_manager.ranged_ammo import check_ammo, shot_ammo
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES
-from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category
+from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category, weapon_interface
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN_ARROWS
 from api.combat.ranged.ranged_data import (
     AMMUNITION, ATLATL_DARTS, BALLISTA_WEAPONS, CROSSBOW_WEAPONS,
@@ -44,12 +47,31 @@ class RangedDefinitionTests(unittest.TestCase):
         for group in self.registrations["weapons"]:
             for item_id in [*group["itemIds"], *group["ammunitionIds"]]:
                 self.assertIn(item_id, self.objs)
-        self.assertEqual(len(AMMUNITION), 91)
+        self.assertEqual(len(AMMUNITION), 140)
         self.assertEqual(len(DART_AMMUNITION), 9)
-        self.assertEqual(len(RANGED_WEAPONS), 60)
-        self.assertEqual(len(self.registrations["aliases"]), 106)
+        self.assertEqual(len(RANGED_WEAPONS), 214)
+        self.assertEqual(len(self.registrations["aliases"]), 103)
         self.assertEqual(len(self.profiles["items"]), 58)
         self.assertEqual(len(self.profiles["interfaces"]), 14)
+
+    def test_every_registered_pair_has_a_slot_profile_and_flight(self):
+        equipment = EquipmentDefs(SimpleNamespace(objs=self.objs))
+        for item, weapon in RANGED_WEAPONS.items():
+            self.assertEqual(self.objs[item].raw.get("wearpos"), "righthand", item)
+            profile = ranged_profile(item, weapon_interface(item), weapon.projectile_type)
+            self.assertIsNotNone(profile, item)
+            self.assertTrue(profile.shots, item)
+            for ammo in weapon.ammunition_ids:
+                with self.subTest(item=item, ammo=ammo):
+                    worn = [None] * 14
+                    worn[3], worn[13] = (item, 1), (ammo, 1)
+                    slot, stack, flight = shot_ammo(item, worn)
+                    self.assertEqual(slot, 3 if weapon.uses_weapon_slot_ammo else 13)
+                    self.assertEqual(flight, ammo)
+                    self.assertIsNotNone(equipment.ammo_fx(flight)[0])
+                    # These bows additionally require charges on the individual stack.
+                    if item not in (25865, 22550, 27655):
+                        self.assertTrue(check_ammo(equipment, None, item, stack))
 
     def test_all_migrated_graphic_sequence_and_sound_ids_exist_in_dump(self):
         for row in self.registrations["ammunition"]:
@@ -69,7 +91,7 @@ class RangedDefinitionTests(unittest.TestCase):
 
     def test_ammunition_views_and_aliases_keep_original_boundaries(self):
         self.assertIs(AMMUNITION[25849], DART_AMMUNITION[25849])
-        self.assertNotIn(806, AMMUNITION)
+        self.assertIs(AMMUNITION[806], DART_AMMUNITION[806])
         self.assertEqual(DART_AMMUNITION[806].projectile_id, 226)
         self.assertEqual(ASCENSION_BOLT_PROJECTILES[34696], 4439)
         self.assertNotIn(34696, AMMUNITION)
@@ -88,7 +110,7 @@ class RangedDefinitionTests(unittest.TestCase):
         for item_id, graphics in BOW_OF_FAERDHINEN_ARROWS.items():
             self.assertEqual((AMMUNITION[item_id].projectile_id, AMMUNITION[item_id].launch_graphic), graphics)
             self.assertFalse(RANGED_WEAPONS[item_id].spends_ammo)
-            self.assertTrue(RANGED_WEAPONS[item_id].uses_weapon_slot_ammo(item_id))
+            self.assertTrue(RANGED_WEAPONS[item_id].uses_weapon_slot_ammo)
 
     def test_profile_precedence_and_timings(self):
         # Item override before interface before registered projectile family.

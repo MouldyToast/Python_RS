@@ -32,8 +32,6 @@ import in _inv reaches engine/game/inv at call time).
 
 __all__ = [
     # --- combat_core ---
-    "AMMO_BREAK_SIDES",
-    "AMMO_DROP_CHANCE",
     "COMBAT_ACTIVECOMBAT_DELAY",
     "DEFAULT_ATTACKRATE",
     "HEADBAR_HEALTH_30",
@@ -157,12 +155,10 @@ SYNTH_WINDSTRIKE_HIT = 221
 SYNTH_SPELLFAIL = 227
 
 # Ranged (SPOT_LAUNCH_HEIGHT moved to engine/game/proj_types — S3 B):
-RANGED_CATEGORIES = {"Bow", "Crossbow", "Thrown"}
+RANGED_CATEGORIES = {"Bow", "Crossbow", "Thrown", "Chinchompas"}
 RANGED_STANCES = {0: "accurate", 1: "rapid", 3: "longrange"}
 LONGRANGE_RANGE_BONUS = 2
 MAX_ATTACK_RANGE = 10
-AMMO_DROP_CHANCE = 5
-AMMO_BREAK_SIDES = 5
 MSG_NO_AMMO = "There is no ammo left in your quiver."
 
 # Regen + player death (DEATH_RESPAWN_X/Z + JINGLE_DEATH_2 inlined

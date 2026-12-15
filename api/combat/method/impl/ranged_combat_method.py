@@ -7,14 +7,14 @@ from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
 )
 from api.combat.combat_formulas.prayer_bonuses import ranged_attack_prayer_pct, ranged_strength_prayer_pct
-from api.combat.combat_weapon.combat_equipment import PARAM_ATTACK_RANGED, PARAM_RANGED_STRENGTH, worn_bonuses
+from api.combat.combat_weapon.combat_equipment import PARAM_ATTACK_RANGED, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, worn_bonuses
 from api.combat.ranged.ranged_data import AMMUNITION, ammunition_base_id
 from api.npc.combat_npc_defs import ranged_defence_bonus
 from api.player_output.output import _play_npc_anim
 from api.stats.stats import STAT_RANGED, add_ranged_xp
 from engine.game.npc_world import npc_effective_level
 from engine.game.projectile import create_projectile
-from engine.game.proj_types import ProjAnim, proj_end_time, proj_hit_delay
+from engine.game.proj_types import ProjAnim
 
 
 def start_graphic(ammo_id, launch):
@@ -25,9 +25,9 @@ def start_graphic(ammo_id, launch):
 
 
 def ranged_launches(source, target, profiles, travel, distance, hit_distance, *,
-                    legacy_projectile=None, pipe_special=False):
+                    pipe_special=False):
     """Yield flight packets and their hit delays, including NPC processing."""
-    if profiles and not pipe_special:
+    if not pipe_special:
         for profile in profiles:
             landing_ticks = profile.hit_delay(hit_distance)
             yield create_projectile(
@@ -36,21 +36,25 @@ def ranged_launches(source, target, profiles, travel, distance, hit_distance, *,
             ), landing_ticks + 1
         return
 
-    if pipe_special:
-        profile = profiles[0]
-        cfg = profile.projectile._replace(start_height=160, end_height=140, delay=40)
-        end_time = 60
-        hit_delay = profile.hit_delay(hit_distance) + 1
-    else:
-        cfg = legacy_projectile
-        end_time = proj_end_time(cfg, distance)
-        hit_delay = proj_hit_delay(end_time)
+    profile = profiles[0]
+    cfg = profile.projectile._replace(start_height=160, end_height=140, delay=40)
+    end_time = 60
+    hit_delay = profile.hit_delay(hit_distance) + 1
     yield ProjAnim.from_type(
         cfg, spotanim=travel, end_time=end_time, source_index=-(source.player_index + 1),
         target_index=target.index + 1,
         start_coord=(target.level, source.cur_x, source.cur_z),
         end_coord=(target.level, target.cur_x, target.cur_z),
     ), hit_delay
+
+
+def magic_bow_max_hit(equipment, session):
+    # TSPS calculates this from the equipped ammunition when PendingHit rolls,
+    # after start has paid for the arrows.
+    ammo = session.worn[WEARPOS_QUIVER]
+    strength = equipment.param(ammo[0], PARAM_RANGED_STRENGTH) if ammo else 0
+    level = session.stats[STAT_RANGED][0]
+    return max(0, (320 + (level + 10) * (strength + 64)) // 640)
 
 
 def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec=None, hits=1, *,

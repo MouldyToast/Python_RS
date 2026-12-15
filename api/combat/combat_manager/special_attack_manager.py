@@ -15,7 +15,6 @@ from api.combat.combat_commons import (
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_CRUSH, PARAM_ATTACK_SLASH,
     PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
-    WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
 from api.player_output.output import (
@@ -25,16 +24,19 @@ from api.player_output.output import (
 from api.stats.stats import (
     STAT_ATTACK, STAT_STRENGTH, add_combat_xp, add_ranged_xp,
 )
-from engine.game.proj_types import (
-    PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT, proj_end_time, proj_hit_delay,
-)
+from api.combat.combat_position import edge_distance
+from api.combat.combat_weapon.weapon_attack_animations import weapon_interface
+from api.combat.ranged.ranged_data import RANGED_WEAPONS
+from api.combat.weapon_profile import ranged_profile
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, melee_attack_roll, melee_max_hit, npc_defence_roll,
 )
 from api.combat.combat_formulas.prayer_bonuses import (
     melee_attack_prayer_pct, melee_strength_prayer_pct,
 )
-from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.combat_manager.ranged_ammo import (
+    ETHER_BOWS, check_ammo, shot_ammo, spend_quiver_shot, spend_weapon_charge,
+)
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
 from api.combat.combat_weapon.special_attack_registry import get_special_animation_overrides
 from content.combat.specials.dragon_halberd import sweep_spotanim
@@ -243,48 +245,43 @@ _DOUBLE_VISUAL_STAGGER = 10     # client cycles between double-shot
 
 
 def _ranged_setup(equipment, session, weapon_id):
-    """Ammo gate + fx resolution — the swing_ranged preamble.
-    Returns (fx, style, ammo_slot, ammo, travel, launch, cfg), or
+    """Validate the stack and resolve the same shot profile as a normal attack.
+    Returns (fx, style, ammo_slot, ammo, travel, launch, shot), or
     None when the shot can't fire (no ammo / no projectile data —
     caller sends MSG_NO_AMMO and stops combat)."""
     fx = equipment.weapon_fx(weapon_id)
     com_mode = session.varps.get_varp(refs.varps.com_mode)
     style = equipment.ranged_fight_style(weapon_id, com_mode)
-    thrown = fx.category == "Thrown"
-    ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
-    ammo = session.worn[ammo_slot]
+    ammo_slot, ammo, ammo_id = shot_ammo(weapon_id, session.worn)
     if not check_ammo(equipment, session, weapon_id, ammo):
         return False
-    travel, launch = (equipment.ammo_fx(ammo[0])
-                      if ammo is not None else (None, None))
-    cfg = PROJ_BY_NAME.get(fx.proj_anim)
-    if ammo is None or travel is None or cfg is None:
+    travel, launch = equipment.ammo_fx(ammo_id)
+    weapon = RANGED_WEAPONS.get(weapon_id)
+    if weapon is None or travel is None:
         return None
-    return fx, style, ammo_slot, ammo, travel, launch, cfg
+    profile = ranged_profile(weapon_id, weapon_interface(weapon_id), weapon.projectile_type)
+    if profile is None:
+        return None
+    return fx, style, ammo_slot, ammo, travel, launch, profile.shots[0]
 
 
-def _spawn_ranged_proj(session, npc, travel, cfg, offset=0):
-    """One projectile at the target — swing_ranged's flight math —
-    optionally started `offset` client cycles late (double-shot
-    stagger; the start delay is baked into the envelope tuple's third
-    field). Returns (end_time, hit_delay)."""
-    size = npc.size
-    nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
-    dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
+def _spawn_ranged_proj(session, npc, travel, shot, offset=0):
+    cfg = shot.projectile
+    dist = edge_distance(session, npc)
     if offset:
-        cfg = (cfg[0], cfg[1], cfg[2] + offset) + tuple(cfg[3:])
-    end_time = proj_end_time(cfg, dist)
+        cfg = cfg._replace(delay=cfg.delay + offset)
+    landing = shot.hit_delay(dist)
+    end_time = shot.projectile_end(dist, landing) + offset
     _send_proj_anim(session, travel, cfg, end_time,
                     -(session.player_index + 1),
                     session.cur_x, session.cur_z,
                     npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
-    return end_time, proj_hit_delay(end_time)
+    return end_time, landing + 1
 
 
 def _generic_ranged_core(equipment, npc_combat, session, st, npc,
                          spec, weapon_id, tick):
-    """Full ranged spec pipeline (anim → projectiles → ammo → rolls
+    """Full ranged spec pipeline (anim → projectiles → rolls → ammo
     → fx → XP → hit queue → retaliation). Returns the total ROLLED
     damage across all hits, or None when the shot couldn't fire."""
     setup = _ranged_setup(equipment, session, weapon_id)
@@ -293,7 +290,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         return None
     if setup is False:
         return None                 # wrong ammo — check_ammo messaged
-    fx, style, ammo_slot, ammo, travel, launch, cfg = setup
+    fx, style, ammo_slot, ammo, travel, launch, shot = setup
     rstyle = style.name
 
     hits = max(1, spec.hit_count)
@@ -324,19 +321,22 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         _send_player_spotanim(session, player_spot)
     elif launch is not None:
         _send_player_spotanim(session, launch,
-                              height=SPOT_LAUNCH_HEIGHT, delay=0)
+                              height=shot.launch_height, delay=0)
 
     # 4. projectiles + ammo — the spec projectile replaces the ammo's
     proj = proj_spot if proj_spot is not None else travel
-    end_time, hit_delay = _spawn_ranged_proj(session, npc, proj, cfg)
+    end_time, hit_delay = _spawn_ranged_proj(session, npc, proj, shot)
     for i in range(1, hits):
-        _spawn_ranged_proj(session, npc, proj, cfg,
+        _spawn_ranged_proj(session, npc, proj, shot,
                            offset=i * _DOUBLE_VISUAL_STAGGER)
-    for _ in range(hits):
-        consume_ammo(session, npc, ammo_slot)
 
     defs = npc_combat.get(npc.type_id)
     rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hits)
+
+    if weapon_id in ETHER_BOWS:
+        spend_weapon_charge(session, ammo_slot, ammo, None)
+    elif RANGED_WEAPONS[weapon_id].spends_ammo:
+        spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay, amount=hits)
 
     # 8-9. target fx at impact (once, on any damaging hit)
     if any(rolled):

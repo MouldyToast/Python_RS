@@ -1,4 +1,4 @@
-"""Revision-243 legacy item gameplay definitions for raw weapon FX and ammunition.
+"""Revision-243 legacy item gameplay definitions for raw weapon FX.
 
 TSPS item gameplay imports remain separate and retain their existing priority.
 This catalogue preserves the old Python_RS fallback data, including raw -1
@@ -32,8 +32,7 @@ class LegacyWeaponFx(NamedTuple):
 class LegacyItemGameplayDefinition:
     id: int
     symbol: str
-    weapon_fx: LegacyWeaponFx | None
-    ammo_fx: tuple[int, int] | None
+    weapon_fx: LegacyWeaponFx
 
 
 @dataclass(frozen=True)
@@ -44,10 +43,6 @@ class LegacyItemGameplayDefinitions:
     def weapon_fx(self, symbol: str) -> LegacyWeaponFx | None:
         item = self.by_symbol.get(symbol)
         return item.weapon_fx if item is not None else None
-
-    def ammo_fx(self, symbol: str) -> tuple[int, int] | None:
-        item = self.by_symbol.get(symbol)
-        return item.ammo_fx if item is not None else None
 
 
 def _sequences(values, count):
@@ -71,8 +66,7 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
         symbol = row["symbol"]
         if item_id in by_id or symbol in by_symbol:
             raise ValueError(f"Duplicate legacy item gameplay definition: {item_id} / {symbol}")
-        weapon = row.get("weaponFx")
-        ammo = row.get("ammo")
+        weapon = row["weaponFx"]
         definition = LegacyItemGameplayDefinition(
             id=item_id,
             symbol=symbol,
@@ -80,8 +74,7 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
                 _sequences(weapon["anims"], 4), _sequences(weapon["sounds"], 4),
                 weapon["blockAnim"], weapon["speed"], weapon["category"],
                 weapon["projectileType"], weapon["attackRange"],
-            ) if weapon is not None else None,
-            ammo_fx=(ammo["projectileId"], ammo["launchGraphic"]) if ammo is not None else None,
+            ),
         )
         by_id[item_id] = by_symbol[symbol] = definition
     return LegacyItemGameplayDefinitions(MappingProxyType(by_id), MappingProxyType(by_symbol))

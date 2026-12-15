@@ -57,7 +57,7 @@
     {"name":"Penance","damage_mult":1.005,"effects":["scaling_prayer"],"seq_id":3299,"target_spotanim_id":1284},
     {"name":"Phantom Strike","effects":["damage_over_time"],"seq_id":11467,"player_spotanim_id":2919,"projectile_spotanim_id":1620},
     {"name":"Power of Death","effects":["disable_prayers","melee_protection"],"seq_id":7083,"player_spotanim_id":1228},
-    {"name":"Powershot","accuracy_mult":-1,"effects":["guaranteed_hit"],"seq_id":426,"player_spotanim_id":250,"projectile_spotanim_id":471},
+    {"name":"Powershot","accuracy_mult":-1,"effects":["guaranteed_hit"],"player_spotanim_id":250,"projectile_spotanim_id":249,"attack_synth_id":2536},
     {"name":"Powerstab","effects":["aoe"],"seq_id":3157,"player_spotanim_id":559},
     {"name":"Pulsate"},
     {"name":"Pulverize","accuracy_mult":1.25,"seq_id":11124,"player_spotanim_id":2804,"target_spotanim_id":2805,"defence_drain_pct":35},

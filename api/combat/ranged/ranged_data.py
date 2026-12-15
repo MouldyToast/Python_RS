@@ -22,10 +22,12 @@ class Ammunition:
 class RangedWeapon:
     ammunition_ids: frozenset[int]
     projectile_type: str
+    self_ammo_id: int | None
     spends_ammo: bool = True
 
-    def uses_weapon_slot_ammo(self, weapon_id):
-        return self.ammunition_ids == {weapon_id}
+    @property
+    def uses_weapon_slot_ammo(self):
+        return self.self_ammo_id is not None
 
 
 @cache
@@ -52,12 +54,18 @@ def _load_registrations():
             ammunition[kind][item_id] = ammo
 
     weapons = {}
-    families = {kind: {} for kind in ("crossbow", "darkBow", "ballista", "venator", "atlatl", "ralos")}
+    families = {kind: {} for kind in (
+        "crossbow", "darkBow", "ballista", "venator", "atlatl", "ralos", "chinchompa", "crystalBow",
+    )}
     for row in data["weapons"]:
         ammo_ids = frozenset(row["ammunitionIds"])
         if not ammo_ids or not ammo_ids <= seen:
             raise ValueError(f"Unknown ammunition in ranged registration: {row}")
-        weapon = RangedWeapon(ammo_ids, row["projectileType"], row.get("spendsAmmo", True))
+        # RangedWeapon.getSelfAmmo uses the whole group, including poisoned variants.
+        self_ammo = None
+        if len(ammo_ids) == 1 and ammo_ids.intersection(row["itemIds"]):
+            self_ammo = next(iter(ammo_ids))
+        weapon = RangedWeapon(ammo_ids, row["projectileType"], self_ammo, row.get("spendsAmmo", True))
         for item_id in row["itemIds"]:
             if item_id in weapons:
                 raise ValueError(f"Duplicate ranged weapon registration: {item_id}")
@@ -85,6 +93,8 @@ BOW_OF_FAERDHINEN_ARROWS = {
     item: (ammo.projectile_id, ammo.launch_graphic) for item, ammo in _ammo["crystal"].items()
 }
 
+CHINCHOMPAS = frozenset(_families["chinchompa"])
+CRYSTAL_BOWS = frozenset(_families["crystalBow"])
 CROSSBOW_WEAPONS = _families["crossbow"]
 DARK_BOW_WEAPONS = frozenset(_families["darkBow"])
 BALLISTA_WEAPONS = frozenset(_families["ballista"])
@@ -95,6 +105,11 @@ ATLATL_DARTS = {
 
 
 def ammunition_base_id(item_id):
+    if item_id in AMMUNITION:
+        return item_id
+    weapon = RANGED_WEAPONS.get(item_id)
+    if weapon is not None and weapon.uses_weapon_slot_ammo:
+        return weapon.self_ammo_id
     return _AMMUNITION_ALIASES.get(item_id, item_id)
 
 

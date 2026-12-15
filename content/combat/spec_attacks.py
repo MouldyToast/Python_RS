@@ -27,7 +27,7 @@ from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from content.combat.specials import (
     accursed_sceptre, ballista, bandos_godsword, dark_bow, dragon_claws,
-    dragon_dagger, dragon_warhammer, eye_of_ayak, magic_shortbow,
+    dragon_dagger, dragon_warhammer, eye_of_ayak, magic_longbow, magic_shortbow,
     osmumtens_fang, rosewood_blowpipe, saradomin_godsword, soulreaper_axe,
     toxic_blowpipe, zamorak_godsword,
 )
@@ -53,7 +53,7 @@ VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = arme
 #                             st, npc, spec, weapon_id, tick) -> bool]
 # Populated in the original registration order below the dispatcher.
 CUSTOM_HANDLERS: dict[str, object] = {}
-_QUIVER_SPECIALS = {ballista.SPECIAL_NAME: ballista, magic_shortbow.SPECIAL_NAME: magic_shortbow}
+_QUIVER_SPECIALS = {method.SPECIAL_NAME: method for method in (ballista, magic_longbow, magic_shortbow)}
 _POWERED_STAFF_SPECIALS = {accursed_sceptre.SPECIAL_NAME: accursed_sceptre, eye_of_ayak.SPECIAL_NAME: eye_of_ayak}
 _CROSSBOW_SPECIALS = {"Armadyl Eye": ARMADYL_EYE, "Evoke": EVOKE}
 
