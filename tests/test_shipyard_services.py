@@ -59,10 +59,12 @@ class ShipyardServiceTests(unittest.TestCase):
         self.fitted = parts.fitted
         self.fitted.return_value.stats.return_value = self.part_stats
         self.server = SimpleNamespace(
-            sailing_boat_parts={0: parts},
-            sailing_shops=SimpleNamespace(boat_stock=(
-                BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),
-            )),
+            sailing_content=SimpleNamespace(
+                boat_parts={0: parts},
+                shops=SimpleNamespace(boat_stock=(
+                    BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),
+                )),
+            ),
         )
         self.inventory = get_inv(self.session, INV_INVENTORY)
         self.inventory[0] = (shop.OBJ_COINS, 1000)
@@ -188,7 +190,7 @@ class ShipyardServiceTests(unittest.TestCase):
                 self.assertEqual(shop._max_boats(xp), limit)
 
     def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
-        self.server.sailing_facility_definitions = SimpleNamespace(hotspots_by_type={}, facilities={})
+        self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})
         self.server.packet_registry = Mock()
         self.session._shipyard_active = False
         bus = EventBus()
@@ -292,8 +294,8 @@ class ShipyardServiceTests(unittest.TestCase):
         db = DbRepository(cache)
         boats = load_sailing_boat_definitions(db)
         stock = load_boat_stock(db, read_catalog_tables(db, 39, 40, 41), boats)
-        self.server.sailing_shops.boat_stock = stock
-        self.server.sailing_boat_parts = load_sailing_boat_parts(db, boats)
+        self.server.sailing_content.shops.boat_stock = stock
+        self.server.sailing_content.boat_parts = load_sailing_boat_parts(db, boats)
         index = next(i for i, entry in enumerate(stock) if entry.type_id == 1)
         entry = stock[index]
         self.inventory[0] = (shop.OBJ_COINS, entry.cost)
@@ -312,7 +314,7 @@ class ShipyardServiceTests(unittest.TestCase):
     def test_shop_selection_and_price_follow_loaded_stock_order(self):
         first = BoatStock(8, 2, 11, 12, 10, 75, "First", 3, 1, 4)
         second = BoatStock(7, 0, 13, 14, 10, 125, "Second", 2, 0, 1)
-        self.server.sailing_shops.boat_stock = (first, second)
+        self.server.sailing_content.shops.boat_stock = (first, second)
         self.open_shop()
         shop._handle_omnishop_list_click(self.session, op=1, sub=12)
         self.assertIn("Size: Second", shop.run_client_script.call_args.args[-2])

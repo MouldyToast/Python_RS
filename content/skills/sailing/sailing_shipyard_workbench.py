@@ -76,7 +76,7 @@ def _plan_craft(inv, server, recipe):
 
 def _prepare_craft(session, plugin, recipe):
     """Return a refusal or a complete staged inventory exchange."""
-    if not _has_tools(session, plugin.definitions):
+    if not _has_tools(session, plugin.server.sailing_content.workbench):
         return "tools", None
     if session.stats[STAT_CONSTRUCTION][0] < recipe.level:
         return "level", None
@@ -118,11 +118,11 @@ class _Task:
 
     @property
     def anim(self):
-        return self.plugin.definitions.animation
+        return self.plugin.server.sailing_content.workbench.animation
 
     @property
     def sound(self):
-        return self.plugin.definitions.sound
+        return self.plugin.server.sailing_content.workbench.sound
 
     def guard(self, session):
         return _prepare_craft(session, self.plugin, self.recipe)[0] is None
@@ -160,7 +160,7 @@ def _start_crafting(plugin, session, recipe, count):
 
 def _open_skillmulti(plugin, session, category):
     """Open the 270 skillmulti menu for a list of recipes."""
-    recipes = plugin.definitions.recipes(category)
+    recipes = plugin.server.sailing_content.workbench.recipes(category)
     plugin._claim_pausebutton()
 
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
@@ -236,7 +236,7 @@ def _on_skillmulti_select(session, child, sub):
 def _ready(plugin, session):
     # Reopening or changing workbench categories stops the previous craft.
     setattr(session, TASK_ATTR, None)
-    if _has_tools(session, plugin.definitions):
+    if _has_tools(session, plugin.server.sailing_content.workbench):
         return True
     mesbox(session, "You need a hammer and a saw to use this workbench.", None)
     return False
@@ -270,18 +270,17 @@ class SailingWorkbenchPlugin(PluginScript):
 
     def __init__(self):
         self.server = None
-        self.definitions = None
         self._route_fn = self._menu_route
         self._prior_270 = None
         self._forwarding = False
 
     def startup(self, bus, server):
         self.server = server
-        self.definitions = server.sailing_workbench_definitions
+        definitions = server.sailing_content.workbench
         _reg_task(TASK_ATTR)
 
         # Register OpLoc 2/3/4 on both workbench variants
-        for loc_id in self.definitions.workbenches:
+        for loc_id in definitions.workbenches:
             # Op2 "Craft" → chatmenu → category → skillmulti
             on_op_loc(bus, 2, loc_id,
                 lambda session, dispatcher=None, info=None,
@@ -304,8 +303,8 @@ class SailingWorkbenchPlugin(PluginScript):
         bus.subscribe_unbound("player_tick", self._production_tick)
 
         logger.info(
-            f"SailingWorkbenchPlugin: {len(self.definitions.hull)} hull recipes, "
-            f"{len(self.definitions.kits)} repair kit recipes; locs {self.definitions.workbenches}")
+            f"SailingWorkbenchPlugin: {len(definitions.hull)} hull recipes, "
+            f"{len(definitions.kits)} repair kit recipes; locs {definitions.workbenches}")
 
     # ── production tick ─────────────────────────────────────────
 

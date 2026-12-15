@@ -205,7 +205,7 @@ def _resolve_count(session, op, available):
 # ═══════════════════════════════════════════════════════════════════
 
 def _refresh_side_whitelist(session, server, backpack):
-    mask = server.sailing_cargo_whitelist.side_mask(backpack, server.obj_types)
+    mask = server.sailing_content.cargo_whitelist.side_mask(backpack, server.obj_types)
     session.varps.set_varp(VARP_SIDE_WHITELIST, mask)
     _flush_varps(session)
 
@@ -313,7 +313,7 @@ def _on_deposit_all_inventory(session, server, *, category=None):
         if entry is None:
             continue
         obj_id, count = entry
-        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types, category=category):
+        if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types, category=category):
             continue
         meta = item_meta(entry)
         added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
@@ -389,7 +389,7 @@ def _on_tool_op(session, server, sub=-1, **_):
     text = _TOOL_TEXT.get(sub)
     if text is None:
         return
-    tool = server.sailing_charting_tables.tools_by_slot[sub]
+    tool = server.sailing_content.charting.tools_by_slot[sub]
     backpack = _get_inv(session)
 
     if backpack.free_space() < len(tool.items):
@@ -440,7 +440,7 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
     count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
-        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+        if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types):
             mes(session, "The cargo hold cannot store that item.")
             return
         boat = getattr(session, "sailing_boat", None)
@@ -468,7 +468,7 @@ def _do_deposit(session, server, slot, obj_id, count):
     if entry is None or entry[0] != obj_id:
         inv_send(session, backpack)
         return
-    if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+    if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types):
         mes(session, "The cargo hold cannot store that item.")
         return
     available = entry[1]
@@ -514,7 +514,7 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     # This mirrors the live behavior where clicking a cargo crate in
     # the hold equips it and closes the UI immediately.
     from content.skills.sailing.sailing_tasks import withdraw_cargo_to_worn
-    if obj_id in server.sailing_port_task_tables.cargo_item_ids:
+    if obj_id in server.sailing_content.port_tasks.cargo_item_ids:
         withdraw_cargo_to_worn(session, server, sub, obj_id)
         return
 
@@ -613,7 +613,7 @@ def register_cargo_hold(bus, server):
     # so registering by ID takes priority over doors.
     _loc_handler = (lambda session, dispatcher, info, _s=server, **kw:
                     handle_cargo_hold_open(session, dispatcher, info, _s))
-    for loc_id in sorted(server.sailing_cargo_hold_loc_ids):
+    for loc_id in sorted(server.sailing_content.cargo_hold_loc_ids):
         bus.subscribe("loc_op1", loc_id, _loc_handler)
 
     # Quantity buttons (943:20-24)
@@ -656,6 +656,6 @@ def register_cargo_hold(bus, server):
     on_if_button_id(bus, IF_CARGOHOLD_SIDE, COMP_SIDE_DISMISS[1],
         lambda session, **kw: _on_dismiss_warning(session))
 
-    logger.info(f"Sailing cargo hold: {len(server.sailing_cargo_hold_loc_ids)} loc IDs / "
+    logger.info(f"Sailing cargo hold: {len(server.sailing_content.cargo_hold_loc_ids)} loc IDs / "
                 f"quantity / deposit-all / toggle / tools / deposit / "
                 f"withdraw registered")

@@ -14,6 +14,7 @@ from content.skills.sailing.sailing_gangplank import SailingPersistence
 
 class ChartingLifecycleTests(unittest.TestCase):
     def setUp(self):
+        self.tables = SimpleNamespace()
         self.record = SimpleNamespace(allocation=object())
         self.records = {9: self.record}
         self.bits = {spy.VB_FOV_CLAMP: 2, spy.VB_ROOFTOP_OVERRIDE: 1}
@@ -51,11 +52,11 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.close = self.stack.enter_context(patch.object(spy, "_if_close"))
 
     def chart_start(self):
-        chart._start_chart_completion(self.session, 10, 100, 200)
+        chart._start_chart_completion(self.session, 10, 100, 200, self.tables)
         return self.chart_queue.call_args.args[2]
 
     def spy_start(self):
-        spy._on_spyglass_use(self.session)
+        spy._on_spyglass_use(self.session, tables=self.tables)
         self.assertIsNotNone(self.session._spyglass_sequence)
         return self.spy_queue.call_args.args[2]
 
@@ -86,24 +87,23 @@ class ChartingLifecycleTests(unittest.TestCase):
                       interaction=ChartInteraction(None, 2, (100, 200), None, 10))
         tables = SimpleNamespace(by_id={10: loc, 11: npc},
                                  charts_by_loc={1: (10,)}, charts_by_npc={2: (11,)})
-        with patch.object(chart, "_charting_tables", tables):
-            chart._on_chart_loc_click(self.session, info={"id": 1, "x": 100, "z": 200})
-            callback = self.chart_queue.call_args.args[2]
-            chart._on_chart_npc_click(self.session, info={"id": 2, "x": 100, "z": 200})
-            self.chart_queue.assert_called_once()
-            callback(self.session)
-            self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
-            chart._on_chart_npc_click(self.session, info={"id": 2, "x": 100, "z": 200})
-            self.assertEqual(self.chart_queue.call_count, 2)
-            self.session.worldentity_ride = None
-            self.chart_queue.call_args.args[2](self.session)
-            self.complete.assert_called_once()
+        chart._on_chart_loc_click(self.session, tables=tables, info={"id": 1, "x": 100, "z": 200})
+        callback = self.chart_queue.call_args.args[2]
+        chart._on_chart_npc_click(self.session, tables=tables, info={"id": 2, "x": 100, "z": 200})
+        self.chart_queue.assert_called_once()
+        callback(self.session)
+        self.complete.assert_called_once_with(self.session, 10, tables=tables, loc_x=100, loc_z=200)
+        chart._on_chart_npc_click(self.session, tables=tables, info={"id": 2, "x": 100, "z": 200})
+        self.assertEqual(self.chart_queue.call_count, 2)
+        self.session.worldentity_ride = None
+        self.chart_queue.call_args.args[2](self.session)
+        self.complete.assert_called_once()
 
     def test_deferred_charting_is_consume_once(self):
         callback = self.chart_start()
         callback(self.session)
         callback(self.session)
-        self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
+        self.complete.assert_called_once_with(self.session, 10, tables=self.tables, loc_x=100, loc_z=200)
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
 
     def test_deferred_charting_rejects_deck_transfer(self):
@@ -131,7 +131,7 @@ class ChartingLifecycleTests(unittest.TestCase):
         last = self.spy_queue.call_args.args[2]
         last(self.session)
         last(self.session)
-        self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
+        self.complete.assert_called_once_with(self.session, 10, tables=self.tables, loc_x=100, loc_z=200)
         self.assertIsNone(self.session._spyglass_sequence)
         self.assertEqual(self.bits[spy.VB_FOV_CLAMP], 2)
         self.assertEqual(self.bits[spy.VB_ROOFTOP_OVERRIDE], 1)

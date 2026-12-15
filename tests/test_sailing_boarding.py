@@ -54,7 +54,7 @@ class SailingBoardingTests(unittest.TestCase):
         self.guest.cur_level = self.dock.level
         self.owner.logged_in = True
         self.owner.fully_ready = True
-        server = SimpleNamespace(_players={1: self.owner}, sailing_boat_definitions=self.boats)
+        server = SimpleNamespace(_players={1: self.owner}, sailing_content=SimpleNamespace(boats=self.boats))
         for model, capacity in ((RAFT_TYPE, 2), (SKIFF_TYPE, 5), (SLOOP_TYPE, 10)):
             with (
                 self.subTest(boat=model.key),
@@ -152,9 +152,12 @@ class SailingBoardingTests(unittest.TestCase):
         session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
                                   _shipyard_boat_slot=2)
         server = SimpleNamespace(
-            sailing_boat_definitions={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
-            sailing_facility_definitions=SimpleNamespace(hotspots_for=lambda key: (
-                SimpleNamespace(options=(1, 2)), SimpleNamespace(options=(3,)))),
+            sailing_content=SimpleNamespace(
+                boats={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
+                facilities=SimpleNamespace(hotspots_for=lambda key: (
+                    SimpleNamespace(options=(1, 2)), SimpleNamespace(options=(3,)),
+                )),
+            ),
         )
         with ExitStack() as stack:
             for name in ("_set_varbit", "_flush_varps", "if_open_main_modal",
@@ -177,7 +180,9 @@ class SailingBoardingTests(unittest.TestCase):
                                   _shipyard_boat_type=SKIFF_TYPE, _shipyard_boat_slot=2,
                                   _shipyard_region=region, cur_x=6403, cur_z=68, cur_level=1,
                                   varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
-        server = SimpleNamespace(sailing_facility_definitions=SailingFacilityDefinitions({1: (hotspot,)}, {}))
+        server = SimpleNamespace(sailing_content=SimpleNamespace(
+            facilities=SailingFacilityDefinitions({1: (hotspot,)}, {}),
+        ))
         info = {"id": 123, "x": 6403, "z": 67}
         with (patch.object(shipyard, "_open_customisation") as open_modal,
               patch.object(shipyard, "queue_action") as queue,
@@ -317,9 +322,13 @@ class SailingBoardingTests(unittest.TestCase):
             parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,),
                                       "sails": (wooden,) * 4 + (camphor,), "trim": (), "flag": (), "brazier": ()})
             server = SimpleNamespace(
-                world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats,
-                sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
-                sailing_appearance_tables=SimpleNamespace(name_word_limits=(0, 200, 100)),
+                world_id=387, world_entity_types=object(),
+                sailing_content=SimpleNamespace(
+                    boats=self.boats,
+                    facilities=object(),
+                    boat_parts={0: parts},
+                    appearance=SimpleNamespace(name_word_limits=(0, 200, 100)),
+                ),
             )
 
             owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
@@ -349,7 +358,7 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
             alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(
-                owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
+                owner, alloc.return_value, fitted, self.dock, server.sailing_content.facilities,
                 acceleration=128, base_speed=256, pose=None, world_entity_types=server.world_entity_types,
             )
 

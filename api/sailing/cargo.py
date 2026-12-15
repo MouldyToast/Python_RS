@@ -103,7 +103,7 @@ def active_cargo_capacity(session, server):
     boat_type = getattr(session, "sailing_boat_type", None)
     if boat_type is None:
         return 0
-    return cargo_capacity_of(server.sailing_facility_definitions, session.varps, boat_type.key,
+    return cargo_capacity_of(server.sailing_content.facilities, session.varps, boat_type.key,
                              getattr(session, "sailing_data_slot", 1))
 
 

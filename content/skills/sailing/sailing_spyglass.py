@@ -14,11 +14,12 @@ from __future__ import annotations
 from net import interface_output
 import logging
 from dataclasses import dataclass
+from functools import partial
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.boat_manager import RideContext
-from api.sailing.charting_tables import ChartDescriptor, ChartType, ChartToolSlot, SpyglassView
+from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
@@ -312,11 +313,11 @@ def release_helm_for_charting(session):
 # SPYGLASS PROXIMITY CHECK
 # ═══════════════════════════════════════════════════════════════════
 
-def _find_nearby_spyglass_task(session):
+def _find_nearby_spyglass_task(session, tables: ChartingTables):
     """Find an uncompleted spyglass task within interaction range of
     the player's current position. Returns (task_id, task_data) or
     (None, None)."""
-    from content.skills.sailing.sailing_charting import charting_tables, match_chart_task
+    from content.skills.sailing.sailing_charting import match_chart_task
 
     # Aboard, the ride carries the root-world position (rather than the
     # player's instance-space tile).
@@ -326,8 +327,8 @@ def _find_nearby_spyglass_task(session):
     else:
         px = getattr(session, "x", 0)
         pz = getattr(session, "z", 0)
-    candidates = tuple(sorted(charting_tables().charts_by_type.get(ChartType.SPYGLASS, ())))
-    chart = match_chart_task(candidates, px, pz, session, tolerance=SPYGLASS_TOLERANCE)
+    candidates = tuple(sorted(tables.charts_by_type.get(ChartType.SPYGLASS, ())))
+    chart = match_chart_task(candidates, px, pz, session, tables=tables, tolerance=SPYGLASS_TOLERANCE)
     if chart is not None:
         return chart.unique_id, chart
     return None, None
@@ -348,6 +349,7 @@ class SpyglassSequence:
     task_id: int
     task: ChartDescriptor
     view: SpyglassView
+    tables: ChartingTables
     varbits: dict
     varps: dict
     faded: bool = False
@@ -413,7 +415,7 @@ def _queue_spyglass(session, ticks, callback):
     queue_action(session, ticks, advance)
 
 
-def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
+def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, *, tables: ChartingTables, **_):
     """held_op1 on sailing_charting_spyglass (31803).
     Tick 0: validate + helm release + queue the sequence."""
     # Must be aboard
@@ -426,7 +428,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
         return
 
     # Must be near a spyglass charting loc
-    task_id, task_data = _find_nearby_spyglass_task(session)
+    task_id, task_data = _find_nearby_spyglass_task(session, tables)
     if task_data is None:
         mes(session, "There's nothing interesting to chart from here.")
         return
@@ -445,7 +447,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
     if view is None:
         raise RuntimeError(f"Chart {task_id} missing resolved spyglass view")
     session._spyglass_sequence = SpyglassSequence(
-        context, task_id, task_data, view,
+        context, task_id, task_data, view, tables,
         {key: session.varps.get_varbit(key) for key in _OVERRIDE_BITS},
         {key: session.varps.get_varp(key) for key in _OVERRIDE_VARPS},
     )
@@ -600,7 +602,7 @@ def _complete_spyglass(session):
 
     _, px, pz, _ = session.worldentity_ride
     try:
-        _complete_chart_task(session, sequence.task_id, loc_x=px, loc_z=pz)
+        _complete_chart_task(session, sequence.task_id, tables=sequence.tables, loc_x=px, loc_z=pz)
         logger.info(f"[{session.username}] Spyglass: task {sequence.task_id} complete")
     finally:
         _finish_spyglass(session, sequence)
@@ -623,7 +625,7 @@ _SPYGLASS_DESC = (
 )
 
 
-def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
+def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, *, spyglass: int, **_):
     """held_op3 on spyglass → description objectbox."""
     from api.player_output.dialogs import item_statement
 
@@ -634,8 +636,6 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
         _set_varbit(session, VB_BUSY, 0)
         _flush(session)
 
-    from content.skills.sailing.sailing_charting import charting_tables
-    spyglass, = charting_tables().tools_by_slot[ChartToolSlot.SPYGLASS].items
     item_statement(session, spyglass, _SPYGLASS_DESC, finish, announce=False)
 
 
@@ -649,10 +649,11 @@ def register_spyglass(bus, server):
     Client op=2 → held_op1 (BUTTON_OP_TO_HELD_OP subtracts 1)
     Client op=3 → held_op2
     """
-    spyglass, = server.sailing_charting_tables.tools_by_slot[ChartToolSlot.SPYGLASS].items
+    tables = server.sailing_content.charting
+    spyglass, = tables.tools_by_slot[ChartToolSlot.SPYGLASS].items
     # held_op1 = "Look-through" → spyglass cutscene
-    bus.subscribe("held_op1", spyglass, _on_spyglass_use)
+    bus.subscribe("held_op1", spyglass, partial(_on_spyglass_use, tables=tables))
     # held_op2 = "Read" → description objectbox
-    bus.subscribe("held_op2", spyglass, _on_spyglass_examine)
+    bus.subscribe("held_op2", spyglass, partial(_on_spyglass_examine, spyglass=spyglass))
     logger.info("Sailing spyglass: held_op1 + held_op2 registered "
                 f"(obj {spyglass})")

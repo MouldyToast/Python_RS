@@ -32,13 +32,18 @@ class SailingCargoTests(unittest.TestCase):
             8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
         })
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
-        self.server = SimpleNamespace(sailing_cargo_hold_loc_ids=frozenset({1234, 1235}),
-                                      sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
-                                      sailing_port_task_tables=SimpleNamespace(cargo_item_ids=frozenset({32435})),
-                                      obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
-                                                 378: ObjTypeData(378, category=1176, certtemplate=799),
-                                                 995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
-                                                 32847: ObjTypeData(32847, category=2296)})
+        self.server = SimpleNamespace(
+            sailing_content=SimpleNamespace(
+                cargo_hold_loc_ids=frozenset({1234, 1235}),
+                facilities=definitions,
+                cargo_whitelist=whitelist,
+                port_tasks=SimpleNamespace(cargo_item_ids=frozenset({32435})),
+            ),
+            obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
+                       378: ObjTypeData(378, category=1176, certtemplate=799),
+                       995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
+                       32847: ObjTypeData(32847, category=2296)},
+        )
         self.enterContext(patch.object(hold, "_flush_varps"))
 
     def test_open_binds_slot_two_before_sending_its_inventory(self):
@@ -73,7 +78,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
 
     def test_carried_crate_is_stored_before_its_delayed_message(self):
-        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         with (
@@ -97,14 +102,14 @@ class SailingCargoTests(unittest.TestCase):
         hold.register_cargo_hold(bus, self.server)
         with (patch.object(hold, "open_cargo_hold") as opened,
               patch.object(tasks, "deposit_carried_cargo") as deposit):
-            for state, loc_id in enumerate(sorted(self.server.sailing_cargo_hold_loc_ids)):
+            for state, loc_id in enumerate(sorted(self.server.sailing_content.cargo_hold_loc_ids)):
                 guest.varps.get_varbit.return_value = state
                 self.assertTrue(bus.publish("loc_op1", loc_id, session=guest, dispatcher=None, info={}))
         opened.assert_not_called()
         deposit.assert_not_called()
 
     def test_deposit_held_refuses_a_stowed_crate_and_a_missing_hold(self):
-        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         backpack = get_inv(self.session, INV_INVENTORY)
         backpack[0] = (crate_id, 1)
         worn = get_inv(self.session, tasks.INV_WORN)
@@ -127,7 +132,7 @@ class SailingCargoTests(unittest.TestCase):
         queue.assert_not_called()
 
     def test_courier_crate_withdraw_uses_the_clicked_slot_on_the_active_boat(self):
-        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         self.legacy[1] = (crate_id, 1)
         self.hold[0], self.hold[1] = (crate_id, 1), (crate_id, 1)
         with (
@@ -164,7 +169,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(backpack[1], (377, 1))
 
     def test_deposit_held_keeps_the_crate_in_hand_when_fitted_hold_is_full(self):
-        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         self.values[hotspot_varbit(2, 0)] = 1

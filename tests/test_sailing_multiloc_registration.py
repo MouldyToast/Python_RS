@@ -48,7 +48,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         self.assertEqual(digest, "780a2781430732fbf02b956d3ce94f38ac8f23df23123667a7634c12e7cb9726")
 
     def test_all_fitted_tiers_and_both_states_are_registered_from_packed_data(self):
-        server = SimpleNamespace(sailing_cargo_hold_loc_ids=self.hold_ids)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(cargo_hold_loc_ids=self.hold_ids))
         bus = EventBus()
         hold.register_cargo_hold(bus, server)
         parents = [f.loc_id for f in self.facilities.facilities.values()
@@ -110,12 +110,11 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
     def test_shared_ledger_variants_dispatch_to_the_clicked_dock(self):
         from engine.game.inv import get_inv
 
-        server = SimpleNamespace(sailing_port_task_tables=self.task_tables,
-                                 sailing_ledger_loc_ids=self.ledger_ids)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(
+            port_tasks=self.task_tables, ledger_loc_ids=self.ledger_ids,
+        ))
         bus = EventBus()
-        with (patch.object(tasks, "_task_tables", None),
-              patch("api.player_output.dialogs.register_pausebutton_handler")):
-            tasks.register_tasks(bus, server)
+        tasks.register_tasks(bus, server)
         docks = [d for d in DOCK_LIST if d.ledger_loc_id > 0]
         self.assertEqual(len(docks), 30)
         self.assertEqual(len(self.ledger_ids), 2)
@@ -154,10 +153,10 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                               patch.object(tasks, "_active_task_for_dock", return_value=None) as active):
                             process_interaction(session, None, bus, 1)
                         if state == 0:
-                            active.assert_called_once_with(session, dock.dbrow, "cargo")
+                            active.assert_called_once_with(session, dock.dbrow, "cargo", tables=self.task_tables)
                         else:
                             active.assert_called_once_with(session, dock.dbrow, "delivery",
-                                                           cargo_obj_id=700)
+                                                           tables=self.task_tables, cargo_obj_id=700)
 
     def test_invalid_ledger_operation_is_rejected(self):
         locs = dict(self.locs)

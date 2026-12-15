@@ -380,15 +380,15 @@ def _shipyard_teleport(session, server):
     _set_varbit(session, VB_SIDEPANEL_TABS, 1)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE,
-              server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]].row_id)
+              server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]].row_id)
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 1)
 
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    sync_facility_sidepanel(server.sailing_facility_definitions, session.varps, boat_type.key, boat_slot)
+    sync_facility_sidepanel(server.sailing_content.facilities, session.varps, boat_type.key, boat_slot)
 
     sync_boarded_boat_name(session.varps, saved_boat_name(session.varps, boat_slot),
-                           server.sailing_appearance_tables.name_word_limits)
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+                           server.sailing_content.appearance.name_word_limits)
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     fitted_parts = parts.fitted(session.varps, boat_slot)
     part_stats = fitted_parts.stats()
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, fitted_parts.tier("hull"))
@@ -464,7 +464,7 @@ def _shipyard_teleport(session, server):
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:
-        _prepare_shipyard_entity(session, boat_type, server.sailing_facility_definitions,
+        _prepare_shipyard_entity(session, boat_type, server.sailing_content.facilities,
                                  world_entity_types=getattr(server, "world_entity_types", None))
     except Exception:
         logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
@@ -636,7 +636,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
 
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
     _set_varp(session, VP_CUST_BOAT,
-              server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]].row_id)
+              server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]].row_id)
     _set_varbit(session, VB_CUST_TYPE, cust_type)
     _set_varbit(session, VB_CUST_BOAT_SLOT, boat_slot)
     _flush_varps(session)
@@ -645,7 +645,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
     trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    options = tuple(h.options for h in server.sailing_facility_definitions.hotspots_for(boat_type.key))
+    options = tuple(h.options for h in server.sailing_content.facilities.hotspots_for(boat_type.key))
     if cust_type == 1 and hotspot < len(options):
         end = len(options[hotspot]) - 1
     elif options:
@@ -680,7 +680,7 @@ def _clicked_hotspot(session, info, server, op):
     else:
         loc_id, x, z = getattr(info, "id", None), getattr(info, "x", None), getattr(info, "z", None)
 
-    definitions = server.sailing_facility_definitions
+    definitions = server.sailing_content.facilities
     for hotspot in definitions.hotspots_for(boat_type.key):
         if (hotspot.level != session.cur_level
                 or instance_coord(boat_type, region, hotspot.x, hotspot.z) != (x, z)):
@@ -788,7 +788,7 @@ def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
             or getattr(session, "_shipyard_boat_type", None) is not boat_type
             or getattr(session, "_shipyard_boat_slot", None) != boat_slot
             or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12
-            or server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot) is None):
+            or server.sailing_content.facilities.get_hotspot(boat_type.key, hotspot) is None):
         return None
     return PlacementEdit(region, boat_type, boat_slot, hotspot,
                          session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot)))
@@ -853,7 +853,7 @@ def _handle_facility_build_trigger(session, info, server):
     if edit is None:
         return
 
-    facility, option_index = server.sailing_facility_definitions.get_facility_by_dbrow(
+    facility, option_index = server.sailing_content.facilities.get_facility_by_dbrow(
         boat_type.key, hotspot, dbrow_id)
     if facility is None:
         logger.warning(f"[{session.username}] SHIPYARD: build trigger "
@@ -891,7 +891,7 @@ _PART_NAMES = {
 
 
 def _try_build_part(session, boat_type, boat_slot, row_id, server):
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     selection = parts.option_for(row_id)
     if selection is None:
         return False
@@ -932,7 +932,7 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
 
     hull_preview = None
     if part == "hull":
-        hull_preview = _stage_hull_preview(session, fitted, boat_slot, server.sailing_facility_definitions)
+        hull_preview = _stage_hull_preview(session, fitted, boat_slot, server.sailing_content.facilities)
         if hull_preview is None:
             run_client_script(session, CS2_CUSTOMISATION_INIT)
             return
@@ -1110,7 +1110,7 @@ def _facility_build_close(session):
 
 
 def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, option_value):
-    definitions = server.sailing_facility_definitions
+    definitions = server.sailing_content.facilities
     before = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot)
     after = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot,
                               replacement=(hotspot, option_value))
@@ -1142,7 +1142,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
         return
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
     if (edit.original_value == option_index + 1
-            or server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, option_index) != facility):
+            or server.sailing_content.facilities.get_facility(boat_type.key, hotspot, option_index) != facility):
         _set_varbit(session, VB_BUSY, 0)
         _flush_varps(session)
         return
@@ -1163,7 +1163,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     inv_send(session, inv)
 
     # Clear the old projection, including any solid empty hotspot.
-    definitions = server.sailing_facility_definitions
+    definitions = server.sailing_content.facilities
     hs_def = definitions.get_hotspot(boat_type.key, hotspot)
     old_fac = (definitions.get_facility(boat_type.key, hotspot, edit.original_value - 1)
                if edit.original_value > 0 else None)
@@ -1316,7 +1316,7 @@ def _facility_remove_commit(session, edit, server):
         return
 
     # Clear the old projection, including any solid empty hotspot.
-    definitions = server.sailing_facility_definitions
+    definitions = server.sailing_content.facilities
     hs_def = definitions.get_hotspot(boat_type.key, hotspot)
     old_fac = (definitions.get_facility(boat_type.key, hotspot, edit.original_value - 1)
                if edit.original_value > 0 else None)
@@ -1403,8 +1403,8 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     # Open omnishop modal pair (CS2 917 background + both subs)
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
-    session._boat_shop_stock = server.sailing_shops.boat_stock
-    session._boat_shop_parts = server.sailing_boat_parts
+    session._boat_shop_stock = server.sailing_content.shops.boat_stock
+    session._boat_shop_parts = server.sailing_content.boat_parts
     session._boat_shop_dock = dock
     session._boat_shop_open = True
 
@@ -1623,7 +1623,7 @@ def _handle_manager_shop(session, info, server):
     Capture (repair_boat.txt tick 336): standard shop interface
     (IF 300 main + IF 301 side) with shipyard_shop (inv 969).
     """
-    stock = server.sailing_shops.supplies
+    stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     _send_supply_stock(session, stock)
     # Send backpack, using the existing player-owned inventory.
@@ -1675,7 +1675,7 @@ def _send_supply_stock(session, stock):
 def _refresh_supply_shop(session, server):
     if not _supply_shop_open(session):
         return
-    stock = server.sailing_shops.supplies
+    stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     if getattr(session, "_supply_stock_view", None) != tuple(stock.counts.items()):
         _send_supply_stock(session, stock)
@@ -1691,7 +1691,7 @@ def _supply_slot_op(session, server, *, buying, op, sub, obj):
     # Otherwise 300:16 belongs to the pre-existing item picker.
     if not _supply_shop_open(session):
         return False
-    stock = server.sailing_shops.supplies
+    stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     backpack = get_inv(session, INV_INVENTORY)
     if buying:
@@ -1800,7 +1800,7 @@ def _handle_manager_repair(session, info, server, npc=None):
     if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
         return
 
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     max_hp = parts.fitted(session.varps, boat_slot).stats().hitpoints
     current_hp = current_boat_hp(session.varps, boat_slot, max_hp)
     if current_hp >= max_hp:
@@ -1840,7 +1840,7 @@ def _repair_callback(session, choice, region, boat_type, boat_slot, server,
 
     if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
         return
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     fitted_max = parts.fitted(session.varps, boat_slot).stats().hitpoints
     if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
         mes(session, "Your repair quote has changed. Ask for a new quote.")
@@ -2313,7 +2313,7 @@ class SailingShipyardScript(PluginScript):
             lambda session, dispatcher=None, info=None, _s=server, **kw:
                 _handle_schematics_open(session, info or kw, _s))
 
-        placeholder_locs = {h.loc_id for hotspots in server.sailing_facility_definitions.hotspots_by_type.values()
+        placeholder_locs = {h.loc_id for hotspots in server.sailing_content.facilities.hotspots_by_type.values()
                             for h in hotspots}
         for _ph_loc in sorted(placeholder_locs):
             on_op_loc(bus, 1, _ph_loc,
@@ -2321,7 +2321,7 @@ class SailingShipyardScript(PluginScript):
                     _handle_placeholder_click(session, info or kw, _s))
 
         # OPLOC5 on built facility locs — "Modify" menu
-        facility_locs = {facility.loc_id for facility in server.sailing_facility_definitions.facilities.values()}
+        facility_locs = {facility.loc_id for facility in server.sailing_content.facilities.facilities.values()}
         for _fac_loc in sorted(facility_locs):
             on_op_loc(bus, 5, _fac_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:

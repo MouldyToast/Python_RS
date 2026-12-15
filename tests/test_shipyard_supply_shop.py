@@ -42,8 +42,10 @@ class SupplyShopTests(TestCase):
 
     def setUp(self):
         self.stock = load_shipyard_shop(self.cache, self.types)
-        self.server = SimpleNamespace(obj_types=self.types, sailing_shops=SimpleNamespace(supplies=self.stock),
-                                      tick=0, _players={}, entity_defs=SimpleNamespace(objs={}))
+        self.server = SimpleNamespace(
+            obj_types=self.types, tick=0, _players={}, entity_defs=SimpleNamespace(objs={}),
+            sailing_content=SimpleNamespace(shops=SimpleNamespace(supplies=self.stock)),
+        )
         self.inv = Inv(INV_INVENTORY, 28)
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
 

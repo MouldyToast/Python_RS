@@ -32,7 +32,7 @@ class PlacementEditTests(unittest.TestCase):
         repo.get_hotspot.side_effect = lambda _, index: hotspot if index == 0 else None
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
         repo.get_facility.side_effect = lambda _, hotspot, option: (self.old, self.new)[option]
-        self.server = SimpleNamespace(sailing_facility_definitions=repo)
+        self.server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=repo))
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.backpack[0] = (100, 3)
         self.trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [201, 0]}
@@ -102,8 +102,8 @@ class PlacementEditTests(unittest.TestCase):
         commit(self.session)
         self.assertEqual(self.backpack[0], (100, 2))
         self.backpack[0] = (100, 3)
-        self.server.sailing_facility_definitions.get_facility.side_effect = None
-        self.server.sailing_facility_definitions.get_facility.return_value = self.old
+        self.server.sailing_content.facilities.get_facility.side_effect = None
+        self.server.sailing_content.facilities.get_facility.return_value = self.old
         commit(self.session)
         self.assertEqual(self.backpack[0], (100, 3))
         self.assertEqual(self.values[self.key], 1)
@@ -117,7 +117,7 @@ class PlacementEditTests(unittest.TestCase):
         self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
         shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
         self.queue.assert_not_called()
-        self.server.sailing_facility_definitions.get_facility_by_dbrow.assert_not_called()
+        self.server.sailing_content.facilities.get_facility_by_dbrow.assert_not_called()
 
     def test_stale_dialog_and_queued_removal_cannot_remove_new_placement(self):
         with patch("api.player_output.dialogs.choice_dialog") as dialog:
@@ -151,7 +151,7 @@ class PlacementEditTests(unittest.TestCase):
     def test_unlock_is_rechecked_at_delayed_commit(self):
         from dataclasses import replace
         self.new = replace(self.new, required_unlocks=(999,))
-        repo = self.server.sailing_facility_definitions
+        repo = self.server.sailing_content.facilities
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
         shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
         self.queue.assert_not_called()
@@ -167,7 +167,7 @@ class PlacementEditTests(unittest.TestCase):
     def test_repeated_material_rows_are_counted_together(self):
         from dataclasses import replace
         self.new = replace(self.new, materials=((100, 2), (100, 2)))
-        self.server.sailing_facility_definitions.get_facility_by_dbrow.return_value = (self.new, 1)
+        self.server.sailing_content.facilities.get_facility_by_dbrow.return_value = (self.new, 1)
         shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
         self.queue.assert_not_called()
         self.assertEqual(self.backpack[0], (100, 3))

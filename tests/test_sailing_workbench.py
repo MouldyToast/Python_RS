@@ -32,7 +32,7 @@ class WorkbenchTests(TestCase):
         self.enterContext(patch("api.player_output.dialogs.PAUSEBUTTON_HANDLERS", {}))
         self.server = SimpleNamespace(cache=self.cache, obj_types=self.types,
                                       dumps_loader=SimpleNamespace(path=self.dumps),
-                                      sailing_workbench_definitions=self.definitions)
+                                      sailing_content=SimpleNamespace(workbench=self.definitions))
         self.bus = EventBus()
         self.plugin = wb.SailingWorkbenchPlugin()
         self.plugin.startup(self.bus, self.server)
@@ -65,7 +65,7 @@ class WorkbenchTests(TestCase):
             self.bus.publish_unbound("player_tick", session=self.session)
 
     def test_packed_recipe_identity_and_levels(self):
-        definitions = self.plugin.definitions
+        definitions = self.definitions
         self.assertEqual((len(definitions.hull), len(definitions.kits)), (14, 7))
         all_recipes = definitions.hull + definitions.kits
         self.assertEqual(len({r.product for r in all_recipes}), 21)
@@ -87,7 +87,7 @@ class WorkbenchTests(TestCase):
             load_workbench_definitions(self.cache, altered, self.dumps)
 
     def test_startup_routes_both_workbench_variants_and_category_modes(self):
-        definitions = self.plugin.definitions
+        definitions = self.definitions
         for loc in definitions.workbenches:
             self.assertTrue(all(self.bus.contains(f"loc_op{op}", loc) for op in (2, 3, 4)))
         loc = definitions.workbenches[0]
@@ -102,12 +102,12 @@ class WorkbenchTests(TestCase):
         self.assertEqual(setup[5:12], tuple(r.product for r in definitions.kits))
 
     def test_multi_material_recipe_uses_limiting_ingredient_and_gives_one_set(self):
-        recipe = self.plugin.definitions.kits[0]
+        recipe = self.definitions.kits[0]
         self.give(recipe, 2)
         item, amount = recipe.materials[1]
         self.assertEqual(inv_remove(self.inv, item, amount), amount)
         self.assertEqual(wb._makeable(self.inv, recipe), 1)
-        self.bus.publish("loc_op4", self.plugin.definitions.workbenches[0], session=self.session)
+        self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
         self.plugin._menu_route(self.session, refs.SKILLMULTI_ITEMS[0].child, 28)
         task = self.session.workbench_task
         self.assertEqual(task.count, 1)
@@ -121,7 +121,7 @@ class WorkbenchTests(TestCase):
         self.assertIsNone(self.session.workbench_task)
 
     def test_material_and_tool_loss_after_animation_refuses_atomically(self):
-        recipe = self.plugin.definitions.kits[0]
+        recipe = self.definitions.kits[0]
         self.give(recipe)
         wb._start_crafting(self.plugin, self.session, recipe, 1)
         self.ticks(1)
@@ -142,7 +142,7 @@ class WorkbenchTests(TestCase):
         self.xp.assert_not_called()
 
     def test_large_part_cycle_and_movement_cancel(self):
-        recipe = self.plugin.definitions.hull[7]
+        recipe = self.definitions.hull[7]
         self.give(recipe)
         wb._start_crafting(self.plugin, self.session, recipe, 1)
         self.ticks(4)
@@ -157,7 +157,7 @@ class WorkbenchTests(TestCase):
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
 
     def test_full_inventory_exchange_cannot_lose_materials(self):
-        recipe = self.plugin.definitions.kits[-1]
+        recipe = self.definitions.kits[-1]
         self.give(recipe, 2)  # one plank freed, other ingredients still held
         while self.inv.has_free_space():
             self.inv[self.inv.first_free()] = (1323, 1)
@@ -168,7 +168,7 @@ class WorkbenchTests(TestCase):
         self.xp.assert_not_called()
 
     def test_full_inventory_can_use_slots_freed_by_all_ingredients(self):
-        recipe = self.plugin.definitions.kits[-1]
+        recipe = self.definitions.kits[-1]
         self.give(recipe)
         while self.inv.has_free_space():
             self.inv[self.inv.first_free()] = (1323, 1)
@@ -179,14 +179,14 @@ class WorkbenchTests(TestCase):
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
 
     def test_packed_level_and_tool_refusals(self):
-        recipe = self.plugin.definitions.hull[5]
+        recipe = self.definitions.hull[5]
         self.give(recipe)
         self.session.stats[STAT_CONSTRUCTION][0] = 74
         wb._start_crafting(self.plugin, self.session, recipe, 1)
         self.assertIsNone(getattr(self.session, wb.TASK_ATTR, None))
         self.session.stats[STAT_CONSTRUCTION][0] = 75
         self.worn[3] = None
-        self.bus.publish("loc_op3", self.plugin.definitions.workbenches[0], session=self.session)
+        self.bus.publish("loc_op3", self.definitions.workbenches[0], session=self.session)
         wb.mesbox.assert_called_once()
         self.assertIsNone(getattr(self.session, "_pending_workbench", None))
         self.assertEqual(inv_add(self.inv, self.server, 2347, 1), 1)

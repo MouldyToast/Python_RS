@@ -517,41 +517,11 @@ class GameServer:
         from api.cache.db_repository import DbRepository
         from api.cache.catalog_tables import read_catalog_tables
         from api.cache.world_entity_repository import WorldEntityRepository
-        from api.instances.world_entity_scene import WorldEntityScene
-        from api.sailing.appearance_tables import load_sailing_appearance_tables
-        from api.sailing.boat_definitions import load_sailing_boat_definitions
-        from api.sailing.boat_collision import BoatHull
-        from api.sailing.boat_shop import load_sailing_shop_catalogs
-        from api.sailing.boat_part_definitions import load_sailing_boat_parts
-        from api.sailing.cargo import load_cargo_hold_loc_ids, load_sailing_cargo_whitelist
-        from api.sailing.charting_tables import load_sailing_charting_tables, load_spyglass_views
-        from api.sailing.crew_tables import load_sailing_crew_tables
-        from api.sailing.port_task_tables import load_sailing_port_task_tables
-        from api.sailing.dock_definitions import load_sailing_dock_definitions, validate_shipwright_npcs
-        from api.sailing.facility_definitions import load_sailing_facility_definitions
+        from api.sailing.sailing_content import load_sailing_content, validate_sailing_boat_scenes
         self.world_entity_types = WorldEntityRepository(cache)
-        # Fail before allocating any player scene if the configured cache
-        # cannot support the server's registered boat scene descriptors.
-        from content.skills.sailing.sailing_defs import BOAT_TYPES
-        from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
-        for boat_type in BOAT_TYPES.values():
-            scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, self.world_entity_types)
-            BoatHull.from_world_entity(scene.definition)
-        sailing_db = DbRepository(cache)
-        self.sailing_appearance_tables = load_sailing_appearance_tables(sailing_db)
-        self.omnishop_tables = read_catalog_tables(sailing_db, 39, 40, 41)
-        self.sailing_charting_tables = load_sailing_charting_tables(
-            sailing_db, interactions=CHART_INTERACTIONS, spyglass_views=load_spyglass_views(),
-        )
-        self.sailing_crew_tables = load_sailing_crew_tables(sailing_db)
-        self.sailing_port_task_tables = load_sailing_port_task_tables(sailing_db)
-        self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
-        self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
-        self.sailing_facility_definitions = load_sailing_facility_definitions(
-            sailing_db, self.sailing_boat_definitions,
-        )
-        self.sailing_cargo_whitelist = load_sailing_cargo_whitelist(sailing_db)
-        self.sailing_boat_parts = load_sailing_boat_parts(sailing_db, self.sailing_boat_definitions)
+        validate_sailing_boat_scenes(self.world_entity_types)
+        db = DbRepository(cache)
+        self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
         self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
@@ -666,7 +636,6 @@ class GameServer:
         from engine.game.inv import verify_inv_sizes
         verify_inv_sizes(self)
         npc_types = decode_all_npcs(self.cache)
-        validate_shipwright_npcs(npc_types)
         self.npc_world = NpcWorld(entity_defs=self.entity_defs,
                                   collision=self.map_loader.collision,
                                   npc_types=npc_types)
@@ -675,14 +644,6 @@ class GameServer:
         # Marry sym names from entity_defs, then load special attack
         # energy costs from enum 906.
         self.obj_types = decode_all_objs(self.cache)
-        self.sailing_shops = load_sailing_shop_catalogs(
-            self.cache, sailing_db, self.omnishop_tables, self.sailing_boat_definitions, self.obj_types,
-        )
-        del sailing_db
-        from api.sailing.workbench_definitions import load_workbench_definitions
-        self.sailing_workbench_definitions = load_workbench_definitions(
-            self.cache, self.obj_types, dumps_path,
-        )
         for obj_id, obj_type in self.obj_types.items():
             entity = self.entity_defs.objs.get(obj_id)
             if entity is not None and entity.sym_name:
@@ -864,13 +825,12 @@ class GameServer:
         # their current variant using player varbit/varp values.
         from api.parsers.multiloc_builder import build_multiloc_table
         self.interactions._multiloc_table = build_multiloc_table(self.loc_world.loc_types)
-        self.sailing_cargo_hold_loc_ids = load_cargo_hold_loc_ids(
-            self.sailing_facility_definitions, self.loc_world.loc_types,
-            self.interactions._multiloc_table)
-        from api.sailing.dock_definitions import DOCK_LIST
-        from api.sailing.port_task_tables import load_ledger_loc_ids
-        self.sailing_ledger_loc_ids = load_ledger_loc_ids(
-            DOCK_LIST, self.loc_world.loc_types, self.interactions._multiloc_table)
+        self.sailing_content = load_sailing_content(
+            self.cache, db, self.omnishop_tables, npc_types=npc_types,
+            obj_types=self.obj_types, dumps_path=dumps_path,
+            loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
+        )
+        del db
 
         # Reinit resolver now that entity_defs exists (for npc/obj/loc syms)
         if self.dumps_loader is not None:

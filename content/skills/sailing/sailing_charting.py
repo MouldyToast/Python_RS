@@ -24,6 +24,7 @@ Install: content/skills/sailing/sailing_charting.py
 from __future__ import annotations
 
 import logging
+from functools import partial
 
 logger = logging.getLogger("rsprox.sailing.charting")
 
@@ -34,9 +35,6 @@ from api.config import refs
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
 
-# Bound once from the configured cache at plugin registration, including
-# the shared completion path used by the spyglass's deferred callback.
-_charting_tables: ChartingTables | None = None
 MIDI_JINGLE_SEA_COMPLETE = 830
 VP_SEA_COMPLETE = 5028
 VP_SEA_EVER_COMPLETE = 5029
@@ -278,17 +276,9 @@ def register_ocean_charting_locs(loc_world, tables: ChartingTables, xtea_store=N
                 f"client has xtea keys)")
 
 
-def charting_tables() -> ChartingTables:
-    """The single packed-backed catalog bound at plugin registration."""
-    if _charting_tables is None:
-        raise RuntimeError("Sailing charting tables have not been registered")
-    return _charting_tables
-
-
 def match_chart_task(task_ids: tuple[int, ...], px: int, pz: int, session, *,
-                     tolerance: int = _COORD_TOLERANCE) -> ChartDescriptor | None:
+                     tables: ChartingTables, tolerance: int = _COORD_TOLERANCE) -> ChartDescriptor | None:
     """Find the nearest uncompleted chart task, retaining the ID tie break."""
-    tables = charting_tables()
     best = None
     best_dist = 999999
     for uid in task_ids:
@@ -328,9 +318,8 @@ _CHART_TYPE_NAMES = {
 }
 
 
-def _sea_completion_count(session, task_ids: tuple[int, ...]) -> int:
+def _sea_completion_count(session, task_ids: tuple[int, ...], tables: ChartingTables) -> int:
     """Count the packed primary members using the existing saved task bits."""
-    tables = charting_tables()
     return sum(tables.by_id[uid].is_charted(session.varps) for uid in task_ids)
 
 
@@ -340,7 +329,7 @@ def _sea_completion_flag(uid: int, *, ever: bool = False) -> tuple[int, int]:
     return base + 2 * (uid >> 5), 1 << (uid & 31)
 
 
-def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
+def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x: int = 0, loc_z: int = 0):
     """Complete a sea chart task — capture-confirmed protocol.
 
     Tick sequence (all same tick as the oploc1/opnpc1):
@@ -359,7 +348,6 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
     from api.player_output.output import _flush_varps, _synth_sound
     from api.skills.skill_xp import stat_advance
 
-    tables = charting_tables()
     chart = tables.by_id.get(task_id)
     if chart is None or chart.interaction is None:
         return
@@ -400,7 +388,7 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
     sea_name = sea.name
     members = tables.charts_by_sea[sea.row_id]
     sea_total = len(members)
-    sea_done = _sea_completion_count(session, members)
+    sea_done = _sea_completion_count(session, members, tables)
     sea_just_completed = False
     mes(session, f"{sea_name} charting completion: "
                  f"<col=0090bc>{sea_done}/{sea_total}</col>")
@@ -494,7 +482,7 @@ def _sea_bonus_xp(sea_size: int) -> float:
 
 # ── Loc interaction handlers ──────────────────────────────────────
 
-def _on_chart_loc_click(session, dispatcher=None, info=None, **_):
+def _on_chart_loc_click(session, dispatcher=None, info=None, *, tables: ChartingTables, **_):
     """oploc1 on a charting loc (spyglass, crate, duck, oddity).
 
     info contains 'id' (loc id), 'x', 'z' from the interaction.
@@ -515,23 +503,23 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, **_):
     px = info.get("x", 0)
     pz = info.get("z", 0)
 
-    candidates = charting_tables().charts_by_loc.get(loc_id, ())
+    candidates = tables.charts_by_loc.get(loc_id, ())
     if not candidates:
         logger.debug(f"[{session.username}] Chart loc {loc_id} at "
                      f"({px},{pz}): no matching tasks")
         return
 
-    chart = match_chart_task(candidates, px, pz, session)
+    chart = match_chart_task(candidates, px, pz, session, tables=tables)
     if chart is None:
         from api.player_output.ui_api import mes
         # All tasks at this location are already completed
         mes(session, "You have already charted this.")
         return
 
-    _start_chart_completion(session, chart.unique_id, px, pz)
+    _start_chart_completion(session, chart.unique_id, px, pz, tables)
 
 
-def _start_chart_completion(session, task_id, px, pz):
+def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
     from api.player_output.output import _flush_varps
     from content.skills.sailing.sailing_defs import VB_BOAT_FACILITY_LOCKEDIN
     from content.skills.sailing.sailing_spyglass import release_helm_for_charting
@@ -540,7 +528,7 @@ def _start_chart_completion(session, task_id, px, pz):
     if session.varps.get_varbit(refs.varbits.busy):
         return
     if getattr(session, "worldentity_ride", None) is None:
-        _complete_chart_task(session, task_id, loc_x=px, loc_z=pz)
+        _complete_chart_task(session, task_id, tables=tables, loc_x=px, loc_z=pz)
         return
 
     context = RideContext.capture(session)
@@ -560,7 +548,7 @@ def _start_chart_completion(session, task_id, px, pz):
         s._chart_completion = None
         try:
             if context.matches(s):
-                _complete_chart_task(s, task_id, loc_x=px, loc_z=pz)
+                _complete_chart_task(s, task_id, tables=tables, loc_x=px, loc_z=pz)
         finally:
             s.varps.set_varbit(refs.varbits.busy, 0)
             _flush_varps(s)
@@ -577,7 +565,7 @@ def cancel_charting_for_save(session):
 
 # ── NPC interaction handlers ─────────────────────────────────────
 
-def _on_chart_npc_click(session, dispatcher=None, info=None, **_):
+def _on_chart_npc_click(session, dispatcher=None, info=None, *, tables: ChartingTables, **_):
     """opnpc1 on a charting NPC (mermaid guide or weather troll).
 
     info contains 'id' (npc type id), and the NPC's world position
@@ -592,19 +580,19 @@ def _on_chart_npc_click(session, dispatcher=None, info=None, **_):
     px = info.get("x", getattr(session, "x", 0))
     pz = info.get("z", getattr(session, "z", 0))
 
-    candidates = charting_tables().charts_by_npc.get(npc_id, ())
+    candidates = tables.charts_by_npc.get(npc_id, ())
     if not candidates:
         logger.debug(f"[{session.username}] Chart NPC {npc_id}: "
                      f"no matching tasks")
         return
 
-    chart = match_chart_task(candidates, px, pz, session)
+    chart = match_chart_task(candidates, px, pz, session, tables=tables)
     if chart is None:
         from api.player_output.ui_api import mes
         mes(session, "You have already charted this.")
         return
 
-    _start_chart_completion(session, chart.unique_id, px, pz)
+    _start_chart_completion(session, chart.unique_id, px, pz, tables)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -615,8 +603,7 @@ def register_charting(bus, server):
     """Wire all captain's log + charting handlers onto the event bus."""
     from api.script.script_dsl import on_if_button_id
 
-    global _charting_tables
-    tables = server.sailing_charting_tables
+    tables = server.sailing_content.charting
     if any(chart.interaction is None for chart in tables.by_id.values()):
         raise ValueError("Packed chart catalog has no supplemental interactions")
     if any(chart.view is None for chart in tables.by_id.values()
@@ -624,7 +611,6 @@ def register_charting(bus, server):
         raise ValueError("Packed chart catalog has no supplemental spyglass views")
     if set(tables.tools_by_slot) != set(ChartToolSlot):
         raise ValueError("Packed chart catalog has incomplete tool slots")
-    _charting_tables = tables
 
     # ── Captain's log item clicks (inventory held ops) ────────────
     # held_op3 (iop3 = "View-charts") on sailing_log
@@ -657,21 +643,22 @@ def register_charting(bus, server):
     # sailing_tasks), so use subscribe_if_absent to avoid collision.
     # That one oddity task will need the noticeboard handler to
     # delegate to us, or the player just uses the noticeboard normally.
+    loc_handler = partial(_on_chart_loc_click, tables=tables)
     skipped = 0
     for loc_id, ids in tables.charts_by_loc.items():
         # Spyglass locs handled by sailing_spyglass.py held_op1
         if all(tables.by_id[uid].type_table == ChartType.SPYGLASS for uid in ids):
             skipped += 1
             continue
-        if not bus.subscribe_if_absent("loc_op1", loc_id,
-                                       _on_chart_loc_click):
+        if not bus.subscribe_if_absent("loc_op1", loc_id, loc_handler):
             skipped += 1
 
     # ── Sea chart NPC interactions ────────────────────────────────
     # Register opnpc1 for mermaid guides (15155–15159) and
     # weather troll (15154).
+    npc_handler = partial(_on_chart_npc_click, tables=tables)
     for npc_id in tables.charts_by_npc:
-        bus.subscribe("npc_op1", npc_id, _on_chart_npc_click)
+        bus.subscribe("npc_op1", npc_id, npc_handler)
 
     loc_count = len(tables.charts_by_loc) - skipped
     npc_count = len(tables.charts_by_npc)

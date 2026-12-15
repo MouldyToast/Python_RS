@@ -156,7 +156,8 @@ class SailingPackedCacheTests(unittest.TestCase):
     def test_guest_disembarking_uses_packed_mooring_requirement(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
-        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        docks = load_sailing_dock_definitions(DbRepository(cache))
+        server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         dock = DOCK_BY_NAME["Buccaneers' Haven"]
         xp = xp_for_level(76) * 100
         guest = SimpleNamespace(stats={STAT_SAILING: (99, xp - 1)})
@@ -196,7 +197,8 @@ class SailingPackedCacheTests(unittest.TestCase):
     def test_guest_can_leave_at_an_already_moored_port_without_level(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
-        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        docks = load_sailing_dock_definitions(DbRepository(cache))
+        server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         dock = DOCK_BY_NAME["Catherby"]
         fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
         record = SimpleNamespace(
@@ -221,11 +223,12 @@ class SailingPackedCacheTests(unittest.TestCase):
     def test_owner_disembark_checks_packed_level_before_and_after_fade(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
-        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        docks = load_sailing_dock_definitions(DbRepository(cache))
+        server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         previous = DOCK_BY_NAME["Port Sarim"]
         for dock in (DOCK_BY_NAME["Catherby"], DOCK_BY_NAME["Buccaneers' Haven"]):
             with self.subTest(dock=dock.name):
-                level = server.sailing_dock_definitions[dock.dbrow].level_required
+                level = server.sailing_content.docks[dock.dbrow].level_required
                 xp = xp_for_level(level) * 100
                 good = (1, xp) if dock.is_mooring_point else (level, xp - 1)
                 bad = (99, xp - 1) if dock.is_mooring_point else (level - 1, xp)
@@ -464,7 +467,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
             region = alloc_boat_instance(SKIFF_TYPE)
         self.addCleanup(manager.free, region)
-        server = SimpleNamespace(sailing_facility_definitions=definitions)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=definitions))
         hs = definitions.get_hotspot("skiff", 1)
         slot = 2
         key = hotspot_varbit(slot, hs.index)
@@ -520,7 +523,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.addCleanup(cache.close)
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
-        server = SimpleNamespace(sailing_facility_definitions=definitions)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=definitions))
         values = {shipyard.VB_CUST_HOTSPOT_ID: 0, hotspot_varbit(1, 0): 15, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
             username="Owner", invs={}, player_info_state=Mock(), _shipyard_active=True,
@@ -586,8 +589,10 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
-        server = SimpleNamespace(sailing_facility_definitions=definitions,
-                                 sailing_boat_definitions=boats, packet_registry=Mock())
+        server = SimpleNamespace(
+            sailing_content=SimpleNamespace(facilities=definitions, boats=boats),
+            packet_registry=Mock(),
+        )
         manager = InstanceRegionManager(GameMapLoader(cache))
         with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
             region = alloc_boat_instance(SLOOP_TYPE)
@@ -723,7 +728,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             sailing_region=SimpleNamespace(base_x=6432, base_z=32), sailing_data_slot=2, varps=varps,
             player_info_state=Mock(), _trim_gust_active=True,
         )
-        server = SimpleNamespace(sailing_boat_parts=catalog)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(boat_parts=catalog))
         with (
             patch("api.player_output.output._send"),
             patch("api.skills.skill_xp.stat_advance") as advance,
@@ -824,9 +829,12 @@ class SailingPackedCacheTests(unittest.TestCase):
         restored._shipyard_dock = dock
         restored._shipyard_boat_slot = 2
         server = SimpleNamespace(
-            sailing_boat_definitions=boats, sailing_appearance_tables=appearance,
-            sailing_facility_definitions=facilities,
-            sailing_boat_parts=load_sailing_boat_parts(db, boats),
+            sailing_content=SimpleNamespace(
+                boats=boats,
+                appearance=appearance,
+                facilities=facilities,
+                boat_parts=load_sailing_boat_parts(db, boats),
+            ),
         )
         with (patch.object(shipyard, "_flush_varps"),
               patch.object(shipyard, "telejump"),
@@ -912,7 +920,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.addCleanup(cache.close)
         db = DbRepository(cache)
         definitions = load_sailing_boat_parts(db, load_sailing_boat_definitions(db))
-        server = SimpleNamespace(sailing_boat_parts=definitions)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(boat_parts=definitions))
         first_hp_bit, _ = boat_hp_varbits(1)
         hp_bit, _ = boat_hp_varbits(2)
         values = {first_hp_bit: 20, hp_bit: 45,
@@ -957,7 +965,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         mast = parts[0].upgrades["sails"][2]
         self.assertEqual((mast.row_id, mast.loc_id, mast.cloth_loc_id), (8301, 59532, 29507))
         self.assertEqual(mast.materials, ((6333, 5), (1539, 20), (31475, 5)))
-        server = SimpleNamespace(sailing_boat_parts=parts, sailing_facility_definitions=facilities)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(boat_parts=parts, facilities=facilities))
         values = {boat_slot_varbit(1, _SLOT_SAIL): 1, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=RAFT_TYPE,
@@ -1238,8 +1246,10 @@ class SailingPackedCacheTests(unittest.TestCase):
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(
-            sailing_boat_parts=parts,
-            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_content=SimpleNamespace(
+                boat_parts=parts,
+                facilities=load_sailing_facility_definitions(db, boats),
+            ),
         )
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
         old = SimpleNamespace(base_x=6432, base_z=32, contains=lambda x, z: True)
@@ -1343,8 +1353,10 @@ class SailingPackedCacheTests(unittest.TestCase):
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(
-            sailing_boat_parts=parts,
-            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_content=SimpleNamespace(
+                boat_parts=parts,
+                facilities=load_sailing_facility_definitions(db, boats),
+            ),
         )
         self.assertEqual([len(parts[i].upgrades["sail_pattern"]) for i in range(3)], [10, 10, 10])
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1, sail_pattern_varbit(1): 3}

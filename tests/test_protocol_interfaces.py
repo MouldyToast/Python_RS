@@ -181,8 +181,10 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, set_varp=Mock())
         self.session.username = "rider"
         whitelist = SailingCargoWhitelist(frozenset(), frozenset())
-        server = SimpleNamespace(sailing_cargo_whitelist=whitelist, obj_types={},
-                                 sailing_port_task_tables=SimpleNamespace(cargo_item_ids=frozenset()))
+        server = SimpleNamespace(obj_types={}, sailing_content=SimpleNamespace(
+            cargo_whitelist=whitelist,
+            port_tasks=SimpleNamespace(cargo_item_ids=frozenset()),
+        ))
         with patch("content.skills.sailing.sailing_cargo_hold._flush_varps"):
             _on_main_withdraw(self.session, server, op=3, sub=1)
         self.assertEqual(legacy[1], (995, 90))

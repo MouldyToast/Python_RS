@@ -70,21 +70,20 @@ class ChartingValidationTests(unittest.TestCase):
             player_info_state=Mock(),
         )
         with ExitStack() as stack:
-            stack.enter_context(patch.object(charting, "_charting_tables", tables))
             mes = stack.enter_context(patch("api.player_output.ui_api.mes"))
             script = stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
             stack.enter_context(patch("api.player_output.ui_api._open_sub"))
             for name in ("_flush_varps", "_synth_sound", "_send"):
                 stack.enter_context(patch("api.player_output.output." + name))
             xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
-            charting._complete_chart_task(session, 2)
+            charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(bits, {})
             self.assertEqual(words, {5016: 6, 5028: 5, 5029: 5})
             self.assertTrue(any("Example region" in call.args[1] and "1/1" in call.args[1]
                                 for call in mes.call_args_list))
             self.assertTrue(any("Example" in call.args for call in script.call_args_list))
             self.assertEqual(xp.call_count, 2)
-            charting._complete_chart_task(session, 2)
+            charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(xp.call_count, 2)
 
     def test_missing_and_duplicate_typed_links_rejected(self):
@@ -223,12 +222,11 @@ class PackedChartingTests(unittest.TestCase):
             worldentity_ride=(9, *chart.interaction.location, 0),
             varps=PlayerVarps(self.varbit_store),
         )
-        with patch.object(charting, "_charting_tables", tables):
-            uid, selected = sailing_spyglass._find_nearby_spyglass_task(session)
-            self.assertEqual(uid, 2)
-            self.assertIs(selected, chart)
-            chart.mark_charted(session.varps)
-            self.assertNotEqual(sailing_spyglass._find_nearby_spyglass_task(session)[0], 2)
+        uid, selected = sailing_spyglass._find_nearby_spyglass_task(session, tables)
+        self.assertEqual(uid, 2)
+        self.assertIs(selected, chart)
+        chart.mark_charted(session.varps)
+        self.assertNotEqual(sailing_spyglass._find_nearby_spyglass_task(session, tables)[0], 2)
         # A distinct per-interaction level must not be silently replaced
         # by the packed sea's recommended level.
         chart = tables.by_id[6]
@@ -255,20 +253,19 @@ class PackedChartingTests(unittest.TestCase):
         bus = EventBus()
         noticeboard = Mock()
         bus.subscribe("loc_op1", 60287, noticeboard)
-        with patch.object(charting, "_charting_tables", None):
-            charting.register_charting(bus, SimpleNamespace(sailing_charting_tables=self.data))
-            self.assertIs(charting.charting_tables(), self.data)
-            self.assertFalse(bus.contains("loc_op1", 59281))  # spyglass item owns this
-            for loc, ids in self.data.charts_by_loc.items():
-                if any(self.data.by_id[uid].type_table != ChartType.SPYGLASS for uid in ids):
-                    self.assertTrue(bus.contains("loc_op1", loc))
-            for npc in self.data.charts_by_npc:
-                self.assertTrue(bus.contains("npc_op1", npc))
-            self.assertTrue(bus.publish("loc_op1", 60287))
-            noticeboard.assert_called_once()
-            loc_world = Mock()
-            charting.register_ocean_charting_locs(loc_world, self.data)
-            self.assertEqual(loc_world.loc_add.call_count, 270)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(charting=self.data))
+        charting.register_charting(bus, server)
+        self.assertFalse(bus.contains("loc_op1", 59281))  # spyglass item owns this
+        for loc, ids in self.data.charts_by_loc.items():
+            if any(self.data.by_id[uid].type_table != ChartType.SPYGLASS for uid in ids):
+                self.assertTrue(bus.contains("loc_op1", loc))
+        for npc in self.data.charts_by_npc:
+            self.assertTrue(bus.contains("npc_op1", npc))
+        self.assertTrue(bus.publish("loc_op1", 60287))
+        noticeboard.assert_called_once()
+        loc_world = Mock()
+        charting.register_ocean_charting_locs(loc_world, self.data)
+        self.assertEqual(loc_world.loc_add.call_count, 270)
 
     def test_tool_item_refs(self):
         items = set(self.config_index.group_file_ids[10])
@@ -289,7 +286,7 @@ class PackedChartingTests(unittest.TestCase):
         tools = dict(self.data.tools_by_slot)
         tools[1] = replace(tools[1], items=(1234,))
         tables = replace(self.data, tools_by_slot=tools)
-        server = SimpleNamespace(sailing_charting_tables=tables, obj_types={})
+        server = SimpleNamespace(sailing_content=SimpleNamespace(charting=tables), obj_types={})
         bus = EventBus()
         sailing_spyglass.register_spyglass(bus, server)
         self.assertTrue(bus.contains("held_op1", 1234))

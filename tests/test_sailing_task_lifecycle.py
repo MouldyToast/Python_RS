@@ -34,8 +34,9 @@ class TaskLifecycleTests(unittest.TestCase):
                                        by_row={101: self.task, 102: self.other},
                                        rows_by_starting_port={30: (101, 102)},
                                        cargo_item_ids=frozenset({700, 701}))
-        self.server = SimpleNamespace(sailing_port_task_tables=self.catalog,
-                                      sailing_ledger_loc_ids=frozenset({1234, 1235}))
+        self.server = SimpleNamespace(sailing_content=SimpleNamespace(
+            port_tasks=self.catalog, ledger_loc_ids=frozenset({1234, 1235}),
+        ))
         self.worn = get_inv(self.session, tasks.INV_WORN)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
@@ -52,7 +53,6 @@ class TaskLifecycleTests(unittest.TestCase):
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
         stack.enter_context(patch.object(tasks, "_show_objectbox"))
-        stack.enter_context(patch.object(tasks, "_task_tables", self.catalog))
         stack.enter_context(patch.object(tasks, "_DOCK_BY_LEDGER", {99: self.dock}))
 
     def slot(self, index=0):
@@ -64,12 +64,14 @@ class TaskLifecycleTests(unittest.TestCase):
         self.bits[fields["taken"]] = taken
 
     def board(self):
-        tasks.open_task_board(self.session, self.dock)
+        tasks.open_task_board(self.session, self.dock, self.catalog)
         self.assertIn(tasks.IF_NOTICEBOARD, self.session.open_modal_ifaces)
 
     def select(self, dbrow=101):
         index = self.session._task_board_dbrows.index(dbrow)
-        tasks._on_task_board_click(self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE)
+        tasks._on_task_board_click(
+            self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE, tables=self.catalog,
+        )
         return self.session.pending_count_input
 
     def carry(self, obj=700):
@@ -81,15 +83,20 @@ class TaskLifecycleTests(unittest.TestCase):
 
     def test_registered_noticeboard_consumes_server_catalog(self):
         bus = EventBus()
-        with (patch.object(tasks, "_task_tables", None),
-              patch.object(tasks, "_DOCK_BY_NOTICEBOARD", {77: self.dock}),
-              patch("api.player_output.dialogs.register_pausebutton_handler")):
+        with patch.object(tasks, "_DOCK_BY_NOTICEBOARD", {77: self.dock}):
             tasks.register_tasks(bus, self.server)
-            self.assertIs(tasks._task_tables, self.catalog)
+            other_server = SimpleNamespace(sailing_content=SimpleNamespace(
+                port_tasks=SimpleNamespace(rows_by_starting_port={}), ledger_loc_ids=(),
+            ))
+            tasks.register_tasks(EventBus(), other_server)
             self.assertTrue(bus.publish("loc_op1", 77, session=self.session,
                                         dispatcher=None, info={"id": 77}))
             self.assertEqual(set(self.session._task_board_dbrows) - {0}, {101, 102})
-            self.select()(1)
+            index = self.session._task_board_dbrows.index(101)
+            key = (tasks.IF_NOTICEBOARD << 16) | tasks.COMP_NOTICEBOARD_LIST[1]
+            self.assertTrue(bus.publish("if_button", key, session=self.session,
+                                        op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE))
+            self.session.pending_count_input(1)
             self.assertEqual(self.slot().task_id, 10)
 
     def test_missing_or_bounty_cargo_cannot_enter_courier_path(self):
@@ -101,7 +108,7 @@ class TaskLifecycleTests(unittest.TestCase):
         ):
             self.catalog.by_id[task.task_id] = task
             self.start(task_id=task.task_id)
-            self.assertIsNone(tasks._active_task_for_dock(self.session, 30, "cargo"))
+            self.assertIsNone(tasks._active_task_for_dock(self.session, 30, "cargo", tables=self.catalog))
             tasks._do_cargo_pickup(self.session, self.server, task.task_id, task, 0)
             self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
             self.assertEqual(self.slot().taken, 0)
@@ -198,7 +205,8 @@ class TaskLifecycleTests(unittest.TestCase):
         dock = SimpleNamespace(dbrow=task.ending_port)
         self.start(task_id=task.task_id, taken=1)
         self.carry(task.cargo_item_id)
-        with patch.object(tasks, "_task_tables", catalog), patch.object(tasks, "_DOCK_BY_LEDGER", {99: dock}):
+        self.server.sailing_content.port_tasks = catalog
+        with patch.object(tasks, "_DOCK_BY_LEDGER", {99: dock}):
             tasks._on_ledger_click(self.session, None, {"id": 99}, self.server)
             commit = self.queue.call_args.args[2]
             commit(self.session)

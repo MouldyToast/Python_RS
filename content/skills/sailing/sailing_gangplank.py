@@ -285,13 +285,13 @@ def _board_boat_of(session, dock, server, name):
     if owner is None or owner is session or not is_visible_to(owner, session):
         mes(session, "That player is offline, or has privacy mode enabled.")
         return
-    reason, _ = guest_refusal(session, owner, dock, server.sailing_boat_definitions)
+    reason, _ = guest_refusal(session, owner, dock, server.sailing_content.boats)
     if reason:
         mesbox(session, _GUEST_REFUSALS[reason], None)
         return
 
     def board(guest):
-        reason, record = guest_refusal(guest, owner, dock, server.sailing_boat_definitions)
+        reason, record = guest_refusal(guest, owner, dock, server.sailing_content.boats)
         if not getattr(owner, "logged_in", False):
             reason = "not-aboard"
         if not _near_dock(guest, dock):
@@ -330,14 +330,14 @@ def _enter_guest_deck(session, owner, record, dock, server):
         if getattr(guest, "sailing_guest_boat", None) is not record:
             return
         slot = getattr(owner, "sailing_data_slot", 1)
-        parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+        parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
         fitted_parts = parts.fitted(owner.varps, slot)
         part_stats = fitted_parts.stats()
         _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
                             data_slot=slot, source_varps=owner.varps,
-                            boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
-                            name_word_limits=server.sailing_appearance_tables.name_word_limits,
-                            facility_definitions=server.sailing_facility_definitions,
+                            boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                            name_word_limits=server.sailing_content.appearance.name_word_limits,
+                            facility_definitions=server.sailing_content.facilities,
                             fitted_parts=fitted_parts, guest_count=1 + len(record.guests))
         sync_cosmetic_sidepanel(guest.varps, fitted_parts)
         _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
@@ -375,7 +375,7 @@ def _disembark_guest(session, record, dock, server):
                 or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
             return "You can't disembark here."
         if dock.is_mooring_point:
-            requirement = unmet_dock_level(guest, dock, server.sailing_dock_definitions)
+            requirement = unmet_dock_level(guest, dock, server.sailing_content.docks)
             if requirement is not None:
                 return f"You need a Sailing level of {requirement} to disembark here."
         return None
@@ -503,7 +503,7 @@ def _board_tick1(session, server):
     dest_x, dest_z, dest_level = boat_type.board_dest
 
     data_slot = getattr(session, "sailing_data_slot", 1)
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     fitted_parts = parts.fitted(session.varps, data_slot)
     part_stats = fitted_parts.stats()
     boat_type = parts.spec_for(boat_type, fitted_parts)
@@ -547,13 +547,13 @@ def _board_tick1(session, server):
     mes(session, "You board your boat.")
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot,
-                        boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
-                        name_word_limits=server.sailing_appearance_tables.name_word_limits,
-                        facility_definitions=server.sailing_facility_definitions,
+                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_content.appearance.name_word_limits,
+                        facility_definitions=server.sailing_content.facilities,
                         fitted_parts=fitted_parts)
     sync_cosmetic_sidepanel(session.varps, fitted_parts)
     if reused is None:
-        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
+        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
                                     acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=pose,
                                     world_entity_types=server.world_entity_types)
     else:
@@ -694,7 +694,7 @@ def _disembark(session, info, server):
             return "The boat isn't close enough for you to be able to disembark here."
         # Returning to the boat's existing dock does not require unlocking it again.
         if getattr(s, "sailing_dock", None) != clicked_dock:
-            requirement = unmet_dock_level(s, clicked_dock, server.sailing_dock_definitions)
+            requirement = unmet_dock_level(s, clicked_dock, server.sailing_content.docks)
             if requirement is not None:
                 return f"You need a Sailing level of {requirement} to disembark here."
         return None
@@ -1062,7 +1062,7 @@ def _login_embark_tick1(session, server):
     from content.skills.sailing.sailing_defs import DOCK_BY_NAME
 
     boat_type = resolve_boat_type(saved.type)
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     fitted_parts = parts.fitted(session.varps, saved.slot)
     part_stats = fitted_parts.stats()
     boat_type = parts.spec_for(boat_type, fitted_parts)
@@ -1088,9 +1088,9 @@ def _login_embark_tick1(session, server):
     world = getattr(server, "world_id", 387)
     _set_aboard_varbits(session, world, boat_type, dock,
                         pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
-                        boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
-                        name_word_limits=server.sailing_appearance_tables.name_word_limits,
-                        facility_definitions=server.sailing_facility_definitions,
+                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_content.appearance.name_word_limits,
+                        facility_definitions=server.sailing_content.facilities,
                         fitted_parts=fitted_parts)
     sync_cosmetic_sidepanel(session.varps, fitted_parts)
     _flush_varps(session)
@@ -1105,7 +1105,7 @@ def _login_embark_tick1(session, server):
                                 pose_fx >> 7,
                                 pose_fz >> 7,
                                 dock.level)
-    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
+    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
                                 acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=(pose_fx, pose_fz, pose_ang),
                                 world_entity_types=server.world_entity_types)
     # Real game always restores to board_dest, not the saved deck
@@ -1379,7 +1379,7 @@ class SailingGangplankScript(PluginScript):
         from content.skills.sailing.sailing_charting import (
             register_ocean_charting_locs,
         )
-        register_ocean_charting_locs(server.loc_world, server.sailing_charting_tables,
+        register_ocean_charting_locs(server.loc_world, server.sailing_content.charting,
                                      xtea_store=server.xtea_store)
 
         # S2: persistence + login-aboard restore + logout region free

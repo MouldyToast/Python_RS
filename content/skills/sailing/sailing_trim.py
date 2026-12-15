@@ -140,7 +140,7 @@ def handle_trim(session, info, server):
     if not getattr(session, "_trim_gust_active", False):
         return  # no gust active — op shouldn't be available
 
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
     _, mast = parts.fitted_part(session.varps, getattr(session, "sailing_data_slot", 1), "sails")
     sail = boat_type.sail
     cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
