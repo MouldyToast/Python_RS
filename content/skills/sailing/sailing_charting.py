@@ -31,7 +31,7 @@ logger = logging.getLogger("rsprox.sailing.charting")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
-from api.sailing.ride_context import RideContext
+from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
 
 # Bound once from the configured cache at plugin registration, including

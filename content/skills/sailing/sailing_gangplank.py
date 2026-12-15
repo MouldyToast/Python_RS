@@ -50,15 +50,14 @@ from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
-from api.sailing.boat_health import current_boat_hp, sync_boat_hp
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
     moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
 )
 from api.sailing.sailing_state import (
-    BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
-    previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name,
+    BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
+    previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name, sync_boat_hp,
 )
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,

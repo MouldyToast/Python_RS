@@ -10,15 +10,16 @@ from unittest.mock import Mock, patch
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
-from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
+from api.sailing.sailing_state import (
+    BoatLocation, boat_hp_varbits, get_sailing_state, saved_boat_name, set_saved_boat_name, store_boat_hp,
+)
 from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, _SLOT_FACILITIES_UNALT,
-    boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
+    boat_slot_varbit, hotspot_varbit,
 )
 from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
-from api.sailing.boat_health import stored_max_hp_varbit, store_boat_hp
 from content import bank as bank_content
 from engine.events.event_bus import EventBus
 
@@ -36,8 +37,9 @@ class ShipyardServiceTests(unittest.TestCase):
     def setUp(self):
         self.model = SimpleNamespace(key="raft", stats={})
         self.owned = boat_slot_varbit(2, _SLOT_OWNED)
-        self.hp = stored_boat_hp_varbit(2)
-        self.bits = {self.owned: 1, self.hp: 10, stored_boat_hp_varbit(1): 5}
+        self.first_hp, _ = boat_hp_varbits(1)
+        self.hp, self.max_hp = boat_hp_varbits(2)
+        self.bits = {self.owned: 1, self.hp: 10, self.first_hp: 5}
         self.varps = {}
         self.region = object()
         self.session = SimpleNamespace(
@@ -301,7 +303,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertIsNone(self.inventory[0])
         self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], entry.type_id)
-        self.assertEqual(self.bits[stored_boat_hp_varbit(1)], 80)
+        self.assertEqual(self.bits[self.first_hp], 80)
         boat = get_sailing_state(self.session).boats[1]
         self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", dock.name)))
 
@@ -365,8 +367,8 @@ class ShipyardServiceTests(unittest.TestCase):
         confirm(2)
         confirm(2)
         self.assertEqual(self.bits[self.hp], 30)
-        self.assertEqual(self.bits[stored_max_hp_varbit(2)], 30)
-        self.assertEqual(self.bits[stored_boat_hp_varbit(1)], 5)
+        self.assertEqual(self.bits[self.max_hp], 30)
+        self.assertEqual(self.bits[self.first_hp], 5)
         self.assertEqual(self.bits[shop.VB_SIDEPANEL_HP], 30)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], 1000)

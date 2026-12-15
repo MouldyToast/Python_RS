@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
-from api.sailing.ride_context import RideContext
+from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartType, ChartToolSlot, SpyglassView
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,

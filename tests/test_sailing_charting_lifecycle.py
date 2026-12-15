@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from api.sailing.ride_context import RideContext
+from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType, SpyglassShot, SpyglassView
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
 from content.skills.sailing.sailing_gangplank import SailingPersistence
@@ -71,6 +71,8 @@ class ChartingLifecycleTests(unittest.TestCase):
 
     def test_ride_context_rejects_recycled_index_and_changed_level(self):
         context = RideContext.capture(self.session)
+        self.assertTrue(context.matches(self.session))
+        self.session.worldentity_ride = (9, 101, 200, 0)
         self.assertTrue(context.matches(self.session))
         self.session.worldentity_ride = (9, 101, 200, 1)
         self.assertFalse(context.matches(self.session))
@@ -162,6 +164,16 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.restore_tabs.assert_called_once()
         self.hide.assert_called_with(self.session, False)
         self.close.assert_called_once()
+
+    def test_spyglass_aborts_when_the_same_index_is_reallocated(self):
+        self.enter_cutscene()
+        self.records[9] = SimpleNamespace(allocation=object())
+        self.advance()
+        self.complete.assert_not_called()
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.assertEqual(self.bits[spy.VB_FOV_CLAMP], 2)
+        self.restore_tabs.assert_called_once()
 
     def test_spyglass_aborts_if_hull_moves_out_of_original_range(self):
         self.spy_start()

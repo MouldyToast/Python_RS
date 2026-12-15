@@ -56,12 +56,11 @@ from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
-from api.sailing.boat_health import current_boat_hp, store_boat_hp, sync_boat_hp
 from api.sailing.shipyard_shop import INV_SHIPYARD_SHOP, SHOP_NAME
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
-    BoatLocation, boat_type_for_slot, get_sailing_state, owns_slot, previous_boat_slot, saved_boat_name,
-    set_saved_boat_name, sync_boarded_boat_name,
+    BoatLocation, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot, previous_boat_slot,
+    saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
 from api.stats.stats import STAT_SAILING, xp_for_level
 from content.skills.sailing.sailing_sidepanel import set_sidepanel_events

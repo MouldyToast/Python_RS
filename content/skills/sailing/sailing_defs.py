@@ -94,7 +94,6 @@ VB_BOAT_SPAWNED             = refs.varbits.sailing_boat_spawned
 VB_BOAT_SPAWNED_ANGLE       = refs.varbits.sailing_boat_spawned_angle
 VB_BOAT_SPAWNED_FINEX       = refs.varbits.sailing_boat_spawned_finex
 VB_BOAT_SPAWNED_FINEZ       = refs.varbits.sailing_boat_spawned_finez
-VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp
 VB_SAILING_INTRO            = refs.varbits.sailing_intro
 
 # — Helm / facility state —
@@ -304,11 +303,6 @@ def sail_pattern_varbit(slot: int) -> int:
     """The five saved sail patterns use their own contiguous varbit family."""
     assert 1 <= slot <= 5
     return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
-
-
-def stored_boat_hp_varbit(slot: int) -> int:
-    """Stored current HP for a player boat slot, in the separate HP varbit family."""
-    return VB_BOAT_1_STORED_HP + slot - 1
 
 
 def boat_slot_varbit(slot: int, offset: int) -> int:

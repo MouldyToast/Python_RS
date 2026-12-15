@@ -1,8 +1,12 @@
-"""Owned boat identity and saved locations, following TSPS SailingState.ts (85d18d1)."""
+"""Owned boat identity, saved locations and per-slot varps.
+
+Health projection follows TSPS BoatVarbits.Sailing.js at 62775a1694d0.
+"""
 
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
+from api.config import refs
 from api.sailing.boat_movement import ANGLE_UNITS
 from content.skills.sailing.sailing_defs import (
     BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
@@ -146,6 +150,40 @@ def sync_boarded_boat_name(varps, words, word_limits):
     """
     for bit, word, limit in zip(_BOARDED_NAME_BITS, words, word_limits, strict=True):
         varps.set_varbit(bit, word if 0 <= word <= limit else 0)
+
+
+def boat_hp_varbits(slot: int) -> tuple[int, int]:
+    """The packed current and maximum HP varbits for a saved boat slot."""
+    if not 1 <= slot <= 5:
+        raise ValueError("invalid boat slot")
+    return (refs.varbits.sailing_boat_1_stored_hp + slot - 1,
+            refs.varbits.sailing_boat_1_stored_maxhp + slot - 1)
+
+
+def current_boat_hp(varps, slot, fitted_max):
+    hp_bit, max_hp_bit = boat_hp_varbits(slot)
+    current = varps.get_varbit(hp_bit)
+    previous_max = varps.get_varbit(max_hp_bit)
+    if previous_max <= 0:
+        # Old saves wrote current HP after repairs and left max HP unset.
+        # An untouched slot starts at its fitted maximum.
+        return min(current, fitted_max) if current > 0 else fitted_max
+    damage = max(0, previous_max - current)
+    return max(0, fitted_max - damage)
+
+
+def store_boat_hp(varps, slot, current, fitted_max):
+    if not 0 <= current <= fitted_max or fitted_max <= 0:
+        raise ValueError("invalid boat health")
+    hp_bit, max_hp_bit = boat_hp_varbits(slot)
+    varps.set_varbit(hp_bit, current)
+    varps.set_varbit(max_hp_bit, fitted_max)
+
+
+def sync_boat_hp(varps, slot, fitted_max, *, new_boat=False):
+    current = fitted_max if new_boat else current_boat_hp(varps, slot, fitted_max)
+    store_boat_hp(varps, slot, current, fitted_max)
+    return current
 
 
 def _legacy_active_slot(session):

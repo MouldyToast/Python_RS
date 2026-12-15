@@ -15,20 +15,21 @@ from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db
 from api.config import refs
 from api.instances.world_entity_scene import WorldEntityScene
 from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
-from api.sailing.boat_health import store_boat_hp, stored_max_hp_varbit
 from api.sailing.appearance_tables import load_sailing_appearance_tables
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, load_sailing_cargo_whitelist
 from api.sailing.boat_scene import dock_pose
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DOCK_LIST, load_sailing_dock_definitions, validate_shipwright_npcs
 from api.sailing.facility_definitions import load_sailing_facility_definitions
-from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
+from api.sailing.sailing_state import (
+    BoatLocation, boat_hp_varbits, current_boat_hp, get_sailing_state, saved_boat_name, set_saved_boat_name, store_boat_hp,
+)
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP, VB_SIDEPANEL_HP_MAX,
     VB_BUSY, VB_MINIMAP_STATE,
     VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
-    boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
+    boat_slot_varbit, hotspot_varbit, sail_pattern_varbit,
 )
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -759,8 +760,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(definitions[2].fitted(varps, 2),
                          definitions[2].fitted(varps, 1))
 
-    def test_saved_name_indices_survive_first_acquisition_relog_guest_and_preview(self):
-
+    def test_saved_names_and_health_survive_first_acquisition_relog_guest_and_preview(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
@@ -794,21 +794,28 @@ class SailingPackedCacheTests(unittest.TestCase):
         set_saved_boat_name(owner.varps, 1, original)
         set_saved_boat_name(owner.varps, 2, other)
         owner.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
+        store_boat_hp(owner.varps, 2, 11, 20)
         repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
         repository.save(owner.username, {"varps": owner.varps.varps})
         restored = SimpleNamespace(username="Owner", varps=PlayerVarps(varbits))
         loader = AccountLoader(repository)
         self.assertTrue(loader.apply_varps(restored, loader.load(restored.username)))
-        for slot, expected in ((2, other), (1, original)):
+        for slot, expected, hp in ((2, other, 11), (1, original, 20)):
             board(restored, slot)
             self.assertEqual(projected(restored), expected)
+            self.assertEqual(restored.varps.get_varbit(VB_SIDEPANEL_HP), hp)
             self.assertEqual(saved_boat_name(restored.varps, 1), original)
             self.assertEqual(saved_boat_name(restored.varps, 2), other)
 
         guest = SimpleNamespace(username="Guest", varps=PlayerVarps(varbits))
         set_saved_boat_name(guest.varps, 2, (0, 1, 1))
+        store_boat_hp(guest.varps, 2, 17, 20)
         board(guest, 2, guest_count=2, source_varps=restored.varps)
         self.assertEqual(projected(guest), other)
+        self.assertEqual(guest.varps.get_varbit(VB_SIDEPANEL_HP), 11)
+        self.assertEqual(guest.varps.get_varbit(VB_SIDEPANEL_HP_MAX), 20)
+        self.assertEqual(current_boat_hp(guest.varps, 2, 20), 17)
+        self.assertEqual(current_boat_hp(restored.varps, 2, 20), 11)
         self.assertEqual(saved_boat_name(guest.varps, 2), (0, 1, 1))
         self.assertFalse(guest.varps.get_varbit(boat_slot_varbit(2, _SLOT_OWNED)))
 
@@ -830,6 +837,7 @@ class SailingPackedCacheTests(unittest.TestCase):
               patch("api.sailing.boarding.despawn_moored_boat"),
               patch("net.worldentity_info.reset_tracker")):
             shipyard._shipyard_teleport(restored, server)
+        self.assertEqual(restored.varps.get_varbit(VB_SIDEPANEL_HP), 11)
         self.assertEqual(projected(restored), other)
         self.assertEqual(saved_boat_name(restored.varps, 2), other)
         self.assertEqual(saved_boat_name(restored.varps, 1), original)
@@ -905,7 +913,9 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_boat_parts(db, load_sailing_boat_definitions(db))
         server = SimpleNamespace(sailing_boat_parts=definitions)
-        values = {stored_boat_hp_varbit(1): 20, stored_boat_hp_varbit(2): 45,
+        first_hp_bit, _ = boat_hp_varbits(1)
+        hp_bit, _ = boat_hp_varbits(2)
+        values = {first_hp_bit: 20, hp_bit: 45,
                   boat_slot_varbit(2, _SLOT_OWNED): 1,
                   boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
         session = SimpleNamespace(
@@ -933,8 +943,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             confirm(1)
             confirm(1)
         self.assertEqual(backpack[0], (995, 20000 - (360 - 45) * 50))
-        self.assertEqual(values[stored_boat_hp_varbit(1)], 20)
-        self.assertEqual(values[stored_boat_hp_varbit(2)], 360)
+        self.assertEqual(values[first_hp_bit], 20)
+        self.assertEqual(values[hp_bit], 360)
         self.assertEqual(values[VB_SIDEPANEL_HP], 360)
 
     def test_shipyard_sail_build_spends_cache_materials_and_updates_only_the_selected_boat(self):
@@ -1245,6 +1255,8 @@ class SailingPackedCacheTests(unittest.TestCase):
         )
         fitted = parts[1].fitted(session.varps, 2)
         original_max = fitted.stats().hitpoints
+        first_hp_bit, _ = boat_hp_varbits(1)
+        hp_bit, max_hp_bit = boat_hp_varbits(2)
         store_boat_hp(session.varps, 1, original_max, original_max)
         store_boat_hp(session.varps, 2, original_max - 12, original_max)
         session._shipyard_boat_type = parts[1].spec_for(SKIFF_TYPE, fitted)
@@ -1299,14 +1311,14 @@ class SailingPackedCacheTests(unittest.TestCase):
                     active_region = session._shipyard_region
                     session._shipyard_region = old
                     update_preview(session)
-                    self.assertEqual(values[stored_max_hp_varbit(2)], original_max)
+                    self.assertEqual(values[max_hp_bit], original_max)
                     session._shipyard_region = active_region
                 update_preview(session)
                 maximum = parts[1].fitted(session.varps, 2).stats().hitpoints
                 damage = 12 if damaged_hull else 0
-                self.assertEqual(values[stored_max_hp_varbit(2)], maximum)
-                self.assertEqual(values[stored_boat_hp_varbit(2)], maximum - damage)
-                self.assertEqual(values[stored_boat_hp_varbit(1)], original_max)
+                self.assertEqual(values[max_hp_bit], maximum)
+                self.assertEqual(values[hp_bit], maximum - damage)
+                self.assertEqual(values[first_hp_bit], original_max)
                 if damaged_hull:
                     store_boat_hp(session.varps, 2, maximum, maximum)
                 xp.assert_called_with(session, STAT_CONSTRUCTION, option.construction_xp)
