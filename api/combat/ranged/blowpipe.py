@@ -4,21 +4,27 @@ from dataclasses import dataclass
 import random
 
 from api.combat.ranged.ammo_recovery import avas_recovery
-from api.combat.ranged.ranged_data import DART_AMMUNITION
+from api.combat.ranged.ranged_data import DART_AMMUNITION, load_ranged_registrations
 from engine.game.item import item_meta, item_stack
 
-LIMIT = 16383
-SCALES = 12934
+_registrations = load_ranged_registrations()
+_config = _registrations["blowpipe"]
+LIMIT = _config["capacity"]
+SCALES = _config["scaleItem"]["id"]
 STATE_KEY = "toxic-blowpipe"
+REJECTED_POISONED_DARTS = tuple(row["id"] for row in _config["rejectedPoisonedDarts"])
 
-# Base darts in ToxicBlowpipe.plugin.js, with the RangedData.ts projectile.
+# Preserve the original plugin's ascending dart-strength registration order.
+_dart_rows = sorted(
+    (row for row in _registrations["ammunition"] if "blowpipeStrength" in row),
+    key=lambda row: row["blowpipeStrength"],
+)
 DARTS = {
-    item_id: (strength, DART_AMMUNITION[item_id].projectile_id)
-    for item_id, strength in (
-        (806, 1), (807, 2), (808, 3), (3093, 6), (809, 9),
-        (810, 17), (811, 26), (25849, 28), (11230, 35),
-    )
+    row["id"]: (row["blowpipeStrength"], DART_AMMUNITION[row["id"]].projectile_id)
+    for row in _dart_rows
 }
+if DARTS.keys() != DART_AMMUNITION.keys():
+    raise ValueError("Blowpipe dart strengths must cover the registered base darts")
 
 
 @dataclass(frozen=True)
@@ -32,15 +38,22 @@ class Blowpipe:
     strength_bonus: int
 
 
-PIPES = {
-    item_id: pipe
-    for pipe in (
-        Blowpipe(12924, 12926, "Toxic blowpipe", True, True, 30, 20),
-        Blowpipe(28687, 28688, "Toxic blowpipe", True, True, 30, 20),
-        Blowpipe(30373, 30374, "Drygore blowpipe", False, False, 50, 10),
-    )
-    for item_id in (pipe.empty, pipe.charged)
-}
+def _load_pipes():
+    pipes = {}
+    for kind in _config["kinds"]:
+        for variant in kind["pairs"]:
+            pipe = Blowpipe(
+                variant["empty"]["id"], variant["charged"]["id"], kind["name"],
+                kind["usesScales"], kind["venomous"], kind["attackBonus"], kind["strengthBonus"],
+            )
+            for item_id in (pipe.empty, pipe.charged):
+                if item_id in pipes:
+                    raise ValueError(f"Duplicate blowpipe registration: {item_id}")
+                pipes[item_id] = pipe
+    return pipes
+
+
+PIPES = _load_pipes()
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 
@@ -27,12 +28,18 @@ class RangedWeapon:
         return self.ammunition_ids == {weapon_id}
 
 
-def _load_registrations():
+@cache
+def load_ranged_registrations():
+    """Read the shared revision-243 ranged catalogue once for its owning resolvers."""
     with RANGED_REGISTRATIONS_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
     if (data["revision"], data["cache"]) != (243, 2796):
         raise ValueError("Ranged registrations require revision 243/cache 2796")
+    return data
 
+
+def _load_registrations():
+    data = load_ranged_registrations()
     ammunition = {kind: {} for kind in ("normal", "dart", "ascension", "crystal")}
     seen = set()
     for row in data["ammunition"]:

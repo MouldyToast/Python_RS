@@ -134,10 +134,45 @@ differ. Equipment still prefers Ascension and registered ammo, then
 legacy symbols. The raw legacy data and its separate compatibility
 lookup remain intact until removal is independently justified.
 
+## Blowpipe and ammunition recovery
+
+The existing `ranged-registrations.json` also owns:
+- The nine loaded-dart strengths on their original ammunition rows; each
+  projectile is still resolved from the shared dart registration.
+- Three blowpipe empty/charged pairs (six item IDs), grouped by toxic
+  or Drygore kind with their existing attack and strength bonuses,
+  scale and venom flags, the existing capacity and scale item, and the
+  ordered 27 rejected poisoned-dart IDs.
+- The original 18 Ava recovery cape registrations (60%, 72%, 80%)
+  and 55 metallic interfering torso IDs. The latter exactly match
+  the TSPS interference symbols in the revision-243 dump. Existing
+  registrations resolving to unwieldable placeholders are preserved;
+  this extraction does not expand or correct the cape list.
+
+TSPS reference: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
+`server/plugins/items/ToxicBlowpipe.plugin.js` owns base dart
+strengths, pipe variants, charge state and the registered ammo handler.
+It consults `CombatFactory.ammoRecovery`, which calls
+`PluginManager.rangedAmmoRecovery`; the recovery plugin is registered
+by `server/plugins/items/AvasAccumulator.plugin.js` using
+`server/plugins/items/data/avas-metallic-interference.json`.
+`CombatFactory.decrementAmmo` uses the same recovery callback for
+ordinary quiver shots. Python_RS retains the earlier port's order:
+`combat_pvn.swing_ranged` validates the pipe, resolves the loaded dart
+and equipment bonuses, queues the hits, then calls
+`api/combat/ranged/blowpipe.py:spend_shot` to pay the fired item.
+`content/items/toxic_blowpipe.py` owns the unchanged loading and
+unloading handlers. `ranged_ammo.spend_quiver_shot` and
+`blowpipe.spend_shot` still call `ammo_recovery.avas_recovery`.
+The persistence key, charged/empty state logic, ordered 123 plugin
+registrations, recovery roll order, scale roll, and ground drop timing
+are unchanged. This is data extraction, not a port of newer TSPS cape
+perks, special rules, or additional blowpipe behaviour.
+
 ## Remaining consolidation
 
-Audit weapon-specific static parameters (including blowpipe and Ava's
-recovery data), other NPC combat definitions, and the remaining legacy
-fallback tables. Check each field's active callers and precedence
-before retiring records; keep executable combat behaviour in the
-corresponding modules.
+Audit shared weapon and armour predicate groups in equipment checks,
+other weapon-specific static parameters, NPC combat definitions, and
+the remaining legacy fallback tables. Check each field's active callers
+and precedence before retiring records; keep executable combat behaviour
+in the corresponding modules.
