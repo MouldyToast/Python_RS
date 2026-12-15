@@ -184,3 +184,24 @@ def restore_collection_state(session, username):
             for i, entry in enumerate(saved):
                 if i < inv.size and entry is not None:
                     inv[i] = tuple(entry)
+
+
+def find_free_slot(session):
+    """Find the first empty GE slot for this player, or None."""
+    username = session.username.lower()
+    for i in range(GE_SLOTS):
+        if (username, i) not in offer_book:
+            return i
+    return None
+
+
+def record_offer_history(username, offer):
+    """Record only offers with completed trades, after clearing their slots."""
+    # Record in history (matches Zenyte — only if amount != 0)
+    if offer.completed_count > 0:
+        add_history(username, {
+            "obj_id": offer.obj_id,
+            "quantity": offer.completed_count,
+            "price": offer.completed_gold,
+            "type": offer.offer_type,
+        })

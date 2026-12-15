@@ -1,1 +1,1 @@
-"""Shared Grand Exchange offers, matching, prices and persistence."""
+"""Shared Grand Exchange offers, transactions, matching, prices and persistence."""
