@@ -9,16 +9,14 @@ from unittest.mock import Mock, patch
 
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
-from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
+from api.sailing.dock_definitions import DOCK_BY_NAME, DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
     BoatLocation, boat_hp_varbits, get_sailing_state, saved_boat_name, set_saved_boat_name, store_boat_hp,
+    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit, hotspot_varbit,
 )
 from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
-from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, _SLOT_FACILITIES_UNALT,
-    boat_slot_varbit, hotspot_varbit,
-)
+from content.skills.sailing.sailing_defs import RAFT_TYPE, VB_LAST_PERSONAL_BOAT
 from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
 from content import bank as bank_content
 from engine.events.event_bus import EventBus
@@ -99,18 +97,18 @@ class ShipyardServiceTests(unittest.TestCase):
     def test_sparse_purchase_refuses_at_cap_then_fills_gap(self):
         self.open_shop()
         self.select()
-        self.bits[shop._BOAT_OWNED_VBS[3]] = 1
+        self.bits[boat_slot_varbit(4, _SLOT_OWNED)] = 1
         set_saved_boat_name(self.session.varps, 4, (0, 3, 2))
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
-        self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+        self.assertFalse(self.bits.get(boat_slot_varbit(1, _SLOT_OWNED)))
         self.session.stats[shop.STAT_SAILING] = (50, xp_for_level(50) * 100)
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
-        self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[0]], 1)
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_OWNED)], 1)
         self.assertEqual(self.bits[hotspot_varbit(1, 0)], 15)
         self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_FACILITIES_UNALT)], 1)
-        self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[3]], 1)
+        self.assertEqual(self.bits[boat_slot_varbit(4, _SLOT_OWNED)], 1)
         self.assertEqual(saved_boat_name(self.session.varps, 1), RAFT_TYPE.initial_name)
         self.assertEqual(saved_boat_name(self.session.varps, 4), (0, 3, 2))
         self.assertEqual(get_sailing_state(self.session).boats[1].location,
@@ -141,7 +139,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory[0] = (shop.OBJ_COINS, 99)
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 99))
-        self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+        self.assertFalse(self.bits.get(boat_slot_varbit(1, _SLOT_OWNED)))
 
     def test_purchase_binds_delivery_context_and_preserves_existing_boat(self):
         state = get_sailing_state(self.session)
@@ -306,7 +304,7 @@ class ShipyardServiceTests(unittest.TestCase):
         shop._handle_omnishop_list_click(self.session, op=1, sub=index * 12)
         self.buy()
         self.assertIsNone(self.inventory[0])
-        self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], entry.type_id)
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], entry.type_id)
         self.assertEqual(self.bits[self.first_hp], 80)
         boat = get_sailing_state(self.session).boats[1]
         self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", dock.name)))
@@ -321,7 +319,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertIn("Player capacity: 2", shop.run_client_script.call_args.args[-2])
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 125))
-        self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], 0)
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], 0)
         shop._handle_omnishop_close(self.session)
         self.assertEqual(self.session._boat_shop_stock, ())
 

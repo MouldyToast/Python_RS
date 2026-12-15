@@ -1,19 +1,13 @@
 """
 content/skills/sailing/sailing_crew_defs.py — Crewmate system data.
 
-Covers the full crew management system: hiring, assigning to facilities,
-and stat-based effectiveness.  Crewmate definitions live in cache DB
-table 173; the server reads them at hire time and tracks active crew
-via 5 slot varbits + 5 assignment varbits.
+Prepared evidence for crew slot and assignment protocol. It has no
+hiring or assignment consumer. Packed identities and stats live in
+api/sailing/crew_tables.py (table 173).
 
 Extracted from RuneLite sailing plugin v1.8.3 (LlemonDuck):
   CrewmateIndex, CrewmateTracker, CrewmateAssignment, Crewmate model.
 
-NOTE: Packed crewmate definitions are owned by api/sailing/crew_tables.py.
-This file retains supplemental slot/assignment protocol references pending
-verification and a live consumer.
-
-Install: content/skills/sailing/sailing_crew_defs.py
 """
 
 from typing import Dict, List, Optional, Tuple
@@ -98,20 +92,3 @@ def assignment_name(value: int) -> str:
 def is_hook_assignment(value: int) -> bool:
     """True if this assignment places the crewmate at a salvaging hook."""
     return value in CREW_HOOK_ASSIGNMENTS
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CREWMATE STATS
-#
-# Each crewmate has three stats read from DB table 173.  These affect
-# the effectiveness of the facility they're assigned to.
-#
-# The stats are integer values (observed range roughly 1–10 in the
-# plugin's display, but the actual caps are defined by cache data).
-# ═══════════════════════════════════════════════════════════════════
-
-STAT_HELMSMANSHIP  = "helmsmanship"    # col 22 — steering/navigation
-STAT_PRIVATEERING  = "privateering"    # col 23 — combat/boarding
-STAT_DECKHANDINESS = "deckhandiness"   # col 24 — general crew tasks
-
-CREW_STAT_NAMES = [STAT_HELMSMANSHIP, STAT_PRIVATEERING, STAT_DECKHANDINESS]

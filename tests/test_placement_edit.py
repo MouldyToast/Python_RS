@@ -8,7 +8,7 @@ from api.instances.instance_region import InstanceRegion
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
 from content.skills.sailing import sailing_shipyard as shop
-from content.skills.sailing.sailing_defs import boat_slot_varbit, hotspot_varbit, _SLOT_OWNED
+from api.sailing.sailing_state import boat_slot_varbit, hotspot_varbit, _SLOT_OWNED
 from engine.game.inv import INV_INVENTORY, get_inv
 
 

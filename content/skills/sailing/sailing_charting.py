@@ -34,6 +34,7 @@ logger = logging.getLogger("rsprox.sailing.charting")
 from api.config import refs
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
+from api.stats.stats import STAT_SAILING
 
 MIDI_JINGLE_SEA_COMPLETE = 830
 VP_SEA_COMPLETE = 5028
@@ -70,7 +71,6 @@ VB_TASK_OPENED_SLOT = refs.varbits.sailing_port_task_opened_slot   # sailing_por
 CS2_HIDE_POPUP      = refs.client_scripts.sailing_log_hide_popup    # sailing_log_hide_popup
 
 # Stat
-STAT_SAILING        = 23
 
 # Charting hints toggle (settings varbit — set to 1 to show hint text)
 VB_SHOW_HINTS       = refs.varbits.sailing_show_charting_hints   # sailing_show_charting_hints

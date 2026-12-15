@@ -14,29 +14,33 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.config import refs
 from api.instances.world_entity_scene import WorldEntityScene
+from api.parsers.sym_resolve import load_sym_names
 from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
 from api.sailing.appearance_tables import load_sailing_appearance_tables
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, load_sailing_cargo_whitelist
 from api.sailing.boat_scene import dock_pose
-from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DOCK_LIST, load_sailing_dock_definitions, validate_shipwright_npcs
+from api.sailing.dock_definitions import (
+    DOCK_BY_NAME, DOCK_BY_SHIPWRIGHT_ID, DOCK_LIST, load_sailing_dock_definitions, validate_shipwright_npcs,
+)
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.sailing_state import (
-    BoatLocation, boat_hp_varbits, current_boat_hp, get_sailing_state, saved_boat_name, set_saved_boat_name, store_boat_hp,
+    BOAT_SLOT_COUNT, _SLOT_BOTTLE_PREV_PORT, _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT,
+    _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_NAME_1, _SLOT_NAME_2, _SLOT_NAME_3,
+    _SLOT_OWNED, _SLOT_PORT, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM, _SLOT_TYPE,
+    BoatLocation, boat_hp_varbits, boat_slot_varbit, current_boat_hp, get_sailing_state,
+    hotspot_varbit, sail_pattern_varbit, saved_boat_name, set_saved_boat_name, store_boat_hp,
 )
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP, VB_SIDEPANEL_HP_MAX,
-    VB_BUSY, VB_MINIMAP_STATE,
+    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_SIDEPANEL_HP, VB_SIDEPANEL_HP_MAX, VB_BUSY, VB_MINIMAP_STATE,
     VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
-    _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
-    boat_slot_varbit, hotspot_varbit, sail_pattern_varbit,
 )
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 from engine.game.obj_type_decoder import decode_all_objs
 from engine.game.npc_type_decoder import decode_npc
-from api.stats.stats import STAT_CONSTRUCTION, xp_for_level
+from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
 from engine.map.map_loader import decode_locs
 
 
@@ -79,6 +83,31 @@ class DbDecoderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
 class SailingPackedCacheTests(unittest.TestCase):
+    def test_saved_slot_varbits_match_the_packed_revision_243_symbols(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        varbits = VarbitStore(cache)
+        dumps = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
+        symbols = load_sym_names(dumps, "varbit.sym")
+        fields = {
+            "owned": _SLOT_OWNED, "type": _SLOT_TYPE, "port": _SLOT_PORT,
+            "bottle_previous_port": _SLOT_BOTTLE_PREV_PORT,
+            "facilities_unaltered": _SLOT_FACILITIES_UNALT,
+            "name_1": _SLOT_NAME_1, "name_2": _SLOT_NAME_2, "name_3": _SLOT_NAME_3,
+            "hull": _SLOT_HULL, "keel": _SLOT_KEEL, "sail": _SLOT_SAIL, "steering": _SLOT_STEERING,
+            "flag": _SLOT_FLAG, "brazier": _SLOT_BRAZIER, "trim": _SLOT_TRIM,
+        }
+        self.assertEqual(BOAT_SLOT_COUNT, 5)
+        for slot in range(1, BOAT_SLOT_COUNT + 1):
+            ids = {name: boat_slot_varbit(slot, offset) for name, offset in fields.items()}
+            ids.update({f"hotspot_{index}": hotspot_varbit(slot, index) for index in range(13)})
+            ids["sail_pattern"] = sail_pattern_varbit(slot)
+            ids["stored_hp"], ids["stored_maxhp"] = boat_hp_varbits(slot)
+            for name, varbit_id in ids.items():
+                with self.subTest(slot=slot, field=name):
+                    self.assertEqual(varbit_id, symbols[f"sailing_boat_{slot}_{name}"])
+                    self.assertIsNotNone(varbits.get(varbit_id))
+
     def test_shipwright_service_bindings_use_existing_spawns_and_packed_npc_ops(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

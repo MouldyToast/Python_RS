@@ -71,9 +71,8 @@ _STARTER_FACILITY = {0: (0, 15), 1: (6, 1), 2: (10, 1)}
 
 def initialize_facilities(varps, type_id, slot):
     """Set facility state only for a newly acquired slot, never a restore."""
-    from content.skills.sailing.sailing_defs import (
-        VB_SIDEPANEL_HOTSPOTS_ALL, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit,
-    )
+    from api.sailing.sailing_state import _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit
+    from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
     starter, value = _STARTER_FACILITY[type_id]
     for index in range(len(VB_SIDEPANEL_HOTSPOTS_ALL)):
         varps.set_varbit(hotspot_varbit(slot, index), value if index == starter else 0)
@@ -82,7 +81,8 @@ def initialize_facilities(varps, type_id, slot):
 
 def sync_facility_sidepanel(definitions, varps, boat_key, slot, *, source_varps=None):
     """Project fitted options, including empty slots, into the sidepanel."""
-    from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL, hotspot_varbit
+    from api.sailing.sailing_state import hotspot_varbit
+    from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
 
     source_varps = varps if source_varps is None else source_varps
     hotspots = definitions.hotspots_for(boat_key)

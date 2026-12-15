@@ -84,7 +84,7 @@ def cargo_inventory_id(session):
 
 
 def cargo_capacity_of(definitions, varps, boat_key, boat_slot, *, replacement=None):
-    from content.skills.sailing.sailing_defs import hotspot_varbit
+    from api.sailing.sailing_state import hotspot_varbit
 
     for definition in definitions.hotspots_for(boat_key):
         hotspot, options = definition.index, definition.options

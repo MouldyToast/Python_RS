@@ -202,7 +202,7 @@ def hotspot_loc(region, boat_type, hotspot, facility, *, shipyard=False):
 
 def place_hotspot_locs(session, region, boat_type, boat_slot, definitions, *, shipyard=False):
     """Project saved options and stamp the corresponding packed loc collision."""
-    from content.skills.sailing.sailing_defs import hotspot_varbit
+    from api.sailing.sailing_state import hotspot_varbit
 
     for hotspot in definitions.hotspots_for(boat_type.key):
         value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository, DbTableView, read_db_table
+from api.sailing.facility_definitions import FACILITY_TABLE
 
 NAME_OPTIONS_TABLE = 187
 # Explicit word-list order confirmed by sailing_boat_name_core, not row sorting.
@@ -17,7 +18,6 @@ NAME_WORD_ROWS = (8545, 8546, 8547)
 LOC_ANGLES_TABLE = 188
 CUSTOMISATION_TAB_TABLE = 189
 ORNAMENT_TABLE = 183
-FACILITY_TABLE = 176
 SIDEPANEL_TABLE = 167
 WIDGET_TABLES = (168, 169, 170, 171, 172, 229)
 
@@ -31,9 +31,6 @@ class AppearanceTables:
     ornaments: DbTableView
     sidepanels: DbTableView
     widgets: Mapping[int, DbTableView]
-    facility_angles: Mapping[int, int]
-    facility_sidepanels: Mapping[int, int]
-    sidepanel_widgets: Mapping[int, tuple[int, ...]]
 
 
 def _references(source: DbTableView, row_id: int, column: int,
@@ -64,21 +61,15 @@ def load_sailing_appearance_tables(db: DbRepository) -> AppearanceTables:
     widget_rows = {row_id: row for view in widgets.values() for row_id, row in view.rows.items()}
     facilities = read_db_table(db, FACILITY_TABLE, {8: (74,), 21: (74,)})
 
-    facility_angles = {}
-    facility_sidepanels = {}
     for row_id in facilities.rows:
         angle_ids = _references(facilities, row_id, 8, angles.rows)
         panel_ids = _references(facilities, row_id, 21, panels.rows)
         if len(angle_ids) != 1 or len(panel_ids) > 1:
             raise ValueError(f"Cache {db.cache_dir}: table {FACILITY_TABLE}, row {row_id}: "
                              "expected one angle reference and at most one sidepanel reference")
-        facility_angles[row_id] = angle_ids[0]
-        if panel_ids:
-            facility_sidepanels[row_id] = panel_ids[0]
 
-    sidepanel_widgets = {}
     for row_id in panels.rows:
-        sidepanel_widgets[row_id] = _references(panels, row_id, 0, widget_rows)
+        _references(panels, row_id, 0, widget_rows)
         _references(panels, row_id, 3, panels.rows)
 
     # Empty is legitimate. If a later cache supplies ornament rows, check
@@ -87,5 +78,4 @@ def load_sailing_appearance_tables(db: DbRepository) -> AppearanceTables:
         _references(ornaments, row_id, 3, angles.rows)
 
     return AppearanceTables(names, name_word_limits, angles, tabs, ornaments, panels,
-                            MappingProxyType(widgets), MappingProxyType(facility_angles),
-                            MappingProxyType(facility_sidepanels), MappingProxyType(sidepanel_widgets))
+                            MappingProxyType(widgets))

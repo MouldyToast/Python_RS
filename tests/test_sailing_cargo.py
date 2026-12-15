@@ -9,7 +9,8 @@ from api.sailing.cargo import (
 )
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions, SailingHotspotDefinition
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
-from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
+from api.sailing.sailing_state import hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
+from content.skills.sailing.sailing_defs import RAFT_TYPE
 from api.player_output.interfaces import pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv

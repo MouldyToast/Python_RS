@@ -20,6 +20,7 @@ from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
+from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
@@ -82,7 +83,6 @@ COMP_HPBAR_HP         = refs.components.hpbar_hud_hp    # hpbar_hud:hp
 COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:container
 
 # Stat
-STAT_SAILING          = 23
 
 # ── Side tab slots on toplevel 161 ────────────────────────────────
 # These are the children of toplevel_osrs_stretch that host side tabs.

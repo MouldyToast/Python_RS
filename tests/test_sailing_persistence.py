@@ -7,11 +7,12 @@ from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry, PersistenceSegment
 from api.account.loader.account_loader import AccountLoader
-from api.sailing.sailing_state import BoatLocation, get_sailing_state
-from content.skills.sailing import sailing_gangplank as flow
-from content.skills.sailing.sailing_defs import (
-    DOCK_LIST, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
+from api.sailing.sailing_state import (
+    BoatLocation, get_sailing_state, _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
 )
+from content.skills.sailing import sailing_gangplank as flow
+from api.sailing.dock_definitions import DOCK_LIST
+from content.skills.sailing.sailing_defs import VB_LAST_PERSONAL_BOAT
 from engine.game.varbits import PlayerVarps, VarbitStore
 
 

@@ -2,7 +2,7 @@
 content/skills/sailing/sailing_gangplank.py — Board / Disembark handler.
 
 Data-driven refactor v1: boat type and dock location are resolved at
-board time from BoatTypeDef / DockDef structs (sailing_defs.py) and
+board time from the boat profile, the physical dock and
 stashed on session. All downstream functions read from the structs
 instead of module-level constants — adding a new boat type or dock
 requires only a new struct instance.
@@ -51,6 +51,7 @@ from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
+from api.sailing.dock_definitions import DOCK_BY_GANGPLANK_ID, DOCK_BY_NAME, DOCK_LIST
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
     moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
@@ -58,6 +59,7 @@ from api.sailing.boarding import (
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
     previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name, sync_boat_hp,
+    boat_slot_varbit, _SLOT_OWNED, _SLOT_BOTTLE_PREV_PORT,
 )
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
@@ -71,7 +73,7 @@ from api.sailing.boat_scene import (
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
-    resolve_boat_type, DOCK_BY_GANGPLANK_ID,
+    resolve_boat_type,
     # Interfaces / components
     IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
@@ -110,10 +112,6 @@ from content.skills.sailing.sailing_defs import (
     VB_BOAT_FACILITY_LOCKEDIN,
     # Still used by _clear_boat_state (mid-navigate exit cleanup)
     INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
-    # Per-boat data slot system
-    boat_slot_varbit,
-    _SLOT_OWNED,
-    _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
     VP_SIDEPANEL_BOAT_ARMOUR,
@@ -248,7 +246,6 @@ def _clicked_dock(info):
     for loc_id in (info.get("base_id"), info.get("id")):
         if dock := DOCK_BY_GANGPLANK_ID.get(loc_id):
             return dock
-    from content.skills.sailing.sailing_defs import DOCK_LIST
     return next((dock for dock in DOCK_LIST
                  if info.get("level", dock.level) == dock.level
                  and max(abs(info["x"] - dock.loc[0]), abs(info["z"] - dock.loc[1])) <= 2), None)
@@ -951,7 +948,6 @@ class SailingPersistence(PersistenceSegment):
         if recovery_dock is not None and ride is None:
             # A disconnect before the recovery tick must not save a shore
             # character at the rejected hull's ocean coordinates.
-            from content.skills.sailing.sailing_defs import DOCK_BY_NAME
             session.cur_x, session.cur_z, session.cur_level = DOCK_BY_NAME[recovery_dock].return_coords
             for varbit in (VB_BOARDED_BOAT, VB_BOARDED_BOAT_TYPE, VB_BOARDED_BOAT_WORLD,
                            VB_PLAYER_IS_ON_PLAYER_BOAT, VB_SIDEPANEL_VISIBLE,
@@ -1007,8 +1003,6 @@ def _recover_login_boat(session, dock):
 
 
 def _validated_login_boat(session):
-    from content.skills.sailing.sailing_defs import DOCK_BY_NAME
-
     saved = _saved_sea_boat(session)
     if saved is not None and owns_slot(session, saved.slot):
         return saved
@@ -1058,8 +1052,6 @@ def _login_embark_tick1(session, server):
     saved = _validated_login_boat(session)
     if saved is None:
         return
-
-    from content.skills.sailing.sailing_defs import DOCK_BY_NAME
 
     boat_type = resolve_boat_type(saved.type)
     parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]

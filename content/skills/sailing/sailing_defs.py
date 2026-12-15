@@ -12,10 +12,6 @@ from dataclasses import dataclass
 from typing import Dict, Tuple
 
 from api.config import refs
-from api.sailing.dock_definitions import DOCK_LIST, DockDef
-
-# ── stat ──────────────────────────────────────────────────────────
-STAT_SAILING = 23
 
 # ═══════════════════════════════════════════════════════════════════
 # INTERFACES (from capture if_opensub / component.sym)
@@ -94,7 +90,6 @@ VB_BOAT_SPAWNED             = refs.varbits.sailing_boat_spawned
 VB_BOAT_SPAWNED_ANGLE       = refs.varbits.sailing_boat_spawned_angle
 VB_BOAT_SPAWNED_FINEX       = refs.varbits.sailing_boat_spawned_finex
 VB_BOAT_SPAWNED_FINEZ       = refs.varbits.sailing_boat_spawned_finez
-VB_SAILING_INTRO            = refs.varbits.sailing_intro
 
 # — Helm / facility state —
 VB_BOAT_FACILITY_LOCKEDIN   = refs.varbits.sailing_boat_facility_lockedin
@@ -270,61 +265,6 @@ CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # 
 SLOT_MAINMODAL              = (161, 16)
 
 INV_BANK_ID = 95
-
-# ═══════════════════════════════════════════════════════════════════
-# PER-BOAT DATA SLOT VARBITS (slots 1–5, stride 38)
-#
-# Each boat data slot has 19 named varbits at a fixed stride of 38.
-# Slot 1 base = 19258, slot 2 = 19296, slot 3 = 19334, etc.
-# ═══════════════════════════════════════════════════════════════════
-BOAT_SLOT_BASE   = 19258
-BOAT_SLOT_STRIDE = 38
-
-# Offsets within a slot (add to base + (slot-1)*stride)
-_SLOT_OWNED              = 0
-_SLOT_TYPE               = 1
-_SLOT_PORT               = 2
-_SLOT_BOTTLE_PREV_PORT   = 3
-_SLOT_FACILITIES_UNALT   = 4
-_SLOT_NAME_1             = 5
-_SLOT_NAME_2             = 6
-_SLOT_NAME_3             = 7
-_SLOT_KEEL               = 8
-_SLOT_HULL               = 9
-_SLOT_SAIL               = 10
-_SLOT_STEERING           = 11
-_SLOT_FLAG               = 13
-_SLOT_BRAZIER            = 14
-_SLOT_TRIM               = 26
-_SLOT_HOTSPOT_0          = 15
-
-
-def sail_pattern_varbit(slot: int) -> int:
-    """The five saved sail patterns use their own contiguous varbit family."""
-    assert 1 <= slot <= 5
-    return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
-
-
-def boat_slot_varbit(slot: int, offset: int) -> int:
-    """Return the varbit ID for a given boat data slot (1–5) and offset."""
-    assert 1 <= slot <= 5, f"boat slot {slot} out of range"
-    return BOAT_SLOT_BASE + (slot - 1) * BOAT_SLOT_STRIDE + offset
-
-
-_SLOT_HOTSPOT_11_BASE    = 20207
-_SLOT_HOTSPOT_11_STRIDE  = 4
-
-
-def hotspot_varbit(slot: int, hotspot: int) -> int:
-    """Return the varbit ID for a facility hotspot (0–12) in a boat slot (1–5).
-    Hotspots 0–10 sit at offset 15–25 within the slot stride.
-    Hotspots 11–12 use a separate block (base 20207, stride 4)."""
-    assert 1 <= slot <= 5
-    assert 0 <= hotspot <= 12
-    if hotspot <= 10:
-        return boat_slot_varbit(slot, _SLOT_HOTSPOT_0 + hotspot)
-    return _SLOT_HOTSPOT_11_BASE + (slot - 1) * _SLOT_HOTSPOT_11_STRIDE + (hotspot - 11)
-
 
 # Animations to preload (from capture — 20 sea creature anims)
 PRELOAD_ANIMS = (
@@ -786,7 +726,7 @@ SLOOP_TYPE = BoatTypeDef(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# REGISTRIES — auto-built from DOCK_LIST + BOAT_TYPES
+# SUPPLEMENTAL BOAT PROFILES
 # ═══════════════════════════════════════════════════════════════════
 
 BOAT_TYPES: Dict[str, BoatTypeDef] = {
@@ -794,17 +734,6 @@ BOAT_TYPES: Dict[str, BoatTypeDef] = {
     SKIFF_TYPE.key: SKIFF_TYPE,
     SLOOP_TYPE.key: SLOOP_TYPE,
 }
-
-# Name → DockDef (persistence restore lookup).
-DOCK_BY_NAME: Dict[str, DockDef] = {
-    d.name: d for d in DOCK_LIST
-}
-
-# Gangplank loc ID → DockDef (alternative to tile-based lookup).
-DOCK_BY_GANGPLANK_ID: Dict[int, DockDef] = {
-    d.gangplank_loc_id: d for d in DOCK_LIST if d.gangplank_loc_id
-}
-
 
 def resolve_boat_type(key: str) -> BoatTypeDef:
     """Look up a boat type by key. Raises KeyError on unknown —

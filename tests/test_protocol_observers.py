@@ -90,7 +90,9 @@ class BoatObserverTests(unittest.TestCase):
         from api.cache.world_entity_repository import WorldEntityType
         from api.sailing.boat_scene import prepare_worldentity_embark
         from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
-        from content.skills.sailing.sailing_defs import DOCK_BY_NAME, RAFT_TYPE, hotspot_varbit
+        from api.sailing.dock_definitions import DOCK_BY_NAME
+        from api.sailing.sailing_state import hotspot_varbit
+        from content.skills.sailing.sailing_defs import RAFT_TYPE
         from net.zone_codecs import build_loc_add_change
 
         dock = DOCK_BY_NAME["Port Sarim"]

@@ -28,11 +28,9 @@ from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from content.skills.sailing.sailing_helm import sail_loop
 
+from api.stats.stats import STAT_SAILING
 from content.skills.sailing.sailing_defs import (
-    TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW,
-    STAT_SAILING,
-    MOVE_MODE_FULL, MOVE_MODE_HALF,
-    VB_SIDEPANEL_MOVE_MODE,
+    TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW, MOVE_MODE_FULL, MOVE_MODE_HALF, VB_SIDEPANEL_MOVE_MODE,
 )
 
 logger = logging.getLogger("rsprox.sailing.trim")

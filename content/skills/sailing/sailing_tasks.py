@@ -64,11 +64,8 @@ from content.skills.sailing.sailing_task_defs import (
     NPC_TASK_MASTER_PORT_SARIM,
     NPC_TASK_MASTER_PANDEMONIUM,
 )
-from content.skills.sailing.sailing_defs import (
-    DOCK_LIST,
-    VB_BUSY,
-    DockDef,
-)
+from api.sailing.dock_definitions import DOCK_LIST, DockDef
+from content.skills.sailing.sailing_defs import VB_BUSY
 
 # ── Constants ─────────────────────────────────────────────────────
 

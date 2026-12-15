@@ -7,11 +7,14 @@ from unittest.mock import Mock, patch
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
-from api.sailing.sailing_state import BoatLocation, get_sailing_state
+from api.sailing.sailing_state import (
+    BoatLocation, get_sailing_state, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit,
+    hotspot_varbit,
+)
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
+from api.sailing.dock_definitions import DOCK_BY_NAME
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
-    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
+    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog

@@ -7,12 +7,64 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from api.config import refs
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_movement import ANGLE_UNITS
+from api.sailing.dock_definitions import DOCK_BY_NAME, DOCK_LIST
 from content.skills.sailing.sailing_defs import (
-    BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
-    _SLOT_OWNED, _SLOT_TYPE, _SLOT_NAME_1, _SLOT_NAME_2, _SLOT_NAME_3, boat_slot_varbit,
+    BOAT_TYPES, VB_LAST_PERSONAL_BOAT,
     VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
 )
+
+
+# BoatVarbits.Sailing.js uses zero-based slots. Saved Python_RS slots are 1–5.
+BOAT_SLOT_COUNT  = 5
+BOAT_SLOT_BASE   = refs.varbits.sailing_boat_1_owned
+BOAT_SLOT_STRIDE = 38
+
+# Offsets within a slot (add to base + (slot-1)*stride)
+_SLOT_OWNED              = 0
+_SLOT_TYPE               = 1
+_SLOT_PORT               = 2
+_SLOT_BOTTLE_PREV_PORT   = 3
+_SLOT_FACILITIES_UNALT   = 4
+_SLOT_NAME_1             = 5
+_SLOT_NAME_2             = 6
+_SLOT_NAME_3             = 7
+_SLOT_KEEL               = 8
+_SLOT_HULL               = 9
+_SLOT_SAIL               = 10
+_SLOT_STEERING           = 11
+_SLOT_FLAG               = 13
+_SLOT_BRAZIER            = 14
+_SLOT_TRIM               = 26
+_SLOT_HOTSPOT_0          = 15
+
+
+def sail_pattern_varbit(slot: int) -> int:
+    """The five saved sail patterns use their own contiguous varbit family."""
+    assert 1 <= slot <= BOAT_SLOT_COUNT
+    return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
+
+
+def boat_slot_varbit(slot: int, offset: int) -> int:
+    """Return the varbit ID for a given boat data slot (1–5) and offset."""
+    assert 1 <= slot <= BOAT_SLOT_COUNT, f"boat slot {slot} out of range"
+    return BOAT_SLOT_BASE + (slot - 1) * BOAT_SLOT_STRIDE + offset
+
+
+_SLOT_HOTSPOT_11_BASE    = 20207
+_SLOT_HOTSPOT_11_STRIDE  = 4
+
+
+def hotspot_varbit(slot: int, hotspot: int) -> int:
+    """Return the varbit ID for a facility hotspot (0–12) in a boat slot (1–5).
+    Hotspots 0–10 sit at offset 15–25 within the slot stride.
+    Hotspots 11–12 use a separate block (base 20207, stride 4)."""
+    assert 1 <= slot <= BOAT_SLOT_COUNT
+    assert 0 <= hotspot <= 12
+    if hotspot <= 10:
+        return boat_slot_varbit(slot, _SLOT_HOTSPOT_0 + hotspot)
+    return _SLOT_HOTSPOT_11_BASE + (slot - 1) * _SLOT_HOTSPOT_11_STRIDE + (hotspot - 11)
 
 
 @dataclass(frozen=True)
@@ -74,7 +126,7 @@ class SailingState:
                 location = entry["location"]
                 kind, dock = location["kind"], location["dock"]
                 pose = location.get("pose")
-                if (1 <= slot <= 5 and entry["type"] in BOAT_TYPES
+                if (1 <= slot <= BOAT_SLOT_COUNT and entry["type"] in BOAT_TYPES
                         and dock in DOCK_BY_NAME and kind in ("docked", "at_sea")
                         and (pose is not None or kind == "docked")):
                     boats[slot] = OwnedBoat(
@@ -122,7 +174,7 @@ def get_sailing_state(session):
 
 
 def owns_slot(session, slot):
-    return slot is not None and 1 <= slot <= 5 and bool(
+    return slot is not None and 1 <= slot <= BOAT_SLOT_COUNT and bool(
         session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_OWNED))
     )
 
@@ -154,7 +206,7 @@ def sync_boarded_boat_name(varps, words, word_limits):
 
 def boat_hp_varbits(slot: int) -> tuple[int, int]:
     """The packed current and maximum HP varbits for a saved boat slot."""
-    if not 1 <= slot <= 5:
+    if not 1 <= slot <= BOAT_SLOT_COUNT:
         raise ValueError("invalid boat slot")
     return (refs.varbits.sailing_boat_1_stored_hp + slot - 1,
             refs.varbits.sailing_boat_1_stored_maxhp + slot - 1)
@@ -200,7 +252,7 @@ def previous_boat_slot(session):
 
 def _legacy_boat_type(session, slot, dock):
     slot_type = session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_TYPE))
-    return {0: "raft", 1: "skiff", 2: "sloop"}.get(slot_type, dock.boat_type_key)
+    return next((key for key, type_id in BOAT_TYPE_IDS.items() if type_id == slot_type), dock.boat_type_key)
 
 
 def boat_type_for_slot(session, slot, dock):

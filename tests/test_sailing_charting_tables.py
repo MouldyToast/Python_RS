@@ -152,7 +152,7 @@ class PackedChartingTests(unittest.TestCase):
         self.assertEqual({t:len(ids) for t, ids in data.charts_by_type.items()},
                          {155:94, 156:57, 157:54, 158:65, 159:31, 160:57})
         self.assertEqual(Counter(s.kind for s in data.seas_by_id.values()), {0:70, 1:6, 2:4, 3:1})
-        self.assertEqual(len(data.hazard_rows_by_id), 11)
+        self.assertEqual(len(data.hazards.integer_index(0)), 11)
         self.assertEqual(len(data.tools_by_slot), 5)
         self.assertEqual(sum(t.repeat_xp for t in data.by_id.values()), 54)
         self.assertEqual(sum(t.secondary_sea_row is not None for t in data.by_id.values()), 33)

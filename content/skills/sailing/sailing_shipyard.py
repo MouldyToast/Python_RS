@@ -58,7 +58,9 @@ from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
-    BoatLocation, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot, previous_boat_slot,
+    BOAT_SLOT_COUNT, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE,
+    BoatLocation, boat_slot_varbit, boat_type_for_slot, current_boat_hp, get_sailing_state,
+    hotspot_varbit, owns_slot, previous_boat_slot,
     saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
 from api.stats.stats import STAT_SAILING, xp_for_level
@@ -240,10 +242,6 @@ VP_OMNISHOP_SELECTED_ID     = refs.varps.omnishop_selected_id          # omnisho
 VP_OMNISHOP_SELECTED_SIDE   = refs.varps.omnishop_selected_side_id          # omnishop_selected_side_id
 VP_OMNISHOP_FILTER          = refs.varps.omnishop_filter          # omnishop_filter
 VP_OMNISHOP_LASTSHOP        = refs.varps.omnishop_lastshop          # omnishop_lastshop
-
-# Boat ownership varbits (slots 1-5)
-_BOAT_OWNED_VBS  = [19258, 19296, 19334, 19372, 19410]
-_BOAT_TYPE_VBS   = [19259, 19297, 19335, 19373, 19411]
 
 # Descriptive notes are authored separately from the packed stock values.
 _BOAT_SHOP_NOTES = {
@@ -781,8 +779,6 @@ def _handle_customisation_close(session):
 # ═══════════════════════════════════════════════════════════════════
 
 def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
-    from content.skills.sailing.sailing_defs import hotspot_varbit
-
     region = getattr(session, "_shipyard_region", None)
     if (not getattr(session, "_shipyard_active", False) or region is None
             or getattr(session, "_shipyard_boat_type", None) is not boat_type
@@ -1129,9 +1125,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     """T+1: consume materials, set facility state, WE zone update,
     sidepanel refresh, clear busy.
     Capture: build_hook_location.txt tick 491."""
-    from content.skills.sailing.sailing_defs import (
-        hotspot_varbit, boat_slot_varbit, _SLOT_FACILITIES_UNALT,
-    )
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1301,7 +1294,6 @@ def _do_remove(session, edit, server):
 def _facility_remove_commit(session, edit, server):
     """T+1: clear varbit, zone update to restore placeholder, sidepanel
     refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
-    from content.skills.sailing.sailing_defs import hotspot_varbit, boat_slot_varbit, _SLOT_FACILITIES_UNALT
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1539,7 +1531,7 @@ def _omnishop_try_buy(session, stock_index):
     # fill the first gap without overwriting an existing boat.
     max_allowed = _max_boats(sailing_xp)
     free_slot = plan_owned_slot(
-        (session.varps.get_varbit(vb) for vb in _BOAT_OWNED_VBS), max_allowed)
+        (owns_slot(session, slot) for slot in range(1, BOAT_SLOT_COUNT + 1)), max_allowed)
     if free_slot is SlotRefusal.LIMIT:
         mes(session,
             f"You can only have a maximum of {_num_word(max_allowed)} "
@@ -1563,11 +1555,9 @@ def _omnishop_try_buy(session, stock_index):
             return
         inv_remove(backpack, OBJ_COINS, cost)
 
-    # Grant the boat — type_id is the small enum (0=raft, 1=skiff, 2=sloop),
-    # NOT the dbrow.  CS2 sailing_boat_get_type reads this value and
-    # looks it up via db_find(sailing_boat:type_id, value).
-    _set_varbit(session, _BOAT_OWNED_VBS[free_slot], 1)
-    _set_varbit(session, _BOAT_TYPE_VBS[free_slot], type_id)
+    # CS2 sailing_boat_get_type looks up the saved type ID in sailing_boat:type_id.
+    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
+    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_TYPE), type_id)
 
     set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)

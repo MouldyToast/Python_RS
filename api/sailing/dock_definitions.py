@@ -64,6 +64,10 @@ def _load_physical_docks():
 
 
 DOCK_LIST = _load_physical_docks()
+# Stable save names and placed gangplanks refer to the same physical dock records.
+DOCK_BY_NAME = MappingProxyType({dock.name: dock for dock in DOCK_LIST})
+DOCK_BY_GANGPLANK_ID = MappingProxyType({dock.gangplank_loc_id: dock for dock in DOCK_LIST
+                                        if dock.gangplank_loc_id})
 
 
 def _index_shipwrights(docks):

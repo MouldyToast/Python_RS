@@ -163,7 +163,6 @@ class ChartingTables:
     by_row: Mapping[int, ChartDescriptor]
     seas_by_row: Mapping[int, SeaDescriptor]
     seas_by_id: Mapping[int, SeaDescriptor]
-    hazard_rows_by_id: Mapping[int, int]
     tools_by_slot: Mapping[int, ChartTool]
     charts_by_sea: Mapping[int, tuple[int, ...]]
     charts_by_type: Mapping[int, tuple[int, ...]]
@@ -200,6 +199,7 @@ def load_sailing_charting_tables(
         5: (0,), 6: (0,), 7: (22,),
     })
     hazards = read_db_table(db, HAZARD_TABLE, {0: (0,), 1: (36,)})
+    hazards.integer_index(0)
     docks = read_db_table(db, DOCK_TABLE)
 
     sea_by_id = {}
@@ -289,7 +289,6 @@ def load_sailing_charting_tables(
         MappingProxyType(charts),
         MappingProxyType({chart.row_id: chart for chart in charts.values()}),
         MappingProxyType(sea_by_row), MappingProxyType(sea_by_id),
-        MappingProxyType({uid: row.id for uid, row in hazards.integer_index(0).items()}),
         MappingProxyType(tool_descriptors),
         MappingProxyType({key: tuple(ids) for key, ids in by_sea.items()}),
         MappingProxyType({key: tuple(ids) for key, ids in by_type.items()}),

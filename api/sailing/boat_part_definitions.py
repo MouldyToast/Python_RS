@@ -173,7 +173,7 @@ class SailingBoatParts:
 
 
 def part_varbit(slot, part):
-    from content.skills.sailing.sailing_defs import (
+    from api.sailing.sailing_state import (
         _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
         boat_slot_varbit, sail_pattern_varbit,
     )

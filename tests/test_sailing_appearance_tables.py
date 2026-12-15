@@ -8,8 +8,9 @@ from types import MappingProxyType
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow, read_db_table
 from api.sailing.appearance_tables import (
-    load_sailing_appearance_tables, FACILITY_TABLE, SIDEPANEL_TABLE, NAME_WORD_ROWS,
+    load_sailing_appearance_tables, SIDEPANEL_TABLE, NAME_WORD_ROWS,
 )
+from api.sailing.facility_definitions import FACILITY_TABLE
 
 
 def fixture_db(tables, rows):
@@ -89,16 +90,17 @@ class PackedAppearanceTableTests(unittest.TestCase):
 
     def test_facility_and_widget_references_are_resolved_without_losing_order(self):
         data = load_sailing_appearance_tables(self.db)
-        self.assertEqual(len(data.facility_angles), 99)
-        self.assertEqual(len(data.facility_sidepanels), 62)
+        facilities = read_db_table(self.db, FACILITY_TABLE, {8: (74,), 21: (74,)})
+        angles = [facilities.scalar(row, 8) for row in facilities.rows]
+        panels = [panel for row in facilities.rows for panel, in facilities.field(row, 21).values]
+        self.assertEqual((len(angles), len(panels)), (99, 62))
+        self.assertLessEqual(set(angles), data.loc_angles.rows.keys())
+        self.assertLessEqual(set(panels), data.sidepanels.rows.keys())
         self.assertEqual(len(data.sidepanels.rows), 12)
-        self.assertEqual(sum(map(len, data.sidepanel_widgets.values())), 28)
-        self.assertEqual(set(data.facility_angles.values()) - data.loc_angles.rows.keys(), set())
-        self.assertEqual(set(data.facility_sidepanels.values()) - data.sidepanels.rows.keys(), set())
-        self.assertIn(169, data.widgets)
+        widgets = [widget for row in data.sidepanels.rows for widget, in data.sidepanels.field(row, 0).values]
+        self.assertEqual(len(widgets), 28)
+        self.assertLessEqual(set(widgets), {row_id for view in data.widgets.values() for row_id in view.rows})
         self.assertEqual(len(data.widgets[169].rows), 0)
-        for row_id, widgets in data.sidepanel_widgets.items():
-            self.assertEqual(widgets, tuple(value for value, in data.sidepanels.field(row_id, 0).values))
 
     def test_packed_hotspots_preserve_retired_layout_and_option_order(self):
         from hashlib import sha256
