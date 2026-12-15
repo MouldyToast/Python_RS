@@ -10,6 +10,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository
+from api.sailing.build_requirements import sailing_requirements
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
 from api.sailing.facility_definitions import FACILITY_STATS_TABLE
 
@@ -40,6 +41,12 @@ class SailingMastDefinition:
     mast_loc_id: int
     cloth_loc_id: int
     construction_xp: int
+    required_unlocks: tuple[int, ...] = ()
+
+    @property
+    def build_requirements(self):
+        return sailing_requirements(self.sailing_requirement, self.construction_requirement,
+                                    self.materials, self.required_unlocks)
 
 
 def load_sailing_mast_definitions(

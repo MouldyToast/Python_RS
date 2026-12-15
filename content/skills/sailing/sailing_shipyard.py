@@ -49,6 +49,8 @@ from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import get_region_manager
 from api.instances.placement_edit import PlacementEdit
+from api.skills.build_requirements import BuildRefusal
+from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
 
 from content.skills.sailing.sailing_defs import (
@@ -810,23 +812,22 @@ def _read_brazier_schematic(session, slot, **_):
     from api.player_output.dialogs import item_statement
     from api.player_output.output import _synth_sound
 
+    if session.varps.get_varbit(VB_BUSY):
+        return
     backpack = get_inv(session, INV_INVENTORY)
-    if session.varps.get_varbit(VB_BUSY) or not 0 <= slot < len(backpack):
-        return
-    obj = backpack[slot]
-    if obj is None or obj[0] != OBJ_ETERNAL_BRAZIER_SCHEMATIC:
-        return
     learned = refs.varbits.lost_schematic_eternal_brazier
-    if session.varps.get_varbit(learned):
+    result = learn_from_item(backpack, slot, OBJ_ETERNAL_BRAZIER_SCHEMATIC, learned,
+                             session.varps.get_varbit, session.varps.set_varbit)
+    if result is LearnResult.INVALID_ITEM:
+        return
+    if result is LearnResult.ALREADY_LEARNED:
         mes(session, "You already know everything this schematic can teach you.")
         return
 
-    backpack[slot] = (obj[0], obj[1] - 1) if obj[1] > 1 else None
-    _set_varbit(session, learned, 1)
     _flush_varps(session)
     inv_send(session, backpack)
     _synth_sound(session, SYNTH_READ_SCHEMATIC)
-    item_statement(session, obj[0], "You read the schematic. It details how to build "
+    item_statement(session, OBJ_ETERNAL_BRAZIER_SCHEMATIC, "You read the schematic. It details how to build "
                    "<col=000080>eternal braziers<col=000000> on boats. You take in everything "
                    "the schematic covers and then discard it.", announce=False)
 
@@ -870,17 +871,21 @@ def _facility_edit_current(session, edit):
                                                 current.original_value)
 
 
-def _facility_requirements_met(session, facility):
-    from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
-
-    # Follow the existing part-build policy of checking current skill levels.
+def _build_requirement_refusal(session, requirements, inventory, material_message):
+    # Follow the existing current-level convention while checking explicit
+    # unlock keys and aggregated material requirements in one place.
     stats = getattr(session, "stats", {})
-    if (stats.get(STAT_SAILING, (0,))[0] >= facility.sail_req
-            and stats.get(STAT_CONSTRUCTION, (0,))[0] >= facility.con_req):
-        return True
-    mes(session, f"You need a Sailing level of {facility.sail_req} and a "
-        f"Construction level of {facility.con_req} to build that.")
-    return False
+    refusal = requirements.refusal(lambda skill: stats.get(skill, (0,))[0],
+                                  session.varps.get_varbit,
+                                  lambda item_id: inv_count(inventory, item_id))
+    if refusal is BuildRefusal.LOCKED:
+        return "You need to find and read the relevant schematic before you can build that."
+    if refusal is BuildRefusal.LEVEL:
+        sailing, construction = (minimum for _, minimum in requirements.levels)
+        return f"You need a Sailing level of {sailing} and a Construction level of {construction} to build that."
+    if refusal is BuildRefusal.MATERIALS:
+        return material_message
+    return None
 
 
 def _handle_facility_build_trigger(session, info, server):
@@ -928,23 +933,14 @@ def _handle_facility_build_trigger(session, info, server):
         _facility_build_close(session)
         return
 
-    if edit.original_value == option_index + 1:
-        # No state change means a repeated queued edit could charge twice.
-        from api.player_output.ui_api import mes
-        mes(session, "That facility is already fitted.")
-        _facility_build_close(session)
-        return
-    if not _facility_requirements_met(session, facility):
-        _facility_build_close(session)
-        return
-
     inv = get_inv(session, INV_INVENTORY)
-    for obj_id, count in facility.materials:
-        if inv_count(inv, obj_id) < count:
-            from api.player_output.ui_api import mes
-            mes(session, "You don't have the required materials.")
-            _facility_build_close(session)
-            return
+    refusal = ("That facility is already fitted." if edit.original_value == option_index + 1
+               else _build_requirement_refusal(session, facility.build_requirements, inv,
+                                               "You don't have the required materials."))
+    if refusal:
+        mes(session, refusal)
+        _facility_build_close(session)
+        return
 
     logger.debug(f"[{session.username}] SHIPYARD: building "
                  f"{facility.name} at hotspot {hotspot} "
@@ -1002,17 +998,10 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     backpack = get_inv(session, INV_INVENTORY)
     current = (fitted_part(parts, session.varps, boat_slot, "trim")[0]
                if part == "trim" else session.varps.get_varbit(tier_varbit))
-    refusal = None
-    if current == tier:
-        refusal = "Your boat already has that."
-    elif part == "brazier" and not session.varps.get_varbit(refs.varbits.lost_schematic_eternal_brazier):
-        refusal = "You need to find and read the relevant schematic before you can build that."
-    elif (session.stats[STAT_SAILING][0] < option.sailing_requirement
-          or session.stats[STAT_CONSTRUCTION][0] < option.construction_requirement):
-        refusal = (f"You need a Sailing level of {option.sailing_requirement} and a "
-                   f"Construction level of {option.construction_requirement} to build that.")
-    elif any(inv_count(backpack, obj_id) < count for obj_id, count in option.materials):
-        refusal = "You don't have the materials needed to build that."
+    requirements = option.build_requirements
+    refusal = ("Your boat already has that." if current == tier else
+               _build_requirement_refusal(session, requirements, backpack,
+                                          "You don't have the materials needed to build that."))
     if refusal:
         mes(session, refusal)
         run_client_script(session, CS2_CUSTOMISATION_INIT)
@@ -1034,7 +1023,7 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
             run_client_script(session, CS2_CUSTOMISATION_INIT)
             return
 
-    for obj_id, count in option.materials:
+    for obj_id, count in requirements.material_totals():
         if obj_id not in getattr(option, "kept_materials", ()):
             inv_remove(backpack, obj_id, count)
     _set_varbit(session, tier_varbit, tier)
@@ -1269,22 +1258,23 @@ def _facility_build_commit(session, edit, option_index, facility, server):
         return
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
     if (edit.original_value == option_index + 1
-            or server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, option_index) != facility
-            or not _facility_requirements_met(session, facility)):
+            or server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, option_index) != facility):
         _set_varbit(session, VB_BUSY, 0)
         _flush_varps(session)
         return
 
     inv = get_inv(session, INV_INVENTORY)
     facility_value = option_index + 1
-    if any(inv_count(inv, obj_id) < count for obj_id, count in facility.materials):
-        mes(session, "You don't have the required materials.")
+    requirements = facility.build_requirements
+    refusal = _build_requirement_refusal(session, requirements, inv, "You don't have the required materials.")
+    if refusal:
+        mes(session, refusal)
         _set_varbit(session, VB_BUSY, 0)
         _flush_varps(session)
         return
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
         return
-    for obj_id, count in facility.materials:
+    for obj_id, count in requirements.material_totals():
         inv_remove(inv, obj_id, count)
     inv_send(session, inv)
 

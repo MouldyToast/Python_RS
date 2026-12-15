@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from api.config import refs
+from api.sailing.build_requirements import sailing_requirements
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS
 from api.sailing.facility_definitions import FACILITY_STATS_TABLE
 
@@ -35,6 +36,12 @@ class SailingPartDefinition:
     value: int | None = None
     kept_materials: frozenset[int] = frozenset()
     icy_seas_resistance: int = 0
+    required_unlocks: tuple[int, ...] = ()
+
+    @property
+    def build_requirements(self):
+        return sailing_requirements(self.sailing_requirement, self.construction_requirement,
+                                    self.materials, self.required_unlocks)
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,9 @@ def load_sailing_boat_parts(db, boats):
                 built.append(SailingPartDefinition(
                     row_id, sail_level, con_level, cost, award, loc, rapids, placement, value,
                     flag_materials if part == "flag" else frozenset(), icy_seas,
+                    # Preserve the previously enforced runtime unlock; do not
+                    # infer requirements for other records from their names.
+                    required_unlocks=(refs.varbits.lost_schematic_eternal_brazier,) if part == "brazier" else (),
                 ))
             upgrades[part] = tuple(built)
 

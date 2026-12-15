@@ -144,3 +144,32 @@ class PlacementEditTests(unittest.TestCase):
         self.queue.assert_not_called()
         self.assertEqual(self.backpack[0], (100, 3))
         self.zones.assert_not_called()
+
+    def test_unlock_is_rechecked_at_delayed_commit(self):
+        from dataclasses import replace
+        self.new = replace(self.new, required_unlocks=(999,))
+        repo = self.server.sailing_facility_definitions
+        repo.get_facility_by_dbrow.return_value = (self.new, 1)
+        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        self.queue.assert_not_called()
+        self.values[999] = 1
+        commit = self.queue_build()
+        self.values[999] = 0
+        commit(self.session)
+        self.assertEqual(self.backpack[0], (100, 3))
+        self.assertEqual(self.values[self.key], 1)
+        self.collision.assert_not_called()
+        self.zones.assert_not_called()
+
+    def test_repeated_material_rows_are_counted_together(self):
+        from dataclasses import replace
+        self.new = replace(self.new, materials=((100, 2), (100, 2)))
+        self.server.sailing_facility_definitions.get_facility_by_dbrow.return_value = (self.new, 1)
+        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        self.queue.assert_not_called()
+        self.assertEqual(self.backpack[0], (100, 3))
+        self.backpack[0] = (100, 4)
+        commit = self.queue_build()
+        commit(self.session)
+        self.assertIsNone(self.backpack[0])
+        self.assertEqual(self.values[self.key], 2)

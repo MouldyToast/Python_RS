@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository
+from api.sailing.build_requirements import sailing_requirements
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
 
 HOTSPOT_TABLE = 175
@@ -35,6 +36,11 @@ class SailingFacilityDefinition:
     name: str
     subtype: int
     cargo_capacity: int | None = None
+    required_unlocks: tuple[int, ...] = ()
+
+    @property
+    def build_requirements(self):
+        return sailing_requirements(self.sail_req, self.con_req, self.materials, self.required_unlocks)
 
     @property
     def loc_id(self) -> int:
