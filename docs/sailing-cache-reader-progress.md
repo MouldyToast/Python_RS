@@ -74,3 +74,54 @@ Verification: `test_sailing_appearance_tables.py` and
 `test_sailing_catalog_tables.py` and `test_sailing_progress_tables.py` use synthetic fixtures for malformed/missing
 data and the installed cache for schema/count/reference audits. The live
 client and authored gameplay acceptance checks remain unverified.
+
+## Charting, seas and hazards — reference-driven reader audit
+
+Reference commit: TSPS `62775a1694d0c48baf44417f17206b018c784553`.
+Inspected its browser `client/rs/config/db/{DbRepository,DbRowLoader,DbTableLoader}.ts`
+and its server `CacheDefinitions.ts` DB accessors. The latter use named
+columns and lazy row decoding; Python_RS uses eager loading with schema
+validation. The two approaches are not identical. For the charting ownership
+boundary, traced `charting/Common.Charting.js` (`allSeas`, `allSpots`,
+`spotsOfType`, `sendProgress`) and `Progress.Charting.js` login hook;
+the type handlers use the shared catalog for selection and keep their
+interaction logic and supplemental data separate.
+
+- `api/sailing/charting_tables.py` loads 358 core rows (154), exactly one
+  linked typed row in 155–160 for each core row (94/57/54/65/31/57),
+  five tool-recovery rows (161), 81 sea/group/ocean rows (201), and 11
+  hazard rows (200). Cross-checks all references, including optional
+  secondary sea, hazard and required dock. Preserves raw schema/defaults.
+- Typed tables only ship their core-row link; table 200 only ships ID/name.
+  Sea table 201 does not ship the rapid-presence field. Camera, area,
+  timing, damage and reward data are not inferred.
+- Existing chart task IDs, types, primary sea keys and all 358 completion
+  varp/bit positions match the revision-243 symbols and varbit definitions.
+  One old hint differs; 21 sea display values differ or are missing
+  (including the seven ocean/Miscellaneous parents absent from the legacy
+  map). These differences are recorded, not silently reconciled.
+- Reader is wired at cache startup; existing charting completion and
+  hazard behavior are not switched to it. Live UI/interaction acceptance,
+  supplemental source verification and consumer migration remain open.
+
+### Initial retrospective audit against TSPS
+
+- Group 72: compared `WorldEntityType.ts` and `WorldEntityTypeLoader.ts`
+  to `api/cache/world_entity_repository.py`: defaults, recognized opcode
+  widths, signed offsets, actions and big-smart sprite field agree at
+  source level. TSPS `WorldEntityAnimator.ts` and
+  `render/render/worldEntity.ts` are downstream consumers; scene/render
+  behavior and packet ordering have not been audited end to end.
+- Crew: `crew/Common.Crew.js::all` maps the named packed columns for ship
+  NPC, cargo NPC and stats to the supplemental crew identity. Python_RS
+  reader agrees on those columns but has not joined them with the authored
+  recruitment/assignment definitions or replaced the live consumers.
+- Port tasks: `porttasks/Common.PortTasks.js::taskById/taskByRow` consumes
+  a generated supplemental catalog (cache plus externally sourced XP),
+  not direct table reads. Python_RS retains both indices but has not
+  switched the runtime registry or reconciled reward sources. Reader
+  coverage is not gameplay parity.
+
+Full retrospective audit still needed for scene/shipyard/appearance,
+catalog and runtime consumer acceptance; this initial audit only covers
+the paths listed above.
