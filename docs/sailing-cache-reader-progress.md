@@ -35,16 +35,42 @@ these changes use the installed packed groups 38/39 and the local
   inventory, transaction modifiers, repair and paid retrieval rules and
   runtime catalog consumption remain open.
 
+## Crew and port tasks
+
+- `api/sailing/crew_tables.py`: startup reader for table 173, all 10
+  unique IDs and DB rows, boat/cargo NPC references, sprite IDs, and three
+  packed stat fields. All 40 NPC references exist in the cache config
+  index. World NPCs, recruitment requirements and order strings are not
+  in the packed schema; no recruitment or assignment rules inferred.
+- `api/sailing/port_task_tables.py`: startup reader for tables 197–198,
+  606 tasks (443 courier, 163 bounty) and two board layouts. Separates
+  unique IDs and row IDs, resolves referenced ports through table 194,
+  indexes 602 starting-port links into 23 groups, preserves ordered cargo
+  and board-style tuples and exposes separate packed bounty fields.
+- Existing registry audit: all 606 saved IDs and DB-row mappings match.
+  All 602 existing board-pool entries match packed starting-port groups.
+  Existing task type, level, destination and present courier cargo fields
+  match. Four tasks have no packed starting port; two have no cargo port
+  or packed cargo tuple. Do not synthesize those omissions.
+- All 326 bounty NPC refs, 441 cargo item refs and 163 bounty item refs
+  exist in packed config indexes. The existing courier-oriented tuple
+  does not represent the bounty object's ID/quantity for any of the 163
+  bounty rows. The separate descriptor preserves these fields without
+  adding bounty gameplay. XP/coin reward fields are not packed.
+- The new descriptors are available at startup, not new runtime crew,
+  bounty, or task-board implementations. Existing gameplay and reward
+  logic remains unchanged.
+
 ## Next unfinished reader items
 
 Dock geometry and access checks still require verified supplemental
 information; the existing packed dock reader alone does not establish
 shore positions or authored access behavior. Other outstanding reader
-families in the handover are crew 173, port tasks 197–198, charting 154 and
-typed tables, and seas/hazards 200–201. Do not treat prior gameplay guard
+families in the handover are charting 154 and typed tables, and seas/hazards
+200–201. Runtime consumption of the existing readers is still pending. Do not treat prior gameplay guard
 commits as completing these reader items.
 
 Verification: `test_sailing_appearance_tables.py` and
-`test_sailing_catalog_tables.py` use synthetic fixtures for malformed/missing
+`test_sailing_catalog_tables.py` and `test_sailing_progress_tables.py` use synthetic fixtures for malformed/missing
 data and the installed cache for schema/count/reference audits. The live
 client and authored gameplay acceptance checks remain unverified.

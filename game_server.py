@@ -522,6 +522,8 @@ class GameServer:
         from api.sailing.boat_definitions import load_sailing_boat_definitions
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+        from api.sailing.crew_tables import load_sailing_crew_tables
+        from api.sailing.port_task_tables import load_sailing_port_task_tables
         from api.sailing.dock_definitions import load_sailing_dock_definitions
         from api.sailing.facility_definitions import load_sailing_facility_definitions
         from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
@@ -535,6 +537,8 @@ class GameServer:
         sailing_db = DbRepository(cache)
         self.sailing_appearance_tables = load_sailing_appearance_tables(sailing_db)
         self.omnishop_tables = read_catalog_tables(sailing_db, 39, 40, 41)
+        self.sailing_crew_tables = load_sailing_crew_tables(sailing_db)
+        self.sailing_port_task_tables = load_sailing_port_task_tables(sailing_db)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
         self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
         self.sailing_facility_definitions = load_sailing_facility_definitions(

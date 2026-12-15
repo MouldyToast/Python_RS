@@ -215,6 +215,32 @@ class DbTableView:
         return DbField(schema.types, (), "absent")
 
 
+    def scalar(self, row_id: int, column_id: int, *, optional=False):
+        field = self.field(row_id, column_id)
+        if optional and not field.values:
+            return None
+        try:
+            return field.scalar()
+        except ValueError as error:
+            raise ValueError(f"Cache {self.cache_dir}: table {self.id}, row {row_id}, "
+                             f"column {column_id}: expected a single scalar value") from error
+
+    def integer_index(self, column_id: int) -> Mapping[int, DbRow]:
+        """Index scalar integer keys, never silently overwrite duplicate IDs."""
+        schema = self.schema.get(column_id)
+        if schema is None or schema.types != (0,):
+            raise ValueError(f"Cache {self.cache_dir}: table {self.id}, column {column_id}: "
+                             "expected integer ID column")
+        result = {}
+        for row_id, row in self.rows.items():
+            key = self.scalar(row_id, column_id)
+            if key in result:
+                raise ValueError(f"Cache {self.cache_dir}: table {self.id}, row {row_id}, "
+                                 f"column {column_id}: duplicate identity {key}")
+            result[key] = row
+        return MappingProxyType(result)
+
+
 def read_db_table(db: DbRepository, table_id: int,
                   expected: Mapping[int, tuple[int, ...]] | None = None) -> DbTableView:
     """Validate a selected table against its packed schema and optional type contract.
