@@ -6,7 +6,7 @@ and cross-referenced against osrs-dumps rev-239 varbit.sym.
 
 Covers the courier/bounty delivery task system:
   - 5-slot task varbit schema (ID, TAKEN, DELIVERED, COUNT per slot)
-  - DB table 197 column layout (task definitions from cache)
+  - Shared task protocol constants; packed rows are owned by api/sailing/port_task_tables.py
   - Task reward XP table (260+ dbrow→XP entries)
   - Notice board interface (941:3)
   - Board reset mechanic (8 completions per UTC day)
@@ -94,53 +94,6 @@ NOTICEBOARD_RESET_COUNT = 8
 
 # Completion detected by chat message prefix:
 MSG_TASK_COMPLETE_PREFIX = "You have finished the "
-
-
-# ═══════════════════════════════════════════════════════════════════
-# DB TABLE 197 — TASK DEFINITIONS (from cache)
-#
-# Both courier and bounty tasks live in the same table.
-# Discrimination: courier when col5 ≠ col6, bounty when col5 == col6.
-# ═══════════════════════════════════════════════════════════════════
-
-TASK_DB_TABLE = 197
-
-# Column layout — client.getDBTableField(rowId, column, tupleIndex)
-#   col  tuple  type     description
-#   ───  ─────  ────     ───────────
-#     0    0    int      task unique ID (→ slot ID varbit)
-#     1    0    String   task name (human-readable)
-#     3    0    int      sailing level required
-#     4    0    int      notice board port dbrow
-#     5    0    int      cargo/start port dbrow
-#     6    0    int      delivery/end port dbrow
-#    16    0    int      cargo item ID (courier only)
-#    16    1    int      cargo quantity  (courier only)
-#    18    0    int      bounty NPC ID (alive, bounty only)
-#    19    0    int      dead NPC ID   (corpse, bounty only)
-#    20    0    int      bounty item ID (loot drop, bounty only)
-#    21    0    int      bounty item quantity
-#    22    0    int      bounty item rarity
-TASK_COL_ID              = (0, 0)
-TASK_COL_NAME            = (1, 0)
-TASK_COL_LEVEL           = (3, 0)
-TASK_COL_NOTICEBOARD     = (4, 0)
-TASK_COL_CARGO_PORT      = (5, 0)
-TASK_COL_DELIVERY_PORT   = (6, 0)
-TASK_COL_CARGO_ITEM      = (16, 0)
-TASK_COL_CARGO_QTY       = (16, 1)
-TASK_COL_BOUNTY_NPC      = (18, 0)
-TASK_COL_DEAD_NPC        = (19, 0)
-TASK_COL_BOUNTY_ITEM     = (20, 0)
-TASK_COL_BOUNTY_QTY      = (21, 0)
-TASK_COL_BOUNTY_RARITY   = (22, 0)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# BOUNTY CORPSE
-# ═══════════════════════════════════════════════════════════════════
-
-BOUNTY_CORPSE_DESPAWN_MS = 180_000   # 3 minutes
 
 
 # ═══════════════════════════════════════════════════════════════════

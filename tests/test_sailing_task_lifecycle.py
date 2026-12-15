@@ -6,15 +6,20 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.mechanics.task_slots import TaskSlot
+from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor
 from content.skills.sailing import sailing_tasks as tasks
 from engine.game.inv import INV_INVENTORY, get_inv
+from engine.events.event_bus import EventBus
 
 
 class TaskLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.dock = SimpleNamespace(dbrow=30, name="Fixture dock")
-        self.task = (101, 0, 2, 30, 30, 700, 0, "Fixture task")
-        self.other = (102, 0, 2, 30, 30, 701, 0, "Other fixture")
+        no_bounty = BountyDescriptor(None, None, None, None, None)
+        self.task = PortTaskDescriptor(101, 10, "Fixture task", 0, 2, 30, 30, 30,
+                                       ((700, 1),), no_bounty)
+        self.other = PortTaskDescriptor(102, 11, "Other fixture", 0, 2, 30, 30, 30,
+                                        ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
         self.session = SimpleNamespace(username="Fixture", invs={}, open_modal_ifaces=[],
             player_info_state=Mock(), varps=SimpleNamespace(
@@ -22,7 +27,11 @@ class TaskLifecycleTests(unittest.TestCase):
                 set_varbit=self.bits.__setitem__,
                 get_varp=lambda key: self.varps.get(key, 0),
                 set_varp=self.varps.__setitem__))
-        self.server = SimpleNamespace()
+        self.catalog = SimpleNamespace(by_id={10: self.task, 11: self.other},
+                                       by_row={101: self.task, 102: self.other},
+                                       rows_by_starting_port={30: (101, 102)},
+                                       cargo_item_ids=frozenset({700, 701}))
+        self.server = SimpleNamespace(sailing_port_task_tables=self.catalog)
         self.worn = get_inv(self.session, tasks.INV_WORN)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
@@ -40,9 +49,7 @@ class TaskLifecycleTests(unittest.TestCase):
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
         stack.enter_context(patch.object(tasks, "_show_objectbox"))
-        stack.enter_context(patch.object(tasks, "TASK_REGISTRY", {10: self.task, 11: self.other}))
-        stack.enter_context(patch.object(tasks, "DBROW_TO_TASK_ID", {101: 10, 102: 11}))
-        stack.enter_context(patch.object(tasks, "DOCK_TASK_POOL", {30: [101, 102]}))
+        stack.enter_context(patch.object(tasks, "_task_tables", self.catalog))
         stack.enter_context(patch.object(tasks, "_DOCK_BY_LEDGER", {99: self.dock}))
 
     def slot(self, index=0):
@@ -68,6 +75,34 @@ class TaskLifecycleTests(unittest.TestCase):
 
     def deliver(self):
         tasks._do_cargo_delivery(self.session, self.server, 10, self.task, 0, self.dock)
+
+    def test_registered_noticeboard_consumes_server_catalog(self):
+        bus = EventBus()
+        with (patch.object(tasks, "_task_tables", None),
+              patch.object(tasks, "_DOCK_BY_NOTICEBOARD", {77: self.dock}),
+              patch("api.player_output.dialogs.register_pausebutton_handler")):
+            tasks.register_tasks(bus, self.server)
+            self.assertIs(tasks._task_tables, self.catalog)
+            self.assertTrue(bus.publish("loc_op1", 77, session=self.session,
+                                        dispatcher=None, info={"id": 77}))
+            self.assertEqual(set(self.session._task_board_dbrows) - {0}, {101, 102})
+            self.select()(1)
+            self.assertEqual(self.slot().task_id, 10)
+
+    def test_missing_or_bounty_cargo_cannot_enter_courier_path(self):
+        for task in (
+            PortTaskDescriptor(103, 12, "Missing cargo", 0, 1, 30, None, 30,
+                               (), BountyDescriptor(None, None, None, None, None)),
+            PortTaskDescriptor(104, 13, "Bounty", 1, 1, 30, 30, 30,
+                               (), BountyDescriptor(1, 2, 700, 1, 1)),
+        ):
+            self.catalog.by_id[task.task_id] = task
+            self.start(task_id=task.task_id)
+            self.assertIsNone(tasks._active_task_for_dock(self.session, 30, "cargo"))
+            tasks._do_cargo_pickup(self.session, self.server, task.task_id, task, 0)
+            self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
+            self.assertEqual(self.slot().taken, 0)
+        self.queue.assert_not_called()
 
     def test_board_switch_close_and_popup_replacement_invalidate_callbacks(self):
         self.board()

@@ -28,6 +28,7 @@ class BountyDescriptor:
 class PortTaskDescriptor:
     row_id: int
     task_id: int
+    name: str
     task_type: int
     level_required: int
     starting_port: int | None
@@ -35,6 +36,13 @@ class PortTaskDescriptor:
     ending_port: int
     cargo: tuple[tuple[int, int], ...]
     bounty: BountyDescriptor
+
+    @property
+    def cargo_item_id(self) -> int | None:
+        """Only the supported single-cargo courier records identify a crate."""
+        if self.task_type == 0 and len(self.cargo) == 1 and self.cargo[0][0] > 0:
+            return self.cargo[0][0]
+        return None
 
 
 @dataclass(frozen=True)
@@ -54,11 +62,12 @@ class PortTaskTables:
     by_row: Mapping[int, PortTaskDescriptor]
     rows_by_starting_port: Mapping[int, tuple[int, ...]]
     layouts_by_id: Mapping[int, BoardLayoutDescriptor]
+    cargo_item_ids: frozenset[int]
 
 
 def load_sailing_port_task_tables(db: DbRepository) -> PortTaskTables:
     tasks = read_db_table(db, TASK_TABLE, {
-        0: (0,), 2: (0,), 3: (0,), 4: (74,), 5: (74,), 6: (74,),
+        0: (0,), 1: (36,), 2: (0,), 3: (0,), 4: (74,), 5: (74,), 6: (74,),
         17: (13, 0), 19: (32,), 20: (32,), 21: (13,), 22: (0,), 23: (0,),
     })
     layouts = read_db_table(db, BOARD_LAYOUT_TABLE, {0: (0,), 1: (0, 0), 2: (0,), 3: (0,)})
@@ -75,7 +84,7 @@ def load_sailing_port_task_tables(db: DbRepository) -> PortTaskTables:
                                  f"column {column}: missing table {PORT_TABLE} row {target}")
         start, cargo_port, end = references
         by_id[task_id] = PortTaskDescriptor(
-            row_id, task_id, tasks.scalar(row_id, 2), tasks.scalar(row_id, 3),
+            row_id, task_id, tasks.scalar(row_id, 1), tasks.scalar(row_id, 2), tasks.scalar(row_id, 3),
             start, cargo_port, end, tasks.field(row_id, 17).values,
             BountyDescriptor(*(tasks.scalar(row_id, column, optional=True)
                                for column in (19, 20, 21, 22, 23))),
@@ -96,4 +105,5 @@ def load_sailing_port_task_tables(db: DbRepository) -> PortTaskTables:
         MappingProxyType({entry.row_id: entry for entry in by_id.values()}),
         MappingProxyType({key: tuple(value) for key, value in by_port.items()}),
         MappingProxyType(by_layout),
+        frozenset(task.cargo_item_id for task in by_id.values() if task.cargo_item_id is not None),
     )

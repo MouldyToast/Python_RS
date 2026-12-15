@@ -31,6 +31,7 @@ class SailingCargoTests(unittest.TestCase):
         })
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
         self.server = SimpleNamespace(sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
+                                      sailing_port_task_tables=SimpleNamespace(cargo_item_ids=frozenset({32435})),
                                       obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
                                                  995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
                                                  32847: ObjTypeData(32847, category=2296)})
@@ -67,7 +68,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
 
     def test_carried_crate_is_stored_before_its_delayed_message(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         with (
@@ -83,7 +84,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(self.legacy[239], (995, 11))
 
     def test_courier_crate_withdraw_uses_the_clicked_slot_on_the_active_boat(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
         self.legacy[1] = (crate_id, 1)
         self.hold[0], self.hold[1] = (crate_id, 1), (crate_id, 1)
         with (
@@ -120,7 +121,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(backpack[1], (377, 1))
 
     def test_deposit_held_keeps_the_crate_in_hand_when_fitted_hold_is_full(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_port_task_tables.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         self.values[hotspot_varbit(2, 0)] = 1

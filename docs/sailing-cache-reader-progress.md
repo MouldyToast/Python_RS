@@ -210,3 +210,42 @@ interaction content.
   supplemental sea reward data, historical group completion reconciliation,
   ocean aggregates, hazard rules and live charting lifecycle acceptance
   remain open.
+
+## Port-task runtime catalog and legacy registry removal
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`porttasks/Common.PortTasks.js::taskById/taskByRow`,
+`Board.PortTasks.js::boardTasks/clickBoard/answerTask`,
+`Ledger.PortTasks.js::collectable/takeCargo/take` and
+`Cargo.PortTasks.js`. TSPS consumes a supplemental task catalog with
+separate saved-ID and row-ID indices. The Python_RS reader now supplies
+those packed fields directly; no supplemental catalog copied.
+
+- Added the packed task name and derived courier-item set to the existing
+  `PortTaskTables`/descriptor, not another data module. The registered
+  noticeboard, popup acceptance/cancellation, pickup/delivery and cargo
+  deposit/withdraw paths now use those descriptors or the shared set.
+- All 606 names, identities, types, requirements, destinations and present
+  courier cargo fields match the old registry. All 23 board lists match
+  in order (602 rows). Replaced tests importing the legacy file with
+  stable pre-removal fingerprints of verified fields/board order and
+  live handler tests. The two missing-cargo placeholders remain absent;
+  bounty objects cannot be interpreted as courier crates.
+- Deleted `sailing_task_registry.py` (1,252 lines), including its duplicate
+  ID/row and dock-pool maps. Removed unused stale DB-column declarations
+  in `sailing_task_defs.py` and `sailing_crew_defs.py` (old crew NPC
+  column incorrectly denoted cargo variants). Crew slot/assignment
+  protocol references remain separate; no live recruitment consumer
+  currently imports this module, so no recruitment behavior inferred.
+- All 271 existing supplemental XP reward rows still resolve to packed
+  tasks; retained the reward table and existing coin placeholder.
+  Existing quantity/slot rules are unchanged: the Python_RS courier
+  handler still handles one crate per task, not TSPS's multiple-crate/
+  crew-assisted flow. Bounty execution, reward source verification,
+  task prerequisites and persisted board lifecycle remain open.
+- Table 198 layouts remain client-owned: revision-243 script
+  `port_task_board_init` (8912) chooses a layout and calls the draw
+  proc with eight DB rows. No duplicate server layout renderer needed.
+- Synthetic event registration and board acceptance, absent/bounty
+  cargo refusal, clicked-slot inventory movement and deferred delivery
+  tests verify the replaced consumer path. No in-game acceptance run.

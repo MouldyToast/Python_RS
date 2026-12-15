@@ -578,10 +578,8 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     # Task system: cargo crate items go to worn slot 3, not backpack.
     # This mirrors the live behavior where clicking a cargo crate in
     # the hold equips it and closes the UI immediately.
-    from content.skills.sailing.sailing_tasks import (
-        ALL_CARGO_OBJ_IDS, withdraw_cargo_to_worn,
-    )
-    if obj_id in ALL_CARGO_OBJ_IDS:
+    from content.skills.sailing.sailing_tasks import withdraw_cargo_to_worn
+    if obj_id in server.sailing_port_task_tables.cargo_item_ids:
         withdraw_cargo_to_worn(session, server, sub, obj_id)
         return
 

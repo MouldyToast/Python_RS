@@ -9,41 +9,14 @@ via 5 slot varbits + 5 assignment varbits.
 Extracted from RuneLite sailing plugin v1.8.3 (LlemonDuck):
   CrewmateIndex, CrewmateTracker, CrewmateAssignment, Crewmate model.
 
-NOTE: This file is the authoritative home for all crew data.
-sailing_task_defs.py should NOT duplicate these constants — import
-from here instead.
+NOTE: Packed crewmate definitions are owned by api/sailing/crew_tables.py.
+This file retains supplemental slot/assignment protocol references pending
+verification and a live consumer.
 
 Install: content/skills/sailing/sailing_crew_defs.py
 """
 
 from typing import Dict, List, Optional, Tuple
-
-# ═══════════════════════════════════════════════════════════════════
-# DB TABLE 173 — CREWMATE DEFINITIONS (from cache)
-#
-# Each crewmate is a row in DB table 173 keyed by a unique integer ID.
-# The plugin looks up a crewmate via:
-#   client.getDBRowsByValue(173, column=0, tupleIndex=0, value=uniqueId)
-# Then reads fields from the matched row.
-# ═══════════════════════════════════════════════════════════════════
-
-CREW_DB_TABLE = 173
-
-# Column layout — client.getDBTableField(rowId, column, tupleIndex)
-#
-#   col  tuple  type     field
-#   ───  ─────  ────     ─────
-#     0    0    int      unique crewmate ID (the slot varbit value)
-#     3    0    int      NPC type ID (for name lookup + model)
-#    22    0    int      helmsmanship stat
-#    23    0    int      privateering stat
-#    24    0    int      deckhandiness stat
-CREW_COL_UNIQUE_ID     = (0,  0)
-CREW_COL_NPC_ID        = (3,  0)
-CREW_COL_HELMSMANSHIP  = (22, 0)
-CREW_COL_PRIVATEERING  = (23, 0)
-CREW_COL_DECKHANDINESS = (24, 0)
-
 
 # ═══════════════════════════════════════════════════════════════════
 # CREW SLOT VARBITS

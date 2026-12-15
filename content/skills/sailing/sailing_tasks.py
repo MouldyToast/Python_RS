@@ -12,7 +12,7 @@ Implements the capture-confirmed courier task cycle:
   4. Click cargo hold while carrying → deposit crate into hold inv
   5. Click ledger at delivery port → deliver crate → coins + XP + dialog
 
-All 606 tasks and 23 dock pools from sailing_task_registry.py.
+Task metadata and dock pools are read from the configured packed cache.
 
 Install: content/skills/sailing/sailing_tasks.py
 """
@@ -22,7 +22,7 @@ from __future__ import annotations
 from net import interface_output
 import logging
 import random
-from typing import TYPE_CHECKING, Dict, Optional, Set
+from typing import TYPE_CHECKING, Dict, Optional
 
 if TYPE_CHECKING:
     pass
@@ -34,11 +34,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 from api.config import refs
 from api.mechanics.task_slots import TaskSlot
 from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
-from content.skills.sailing.sailing_task_registry import (
-    TASK_REGISTRY,
-    DBROW_TO_TASK_ID,
-    DOCK_TASK_POOL,
-)
+from api.sailing.port_task_tables import PortTaskTables
 from content.skills.sailing.sailing_task_defs import (
     TASK_SLOTS,
     IF_NOTICEBOARD,
@@ -129,10 +125,9 @@ _DOCK_BY_LEDGER: Dict[int, DockDef] = {
     if d.ledger_loc_id > 0
 }
 
-ALL_CARGO_OBJ_IDS: Set[int] = frozenset(
-    t[5] for t in TASK_REGISTRY.values()
-    if t[1] == 0 and t[5] > 0
-)
+# Shared immutable catalog bound by register_tasks. Rewards and task-state
+# transitions remain owned by the existing handlers.
+_task_tables: PortTaskTables | None = None
 
 # BAS set 24 (dttd_carrying_crate_ready) from bas_anim_data.py:
 # (ready=4193, turn=4194, walk_f=4194, walk_b=4194,
@@ -199,19 +194,21 @@ def _active_task_for_dock(session, dock_dbrow: int, field: str, *, cargo_obj_id=
     field="cargo":    cargo_port match + TAKEN==0
     field="delivery": delivery_port match + TAKEN==1
 
-    Returns (task_id, task_tuple, slot_index) or None.
+    Returns (task_id, descriptor, slot_index) or None.
     """
     cargo_mode = (field == "cargo")
-    port_idx = 3 if cargo_mode else 4
+    if _task_tables is None:
+        return None
 
     for slot_idx, vbs in TASK_SLOTS.items():
         task_id = session.varps.get_varbit(vbs["id"])
         if task_id == 0:
             continue
-        task = TASK_REGISTRY.get(task_id)
-        if task is None or task[1] != 0:
+        task = _task_tables.by_id.get(task_id)
+        if task is None or task.cargo_item_id is None:
             continue
-        if task[port_idx] != dock_dbrow or (cargo_obj_id is not None and task[5] != cargo_obj_id):
+        port = task.cargo_port if cargo_mode else task.ending_port
+        if port != dock_dbrow or (cargo_obj_id is not None and task.cargo_item_id != cargo_obj_id):
             continue
         taken = session.varps.get_varbit(vbs["taken"])
         if cargo_mode and taken != 0:
@@ -313,7 +310,7 @@ def open_task_board(session, dock: DockDef):
     )
     from api.player_output.interfaces import IfEvent
 
-    pool = DOCK_TASK_POOL.get(dock.dbrow)
+    pool = _task_tables.rows_by_starting_port.get(dock.dbrow) if _task_tables is not None else None
     if not pool:
         from api.player_output.ui_api import mes
         mes(session, "This notice board has no tasks available.")
@@ -404,12 +401,10 @@ def _on_task_accept_decline(session, count: int, dbrow: int):
                "task_info")
 
     if count == 1:
-        task_id = DBROW_TO_TASK_ID.get(dbrow)
-        if task_id is None:
-            return
-        task = TASK_REGISTRY.get(task_id)
+        task = _task_tables.by_row.get(dbrow) if _task_tables is not None else None
         if task is None:
             return
+        task_id = task.task_id
 
         # ── Already holding this task? → cancel confirmation ──────
         existing_slot = _slot_holding_task(session, task_id)
@@ -429,8 +424,8 @@ def _on_task_accept_decline(session, count: int, dbrow: int):
         slot_vbs = TASK_SLOTS[slot_idx]
         TaskSlot.reset(session.varps, slot_vbs, task_id)
         _flush_varps(session)
-        mes(session, MSG_TASK_ACCEPTED.format(name=task[7]))
-        logger.info(f"[{session.username}] Accepted '{task[7]}' "
+        mes(session, MSG_TASK_ACCEPTED.format(name=task.name))
+        logger.info(f"[{session.username}] Accepted '{task.name}' "
                     f"(id={task_id}) → slot {slot_idx}")
 
     dock = getattr(session, "_task_board_dock", None)
@@ -461,7 +456,7 @@ def _show_cancel_confirm(session, task_id, task, slot_idx):
     token = session._task_cancel_token = object()
     expected = TaskSlot.read(session.varps, TASK_SLOTS[slot_idx])
 
-    task_name = task[7]
+    task_name = task.name
     title = f"Cancel port task: {task_name}?"
     options = ["Yes.", "Yes, and don't ask again.", "No."]
 
@@ -518,7 +513,9 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
     from engine.game.player_queue import queue_action
 
     slot_vbs = TASK_SLOTS[slot_idx]
-    cargo_obj_id = task[5]
+    cargo_obj_id = task.cargo_item_id
+    if cargo_obj_id is None:
+        return
     state = TaskSlot.read(session.varps, slot_vbs)
     worn = get_inv(session, INV_WORN)
     if state.task_id != task_id or state.taken or state.delivered:
@@ -587,7 +584,7 @@ def deposit_carried_cargo(session, server):
 
     worn = get_inv(session, INV_WORN)
     entry = worn[CARGO_WORN_SLOT]
-    if entry is None or entry[0] not in ALL_CARGO_OBJ_IDS:
+    if entry is None or entry[0] not in server.sailing_port_task_tables.cargo_item_ids:
         return
     cargo_obj_id = entry[0]
     cargo_inv = get_inv(session, cargo_inventory_id(session))
@@ -680,10 +677,12 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
     from api.skills.skill_xp import stat_advance
 
     slot_vbs = TASK_SLOTS[slot_idx]
-    cargo_obj_id = task[5]
-    task_name = task[7]
-    task_level = task[2]
-    dbrow = task[0]
+    cargo_obj_id = task.cargo_item_id
+    if cargo_obj_id is None:
+        return
+    task_name = task.name
+    task_level = task.level_required
+    dbrow = task.row_id
     state = TaskSlot.read(session.varps, slot_vbs)
     worn = get_inv(session, INV_WORN)
     if (state.task_id != task_id or state.taken != 1
@@ -897,6 +896,9 @@ def register_tasks(bus, server):
     """Wire all task handlers onto the event bus."""
     from api.script.script_dsl import on_if_button_id, on_if_close_id
     from api.player_output.dialogs import register_pausebutton_handler
+
+    global _task_tables
+    _task_tables = server.sailing_port_task_tables
 
     # Noticeboard loc clicks
     for loc_id in _DOCK_BY_NOTICEBOARD:

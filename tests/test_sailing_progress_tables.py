@@ -3,13 +3,15 @@
 from collections import Counter
 from pathlib import Path
 import os
+import hashlib
+import json
 import unittest
 
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow, read_db_table
 from api.sailing.crew_tables import load_sailing_crew_tables
 from api.sailing.port_task_tables import load_sailing_port_task_tables
-from content.skills.sailing.sailing_task_registry import TASK_REGISTRY, DBROW_TO_TASK_ID, DOCK_TASK_POOL
+from content.skills.sailing.sailing_task_defs import TASK_REWARDS
 
 
 def fixture_db(tables, rows):
@@ -40,10 +42,10 @@ class TypedIndexTests(unittest.TestCase):
 
     def test_missing_port_reference_is_rejected(self):
         schema = {i: DbColumn(types) for i, types in
-                  {0:(0,), 2:(0,), 3:(0,), 4:(74,), 5:(74,), 6:(74,), 17:(13,0),
+                  {0:(0,), 1:(36,), 2:(0,), 3:(0,), 4:(74,), 5:(74,), 6:(74,), 17:(13,0),
                    19:(32,), 20:(32,), 21:(13,), 22:(0,), 23:(0,)}.items()}
         layouts = {i: DbColumn(types) for i, types in {0:(0,), 1:(0,0), 2:(0,), 3:(0,)}.items()}
-        row = build_row(15, 197, schema, {0:((7,),), 2:((0,),), 3:((1,),), 6:((99,),)})
+        row = build_row(15, 197, schema, {0:((7,),), 1:(("Fixture",),), 2:((0,),), 3:((1,),), 6:((99,),)})
         db = fixture_db({197:schema, 198:layouts, 194:{}}, {197:(row,)})
         with self.assertRaisesRegex(ValueError, "table 197, row 15, column 6: missing table 194 row 99"):
             load_sailing_port_task_tables(db)
@@ -74,22 +76,25 @@ class PackedProgressTableTests(unittest.TestCase):
     def test_tasks_compare_saved_ids_routes_and_existing_courier_fields(self):
         data = load_sailing_port_task_tables(self.db)
         self.assertEqual(len(data.by_id), 606)
-        self.assertEqual(set(data.by_id), set(TASK_REGISTRY))
-        self.assertEqual({row: obj.task_id for row, obj in data.by_row.items()}, DBROW_TO_TASK_ID)
         self.assertEqual(Counter(obj.task_type for obj in data.by_id.values()), {0:443, 1:163})
-        self.assertEqual(set(data.rows_by_starting_port), set(DOCK_TASK_POOL))
-        for port, rows in data.rows_by_starting_port.items():
-            self.assertEqual(set(rows), set(DOCK_TASK_POOL[port]))
+        self.assertEqual(len(data.rows_by_starting_port), 23)
         self.assertEqual(sum(map(len, data.rows_by_starting_port.values())), 602)
         for task_id, packed in data.by_id.items():
-            with self.subTest(task_id=task_id):
-                dbrow, kind, level, cargo_port, end, cargo, qty, _ = TASK_REGISTRY[task_id]
-                self.assertEqual((packed.row_id, packed.task_type, packed.level_required, packed.ending_port),
-                                 (dbrow, kind, level, end))
-                if packed.cargo_port is not None:
-                    self.assertEqual(packed.cargo_port, cargo_port)
-                if kind == 0 and packed.cargo:
-                    self.assertEqual(packed.cargo, ((cargo, qty),))
+            self.assertIs(data.by_row[packed.row_id], packed)
+            self.assertEqual(task_id, packed.task_id)
+        # Fingerprints of the old registry's verified packed fields and
+        # board order (before deleting it). Missing fields normalize to
+        # None/empty tuple, never the old fabricated zero or bounty cargo.
+        records = [(uid, t.row_id, t.task_type, t.level_required, t.cargo_port,
+                    t.ending_port, t.cargo if t.task_type == 0 else (), t.name)
+                   for uid, t in sorted(data.by_id.items())]
+        boards = sorted(data.rows_by_starting_port.items())
+        digest = lambda values: hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(digest(records), "101a997789e23ca9719345c5c6ba4348bfa2d058c54718064b9019df34608bcb")
+        self.assertEqual(digest(boards), "97c80c9e471cee4752b73a59c4ed7dca20a83b08c6ae92ff66442dba58a0826f")
+        self.assertEqual(len(data.cargo_item_ids), 441)
+        self.assertEqual(len(TASK_REWARDS), 271)
+        self.assertTrue(TASK_REWARDS.keys() <= data.by_row.keys())
         self.assertEqual(sum(obj.task_type == 0 and not obj.cargo for obj in data.by_id.values()), 2)
         self.assertEqual(sum(obj.starting_port is None for obj in data.by_id.values()), 4)
         self.assertEqual(sum(obj.cargo_port is None for obj in data.by_id.values()), 2)
@@ -119,9 +124,10 @@ class PackedProgressTableTests(unittest.TestCase):
         self.assertEqual(len(bounty), 163)
         self.assertTrue(all(item.bounty.object_id is not None and item.bounty.amount is not None
                             and item.bounty.rarity is not None for item in bounty))
-        # Existing courier-oriented tuple has no matching bounty cargo/quantity.
-        self.assertEqual(sum((item.bounty.object_id, item.bounty.amount) !=
-                             TASK_REGISTRY[item.task_id][5:7] for item in bounty), 163)
+        self.assertTrue(all(item.cargo_item_id is None for item in bounty))
+        self.assertEqual(data.cargo_item_ids,
+                         frozenset(t.cargo_item_id for t in data.by_id.values()
+                                   if t.task_type == 0 and t.cargo_item_id is not None))
         self.assertEqual(len(data.layouts_by_id), 2)
         self.assertEqual(sorted(len(layout.styles) for layout in data.layouts_by_id.values()), [5, 8])
 
