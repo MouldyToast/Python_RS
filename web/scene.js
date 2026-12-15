@@ -197,7 +197,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
-    const collisionFlagAt = (plane, x, z) => getCollisionFlagAt(renderer, drawnMeshes(), plane, x, z);
+    const collisionFlagAt = (plane, x, z) => getCollisionFlagAt(drawnMeshes(), plane, x, z);
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares;
     const deckHost = {workerPool: worker, installSquare, scheduleDraw, sceneryVars: () => sceneryVars};
     const worldViews = () => renderer.osrsClient.worldViewManager;

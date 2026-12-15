@@ -247,7 +247,7 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(data)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
-    def test_confirmed_run_corner_is_browser_only(self):
+    def test_compact_run_corner_preserves_native_packet_and_browser_traversal(self):
         collision = CollisionFlagMap()
         collision.set(3223, 3217, 0, 0x20100)
         collision.set(3224, 3218, 0, 0)
@@ -266,13 +266,33 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         state.prepare_tick()
         self.assertEqual(state.encode_tick(), native.encode_tick())
         state.clear_pending()
-        self.assertEqual(browser_player_position(session, 0)["runCorner"], [3223, 3218, 3224, 3218])
-        self.assertEqual(browser_player_position(session, 0)["traversal"], 2)
-        self.assertEqual(browser_player_position(session, 0, observer=session)["traversal"], 2)
-        self.assertEqual(browser_player_position(session, 0, observer=session)["runCorner"],
-                         [3223, 3218, 3224, 3218])
+        local = browser_player_position(session, 0)
+        observed = browser_player_position(session, 0, observer=session)
+        for snapshot in (local, observed):
+            self.assertEqual(snapshot["traversal"], 2)
+            self.assertEqual((snapshot["x"], snapshot["z"]), (3224, 3217))
+            self.assertNotIn("runCorner", snapshot)
+        # TSPS PlayerSession -> PlayerMovementSync: the compact RUN's endpoint
+        # and traversal are sufficient for the client to reconstruct its turn.
+        script = """
+import assert from 'node:assert/strict';
+import {receiveUpdate} from './web/game/movement/PlayerMovementSync.js';
+import {getCollisionFlagAt} from './web/render/render/collision.js';
+const map = {getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200,
+    getLocalTileSpan: () => 64,
+    getCollisionFlag: (_, x, z) => x === 23 && z === 17 ? 0x20100 : 0};
+const meshes = new Map([['50,50', map]]);
+const flags = (level, x, z) => getCollisionFlagAt(meshes, level, x, z);
+for (const snapshot of JSON.parse(process.argv[1])) {
+    const start = receiveUpdate(undefined, {x: 3223, z: 3218, level: 0, orientation: 1536}, 0);
+    const player = receiveUpdate(start, snapshot, 600, undefined, flags);
+    assert.deepEqual(player.path.queue.map(p => [(p.x - 64) / 128, (p.z - 64) / 128, p.traversal]),
+        [[3224, 3218, 2], [3224, 3217, 2]]);
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps([local, observed])],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
         state.prepare_tick()
-        self.assertNotIn("runCorner", browser_player_position(session, 0))
         self.assertNotIn("traversal", browser_player_position(session, 0))
         session.target_x, session.target_z = 3225, 3217
         session._route = deque([(3225, 3217)])

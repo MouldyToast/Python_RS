@@ -595,11 +595,6 @@ def browser_player_position(session, now, game=None, observer=None):
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and in_instance_area(session.cur_x):
         position["onWorldEntity"] = True
-    corner = getattr(info, "render_run_corner", None)
-    if corner is not None:
-        origin, waypoint, destination, plane = corner
-        if (destination, plane) == ((session.cur_x, session.cur_z), session.cur_level):
-            position["runCorner"] = [*origin, *waypoint]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity

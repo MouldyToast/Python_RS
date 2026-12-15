@@ -7,16 +7,20 @@ import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {Scene} from "../web/rs/scene/Scene.js";
 import {WebGLMapSquare} from "../web/render/WebGLMapSquare.js";
 import {getCollisionFlagAt} from "../web/render/render/collision.js";
+import {CollisionFlag} from "../web/common/CollisionFlag.js";
+import {scheduleLocReload} from "../web/render/render/locs2.js";
 import {actorPosition} from "../web/scene_actor.js";
 
 const start = {id: 1, x: 3223, z: 3218, level: 0, orientation: 1536};
 const middle = {x: 3224, z: 3218};
-const end = {...start, x: 3224, z: 3217, runCorner: [3223, 3218, 3224, 3218]};
+const end = {...start, x: 3224, z: 3217, traversal: 2};
 const sequence = {frameIds: [1, 2], frameLengths: [10, 10], frameStep: 2, maxLoops: null};
 
-function fixture(collisionFlagAt, actionSequence) {
+const cornerCollision = (level, x, z) =>
+    level === 0 && x === start.x && z === end.z ? 0x20100 : 0;
+function fixture(collisionFlagAt = cornerCollision, actionSequence, initial = start) {
     let cycle = 0;
-    let player = receiveUpdate(undefined, start, 0);
+    let player = receiveUpdate(undefined, initial, 0);
     const animation = createPlayerAnimController({load: id => id === 424 && actionSequence ? actionSequence : sequence});
     const npcs = new Map();
     return {
@@ -63,7 +67,7 @@ test("an update mid-turn preserves the active leg and appends the new endpoint",
     for (let i = 0; i < 30; i++) game.step();
     const {path} = game.player;
     assert.deepEqual({x: path.x, z: path.z}, {x: 3224 * 128 + 64, z: 3217 * 128 + 136});
-    game.receive({...end, x: 3226, runCorner: undefined});
+    game.receive({...end, x: 3226});
     assert.equal(game.player.path, path);
     for (let i = 30; i < 40; i++) assert.equal(game.step().at.x, 3224);
     assert.deepEqual(game.step().at, {x: 3224.03125, z: 3217});
@@ -88,7 +92,7 @@ test("isolated and repeated two-tile runs arrive on the TSPS reference cycles", 
 
 test("a genuine diagonal walk advances both axes and a teleport or plane change clears the queue", () => {
     const game = fixture();
-    game.receive({...end, runCorner: undefined});
+    game.receive({...end, traversal: 1});
     assert.deepEqual(game.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
     game.receive({...end, gait: "teleport"});
     assert.equal(isPlayerMoving(game.player), false);
@@ -191,8 +195,8 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const host = {locReloadVersions: new Map()};
     const map = Object.assign(Object.create(WebGLMapSquare.prototype), {x: mx * 64, z: mz * 64});
     const meshes = new Map([[`${mx},${mz}`, map]]);
-    const flagAt = (level, x, z) => getCollisionFlagAt(host, meshes, level, x, z);
-    const snapshot = {...end, runCorner: undefined, traversal: 2};
+    const flagAt = (level, x, z) => getCollisionFlagAt(meshes, level, x, z);
+    const snapshot = end;
     const signal = new AbortController().signal;
     map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {}, signal)});
     assert.equal(flagAt(0, start.x, end.z), 0x20100);
@@ -205,10 +209,12 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     walker.receive({...snapshot, traversal: 1});
     assert.deepEqual(walker.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
 
-    host.locReloadVersions.set(`${mx},${mz}`, 1);
-    assert.equal(flagAt(0, start.x, end.z), undefined);
+    scheduleLocReload(host, start.x, start.z);
+    clearTimeout(host.pendingLocReloadFlushTimer);
+    assert.notEqual(host.locReloadVersions.get(`${mx},${mz}`), map.reloadVersion);
+    assert.equal(flagAt(0, start.x, end.z), 0x20100);
     const opening = fixture(flagAt);
-    opening.receive({...snapshot, runCorner: end.runCorner});
+    opening.receive(snapshot);
     assert.equal(opening.step().at.z, start.z);
 
     map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {
@@ -223,6 +229,69 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const deck = fixture(() => 0x20100);
     deck.receive({...snapshot, onWorldEntity: true});
     assert.deepEqual(deck.step().at, {x: start.x + 4 / 128, z: start.z - 4 / 128});
+});
+
+// TSPS 7b4e8607: render/render/collision.ts returns the installed square's
+// flags; PlayerMovementSync.buildRunTargetPath reconstructs RUN even while
+// the replacement loc geometry is still queued (revision 243, cache 2796).
+test("multi-corner RUN uses the same positions, facing and poses during loc reloads", () => {
+    const initial = {...start, x: 100, z: 100};
+    const endpoints = [[102,100], [104,101], [106,103], [108,104], [110,104],
+        [112,103], [114,101], [116,100], [118,100]];
+    const turns = new Map([[1, [103,100]], [3, [107,103]], [5, [111,104]], [7, [115,101]]]);
+    const replay = reloading => {
+        const host = {locReloadVersions: new Map([["1,1", 1]])};
+        const map = Object.assign(Object.create(WebGLMapSquare.prototype), {x: 64, z: 64, reloadVersion: 1});
+        map.refreshLocSceneMetadata({collisionDatas: Array.from({length: 4},
+            () => ({sizeX: 64, sizeY: 64, flags: new Int32Array(64 * 64)}))});
+        const meshes = new Map([["1,1", map]]);
+        const game = fixture((level, x, z) => getCollisionFlagAt(meshes, level, x, z), undefined, initial);
+        const rows = [];
+        try {
+            for (let tick = 0; tick < endpoints.length; tick++) {
+                const [x, z] = endpoints[tick];
+                if (reloading && turns.has(tick)) {
+                    scheduleLocReload(host, x, z);
+                    assert.notEqual(map.reloadVersion, host.locReloadVersions.get("1,1"));
+                } else map.reloadVersion = host.locReloadVersions.get("1,1");
+                game.receive({...initial, x, z, traversal: 2});
+                if (turns.has(tick)) {
+                    const [mx, mz] = turns.get(tick);
+                    assert.deepEqual(game.player.path.queue.slice(-2), [
+                        {x: mx * 128 + 64, z: mz * 128 + 64, traversal: 2},
+                        {x: x * 128 + 64, z: z * 128 + 64, traversal: 2},
+                    ]);
+                }
+                for (let cycle = 0; cycle < 30; cycle++) rows.push(game.step());
+            }
+            for (let cycle = 0; cycle < 120; cycle++) rows.push(game.step());
+            assert.deepEqual(rows.at(-1).at, {x: 118, z: 100});
+            return rows;
+        } finally {
+            clearTimeout(host.pendingLocReloadFlushTimer);
+        }
+    };
+    assert.deepEqual(replay(true), replay(false));
+});
+
+test("missing collision tiles are blocked, not a reason to bypass the run route finder", () => {
+    const map = {getRenderBaseTileX: () => 64, getRenderBaseTileY: () => 64,
+        getLocalTileSpan: () => 64,
+        getCollisionFlag: (_, x, z) => x === 37 && z === 36 ? undefined : 0};
+    const meshes = new Map([["1,1", map]]);
+    const flags = (level, x, z) => getCollisionFlagAt(meshes, level, x, z);
+    assert.equal(flags(0, 101, 100), CollisionFlag.OBJECT_ROUTE_BLOCKER);
+    assert.equal(flags(0, 128, 100), CollisionFlag.OBJECT_ROUTE_BLOCKER);
+    const initial = {...start, x: 100, z: 100};
+    for (const flagAt of [flags, (_, x, z) => x === 101 && z === 100 ? undefined : 0]) {
+        const game = fixture(flagAt, undefined, initial);
+        game.receive({...initial, x: 101, z: 101, traversal: 2});
+        assert.deepEqual(game.player.path.queue, [
+            {x: 100 * 128 + 64, z: 101 * 128 + 64, traversal: 2},
+            {x: 101 * 128 + 64, z: 101 * 128 + 64, traversal: 2},
+        ]);
+        assert.deepEqual(game.step().at, {x: 100, z: 100 + 4 / 128});
+    }
 });
 
 test("bridge collision demotes the loc and floor flag to the player's logical plane", () => {

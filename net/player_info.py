@@ -83,8 +83,6 @@ class PlayerInfoState:
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
         self.pending_browser_traversal = None
-        self.pending_browser_run_corner = None
-        self.render_run_corner = None
         self.render_traversal = None
         self.render_teleport = False
         self.pending_exact_move = None # (dx1, dz1, dx2, dz2, d1cc,
@@ -362,7 +360,6 @@ class PlayerInfoState:
                 self.render_traversal = self.pending_browser_traversal
             else:
                 self.render_traversal = 2 if self.pending_run_dir >= 0 else 1
-        self.render_run_corner = None if self.render_teleport else self.pending_browser_run_corner
         self._high_res_movement = movement(self)
         # Cache appearance if dirty
         if self.needs_appearance or self._cached_appearance is None:
@@ -425,7 +422,6 @@ class PlayerInfoState:
         self.pending_seq = None
         self.pending_teleport = None
         self.pending_browser_traversal = None
-        self.pending_browser_run_corner = None
         self.pending_exact_move = None
         self.pending_hitsplats = []
         self.pending_headbar = None
