@@ -11,7 +11,7 @@ from api.plugins import load_api_plugins
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
-from content.interfaces.bank import bank, deposit_box, group_storage, slot_locks
+from content.interfaces.bank import bank, bank_tutorial, deposit_box, group_storage, slot_locks
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -55,6 +55,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             components.orbs_xp_drops,
             bank.COMP_BANK_ITEMS,
             bank.COMP_SIDE_ITEMS,
+            components.bankmain_bank_tut,
+            bank_tutorial.COMP_HIGHLIGHT_NEXT,
+            bank_tutorial.COMP_HIGHLIGHT_PREV,
             deposit_box.COMP_BOX_INVENTORY,
             slot_locks.COMP_LOCKS_SLOTS,
             slot_locks.COMP_LOCKS_IGNORE,
@@ -67,6 +70,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         ):
             with self.subTest(component=comp):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+
+        self.assertIn(bank_tutorial.IFACE_SCREENHIGHLIGHT, PAUSEBUTTON_HANDLERS)
 
         for packet in (ClientProt.CLICKWORLDMAP, ClientProt.TELEPORT,
                        ClientProt.RESUME_PAUSEBUTTON, ClientProt.RESUME_P_STRINGDIALOG,
