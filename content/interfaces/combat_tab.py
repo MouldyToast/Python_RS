@@ -45,7 +45,7 @@ from api.combat.combat_commons import Spellbook
 from api.player_output.ui_api import mes
 from content.combat.effects.rondache import wears_rondache
 from content.combat.specials import rondache
-from content.combat.spec_attack_registry import get_spec
+from api.combat.combat_weapon.special_attack_registry import get_spec
 from content.items.zoryas_tome import TOME_IDS
 
 logger = logging.getLogger("rsprox.tabs")

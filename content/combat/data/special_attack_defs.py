@@ -1,5 +1,5 @@
 """
-spec_attack_registry.py — Special attack + ranged ammo data for all OSRS weapons.
+special_attack_defs.py — Special attack + ranged ammo data for all OSRS weapons.
 
 § 1 — Special attack types (SpecType)
   Each spec attack has up to 6 animation components:
@@ -26,37 +26,14 @@ Sources: osrs-dumps enum 1739/906, symbols, OpenRune RSCM/items.toml,
 Coverage: 88 spec types, 262 weapons, 175 ammo items, 10 bolt procs.
           seq: 81/88, player_spot: 57/88, effects: 73/88.
 
-Install path: content/combat/spec_attack_registry.py
 """
-from dataclasses import dataclass
+from api.combat.combat_weapon.special_attack_types import (
+    AmmoProjectile, BoltProc, SpecType,
+)
 
 from content.combat.specials import soulreaper_axe
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.zaryte_crossbow import EVOKE
-
-@dataclass(frozen=True)
-class SpecType:
-    name: str
-    # --- Multipliers ---
-    accuracy_mult: float | None = None  # None = normal, -1.0 = guaranteed hit
-    damage_mult: float | None = None     # None = normal (1.0)
-    hit_count: int = 1
-    effects: tuple[str, ...] = ()
-    # --- Player animations (on the attacker) ---
-    seq_id: int | None = None            # player attack animation
-    player_spotanim_id: int | None = None # glow/effect on player
-    # --- Target animations (on the defender) ---
-    target_spotanim_id: int | None = None # impact graphic on target
-    # --- Projectile (ranged/magic only) ---
-    projectile_spotanim_id: int | None = None  # travel visual
-    # --- Sound ---
-    attack_synth_id: int | None = None   # sound on attack
-    impact_synth_id: int | None = None   # sound on hit
-    # --- Effect details ---
-    defence_drain_pct: int | None = None
-    heal_pct: int | None = None
-    prayer_restore_pct: int | None = None
-    min_hit: int | None = None
 
 
 # ─── Spec type definitions ────────────────────────────────────────────
@@ -514,35 +491,10 @@ WEAPON_SPECS: dict[int, tuple[str, int]] = {
 }
 
 
-def get_spec(obj_id: int) -> tuple[SpecType, int] | None:
-    """Look up spec type and energy cost for a weapon obj ID.
-    Returns (SpecType, energy_tenths) or None.
-    """
-    entry = WEAPON_SPECS.get(obj_id)
-    if entry is None:
-        return None
-    spec_name, energy = entry
-    spec_type = SPEC_TYPES.get(spec_name)
-    if spec_type is None:
-        return None
-    return spec_type, energy
-
 
 # ═══════════════════════════════════════════════════════════════════════
 # § 3 — Ranged ammo projectiles
 # ═══════════════════════════════════════════════════════════════════════
-
-@dataclass(frozen=True)
-class AmmoProjectile:
-    travel_id: int | None = None       # spotanim: arrow/bolt in flight
-    launch_id: int | None = None       # spotanim: glow at shooter on release
-    double_id: int | None = None       # spotanim: dark bow double-shot launch
-
-
-@dataclass(frozen=True)
-class BoltProc:
-    target_spotanim_id: int             # spotanim on target when proc fires
-    effect: str                          # effect keyword
 
 
 # ─── Ammo obj_id → projectile spotanims ─────────────────────────────
@@ -740,9 +692,4 @@ BOLT_PROC_EFFECTS: dict[str, BoltProc] = {
     "sapphire": BoltProc(target_spotanim_id=751, effect="prayer_drain"),  # XBOWS_CLEAR_MIND_GLOWING_SPOT_ANIM
     "topaz": BoltProc(target_spotanim_id=757, effect="magic_drain"),  # XBOWS_DOWN_TO_EARTH_SPOT_ANIM
 }
-
-
-def get_ammo_projectile(obj_id: int) -> AmmoProjectile | None:
-    """Look up projectile spotanims for an ammo item."""
-    return AMMO_PROJECTILES.get(obj_id)
 

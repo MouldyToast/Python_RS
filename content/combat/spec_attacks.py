@@ -1,22 +1,13 @@
+"""Special-attack activation and weapon-specific content dispatch.
+
+Called by combat_pvn when special attack is armed. The static catalog supplies
+the spec and energy cost. Weapon-specific activation gates and custom effects
+stay here; shared hit execution lives in api.combat.combat_manager.
+
+Reference: OpenRune PvNCombat.kt and PlayerCommons.kt;
+TSPS server/plugins/combat/SpecialAttacks.plugin.js and specials/
+(commit 7b4e860766b7f15a7c11542d6cd4631ba12e13fd).
 """
-content/combat/spec_attacks.py — Special attack dispatch.
-
-Sitting 1: Foundation + generic melee specs.
-
-Pure function-based dispatch. The registry data (SPEC_TYPES, WEAPON_SPECS)
-IS the lookup — no registration step needed. When a player swings with spec
-armed, try_spec_attack reads the equipped weapon's obj_id, looks it up, and
-either runs the generic pipeline or delegates to a custom handler.
-
-The only edit required in combat_pvn.py is wrapping the existing swing
-dispatch in an ``if ok is None:`` guard, with a spec check above it.
-
-Reference: OpenRune PvNCombat.kt specialAttackType check,
-           OpenRune PlayerCommons.kt activateMeleeSpecial,
-           rsmod SpecialAttackScript.kt.
-Install path: content/combat/spec_attacks.py
-"""
-
 __all__ = [
     "try_spec_attack",
 ]
@@ -26,28 +17,22 @@ import random
 
 from api.config import refs
 from api.combat.combat_commons import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, MSG_NO_AMMO,
-    PendingHit,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND,
 )
 from api.combat.combat_weapon.combat_equipment import (
-    PARAM_ATTACK_CRUSH, PARAM_ATTACK_SLASH,
-    PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
-    WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
+    PARAM_MELEE_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
 from api.player_output.output import (
-    _msg, _play_npc_anim, _play_player_anim, _send_proj_anim,
-    _send_player_spotanim, _send_npc_spotanim, _synth_sound,
+    _msg, _play_npc_anim, _play_player_anim,
+    _send_npc_spotanim, _synth_sound,
 )
 from api.stats.stats import (
     STAT_ATTACK, STAT_STRENGTH, STAT_HITPOINTS,
-    STAT_PRAYER, _send_stat, add_combat_xp, add_ranged_xp,
+    STAT_PRAYER, _send_stat,
 )
 from engine.game.npc_world import (
     drain_npc_level, freeze_npc, npc_effective_level,
-)
-from engine.game.proj_types import (
-    PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT, proj_end_time, proj_hit_delay,
 )
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, melee_attack_roll, melee_max_hit, npc_defence_roll,
@@ -55,11 +40,15 @@ from api.combat.combat_formulas.combat_formulas import (
 from api.combat.combat_formulas.prayer_bonuses import (
     melee_attack_prayer_pct, melee_strength_prayer_pct,
 )
-from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.combat_manager.ranged_ammo import check_ammo
+from api.combat.combat_manager.special_attack_manager import (
+    _ATYPE_PARAM, _finish_melee_hit, _generic_melee_core,
+    _generic_melee_spec, _generic_ranged_spec,
+)
+from api.combat.combat_weapon.special_attack_registry import get_spec
+from content.combat.data.special_attack_fx import WEAPON_ANIM_OVERRIDES
 from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
-from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
-from content.combat.spec_attack_registry import get_spec
 from content.combat.specials import accursed_sceptre, ballista, dark_bow, eye_of_ayak, magic_shortbow, osmumtens_fang, soulreaper_axe
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
@@ -73,41 +62,6 @@ logger = logging.getLogger("rsprox.combat.spec")
 # ─── Varps ─────────────────────────────────────────────────────────────
 VARP_SA_ENERGY = refs.varps.sa_energy   # varp sa_energy: 0-1000 (tenths of %)
 VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = armed
-
-# ─── Attack type lookup (same as _swing in combat_pvn.py) ──────────────
-_ATYPE_PARAM = {
-    "stab":  PARAM_ATTACK_STAB,
-    "slash": PARAM_ATTACK_SLASH,
-    "crush": PARAM_ATTACK_CRUSH,
-}
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Weapon animation overrides — variant weapons that share a spec type
-# but use different anims/spotanims than the canonical weapon.
-# Only fields that differ need to be listed.
-# ═══════════════════════════════════════════════════════════════════════
-
-WEAPON_ANIM_OVERRIDES: dict[int, dict] = {
-    # Power of Death variants
-    22296: {"seq_id": 7967, "player_spotanim_id": 1516},  # Staff of Light
-    24144: {"seq_id": 3652, "player_spotanim_id": 1733},  # Staff of Balance
-    # Crystal halberd (white sweep, not red)
-    23987: {"target_spotanim_id": 1235},
-    # Statius warhammer
-    22622: {"player_spotanim_id": 844},
-    # Crystal axe (Lumber Up)
-    23673: {"player_spotanim_id": 1689},
-    # Crystal harpoon (Fishstabber)
-    23762: {"seq_id": 8333, "player_spotanim_id": 1688},
-    # Infernal harpoon (Fishstabber)
-    21031: {"seq_id": 7394, "player_spotanim_id": 246},
-    # Blessed saradomin sword
-    12808: {"seq_id": 1133},
-    # Emberlight (Weaken)
-    29589: {"player_spotanim_id": 2810},
-}
-
 
 # ═══════════════════════════════════════════════════════════════════════
 # Custom handlers — Tier 2 specs with unique mechanics.
@@ -249,373 +203,6 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
 
     return _generic_melee_spec(equipment, npc_combat, session, st,
                                npc, spec, weapon_id, tick)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Generic melee spec pipeline — handles any spec with multipliers + anims.
-# ═══════════════════════════════════════════════════════════════════════
-
-def _generic_melee_spec(equipment, npc_combat, session, st, npc,
-                        spec, weapon_id, tick):
-    """Full generic melee spec: anim → roll → hit → XP → queue.
-
-    Pipeline (matching OpenRune activateMeleeSpecial):
-      1. Resolve weapon-specific anim overrides
-      2. Player attack anim
-      3. Player spotanim
-      4. Attack sound
-      5. NPC retaliation queue + defend anim
-      6. Roll accuracy (× accuracy_mult, guaranteed if -1)
-      7. Roll damage (× damage_mult, clamp to min_hit)
-      8. Target spotanim (on hit only)
-      9. Impact sound (on hit only)
-     10. XP
-     11. Queue hit (delay 1)
-     12. Return True (continue combat)
-    """
-    damage = _generic_melee_core(equipment, npc_combat, session, st,
-                                 npc, spec, weapon_id, tick)
-    # XP — OpenRune giveCombatXp at swing time, capped to remaining HP
-    com_mode = session.varps.get_varp(refs.varps.com_mode)
-    _, style = equipment.stance_type_style(weapon_id, com_mode)
-    add_combat_xp(session, style, min(damage, npc.hp))
-
-    # Queue hit (delay 1 — lands next tick)
-    st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=1,
-        hit_type=HitType.MELEE, source_index=session.player_index))
-
-    return True  # continue combat
-
-
-# Dragon halberd "Sweep" arc — one spotanim per (colour, direction).
-# Red north/south sit at 478/506, nowhere near the rest of the family.
-_HALBERD_SWEEP = {
-    "red":     {"north": 506,  "south": 478,  "east": 1172, "west": 1231},
-    "white":   {"north": 1233, "south": 1232, "east": 1234, "west": 1235},
-    "darkred": {"north": 1892, "south": 1891, "east": 1893, "west": 1894},
-    "blue":    {"north": 1896, "south": 1895, "east": 1897, "west": 1898},
-}
-
-# Weapon -> arc colour. Anything unlisted falls back to red, which is the
-# behaviour every halberd had before this change.
-#   3204  dragon_halberd            red
-#   23987 crystal_halberd           white  (was WEAPON_ANIM_OVERRIDES 1235)
-#   24125 crystal_halberd_2500      white  (had no override — used red)
-#   28049 bh_dragon_halberd_corrupted  UNVERIFIED, left on red. darkred
-#         and blue exist and are unclaimed; if the corrupted halberd looks
-#         wrong in game, "darkred" is the likely answer.
-_HALBERD_COLOUR = {3204: "red", 23987: "white", 24125: "white"}
-
-
-def _halberd_sweep_spotanim(session, npc, weapon_id):
-    """Pick the sweep arc facing the tile actually being attacked.
-
-    Uses the NPC's nearest occupied tile rather than its south-west
-    origin, so a large NPC gets the arc on the side being struck.
-    """
-    colour = _HALBERD_COLOUR.get(weapon_id, "red")
-    size = getattr(npc, "size", 1)
-    nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
-    dx = nx - session.cur_x
-    dz = nz - session.cur_z
-    if abs(dx) >= abs(dz):
-        direction = "east" if dx >= 0 else "west"
-    else:
-        direction = "north" if dz >= 0 else "south"
-    return _HALBERD_SWEEP[colour][direction]
-
-
-def _generic_melee_core(equipment, npc_combat, session, st, npc,
-                        spec, weapon_id, tick, return_hit=False):
-    """Steps 1–9 of the generic melee pipeline. Returns the damage
-    value so custom handlers can add effects after the hit without
-    re-implementing the anim/roll boilerplate.
-
-    `return_hit=True` returns `(damage, hit)` instead, where `hit` is
-    the raw accuracy-roll result. A miss and a successful roll of 0
-    are BOTH damage 0, and the specs that fire on a successful hit
-    rather than on damage (SGS Healing Blade, ZGS Ice Cleave — see
-    the wiki's "Successful hit" page) cannot tell them apart from the
-    damage alone. DWH is the documented exception in the other
-    direction: it needs the hit to deal damage, so it does not ask
-    for the flag.
-
-    Does NOT grant XP or queue the hit — the caller does that
-    (either _generic_melee_spec for Tier 1, or the custom handler
-    for Tier 2).
-    """
-    com_mode = session.varps.get_varp(refs.varps.com_mode)  # varp com_mode
-    atype, style = equipment.stance_type_style(weapon_id, com_mode)
-    defs = npc_combat.get(npc.type_id)
-
-    # 1. Resolve weapon-specific anim overrides
-    seq = spec.seq_id
-    player_spot = spec.player_spotanim_id
-    target_spot = spec.target_spotanim_id
-    overrides = WEAPON_ANIM_OVERRIDES.get(weapon_id)
-    if overrides:
-        seq = overrides.get("seq_id", seq)
-        player_spot = overrides.get("player_spotanim_id", player_spot)
-        target_spot = overrides.get("target_spotanim_id", target_spot)
-
-    # 1b. Halberd sweep: the arc graphic is directional and the registry
-    # can only hold one id, so it was pinned to west for every swing.
-    # Resolve it per-attack instead. Runs after the override block so it
-    # wins over WEAPON_ANIM_OVERRIDES' old colour-only entry.
-    if spec.name == "Sweep":
-        target_spot = _halberd_sweep_spotanim(session, npc, weapon_id)
-
-    # 2. Player attack anim
-    if seq is not None:
-        _play_player_anim(session, st, seq, ANIM_PRIO_ATTACK)
-
-    # 3. Player spotanim
-    if player_spot is not None:
-        _send_player_spotanim(session, player_spot)
-
-    # 4. Attack sound
-    if spec.attack_synth_id is not None:
-        _synth_sound(session, spec.attack_synth_id)
-
-    # 5. NPC retaliation + defend anim
-    # OpenRune queueCombatRetaliate (delay=1 — fires the tick the hit lands)
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
-    _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
-
-    # 6. Roll accuracy
-    bonuses = worn_bonuses(equipment, session)
-    att_bonus = bonuses[_ATYPE_PARAM[atype]]
-
-    if spec.accuracy_mult == -1:
-        # Guaranteed hit (e.g. Powershot)
-        hit = True
-    else:
-        mult = spec.accuracy_mult if spec.accuracy_mult else 1.0
-        from engine.game.npc_world import npc_effective_level
-        atk_roll = int(melee_attack_roll(
-            session.stats[STAT_ATTACK][0], style, att_bonus,
-            melee_attack_prayer_pct(session)) * mult)
-        def_roll = npc_defence_roll(
-            npc_effective_level(npc, defs, "defence"),
-            defs.defence_bonus(atype))
-        chance = hit_chance(atk_roll, def_roll)
-        hit = random.random() < chance
-
-    # 7. Roll damage
-    if hit:
-        mult = spec.damage_mult if spec.damage_mult else 1.0
-        max_hit = int(melee_max_hit(
-            session.stats[STAT_STRENGTH][0], style,
-            bonuses[PARAM_MELEE_STRENGTH],
-            melee_strength_prayer_pct(session)) * mult)
-        damage = random.randint(0, max_hit)
-        if spec.min_hit is not None and damage < spec.min_hit:
-            damage = spec.min_hit
-    else:
-        damage = 0
-
-    # 8. Target spotanim (on hit only)
-    if target_spot is not None and damage > 0:
-        _send_npc_spotanim(session, npc.index, target_spot)
-
-    # 9. Impact sound (on hit only)
-    if spec.impact_synth_id is not None and damage > 0:
-        _synth_sound(session, spec.impact_synth_id)
-
-    logger.info(f"[{session.username}] spec '{spec.name}' "
-                f"({atype}/{style}) vs {npc.name}: "
-                f"acc_mult={spec.accuracy_mult} "
-                f"dmg_mult={spec.damage_mult} "
-                f"{'HIT' if hit else 'MISS'} dmg={damage}")
-
-    return (damage, hit) if return_hit else damage
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Shared helper: queue a melee hit + XP (avoids repeating in every handler)
-# ═══════════════════════════════════════════════════════════════════════
-
-def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
-                      delay=1, on_land=None):
-    """Grant XP and queue a single melee hit. Used by every custom
-    handler so they don't each re-derive the style. `on_land` is the
-    optional landing-time effect callback (see apply_pending_hits)."""
-    com_mode = session.varps.get_varp(refs.varps.com_mode)
-    _, style = equipment.stance_type_style(weapon_id, com_mode)
-    add_combat_xp(session, style, min(damage, npc.hp))
-    st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=delay,
-        hit_type=HitType.MELEE, source_index=session.player_index,
-        on_land=on_land))
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Generic ranged spec pipeline — Sitting 3.
-#
-# Mirrors swing_ranged (combat_pvn): same ammo gate (thrown weapons
-# shoot themselves, everything else shoots the quiver), same projectile
-# flight math, same PvN ranged formula services with an INTERIM bare-
-# formula fallback — but with the spec's accuracy/damage multipliers
-# threaded through the services' special_multiplier parameter (OpenRune
-# parity) and the spec's anim/spotanim/sound data replacing the weapon's
-# normal fx where set.
-#
-# Registry hit_count is honored: hit_count=2 specs fire two projectiles
-# with INDEPENDENT accuracy+damage rolls, consuming one ammo per hit.
-# The legacy double-shot path keeps its visual stagger and shared hit delay.
-#
-# Unlike _generic_melee_core (which leaves XP + hit queueing to the
-# caller), _generic_ranged_core runs the WHOLE pipeline including XP
-# and hit queueing — projectile timing and per-hit queueing are too
-# intertwined to split — and returns the total ROLLED damage so custom
-# handlers can add effects (blowpipe heal), or None when the shot
-# couldn't fire (no ammo — caller stops combat).
-# ═══════════════════════════════════════════════════════════════════════
-
-_DOUBLE_VISUAL_STAGGER = 10     # client cycles between double-shot
-                                # projectiles — visual only, hits land
-                                # on the first projectile's tick
-
-
-def _ranged_setup(equipment, session, weapon_id):
-    """Ammo gate + fx resolution — the swing_ranged preamble.
-    Returns (fx, style, ammo_slot, ammo, travel, launch, cfg), or
-    None when the shot can't fire (no ammo / no projectile data —
-    caller sends MSG_NO_AMMO and stops combat)."""
-    fx = equipment.weapon_fx(weapon_id)
-    com_mode = session.varps.get_varp(refs.varps.com_mode)
-    style = equipment.ranged_fight_style(weapon_id, com_mode)
-    thrown = fx.category == "Thrown"
-    ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
-    ammo = session.worn[ammo_slot]
-    if not check_ammo(equipment, session, weapon_id, ammo):
-        return False
-    travel, launch = (equipment.ammo_fx(ammo[0])
-                      if ammo is not None else (None, None))
-    cfg = PROJ_BY_NAME.get(fx.proj_anim)
-    if ammo is None or travel is None or cfg is None:
-        return None
-    return fx, style, ammo_slot, ammo, travel, launch, cfg
-
-
-def _spawn_ranged_proj(session, npc, travel, cfg, offset=0):
-    """One projectile at the target — swing_ranged's flight math —
-    optionally started `offset` client cycles late (double-shot
-    stagger; the start delay is baked into the envelope tuple's third
-    field). Returns (end_time, hit_delay)."""
-    size = npc.size
-    nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
-    dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
-    if offset:
-        cfg = (cfg[0], cfg[1], cfg[2] + offset) + tuple(cfg[3:])
-    end_time = proj_end_time(cfg, dist)
-    _send_proj_anim(session, travel, cfg, end_time,
-                    -(session.player_index + 1),
-                    session.cur_x, session.cur_z,
-                    npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
-    return end_time, proj_hit_delay(end_time)
-
-
-def _generic_ranged_core(equipment, npc_combat, session, st, npc,
-                         spec, weapon_id, tick):
-    """Full ranged spec pipeline (anim → projectiles → ammo → rolls
-    → fx → XP → hit queue → retaliation). Returns the total ROLLED
-    damage across all hits, or None when the shot couldn't fire."""
-    setup = _ranged_setup(equipment, session, weapon_id)
-    if setup is None:
-        _msg(session, MSG_NO_AMMO)
-        return None
-    if setup is False:
-        return None                 # wrong ammo — check_ammo messaged
-    fx, style, ammo_slot, ammo, travel, launch, cfg = setup
-    rstyle = style.name
-
-    hits = max(1, spec.hit_count)
-    if ammo[1] < hits:
-        _msg(session, MSG_NO_AMMO)      # double shots need 2 ammo
-        return None
-
-    # 1-3. anim / player spot / sound — spec data (with per-weapon
-    # overrides), falling back to the weapon's normal stance fx
-    seq = spec.seq_id
-    player_spot = spec.player_spotanim_id
-    target_spot = spec.target_spotanim_id
-    proj_spot = spec.projectile_spotanim_id
-    overrides = WEAPON_ANIM_OVERRIDES.get(weapon_id)
-    if overrides:
-        seq = overrides.get("seq_id", seq)
-        player_spot = overrides.get("player_spotanim_id", player_spot)
-        target_spot = overrides.get("target_spotanim_id", target_spot)
-
-    com_mode = session.varps.get_varp(refs.varps.com_mode)
-    _play_player_anim(session, st,
-                      seq if seq is not None else fx.anims[com_mode & 3],
-                      ANIM_PRIO_ATTACK)
-    _synth_sound(session, spec.attack_synth_id
-                 if spec.attack_synth_id is not None
-                 else fx.sounds[com_mode & 3])
-    if player_spot is not None:
-        _send_player_spotanim(session, player_spot)
-    elif launch is not None:
-        _send_player_spotanim(session, launch,
-                              height=SPOT_LAUNCH_HEIGHT, delay=0)
-
-    # 4. projectiles + ammo — the spec projectile replaces the ammo's
-    proj = proj_spot if proj_spot is not None else travel
-    end_time, hit_delay = _spawn_ranged_proj(session, npc, proj, cfg)
-    for i in range(1, hits):
-        _spawn_ranged_proj(session, npc, proj, cfg,
-                           offset=i * _DOUBLE_VISUAL_STAGGER)
-    for _ in range(hits):
-        consume_ammo(session, npc, ammo_slot)
-
-    defs = npc_combat.get(npc.type_id)
-    rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hits)
-
-    # 8-9. target fx at impact (once, on any damaging hit)
-    if any(rolled):
-        if target_spot is not None:
-            _send_npc_spotanim(session, npc.index, target_spot,
-                               delay=end_time)
-        if spec.impact_synth_id is not None:
-            _synth_sound(session, spec.impact_synth_id, delay=end_time)
-
-    # 10-11. XP + hit queue — all hits land the same tick
-    for damage in rolled:
-        add_ranged_xp(session, rstyle, min(damage, npc.hp))
-        st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
-
-    # retaliation + defend anim (once)
-    npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
-    _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
-                   delay=end_time)
-
-    total = sum(rolled)
-    logger.info(f"[{session.username}] spec '{spec.name}' (ranged/"
-                f"{rstyle}) vs {npc.name}: hits={rolled} "
-                f"hitDelay={hit_delay}t")
-    return total
-
-
-def _generic_ranged_spec(equipment, npc_combat, session, st, npc,
-                         spec, weapon_id, tick):
-    """Tier 1 ranged spec wrapper: run the core, stop combat on a
-    failed shot (no ammo)."""
-    total = _generic_ranged_core(equipment, npc_combat, session, st,
-                                 npc, spec, weapon_id, tick)
-    return total is not None
-
 
 # ═══════════════════════════════════════════════════════════════════════
 # DWH — Smash: 1.5× damage, drain 30% of NPC's current defence on hit

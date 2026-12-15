@@ -8,7 +8,7 @@ check_ammo + consume_ammo (underscore dropped — public API), plus the
 category constants and _obj_category helper only they use.
 
 Callers: combat_pvn.swing_ranged (the normal swing) and
-content/combat/spec_attacks (the ranged spec paths run the same
+api/combat/combat_manager/special_attack_manager (the ranged spec paths run the same
 attemptAmmoUsage gate as a normal swing).
 """
 
