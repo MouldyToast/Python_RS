@@ -953,6 +953,10 @@ class SailingPersistence(PersistenceSegment):
             _leave_guest(session)
             session.cur_x, session.cur_z, session.cur_level = destination
 
+        if getattr(session, "_shipyard_return_coords", None) is not None:
+            from content.skills.sailing.sailing_shipyard import normalize_shipyard_save
+            normalize_shipyard_save(session)
+
         state = get_sailing_state(session)
         ride = getattr(session, "worldentity_ride", None)
         recovery_dock = getattr(session, "_login_recovery_dock", None)

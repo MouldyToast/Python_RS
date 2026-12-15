@@ -27,6 +27,9 @@ class DockDef:
     boat_type_key: str = "raft"
     confirmed: bool = False
     large_boat: tuple[int, int] | None = None
+    # Supplemental association for an already-placed service NPC. The packed
+    # dock table has no NPC reference (TSPS sailing-docks.json, 62775a1694d0).
+    shipwright_npc_id: int | None = None
 
     @property
     def is_mooring_point(self) -> bool:
@@ -61,6 +64,29 @@ def _load_physical_docks():
 
 
 DOCK_LIST = _load_physical_docks()
+
+
+def _index_shipwrights(docks):
+    result = {}
+    for dock in docks:
+        npc_id = dock.shipwright_npc_id
+        if npc_id is None:
+            continue
+        if npc_id in result:
+            raise ValueError(f"Shipwright NPC {npc_id} is assigned to more than one dock")
+        result[npc_id] = dock
+    return MappingProxyType(result)
+
+
+DOCK_BY_SHIPWRIGHT_ID = _index_shipwrights(DOCK_LIST)
+
+
+def validate_shipwright_npcs(npc_types):
+    """Validate configured service bindings against the already-decoded NPC archive."""
+    for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
+        npc = npc_types.get(npc_id)
+        if npc is None or npc.ops.get(3) != "Buy-boat" or npc.ops.get(4) != "Customise-boat":
+            raise ValueError(f"Dock {dock.name}: NPC {npc_id} lacks the packed shipwright service ops")
 
 
 @dataclass(frozen=True)

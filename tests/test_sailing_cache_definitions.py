@@ -20,7 +20,7 @@ from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.boat_scene import dock_pose
-from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
+from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DOCK_LIST, load_sailing_dock_definitions, validate_shipwright_npcs
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
 from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
@@ -36,6 +36,7 @@ from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipy
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 from engine.game.obj_type_decoder import decode_all_objs
+from engine.game.npc_type_decoder import decode_npc
 from api.stats.stats import STAT_CONSTRUCTION, xp_for_level
 from engine.map.map_loader import decode_locs
 
@@ -79,6 +80,28 @@ class DbDecoderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
 class SailingPackedCacheTests(unittest.TestCase):
+    def test_shipwright_service_bindings_use_existing_spawns_and_packed_npc_ops(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        definitions = load_sailing_dock_definitions(DbRepository(cache))
+        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 9)
+        path = Path(__file__).resolve().parents[1] / "data" / "npc_spawns.json"
+        spawns = {row["npc_id"]: row for row in json.loads(path.read_text(encoding="utf-8"))}
+        self.assertEqual({npc_id: dock.dbrow for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items()},
+                         {15363: 8587, 15370: 8600, 15372: 8605, 15374: 8608})
+        npc_types = {}
+        for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
+            npc = decode_npc(npc_id, files[npc_id])
+            npc_types[npc_id] = npc
+            self.assertEqual(npc.name, spawns[npc_id]["name"])
+            self.assertEqual(definitions[dock.dbrow].name, dock.name)
+        validate_shipwright_npcs(npc_types)
+        invalid = dict(npc_types)
+        npc_id = next(iter(invalid))
+        invalid[npc_id] = replace(invalid[npc_id], ops={})
+        with self.assertRaisesRegex(ValueError, f"NPC {npc_id} lacks the packed shipwright service ops"):
+            validate_shipwright_npcs(invalid)
+
     def test_dock_definitions_and_shore_gangplanks_match_revision_243(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

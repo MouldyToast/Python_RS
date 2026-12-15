@@ -38,7 +38,7 @@ import logging
 from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_op_npc, on_op_held, on_if_button_id, on_if_close_id
+from api.script.script_dsl import on_op_npc, on_op_held, on_if_button_id, on_if_close_id, on_player_logout
 from api.player_output.ui_api import (
     run_client_script, _send_now, if_open_main_modal,
     if_open_main_side_pair, mes,
@@ -53,6 +53,7 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
+from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
     BoatLocation, boat_type_for_slot, get_sailing_state, owns_slot, previous_boat_slot, saved_boat_name,
     set_saved_boat_name, sync_boarded_boat_name,
@@ -62,7 +63,7 @@ from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
-    resolve_dock, resolve_boat_type, DOCK_LIST,
+    resolve_dock, resolve_boat_type,
     # Boat type
     RAFT_TYPE,
     # Interfaces / components (shared with gangplank)
@@ -146,10 +147,6 @@ COMP_COMBAT_CATEGORY        = refs.components.combat_interface_category
 
 # -- Exit portal (leave shipyard) --
 LOC_SHIPYARD_PORTAL_EXIT    = 59722        # sailing_shipyard_portal_exit
-# Teleport destination: the shipwright tile at Port Sarim (capture-verified)
-SHIPYARD_EXIT_X             = 3023
-SHIPYARD_EXIT_Z             = 3206
-SHIPYARD_EXIT_LEVEL         = 0
 
 # -- Shipyard music --
 MIDI_SHIPYARD               = 844
@@ -179,9 +176,6 @@ SHIPYARD_BOAT_FINE_X        = 2090 * 128 + 64   # 267584
 SHIPYARD_BOAT_FINE_Z        = 2724 * 128         # 348672
 SHIPYARD_BOAT_LEVEL         = 0
 SHIPYARD_BOAT_ANGLE         = 1536               # East
-
-# -- Shipwright NPC IDs --
-NPC_SHIPWRIGHT_PORT_SARIM   = 15363
 
 # -- Schematics table (customisation interface trigger) --
 LOC_SHIPYARD_SCHEMATICS     = 59718
@@ -302,30 +296,6 @@ def _max_boats(sailing_xp):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# DOCK → SHIPWRIGHT NPC MAPPING
-#
-# Each dock with a shipwright gets its NPC ID mapped here.
-# For now only Port Sarim is capture-confirmed.
-# ═══════════════════════════════════════════════════════════════════
-
-# Map shipwright NPC ID → dock dbrow
-_SHIPWRIGHT_DOCK = {
-    NPC_SHIPWRIGHT_PORT_SARIM: 8587,   # Port Sarim
-}
-
-
-def _dock_for_shipwright(npc_id):
-    """Resolve a DockDef from a shipwright NPC ID."""
-    dbrow = _SHIPWRIGHT_DOCK.get(npc_id)
-    if dbrow is None:
-        return None
-    for d in DOCK_LIST:
-        if d.dbrow == dbrow:
-            return d
-    return None
-
-
-# ═══════════════════════════════════════════════════════════════════
 # PHASE 1: OPNPC4 — open boat selection
 # ═══════════════════════════════════════════════════════════════════
 
@@ -334,7 +304,7 @@ def _handle_shipwright_customise(session, info, server, npc=None):
     api.sailing.boat_lifecycle (IF 934 single owner);
     _shipyard_boat_selected continues when the player picks a slot."""
     npc_id = getattr(npc, "type_id", 0) if npc else 0
-    dock = _dock_for_shipwright(npc_id)
+    dock = DOCK_BY_SHIPWRIGHT_ID.get(npc_id)
     if dock is None:
         logger.warning(f"[{session.username}] Shipwright customise: "
                        f"unknown NPC {npc_id}")
@@ -377,6 +347,9 @@ def _shipyard_boat_selected(session, dock, data_slot, server):
                 f"selected")
 
     session._shipyard_dock = dock
+    # TSPS 62775a1694d0 Shipyard.Sailing.js enterShipyard/beginVisit stores
+    # the player's standing tile for the lifetime of the visit.
+    session._shipyard_return_coords = (session.cur_x, session.cur_z, session.cur_level)
     session._shipyard_boat_slot = data_slot
     session._shipyard_boat_type = boat_type_for_slot(session, data_slot, dock)
 
@@ -1439,7 +1412,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     Script 9772 does NOT exist in rev-239 (max CS2 ID = 9714).
     Info text is delivered via RUNCLIENTSCRIPT 7146 instead.
     """
-    dock = _dock_for_shipwright(getattr(npc, "type_id", None))
+    dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
     if dock is None:
         return
     db = DBROW_SAILING_BOAT_SHOP
@@ -2009,7 +1982,8 @@ def _shipyard_disembark_tick2(session):
 def _handle_exit_portal(session, info, server):
     """OPLOC1 on the shipyard exit portal.  Starts the 3-tick exit
     sequence (fade → teardown/teleport → reveal)."""
-    if not getattr(session, "_shipyard_active", False):
+    if (not getattr(session, "_shipyard_active", False)
+            or getattr(session, "_shipyard_return_coords", None) is None):
         return
 
     # ── Tick 0: fade to black ──
@@ -2027,13 +2001,8 @@ def _handle_exit_portal(session, info, server):
     logger.info(f"[{session.username}] SHIPYARD EXIT: fade started")
 
 
-def _exit_shipyard_tick1(session, server):
-    """Tick 1: clear all shipyard state, teleport to dock, restore
-    combat tab.  Wire shape per capture tick 662."""
-    if not getattr(session, "_shipyard_active", False):
-        return
-
-    # ── A. Clear shipyard varbits (capture tick 662 order) ──
+def _clear_shipyard_projection(session):
+    """Clear the transient preview varps for both exit and logout."""
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 0)
     _set_varbit(session, VB_SHIPYARD_BOAT_ANGLE, 0)
     _set_varbit(session, VB_SHIPYARD_BOAT_OFFSET_FX, 0)
@@ -2071,28 +2040,104 @@ def _exit_shipyard_tick1(session, server):
         _set_varbit(session, VB_BOARDED_BOAT_WORLD, 0)
         _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 0)
         _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
+
+def _release_shipyard_region(session):
+    region = getattr(session, "_shipyard_region", None)
+    if region is not None:
+        mgr = get_region_manager()
+        if mgr is not None:
+            mgr.free(region)
+        session._shipyard_region = None
+
+
+def _forget_shipyard_visit(session):
+    session._shipyard_active = False
+    session._shipyard_dock = None
+    session._shipyard_return_coords = None
+    session._shipyard_boat_type = None
+    session._shipyard_region = None
+    session._shipyard_scene = None
+    session._shipyard_we_index = None
+    session._shipyard_boat_slot = None
+
+
+def normalize_shipyard_save(session):
+    """Save a disconnected visitor at their entry point, not the preview instance."""
+    origin = getattr(session, "_shipyard_return_coords", None)
+    if origin is None:
+        return
+    if getattr(session, "_shipyard_active", False):
+        # A separate teleport may have already taken the player elsewhere.
+        # Like TSPS inShipyard, identify the root map square or preview deck;
+        # never replace a later, unrelated saved position with the visit origin.
+        region = getattr(session, "_shipyard_region", None)
+        x, z = session.cur_x, session.cur_z
+        in_yard = (x >> 6, z >> 6) == (SHIPYARD_PLAYER_X >> 6, SHIPYARD_PLAYER_Z >> 6)
+        if not in_yard and not (region is not None and region.contains(x, z)):
+            return
+        _clear_shipyard_projection(session)
+        session.cur_x, session.cur_z, session.cur_level = origin
+        session.worldentity_ride = None
+    _set_varbit(session, VB_BUSY, 0)
+    _set_varbit(session, VB_MINIMAP_STATE, 0)
+
+
+def _logout_shipyard(session, **_):
+    if getattr(session, "_shipyard_return_coords", None) is not None:
+        _release_shipyard_region(session)
+        _forget_shipyard_visit(session)
+
+
+def _shipyard_exit_tile(server, origin):
+    """Prefer the actual entry tile; use the existing collision map if it is blocked."""
+    from engine.routefinder.collision_flags import LOC, BLOCK_WALK, GROUND_DECOR, BLOCK_PLAYERS, BLOCK_NPCS
+
+    loader = getattr(server, "map_loader", None)
+    if loader is None:
+        return origin
+    x, z, level = origin
+    occupied = BLOCK_PLAYERS | BLOCK_NPCS
+    blocked = LOC | BLOCK_WALK | GROUND_DECOR | occupied
+    if not loader.collision.get(x, z, level) & blocked:
+        return origin
+
+    # TSPS tileBeside checks adjacent open destinations, including a diagonal
+    # accessible by two straight steps. Reuse the normal movement validator.
+    def step(from_x, from_z, dx, dz):
+        return loader.can_travel(level, from_x, from_z, dx, dz, extra_flag=occupied)
+
+    for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+        if loader.collision.get(x + dx, z + dz, level) & blocked:
+            continue
+        if (step(x, z, dx, dz) or
+                (dx and dz and ((step(x, z, dx, 0) and step(x + dx, z, 0, dz))
+                                or (step(x, z, 0, dz) and step(x, z + dz, dx, 0))))):
+            return x + dx, z + dz, level
+    return origin
+
+
+def _exit_shipyard_tick1(session, server):
+    """Tick 1: clear all shipyard state, teleport to entry point, restore
+    combat tab. Wire shape per capture tick 662."""
+    origin = getattr(session, "_shipyard_return_coords", None)
+    if not getattr(session, "_shipyard_active", False) or origin is None:
+        return
+
+    _clear_shipyard_projection(session)
     _flush_varps(session)
 
-    # ── C. Delete worldentity + free instance ──
+    # Delete the preview entity before releasing its instance.
     we_idx = getattr(session, "_shipyard_we_index", None)
     if we_idx is not None:
         from net.worldentity_codecs import remove_shipyard_boat
         we_del = remove_shipyard_boat()
         session.player_info_state._we_pending = (
             we_del, None, None, None, [])
-
-    region = getattr(session, "_shipyard_region", None)
-    if region is not None:
-        mgr = get_region_manager()
-        if mgr is not None:
-            mgr.free(region)
-
-    # ── D. Clear ride state ──
+    _release_shipyard_region(session)
     session.worldentity_ride = None
 
-    # ── E. Teleport to shipwright tile (capture: 3023, 3206, 0) ──
-    telejump(session, SHIPYARD_EXIT_X, SHIPYARD_EXIT_Z,
-             SHIPYARD_EXIT_LEVEL)
+    destination = _shipyard_exit_tile(server, origin)
+    telejump(session, *destination)
 
     # ── F. Restore combat tab + sidepanel events ──
     from api.player_output.ui_api import _open_sub, SUB_OVERLAY
@@ -2111,19 +2156,12 @@ def _exit_shipyard_tick1(session, server):
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
 
     # ── G. Clean up session attrs ──
-    session._shipyard_active = False
-    session._shipyard_dock = None
-    session._shipyard_boat_type = None
-    session._shipyard_region = None
-    session._shipyard_scene = None
-    session._shipyard_we_index = None
-    session._shipyard_boat_slot = None
+    _forget_shipyard_visit(session)
 
     # ── H. Schedule arrival tick ──
     queue_action(session, 1, _exit_shipyard_tick2)
 
-    logger.info(f"[{session.username}] SHIPYARD EXIT: teleported to "
-                f"({SHIPYARD_EXIT_X},{SHIPYARD_EXIT_Z})")
+    logger.info(f"[{session.username}] SHIPYARD EXIT: teleported to {destination}")
 
 
 def _exit_shipyard_tick2(session):
@@ -2153,10 +2191,11 @@ class SailingShipyardScript(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
+        on_player_logout(bus, _logout_shipyard)
         on_op_held(bus, 1, OBJ_ETERNAL_BRAZIER_SCHEMATIC, _read_brazier_schematic)
 
         # Register OPNPC4 for each known shipwright NPC
-        for npc_id in _SHIPWRIGHT_DOCK:
+        for npc_id in DOCK_BY_SHIPWRIGHT_ID:
             on_op_npc(bus, 4, npc_id,
                 lambda session, dispatcher=None, info=None,
                        npc=None, _s=server, **kw:
@@ -2229,7 +2268,7 @@ class SailingShipyardScript(PluginScript):
                 _handle_manager_repair(session, info or kw, _s))
 
         # ── Omnishop (boat purchase — OPNPC3 on shipwright) ──
-        for npc_id in _SHIPWRIGHT_DOCK:
+        for npc_id in DOCK_BY_SHIPWRIGHT_ID:
             on_op_npc(bus, 3, npc_id,
                 lambda session, dispatcher=None, info=None,
                        npc=None, _s=server, **kw:

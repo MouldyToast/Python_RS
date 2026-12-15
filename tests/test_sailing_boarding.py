@@ -268,6 +268,7 @@ class SailingBoardingTests(unittest.TestCase):
 
     def test_shipyard_uses_recorded_hull_for_boat_moored_here(self):
         session = self.guest
+        session.cur_x, session.cur_z, session.cur_level = self.dock.return_coords
         session.varps = SimpleNamespace(get_varbit={boat_slot_varbit(2, _SLOT_OWNED): 1}.get)
         get_sailing_state(session).record(2, "skiff", BoatLocation("docked", self.dock.name))
         with (patch("api.sailing.sailing_ui_helpers._fade_to_black"),

@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
+from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
 from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
@@ -17,6 +18,7 @@ from content.skills.sailing.sailing_defs import (
     boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from engine.game.inv import INV_INVENTORY, get_inv
+from engine.events.event_bus import EventBus
 
 
 class OwnedSlotTests(unittest.TestCase):
@@ -71,7 +73,7 @@ class ShipyardServiceTests(unittest.TestCase):
 
     def open_shop(self):
         shop._handle_shipwright_buy(self.session, {}, self.server,
-                                    npc=SimpleNamespace(type_id=shop.NPC_SHIPWRIGHT_PORT_SARIM))
+                                    npc=SimpleNamespace(type_id=DOCK_BY_NAME["Port Sarim"].shipwright_npc_id))
 
     def select(self):
         shop._handle_omnishop_list_click(self.session, op=1, sub=0)
@@ -177,6 +179,97 @@ class ShipyardServiceTests(unittest.TestCase):
                 self.assertEqual(shop._max_boats(xp - 1), limit - 1)
                 self.assertEqual(shop._max_boats(xp), limit)
 
+    def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
+        self.server.sailing_facility_definitions = SimpleNamespace(hotspots_by_type={}, facilities={})
+        self.server.packet_registry = Mock()
+        self.session._shipyard_active = False
+        bus = EventBus()
+        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
+            shop.SailingShipyardScript().startup(bus, self.server)
+        for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
+            with self.subTest(dock=dock.name), patch("api.sailing.boat_lifecycle.open_boat_selection") as select:
+                npc = SimpleNamespace(type_id=npc_id)
+                self.assertTrue(bus.publish("npc_op3", npc_id, session=self.session, npc=npc, info={}))
+                self.assertIs(self.session._boat_shop_dock, dock)
+                shop._handle_omnishop_close(self.session)
+                self.assertTrue(bus.publish("npc_op4", npc_id, session=self.session, npc=npc, info={}))
+                select.assert_called_once_with(self.session, dock, self.server, purpose="shipyard")
+        self.assertFalse(bus.publish("npc_op3", -1, session=self.session, npc=SimpleNamespace(type_id=-1)))
+
+    def test_shipyard_exit_returns_to_the_visit_entry_and_releases_preview(self):
+        self.session._shipyard_active = False
+        dock = DOCK_BY_NAME["Aldarin"]
+        origin = (dock.ret[0] + 1, dock.ret[1], dock.level)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = origin
+        state = get_sailing_state(self.session)
+        state.record(2, "raft", BoatLocation("docked", dock.name))
+        with (
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch.object(shop, "delay"),
+            patch.object(shop, "telejump") as move,
+            patch.object(shop, "set_sidepanel_events"),
+            patch.object(shop, "get_region_manager") as manager,
+        ):
+            shop._shipyard_boat_selected(self.session, dock, 2, self.server)
+            self.assertEqual(self.session._shipyard_return_coords, origin)
+            self.session._shipyard_active = True
+            self.session.cur_x, self.session.cur_z = 100, 200
+            shop._exit_shipyard_tick1(self.session, self.server)
+            move.assert_called_once_with(self.session, *origin)
+            manager.return_value.free.assert_called_once_with(self.region)
+            self.assertFalse(self.session._shipyard_active)
+            self.assertIsNone(self.session._shipyard_return_coords)
+            self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
+
+    def test_shipyard_logout_saves_at_entry_and_releases_preview(self):
+        from content.skills.sailing.sailing_gangplank import SailingPersistence
+        dock = DOCK_BY_NAME["Port Roberts"]
+        origin = (dock.ret[0] + 1, dock.ret[1], dock.level)
+        self.session._shipyard_return_coords = origin
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = (
+            shop.SHIPYARD_PLAYER_X, shop.SHIPYARD_PLAYER_Z, shop.SHIPYARD_PLAYER_LEVEL)
+        self.session.worldentity_ride = (123, 100, 200, 0)
+        state = get_sailing_state(self.session)
+        location = BoatLocation("docked", dock.name)
+        state.record(2, "raft", location)
+        saved = SailingPersistence().save(self.session)
+        self.assertEqual((self.session.cur_x, self.session.cur_z, self.session.cur_level), origin)
+        self.assertIsNone(self.session.worldentity_ride)
+        self.assertEqual(saved, state.to_save())
+        self.assertEqual(state.boats[2].location, location)
+        self.assertEqual(self.bits[shop.VB_BUSY], 0)
+        self.assertEqual(self.bits[shop.VB_MINIMAP_STATE], 0)
+        with patch.object(shop, "get_region_manager") as manager:
+            shop._logout_shipyard(self.session)
+            shop._logout_shipyard(self.session)
+            manager.return_value.free.assert_called_once_with(self.region)
+        self.assertFalse(self.session._shipyard_active)
+        self.assertIsNone(self.session._shipyard_return_coords)
+
+    def test_shipyard_save_does_not_replace_an_unrelated_teleport_destination(self):
+        from content.skills.sailing.sailing_gangplank import SailingPersistence
+        self.session._shipyard_return_coords = DOCK_BY_NAME["Port Sarim"].return_coords
+        self.session._shipyard_region = Mock()
+        self.session._shipyard_region.contains.return_value = False
+        elsewhere = (100, 200, 0)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = elsewhere
+        SailingPersistence().save(self.session)
+        self.assertEqual((self.session.cur_x, self.session.cur_z, self.session.cur_level), elsewhere)
+
+    def test_shipyard_return_uses_reachable_neighbour_only_if_origin_blocked(self):
+        from engine.routefinder.collision_flags import LOC
+        origin = (10, 20, 0)
+        loader = SimpleNamespace(collision=Mock(), can_travel=Mock())
+        loader.collision.get.return_value = 0
+        server = SimpleNamespace(map_loader=loader)
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), origin)
+        loader.collision.get.side_effect = lambda x, z, level: LOC if (x, z) == origin[:2] else 0
+        loader.can_travel.side_effect = lambda level, x, z, dx, dz, **kw: (dx, dz) == (1, 0)
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), (11, 20, 0))
+        loader.can_travel.return_value = False
+        loader.can_travel.side_effect = None
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), origin)
+
     @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
     def test_packed_purchase_delivers_selected_boat_at_registered_dock(self):
         from api.cache.cache_store import CacheStore
@@ -195,13 +288,15 @@ class ShipyardServiceTests(unittest.TestCase):
         entry = stock[index]
         self.inventory[0] = (shop.OBJ_COINS, entry.cost)
         self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(entry.level_required) * 100)
-        self.open_shop()
+        dock = DOCK_BY_NAME["Civitas illa Fortis"]
+        shop._handle_shipwright_buy(self.session, {}, self.server,
+                                    npc=SimpleNamespace(type_id=dock.shipwright_npc_id))
         shop._handle_omnishop_list_click(self.session, op=1, sub=index * 12)
         self.buy()
         self.assertIsNone(self.inventory[0])
         self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], entry.type_id)
         boat = get_sailing_state(self.session).boats[1]
-        self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", "Port Sarim")))
+        self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", dock.name)))
 
     def test_shop_selection_and_price_follow_loaded_stock_order(self):
         first = BoatStock(8, 2, 11, 12, 10, 75, "First", 3, 1, 4)

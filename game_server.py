@@ -527,7 +527,7 @@ class GameServer:
         from api.sailing.charting_tables import load_sailing_charting_tables
         from api.sailing.crew_tables import load_sailing_crew_tables
         from api.sailing.port_task_tables import load_sailing_port_task_tables
-        from api.sailing.dock_definitions import load_sailing_dock_definitions
+        from api.sailing.dock_definitions import load_sailing_dock_definitions, validate_shipwright_npcs
         from api.sailing.facility_definitions import load_sailing_facility_definitions
         from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
         from api.sailing.mast_definitions import load_sailing_mast_definitions
@@ -673,6 +673,7 @@ class GameServer:
         from engine.game.inv import verify_inv_sizes
         verify_inv_sizes(self)
         npc_types = decode_all_npcs(self.cache)
+        validate_shipwright_npcs(npc_types)
         self.npc_world = NpcWorld(entity_defs=self.entity_defs,
                                   collision=self.map_loader.collision,
                                   npc_types=npc_types)
