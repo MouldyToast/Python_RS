@@ -1353,8 +1353,9 @@ class SailingGangplankScript(PluginScript):
         register_cargo_hold(bus, server)
 
         # ── Task system ──────────────────────────────────────────────
-        from content.skills.sailing.sailing_tasks import register_tasks
+        from content.skills.sailing.sailing_tasks import register_tasks, register_task_rewards
         register_tasks(bus, server)
+        register_task_rewards(bus, server)
 
         # ── Captain's log + sea chart charting ────────────────────
         from content.skills.sailing.sailing_charting import register_charting

@@ -3,14 +3,14 @@ content/skills/sailing/sailing_tasks.py — Port task system.
 
 Sitting 1: Notice board open + task info popup + accept/decline.
 Sitting 2: Cargo pickup from ledger + deposit into cargo hold.
-Sitting 3: Cargo delivery at destination + reward (coins, XP, dialog).
+Sitting 3: Cargo delivery at destination + XP and reward bags.
 
 Implements the capture-confirmed courier task cycle:
   1. Click noticeboard → board shows 8 tasks from dock pool
   2. Click task → info popup → accept assigns slot varbit
   3. Click ledger at cargo port → pick up crate to worn weapon slot
   4. Click cargo hold while carrying → deposit crate into hold inv
-  5. Click ledger at delivery port → deliver crate → coins + XP + dialog
+  5. Click ledger at delivery port → deliver crate → XP + reward bag + dialog
 
 Task metadata and dock pools are read from the configured packed cache.
 
@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import logging
 import random
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from functools import partial
 from typing import Dict, Optional
 
@@ -28,6 +30,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 
 # ── Data imports ──────────────────────────────────────────────────
 
+from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
 from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
@@ -61,8 +64,6 @@ from content.skills.sailing.sailing_task_defs import (
     MSG_TASK_MASTER_THANKS,
     VP_TASKS_COMPLETED,
     VB_TASKS_COMPLETED_TODAY,
-    NPC_TASK_MASTER_PORT_SARIM,
-    NPC_TASK_MASTER_PANDEMONIUM,
 )
 from api.sailing.dock_definitions import DOCK_LIST, DockDef
 from content.skills.sailing.sailing_defs import VB_BUSY
@@ -78,18 +79,6 @@ MSG_TASK_CANCELLED = ("You have cancelled the <col=0090bc>{name}</col> "
 COMP_COMBAT_TITLE       = refs.components.combat_interface_title
 COMP_COMBAT_CATEGORY    = refs.components.combat_interface_category
 CS2_PVP_ICONS           = refs.client_scripts.pvp_icons_comlevelrange
-
-OBJ_COINS     = 995
-
-# Chat left (NPC dialog) components
-
-# Task master NPCs per dock dbrow (capture-confirmed subset,
-# expand as more docks are captured).
-TASK_MASTER_NPC: Dict[int, int] = {
-    8587: NPC_TASK_MASTER_PORT_SARIM,     # Port Sarim
-    8588: NPC_TASK_MASTER_PANDEMONIUM,     # Pandemonium
-}
-
 
 # ── Dock lookups ──────────────────────────────────────────────────
 
@@ -411,6 +400,12 @@ def _show_cancel_confirm(session, task_id, task, slot_idx, server):
     from api.player_output.ui_api import _close_sub, run_client_script
     from api.player_output.dialogs import choice_dialog
 
+    if not task.cancellable:
+        from api.player_output.ui_api import mes
+
+        mes(session, "You cannot cancel that port task.")
+        return
+
     # Close the task board before opening the chatmenu
     run_client_script(session, refs.client_scripts.toplevel_chatbox_resetbackground)  # toplevel_chatbox_resetbackground
     _close_sub(session, 161, 16, "task_board")
@@ -443,25 +438,12 @@ def _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server)
     pick=2: "Yes, and don't ask again." — cancel + skip future confirms
     pick=3: "No." — reopen board without cancelling
     """
-    from api.player_output.ui_api import mes
-    from api.player_output.output import _flush_varps
-
     if pick not in (1, 2, 3):
         return
     tables = server.sailing_content.port_tasks
     if pick in (1, 2):
-        task_id, task_name = task.task_id, task.name
-        slot_vbs = TASK_SLOTS[slot_idx]
-        if TaskSlot.read(session.varps, slot_vbs) != expected or expected.task_id != task_id:
+        if not _cancel_port_task(session, server, task, slot_idx, expected):
             return
-        if expected.can_deliver(task.cargo_amount) and not _return_cancelled_cargo(session, server, task, slot_idx, expected):
-            return
-        TaskSlot.reset(session.varps, slot_vbs)
-        _flush_varps(session)
-
-        mes(session, MSG_TASK_CANCELLED.format(name=task_name))
-        logger.info(f"[{session.username}] Cancelled '{task_name}' "
-                    f"(id={task_id}) from slot {slot_idx}")
 
         # pick=2: "don't ask again" — TODO: needs a varbit to
         # suppress future cancel confirms. For now, same as pick=1.
@@ -469,6 +451,24 @@ def _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server)
     # Reopen the original board (all three choices)
     if dock is not None:
         open_task_board(session, dock, tables)
+
+
+def _cancel_port_task(session, server, task, slot_idx, expected):
+    """One cancellation owner for the noticeboard and Port master."""
+    from api.player_output.ui_api import mes
+    from api.player_output.output import _flush_varps
+
+    slot_vbs = TASK_SLOTS[slot_idx]
+    if (not task.cancellable or expected.task_id != task.task_id
+            or TaskSlot.read(session.varps, slot_vbs) != expected):
+        return False
+    if expected.can_deliver(task.cargo_amount) and not _return_cancelled_cargo(
+            session, server, task, slot_idx, expected):
+        return False
+    TaskSlot.reset(session.varps, slot_vbs)
+    _flush_varps(session)
+    mes(session, MSG_TASK_CANCELLED.format(name=task.name))
+    return True
 
 
 def _return_cancelled_cargo(session, server, task, slot_idx, state):
@@ -679,7 +679,7 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
 def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
     from api.player_output.output import _flush_varps, _synth_sound
     from api.player_output.ui_api import mes
-    from engine.game.inv import get_inv, inv_add, inv_has_space, inv_send
+    from engine.game.inv import get_inv, inv_send
     from engine.game.player_queue import queue_action
     from api.stats.stats import STAT_SAILING
     from api.skills.skill_xp import stat_advance
@@ -698,9 +698,8 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
 
     delivered = state.delivered + 1
     complete = delivered == task.cargo_amount
-    coins = _task_coin_reward(task.level_required) if complete else 0
-    if complete and not inv_has_space(get_inv(session, INV_INVENTORY), server, OBJ_COINS, coins):
-        mes(session, "You need space in your inventory for the reward.")
+    if complete and task.reward_xp is None:
+        logger.error("Missing reward XP for courier task %s", task_id)
         return
 
     token = session._courier_action = object()
@@ -724,27 +723,27 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
                 or vp.get_varbit(VB_LAST_CARGO_TAKEN) != carried_slot):
             _close_courier_action(s)
             return
-        if complete:
-            backpack = get_inv(s, INV_INVENTORY)
-            if not inv_has_space(backpack, server, OBJ_COINS, coins):
-                mes(s, "You need space in your inventory for the reward.")
-                _close_courier_action(s)
-                return
-
+        rewards = _roll_task_rewards(server.sailing_content.port_task_rewards, task) if complete else ()
         worn[CARGO_WORN_SLOT] = None
         _set_carried_cargo(s, False)
         cargo_name = _obj_display_name(server, cargo_obj_id).lower()
         if complete:
-            vp.set_varp(VP_TASKS_COMPLETED, vp.get_varp(VP_TASKS_COMPLETED) + 1)
-            vp.set_varbit(VB_TASKS_COMPLETED_TODAY, vp.get_varbit(VB_TASKS_COMPLETED_TODAY) + 1)
             TaskSlot.reset(vp, slot_vbs)
-            inv_add(backpack, server, OBJ_COINS, coins)
-            inv_send(s, backpack)
-            mes(s, MSG_TASK_REWARD.format(name=task.name, coins=coins))
-            if task.reward_xp is not None and task.reward_xp > 0:
-                stat_advance(s, STAT_SAILING, task.reward_xp)
+            backpack = get_inv(s, INV_INVENTORY)
+            pending = _reward_state(s).unclaimed
+            for item_id in rewards:
+                if not _try_add_reward(backpack, server, (item_id, 1)):
+                    pending.append(item_id)
+            if rewards:
+                inv_send(s, backpack)
+            _count_completion(s)
+            stat_advance(s, STAT_SAILING, task.reward_xp)
             _synth_sound(s, SYNTH_TASK_COMPLETE)
-            text = MSG_CARGO_DELIVER.format(cargo=cargo_name)
+            if task.quest_delivery:
+                text = f"You deliver the {cargo_name}."
+            else:
+                mes(s, MSG_TASK_REWARD.format(name=task.name))
+                text = MSG_CARGO_DELIVER.format(cargo=cargo_name)
         else:
             vp.set_varbit(slot_vbs["delivered"], delivered)
             text = f"You deliver the {cargo_name}." + _more_crates(task.cargo_amount - delivered, "deliver")
@@ -757,43 +756,324 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         def resume():
             if getattr(s, "_courier_action", None) is not token:
                 return
-            if complete:
-                _post_delivery_dialog(s, server, dock, token)
-            else:
-                _close_courier_action(s)
+            _close_courier_action(s)
 
         _show_objectbox(s, cargo_obj_id, text, callback=resume)
 
     queue_action(session, 1, commit)
 
 
-def _post_delivery_dialog(session, server, dock, token):
-    """The completion objectbox continues to the existing task-master dialogue."""
-    npc_id = TASK_MASTER_NPC.get(dock.dbrow)
-    if npc_id is None:
-        _close_courier_action(session)
+# ═══════════════════════════════════════════════════════════════════
+# REWARD BAGS + CLAIMS (TSPS Ledger, Bags, Loot, PortMaster.PortTasks.js)
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class PortTaskRewardState:
+    unclaimed: list[int] = field(default_factory=list)
+    # A blocked opening retains its roll by bag ID, even across a bank
+    # transfer or logout. The bag itself is still an ordinary saved item.
+    pending_bags: dict[int, tuple[int, int]] = field(default_factory=dict)
+    completed_day: str | None = None
+    completed_total: int | None = None
+    completed_today: int | None = None
+
+
+def _reward_state(session):
+    state = getattr(session, "port_task_rewards", None)
+    if state is None:
+        state = session.port_task_rewards = PortTaskRewardState()
+    return state
+
+
+class PortTaskRewardPersistence(PersistenceSegment):
+    """Rewards survive logout independently of whether the player owns a boat."""
+    key = "port_task_rewards"
+
+    def __init__(self, catalog):
+        self.catalog = catalog
+
+    def save(self, session):
+        state = _sync_completion_day(session)
+        _forget_port_master(session)
+        return {
+            "unclaimed": list(state.unclaimed),
+            "pending_bags": {str(id): list(reward) for id, reward in state.pending_bags.items()},
+            "completed_day": state.completed_day,
+            "completed_total": state.completed_total,
+            "completed_today": state.completed_today,
+        }
+
+    def load(self, session, data):
+        eligible = set(self.catalog.open_ops) | {self.catalog.shark_paint}
+        state = PortTaskRewardState(
+            unclaimed=[item for item in data.get("unclaimed", ()) if type(item) is int and item in eligible],
+            completed_day=data.get("completed_day"),
+            completed_total=data.get("completed_total"),
+            completed_today=data.get("completed_today"),
+        )
+        for key, reward in data.get("pending_bags", {}).items():
+            if (isinstance(key, str) and key.isdigit() and isinstance(reward, (tuple, list)) and len(reward) == 2
+                    and all(type(value) is int for value in reward)
+                    and _valid_bag_roll(self.catalog, int(key), reward)):
+                state.pending_bags[int(key)] = tuple(reward)
+        session.port_task_rewards = state
+
+    def after_varps(self, session, data):
+        _project_completion_counts(session, _sync_completion_day(session))
+
+
+def _sync_completion_day(session):
+    # TSPS's day boundary is midnight UTC. Preserve old counters when
+    # migrating a save without a date, then reset on subsequent days.
+    state = _reward_state(session)
+    today = datetime.now(timezone.utc).date().isoformat()
+    if state.completed_total is None:
+        state.completed_total = session.varps.get_varp(VP_TASKS_COMPLETED)
+    if state.completed_today is None:
+        state.completed_today = session.varps.get_varbit(VB_TASKS_COMPLETED_TODAY)
+    if state.completed_day is not None and state.completed_day != today:
+        state.completed_today = 0
+    state.completed_day = today
+    return state
+
+
+def _project_completion_counts(session, state):
+    # The counters are saved attributes; the packed varp/varbit is only
+    # their client projection (the daily field occupies ten bits).
+    session.varps.set_varp(VP_TASKS_COMPLETED, state.completed_total)
+    session.varps.set_varbit(VB_TASKS_COMPLETED_TODAY, state.completed_today)
+
+
+def _count_completion(session):
+    state = _sync_completion_day(session)
+    state.completed_total += 1
+    state.completed_today += 1
+    _project_completion_counts(session, state)
+
+
+def _roll_task_rewards(catalog, task):
+    if task.no_reward:
+        return ()
+    tier = catalog.tier(task.reward_xp)
+    destination = catalog.reward_bags.get(task.ending_port)
+    bag = destination[tier] if random.random() < 1 / 5 and destination else catalog.coin_bags[tier]
+    return (bag, catalog.shark_paint) if random.random() < 1 / 36 else (bag,)
+
+
+def _inventory_copy(inv):
+    from engine.game.inv import Inv
+
+    planned = Inv(inv.inv_id, inv.size, stack=inv.stack, scope="temp")
+    planned[:] = inv[:]
+    return planned
+
+
+def _add_planned_reward(planned, server, reward):
+    from engine.game.inv import inv_add
+
+    # The shared inventory primitive does not enforce the signed packet
+    # stack cap itself. Check it before committing this entire reward.
+    item, count = reward
+    return (inv_add(planned, server, item, count) == count
+            and all(entry[1] <= 0x7fffffff for entry in planned if entry is not None))
+
+
+def _try_add_reward(inv, server, reward):
+    planned = _inventory_copy(inv)
+    if not _add_planned_reward(planned, server, reward):
+        return False
+    inv[:] = planned[:]
+    return True
+
+
+def _valid_bag_roll(catalog, item_id, reward):
+    bounds = catalog.coin_range(item_id)
+    if bounds is not None:
+        return reward[0] == catalog.coins and bounds[0] <= reward[1] <= bounds[1]
+    table = catalog.loot_by_bag.get(item_id)
+    return table is not None and any(row.accepts(reward) for row in (*table.shared, *table.local))
+
+
+def _weighted_drop(rows, total):
+    roll = int(random.random() * total)
+    for row in rows:
+        roll -= row.weight
+        if roll < 0:
+            return row
+    return None
+
+
+def _roll_bag(catalog, item_id):
+    bounds = catalog.coin_range(item_id)
+    if bounds is not None:
+        minimum, maximum = bounds
+        return catalog.coins, minimum + int(random.random() * (maximum - minimum + 1))
+    table = catalog.loot_by_bag[item_id]
+    row = _weighted_drop(table.shared, table.total_weight)
+    if row is None:
+        row = _weighted_drop(table.local, sum(entry.weight for entry in table.local))
+    return row.item_id, row.minimum + int(random.random() * (row.maximum - row.minimum + 1))
+
+
+def _open_reward_bag(session, slot, obj_id, *, server, **_):
+    from api.player_output.ui_api import mes
+    from engine.game.inv import get_inv, inv_send
+    from engine.game.item import item_meta, item_stack
+
+    backpack = get_inv(session, INV_INVENTORY)
+    catalog = server.sailing_content.port_task_rewards
+    if (obj_id not in catalog.open_ops or not 0 <= slot < backpack.size
+            or getattr(session, "open_modal_ifaces", ())
+            or session.varps.get_varbit(VB_BUSY)
+            or getattr(session, "_port_master_action", None) is not None
+            or any(getattr(session, attr, None) is not None for attr in
+                   ("pending_head_dialogue", "pending_choice_input", "pending_item_statement", "pending_mesbox_callback"))):
+        return
+    entry = backpack[slot]
+    if entry is None or entry[0] != obj_id or entry[1] <= 0:
+        return
+    bounds = catalog.coin_range(obj_id)
+    if bounds is not None and backpack.free_space() == 0:
+        _show_objectbox(session, obj_id, "You need at least two free inventory spaces to open<br>this sack.")
+        return
+    if bounds is None and obj_id not in catalog.loot_by_bag:
+        mes(session, "This reward bag has no supported loot table.")
         return
 
-    def _npc_dialog_done():
-        if getattr(session, "_courier_action", None) is token:
-            _close_courier_action(session)
+    pending = _reward_state(session).pending_bags
+    reward = pending.get(obj_id)
+    if reward is None or not _valid_bag_roll(catalog, obj_id, reward):
+        reward = _roll_bag(catalog, obj_id)
+    planned = _inventory_copy(backpack)
+    planned[slot] = item_stack(obj_id, entry[1] - 1, item_meta(entry)) if entry[1] > 1 else None
+    if not _add_planned_reward(planned, server, reward):
+        pending[obj_id] = reward
+        mes(session, "Not enough space in your inventory.")
+        return
+    # One atomic inventory replacement, consuming just the clicked bag.
+    backpack[:] = planned[:]
+    pending.pop(obj_id, None)
+    inv_send(session, backpack)
 
-    npc_name = _npc_display_name(server, npc_id)
-    _show_npc_dialog(session, npc_id, npc_name, MSG_TASK_MASTER_THANKS,
-                     callback=_npc_dialog_done)
+
+def _forget_port_master(session, **_):
+    session._port_master_action = None
 
 
-def _task_coin_reward(level: int) -> int:
-    """Compute coin reward from task level.
+def _master_reply(session, server, npc, callback):
+    """A dialogue continuation is owned by the live clicked NPC and this position."""
+    token = session._port_master_action = object()
+    position = _courier_position(session)
 
-    Placeholder formula — needs capture verification per task.
-    Gives modest rewards that scale with level:
-      level  1 → 150 coins
-      level 20 → 2000 coins
-      level 50 → 5000 coins
-      level 70 → 7000 coins
-    """
-    return max(100, level * 100)
+    def reply(*args):
+        if getattr(session, "_port_master_action", None) is not token:
+            return
+        _forget_port_master(session)
+        if (getattr(session, "logged_in", True) is False or _courier_position(session) != position
+                or server.npc_world.get(npc.index) is not npc or npc.dead):
+            return
+        callback(*args)
+
+    return reply
+
+
+def _master_say(session, npc, text, callback=None):
+    _show_npc_dialog(session, npc.type_id, npc.name, text, callback=callback)
+
+
+def _claim_rewards(session, npc, *, server, **_):
+    from engine.game.inv import get_inv, inv_send
+
+    _forget_port_master(session)
+    pending = _reward_state(session).unclaimed
+    if not pending:
+        _master_say(session, npc, "According to my records, you don't have any port task rewards to claim.")
+        return
+    backpack = get_inv(session, INV_INVENTORY)
+    kept = []
+    for item_id in pending:
+        # TSPS Claim-rewards needs a free slot even for a stackable bag.
+        if not backpack.has_free_space() or not _try_add_reward(backpack, server, (item_id, 1)):
+            kept.append(item_id)
+    if len(kept) != len(pending):
+        pending[:] = kept
+        inv_send(session, backpack)
+    _master_say(session, npc, MSG_TASK_MASTER_THANKS)
+
+
+def _master_cancel(session, npc, *, server, **_):
+    tables = server.sailing_content.port_tasks
+    held = []
+    for index, fields in TASK_SLOTS.items():
+        state = TaskSlot.read(session.varps, fields)
+        task = tables.by_id.get(state.task_id)
+        if task is not None and task.cancellable:
+            held.append((index, state, task))
+    if not held:
+        _master_say(session, npc, "I'm afraid you don't have any assigned tasks for me to cancel.")
+        return
+    _master_cancel_page(session, npc, server, held, 0)
+
+
+def _master_cancel_page(session, npc, server, held, start):
+    from api.player_output.dialogs import choice_dialog
+
+    page = held[start:start + 4]
+    more = start + len(page) < len(held)
+    labels = [task.name for _, _, task in page] + ["More..." if more else "Never mind"]
+
+    def choose(pick):
+        if 1 <= pick <= len(page):
+            index, state, task = page[pick - 1]
+            if _cancel_port_task(session, server, task, index, state):
+                _master_say(session, npc, "There you go. That's all sorted for you.")
+        elif pick == len(page) + 1 and more:
+            _master_cancel_page(session, npc, server, held, start + len(page))
+
+    choice_dialog(session, "Select a port task to cancel.", labels,
+                  _master_reply(session, server, npc, choose))
+
+
+def _master_talk(session, npc, *, server, **_):
+    from api.player_output.dialogs import choice_dialog, player_dialogue
+
+    labels = ["I'd like to claim my port task rewards.", "I'd like to cancel a port task.", "I'm good, thanks."]
+
+    def choose(pick):
+        if pick in (1, 2):
+            handler = _claim_rewards if pick == 1 else _master_cancel
+            player_dialogue(session, labels[pick - 1], callback=_master_reply(
+                session, server, npc, lambda: handler(session, npc, server=server)))
+        elif pick == 3:
+            player_dialogue(session, labels[2])
+
+    def menu():
+        choice_dialog(session, "Select an option", labels, _master_reply(session, server, npc, choose))
+
+    def greet():
+        _master_say(session, npc, "Hi, sailor. How can I help you?",
+                    callback=_master_reply(session, server, npc, menu))
+
+    player_dialogue(session, "Hello.", callback=_master_reply(session, server, npc, greet))
+
+
+def register_task_rewards(bus, server):
+    """Bind actual packed inventory/NPC ops and the shared account pipeline."""
+    from api.script.script_dsl import on_op_held, on_op_npc
+
+    catalog = server.sailing_content.port_task_rewards
+    for obj_id, op in catalog.open_ops.items():
+        on_op_held(bus, op, obj_id, partial(_open_reward_bag, server=server))
+    # TSPS registers by the packed display name. Register only real
+    # definition ops; registering a type does not introduce any NPC spawn.
+    handlers = {"Talk-to": _master_talk, "Claim-rewards": _claim_rewards, "Cancel-task": _master_cancel}
+    for npc_id, typ in server.npc_world.npc_types.items():
+        if typ.name == "Port master":
+            for op, action in typ.ops.items():
+                if action in handlers:
+                    on_op_npc(bus, op, npc_id, partial(handlers[action], server=server))
+    bus.subscribe_unbound("dialog_close", _forget_port_master)
+    server.persistence_registry.register(PortTaskRewardPersistence(catalog))
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -65,14 +65,10 @@ SYNTH_CARGO_WITHDRAW  = 10903
 SYNTH_HOLD_CLOSE_WITHDRAW = 10908
 SYNTH_TASK_COMPLETE   = 10791
 
-# The two existing capture-backed post-delivery dialogue bindings.
-NPC_TASK_MASTER_PORT_SARIM    = 15459
-NPC_TASK_MASTER_PANDEMONIUM   = 15461
-
 # Existing live feedback.
 MSG_TASK_ACCEPTED     = "You have accepted the <col=0090bc>{name}</col> port task."
 MSG_CARGO_PICKUP      = "You pick up a {cargo}."
 MSG_CARGO_DEPOSIT     = "You deposit some cargo into the cargo hold."
 MSG_CARGO_DELIVER     = "You deliver the {cargo} and complete your courier task!"
-MSG_TASK_REWARD       = "You have finished the <col=0090bc>{name}</col> port task and been given <col=0090bc>{coins} coins</col> as payment."
+MSG_TASK_REWARD       = "You have finished the <col=0090bc>{name}</col> port task."
 MSG_TASK_MASTER_THANKS = "Thanks, sailor. Here's your payment."
