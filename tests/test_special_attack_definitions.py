@@ -43,6 +43,9 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
 
     def test_registered_methods_supply_both_dispatch_and_tab_costs(self):
         expected = {
+            "accursed_sceptre": ("Condemn", {27665: 500, 27679: 500}),
+            "eye_of_ayak": ("Soul Rend", {31113: 500}),
+            "eclipse_atlatl": ("Eclipse", {29000: 500, 29851: 500}),
             "armadyl_crossbow": ("Armadyl Eye", {11785: 500, 23611: 500}),
             "ballista": ("Concentrated Shot", dict.fromkeys((19478, 19481, 23630, 26712, 27188), 650)),
             "magic_longbow": ("Powershot", {859: 350, 10284: 350}),

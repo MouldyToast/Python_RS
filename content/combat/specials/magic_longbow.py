@@ -23,11 +23,12 @@ PROJECTILE = ProjAnimType(start_height=163, end_height=146, delay=41, angle=15,
                           length_adjustment=5, progress=11, step_multiplier=5)
 
 
-def can_attack(equipment, session, weapon_id):
-    return check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER])
+def can_attack(server, equipment, session, weapon):
+    return check_ammo(equipment, session, weapon[0], session.worn[WEARPOS_QUIVER])
 
 
-def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
+def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tick, energy_after):
+    weapon_id = weapon[0]
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     base = max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
     state.action_delay = tick + base + (weapon_id == MAGIC_COMP_BOW)

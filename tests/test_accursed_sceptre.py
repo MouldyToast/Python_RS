@@ -83,18 +83,34 @@ class AccursedSceptreTests(unittest.TestCase):
         cast_gfx.assert_not_called()
         self.assertEqual(flight.call_args.args[1].spotanim, 2340)
 
+    def test_condemn_requires_ether_for_both_charged_forms(self):
+        self.varps[301] = 1
+        for item in (sceptre.ACCURSED, sceptre.ACCURSED_A):
+            self.player.worn[3] = (item, 1)
+            with patch("content.combat.specials.accursed_sceptre.mes") as message:
+                self.assertFalse(try_spec_attack(self.server, self.equipment, self.npcs,
+                                 self.player, self.player.combat, self.target, "magic", 100))
+                message.assert_called_once_with(self.player, sceptre.NO_ETHER)
+            self.assertEqual((self.varps[300], self.varps[301]), (1000, 1))
+        self.manager.queue_magic_hit.assert_not_called()
+
     def test_condemn_uses_last_charge_and_applies_nonstacking_drains_on_arrival(self):
         player = self.player
         player.worn[3] = item_stack(sceptre.ACCURSED_A, 1, {sceptre.CHARGES_KEY: 1})
         self.varps[301] = 1
         self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
                          ("magic", 9))
+
+        def check_roll(*_args):
+            self.assertEqual((self.varps[300], self.varps[301]), (500, 1))
+            return 50
+
         with (patch("content.items.powered_staff._play_player_anim"),
               patch("content.items.powered_staff._broadcast_proj_anim"),
               patch("content.items.powered_staff._synth_sound") as cast_sound,
               patch("content.combat.specials.accursed_sceptre._play_player_anim") as animation,
               patch("content.combat.specials.accursed_sceptre.add_magic_defensive_xp"),
-              patch("content.items.accursed_sceptre.randint", return_value=50) as roll):
+              patch("content.items.accursed_sceptre.randint", side_effect=check_roll) as roll):
             self.assertTrue(try_spec_attack(
                 self.server, self.equipment, self.npcs, player, player.combat, self.target, "magic", 100))
         self.assertEqual(player.worn[3], (sceptre.ACCURSED_A, 1))

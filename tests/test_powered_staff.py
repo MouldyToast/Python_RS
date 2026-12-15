@@ -200,6 +200,34 @@ class PoweredStaffTests(unittest.TestCase):
         self.assertIsNone(item_meta(player.worn[3]))
         player.varps.set_varbit.assert_called_once_with(eye.CHARGES_VARBIT, 0)
 
+    def test_soul_rend_checks_cast_energy_then_charges_before_payment(self):
+        player = self.player
+        player.worn[3] = (eye.CHARGED, 1)
+        values = {300: 499, 301: 1}
+        player.varps.get_varp = values.get
+        player.varps.set_varp = values.__setitem__
+
+        def fire():
+            return try_spec_attack(self.server, self.equipment, None, player, player.combat, None, "magic", 100)
+
+        with (patch("content.combat.spec_attacks._msg") as energy,
+              patch("content.combat.specials.eye_of_ayak.mes") as charges):
+            player.combat.cast_spell = 5
+            self.assertIsNone(fire())
+            self.assertEqual(values, {300: 499, 301: 1})
+            energy.assert_not_called()
+            player.combat.cast_spell = None
+            self.assertFalse(fire())
+            energy.assert_called_once_with(player, "You don't have enough power left.")
+            self.assertEqual(values, {300: 499, 301: 0})
+            charges.assert_not_called()
+            values.update({300: 500, 301: 1})
+            self.assertFalse(fire())
+            charges.assert_called_once_with(player, eye.EyeOfAyak.no_charges_message)
+            self.assertEqual(values, {300: 500, 301: 1})
+            self.manager.stop_combat.assert_called_once_with(player)
+            self.manager.queue_magic_hit.assert_not_called()
+
     def test_soul_rend_uses_applied_damage_and_keeps_other_defence_overrides(self):
         player = self.player
         player.worn[3] = item_stack(eye.CHARGED, 1, {"eye-of-ayak-charges": 1})
@@ -221,7 +249,8 @@ class PoweredStaffTests(unittest.TestCase):
                 self.server, self.equipment, npc_combat, player, player.combat, target, "magic", 100))
             player.varps.set_varp.assert_any_call(300, 500)
             self.assertEqual(target.defence_bonus_overrides["magic"], 5)
-            self.assertEqual([call.kwargs["delay"] for call in sound.call_args_list], [21, 81, 108, 122])
+            self.assertEqual([(call.args[1], call.kwargs["delay"]) for call in sound.call_args_list],
+                             [(10313, 21), (10322, 81), (10319, 108), (10311, 122)])
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (10, 0, 6))
             self.assertTrue(queued.kwargs["defend_on_impact"])

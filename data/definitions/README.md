@@ -169,12 +169,12 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
 
 ## Special attacks and bolt effects
 
-- `content/combat/special_attacks.py` collects five registrations from the
-  Armadyl and Zaryte crossbow, ballista and magic bow handlers. These own
-  14 equipped item IDs including LMS copies 23611, 27186 and 23630.
+- `content/combat/special_attacks.py` collects eight registrations from the
+  crossbow, ballista, magic bow, Accursed sceptre, Eye of Ayak and Eclipse
+  atlatl handlers. These own 19 equipped item IDs including LMS copies 23611, 27186 and 23630.
   Snapshot costs 550 tenths of a percent, or 500 for item 12788.
   Powershot only registers equipped variants 859 and 10284.
-- `special-attacks-legacy.json` retains 83 profiles, 249 registrations,
+- `special-attacks-legacy.json` retains 80 profiles, 244 registrations,
   nine item animation overrides and four Sweep arc colour sets.
   `api/combat/combat_weapon/special_attack_registry.py` combines both
   sources for the combat tab and dispatcher, rejecting duplicate owners.
@@ -191,13 +191,26 @@ and 24 more matched potential LMS aliases by name, model, slot and category.
 The remaining 53 need review against other plugins and item aliases.
 Four energy discrepancies remain for separate handler review (Python to
 TSPS in tenths of a percent) — 22634 (250 to 500), 29577 and 33200
-(300 to 350), and 33255 (5 to 0). None belong to the five migrated methods.
+(300 to 350), and 33255 (5 to 0). None belong to the eight migrated methods.
 
 Like TSPS `CombatSpecial.assign` and `CombatFactory.getMethod`, the tab
 and attack path resolve the equipped item through one index. For migrated
-methods, `content/combat/spec_attacks.py` checks explicit casts and calls
-the registered ammo gate before checking energy. The method starts the
-attack while armed. Other items retain their dedicated or generic dispatch.
+methods, `content/combat/spec_attacks.py` gives explicit casts priority
+and checks affordability before the method validates ammunition, charges
+or armour. Insufficient energy disarms the special. A rejected method
+spends nothing and leaves it armed. A successful swing stays armed through
+the roll and disarms after the method finishes.
+
+Condemn uses the built-in staff for both charged forms. Soul Rend plays
+10313, 10322, 10319 and 10311 at delays 21, 81, 108 and 122. Its profile
+now records impact sound 3533 and drops the unused attack sound 10329.
+Eclipse checks the full set before consuming burn and never spends ammo.
+The packed cache check covered the 19 registered items and their profile
+assets. All 263 costs and item mappings match the pre-migration catalogue.
+Next, review the remaining dedicated ranged handlers, including Dark Bow
+and the blowpipes, before removing their legacy dispatch entries.
+
+Other items retain their dedicated or generic dispatch.
 Armadyl and Zaryte use the same
 profile visual IDs as the registry; Soulreaper's registered item IDs
 also come from it. Sweep's positional selection lives in

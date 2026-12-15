@@ -21,9 +21,9 @@ PROJECTILES = tuple(
 )
 
 
-def can_attack(equipment, session, weapon_id):
+def can_attack(server, equipment, session, weapon):
     ammo = session.worn[WEARPOS_QUIVER]
-    if not check_ammo(equipment, session, weapon_id, ammo):
+    if not check_ammo(equipment, session, weapon[0], ammo):
         return False
     if ammo is None or ammo[1] < len(PROJECTILES):
         _msg(session, MSG_NO_AMMO)
@@ -31,7 +31,8 @@ def can_attack(equipment, session, weapon_id):
     return True
 
 
-def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
+def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tick, energy_after):
+    weapon_id = weapon[0]
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid")) + 1
 

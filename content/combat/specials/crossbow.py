@@ -35,10 +35,11 @@ class CrossbowSpecial:
     guaranteed_on_accuracy: bool = False
 
     @staticmethod
-    def can_attack(equipment, session, weapon_id):
-        return check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER])
+    def can_attack(server, equipment, session, weapon):
+        return check_ammo(equipment, session, weapon[0], session.worn[WEARPOS_QUIVER])
 
-    def attack(self, equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
+    def attack(self, server, equipment, npc_combat, session, state, npc, spec, weapon, tick, energy_after):
+        weapon_id = weapon[0]
         ammo_id = session.worn[WEARPOS_QUIVER][0]
         # CombatFactory.getMethod keeps the fired ammo in Combat. The
         # ordinary combat roll also retains its equipped bonuses when

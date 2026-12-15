@@ -1,8 +1,8 @@
 """Special-attack activation and weapon-specific content dispatch.
 
 Called by combat_pvn when special attack is armed. The shared registry supplies
-the spec and energy cost. Weapon-specific activation gates stay here; individual
-handlers live in content.combat.specials and shared hit execution lives in
+the profile, cost and registered method. Migrated methods own their gates
+in content.combat.specials. Shared hit execution lives in
 api.combat.combat_manager.
 
 Reference: OpenRune PvNCombat.kt and PlayerCommons.kt;
@@ -26,14 +26,12 @@ from api.combat.combat_weapon.special_attack_registry import get_for_weapon_id
 from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from content.combat.specials import (
-    accursed_sceptre, bandos_godsword, dark_bow, dragon_claws,
-    dragon_dagger, dragon_warhammer, eye_of_ayak,
+    bandos_godsword, dark_bow, dragon_claws,
+    dragon_dagger, dragon_warhammer,
     osmumtens_fang, rosewood_blowpipe, saradomin_godsword, soulreaper_axe,
     toxic_blowpipe, zamorak_godsword,
 )
-from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
-from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
 logger = logging.getLogger("rsprox.combat.spec")
@@ -51,7 +49,6 @@ VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = arme
 #                             st, npc, spec, weapon_id, tick) -> bool]
 # Populated in the original registration order below the dispatcher.
 CUSTOM_HANDLERS: dict[str, object] = {}
-_POWERED_STAFF_SPECIALS = {accursed_sceptre.SPECIAL_NAME: accursed_sceptre, eye_of_ayak.SPECIAL_NAME: eye_of_ayak}
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -84,59 +81,42 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None
     if spec.name == osmumtens_fang.SPECIAL_NAME and st.cast_spell is not None:
         return None
-    powered_staff_special = _POWERED_STAFF_SPECIALS.get(spec.name)
-    if powered_staff_special is not None:
+    if method is not None:
+        # CombatFactory selects explicit spells before specials. Permission
+        # (including affordability) precedes the method's canAttack check.
         if st.cast_spell is not None:
             return None
-        session.varps.set_varp(VARP_SA_ATTACK, 0)
         current = session.varps.get_varp(VARP_SA_ENERGY)
         if current < energy:
             _msg(session, "You don't have enough power left.")
+            session.varps.set_varp(VARP_SA_ATTACK, 0)
             return False
-        return powered_staff_special.attack(
-            server, equipment, npc_combat, session, st, npc, weapon, tick, current - energy)
-    if method is not None:
-        if st.cast_spell is not None:
-            return None
-        if not method.can_attack(equipment, session, weapon_id):
+        if not method.can_attack(server, equipment, session, weapon):
             return False
+        result = method.attack(server, equipment, npc_combat, session, st, npc, spec,
+                               weapon, tick, current - energy)
+        session.varps.set_varp(VARP_SA_ATTACK, 0)
+        return result
+
+    # Legacy handlers retain their original activation and payment order.
     if spec.name == dark_bow.SPECIAL_NAME and not dark_bow.can_attack(equipment, session, weapon_id):
         return False
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
-    if weapon_id in ATLATL_DARTS:
-        if st.cast_spell is not None:
-            return None
-        if not eclipse_special.can_attack(session):
-            return False
     if weapon_id in PIPES or weapon_id == ROSEWOOD_BLOWPIPE:
         if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
             return False
 
-    # Dedicated TSPS methods stay armed through their hit rolls.
-    if method is None:
-        session.varps.set_varp(VARP_SA_ATTACK, 0)
+    session.varps.set_varp(VARP_SA_ATTACK, 0)
 
     # ── Energy check ──
     # OpenRune PlayerCommons.kt:143-148
     current = session.varps.get_varp(VARP_SA_ENERGY)
     if current < energy:
-        if method is not None:
-            session.varps.set_varp(VARP_SA_ATTACK, 0)
         _msg(session, "You don't have enough power left.")
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
                     f"energy {current}/{energy}")
         return False
-
-    if method is not None:
-        result = method.attack(equipment, npc_combat, session, st, npc, spec,
-                               weapon_id, tick, current - energy)
-        session.varps.set_varp(VARP_SA_ATTACK, 0)
-        return result
-
-    if weapon_id in ATLATL_DARTS:
-        return eclipse_special.attack(server, equipment, npc_combat, session, st,
-                                      npc, spec, weapon_id, tick, current - energy)
 
     # ── Deduct energy ──
     # OpenRune deducts after the spec body returns True; we deduct

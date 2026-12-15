@@ -3,20 +3,22 @@
 import random
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, HitType, PendingHit
 from api.player_output.output import _msg, _play_player_anim, _send_npc_spotanim, _send_player_spotanim
 from api.stats.stats import add_magic_xp
 from content.items.eclipse_atlatl import has_full_set
 
 
-def can_attack(session):
+def can_attack(server, equipment, session, weapon):
     if has_full_set(session):
         return True
     _msg(session, "You must wear the full Eclipse Moon armour set to use this special attack.")
     return False
 
 
-def attack(server, equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
+def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tick, energy_after):
+    weapon_id = weapon[0]
     consumed = min(50, server.combat_system.burns.consume(npc))
     session.varps.set_varp(refs.varps.sa_energy, energy_after)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
@@ -41,3 +43,16 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon_id, 
     npc.aggressive_player = session.player_index
     npc.last_combat = max(npc.last_combat, tick)
     return True
+
+
+SPECIAL = CombatSpecial(
+    id="eclipse_atlatl",
+    item_ids=(29000, 29851),
+    profile=SpecType(
+        name="Eclipse", accuracy_mult=1.5, effects=("consume_burn",),
+        seq_id=11060, player_spotanim_id=2797, target_spotanim_id=2798,
+    ),
+    energy_tenths=500,
+    can_attack=can_attack,
+    attack=attack,
+)
