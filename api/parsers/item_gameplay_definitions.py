@@ -1,4 +1,4 @@
-"""Revision-243 legacy item gameplay definitions shared by combat and appearance.
+"""Revision-243 legacy item gameplay definitions for raw weapon FX and ammunition.
 
 TSPS item gameplay imports remain separate and retain their existing priority.
 This catalogue preserves the old Python_RS fallback data, including raw -1
@@ -35,8 +35,6 @@ class LegacyItemGameplayDefinition:
     weapon_fx: LegacyWeaponFx | None
     ammo_fx: tuple[int, int] | None
     ammo_double_launch_graphic: int | None
-    base_animations: tuple[int, ...] | None
-    block_anim: int | None
 
 
 @dataclass(frozen=True)
@@ -51,14 +49,6 @@ class LegacyItemGameplayDefinitions:
     def ammo_fx(self, symbol: str) -> tuple[int, int] | None:
         item = self.by_symbol.get(symbol)
         return item.ammo_fx if item is not None else None
-
-    def base_animations(self, item_id: int) -> tuple[int, ...] | None:
-        item = self.by_id.get(item_id)
-        return item.base_animations if item is not None else None
-
-    def block_anim(self, item_id: int) -> int | None:
-        item = self.by_id.get(item_id)
-        return item.block_anim if item is not None else None
 
 
 def _sequences(values, count):
@@ -84,7 +74,6 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
             raise ValueError(f"Duplicate legacy item gameplay definition: {item_id} / {symbol}")
         weapon = row.get("weaponFx")
         ammo = row.get("ammo")
-        bas = row.get("baseAnimations")
         definition = LegacyItemGameplayDefinition(
             id=item_id,
             symbol=symbol,
@@ -95,8 +84,6 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
             ) if weapon is not None else None,
             ammo_fx=(ammo["projectileId"], ammo["launchGraphic"]) if ammo is not None else None,
             ammo_double_launch_graphic=ammo.get("doubleLaunchGraphic") if ammo is not None else None,
-            base_animations=_sequences(bas, 7) if bas is not None else None,
-            block_anim=row.get("blockAnim"),
         )
         by_id[item_id] = by_symbol[symbol] = definition
     return LegacyItemGameplayDefinitions(MappingProxyType(by_id), MappingProxyType(by_symbol))
