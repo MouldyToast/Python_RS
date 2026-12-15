@@ -9,7 +9,7 @@ from api.bank import bank_item_forms, bank_storage, bank_transactions
 from api.mechanics.service_payment import pay_service_fee
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
-from content.interfaces.bank import bank as banking, deposit_box
+from content.interfaces.bank import bank as banking, bank_worn, deposit_box
 from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -295,9 +295,11 @@ class BankStorageTests(unittest.TestCase):
         worn[0] = charged
         bag[0] = (NOTE, 3)
         effects = Mock()
-        with patch.multiple(banking, inv_send=effects.send, mes=effects.message,
-                            _refresh_side_ops=effects.refresh, _send_worn_bonuses=effects.bonuses):
-            banking._on_worn_slot_op(self.player, self.server, None, 0, 2)
+        with (patch.multiple(banking, inv_send=effects.send, mes=effects.message),
+              patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message,
+                             send_bonuses=effects.bonuses)):
+            bank_worn.on_worn_slot_op(self.player, self.server, None, 0, 2,
+                                      refresh_side_ops=effects.refresh)
             banking._on_lootingbag_deposit(self.player, self.server, 1)
         self.assert_packed([charged, (SHARK, 3)], [])
         self.assertIs(self.bank[0], charged)
@@ -376,10 +378,11 @@ class BankStorageTests(unittest.TestCase):
         worn[1] = (SHARK, 1)
         effects = Mock()
         equip_ctx = object()
-        with (patch.multiple(banking, inv_send=effects.send, mes=effects.message,
-                             _refresh_side_ops=effects.refresh),
+        with (patch.multiple(banking, inv_send=effects.send, mes=effects.message),
+              patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message),
               patch("api.inv_plugin.combat_equipment_ops.after_equipment_change", effects.equipment)):
-            banking._on_deposit_worn(self.player, self.server, equip_ctx)
+            bank_worn.on_deposit_worn(self.player, self.server, equip_ctx,
+                                      deposit_all=banking.deposit_all)
         self.assert_packed([charged, (SHARK, 1)], [2])
         self.assertIs(self.bank[0], charged)
         self.assertTrue(worn.is_empty())

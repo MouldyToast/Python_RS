@@ -66,7 +66,7 @@ COMP_BOX_QUANTITY = {
 BOX_MODE_X = 3
 
 # enum_2737, wearpos -> component.  bankmain's layout again, so
-# _on_worn_slot_op serves unchanged.  All carry events=1030.
+# bank_worn.on_worn_slot_op serves unchanged.  All carry events=1030.
 COMP_BOX_WORN_SLOTS = {
     refs.components.bank_depositbox_slot0.child: 0,
     refs.components.bank_depositbox_slot1.child: 1,

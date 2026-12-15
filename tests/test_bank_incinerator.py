@@ -12,6 +12,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
+from content.interfaces.bank import bank_worn
 from content.interfaces.bank import bank
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
@@ -107,7 +108,7 @@ class BankIncineratorTests(unittest.TestCase):
         expected = encode_if_set_events(*CONFIRM, 1, self.bank.size, IfEvent.Op1)
         self.assertEqual(self.bank.size, 1410)
         self.assertEqual(self.open_output.count(expected), 1)
-        worn_grant = encode_if_set_events(*bank.COMP_SIDE_WORNOPS, 0,
+        worn_grant = encode_if_set_events(*bank_worn.COMP_SIDE_WORNOPS, 0,
             self.backpack.size - 1, IfEvent.Op1 | IfEvent.Op9 | IfEvent.Op10 |
             IfEvent.Depth1 | IfEvent.DragTarget)
         self.assertEqual(self.open_output[self.open_output.index(expected) - 1], worn_grant)
