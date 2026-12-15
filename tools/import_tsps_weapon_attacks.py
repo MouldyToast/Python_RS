@@ -78,7 +78,10 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 entry.append(ranged_style)
             by_child[child] = entry
         if by_child or (spell_children and spell_children == set(cache_categories[category])):
-            interfaces[name] = [category, by_child]
+            speed = weapon["speed"]
+            if type(speed) is not int or speed <= 0:
+                raise ValueError(f"Invalid interface speed for {name}: {speed}")
+            interfaces[name] = [category, by_child, speed]
 
     items = {}
     blocks = {}

@@ -33,28 +33,23 @@ class LegacyItemGameplayTests(unittest.TestCase):
 
     def test_legacy_records_only_keep_weapon_fx(self):
         rows = self.catalogue.by_id
-        self.assertEqual(len(rows), 984)
-        self.assertEqual(sum(r.weapon_fx is not None for r in rows.values()), 984)
+        self.assertEqual(len(rows), 973)
+        self.assertEqual(sum(r.weapon_fx is not None for r in rows.values()), 973)
         data = json.loads(LEGACY_ITEM_GAMEPLAY_PATH.read_text(encoding="utf-8"))
         for row in data["items"]:
             self.assertEqual(row.keys(), {"id", "symbol", "weaponFx"}, row["id"])
-            self.assertNotIn("blockAnim", row["weaponFx"])
-            self.assertNotIn("projectileType", row["weaponFx"])
+            self.assertEqual(row["weaponFx"].keys(), {"anims", "sounds"})
         self.assertEqual(resolve_defend_anim(1321, None), 388)
 
     def test_imported_categories_and_remaining_fallbacks(self):
         for item_id, row in self.catalogue.by_id.items():
             fx = self.equipment.weapon_fx(item_id)
             if weapon_category(item_id) is not None:
-                self.assertIsNone(row.weapon_fx.category, item_id)
                 self.assertEqual(WEAPON_CATEGORY_IDS[fx.category], weapon_category(item_id), item_id)
-            if row.weapon_fx.speed:
-                self.assertLessEqual(self.equipment.param(item_id, 14), 0, item_id)
-                self.assertEqual(fx.speed, row.weapon_fx.speed, item_id)
             self.assertGreaterEqual(fx.attack_range, 1, item_id)
 
     def test_category_source_does_not_set_attack_speed(self):
-        for item_id, speed in ((9044, 6), (20553, 5), (21006, 4), (13080, 7), (4214, 5)):
+        for item_id, speed in ((9044, 6), (20553, 4), (21006, 4), (13080, 4), (4214, 5)):
             self.assertEqual(self.equipment.weapon_fx(item_id).speed, speed, item_id)
 
     def test_import_rejects_lost_ids_even_if_total_count_is_unchanged(self):

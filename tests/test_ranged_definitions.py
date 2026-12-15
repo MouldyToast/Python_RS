@@ -16,7 +16,7 @@ from api.combat.ranged.ranged_data import (
     VENATOR_BOWS, ammunition_base_id,
 )
 from api.combat.weapon_profile import (
-    ITEM_ATTACK_SPEEDS, WEAPON_PROFILES_PATH, bolt_effect_chance_multiplier,
+    ITEM_ATTACK_SPEEDS, WEAPON_PROFILES_PATH, attack_speed, bolt_effect_chance_multiplier,
     item_attack_animations, ranged_attack_distance, ranged_launch_profile,
     ranged_profile, uses_melee_strength,
 )
@@ -51,8 +51,24 @@ class RangedDefinitionTests(unittest.TestCase):
         self.assertEqual(len(DART_AMMUNITION), 9)
         self.assertEqual(len(RANGED_WEAPONS), 214)
         self.assertEqual(len(self.registrations["aliases"]), 103)
-        self.assertEqual(len(self.profiles["items"]), 58)
-        self.assertEqual(len(self.profiles["interfaces"]), 14)
+        self.assertEqual(len(self.profiles["items"]), 95)
+        self.assertEqual(len(self.profiles["interfaces"]), 15)
+
+    def test_weapon_speed_priority_and_plugin_overrides(self):
+        # Item override, cache, interface profile, then weapon interface speed.
+        self.assertEqual(attack_speed(6760, "POLESTAFF", 5, 6), 6)
+        self.assertEqual(attack_speed(9185, "CROSSBOW", 3, 4), 3)
+        self.assertEqual(attack_speed(9185, "CROSSBOW", 0, 4), 6)
+        self.assertEqual(attack_speed(3204, "HALBERD", 0, 7), 7)
+        equipment = EquipmentDefs(SimpleNamespace(objs=self.objs))
+        for item in (23849, 23850, 23851, 23895, 23896, 23897):
+            fx = equipment.weapon_fx(item)
+            self.assertEqual((fx.speed, fx.attack_range), (4, 2))
+        for item in (23855, 23856, 23857, 23901, 23902, 23903):
+            fx = equipment.weapon_fx(item)
+            self.assertEqual((fx.speed, fx.attack_range), (5, 10))
+        for item, speed in ((25110, 6), (25112, 5), (25114, 4), (6762, 6), (6764, 6)):
+            self.assertEqual(equipment.weapon_fx(item).speed, speed, item)
 
     def test_every_registered_pair_has_a_slot_profile_and_flight(self):
         equipment = EquipmentDefs(SimpleNamespace(objs=self.objs))

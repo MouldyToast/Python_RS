@@ -9,13 +9,13 @@ the relevant combat modules, not in the definition files.
 
 - `tsps_weapon_attacks.json` and `tsps_weapon_stances.json`: validated
   TSPS imports, with original import metadata and importer checks.
-- `item-gameplay-legacy.json` holds only the 984 raw weapon FX
-  definitions, indexed by ID and dump symbol through
+- `item-gameplay-legacy.json` holds 973 animation and sound
+  fallbacks, indexed by ID and dump symbol through
   `api/parsers/item_gameplay_definitions.py`.
   Appearance, equipped defence and ammunition no longer read this catalogue.
 
-- `EquipmentDefs.weapon_fx` reads legacy raw FX before applying existing
-  TSPS interface, ranged and attack speed overrides.
+- `EquipmentDefs.weapon_fx` resolves category, speed and reach independently
+  of the legacy animation and sound arrays.
 - `EquipmentDefs.weapon_attack_animation` uses TSPS resolution first and
   falls back to the existing FX stance.
 - `EquipmentDefs.ammo_fx` uses only registered ammunition and aliases.
@@ -25,7 +25,31 @@ the relevant combat modules, not in the definition files.
 - `resolve_defend_anim` selects a positive offhand ID, otherwise the main
   hand. Only the selected item's block is read. Missing definitions use 424.
 
-### Phase C refresh
+### Phase C categories, attack speed and reach
+
+Reference TSPS 083efe0615f4aea3bfe443362b3546dd647bd43d. The attack
+importer now includes each interface's speed alongside the category and
+validated styles. Player.getBaseAttackSpeed uses WeaponProfiles.attackSpeed
+with the interface speed as fallback. The order is item profile, positive
+cache param 14, interface profile, then interface speed. Rapid and spell
+adjustments remain with their combat methods. The three mjolnirs use six
+ticks even though the cache specifies five. Weapons.Gauntlet.js explicitly
+sets four ticks for its six halberds and five for its six bows.
+
+ItemDefinitionLoader and WeaponInterfaceManager.assign leave the retired
+13080–13101 stages on the unarmed defaults. The first eleven previously
+had local records. CrystalHalberd.plugin.js excludes these stages from its
+charge pairs. The 22 validated HALBERD items instead use the two-tile
+profile from WeaponProfile.ts. CombatRange.reaches uses projectile clipping
+for extended melee, while one-tile melee still needs an open shared edge.
+The PvN approach range and final swing check both use this distinction.
+
+The previous 48 speed, 70 reach and 11 category fields have been removed.
+Powered staff fallback distances read cache param 13. Spell and charge
+handlers retain their own range decisions. The remaining legacy arrays
+still serve animation and sound fallbacks, including unsupported buttons.
+
+### Earlier Phase C import refresh
 
 All five importers now use TSPS 083efe0615f4aea3bfe443362b3546dd647bd43d.
 The two NPC source files were identical at both pins. The three generated
@@ -38,9 +62,8 @@ powered staff interface has validated magic children 0, 1 and 3 with
 animation zero in TSPS. Its category is available independently of the
 spell's animation. No placeholder sequence is exported.
 
-Of the 984 legacy rows, 957 now use validated interface categories,
-16 use the unarmed default, and only the 11 crystal halberds still store a
-category. This includes the seven routing corrections listed below. The
+At that point, 957 of 984 legacy rows used validated interfaces,
+16 used the unarmed default and 11 still stored a category. This includes the seven routing corrections listed below. The
 painted shortbow has a combat tab but no ranged registration. The insect
 nets use spear styles and turn sequence 821 in both directions.
 
@@ -168,7 +191,7 @@ maintained shared definitions, separate from the pinned generated imports.
   ammunition. Poisoned throws resolve through the weapon group. Loaded
   pipes keep their plugin data and the Rosewood quiver gate checks raw
   dart IDs. Ascension bolts stay in their own five-item view.
-- `weapon-profiles.json` contains 58 item overrides, 14 interfaces and ten
+- `weapon-profiles.json` contains 95 item overrides, 15 interfaces and ten
   shot descriptions. Item overrides precede interface and registered
   projectile families. Darts start at 142 quarter-units, other ordinary
   throws at 163. Both use delay 32 and five cycles per tile.

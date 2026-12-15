@@ -352,6 +352,10 @@
     {"id":35059,"symbol":"fake_amethyst_arrow","baseId":21326}
   ],
   "unregistered": [
+    {"id":28540,"symbol":"deadman_blighted_twisted_bow","kind":"bow"},
+    {"id":28555,"symbol":"deadman_apocalypse_bow","kind":"bow"},
+    {"id":31133,"symbol":"rotten_venator_bow","kind":"bow"},
+    {"id":34772,"symbol":"painted_shortbow","kind":"bow"},
     {"id":732,"symbol":"holy_water","kind":"dart"},
     {"id":818,"symbol":"dart_poisoned_p","kind":"dart"},
     {"id":29305,"symbol":"hg_hunter_spear","kind":"dart"},

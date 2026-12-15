@@ -79,7 +79,7 @@ def _load_registrations():
         if item_id in aliases or base not in ammunition["normal"]:
             raise ValueError(f"Invalid ammunition alias: {row}")
         aliases[item_id] = base
-    unregistered = {kind: set() for kind in ("dart", "emptyCrystalBow")}
+    unregistered = {kind: set() for kind in ("bow", "dart", "emptyCrystalBow")}
     for row in data["unregistered"]:
         unregistered[row["kind"]].add(row["id"])
     return ammunition, weapons, families, aliases, unregistered
@@ -121,5 +121,6 @@ SCORCHING_BOW = 29591
 # TSPS also lists 31584, a non-wearable placeholder.
 ROSEWOOD_BLOWPIPE = 31583
 
+UNREGISTERED_BOW_INTERFACES = frozenset(_unregistered["bow"])
 UNREGISTERED_DART_INTERFACES = frozenset(_unregistered["dart"])
 EMPTY_CRYSTAL_BOW_COPIES = frozenset(_unregistered["emptyCrystalBow"])

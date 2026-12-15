@@ -36,8 +36,8 @@ def _weapon_attacks():
     items = {int(item): row for item, row in data["items"].items()}
     items.update({alias: items[base] for alias, base in VENATOR_BOW_ALIASES.items()})
     interfaces = {
-        name: (category, {int(child): FightStyle(*style) for child, style in styles.items()})
-        for name, (category, styles) in data["interfaces"].items()
+        name: (category, {int(child): FightStyle(*style) for child, style in styles.items()}, speed)
+        for name, (category, styles, speed) in data["interfaces"].items()
     }
     blocks = {int(item): animation for item, animation in data["blocks"].items()}
     return items, interfaces, blocks
@@ -46,6 +46,11 @@ def _weapon_attacks():
 def weapon_interface(item_id):
     item = _weapon_attacks()[0].get(item_id)
     return item[0] if item else None
+
+
+def weapon_interface_speed(interface):
+    interfaces = _weapon_attacks()[1]
+    return interfaces[interface or "UNARMED"][2]
 
 
 def weapon_category(item_id):
@@ -59,7 +64,7 @@ def weapon_fight_style(item_id, category, child):
     item = items.get(item_id)
     if item is None:
         return None
-    expected_category, styles = interfaces[item[0]]
+    expected_category, styles, _ = interfaces[item[0]]
     if expected_category == category:
         return styles.get(child)
     return None

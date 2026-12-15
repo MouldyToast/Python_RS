@@ -121,6 +121,21 @@ def bolt_effect_chance_multiplier(item_id, interface):
     return _INTERFACES.get(interface, {}).get("boltEffectChanceMultiplier", 0)
 
 
+def attack_speed(item_id, interface, cache_speed, fallback):
+    """WeaponProfiles.attackSpeed, before rapid style or spell adjustments."""
+    override = ITEM_ATTACK_SPEEDS.get(VENATOR_BOW_ALIASES.get(item_id, item_id))
+    if override is not None:
+        return override
+    if cache_speed > 0:
+        return cache_speed
+    return _INTERFACES.get(interface, {}).get("attackSpeed", fallback)
+
+
+def melee_attack_distance(item_id, interface):
+    """MeleeCombatMethod uses profile distance only, never ranged cache params."""
+    return _ITEMS.get(item_id, {}).get("attackDistance", _INTERFACES.get(interface, {}).get("attackDistance", 1))
+
+
 def ranged_attack_distance(item_id, interface, cache_distance):
     item_distance = _ITEMS.get(item_id, {}).get("attackDistance")
     if item_distance is not None:

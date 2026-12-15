@@ -77,16 +77,16 @@ from api.player.worn.equipment_checks import (
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import (
     RangedFightStyle, attack_animation, ranged_fight_style,
-    weapon_category, weapon_fight_style, weapon_interface,
+    weapon_category, weapon_fight_style, weapon_interface, weapon_interface_speed,
 )
 from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
 from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN, stage_bonuses
 from api.combat.ranged.ranged_data import (
     AMMUNITION, CHINCHOMPAS, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ROSEWOOD_BLOWPIPE,
-    UNREGISTERED_DART_INTERFACES, ammunition_base_id,
+    UNREGISTERED_BOW_INTERFACES, UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
-from api.combat.weapon_profile import ITEM_ATTACK_SPEEDS, ranged_attack_distance
+from api.combat.weapon_profile import attack_speed, melee_attack_distance, ranged_attack_distance
 from content.items.zoryas_tome import TOME_IDS, ATTACK_RANGE as TOME_RANGE
 
 logger = logging.getLogger("rsprox.combat")
@@ -175,12 +175,6 @@ WEAPON_CATEGORY_IDS = {
     "ExtendingChainmace": 36,
 }
 _CATEGORY_BY_ID = {value: name for name, value in WEAPON_CATEGORY_IDS.items()}
-# Melee categories that can use imported weapon types with the existing
-# melee swing or a registered weapon implementation.
-_MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
-    category_id: name for category_id, name in _CATEGORY_BY_ID.items()
-    if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 21, 25, 27, 30, 36)
-}
 _RANGED_CATEGORY_BY_PROJECTILE = {
     "arrow": "Bow", "bolt": "Crossbow", "thrown": "Thrown", "blowpipe": "Thrown",
 }
@@ -278,9 +272,9 @@ class EquipmentDefs:
         wearpos / wearpos2 / wearpos3 (names), params 0-12 (bonuses),
         param 14 (attackrate), iop1..iop5
       data/definitions/item-gameplay-legacy.json (by obj sym_name):
-        remaining attack, sound, category, speed and reach fallbacks
+        remaining animation and sound fallbacks
       TSPS item gameplay imports: weapon profiles, attacks, blocks and ammunition
-    Speed priority: item profile, cache param 14, interface or legacy fallback, then 4.
+    Speed priority: item profile, cache param 14, interface profile, interface speed.
     """
 
     def __init__(self, entity_defs):
@@ -339,55 +333,26 @@ class EquipmentDefs:
         fx = self._fx_cache.get(obj_id)
         if fx is not None:
             return fx
-        if obj_id == ASCENSION_CROSSBOWS:
-            fx = WeaponFx(
-                sounds=(2695,) * 4, category="Crossbow",
-                speed=self.param(obj_id, PARAM_ATTACKRATE, 3),
-                attack_range=ranged_attack_distance(
-                    obj_id, weapon_interface(obj_id), self.param(obj_id, PARAM_ATTACKRANGE)),
-            )
-            self._fx_cache[obj_id] = fx
-            return fx
         d = self.defs.objs.get(obj_id)
         row = load_legacy_item_gameplay().weapon_fx(d.sym_name) if d is not None else None
+        anims, sounds = UNARMED_ANIMS, UNARMED_SOUNDS
         if row is not None:
-            category = _CATEGORY_BY_ID.get(weapon_category(obj_id), row.category or "Unarmed")
-            anims = tuple(a if a != -1 else UNARMED_ANIMS[i]
-                          for i, a in enumerate(row.anims))
-            sounds = tuple(s if s != -1 else UNARMED_SOUNDS[i]
-                           for i, s in enumerate(row.sounds))
-            # speed: cache param 14 -> data-file speed -> default
-            speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
-            if speed <= 0:
-                speed = row.speed if row.speed > 0 else DEFAULT_ATTACKRATE
-            attack_range = row.attack_range
-        else:
-            anims = UNARMED_ANIMS
-            sounds = UNARMED_SOUNDS
-            speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
-            imported_category = weapon_category(obj_id)
-            category = (_MELEE_CATEGORIES_WITH_IMPORTED_STYLES.get(imported_category, "Unarmed")
-                        if speed > 0 else "Unarmed")
-            speed = speed if speed > 0 else DEFAULT_ATTACKRATE
-            attack_range = 1
+            anims = tuple(a if a != -1 else UNARMED_ANIMS[i] for i, a in enumerate(row.anims))
+            sounds = tuple(s if s != -1 else UNARMED_SOUNDS[i] for i, s in enumerate(row.sounds))
+        if obj_id == ASCENSION_CROSSBOWS:
+            sounds = (2695,) * 4
+
         interface = weapon_interface(obj_id)
-        if interface == "POWERED_STAFF":
-            category = "PoweredStaff"
-        if interface in ("STAFF", "BLADED_STAFF") and d is not None and d.iops.get(2) == "Wield":
-            imported = _MELEE_CATEGORIES_WITH_IMPORTED_STYLES[weapon_category(obj_id)]
-            if category != imported:
-                category = imported
-                speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or (5 if interface == "STAFF" else 4)
-        if interface in ("WARHAMMER", "POLESTAFF") and d is not None and d.iops:
-            # The interface is independent of the cache's optional speed
-            # param and of the legacy row (including LMS warhammer copies).
-            imported = _MELEE_CATEGORIES_WITH_IMPORTED_STYLES[weapon_category(obj_id)]
-            if category != imported:
-                category = imported
-                speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 6
-        if interface == "BANNER" and d is not None and d.iops.get(2) in ("Wield", "Equip"):
-            category = "Banner"
-            speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 5
+        # Broken gear, notes and placeholders can carry their base interface.
+        # Convertible sceptres retain the interface when already equipped.
+        cache_speed = self.param(obj_id, PARAM_ATTACKRATE)
+        if interface and cache_speed <= 0 and not any(
+                op in ("Wear", "Wield", "Equip", "Convert") for op in self.iops(obj_id).values()):
+            interface = None
+        speed = attack_speed(obj_id, interface, cache_speed, weapon_interface_speed(interface))
+        category_id = weapon_category(obj_id) if interface else None
+        category = _CATEGORY_BY_ID.get(category_id, "Unarmed")
+        attack_range = 1
         ranged_weapon = RANGED_WEAPONS.get(obj_id)
         if ranged_weapon is not None:
             category = ("Chinchompas" if obj_id in CHINCHOMPAS else
@@ -399,10 +364,20 @@ class EquipmentDefs:
         elif obj_id in TOME_IDS:
             category = "PoweredStaff"
             attack_range = TOME_RANGE
+        elif category in RANGED_CATEGORIES and (
+            interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES
+            or obj_id in UNREGISTERED_BOW_INTERFACES or obj_id == INACTIVE_BOW_OF_FAERDHINEN
+            or self.iops(obj_id).get(2) != "Wield"
+        ):
+            # Tab-only variants lack a registered ranged combat method.
+            category = "Unarmed"
+        elif category == "PoweredStaff":
+            attack_range = max(1, self.param(obj_id, PARAM_ATTACKRANGE))
+        elif category not in RANGED_CATEGORIES:
+            attack_range = melee_attack_distance(obj_id, interface)
         if category in RANGED_CATEGORIES:
             attack_range = ranged_attack_distance(
                 obj_id, interface, self.param(obj_id, PARAM_ATTACKRANGE))
-        speed = ITEM_ATTACK_SPEEDS.get(obj_id, speed)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       speed=speed, category=category, attack_range=attack_range)
         self._fx_cache[obj_id] = fx
@@ -423,7 +398,7 @@ class EquipmentDefs:
         """WeaponInterfaceManager assigns the tab independently of attack routing."""
         interface = weapon_interface(obj_id)
         # These variants still have a tab when RangedWeapon.getFor has no entry.
-        if obj_id == INACTIVE_BOW_OF_FAERDHINEN or (interface == "SHORTBOW" and self.iops(obj_id).get(2) == "Wield"):
+        if obj_id == INACTIVE_BOW_OF_FAERDHINEN or obj_id in UNREGISTERED_BOW_INTERFACES:
             return "Bow"
         if interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES:
             return "Thrown"

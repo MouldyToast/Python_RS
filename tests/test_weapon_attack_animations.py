@@ -264,10 +264,10 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
     def test_wieldable_staff_variants_get_the_imported_tab_and_style(self):
         for item, category, speed, first_type in (
-            (20553, "Staff", 5, AttackType.Crush),
-            (20556, "Staff", 5, AttackType.Crush),
-            (20560, "Staff", 5, AttackType.Crush),
-            (30070, "Staff", 5, AttackType.Crush),
+            (20553, "Staff", 4, AttackType.Crush),
+            (20556, "Staff", 4, AttackType.Crush),
+            (20560, "Staff", 4, AttackType.Crush),
+            (30070, "Staff", 4, AttackType.Crush),
             (33035, "BladedStaff", 4, AttackType.Stab),
             (33036, "BladedStaff", 4, AttackType.Stab),
         ):
@@ -366,8 +366,42 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             for npc in (False, True):
                 self.assertEqual(self.equipment.weapon_attack_animation(item, child, attack, against_npc=npc), seq)
 
-    def test_shortbow_tab_can_exist_without_a_ranged_registration(self):
-        for item in (28540, 31133, 34772):
+    def test_historical_halberds_have_no_tsps_interface(self):
+        for item in range(13080, 13102):
+            self.assertEqual(self.equipment.weapon_fx(item), self.equipment.weapon_fx(None), item)
+            self.assertEqual(self.equipment.combat_tab_category(item), "Unarmed")
+
+    def test_halberd_reach_checks_projectile_clipping_and_target_size(self):
+        session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
+                                  combat=CombatState(), cur_x=100, cur_z=100, cur_level=0, target_x=-1)
+        session.combat.target_index = 3
+        session.combat.action_delay = 10
+        npc = SimpleNamespace(index=3, cur_x=97, cur_z=97, size=2)
+        server = SimpleNamespace(npc_world=SimpleNamespace(collision=Mock()))
+        for item in (3204, 23849, 23987, 28049, 33178):
+            session.worn[3] = (item, 1)
+            self.assertEqual(_player_attack_mode(self.equipment, {}, session, session.combat), ("melee", 2))
+            self.assertEqual(self.equipment.combat_tab_category(item), "Polearm")
+        for x, clear, reaches in ((97, True, True), (97, False, False), (96, True, False)):
+            npc.cur_x = x
+            interaction = Mock()
+            with patch("api.combat.combat_scripts.combat_pvn.has_line_of_sight", return_value=clear) as sight:
+                handle_attack_click(None, self.equipment, {}, {}, server, session, {"npc": npc},
+                                    tick=1, interaction=interaction)
+                if x == 97:
+                    sight.assert_called_once_with(server.npc_world.collision, 0, 100, 100, 97, 97, 1, 1, 2, 2)
+                else:
+                    sight.assert_not_called()
+            if reaches:
+                interaction.keep_alive.assert_called_once_with(2)
+            else:
+                interaction.set_ap_range.assert_called_once_with(2)
+                interaction.keep_alive.assert_not_called()
+        session.worn[3] = (4151, 1)
+        self.assertEqual(_player_attack_mode(self.equipment, {}, session, session.combat), ("melee", 1))
+
+    def test_bow_tab_can_exist_without_a_ranged_registration(self):
+        for item in (28540, 28555, 31133, 34772):
             self.assertEqual(self.equipment.combat_tab_category(item), "Bow")
             self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
 

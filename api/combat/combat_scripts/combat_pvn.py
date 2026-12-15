@@ -92,6 +92,7 @@ from api.combat.combat_formulas.combat_formulas import (
     hit_chance,
     npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
 )
+from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide, melee_reached
 from engine.game.movement import clear_route, set_route
 from api.combat.combat_formulas.prayer_bonuses import (
@@ -176,7 +177,8 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     # attemptCombatAp calls apRange() only on the paths that DECLINE to
     # attack. Calling it after acting makes the processor re-route the
     # player toward the target between swings.
-    _ap = -1 if mode == "melee" else attack_range
+    adjacent_melee = mode == "melee" and attack_range == 1
+    _ap = -1 if adjacent_melee else attack_range
     if interaction is not None:
         interaction.ap_range = _ap
 
@@ -207,7 +209,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     # ── Reach check ──
     # The interaction processor confirmed ap or op distance, but
     # melee has an additional reach-rectangle + collision gate.
-    if mode == "melee":
+    if adjacent_melee:
         if not melee_reached(collision, session.cur_level, px, pz, 1,
                              npc.cur_x, npc.cur_z, size):
             # rsmod: apRange(-1) — decline, keep walking to op range.
@@ -220,7 +222,11 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     else:
         nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
         nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-        if max(abs(px - nx), abs(pz - nz)) > attack_range:
+        # CombatRange.reaches uses projectile clipping for extended melee.
+        # Recheck here because an adjacent op can bypass the approach test.
+        out_of_range = max(abs(px - nx), abs(pz - nz)) > attack_range
+        if out_of_range or (mode == "melee" and collision is not None and not has_line_of_sight(
+                collision, session.cur_level, px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size)):
             # rsmod: apRange(attackRange) — inside the engine's default
             # ap range (10) but outside this weapon's range. Declining
             # here is what lets step 2 re-route onto a moving target and
@@ -412,7 +418,7 @@ def handle_cast_click(npc_combat, session, info, tick=0, bus=None,
 def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_registry=None):
     """('melee'|'ranged'|'magic', attack_range). Spell range is the
     strikes' param_2268 = 10. Ranged reach comes from the weapon's profile
-    and selected style. Melee reach uses the exclusive rectangle."""
+    and selected style. Extended melee checks projectile clipping."""
     # Manual spell selection (OPNPCT click) wins over autocast
     if st.cast_spell is not None:
         return ("magic", SPELL_ATTACK_RANGE)
@@ -456,6 +462,8 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
     if wid in RANGED_WEAPONS or wid in PIPES or wid in EMPTY_CRYSTAL_BOW_COPIES:
         style = get_attack_style(session, equipment)
         return ("ranged", weapon_attack_range(session, equipment, style))
+    if weapon_interface(wid) == "HALBERD":
+        return ("melee", equipment.weapon_fx(wid).attack_range)
     return ("melee", NPC_ATTACK_RANGE)
 
 
