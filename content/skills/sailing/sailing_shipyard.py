@@ -55,8 +55,7 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
-from api.sailing.boat_shop import BOAT_SHOP_ROW
-from api.sailing.shipyard_shop import INV_SHIPYARD_SHOP, SHOP_NAME
+from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
     BoatLocation, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot, previous_boat_slot,
@@ -219,7 +218,6 @@ SYNTH_REPAIR_2_DELAY        = 15
 # -- Omnishop (boat purchase — OPNPC3 on shipwright) --
 IF_OMNISHOP_MAIN            = refs.interfaces.omnishop_main           # omnishop_main
 IF_OMNISHOP_SIDE            = refs.interfaces.omnishop_side           # omnishop_side
-DBROW_SAILING_BOAT_SHOP     = BOAT_SHOP_ROW          # sailing_boat_shop
 
 # Rev-239 component IDs (osrs-dumps/symbols/component.sym)
 COMP_OMNISHOP_LIST          = 34            # omnishop_main:list
@@ -1396,7 +1394,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
     if dock is None:
         return
-    db = DBROW_SAILING_BOAT_SHOP
+    db = BOAT_SHOP_ROW
 
     # Reset the previous selection before the client runs the init scripts.
     _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
@@ -1405,7 +1403,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     # Open omnishop modal pair (CS2 917 background + both subs)
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
-    session._boat_shop_stock = server.sailing_boat_stock
+    session._boat_shop_stock = server.sailing_shops.boat_stock
     session._boat_shop_parts = server.sailing_boat_parts
     session._boat_shop_dock = dock
     session._boat_shop_open = True
@@ -1451,7 +1449,7 @@ def _omnishop_send_info(session, stock_index):
         return
     desc = _boat_stock_description(_boat_stock(session)[stock_index])
     run_client_script(session, CS2_OMNISHOP_INFO_SETUP,
-                      DBROW_SAILING_BOAT_SHOP,  # dbrow
+                      BOAT_SHOP_ROW,  # dbrow
                       -1,                        # inv (null)
                       1,                         # stock count (1 → only Buy button)
                       0, 0, -1,                  # int3, int4, int5 (unused)
@@ -1625,7 +1623,7 @@ def _handle_manager_shop(session, info, server):
     Capture (repair_boat.txt tick 336): standard shop interface
     (IF 300 main + IF 301 side) with shipyard_shop (inv 969).
     """
-    stock = server.shipyard_supply_shop
+    stock = server.sailing_shops.supplies
     stock.restock(server.tick)
     _send_supply_stock(session, stock)
     # Send backpack, using the existing player-owned inventory.
@@ -1636,7 +1634,7 @@ def _handle_manager_shop(session, info, server):
 
     # Shop init: shop_main_init(inv, name, obj, tab, offers_buy_fifty)
     run_client_script(session, CS2_SHOP_MAIN_INIT,
-                      INV_SHIPYARD_SHOP, SHOP_NAME, -1, 0, 1)
+                      stock.inv_id, SHIPYARD_SUPPLY_NAME, -1, 0, 1)
 
     # The first child is reserved by the existing shop-main script.
     _if_setevents(session, *COMP_SHOP_ITEMS, 1, stock.capacity,
@@ -1677,7 +1675,7 @@ def _send_supply_stock(session, stock):
 def _refresh_supply_shop(session, server):
     if not _supply_shop_open(session):
         return
-    stock = server.shipyard_supply_shop
+    stock = server.sailing_shops.supplies
     stock.restock(server.tick)
     if getattr(session, "_supply_stock_view", None) != tuple(stock.counts.items()):
         _send_supply_stock(session, stock)
@@ -1693,7 +1691,7 @@ def _supply_slot_op(session, server, *, buying, op, sub, obj):
     # Otherwise 300:16 belongs to the pre-existing item picker.
     if not _supply_shop_open(session):
         return False
-    stock = server.shipyard_supply_shop
+    stock = server.sailing_shops.supplies
     stock.restock(server.tick)
     backpack = get_inv(session, INV_INVENTORY)
     if buying:

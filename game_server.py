@@ -521,7 +521,7 @@ class GameServer:
         from api.sailing.appearance_tables import load_sailing_appearance_tables
         from api.sailing.boat_definitions import load_sailing_boat_definitions
         from api.sailing.boat_collision import BoatHull
-        from api.sailing.boat_shop import load_boat_stock
+        from api.sailing.boat_shop import load_sailing_shop_catalogs
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo import load_cargo_hold_loc_ids, load_sailing_cargo_whitelist
         from api.sailing.charting_tables import load_sailing_charting_tables, load_spyglass_views
@@ -546,16 +546,12 @@ class GameServer:
         self.sailing_crew_tables = load_sailing_crew_tables(sailing_db)
         self.sailing_port_task_tables = load_sailing_port_task_tables(sailing_db)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
-        self.sailing_boat_stock = load_boat_stock(
-            sailing_db, self.omnishop_tables, self.sailing_boat_definitions,
-        )
         self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
         self.sailing_facility_definitions = load_sailing_facility_definitions(
             sailing_db, self.sailing_boat_definitions,
         )
         self.sailing_cargo_whitelist = load_sailing_cargo_whitelist(sailing_db)
         self.sailing_boat_parts = load_sailing_boat_parts(sailing_db, self.sailing_boat_definitions)
-        del sailing_db
         self.revision = revision
         self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
@@ -679,8 +675,10 @@ class GameServer:
         # Marry sym names from entity_defs, then load special attack
         # energy costs from enum 906.
         self.obj_types = decode_all_objs(self.cache)
-        from api.sailing.shipyard_shop import load_shipyard_shop
-        self.shipyard_supply_shop = load_shipyard_shop(self.cache, self.obj_types)
+        self.sailing_shops = load_sailing_shop_catalogs(
+            self.cache, sailing_db, self.omnishop_tables, self.sailing_boat_definitions, self.obj_types,
+        )
+        del sailing_db
         from api.sailing.workbench_definitions import load_workbench_definitions
         self.sailing_workbench_definitions = load_workbench_definitions(
             self.cache, self.obj_types, dumps_path,

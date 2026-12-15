@@ -2,13 +2,13 @@
 
 ## Read this first
 
-**Current task: consolidate the existing sailing architecture before expanding content.** Start at the first unchecked executable item (**1.2, shop catalogs**); remove or advance this pointer when that item is closed. Do not start another general audit, add a new reader for an already decoded table, or work on later features because the current item is difficult. This document is the authoritative remaining-work plan; older attached plans are background only.
+**Current task: consolidate the existing sailing architecture before expanding content.** Start at the first unchecked executable item (**1.3, startup content ownership**); remove or advance this pointer when that item is closed. Do not start another general audit, add a new reader for an already decoded table, or work on later features because the current item is difficult. This document is the authoritative remaining-work plan; older attached plans are background only.
 
 - Python_RS: [`rev243_testing`](https://github.com/MouldyToast/Python_RS/tree/rev243_testing). Fetch the latest branch before every session and inspect the current implementation, not an old snapshot.
 - Reference: [TSPS at `62775a1694d0c48baf44417f17206b018c784553`](https://github.com/RSPSApp/tsps/tree/62775a1694d0c48baf44417f17206b018c784553/server/plugins/skills/sailing). Keep this pin; do not substitute TSPS main, guess behavior, or follow a vaguely similar implementation. Trace the actual reference entry point, owner, data source, caller/callee and execution order.
 - Revision **243 only**. Use [OpenRS2 cache 2796](https://archive.openrs2.org/caches/runescape/2796/disk.zip) and the existing packed readers under `api/cache`, with `data/osrs-dumps` as the revision-243 symbol/definition lookup. The packed cache has priority for shipped values. TSPS is the reference for architectural ownership, execution logic and verified supplemental data. If the pinned checkout, required reader or actual packed evidence is unavailable, report that blocker rather than guessing.
-- Full cache 2796 verified all **10 saved health varbits**, damage retention across refits, repair revalidation and owner/guest isolation. Revision-243 startup advanced a tick and refused a stale ride context after a live index was recycled. All **558 Python tests** passed with no skips, including the cache-backed Chromium tests. The browser JavaScript suite passed **312 tests**. Actual in-game acceptance remains open in section 5.
-- Current architecture: **22 non-empty API modules and 19 content modules**, 12,840 combined Python lines (excluding empty package initializers, tests and JSON). Before the cache migration (`cff52d2f^`): 10 API modules and 24 content modules, 14,983 lines. The packed data migration reduced duplication but fragmented responsibilities. Do not optimize line count or file count at the expense of correctness.
+- Full cache 2796 verified the three ordered boat prices, the five-slot supply inventory 969 and the pinned TSPS supply rates. Revision-243 startup exercised a raft purchase and delivery at Port Sarim, a supply purchase and shared restock. All **565 Python tests** passed with no skips, including the cache-backed Chromium tests. The browser JavaScript suite passed **312 tests**. Actual in-game acceptance remains open in section 5.
+- Current architecture: **21 non-empty API modules and 19 content modules**, 12,841 combined Python lines (excluding empty package initializers, tests and JSON). Before the cache migration (`cff52d2f^`): 10 API modules and 24 content modules, 14,983 lines. The packed data migration reduced duplication but fragmented responsibilities. Do not optimize line count or file count at the expense of correctness.
 
 ## Working contract — applies to every continuation
 
@@ -31,10 +31,6 @@
 ## 1. Architecture consolidation (do not add gameplay features in this phase)
 
 **Exit condition:** existing readers and live behavior are preserved; redundant ownership and imports are removed; startup has a single sailing-content owner; no duplicate packed or supplemental catalogs. A module-count target is guidance, not permission to erase distinct responsibilities or prepared evidence.
-
-### 1.2 Shared small-module ownership
-
-- [ ] Consolidate `boat_shop.py` and `shipyard_shop.py` where they only define sailing shop catalogs; keep **two different transactions** (boat purchase versus traditional shared item stock) and common `ShopStock`/payment behavior. Preserve table 39–41 packed ordered prices and inventory 969 capacity; the traditional shop stock/rates are supplemental. Verify purchases, prices, restock, permissions, failed and stale quotes. Run `test_sailing_catalog_tables.py`, `test_shipyard_supply_shop.py`, `test_shipyard_services.py`. Delete retired modules rather than re-exporting their APIs.
 
 ### 1.3 One sailing content owner
 

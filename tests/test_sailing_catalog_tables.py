@@ -4,12 +4,12 @@ import os
 from pathlib import Path
 import unittest
 
-from api.cache.cache_store import CacheStore
+from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.catalog_tables import read_catalog_tables
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
 from api.sailing.boat_definitions import load_sailing_boat_definitions
-from api.sailing.boat_shop import load_boat_stock
-from content.skills.sailing import sailing_shipyard as shipyard
+from api.sailing.boat_shop import BOAT_SHOP_ROW, SHOP_STOCK, load_boat_stock, load_sailing_shop_catalogs
+from engine.game.obj_type_decoder import decode_obj
 
 
 class CatalogReaderTests(unittest.TestCase):
@@ -44,16 +44,22 @@ class CatalogReaderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
 class PackedCatalogReaderTests(unittest.TestCase):
-    def test_existing_boat_stock_order_ids_and_costs_match_packed_rows(self):
+    def test_shared_catalog_loads_packed_boat_stock_and_supply_inventory(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
         catalog = read_catalog_tables(db, 39, 40, 41)
         self.assertEqual((len(catalog.shops.rows), len(catalog.stock.rows),
                           len(catalog.currencies.rows)), (32, 337, 48))
-        shop = shipyard.DBROW_SAILING_BOAT_SHOP
+        shop = BOAT_SHOP_ROW
         boats = load_sailing_boat_definitions(db)
-        entries = load_boat_stock(db, catalog, boats)
+        object_files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 10)
+        obj_types = {item: decode_obj(item, object_files[item]) for item, _ in SHOP_STOCK}
+        shops = load_sailing_shop_catalogs(cache, db, catalog, boats, obj_types)
+        entries = shops.boat_stock
+        self.assertEqual(shops.supplies.inv_id, 969)
+        self.assertEqual(shops.supplies.capacity, 5)
+        self.assertEqual(tuple(shops.supplies.display()), SHOP_STOCK)
         self.assertEqual(catalog.stock_by_shop[shop], tuple(entry.row_id for entry in entries))
         self.assertEqual([(e.type_id, e.level_required, e.cost) for e in entries],
                          [(0, 1, 1000), (1, 15, 15000), (2, 50, 200000)])

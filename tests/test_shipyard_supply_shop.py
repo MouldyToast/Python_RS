@@ -9,7 +9,7 @@ import os
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.inv_type import decode_inv_capacity
-from api.sailing.shipyard_shop import INV_SHIPYARD_SHOP, SHOP_STOCK, load_shipyard_shop
+from api.sailing.boat_shop import INV_SHIPYARD_SHOP, SHOP_STOCK, load_shipyard_shop
 from content import item_picker
 from content.skills.sailing import sailing_shipyard as shop
 from engine.events.event_bus import EventBus
@@ -42,7 +42,7 @@ class SupplyShopTests(TestCase):
 
     def setUp(self):
         self.stock = load_shipyard_shop(self.cache, self.types)
-        self.server = SimpleNamespace(obj_types=self.types, shipyard_supply_shop=self.stock,
+        self.server = SimpleNamespace(obj_types=self.types, sailing_shops=SimpleNamespace(supplies=self.stock),
                                       tick=0, _players={}, entity_defs=SimpleNamespace(objs={}))
         self.inv = Inv(INV_INVENTORY, 28)
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
