@@ -53,13 +53,18 @@ from content.skills.sailing.sailing_charting_defs import (
     get_task,
     task_level,
 )
-from content.skills.sailing.sailing_charting_sea_defs import (
-    TASK_HINTS,
-    TASK_SEA,
-    SEA_META,
-    SEA_DISPLAY,
-    MIDI_JINGLE_SEA_COMPLETE,
-)
+from api.sailing.charting_tables import ChartingTables
+
+# Bound once from the configured cache at plugin registration, including
+# the shared completion path used by the spyglass's deferred callback.
+_charting_tables: ChartingTables | None = None
+MIDI_JINGLE_SEA_COMPLETE = 830
+VP_SEA_COMPLETE = 5028
+VP_SEA_EVER_COMPLETE = 5029
+# Compatibility with the existing reward policy: these three groups were
+# eligible for the old size-based bonus. The packed table does not specify
+# XP or bonus eligibility, so don't extend it to newly tracked groups.
+_LEGACY_BONUS_GROUPS = frozenset((78, 79, 80))
 
 
 # ── Constants ─────────────────────────────────────────────────────
@@ -339,16 +344,15 @@ _CHART_DESCRIPTIONS = {
 }
 
 
-def _sea_completion_count(session, sea_key: str) -> int:
-    """Count how many tasks in this sea the player has completed."""
-    count = 0
-    for tid, s in TASK_SEA.items():
-        if s != sea_key:
-            continue
-        task = get_task(tid)
-        if task and session.varps.get_varbit(task[0]) != 0:
-            count += 1
-    return count
+def _sea_completion_count(session, task_ids: tuple[int, ...]) -> int:
+    """Count the packed primary members using the existing saved task bits."""
+    return sum(bool(session.varps.get_varbit(get_task(uid)[0])) for uid in task_ids)
+
+
+def _sea_completion_flag(uid: int, *, ever: bool = False) -> tuple[int, int]:
+    """Sea IDs select a bit in the interleaved completion varp words."""
+    base = VP_SEA_EVER_COMPLETE if ever else VP_SEA_COMPLETE
+    return base + 2 * (uid >> 5), 1 << (uid & 31)
 
 
 def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
@@ -371,7 +375,8 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
     from api.skills.skill_xp import stat_advance
 
     task = get_task(task_id)
-    if task is None:
+    chart = _charting_tables.by_id.get(task_id) if _charting_tables is not None else None
+    if task is None or chart is None:
         return
 
     varbit = task[0]
@@ -398,7 +403,7 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
     _flush_varps(session)
 
     # ── 3. "Charting complete" with hint text ─────────────────────
-    hint = TASK_HINTS.get(task_id, "")
+    hint = chart.hint
     if hint:
         mes(session, f"Charting complete: <col=0090bc>{hint}</col>")
     else:
@@ -407,40 +412,34 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
                      f"task {task_id} charted.</col>")
 
     # ── 4. Sea completion counter ─────────────────────────────────
-    sea_key = TASK_SEA.get(task_id, "")
-    sea_meta = SEA_META.get(sea_key)
-    sea_name = SEA_DISPLAY.get(sea_key, sea_key.replace("_", " ").title())
-    sea_done = 0
-    sea_total = 0
+    sea = _charting_tables.seas_by_row[chart.sea_row]
+    sea_name = sea.name
+    members = _charting_tables.charts_by_sea[sea.row_id]
+    sea_total = len(members)
+    sea_done = _sea_completion_count(session, members)
     sea_just_completed = False
+    mes(session, f"{sea_name} charting completion: "
+                 f"<col=0090bc>{sea_done}/{sea_total}</col>")
 
-    if sea_meta:
-        sea_total = sea_meta[0]
-        sea_done = _sea_completion_count(session, sea_key)
-        mes(session, f"{sea_name} charting completion: "
-                     f"<col=0090bc>{sea_done}/{sea_total}</col>")
-
-        # ── 5. Sea completion bonus ───────────────────────────────
-        if sea_done >= sea_total:
-            complete_vb = sea_meta[1]
-            ever_vb = sea_meta[2]
-            # Only fire bonus on first-ever completion
-            if ever_vb > 0 and session.varps.get_varbit(ever_vb) == 0:
-                sea_just_completed = True
-                mes(session, f"You have completed charting a sea: "
-                             f"<col=0090bc>{sea_name}</col>")
-                mes(session, "Fully charting this sea has unlocked the "
-                             "use of some <col=0090bc>rapids</col> within it.")
-                session.varps.set_varbit(ever_vb, 1)
-                # Bonus XP (190 for Bay of Sarim — scale by sea size)
-                bonus_xp = _sea_bonus_xp(sea_total)
-                mes(session, f"You are awarded an additional "
-                             f"<col=0090bc>{int(bonus_xp)}</col> Sailing XP.")
-                stat_advance(session, STAT_SAILING, bonus_xp)
-                _flush_varps(session)
-            if complete_vb > 0:
-                session.varps.set_varbit(complete_vb, 1)
-                _flush_varps(session)
+    # Keep the existing bonus calculation. The packed cache does not
+    # contain the rapid-presence flag or a bonus XP table.
+    if sea_done >= sea_total:
+        complete_varp, complete_mask = _sea_completion_flag(sea.unique_id)
+        ever_varp, ever_mask = _sea_completion_flag(sea.unique_id, ever=True)
+        first_completion = not (session.varps.get_varp(ever_varp) & ever_mask)
+        if first_completion:
+            session.varps.set_varp(ever_varp, session.varps.get_varp(ever_varp) | ever_mask)
+        if first_completion and (sea.kind == 0 or sea.unique_id in _LEGACY_BONUS_GROUPS):
+            sea_just_completed = True
+            mes(session, f"You have completed charting a sea: "
+                         f"<col=0090bc>{sea_name}</col>")
+            bonus_xp = _sea_bonus_xp(sea_total)
+            mes(session, f"You are awarded an additional "
+                         f"<col=0090bc>{int(bonus_xp)}</col> Sailing XP.")
+            stat_advance(session, STAT_SAILING, bonus_xp)
+            _flush_varps(session)
+        session.varps.set_varp(complete_varp, session.varps.get_varp(complete_varp) | complete_mask)
+        _flush_varps(session)
 
     # ── 6. Writing animation + sound ──────────────────────────────
     # Skip face_square when aboard — root-world coords don't translate
@@ -467,17 +466,16 @@ def _complete_chart_task(session, task_id: int, loc_x: int = 0, loc_z: int = 0):
 
     # ── 9. Sea completion jingle (fires after main notification) ──
     if sea_just_completed:
-        from api.player_output.output import _midi_jingle
+        from api.player_output.output import _send
+        from net.effect_codecs import midi_jingle
         _open_sub(session, IF_NOTIFICATION,
                   COMP_NOTIFICATIONS[0], COMP_NOTIFICATIONS[1],
                   SUB_OVERLAY, "sea_complete_notification")
         run_client_script(session, CS2_NOTIFICATION,
                           "Charting Complete!",
                           f"{sea_name} fully charted!", -1)
-        try:
-            _midi_jingle(session, MIDI_JINGLE_SEA_COMPLETE, 3994)
-        except Exception:
-            pass  # midi_jingle may not be implemented yet
+        _send(session, *midi_jingle(MIDI_JINGLE_SEA_COMPLETE, 3994),
+              "MIDI_JINGLE(charting_complete)")
 
     logger.info(f"[{session.username}] Chart task {task_id} complete "
                 f"(varbit {varbit}, type={type_key}, xp={xp}, "
@@ -633,6 +631,12 @@ def _on_chart_npc_click(session, dispatcher=None, info=None, **_):
 def register_charting(bus, server):
     """Wire all captain's log + charting handlers onto the event bus."""
     from api.script.script_dsl import on_if_button_id
+
+    global _charting_tables
+    tables = server.sailing_charting_tables
+    if set(tables.by_id) != set(range(len(SEA_CHART_TASKS))):
+        raise ValueError("Packed chart IDs do not match the supplemental interaction catalog")
+    _charting_tables = tables
 
     # ── Captain's log item clicks (inventory held ops) ────────────
     # held_op3 (iop3 = "View-charts") on sailing_log

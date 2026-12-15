@@ -3,12 +3,15 @@ import os
 from collections import Counter
 from pathlib import Path
 import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
 from api.sailing.charting_tables import load_sailing_charting_tables
 from content.skills.sailing.sailing_charting_defs import SEA_CHART_TASKS
-from content.skills.sailing.sailing_charting_sea_defs import TASK_HINTS, TASK_SEA, SEA_DISPLAY
+from content.skills.sailing import sailing_charting as charting
 from tests.test_sailing_progress_tables import fixture_db, build_row
 
 
@@ -46,6 +49,39 @@ class ChartingValidationTests(unittest.TestCase):
         self.assertIsNone(task.secondary_sea_row)
         self.assertEqual(data.core.field(10, 4).source, "default")
         self.assertEqual(data.core.field(10, 6).source, "absent")
+
+    def test_completion_uses_reader_metadata_and_preserves_word_bits(self):
+        tables = load_sailing_charting_tables(self.fixture())
+        # A neighboring sea bit is already set. Completing the fixture
+        # must not overwrite it or replay the bonus on a second click.
+        bits = {}
+        words = {5028: 4, 5029: 4}
+        session = SimpleNamespace(
+            username="Fixture", stats={charting.STAT_SAILING: (10, 10)},
+            varps=SimpleNamespace(get_varbit=lambda key: bits.get(key, 0),
+                                  set_varbit=bits.__setitem__,
+                                  get_varp=lambda key: words.get(key, 0),
+                                  set_varp=words.__setitem__),
+            player_info_state=Mock(),
+        )
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(charting, "_charting_tables", tables))
+            stack.enter_context(patch.object(charting, "get_task", return_value=(100, "G", 0, 0, 0, 0, 1)))
+            mes = stack.enter_context(patch("api.player_output.ui_api.mes"))
+            script = stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
+            stack.enter_context(patch("api.player_output.ui_api._open_sub"))
+            for name in ("_flush_varps", "_synth_sound", "_send"):
+                stack.enter_context(patch("api.player_output.output." + name))
+            xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
+            charting._complete_chart_task(session, 2)
+            self.assertEqual(bits, {100: 1})
+            self.assertEqual(words, {5028: 5, 5029: 5})
+            self.assertTrue(any("Example region" in call.args[1] and "1/1" in call.args[1]
+                                for call in mes.call_args_list))
+            self.assertTrue(any("Example" in call.args for call in script.call_args_list))
+            self.assertEqual(xp.call_count, 2)
+            charting._complete_chart_task(session, 2)
+            self.assertEqual(xp.call_count, 2)
 
     def test_missing_and_duplicate_typed_links_rejected(self):
         db = self.fixture()
@@ -102,7 +138,7 @@ class PackedChartingTests(unittest.TestCase):
         self.assertTrue(all(set(table.schema) == {0} for table in data.types.values()))
         self.assertNotIn(8, data.seas.schema)  # rapid-presence field is not shipped
 
-    def test_existing_saved_bits_and_type_and_sea_membership(self):
+    def test_existing_saved_bits_and_type_and_packed_sea_membership(self):
         data = self.data
         type_keys = {155:"G", 156:"S", 157:"D", 158:"C", 159:"W", 160:"M"}
         for uid, chart in data.by_id.items():
@@ -112,12 +148,21 @@ class PackedChartingTests(unittest.TestCase):
                 self.assertEqual(bit["basevar"], f"sailing_charting_completion_{uid >> 5}")
                 self.assertEqual((int(bit["startbit"]), int(bit["endbit"])), (uid & 31, uid & 31))
                 self.assertEqual(old_task[1], type_keys[chart.type_table])
-                key = self.symbols["dbrow"][chart.sea_row].removeprefix("sailing_sea_")
-                self.assertEqual(TASK_SEA[uid], key)
-        # Track stale metadata without changing authored interaction behavior.
-        self.assertEqual(sum(TASK_HINTS.get(uid) != chart.hint for uid, chart in data.by_id.items()), 1)
-        self.assertEqual(sum(SEA_DISPLAY.get(self.symbols["dbrow"][sea.row_id].removeprefix("sailing_sea_"))
-                             != sea.name for sea in data.seas_by_id.values()), 21)
+                self.assertIn(uid, data.charts_by_sea[chart.sea_row])
+        self.assertEqual(sum(map(len, data.charts_by_sea.values())), len(data.by_id))
+        # Verify both completion words against the decoded varbits for
+        # every sea/group/ocean, not a legacy human-maintained ID list.
+        by_word_bit = {(bit.get("basevar"), bit.get("startbit"), bit.get("endbit"))
+                       for bit in self.varbits.values()}
+        for sea in data.seas_by_id.values():
+            uid = sea.unique_id
+            for ever in (False, True):
+                word, mask = charting._sea_completion_flag(uid, ever=ever)
+                expected = 5028 + 2 * (uid >> 5) + int(ever)
+                self.assertEqual((word, mask), (expected, 1 << (uid & 31)))
+                field = "ever_complete" if ever else "completion"
+                self.assertIn((f"sailing_charting_sea_{field}_{uid >> 5}",
+                               str(uid & 31), str(uid & 31)), by_word_bit)
 
     def test_tool_item_refs(self):
         items = set(self.config_index.group_file_ids[10])

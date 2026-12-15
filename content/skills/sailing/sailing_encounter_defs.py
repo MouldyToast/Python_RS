@@ -16,9 +16,8 @@ Extracted from RuneLite sailing plugin v1.8.3 (LlemonDuck):
   features/salvaging/*, features/barracudatrials/*,
   features/facilities/SpeedBoostInfoBox + CrystalExtractorHighlight.
 
-NOTE: This file is the authoritative home for all encounter/hazard
-data.  sailing_upgrade_defs.py should NOT duplicate these constants —
-import from here instead.
+NOTE: This file holds supplemental encounter/hazard data. Packed
+boat-part stats are owned by the corresponding api/sailing readers.
 
 Install: content/skills/sailing/sailing_encounter_defs.py
 """
@@ -274,7 +273,7 @@ def barracuda_by_location(x: int, z: int) -> dict:
 # SPEED BOOST / LUFF SYSTEM
 #
 # Triggered by the sails facility or stored wind motes.
-# Duration depends on the sail mast tier (see sailing_upgrade_defs).
+# Duration depends on the fitted mast (see api/sailing/mast_definitions.py).
 # ═══════════════════════════════════════════════════════════════════
 
 LUFF_SPRITE_ID = 7075

@@ -167,3 +167,46 @@ and `omnishop_custom_cost` scripts.
   TSPS supplemental names file and the packed row defaults are identical.
   Naming/persistence and customisation/sidepanel widget rendering remain
   unverified. Table 183 remains schema-only.
+
+## Consumer migration and duplicate deletion
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`charting/Common.Charting.js::allSpots/allSeas/setSeaBit` and the
+`Progress.Charting.js` shared progression path. This is a narrow migration
+of the existing Python_RS completion handler, not a port of TSPS rewards or
+interaction content.
+
+- Shared charting registration binds the already loaded cache reader;
+  normal loc/NPC completion and deferred spyglass completion now consume
+  the same packed hint, primary membership, sea title and member count.
+  Supplemental coordinates, object/NPC matching, level gates and reward
+  policy remain in their existing owners, because they are not packed.
+- Replaced the hand-maintained sea completion/ever-complete varbit list
+  with the interleaved varp word/bit projection verified for all 81
+  sea IDs against revision-243 symbols and definitions. All 70 old normal
+  sea completion and ever-complete mappings agreed; four bonus-group
+  mappings had missing complete bits, one also had a missing ever bit.
+  New completions set the actual bits without overwriting neighboring
+  bits. No historical-save backfill or ocean aggregation added in this
+  change. Existing task completion varbits are unchanged.
+- Preserved the existing size-based bonus formula and its old eligibility
+  (normal seas and three previously eligible groups); the newly tracked
+  fourth group does not gain an invented reward. Removed the unconditional
+  rapid-unlock statement because that flag is not in packed table 201.
+  The old missing jingle sender was replaced with the existing effect
+  codec/output path after the completion-path test exposed its import error.
+- Deleted `sailing_charting_sea_defs.py` (920 lines) after migrating its
+  only runtime consumer and replacing its audit test. The jingle constant
+  remains next to its only use.
+- Deleted `sailing_upgrade_defs.py` (201 lines). Repository-wide search
+  found no live imports, symbol users, or indirect module-name consumers;
+  the module contained only dataclasses/data/functions, no plugin
+  registration or import side effects. TSPS `BoatParts.Sailing.js` and
+  `BoatFacilities.Sailing.js` establish the packed part/facility ownership;
+  Python_RS already has mast, hull/keel, boat-part and facility readers
+  with existing callers. No legacy values promoted without a live caller.
+- Runtime tests exercise first completion, existing neighboring save bits,
+  packed hint/title/count and repeat-click refusal. Actual client,
+  supplemental sea reward data, historical group completion reconciliation,
+  ocean aggregates, hazard rules and live charting lifecycle acceptance
+  remain open.
