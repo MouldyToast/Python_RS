@@ -1,10 +1,10 @@
 """Bank filler buttons, clear operations and their confirmation lifecycle.
 
-Ownership reference: TSPS main 80200dc6603bd6290ab834d4b818394429abaaea,
+Ownership/compaction reference: TSPS main b9ea0be9653465998bfb5453b20dd53dfce81da0,
 server/plugins/interface/BankSettings.plugin.js (menuClick -> menuButton ->
 fill -> addFillers/askFillerAmount; Bank.ts ITEM_OP_EVENT -> fillerOp).
-This is only an extraction of the existing Python_RS behavior, not a port
-of TSPS's persistence, popup, tab storage, or op dispatch implementations.
+Keep Python_RS's packed bank, confirmation, and pre-withdrawal dispatch;
+TSPS uses separate tab containers and may retain gaps until reopen.
 In rev243, bankmain_drawitem labels filler ops 7 and 8 Clear and Clear-All.
 Keep both existing paths, nonzero confirmations, and inventory send order.
 """
@@ -120,14 +120,22 @@ def _clear_fillers(session, server, confirmed):
             bank[slot] = None
     if not tabs:
         return
-    # rsmod notifies each affected tab; bank_storage.trim_tab is that per tab, and
-    # closing a lower tab's gaps shifts the higher ones, so they go in
-    # ascending order with the main tab last.
-    # Existing caveat: when a lower tab empties, compact_empty_tabs shifts
-    # later tab numbers. The next bank open repairs a leftover gap; keep
-    # this behavior in the extraction and address compaction separately.
-    for tab in sorted(tabs, key=lambda t: (t == TAB_ALL, t)):
-        bank_storage.trim_tab(session, bank, tab)
+    # Keep the existing ascending trim order, with the main tab last.
+    # trim_tab closes the slots and, if a numbered tab empties, renumbers
+    # every later tab. Translate each original affected tab number just
+    # before trimming it. Otherwise an emptied lower tab leaves gaps in
+    # the later affected tab that took its number.
+    #
+    # TSPS BankSettings.clearFillers -> Bank.refreshItems -> reconfigureTabs
+    # works with individual tab containers. Python_RS uses a packed bank,
+    # so it must also close gaps within the affected tabs.
+    removed_tabs = 0
+    for original_tab in sorted(tabs, key=lambda t: (t == TAB_ALL, t)):
+        tab = original_tab - removed_tabs if original_tab != TAB_ALL else TAB_ALL
+        size = bank_storage.tab_size(session, tab)
+        gaps = bank_storage.trim_tab(session, bank, tab)
+        if tab != TAB_ALL and size > 0 and gaps == size:
+            removed_tabs += 1
     inv_send(session, bank)
 
 

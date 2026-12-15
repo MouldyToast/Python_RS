@@ -1,4 +1,5 @@
 """Revision-243 bank fillers, via the actual button/count-dialog dispatchers."""
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -260,16 +261,88 @@ class BankFillerTests(unittest.TestCase):
         self.resume(1)
         self.assertEqual(self.output, [])
 
-    def test_clear_all_when_lower_tab_disappears_preserves_items_through_reopen(self):
-        # Existing tab compaction can shift a later affected tab's number
-        # during Clear-All. Keep both surviving items; bank open repairs
-        # the stale size/gap. Fixing the immediate compaction is separate.
-        self.seed([FILLER, FILLER, SHARK, COINS], [1, 2])
+    def test_clear_all_when_lower_tab_disappears_packs_immediately(self):
+        # Original tab 2 becomes tab 1 as the filler-only tab 1 disappears.
+        # Its own filler must be trimmed before sending the bank snapshot.
+        self.seed([FILLER, FILLER, SHARK, COINS], [1, 2], selected=2, capacity=4)
         self.click(GRID, op=CLEAR_ALL, sub=0)
+        self.output.clear()
         self.resume(1)
-        self.assertEqual([entry for entry in self.bank if entry is not None], [SHARK, COINS])
+        self.assert_contents([SHARK, COINS], [1])
+        self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
+        tab_varp = self.store.get(bank_storage.VARBIT_TAB_SIZE[1])[0]
+        current_varp = self.store.get(bank_storage.VARBIT_CURRENT_TAB)[0]
+        self.assertEqual(self.output, [
+            interface_output.close_sub(*POPUP),
+            encode_inv_partial(INV_BANK, self.bank, [0, 1, 2, 3])[:2],
+            encode_varp(tab_varp, self.player.varps.get_varp(tab_varp), "")[:2],
+            encode_varp(current_varp, self.player.varps.get_varp(current_varp), "")[:2],
+        ])
+        self.assertFalse(self.player.varps.dirty)
+        self.assertIsNone(self.player.pending_count_input)
+        # No reopen/repair pass: an immediately following deposit uses the
+        # free slot, and withdrawing it restores the same packed bank.
+        self.backpack[0] = (1323, 1)
+        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.assertIsNone(self.backpack[0])
+        self.assert_contents([SHARK, COINS, (1323, 1)], [1])
+        self.click(GRID, op=2, sub=2)
+        self.assertEqual(self.backpack[0], (1323, 1))
+        self.assert_contents([SHARK, COINS], [1])
+        # Bank reopen no longer changes the saved layout.
         bank.open_bank(self.player, self.server)
         self.assert_contents([SHARK, COINS], [1])
+
+    def test_clear_all_multiple_renumbered_tabs_preserves_untouched_tabs_and_metadata(self):
+        first = item_stack(1323, 1, {"charges": 7})
+        second = item_stack(1323, 1, {"charges": 11})
+        numbered = [[FILLER], [PLACEHOLDER], [FILLER, FILLER],
+                    [FILLER, first], [FILLER], [SHARK], [FILLER, second],
+                    [FILLER], [FILLER, COINS]]
+        main = [FILLER, (379, 1)]
+        original = [entry for tab in numbered for entry in tab] + main
+        self.seed(original, [len(tab) for tab in numbered], selected=9)
+        self.click(GRID, op=CLEAR_ALL, sub=0)
+        self.output.clear()
+        self.resume(1)
+        self.assert_contents([PLACEHOLDER, first, SHARK, second, COINS, (379, 1)],
+                             [1, 1, 1, 1, 1])
+        self.assertIs(self.bank[1], first)
+        self.assertIs(self.bank[3], second)
+        self.assertEqual(item_meta(self.bank[1]), {"charges": 7})
+        self.assertEqual(item_meta(self.bank[3]), {"charges": 11})
+        self.assertEqual(bank_storage.tab_range(self.player, self.bank, 0),
+                         (5, self.bank.size))
+        self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
+        self.assertEqual(self.output[0], interface_output.close_sub(*POPUP))
+        self.assertEqual(self.output[1][0], ServerProt.UPDATE_INV_PARTIAL)
+        self.assertFalse(self.player.varps.dirty)
+
+    def test_clear_all_tab_layout_matrix(self):
+        # For each of three numbered tabs, keep it, trim it, or remove it.
+        # Independently test an empty/main-only-filler/mixed main tab.
+        survivors = [SHARK, PLACEHOLDER, COINS]
+        main_item = (379, 1)
+        for modes in product(range(3), repeat=3):
+            tabs = [[item] if mode == 0 else [FILLER, item] if mode == 1
+                    else [FILLER, FILLER] for mode, item in zip(modes, survivors)]
+            for main in ([], [FILLER], [FILLER, main_item]):
+                original = [entry for tab in tabs for entry in tab] + main
+                if FILLER not in original:
+                    continue
+                with self.subTest(modes=modes, main=main):
+                    self.seed(original, [len(tab) for tab in tabs], selected=3)
+                    self.click(GRID, op=CLEAR_ALL, sub=original.index(FILLER))
+                    self.output.clear()
+                    self.resume(1)
+                    remaining_tabs = [item for mode, item in zip(modes, survivors) if mode != 2]
+                    self.assert_contents(remaining_tabs + [item for item in main if item != FILLER],
+                                         [1] * len(remaining_tabs))
+                    self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB),
+                                     3 if len(remaining_tabs) == 3 else 0)
+                    self.assertEqual(self.output[0], interface_output.close_sub(*POPUP))
+                    self.assertEqual(self.output[1][0], ServerProt.UPDATE_INV_PARTIAL)
+                    self.assertFalse(self.player.varps.dirty)
 
     def test_stale_clear_all_answer_after_last_filler_removed_just_closes_popup(self):
         self.seed([FILLER, COINS], [])
