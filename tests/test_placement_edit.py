@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.instances.instance_region import InstanceRegion
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
 from content.skills.sailing import sailing_shipyard as shop
@@ -15,13 +16,13 @@ class PlacementEditTests(unittest.TestCase):
     def setUp(self):
         self.model = SimpleNamespace(key="fixture", subscene_base=(100, 200), stats={})
         hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
-        self.region = SimpleNamespace(base_x=6400, base_z=64)
+        self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
         self.key = hotspot_varbit(2, 0)
         self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1,
                        shop.VB_CUST_HOTSPOT_ID: 0}
         self.session = SimpleNamespace(username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2, _shipyard_region=self.region,
-            player_info_state=Mock(), stats={STAT_SAILING: [30, 0], STAT_CONSTRUCTION: [30, 0]},
+            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), stats={STAT_SAILING: [30, 0], STAT_CONSTRUCTION: [30, 0]},
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),
                                  set_varbit=self.values.__setitem__))
         self.old = SailingFacilityDefinition(200, (124,), (), 1, 1, "Old fixture", 0)
@@ -120,7 +121,7 @@ class PlacementEditTests(unittest.TestCase):
 
     def test_stale_dialog_and_queued_removal_cannot_remove_new_placement(self):
         with patch("api.player_output.dialogs.choice_dialog") as dialog:
-            shop._handle_facility_op5(self.session, {"id": self.old.loc_id}, self.server)
+            shop._handle_facility_op5(self.session, {"id": self.old.loc_id, "x": 6403, "z": 65}, self.server)
             first_choice = dialog.call_args.args[3]
             first_choice(1)
             confirm = dialog.call_args.args[3]
@@ -128,7 +129,7 @@ class PlacementEditTests(unittest.TestCase):
             confirm(1)
             self.assertEqual(self.queue.call_count, 1)  # only the original busy action
             self.values[self.key] = 1
-            shop._handle_facility_op5(self.session, {"id": self.old.loc_id}, self.server)
+            shop._handle_facility_op5(self.session, {"id": self.old.loc_id, "x": 6403, "z": 65}, self.server)
             dialog.call_args.args[3](1)
             dialog.call_args.args[3](1)
             commit = self.queue.call_args.args[2]

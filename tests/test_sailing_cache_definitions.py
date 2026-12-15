@@ -368,6 +368,9 @@ class SailingPackedCacheTests(unittest.TestCase):
                              build_loc_add_change(hs.loc_id, x, z, 10, hs.rotation))
 
     def test_shipyard_build_and_remove_resolve_the_cache_facility(self):
+        from api.instances.instance_region import InstanceRegion
+        from api.sailing.boat_scene import instance_coord
+
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
@@ -378,10 +381,13 @@ class SailingPackedCacheTests(unittest.TestCase):
             username="Owner", invs={}, player_info_state=Mock(), _shipyard_active=True,
             _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
             stats={STAT_SAILING: (99, 0), STAT_CONSTRUCTION: (99, 0)},
-            _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            _shipyard_region=InstanceRegion(0, 0, 6432, 32, 0, 0, 0, 8, 8),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),
         )
+        hs = definitions.get_hotspot("raft", 0)
+        session.cur_x, session.cur_z = instance_coord(RAFT_TYPE, session._shipyard_region, hs.x, hs.z)
+        session.cur_level = hs.level
         backpack = get_inv(session, INV_INVENTORY)
         for slot, entry in enumerate(((960, 4), (4819, 16), (2349, 6), (954, 1))):
             backpack[slot] = entry
@@ -409,7 +415,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertIn("WE_LOC_ADD(60483", zones.call_args.args[1][-1][2])
 
             values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)] = 1
-            shipyard._handle_facility_op5(session, {"id": 60483}, server)
+            shipyard._handle_facility_op5(session, {"id": 60483, "x": session.cur_x, "z": session.cur_z}, server)
             choice.call_args.args[3](1)
             choice.call_args.args[3](1)
             queue.call_args.args[2](session)
@@ -420,6 +426,117 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertFalse(collision.call_args_list[-2].kwargs["add"])
             self.assertEqual(collision.call_args.args[1].loc_id, 59663)
             self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
+
+    def test_duplicate_facility_ids_target_the_clicked_hotspot_through_oploc(self):
+        from api.instances.instance_region import InstanceRegionManager
+        from api.sailing.boat_scene import alloc_boat_instance, instance_coord
+        from engine.events.event_bus import EventBus
+        from engine.interact.interaction_dispatcher import InteractionDispatcher
+        from engine.interact.interaction_processor import process_interaction
+        from engine.map.map_loader import GameMapLoader
+        from net.client_encoders import oploc
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        definitions = load_sailing_facility_definitions(db, boats)
+        server = SimpleNamespace(sailing_facility_definitions=definitions,
+                                 sailing_boat_definitions=boats, packet_registry=Mock())
+        manager = InstanceRegionManager(GameMapLoader(cache))
+        with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
+            region = alloc_boat_instance(SLOOP_TYPE)
+        self.addCleanup(manager.free, region)
+
+        # Both packed hotspots allow the same row, but lie in different
+        # zones of a multi-zone instance. IDs alone cannot distinguish them.
+        first, second = (definitions.get_hotspot("sloop", index) for index in (0, 3))
+        common = min(set(first.options) & set(second.options))
+        facility = definitions.facilities[common]
+        slot = 2
+        first_key = hotspot_varbit(slot, first.index)
+        second_key = hotspot_varbit(slot, second.index)
+        values = {boat_slot_varbit(slot, _SLOT_OWNED): 1,
+                  first_key: first.options.index(common) + 1,
+                  second_key: second.options.index(common) + 1,
+                  hotspot_varbit(1, second.index): second.options.index(common) + 1}
+        original = values.copy()
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SLOOP_TYPE,
+            _shipyard_boat_slot=slot, _shipyard_region=region,
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__),
+            player_info_state=Mock(_known_face_entity=None),
+        )
+        x, z = instance_coord(SLOOP_TYPE, region, second.x, second.z)
+        session.cur_x = session.prev_x = x + 1
+        session.cur_z = session.prev_z = z
+        session.cur_level = second.level
+
+        dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
+        dispatcher.bus = EventBus()
+        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
+            shipyard.SailingShipyardScript().startup(dispatcher.bus, server)
+
+        def click(op, loc_id, target_x=x, target_z=z):
+            packet, payload = oploc(op, loc_id, target_x, target_z)
+            self.assertTrue(dispatcher.handle(session, packet[0], payload))
+            self.assertEqual((session.interaction.target_x, session.interaction.target_z),
+                             (target_x, target_z))
+            process_interaction(session, None, dispatcher.bus, 1)
+
+        with (
+            patch.object(dispatcher, "_walk_to_loc"),
+            patch("api.player_output.ui_api.clear_pending_action"),
+            patch("engine.interact.interaction_processor.process_movement"),
+            patch.object(shipyard, "_open_customisation") as open_modal,
+            patch.object(shipyard, "queue_action") as queue,
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "set_sidepanel_events"),
+            patch("api.player_output.dialogs.choice_dialog") as dialog,
+            patch("api.player_output.ui_api.run_client_script"),
+            patch("api.player_output.ui_api.if_set_text"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.sailing.boat_scene.send_we_zone_block"),
+        ):
+            # A placeholder click on a now-fitted hotspot is stale.
+            click(1, second.loc_id)
+            # The same facility ID at an adjacent, non-hotspot tile is invalid.
+            click(5, facility.loc_id, x + 1, z)
+            session.cur_level = second.level - 1
+            click(5, facility.loc_id)
+            session.cur_level = second.level
+            open_modal.assert_not_called()
+            dialog.assert_not_called()
+            queue.assert_not_called()
+
+            click(5, facility.loc_id)
+            dialog.call_args.args[3](2)
+            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+
+            click(5, facility.loc_id)
+            dialog.call_args.args[3](1)
+            dialog.call_args.args[3](1)
+            queue.call_args.args[2](session)
+            self.assertEqual(values[first_key], original[first_key])
+            self.assertEqual(values[second_key], 0)
+            self.assertEqual(values[hotspot_varbit(1, second.index)], original[hotspot_varbit(1, second.index)])
+
+            # The second spot is now empty; the first still has the same ID.
+            dialog.reset_mock()
+            open_modal.reset_mock()
+            click(5, facility.loc_id)
+            dialog.assert_not_called()
+            click(1, second.loc_id)
+            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+
+            # Invalid legacy selections project an empty hotspot, without
+            # rewriting the saved choice merely by opening its modal.
+            open_modal.reset_mock()
+            values[second_key] = len(second.options) + 1
+            click(1, second.loc_id)
+            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+            self.assertEqual(values[second_key], len(second.options) + 1)
 
     def test_cargo_whitelist_matches_packed_items_and_category_members(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

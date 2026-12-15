@@ -692,37 +692,61 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
 
-def _handle_placeholder_click(session, info, server):
-    """OPLOC1 on a facility placeholder loc (59663–59670, 59671–59681,
-    60720–60721). Opens IF 939 focused on the clicked hotspot.
+def _clicked_hotspot(session, info, server, op):
+    """Resolve a deck click against the owner's current preview and option.
 
-    Capture: build_hook_location.txt ticks 486–488.
-    T+0 click → T+1 context varbits + modal → T+2 busy."""
-    if not getattr(session, "_shipyard_active", False):
-        return
+    TSPS ShipyardFacilities.Sailing.js clickedHotspot / BoatFacilities.Sailing.js
+    hotspotAt (62775a1694d0) use coordinates, not the first matching loc ID.
+    Revision 243 OPLOC supplies instance x/z; the player's plane supplies level.
+    """
+    from api.sailing.boat_scene import hotspot_loc, instance_coord
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None:
+    boat_slot = getattr(session, "_shipyard_boat_slot", None)
+    region = getattr(session, "_shipyard_region", None)
+    if (not getattr(session, "_shipyard_active", False) or boat_type is None
+            or region is None or not owns_slot(session, boat_slot)
+            or not region.contains(session.cur_x, session.cur_z)):
+        return None
+
+    if isinstance(info, dict):
+        loc_id, x, z = info.get("id"), info.get("x"), info.get("z")
+    else:
+        loc_id, x, z = getattr(info, "id", None), getattr(info, "x", None), getattr(info, "z", None)
+
+    definitions = server.sailing_facility_definitions
+    for hotspot in definitions.hotspots_for(boat_type.key):
+        if (hotspot.level != session.cur_level
+                or instance_coord(boat_type, region, hotspot.x, hotspot.z) != (x, z)):
+            continue
+        edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot.index, server)
+        if edit is None:
+            return None
+        facility = (definitions.get_facility(boat_type.key, hotspot.index, edit.original_value - 1)
+                    if edit.original_value > 0 else None)
+        loc = hotspot_loc(region, boat_type, hotspot, facility, shipyard=True)
+        if loc.loc_id == loc_id and loc.op_flags & (1 << (op - 1)):
+            return edit
+        return None
+    return None
+
+
+def _handle_placeholder_click(session, info, server):
+    """OPLOC1 on the current empty hotspot opens its customisation modal."""
+    edit = _clicked_hotspot(session, info, server, 1)
+    if edit is None:
         return
 
-    loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
-    hotspot = next((h.index for h in server.sailing_facility_definitions.hotspots_for(boat_type.key)
-                    if h.loc_id == loc_id), None)
-    if hotspot is None:
-        logger.warning(f"[{session.username}] SHIPYARD: placeholder "
-                       f"click on unknown loc {loc_id}")
-        return
-
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1, server)
+    _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
 
     def _set_busy(s):
-        _set_varbit(s, VB_BUSY, 1)
-        _flush_varps(s)
+        if _facility_edit_current(s, edit, server):
+            _set_varbit(s, VB_BUSY, 1)
+            _flush_varps(s)
     queue_action(session, 1, _set_busy)
 
     logger.info(f"[{session.username}] SHIPYARD: placeholder click "
-                f"hotspot={hotspot} loc={loc_id} (boat slot {boat_slot})")
+                f"hotspot={edit.index} (boat slot {edit.slot})")
 
 
 def _handle_schematics_open(session, info, server):
@@ -1257,33 +1281,7 @@ def _handle_facility_op5(session, info, server):
     """OPLOC5 on a built facility loc.  Opens the modify chatmenu:
     'Completely remove it | Replace it | Do nothing.'
     Capture: options_replace_it.txt tick 621, options_remove_it.txt tick 691."""
-    if not getattr(session, "_shipyard_active", False):
-        return
-
-    boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None or not owns_slot(session, boat_slot):
-        return
-
-    # Identify which hotspot was clicked by matching the loc_id against
-    # what the facility varbits say is built at each hotspot.
-    from content.skills.sailing.sailing_defs import hotspot_varbit
-
-    loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
-
-    clicked_hotspot = None
-    for hs in server.sailing_facility_definitions.hotspots_for(boat_type.key):
-        vb_state = hotspot_varbit(boat_slot, hs.index)
-        fv = session.varps.get_varbit(vb_state)
-        if fv > 0:
-            fac = server.sailing_facility_definitions.get_facility(boat_type.key, hs.index, fv - 1)
-            if fac is not None and fac.loc_id == loc_id:
-                clicked_hotspot = hs.index
-                break
-
-    if clicked_hotspot is None:
-        return
-    edit = _capture_facility_edit(session, boat_type, boat_slot, clicked_hotspot, server)
+    edit = _clicked_hotspot(session, info, server, 5)
     if edit is None:
         return
 
@@ -1297,7 +1295,7 @@ def _handle_facility_op5(session, info, server):
             _confirm_remove(session, edit, server)
         elif pick == 2:
             # "Replace it" — open IF 939 focused on this hotspot
-            _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1, server)
+            _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
         # pick == 3 "Do nothing" — just dismiss
 
     choice_dialog(session,

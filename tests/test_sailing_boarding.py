@@ -128,19 +128,45 @@ class SailingBoardingTests(unittest.TestCase):
             set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
             shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
 
-    def test_placeholder_click_uses_only_the_selected_hulls_hotspots(self):
+    def test_placeholder_click_requires_the_current_empty_hotspot_and_owner(self):
+        from api.instances.instance_region import InstanceRegion
+        from api.sailing.facility_definitions import SailingFacilityDefinitions, SailingHotspotDefinition
+
+        region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        x, z = SKIFF_TYPE.subscene_base
+        hotspot = SailingHotspotDefinition(0, 123, x + 3, z + 3, 1, 1, 0, 1, 199, ())
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(username="Fixture", _shipyard_active=True,
-                                  _shipyard_boat_type=SKIFF_TYPE, _shipyard_boat_slot=2)
-        facilities = SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=3, loc_id=123),))
-        server = SimpleNamespace(sailing_facility_definitions=facilities)
+                                  _shipyard_boat_type=SKIFF_TYPE, _shipyard_boat_slot=2,
+                                  _shipyard_region=region, cur_x=6403, cur_z=68, cur_level=1,
+                                  varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
+        server = SimpleNamespace(sailing_facility_definitions=SailingFacilityDefinitions({1: (hotspot,)}, {}))
+        info = {"id": 123, "x": 6403, "z": 67}
         with (patch.object(shipyard, "_open_customisation") as open_modal,
-              patch.object(shipyard, "queue_action") as queue):
-            shipyard._handle_placeholder_click(session, {"id": 124}, server)
+              patch.object(shipyard, "queue_action") as queue,
+              patch.object(shipyard, "_set_varbit") as set_varbit):
+            for bad in ({"id": 123}, {**info, "id": 124}, {**info, "x": 6404},
+                        {**info, "z": 75}):
+                shipyard._handle_placeholder_click(session, bad, server)
+            session.cur_level = 0
+            shipyard._handle_placeholder_click(session, info, server)
+            session.cur_level = 1
+            session.cur_x = 3200
+            shipyard._handle_placeholder_click(session, info, server)
+            session.cur_x = 6403
+            values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
+            shipyard._handle_placeholder_click(session, info, server)
             open_modal.assert_not_called()
             queue.assert_not_called()
-            shipyard._handle_placeholder_click(session, {"id": 123}, server)
-            open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 3, 1, server)
+
+            values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
+            shipyard._handle_placeholder_click(session, info, server)
+            open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 0, 1, server)
             queue.assert_called_once()
+            # An old preview must not set busy on a new one.
+            session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 0, 8, 8)
+            queue.call_args.args[2](session)
+            set_varbit.assert_not_called()
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest
