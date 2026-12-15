@@ -22,7 +22,6 @@ from net.crypto import (
 from net.protocol import game_streams
 from net.rebuild import rebuild_login
 from net.player_info import PlayerInfoState
-from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
@@ -121,8 +120,8 @@ async def handle_js5(
         writer.close()
         return
 
-    # Read encryption keys (4 x int32 = 16 bytes) — part of the init packet
-    # These are XTEA encryption keys for JS5 responses (usually 0 = no encryption)
+    # Read four int32 initialization fields (16 bytes) in the revision-243 JS5 handshake.
+    # Response XOR is negotiated separately by the JS5 control packet.
     key_data = await reader.readexactly(16)
     js5_keys = struct.unpack(">iiii", key_data)
     js5_logger.debug(f"JS5: encryption keys = {js5_keys}")
@@ -511,7 +510,7 @@ class GameServer:
     where it processes client packets and sends world state updates.
     """
 
-    def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION, xtea_store=None):
+    def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
         self.cache = cache
         from api.cache.db_repository import DbRepository
@@ -523,7 +522,6 @@ class GameServer:
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
-        self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
         # World-visible FX (projectiles/spotanims): output.py filters
         # broadcast recipients from the live session dict. Module
@@ -541,7 +539,7 @@ class GameServer:
         self.game_cycle: Optional[GameCycle] = None
 
         # Collision map — loads terrain + locs from cache
-        self.map_loader = GameMapLoader(cache, xtea_store)
+        self.map_loader = GameMapLoader(cache)
         # Preload around default spawn (Lumbridge)
         self.map_loader.load_area(3222, 3218, radius=80)
 
@@ -1158,23 +1156,7 @@ class OsrsServer:
         self.port = port
         self.revision = revision
         self.cache = CacheStore(cache_dir)
-        # Load XTEA keys for map region decryption
-        # Look in cache dir first, then RuneLite's cache directory
-        from config import DATA_DIR
-        xtea_candidates = [
-            cache_dir / "xtea.json",
-            DATA_DIR / "xtea.json",
-            RUNELITE_HOME / "cache" / "xtea.json",
-        ]
-        self.xtea_store = None
-        for xtea_path in xtea_candidates:
-            if xtea_path.exists():
-                self.xtea_store = XteaKeyStore.from_file(xtea_path)
-                logger.info(f"Loaded {self.xtea_store.key_count} XTEA keys from {xtea_path}")
-                break
-        if self.xtea_store is None:
-            logger.warning(f"No xtea.json found in {[str(p) for p in xtea_candidates]}")
-        self.game = GameServer(self.cache, revision, xtea_store=self.xtea_store)
+        self.game = GameServer(self.cache, revision)
         self._server: Optional[asyncio.AbstractServer] = None
 
         # Load RSA key

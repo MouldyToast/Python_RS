@@ -1,11 +1,13 @@
 """Independent revision 243 rebuild vectors and session transitions."""
 from pathlib import Path
 import subprocess
+import struct
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from api.cache.xtea_loader import XteaKeyStore
+from api.cache.cache_store import ArchiveIndex
+from engine.routefinder.collision_flags import LOC
 from engine.map.map_loader import GameMapLoader
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from game_server import GameServer
@@ -125,18 +127,23 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
         self.assertEqual(lookup.call_count, 24)
         self.assertEqual(rebuild_world_entity(deck), ((20, -2), bytes.fromhex("1900 0020 0001 00000100000000")))
 
-    def test_cache_keys_follow_source_mapsquare(self):
+    def test_plain_archive_five_group_loads_loc_at_native_position(self):
+        group = 0x3264
+        terrain = bytes(4 * 64 * 64 * 2)
+        # Loc 123, local tile (1, 2), plane 0, shape 10, rotation 3.
+        locs = bytes((124, 67, (10 << 2) | 3, 0, 0))
+        data = terrain + locs + struct.pack(">iiB", len(terrain), len(locs) - len(terrain), 1)
         cache = Mock()
-        cache.read_group.return_value = b"map"
-        store = XteaKeyStore({0x3264: (1, 2, 3, -1), 0x6432: (4, 5, 6, 7)})
-        with patch("engine.map.map_loader.ArchiveIndex.parse"), patch(
-            "engine.map.map_loader.decompress", return_value=None
-        ), patch("engine.map.map_loader.decompress_xtea", return_value=None) as decrypt:
-            loader = GameMapLoader(cache, store)
-            loader.load_square(50, 100)
-            loader.load_square(1, 2)
-        cache.read_group.assert_any_call(5, 0x3264)
-        decrypt.assert_called_once_with(b"map", (1, 2, 3, -1))
+        cache.read_group.return_value = bytes((0,)) + struct.pack(">I", len(data)) + data
+        with patch("engine.map.map_loader.ArchiveIndex.parse",
+                   return_value=ArchiveIndex({}, {group: [0, 1]})):
+            loader = GameMapLoader(cache)
+        loader._loc_types = {123: {"width": 1, "length": 1, "block_walk": 1,
+                                   "block_range": False, "break_route_finding": False}}
+        loader.load_square(50, 100)
+        self.assertEqual(loader.loc_angles[(3201, 6402, 0, 123)], (10, 3))
+        self.assertTrue(loader.collision.get(3201, 6402, 0) & LOC)
+        cache.read_group.assert_called_once_with(5, group)
 
     async def test_login_aboard_first_observer_order(self):
         from engine.process.player_login_process import PlayerLoginProcess

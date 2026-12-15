@@ -59,6 +59,7 @@ class ChartInteraction:
     location: tuple[int, int]
     destination: tuple[int, int] | None
     required_level: int
+    marker: bool = False
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,10 @@ def load_sailing_charting_tables(
             interaction = charts[uid].interaction
             if interaction is None or (interaction.loc_id is None) == (interaction.npc_id is None):
                 raise ValueError(f"Chart {uid}: expected exactly one interaction target")
+            if interaction.marker:
+                marker_id = {ChartType.SPYGLASS: 59281, ChartType.CURRENT_DUCK: 59282}.get(charts[uid].type_table)
+                if marker_id is None or interaction.loc_id != marker_id:
+                    raise ValueError(f"Chart {uid}: marker does not match its packed chart type")
             if interaction.loc_id is not None:
                 by_loc.setdefault(interaction.loc_id, []).append(uid)
             else:

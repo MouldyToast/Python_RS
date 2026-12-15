@@ -23,7 +23,6 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory)
             cache = root / ".runelite-offline" / "cache"
             cache.mkdir(parents=True)
-            (cache / "xtea.json").touch()
             with patch.multiple(browser_test_config, __file__=str(root / "tools" / "test.py"),
                                 RUNELITE_HOME=root, DATA_DIR=root):
                 self.assertIsNone(browser_test_config.find_test_cache())

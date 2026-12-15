@@ -1365,18 +1365,6 @@ class SailingGangplankScript(PluginScript):
         from content.skills.sailing.sailing_spyglass import register_spyglass
         register_spyglass(bus, server)
 
-        # ── Ocean loc registration ────────────────────────────────
-        # Charting marker locs are static cache locs in ocean
-        # mapsquares that the client can't decrypt. Register them
-        # in LocWorld._changes so the zone replay processor
-        # includes them in UPDATE_ZONE_FULL_FOLLOWS_V2 on every
-        # zone rebuild.
-        from content.skills.sailing.sailing_charting import (
-            register_ocean_charting_locs,
-        )
-        register_ocean_charting_locs(server.loc_world, server.sailing_content.charting,
-                                     xtea_store=server.xtea_store)
-
         # S2: persistence + login-aboard restore + logout region free
         server.persistence_registry.register(SailingPersistence())
         on_player_login(

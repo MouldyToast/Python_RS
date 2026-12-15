@@ -201,3 +201,48 @@ class ChartingLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartingStartupReplayTests(unittest.TestCase):
+    def test_startup_markers_and_crates_are_replayed_but_generic_is_native(self):
+        from content.skills.sailing.charting.markers import place_markers
+        from content.skills.sailing.charting.drink_crate import place_crates
+        from engine.game.loc_world import LocWorld
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        from engine.routefinder.collision_map import CollisionFlagMap
+
+        def task(uid, loc, position, marker=False):
+            return SimpleNamespace(interaction=ChartInteraction(loc, None, position, None, 1, marker))
+
+        tables = SimpleNamespace(
+            by_id={
+                2: task(2, 59281, (3104, 3181), True),
+                3: task(3, 59282, (2645, 2974), True),
+                4: task(4, 59283, (3013, 2998)),
+                5: task(5, 59284, (3079, 3231)),
+                231: task(231, 59281, (2366, 3777)),
+            },
+            charts_by_type={ChartType.SPYGLASS: (2, 231), ChartType.CURRENT_DUCK: (3,),
+                            ChartType.DRINK_CRATE: (4,), ChartType.GENERIC: (5,)},
+        )
+        world = LocWorld(CollisionFlagMap(), {
+            loc: {"width": 1, "length": 1, "block_walk": 0, "block_range": False,
+                  "break_route_finding": False}
+            for loc in (59281, 59282, 59283)
+        })
+        place_markers(world, tables)
+        place_crates(world, tables)
+        self.assertEqual(len(world._changes), 3)
+        processor = PlayerZoneUpdateProcessor(world)
+        player = Mock()
+        with patch("engine.game.loc_world._send_loc_add_to") as send:
+            for uid in (2, 3, 4, 5, 231):
+                interaction = tables.by_id[uid].interaction
+                x, z = interaction.location
+                zone = (x >> 3, z >> 3, 0)
+                processor._send_zone_persistent(player, zone)
+            self.assertEqual(send.call_count, 3)
+            for uid in (2, 3, 4):
+                interaction = tables.by_id[uid].interaction
+                x, z = interaction.location
+                send.assert_any_call(player, interaction.loc_id, x, z, 0, 10, 0)

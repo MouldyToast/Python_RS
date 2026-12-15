@@ -217,65 +217,6 @@ def _on_close_click(session, op=1, sub=-1, **_):
 _COORD_TOLERANCE = 3
 
 
-# ═══════════════════════════════════════════════════════════════════
-# OCEAN LOC REGISTRATION
-#
-# The charting hint marker locs (59281 spyglass beam, 59282 duck,
-# 59283 crate, 59284+ oddities) are static cache locs in the ocean
-# mapsquares. The client can't decrypt these mapsquares because the
-# server supplies build-236 xtea keys that don't match the ocean
-# archives.
-#
-# Fix: register every loc-based charting marker in LocWorld._changes
-# at startup. The zone replay processor (player_zone_update_processor)
-# includes _changes entries in UPDATE_ZONE_FULL_FOLLOWS, so markers
-# survive zone rebuilds, logout/login, and observer fan-out —
-# identical to doors, depleted rocks, and every other persistent loc.
-#
-# Shape 10 (centrepiece) → layer 2 via LocWorld._shape_to_layer.
-# Angle 0 for all markers (confirmed by cache loc definitions).
-# Collision: ocean tiles are not pathfound, so block_walk is harmless.
-# ═══════════════════════════════════════════════════════════════════
-
-def register_ocean_charting_locs(loc_world, tables: ChartingTables, xtea_store=None):
-    """Register charting marker locs in LocWorld for mapsquares the
-    client cannot decrypt.
-
-    Mapsquares with valid xtea keys are skipped — the client loads
-    those locs natively from cache with the correct angle/rotation.
-    Our registration uses angle=0 which is wrong for directional locs
-    like notice boards (60287) and salvaging stations (60462).
-
-    Called from SailingGangplankScript.startup() after loc_world is
-    initialized.
-    """
-    count = 0
-    skipped = 0
-    for uid in sorted(tables.by_id):
-        interaction = tables.by_id[uid].interaction
-        if interaction is None or interaction.loc_id is None:
-            continue
-        obj_id = interaction.loc_id
-        tx, tz = interaction.location
-
-        # Skip locs on mapsquares the client CAN decrypt — those
-        # load from cache with the correct angle. Our angle=0
-        # registration would override them.
-        if xtea_store is not None:
-            region_x = tx >> 6
-            region_z = tz >> 6
-            keys = xtea_store.get(region_x, region_z)
-            if keys != (0, 0, 0, 0):
-                skipped += 1
-                continue
-
-        loc_world.loc_add(tx, tz, 0, obj_id, 10, 0)
-        count += 1
-    logger.info(f"Sailing charting: {count} ocean marker locs "
-                f"registered in LocWorld ({skipped} skipped — "
-                f"client has xtea keys)")
-
-
 def match_chart_task(task_ids: tuple[int, ...], px: int, pz: int, session, *,
                      tables: ChartingTables, tolerance: int = _COORD_TOLERANCE) -> ChartDescriptor | None:
     """Find the nearest uncompleted chart task, retaining the ID tie break."""
@@ -611,6 +552,14 @@ def register_charting(bus, server):
         raise ValueError("Packed chart catalog has no supplemental spyglass views")
     if set(tables.tools_by_slot) != set(ChartToolSlot):
         raise ValueError("Packed chart catalog has incomplete tool slots")
+
+    # TSPS Charting.Sailing.register -> Markers.Charting / DrinkCrate.Charting startup.
+    # LocWorld already exists; the runtime adds are replayed by normal zone output.
+    from content.skills.sailing.charting.markers import place_markers
+    from content.skills.sailing.charting.drink_crate import place_crates
+
+    place_markers(server.loc_world, tables)
+    place_crates(server.loc_world, tables)
 
     # ── Captain's log item clicks (inventory held ops) ────────────
     # held_op3 (iop3 = "View-charts") on sailing_log
