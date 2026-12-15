@@ -1,7 +1,7 @@
 """Shared execution helpers for data-driven melee and ranged specials.
 
-Content owns weapon definitions, animation overrides, and special-specific
-activation/effects. These helpers preserve the existing hit, XP, projectile,
+Shared definitions supply static profiles and animation overrides; content
+owns special-specific activation/effects. These helpers preserve the existing hit, XP, projectile,
 and retaliation order; the content dispatcher chooses when to call them.
 """
 import logging
@@ -36,9 +36,8 @@ from api.combat.combat_formulas.prayer_bonuses import (
 )
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
-from content.combat.data.special_attack_fx import (
-    WEAPON_ANIM_OVERRIDES, _halberd_sweep_spotanim,
-)
+from api.combat.combat_weapon.special_attack_registry import get_special_animation_overrides
+from content.combat.specials.dragon_halberd import sweep_spotanim
 
 logger = logging.getLogger("rsprox.combat.spec")
 
@@ -115,7 +114,7 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
     seq = spec.seq_id
     player_spot = spec.player_spotanim_id
     target_spot = spec.target_spotanim_id
-    overrides = WEAPON_ANIM_OVERRIDES.get(weapon_id)
+    overrides = get_special_animation_overrides(weapon_id)
     if overrides:
         seq = overrides.get("seq_id", seq)
         player_spot = overrides.get("player_spotanim_id", player_spot)
@@ -124,9 +123,9 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
     # 1b. Halberd sweep: the arc graphic is directional and the registry
     # can only hold one id, so it was pinned to west for every swing.
     # Resolve it per-attack instead. Runs after the override block so it
-    # wins over WEAPON_ANIM_OVERRIDES' old colour-only entry.
+    # wins over the catalogue's old colour-only entry.
     if spec.name == "Sweep":
-        target_spot = _halberd_sweep_spotanim(session, npc, weapon_id)
+        target_spot = sweep_spotanim(session, npc, weapon_id)
 
     # 2. Player attack anim
     if seq is not None:
@@ -308,7 +307,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     player_spot = spec.player_spotanim_id
     target_spot = spec.target_spotanim_id
     proj_spot = spec.projectile_spotanim_id
-    overrides = WEAPON_ANIM_OVERRIDES.get(weapon_id)
+    overrides = get_special_animation_overrides(weapon_id)
     if overrides:
         seq = overrides.get("seq_id", seq)
         player_spot = overrides.get("player_spotanim_id", player_spot)

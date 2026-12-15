@@ -14,6 +14,8 @@ the relevant combat modules, not in the definition files.
   `weapon_attack_data.py`, `ammo_projectile_data.py`, `bas_anim_data.py`
   and `defend_anim_data.py` tables into 1,525 item records, indexed by ID
   and dump symbol through `api/parsers/item_gameplay_definitions.py`.
+  All 175 duplicated legacy special-ammo records now use these same rows;
+  33 rows carry the former special table's `doubleLaunchGraphic` field.
 
 The catalogue retains all raw values including -1 sentinels. A record's
 `weaponFx.blockAnim` is distinct from its top-level `blockAnim`: the old
@@ -53,9 +55,45 @@ precedence must be checked before removing any of them.
 `tsps_npc_bolt_defences.json`, `tsps_npc_ranged_defence.json` and
 `tsps_npc_status_immunities.json` hold validated NPC definition imports.
 
+## Special attacks and bolt effects
+
+- `special-attacks-legacy.json`: 88 static profiles, 263 weapon-to-special
+  registrations with energy costs in tenths of a percent, nine item
+  animation overrides and four Sweep arc colour sets. The old Python
+  tables are replaced by `api/parsers/special_attack_definitions.py` and
+  `api/combat/combat_weapon/special_attack_registry.py`. Profiles,
+  overrides and registration rows retain the existing Python_RS
+  values; this is **not** a new TSPS import.
+- `enchanted-bolts.json`: the existing active TSPS-derived bolt
+  configuration, moved without changing its contents.
+  The unused older `BOLT_PROC_EFFECTS` table was removed (it even
+  disagreed on ruby and onyx graphics); the live configuration is the
+  single source for bolt proc effects.
+- `item-gameplay-legacy.json`: the existing legacy ammo catalogue is
+  also the source for the compatibility lookup `get_ammo_projectile`.
+  Normal ranged attacks still use the current TSPS `AMMUNITION`
+  registrations and existing fallback order, not a new resolution path.
+
+Reference TSPS commit: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
+In TSPS, `server/plugins/combat/SpecialAttacks.plugin.js` registers the
+individual `specials/*.SpecialAttack.js` plugins. They register item IDs,
+costs, traits and corresponding methods through `CombatSpecial.ts`;
+`CombatSpecial.assign` selects the equipped item, and
+`CombatFactory.getMethod` returns the registered method when a special
+is active. This ownership is preserved in Python_RS: `combat_pvn` calls
+`content/combat/spec_attacks.py`, which reads the static registry and
+dispatches to the existing dedicated weapon handler or shared
+`special_attack_manager` pipeline. Armadyl and Zaryte use the same
+profile visual IDs as the registry; Soulreaper's registered item IDs
+also come from it. Sweep's positional selection lives in
+`content/combat/specials/dragon_halberd.py` and remains after the item
+override in the generic melee pipeline. The underlying sweep behavior
+(including the unverified corrupted halberd colour) is unchanged.
+
 ## Remaining consolidation
 
-Special attack definitions/FX and weapon/item-specific behavior have not
-been changed by this move. Audit their source, consumer and ownership
-before extracting static records; retain executable combat behavior in
-the corresponding modules.
+Audit other scattered combat tables such as ranged registrations,
+weapon-specific static parameters and NPC combat definitions. Check
+each field's active callers and precedence before retiring legacy
+records; keep executable combat behaviour in the corresponding
+modules.

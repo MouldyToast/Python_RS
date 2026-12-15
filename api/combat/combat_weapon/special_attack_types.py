@@ -1,4 +1,4 @@
-"""Definition types shared by special-attack and ranged-ammo catalogs."""
+"""Definition types for special attacks and legacy ammunition lookups."""
 
 from dataclasses import dataclass
 
@@ -33,9 +33,3 @@ class AmmoProjectile:
     travel_id: int | None = None       # spotanim: arrow/bolt in flight
     launch_id: int | None = None       # spotanim: glow at shooter on release
     double_id: int | None = None       # spotanim: dark bow double-shot launch
-
-
-@dataclass(frozen=True)
-class BoltProc:
-    target_spotanim_id: int             # spotanim on target when proc fires
-    effect: str                          # effect keyword

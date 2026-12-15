@@ -17,7 +17,7 @@ from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim, _synth_sound,
 )
 from api.stats.stats import STAT_ATTACK, STAT_STRENGTH
-from content.combat.data.special_attack_fx import WEAPON_ANIM_OVERRIDES
+from api.combat.combat_weapon.special_attack_registry import get_special_animation_overrides
 from engine.game.npc_world import npc_effective_level
 
 logger = logging.getLogger("rsprox.combat.spec")
@@ -45,7 +45,7 @@ def attack(server, equipment, npc_combat, session, st, npc,
     # --- Resolve anims (once) ---
     seq = spec.seq_id
     target_spot = spec.target_spotanim_id
-    overrides = WEAPON_ANIM_OVERRIDES.get(weapon_id)
+    overrides = get_special_animation_overrides(weapon_id)
     if overrides:
         seq = overrides.get("seq_id", seq)
         target_spot = overrides.get("target_spotanim_id", target_spot)

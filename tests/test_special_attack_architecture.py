@@ -15,9 +15,8 @@ from api.combat.combat_weapon.special_attack_registry import (
 )
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_ATTACK, STAT_STRENGTH, STAT_RANGED
-from content.combat.data.special_attack_defs import (
-    AMMO_PROJECTILES, SPEC_TYPES, WEAPON_SPECS,
-)
+from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
+from api.parsers.special_attack_definitions import load_special_attack_definitions
 from content.combat.spec_attacks import try_spec_attack
 from engine.game.npc_world import Npc
 
@@ -47,13 +46,19 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
         return try_spec_attack(None, self.equipment, self.npc_combat, self.player,
                                self.player.combat, self.npc, mode, 100)
 
-    def test_registry_resolves_the_content_catalog_without_copying_entries(self):
-        for item, (name, energy) in WEAPON_SPECS.items():
+    def test_registry_resolves_shared_catalogues_without_copying_profiles(self):
+        definitions = load_special_attack_definitions()
+        for item, (name, energy) in definitions.weapons.items():
             spec, cost = get_spec(item)
-            self.assertIs(spec, SPEC_TYPES[name])
+            self.assertIs(spec, definitions.profiles[name])
             self.assertEqual(cost, energy)
-        for item, projectile in AMMO_PROJECTILES.items():
-            self.assertIs(get_ammo_projectile(item), projectile)
+        for item, row in load_legacy_item_gameplay().by_id.items():
+            if row.ammo_fx is not None:
+                projectile = get_ammo_projectile(item)
+                self.assertEqual((projectile.travel_id, projectile.launch_id),
+                                 tuple(None if value == -1 else value for value in row.ammo_fx))
+                self.assertEqual(projectile.double_id, row.ammo_double_launch_graphic)
+                self.assertIs(get_ammo_projectile(item), projectile)
         self.assertIsNone(get_spec(-1))
         self.assertIsNone(get_ammo_projectile(-1))
 
@@ -81,6 +86,22 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
         hit, = state.pending_hits
         self.assertEqual((hit.damage, hit.delay, hit.hit_type), (10, 1, HitType.MELEE))
         self.assertEqual(self.npc.retaliate_queue, [(3, 101)])
+
+    def test_crystal_halberd_sweep_uses_direction_after_item_override(self):
+        self.player.worn[WEARPOS_RIGHTHAND] = (23987, 1)
+        # NPC is east of the player. The old fixed colour override is west
+        # (1235); the existing directional behaviour must win (1234).
+        with (patch.object(manager, "_play_player_anim"),
+              patch.object(manager, "_send_player_spotanim"),
+              patch.object(manager, "_send_npc_spotanim") as impact,
+              patch.object(manager, "_synth_sound"),
+              patch.object(manager, "_play_npc_anim"),
+              patch.object(manager, "add_combat_xp"),
+              patch.object(manager.random, "random", return_value=0),
+              patch.object(manager.random, "randint", return_value=10)):
+            self.assertTrue(self.attack("melee"))
+        self.assertEqual(self.varps[300], 700)
+        self.assertEqual(impact.call_args.args[-1], 1234)
 
     def test_generic_ranged_preserves_projectile_ammo_and_hit_timing(self):
         self.player.worn[WEARPOS_RIGHTHAND] = (859, 1)  # Magic longbow, Powershot

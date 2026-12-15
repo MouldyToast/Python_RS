@@ -34,6 +34,7 @@ class LegacyItemGameplayDefinition:
     symbol: str
     weapon_fx: LegacyWeaponFx | None
     ammo_fx: tuple[int, int] | None
+    ammo_double_launch_graphic: int | None
     base_animations: tuple[int, ...] | None
     block_anim: int | None
 
@@ -93,6 +94,7 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
                 weapon["projectileType"], weapon["attackRange"],
             ) if weapon is not None else None,
             ammo_fx=(ammo["projectileId"], ammo["launchGraphic"]) if ammo is not None else None,
+            ammo_double_launch_graphic=ammo.get("doubleLaunchGraphic") if ammo is not None else None,
             base_animations=_sequences(bas, 7) if bas is not None else None,
             block_anim=row.get("blockAnim"),
         )
