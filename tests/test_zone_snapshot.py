@@ -4,9 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.instances.zone_snapshot import encode_zone_snapshot
-from api.sailing.boat_scene import build_deck_loc_packets
+from api.sailing.boat_scene import build_deck_loc_packets, _place_deck_locs
 from content.skills.sailing import sailing_shipyard
-from content.skills.sailing.sailing_defs import DeckLoc, HotspotDef
+from content.skills.sailing.sailing_defs import DeckLoc
+from api.sailing.facility_definitions import (
+    SailingHotspotDefinition, SailingFacilityDefinitions, SailingFacilityDefinition,
+)
 from net.zone_codecs import build_loc_add_change, full_header
 
 
@@ -54,15 +57,32 @@ class ZoneSnapshotTests(unittest.TestCase):
         self.assertEqual(locs[0].op_flags, 2)
         self.assertEqual(build_deck_loc_packets(self.region, sail, locs, None), base)
 
+    def test_live_deck_uses_loaded_hotspot_and_ignores_empty_slot(self):
+        boat = SimpleNamespace(key="raft", subscene_base=(100, 200), deck_locs=[])
+        hotspots = (
+            SailingHotspotDefinition(0, 125, 103, 203, 1, 1, 3, 1, 200, (201,)),
+            SailingHotspotDefinition(1, 126, 110, 201, 1, 1, 0, 1, 201, (201,)),
+        )
+        facility = SailingFacilityDefinition(201, (127,), (), 1, 1, "Fixture", 0)
+        definitions = SailingFacilityDefinitions({0: hotspots}, {201: facility})
+        session = SimpleNamespace(varps=Mock())
+        session.varps.get_varbit.side_effect = [1, 0]
+        with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
+            placements = _place_deck_locs(session, self.region, boat, 2, definitions)
+        self.assertEqual(placements, (DeckLoc(127, 6403, 67, 1, 10, 1, 15),))
+        collision.assert_called_once_with(session, 127, 6403, 67, 1, 1)
+
     def test_preview_projects_model_flags_and_facilities_before_encoding(self):
         # Synthetic object IDs and template coordinates, not a real deck layout.
         deck = [DeckLoc(123, 101, 201, 1, 10, 2, 6), DeckLoc(124, 109, 201, 1, 10, 0, 4)]
-        hotspots = (HotspotDef(0, 125, 103, 203, 1, 1, 0), HotspotDef(1, 126, 110, 201, 1, 3, 0))
-        boat = SimpleNamespace(key="fixture", subscene_base=(100, 200), deck_locs=deck, hotspots=hotspots,
+        hotspots = (SailingHotspotDefinition(0, 125, 103, 203, 1, 1, 0, 1, 200, ()),
+                    SailingHotspotDefinition(1, 126, 110, 201, 1, 3, 0, 1, 201, ()))
+        boat = SimpleNamespace(key="fixture", subscene_base=(100, 200), deck_locs=deck,
                                helm_tile=(101, 201), sail=SimpleNamespace(wood_tile=(109, 201), linen_tile=(108, 201)))
         session = SimpleNamespace(varps=Mock())
         session.varps.get_varbit.side_effect = [2, 8]
         facilities = Mock()
+        facilities.hotspots_for.return_value = hotspots
         facilities.get_facility.side_effect = [SimpleNamespace(loc_id=127), None]
         with (patch.object(sailing_shipyard, "_facility_rotation", return_value=2),
               patch("api.sailing.boat_scene.toggle_facility_collision") as collision):

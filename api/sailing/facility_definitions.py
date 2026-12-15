@@ -47,26 +47,52 @@ class SailingFacilityDefinition:
         return self.loc_ids[0]
 
 
+# Table 175 ships only the option column. The placeholder loc IDs are
+# supplemental, retained in their existing per-type order; rotation is
+# the placeholder rendering convention, not the packed facing or side.
+_PLACEHOLDER_LOCS = {
+    0: (59663,),
+    1: tuple(range(59664, 59671)),
+    2: (*range(59671, 59682), 60720, 60721),
+}
+
+
+@dataclass(frozen=True)
+class SailingHotspotDefinition:
+    index: int
+    loc_id: int
+    x: int
+    z: int
+    level: int
+    rotation: int
+    facing: int
+    side: int
+    row_id: int
+    options: tuple[int, ...]
+
+
 @dataclass(frozen=True)
 class SailingFacilityDefinitions:
-    hotspot_options: Mapping[int, tuple[tuple[int, ...], ...]]
+    hotspots_by_type: Mapping[int, tuple[SailingHotspotDefinition, ...]]
     facilities: Mapping[int, SailingFacilityDefinition]
 
-    def options_for(self, boat_key: str) -> tuple[tuple[int, ...], ...]:
-        return self.hotspot_options.get(BOAT_TYPE_IDS.get(boat_key), ())
+    def hotspots_for(self, boat_key: str) -> tuple[SailingHotspotDefinition, ...]:
+        return self.hotspots_by_type.get(BOAT_TYPE_IDS.get(boat_key), ())
+
+    def get_hotspot(self, boat_key: str, index: int) -> SailingHotspotDefinition | None:
+        hotspots = self.hotspots_for(boat_key)
+        return hotspots[index] if 0 <= index < len(hotspots) else None
 
     def get_facility(self, boat_key: str, hotspot: int, option: int) -> SailingFacilityDefinition | None:
-        hotspots = self.options_for(boat_key)
-        if 0 <= hotspot < len(hotspots) and 0 <= option < len(hotspots[hotspot]):
-            return self.facilities[hotspots[hotspot][option]]
+        definition = self.get_hotspot(boat_key, hotspot)
+        if definition is not None and 0 <= option < len(definition.options):
+            return self.facilities[definition.options[option]]
         return None
 
     def get_facility_by_dbrow(self, boat_key: str, hotspot: int, row_id: int):
-        hotspots = self.options_for(boat_key)
-        if 0 <= hotspot < len(hotspots):
-            options = hotspots[hotspot]
-            if row_id in options:
-                return self.facilities[row_id], options.index(row_id)
+        definition = self.get_hotspot(boat_key, hotspot)
+        if definition is not None and row_id in definition.options:
+            return self.facilities[row_id], definition.options.index(row_id)
         return None, -1
 
 
@@ -77,21 +103,33 @@ def load_sailing_facility_definitions(
     hotspot_rows = {row.id: row for row in db.get_rows(HOTSPOT_TABLE)}
     facility_rows = {row.id: row for row in db.get_rows(FACILITY_TABLE)}
     stat_rows = {row.id: row for row in db.get_rows(FACILITY_STATS_TABLE)}
-    options_by_type = {}
+    hotspots_by_type = {}
     referenced_facilities = {}
     facilities = {}
     for type_id in BOAT_TYPE_IDS.values():
         boat = boat_rows[boats[type_id].row_id]
         hotspots = []
-        for _, _, _, hotspot_id in db.require_column(boat, BOAT_HOTSPOTS, (22, 0, 0, 74)):
+        packed = db.require_column(boat, BOAT_HOTSPOTS, (22, 0, 0, 74))
+        placeholders = _PLACEHOLDER_LOCS[type_id]
+        if len(packed) != len(placeholders):
+            raise ValueError(f"Cache {db.cache_dir}: table {BOAT_TABLE}, row {boat.id}, "
+                             f"column {BOAT_HOTSPOTS}: placeholder count mismatch")
+        for index, (coord, facing, side, hotspot_id) in enumerate(packed):
+            if not 0 <= coord >> 28 <= 3 or not 0 <= facing < 4:
+                raise ValueError(f"Cache {db.cache_dir}: table {BOAT_TABLE}, row {boat.id}, "
+                                 f"column {BOAT_HOTSPOTS}: invalid hotspot {index}")
             hotspot = db.require_reference(hotspot_rows, boat, BOAT_HOTSPOTS, hotspot_id, HOTSPOT_TABLE)
             options = tuple(facility_id for facility_id, in db.require_column(hotspot, HOTSPOT_OPTIONS, (74,)))
-            hotspots.append(options)
+            hotspots.append(SailingHotspotDefinition(
+                index=index, loc_id=placeholders[index],
+                x=(coord >> 14) & 0x3fff, z=coord & 0x3fff, level=coord >> 28,
+                rotation=1, facing=facing, side=side, row_id=hotspot_id, options=options,
+            ))
             for facility_id in options:
                 referenced_facilities[facility_id] = db.require_reference(
                     facility_rows, hotspot, HOTSPOT_OPTIONS, facility_id, FACILITY_TABLE,
                 )
-        options_by_type[type_id] = tuple(hotspots)
+        hotspots_by_type[type_id] = tuple(hotspots)
 
     for facility_id, row in referenced_facilities.items():
         name = db.require_scalar(row, FACILITY_NAME, 36)
@@ -118,4 +156,4 @@ def load_sailing_facility_definitions(
             subtype=db.require_scalar(row, FACILITY_SUBTYPE, 0),
             cargo_capacity=capacity,
         )
-    return SailingFacilityDefinitions(MappingProxyType(options_by_type), MappingProxyType(facilities))
+    return SailingFacilityDefinitions(MappingProxyType(hotspots_by_type), MappingProxyType(facilities))

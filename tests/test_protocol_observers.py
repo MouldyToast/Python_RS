@@ -101,6 +101,9 @@ class BoatObserverTests(unittest.TestCase):
         )
         owner.varps.get_varbit.side_effect = {hotspot_varbit(2, 0): 16}.__getitem__
         definitions = Mock(spec=SailingFacilityDefinitions)
+        base_hold = next(loc for loc in RAFT_TYPE.deck_locs if loc.loc_id == 60245)
+        definitions.hotspots_for.return_value = (SimpleNamespace(
+            index=0, x=base_hold.x, z=base_hold.z, level=base_hold.level, facing=0),)
         definitions.get_facility.return_value = SailingFacilityDefinition(
             8463, (60247,), ((8778, 8), (4820, 32)), 11, 18, "Oak cargo hold", 2, 30,
         )

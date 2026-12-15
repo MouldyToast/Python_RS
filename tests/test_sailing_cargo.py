@@ -5,7 +5,7 @@ from unittest.mock import DEFAULT, Mock, call, patch
 from api.account.character.character_data import parse_invs
 from api.sailing.cargo import cargo_inventory_id
 from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist
-from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
+from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions, SailingHotspotDefinition
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
 from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
 from api.player_output.interfaces import pack_combined
@@ -25,7 +25,7 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_data_slot = 2
         self.session.sailing_boat = object()
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
-        definitions = SailingFacilityDefinitions({0: ((8462, 8463),)}, {
+        definitions = SailingFacilityDefinitions({0: (SailingHotspotDefinition(0, 123, 101, 201, 1, 1, 0, 1, 100, (8462, 8463)),)}, {
             8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
             8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
         })
@@ -142,7 +142,7 @@ class SailingCargoTests(unittest.TestCase):
         self.session._shipyard_boat_type = RAFT_TYPE
         self.session._shipyard_boat_slot = 2
         self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
-        edit = shipyard._capture_facility_edit(self.session, RAFT_TYPE, 2, 0)
+        edit = shipyard._capture_facility_edit(self.session, RAFT_TYPE, 2, 0, self.server)
         self.hold[29] = (995, 40)
         with (
             patch.object(shipyard, "mes") as message,

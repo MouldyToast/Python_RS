@@ -164,7 +164,7 @@ from api.sailing.sailing_ui_helpers import (
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, *, boat_definition, hull_keel, sail_tier=0,
+                        data_slot=1, *, boat_definition, facility_definitions, hull_keel, sail_tier=0,
                         steering_tier=0, rapid_resistance=0, guest_count=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
@@ -219,7 +219,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     if guest_count is not None or new_boat:
         _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
     else:
-        for hotspot in boat_type.hotspots:
+        for hotspot in facility_definitions.hotspots_for(boat_type.key):
             value = session.varps.get_varbit(hotspot_varbit(data_slot, hotspot.index))
             _set_varbit(session, VB_SIDEPANEL_HOTSPOTS_ALL[hotspot.index], value)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
@@ -354,6 +354,7 @@ def _enter_guest_deck(session, owner, record, dock, server):
         steering_tier, steering = fitted_part(parts, owner.varps, slot, "steering")
         _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
                             boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                            facility_definitions=server.sailing_facility_definitions,
                             hull_keel=hull_keel,
                             sail_tier=sail_tier, steering_tier=steering_tier,
                             rapid_resistance=steering.rapid_resistance, guest_count=1 + len(record.guests))
@@ -560,6 +561,7 @@ def _board_tick1(session, server):
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot,
                         boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        facility_definitions=server.sailing_facility_definitions,
                         hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     sync_cosmetic_sidepanel(session.varps, parts, data_slot)
@@ -1087,6 +1089,7 @@ def _login_embark_tick1(session, server):
     _set_aboard_varbits(session, world, boat_type, dock,
                         pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
                         boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        facility_definitions=server.sailing_facility_definitions,
                         hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     sync_cosmetic_sidepanel(session.varps, parts, saved.slot)

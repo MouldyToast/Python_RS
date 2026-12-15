@@ -275,3 +275,34 @@ requires the DB row identity, distinct from the persisted boat type ID.
   data is not replaced by this change.
 - No changes to the packet order, cache asset data, or saved schema.
   In-game verification remains open.
+
+## Hotspot placement and option ownership
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`BoatFacilities.Sailing.js::hotspotsOf/hotspotLocs`,
+`Panel.Sailing.js` deck projection, `Shipyard.Sailing.js` preview,
+and `ShipyardFacilities.Sailing.js` live placement updates.
+
+- Existing facility reader now retains the complete table 166 column 32
+  tuple: template coordinate, facing, second side field, and table 175
+  row reference. The same descriptor owns the ordered option list;
+  removed the separate option-only dictionary and accessor.
+- Table 175 has only column 2 in the packed schema. Placeholder IDs
+  and the existing rotation convention remain supplemental, in one
+  small per-type mapping in the facility reader; no coordinates or
+  facings retained as fallback. A count mismatch fails at startup.
+- Deleted `HotspotDef`, all three inline hotspot tuples, the
+  `BoatTypeDef.hotspots` field and the import-time placeholder index.
+  Boarding, reconnect, deck building, shipyard preview, placeholder
+  registration/clicks, customisation, deferred build/remove and cargo
+  capacity all consume the same loaded descriptors.
+- The 21 entries exactly match a pre-removal fingerprint of the seven
+  existing placement fields; option ordering and facility rows are
+  unchanged. The second side code is preserved, not interpreted as a
+  rendering rotation. The current per-facility rotation formula and
+  packet order remain unchanged. Placeholder clicks from another hull
+  no longer match just because the numeric hotspot index is shared.
+- Synthetic live/preview placement and collision tests exercise dynamic
+  descriptors, alongside packed-cache build/remove and delayed edit
+  tests. No in-game acceptance run. Deck/helm/sail supplemental inputs
+  and the sidepanel event range are separate remaining items.

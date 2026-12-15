@@ -299,16 +299,6 @@ SEQ_BUILD                   = 3676         # human_poh_build
 SEQ_REMOVE                  = 3685         # human_throw_away
 SYNTH_REMOVE                = 10753
 
-_PLACEHOLDER_TO_HOTSPOT = {}
-def _build_placeholder_lookup():
-    from content.skills.sailing.sailing_defs import (
-        RAFT_HOTSPOTS, SKIFF_HOTSPOTS, SLOOP_HOTSPOTS,
-    )
-    for table in (RAFT_HOTSPOTS, SKIFF_HOTSPOTS, SLOOP_HOTSPOTS):
-        for hs in table:
-            _PLACEHOLDER_TO_HOTSPOT[hs.loc_id] = hs.index
-_build_placeholder_lookup()
-
 # Max boats per sailing level bracket
 def _max_boats(level):
     if level >= 30:
@@ -444,7 +434,7 @@ def _shipyard_teleport(session, server):
     # don't — the sidepanel (and deck builder) need them.
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
     from content.skills.sailing.sailing_defs import hotspot_varbit
-    for hs in boat_type.hotspots:
+    for hs in server.sailing_facility_definitions.hotspots_for(boat_type.key):
         vb_slot = hotspot_varbit(boat_slot, hs.index)
         fv = session.varps.get_varbit(vb_slot)
         if fv > 0:
@@ -630,7 +620,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
     # Assemble in template space. Preview-specific operation flags and model
     # substitutions are resolved before converting to the instance origin.
     placements = list(boat_type.deck_locs)
-    for hs in boat_type.hotspots:
+    for hs in facility_definitions.hotspots_for(boat_type.key):
         facility_value = session.varps.get_varbit(hotspot_varbit(boat_slot, hs.index))
         fac = (facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
                if facility_value > 0 else None)
@@ -746,7 +736,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
     trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    options = server.sailing_facility_definitions.options_for(boat_type.key)
+    options = tuple(h.options for h in server.sailing_facility_definitions.hotspots_for(boat_type.key))
     if cust_type == 1 and hotspot < len(options):
         end = len(options[hotspot]) - 1
     elif options:
@@ -774,7 +764,8 @@ def _handle_placeholder_click(session, info, server):
         return
 
     loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
-    hotspot = _PLACEHOLDER_TO_HOTSPOT.get(loc_id)
+    hotspot = next((h.index for h in server.sailing_facility_definitions.hotspots_for(boat_type.key)
+                    if h.loc_id == loc_id), None)
     if hotspot is None:
         logger.warning(f"[{session.username}] SHIPYARD: placeholder "
                        f"click on unknown loc {loc_id}")
@@ -856,7 +847,7 @@ def _handle_customisation_close(session):
 # FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
 # ═══════════════════════════════════════════════════════════════════
 
-def _capture_facility_edit(session, boat_type, boat_slot, hotspot):
+def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
     from content.skills.sailing.sailing_defs import hotspot_varbit
 
     region = getattr(session, "_shipyard_region", None)
@@ -864,14 +855,14 @@ def _capture_facility_edit(session, boat_type, boat_slot, hotspot):
             or getattr(session, "_shipyard_boat_type", None) is not boat_type
             or getattr(session, "_shipyard_boat_slot", None) != boat_slot
             or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12
-            or not any(h.index == hotspot for h in boat_type.hotspots)):
+            or server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot) is None):
         return None
     return PlacementEdit(region, boat_type, boat_slot, hotspot,
                          session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot)))
 
 
-def _facility_edit_current(session, edit):
-    current = _capture_facility_edit(session, edit.model, edit.slot, edit.index)
+def _facility_edit_current(session, edit, server):
+    current = _capture_facility_edit(session, edit.model, edit.slot, edit.index, server)
     return current is not None and edit.matches(current.region, current.model, current.slot,
                                                 current.original_value)
 
@@ -925,7 +916,7 @@ def _handle_facility_build_trigger(session, info, server):
             and _try_build_part(session, boat_type, boat_slot, dbrow_id, server)):
         return
 
-    edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot)
+    edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot, server)
     if edit is None:
         return
 
@@ -1259,7 +1250,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
-    if not _facility_edit_current(session, edit):
+    if not _facility_edit_current(session, edit, server):
         return
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
     if (edit.original_value == option_index + 1
@@ -1290,11 +1281,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     if old_fv > 0:
         old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
-            old_hs = None
-            for h in boat_type.hotspots:
-                if h.index == hotspot:
-                    old_hs = h
-                    break
+            old_hs = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
             if old_hs is not None:
                 old_rot = _facility_rotation(old_hs, old_fac)
                 hx_c, hz_c = _instance_coord(boat_type, region,
@@ -1316,11 +1303,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
-    hs_def = None
-    for h in boat_type.hotspots:
-        if h.index == hotspot:
-            hs_def = h
-            break
+    hs_def = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
     if hs_def is None:
         return
 
@@ -1416,7 +1399,7 @@ def _handle_facility_op5(session, info, server):
     loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
 
     clicked_hotspot = None
-    for hs in boat_type.hotspots:
+    for hs in server.sailing_facility_definitions.hotspots_for(boat_type.key):
         vb_state = hotspot_varbit(boat_slot, hs.index)
         fv = session.varps.get_varbit(vb_state)
         if fv > 0:
@@ -1427,14 +1410,14 @@ def _handle_facility_op5(session, info, server):
 
     if clicked_hotspot is None:
         return
-    edit = _capture_facility_edit(session, boat_type, boat_slot, clicked_hotspot)
+    edit = _capture_facility_edit(session, boat_type, boat_slot, clicked_hotspot, server)
     if edit is None:
         return
 
     from api.player_output.dialogs import choice_dialog
 
     def _on_modify_choice(pick):
-        if not _facility_edit_current(session, edit):
+        if not _facility_edit_current(session, edit, server):
             return
         if pick == 1:
             # "Completely remove it" — confirmation dialog
@@ -1450,7 +1433,7 @@ def _handle_facility_op5(session, info, server):
                   _on_modify_choice)
 
     def _set_busy(s):
-        if _facility_edit_current(s, edit):
+        if _facility_edit_current(s, edit, server):
             _set_varbit(s, VB_BUSY, 1)
             _flush_varps(s)
     queue_action(session, 1, _set_busy)
@@ -1478,7 +1461,7 @@ def _do_remove(session, edit, server):
     T+0: anim + synth + close chat.  T+1: varbits + zone update."""
     from api.player_output.output import _synth_sound
 
-    if not _facility_edit_current(session, edit):
+    if not _facility_edit_current(session, edit, server):
         return
 
     # T+0: anim + sound (chatmenu already closed by dialog system's
@@ -1502,7 +1485,7 @@ def _facility_remove_commit(session, edit, server):
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
-    if not _facility_edit_current(session, edit):
+    if not _facility_edit_current(session, edit, server):
         return
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
 
@@ -1515,11 +1498,7 @@ def _facility_remove_commit(session, edit, server):
     if old_fv > 0:
         old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
-            old_hs = None
-            for h in boat_type.hotspots:
-                if h.index == hotspot:
-                    old_hs = h
-                    break
+            old_hs = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
             if old_hs is not None:
                 old_rot = _facility_rotation(old_hs, old_fac)
                 hx_c, hz_c = _instance_coord(boat_type, region,
@@ -1543,11 +1522,7 @@ def _facility_remove_commit(session, edit, server):
     # Restore placeholder loc — capture shows TWO loc_adds:
     #   1. placeholder with opflags=0b10000 (clears facility's op state)
     #   2. placeholder with default opflags (restores op1 "Build")
-    hs_def = None
-    for h in boat_type.hotspots:
-        if h.index == hotspot:
-            hs_def = h
-            break
+    hs_def = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
     if hs_def is None:
         return
 
@@ -2397,7 +2372,9 @@ class SailingShipyardScript(PluginScript):
             lambda session, dispatcher=None, info=None, _s=server, **kw:
                 _handle_schematics_open(session, info or kw, _s))
 
-        for _ph_loc in _PLACEHOLDER_TO_HOTSPOT:
+        placeholder_locs = {h.loc_id for hotspots in server.sailing_facility_definitions.hotspots_by_type.values()
+                            for h in hotspots}
+        for _ph_loc in sorted(placeholder_locs):
             on_op_loc(bus, 1, _ph_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
                     _handle_placeholder_click(session, info or kw, _s))

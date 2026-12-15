@@ -93,32 +93,38 @@ class PackedAppearanceTableTests(unittest.TestCase):
         for row_id, widgets in data.sidepanel_widgets.items():
             self.assertEqual(widgets, tuple(value for value, in data.sidepanels.field(row_id, 0).values))
 
-    def test_authored_hotspot_positions_and_facings_match_packed_layout(self):
-        from content.skills.sailing.sailing_defs import BOAT_TYPES
+    def test_packed_hotspots_preserve_retired_layout_and_option_order(self):
+        from hashlib import sha256
+        import json
         from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
         from api.sailing.facility_definitions import load_sailing_facility_definitions
 
         boats = load_sailing_boat_definitions(self.db)
         facilities = load_sailing_facility_definitions(self.db, boats)
-        rows = {row.id: row for row in self.db.get_rows(166)}
-        self.assertEqual(sum(len(boat.hotspots) for boat in BOAT_TYPES.values()), 21)
-        for key, boat in BOAT_TYPES.items():
-            row = rows[boats[BOAT_TYPE_IDS[key]].row_id]
+        records = {}
+        self.assertEqual(sum(map(len, facilities.hotspots_by_type.values())), 21)
+        for key, type_id in BOAT_TYPE_IDS.items():
+            hotspots = facilities.hotspots_for(key)
+            records[key] = [(h.index, h.loc_id, h.x, h.z, h.level, h.rotation, h.facing)
+                            for h in hotspots]
+            row = next(row for row in self.db.get_rows(166) if row.id == boats[type_id].row_id)
             packed = self.db.require_column(row, 32, (22, 0, 0, 74))
-            self.assertEqual(len(packed), len(boat.hotspots))
+            self.assertEqual(len(packed), len(hotspots))
             for index, (coord, facing, side, row_id) in enumerate(packed):
                 with self.subTest(boat=key, index=index):
-                    hotspot = boat.hotspots[index]
-                    self.assertEqual((hotspot.index, hotspot.x, hotspot.z,
-                                      hotspot.level, hotspot.facing),
+                    hotspot = facilities.get_hotspot(key, index)
+                    self.assertEqual((hotspot.index, hotspot.x, hotspot.z, hotspot.level,
+                                      hotspot.facing, hotspot.side, hotspot.row_id),
                                      (index, (coord >> 14) & 0x3fff, coord & 0x3fff,
-                                      coord >> 28, facing))
+                                      coord >> 28, facing, side, row_id))
                     option_row = next(row for row in self.db.get_rows(175) if row.id == row_id)
-                    self.assertEqual(facilities.options_for(key)[index],
-                                     tuple(value for value, in self.db.require_column(option_row, 2, (74,))))
-                    # Both packed side fields are retained in the audit;
-                    # the second is not interpreted as placeholder rotation.
-                    self.assertIn(side, (1, 2, 3))
+                    self.assertEqual(hotspot.options, tuple(
+                        value for value, in self.db.require_column(option_row, 2, (74,))))
+            self.assertIsNone(facilities.get_hotspot(key, -1))
+            self.assertIsNone(facilities.get_hotspot(key, len(hotspots)))
+        # Fingerprint of the seven fields in the deleted Python_RS definitions.
+        self.assertEqual(sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                         "6c9ac70000d870754f53e33f73dcb68379f17f85da59267fe3496ccecde8fcc8")
 
     def test_bad_facility_and_widget_references_are_rejected(self):
         for table, col in ((FACILITY_TABLE, 8), (SIDEPANEL_TABLE, 0)):

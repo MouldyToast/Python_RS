@@ -152,28 +152,6 @@ class DeckLoc:
     rotation: int
     op_flags: int    # bitmask, 0 = no right-click ops
 
-@dataclass(frozen=True)
-class HotspotDef:
-    """A facility hotspot on the boat deck (shipyard placeholder).
-    Positions from sailing_boat DB table (dump.dbrow), rev-239.
-
-    rotation — placeholder loc rendering rotation. Always 1 — each
-               placeholder loc is a distinct model built to render
-               correctly at rotation=1.
-    facing   — outboard facing direction (int1 from dump.dbrow).
-               Used only by _facility_rotation to compute the built
-               facility's loc rotation:
-                 outboard subtypes → facing
-                 inboard  subtypes → (4 - facing) % 4
-    """
-    index: int          # hotspot number (0-based)
-    loc_id: int         # placeholder loc ID
-    x: int              # template tile x
-    z: int              # template tile z
-    level: int          # always 1
-    rotation: int       # placeholder loc rotation (always 1)
-    facing: int         # outboard direction (int1 from dump.dbrow)
-
 # Raft deck layout — coords from capture (boarding at Port Sarim)
 RAFT_DECK_LOCS = [
     # Functional locs (shape=10 centrepiece, with ops)
@@ -387,38 +365,6 @@ def hotspot_varbit(slot: int, hotspot: int) -> int:
     return _SLOT_HOTSPOT_11_BASE + (slot - 1) * _SLOT_HOTSPOT_11_STRIDE + (hotspot - 11)
 
 
-RAFT_HOTSPOTS = (
-    HotspotDef(0, 59663, 3843, 6458, 1,  1,  0),
-)
-
-SKIFF_HOTSPOTS = (
-    #                                      rot  facing
-    HotspotDef(0, 59664, 3843, 6453, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(1, 59665, 3843, 6452, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(2, 59666, 3843, 6451, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(3, 59667, 3844, 6451, 1,  1,  3),  # STAR   int1=3 int2=1
-    HotspotDef(4, 59668, 3843, 6450, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(5, 59669, 3843, 6449, 1,  1,  0),  # BOW-P  int1=0 int2=2
-    HotspotDef(6, 59670, 3844, 6449, 1,  1,  0),  # BOW-S  int1=0 int2=1
-)
-
-SLOOP_HOTSPOTS = (
-    #                                       rot  facing
-    HotspotDef( 0, 59671, 3842, 6442, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 1, 59672, 3842, 6441, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 2, 59673, 3844, 6441, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs1
-    HotspotDef( 3, 59674, 3842, 6439, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 4, 59675, 3844, 6439, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs3
-    HotspotDef( 5, 59676, 3842, 6438, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 6, 59677, 3844, 6438, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs5
-    HotspotDef( 7, 59678, 3842, 6437, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 8, 59679, 3844, 6437, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs7
-    HotspotDef( 9, 59680, 3842, 6436, 1,  1,  0),  # BOW-P  int1=0 int2=2
-    HotspotDef(10, 59681, 3844, 6436, 1,  1,  0),  # BOW-S  int1=0 int2=1
-    HotspotDef(11, 60720, 3842, 6440, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(12, 60721, 3844, 6440, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs11
-)
-
 # Animations to preload (from capture — 20 sea creature anims)
 PRELOAD_ANIMS = [
     13199, 13200,
@@ -578,7 +524,6 @@ class BoatTypeDef:
     # loc and restarts its sail anim on every helm keepalive,
     # desyncing the rigged sail pair.
     helm_tile: Tuple[int, int] = None
-    hotspots: tuple = ()            # Tuple[HotspotDef, ...] — per-type hotspot positions
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -658,7 +603,6 @@ RAFT_TYPE = BoatTypeDef(
     sail=RAFT_SAIL,
     helm=RAFT_HELM,
     helm_tile=(3843, 6460),     # == board_dest (raft boards on the helm)
-    hotspots=RAFT_HOTSPOTS,
 )
 
 
@@ -770,7 +714,6 @@ SKIFF_TYPE = BoatTypeDef(
     sail=SKIFF_SAIL,
     helm=SKIFF_HELM,
     helm_tile=(3844, 6454),     # helm loc — board_dest is the MAST tile
-    hotspots=SKIFF_HOTSPOTS,
 )
 
 
@@ -898,7 +841,6 @@ SLOOP_TYPE = BoatTypeDef(
     sail=SLOOP_SAIL,
     helm=SLOOP_HELM,
     helm_tile=(3843, 6443),     # capture-confirmed: 59610 at (3883,6443,1)
-    hotspots=SLOOP_HOTSPOTS,
 )
 
 

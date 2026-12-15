@@ -175,7 +175,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             (0, RAFT_TYPE, 20, 120), (1, SKIFF_TYPE, 30, 180), (2, SLOOP_TYPE, 40, 240),
         ):
             with self.subTest(boat=boat.key):
-                current_options = definitions.hotspot_options[type_id]
+                current_options = tuple(h.options for h in definitions.hotspots_by_type[type_id])
                 values = {}
                 varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
                 self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), 0)
@@ -194,10 +194,10 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         records = {}
-        for type_id, hotspots in definitions.hotspot_options.items():
+        for type_id, hotspots in definitions.hotspots_by_type.items():
             records[type_id] = []
-            for options in hotspots:
-                facilities = [definitions.facilities[row_id] for row_id in options]
+            for hotspot in hotspots:
+                facilities = [definitions.facilities[row_id] for row_id in hotspot.options]
                 records[type_id].append([
                     (facility.dbrow_id, facility.loc_id, facility.materials, facility.con_req,
                      facility.sail_req, facility.name, facility.subtype)

@@ -100,6 +100,7 @@ class SailingBoardingTests(unittest.TestCase):
             gangplank._set_aboard_varbits(
                 session, 387, RAFT_TYPE, self.dock, data_slot=slot,
                 boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
+                facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0),)),
                 hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
             )
 
@@ -114,7 +115,8 @@ class SailingBoardingTests(unittest.TestCase):
                                   _shipyard_boat_slot=2)
         server = SimpleNamespace(
             sailing_boat_definitions={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
-            sailing_facility_definitions=SimpleNamespace(options_for=lambda key: ((1, 2), (3,))),
+            sailing_facility_definitions=SimpleNamespace(hotspots_for=lambda key: (
+                SimpleNamespace(options=(1, 2)), SimpleNamespace(options=(3,)))),
         )
         with ExitStack() as stack:
             for name in ("_set_varbit", "_flush_varps", "if_open_main_modal",
@@ -124,6 +126,20 @@ class SailingBoardingTests(unittest.TestCase):
             shipyard._handle_schematics_open(session, {}, server)
             set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
             shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
+
+    def test_placeholder_click_uses_only_the_selected_hulls_hotspots(self):
+        session = SimpleNamespace(username="Fixture", _shipyard_active=True,
+                                  _shipyard_boat_type=SKIFF_TYPE, _shipyard_boat_slot=2)
+        facilities = SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=3, loc_id=123),))
+        server = SimpleNamespace(sailing_facility_definitions=facilities)
+        with (patch.object(shipyard, "_open_customisation") as open_modal,
+              patch.object(shipyard, "queue_action") as queue):
+            shipyard._handle_placeholder_click(session, {"id": 124}, server)
+            open_modal.assert_not_called()
+            queue.assert_not_called()
+            shipyard._handle_placeholder_click(session, {"id": 123}, server)
+            open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 3, 1, server)
+            queue.assert_called_once()
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest

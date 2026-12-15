@@ -4,17 +4,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from api.sailing.facility_definitions import SailingFacilityDefinition
+from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
 from content.skills.sailing import sailing_shipyard as shop
-from content.skills.sailing.sailing_defs import HotspotDef, boat_slot_varbit, hotspot_varbit, _SLOT_OWNED
+from content.skills.sailing.sailing_defs import boat_slot_varbit, hotspot_varbit, _SLOT_OWNED
 from engine.game.inv import INV_INVENTORY, get_inv
 
 
 class PlacementEditTests(unittest.TestCase):
     def setUp(self):
-        self.model = SimpleNamespace(key="fixture", subscene_base=(100, 200), stats={},
-                                     hotspots=(HotspotDef(0, 123, 103, 201, 1, 1, 0),))
+        self.model = SimpleNamespace(key="fixture", subscene_base=(100, 200), stats={})
+        hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
         self.region = SimpleNamespace(base_x=6400, base_z=64)
         self.key = hotspot_varbit(2, 0)
         self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1,
@@ -27,6 +27,8 @@ class PlacementEditTests(unittest.TestCase):
         self.old = SailingFacilityDefinition(200, (124,), (), 1, 1, "Old fixture", 0)
         self.new = SailingFacilityDefinition(201, (125,), ((100, 3),), 20, 20, "New fixture", 0)
         repo = Mock()
+        repo.hotspots_for.return_value = (hotspot,)
+        repo.get_hotspot.side_effect = lambda _, index: hotspot if index == 0 else None
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
         repo.get_facility.side_effect = lambda _, hotspot, option: (self.old, self.new)[option]
         self.server = SimpleNamespace(sailing_facility_definitions=repo)

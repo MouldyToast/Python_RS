@@ -188,7 +188,7 @@ def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions
         x, z = instance_coord(boat_type, region, loc.x, loc.z)
         locs[x, z, loc.level, loc.shape] = replace(loc, x=x, z=z)
 
-    for hotspot in boat_type.hotspots:
+    for hotspot in facility_definitions.hotspots_for(boat_type.key):
         value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
         if value <= 0:
             continue
