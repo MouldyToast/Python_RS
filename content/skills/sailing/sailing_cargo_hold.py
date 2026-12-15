@@ -71,9 +71,10 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, if_set_events, if_set_text,
     mes, run_client_script, count_dialog,
 )
-from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
+from api.sailing.cargo import (
+    COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, active_cargo_capacity, cargo_inventory_id,
+)
 from api.sailing.charting_tables import ChartToolSlot
-from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY
 from engine.game.inv import (
     get_inv, _get_inv, inv_add,
     inv_send,

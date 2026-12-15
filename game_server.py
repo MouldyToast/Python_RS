@@ -523,7 +523,7 @@ class GameServer:
         from api.sailing.boat_collision import BoatHull
         from api.sailing.boat_shop import load_boat_stock
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
-        from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+        from api.sailing.cargo import load_cargo_hold_loc_ids, load_sailing_cargo_whitelist
         from api.sailing.charting_tables import load_sailing_charting_tables, load_spyglass_views
         from api.sailing.crew_tables import load_sailing_crew_tables
         from api.sailing.port_task_tables import load_sailing_port_task_tables
@@ -866,7 +866,6 @@ class GameServer:
         # their current variant using player varbit/varp values.
         from api.parsers.multiloc_builder import build_multiloc_table
         self.interactions._multiloc_table = build_multiloc_table(self.loc_world.loc_types)
-        from api.sailing.cargo import load_cargo_hold_loc_ids
         self.sailing_cargo_hold_loc_ids = load_cargo_hold_loc_ids(
             self.sailing_facility_definitions, self.loc_world.loc_types,
             self.interactions._multiloc_table)

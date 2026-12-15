@@ -12,8 +12,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output
 from content.interfaces import welcome_screen
-from api.sailing.cargo import INV_CARGO_HOLD
-from api.sailing.cargo_whitelist import SailingCargoWhitelist
+from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets

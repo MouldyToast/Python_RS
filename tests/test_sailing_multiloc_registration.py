@@ -75,27 +75,28 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
             world.loc_angles.clear()
             world.loc_angles[x, z, 0, parent] = (10, 0)
             for state in (0, 1):
-                with self.subTest(parent=parent, carrying=state):
-                    visible = self.transforms[parent][2][state]
-                    self.assertTrue(bus.contains("loc_op1", visible))
-                    session.varps.get_varbit.side_effect = lambda key: (
-                        state if key == refs.varbits.sailing_carrying_cargo else 0)
-                    info = {"id": parent, "x": x, "z": z, "subop": 0}
-                    with (patch.object(dispatcher, "_walk_to_loc"),
-                          patch("api.player_output.ui_api.clear_pending_action")):
-                        dispatcher._handle_locobj(session, "loc", 1, info)
-                    self.assertEqual(info["id"], visible)
-                    self.assertEqual(info["base_id"], parent)
-                    with (patch("engine.interact.interaction_processor.process_movement"),
-                          patch.object(hold, "open_cargo_hold") as opened,
-                          patch.object(tasks, "deposit_carried_cargo") as deposited):
-                        process_interaction(session, None, bus, 1)
-                        if state == 0:
-                            opened.assert_called_once_with(session, server)
-                            deposited.assert_not_called()
-                        else:
-                            deposited.assert_called_once_with(session, server)
-                            opened.assert_not_called()
+                visible = self.transforms[parent][2][state]
+                for click in (parent, visible):
+                    with self.subTest(parent=parent, carrying=state, clicked=click):
+                        self.assertTrue(bus.contains("loc_op1", visible))
+                        session.varps.get_varbit.side_effect = lambda key: (
+                            state if key == refs.varbits.sailing_carrying_cargo else 0)
+                        info = {"id": click, "x": x, "z": z, "subop": 0}
+                        with (patch.object(dispatcher, "_walk_to_loc"),
+                              patch("api.player_output.ui_api.clear_pending_action")):
+                            dispatcher._handle_locobj(session, "loc", 1, info)
+                        self.assertEqual(info["id"], visible)
+                        self.assertEqual(info["base_id"], parent)
+                        with (patch("engine.interact.interaction_processor.process_movement"),
+                              patch.object(hold, "open_cargo_hold") as opened,
+                              patch.object(tasks, "deposit_carried_cargo") as deposited):
+                            process_interaction(session, None, bus, 1)
+                            if state == 0:
+                                opened.assert_called_once_with(session, server)
+                                deposited.assert_not_called()
+                            else:
+                                deposited.assert_called_once_with(session, server)
+                                opened.assert_not_called()
 
     def test_invalid_packed_hold_transform_is_rejected_not_substituted(self):
         transforms = dict(self.transforms)

@@ -18,8 +18,7 @@ from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_defini
 from api.sailing.boat_health import store_boat_hp, stored_max_hp_varbit
 from api.sailing.appearance_tables import load_sailing_appearance_tables
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
-from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
-from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, load_sailing_cargo_whitelist
 from api.sailing.boat_scene import dock_pose
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DOCK_LIST, load_sailing_dock_definitions, validate_shipwright_npcs
 from api.sailing.facility_definitions import load_sailing_facility_definitions
