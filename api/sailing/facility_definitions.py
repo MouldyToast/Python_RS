@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository
-from api.sailing.build_requirements import sailing_requirements
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
+from api.skills.build_requirements import BuildRequirements
+from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
 
 HOTSPOT_TABLE = 175
 FACILITY_TABLE = 176
@@ -24,6 +25,11 @@ FACILITY_CONSTRUCTION = 13
 FACILITY_MATERIALS = 17
 FACILITY_STATS = 20
 CARGO_HOLD_SIZE = 28
+
+
+def sailing_requirements(sailing, construction, materials, required_unlocks=()):
+    return BuildRequirements(((STAT_SAILING, sailing), (STAT_CONSTRUCTION, construction)),
+                             materials, required_unlocks)
 
 
 @dataclass(frozen=True)

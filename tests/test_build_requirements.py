@@ -7,7 +7,6 @@ from api.skills.build_requirements import BuildRefusal, BuildRequirements
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_part_definitions import SailingPartDefinition
 from api.sailing.facility_definitions import SailingFacilityDefinition
-from api.sailing.mast_definitions import SailingMastDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import boat_slot_varbit, _SLOT_OWNED
@@ -39,8 +38,6 @@ class BuildRequirementsTests(unittest.TestCase):
             SailingFacilityDefinition(1, (2,), ((100, 2),), 25, 20, "Fixture facility", 0,
                                       required_unlocks=(55,)),
             SailingPartDefinition(1, 20, 25, ((100, 2),), 0, required_unlocks=(55,)),
-            SailingMastDefinition(1, "Fixture mast", 20, 25, 0, 1, 0, 0, ((100, 2),), 2, 3, 0, (0, 0, 1, 10, 0),
-                                  required_unlocks=(55,)),
         )
         for option in options:
             self.assertEqual(option.build_requirements, fixture)
@@ -54,13 +51,14 @@ class BuildRequirementsTests(unittest.TestCase):
         inv[0] = (100, 2)
         option = SailingPartDefinition(1, 20, 25, ((100, 2),), 0, required_unlocks=(55,))
         # The requirement is attached to the record rather than the part's name.
+        parts = Mock()
         with (patch.object(shop, "mes") as message, patch.object(shop, "run_client_script"),
-              patch.object(shop, "inv_send") as send, patch.object(shop, "fit_boat_part_models") as fit):
-            shop._build_part(session, object(), 2, "hull", 1, option, object(), object())
+              patch.object(shop, "inv_send") as send):
+            shop._build_part(session, object(), 2, "hull", 1, option, parts, object())
         self.assertIn("read the relevant schematic", message.call_args.args[1])
         self.assertEqual(inv[0], (100, 2))
         send.assert_not_called()
-        fit.assert_not_called()
+        parts.spec_for.assert_not_called()
 
 
 class RecipeUnlockTests(unittest.TestCase):

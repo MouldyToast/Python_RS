@@ -5,10 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.boat_definitions import SailingBoatDefinition
-from api.sailing.boat_part_definitions import SailingBoatParts, SailingPartDefinition
+from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
-from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
-from api.sailing.mast_definitions import SailingMastDefinition, fit_sail_model
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
@@ -139,7 +137,9 @@ class SailingBoardingTests(unittest.TestCase):
                 session, 387, RAFT_TYPE, self.dock, data_slot=slot, name_word_limits=(0, 200, 100),
                 boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
                 facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0, options=tuple(range(16))),)),
-                hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+                fitted_parts=SimpleNamespace(
+                    tier=lambda _: 0, stats=lambda: BoatStats(20, 0, 192, 320, 64, 20, 0, 0, 0, 0),
+                ),
             )
 
         set_varp.assert_any_call(session, gangplank.VP_SIDEPANEL_BOAT_TYPE, 9999)
@@ -303,24 +303,30 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20, (3843, 6459, 1, 10, 0))
-            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85, (3843, 6459, 1, 10, 0))
-            owner.varps.get_varbit.return_value = 0
-            hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
+            wooden = SailingPartDefinition(
+                8299, 1, 1, (), 20, loc_id=59530, placement=(3843, 6459, 1, 10, 0),
+                cloth_loc_id=29506, boost_ticks=20,
+            )
+            camphor = SailingPartDefinition(
+                8303, 68, 60, (), 85, loc_id=59534, placement=(3843, 6459, 1, 10, 0),
+                cloth_loc_id=29507, extra_acceleration=64, boost_ticks=30, storm_resistance=2,
+            )
             helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554, placement=(3843, 6460, 1, 10, 0))
-            hull = SailingPartDefinition(8264, 1, 1, (), 19)
+            hull = SailingPartDefinition(8264, 1, 1, (), 19, hitpoints=20, base_speed=256, speed_cap=320)
             pattern = SailingPartDefinition(16257, 1, 1, (), 0, loc_id=29506, placement=(3843, 6461, 1, 10, 0))
-            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,)})
-            server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
-                                     sailing_appearance_tables=SimpleNamespace(name_word_limits=(0, 200, 100)),
-                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
-                                     sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,),
+                                      "sails": (wooden,) * 4 + (camphor,), "trim": (), "flag": (), "brazier": ()})
+            server = SimpleNamespace(
+                world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats,
+                sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
+                sailing_appearance_tables=SimpleNamespace(name_word_limits=(0, 200, 100)),
+            )
 
             owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
             gangplank._board_tick1(owner, server)
             self.assertEqual(self.record.state.acceleration, 128)
             self.assertEqual(self.record.state.max_speed, 256)
-            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
+            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["fitted_parts"].tier("sails"), 4)
             self.assertIs(gangplank._set_aboard_varbits.call_args.kwargs["boat_definition"], self.boats[0])
             self.assertIs(owner.sailing_region, self.record.region)
             self.assertEqual(tracker.own_index, 1024)
@@ -339,8 +345,7 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertIs(live[1024], replacement)
             self.assertIsNone(tracker.own_index)
             self.assertEqual(owner.worldentity_ride[0], 1026)
-            from api.sailing.boat_part_definitions import fit_boat_part_models
-            fitted = fit_boat_part_models(fit_sail_model(RAFT_TYPE, camphor, pattern), parts, owner.varps, 1)
+            fitted = parts.spec_for(RAFT_TYPE, parts.fitted(owner.varps, 1))
             self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
             alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(

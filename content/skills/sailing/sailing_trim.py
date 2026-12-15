@@ -25,7 +25,7 @@ from engine.game.player_queue import queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
 from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block as _we_sail_block
-from api.sailing.mast_definitions import fitted_mast
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from content.skills.sailing.sailing_helm import sail_loop
 
 from content.skills.sailing.sailing_defs import (
@@ -140,8 +140,8 @@ def handle_trim(session, info, server):
     if not getattr(session, "_trim_gust_active", False):
         return  # no gust active — op shouldn't be available
 
-    _, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key,
-                          getattr(session, "sailing_data_slot", 1))
+    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    _, mast = parts.fitted_part(session.varps, getattr(session, "sailing_data_slot", 1), "sails")
     sail = boat_type.sail
     cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = False

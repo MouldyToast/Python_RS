@@ -273,7 +273,7 @@ def barracuda_by_location(x: int, z: int) -> dict:
 # SPEED BOOST / LUFF SYSTEM
 #
 # Triggered by the sails facility or stored wind motes.
-# Duration depends on the fitted mast (see api/sailing/mast_definitions.py).
+# Duration depends on the fitted mast (see api/sailing/boat_part_definitions.py).
 # ═══════════════════════════════════════════════════════════════════
 
 LUFF_SPRITE_ID = 7075

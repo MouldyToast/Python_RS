@@ -34,7 +34,7 @@ class OwnedSlotTests(unittest.TestCase):
 
 class ShipyardServiceTests(unittest.TestCase):
     def setUp(self):
-        self.model = SimpleNamespace(key="fixture", stats={})
+        self.model = SimpleNamespace(key="raft", stats={})
         self.owned = boat_slot_varbit(2, _SLOT_OWNED)
         self.hp = stored_boat_hp_varbit(2)
         self.bits = {self.owned: 1, self.hp: 10, stored_boat_hp_varbit(1): 5}
@@ -52,8 +52,12 @@ class ShipyardServiceTests(unittest.TestCase):
                 set_varp=self.varps.__setitem__,
             ),
         )
+        self.part_stats = SimpleNamespace(hitpoints=25)
+        parts = Mock()
+        self.fitted = parts.fitted
+        self.fitted.return_value.stats.return_value = self.part_stats
         self.server = SimpleNamespace(
-            sailing_hull_keel_definitions=object(),
+            sailing_boat_parts={0: parts},
             sailing_boat_stock=(BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),),
         )
         self.inventory = get_inv(self.session, INV_INVENTORY)
@@ -67,8 +71,6 @@ class ShipyardServiceTests(unittest.TestCase):
         stack.enter_context(patch("api.player_output.ui_api.mes"))
         self.overlay = stack.enter_context(patch("api.player_output.ui_api._open_sub"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
-        self.fitted = stack.enter_context(patch.object(
-            shop, "fitted_hull_keel", return_value=SimpleNamespace(hitpoints=25)))
         stack.enter_context(patch.object(shop, "if_open_main_side_pair",
             side_effect=lambda session, main, side, **kw:
                 setattr(session, "open_modal_ifaces", [main, side])))
@@ -278,14 +280,16 @@ class ShipyardServiceTests(unittest.TestCase):
         from api.cache.catalog_tables import read_catalog_tables
         from api.cache.db_repository import DbRepository
         from api.sailing.boat_definitions import load_sailing_boat_definitions
+        from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.boat_shop import load_boat_stock
 
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
-        stock = load_boat_stock(db, read_catalog_tables(db, 39, 40, 41),
-                                load_sailing_boat_definitions(db))
+        boats = load_sailing_boat_definitions(db)
+        stock = load_boat_stock(db, read_catalog_tables(db, 39, 40, 41), boats)
         self.server.sailing_boat_stock = stock
+        self.server.sailing_boat_parts = load_sailing_boat_parts(db, boats)
         index = next(i for i, entry in enumerate(stock) if entry.type_id == 1)
         entry = stock[index]
         self.inventory[0] = (shop.OBJ_COINS, entry.cost)
@@ -297,6 +301,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertIsNone(self.inventory[0])
         self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], entry.type_id)
+        self.assertEqual(self.bits[stored_boat_hp_varbit(1)], 80)
         boat = get_sailing_state(self.session).boats[1]
         self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", dock.name)))
 
@@ -350,7 +355,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory[0] = (shop.OBJ_COINS, 2000)
         self.dialog.reset_mock()
         confirm = self.confirm()
-        self.fitted.return_value.hitpoints = 30
+        self.part_stats.hitpoints = 30
         confirm(2)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2000))
         self.assertEqual(self.bits.get(shop.VB_REPAIR_WARNING_DISMISSED, 0), 0)

@@ -31,12 +31,11 @@ class SailingSidepanelTests(TestCase):
             heavy_ranged_def=15, std_ranged_def=16, light_ranged_def=17, defence=18,
         )
         session = SimpleNamespace(sailing_boat_type=replace(RAFT_TYPE, stats=stats))
-        mast = SimpleNamespace(boost_ticks=21, acceleration=22)
-        hull_keel = SimpleNamespace(armour=23, base_speed=24, speed_cap=25)
+        fitted = SimpleNamespace(boost_ticks=21, acceleration=22, armour=23, base_speed=24, speed_cap=25)
         with (patch.object(gangplank, "_set_varp") as varp,
               patch.object(gangplank, "_set_varbit") as varbit,
               patch.object(gangplank, "_flush_varps") as flush):
-            gangplank._board_stats_block(session, mast, hull_keel)
+            gangplank._board_stats_block(session, fitted)
         self.assertEqual(varp.call_args_list, [
             call(session, gangplank.VP_SIDEPANEL_BOAT_DEFENCE, 1),
             call(session, gangplank.VP_SIDEPANEL_STAB_DEF, stats.stab_def),
@@ -46,12 +45,12 @@ class SailingSidepanelTests(TestCase):
             call(session, gangplank.VP_SIDEPANEL_STD_RANGE, stats.std_ranged_def),
             call(session, gangplank.VP_SIDEPANEL_LIGHT_RANGE, stats.light_ranged_def),
             call(session, gangplank.VP_SIDEPANEL_MAGIC_DEF, stats.magic_def),
-            call(session, gangplank.VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour),
+            call(session, gangplank.VP_SIDEPANEL_BOAT_ARMOUR, fitted.armour),
             call(session, gangplank.VP_SIDEPANEL_BOAT_DEFENCE, stats.defence),
         ])
-        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
-        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
-        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_BASESPEED, fitted.base_speed)
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_SPEEDCAP, fitted.speed_cap)
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_ACCELERATION, fitted.acceleration)
         flush.assert_called_once_with(session)
 
     def test_boarding_and_guest_use_the_owners_range(self):

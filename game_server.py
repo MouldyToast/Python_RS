@@ -529,8 +529,6 @@ class GameServer:
         from api.sailing.port_task_tables import load_sailing_port_task_tables
         from api.sailing.dock_definitions import load_sailing_dock_definitions, validate_shipwright_npcs
         from api.sailing.facility_definitions import load_sailing_facility_definitions
-        from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
-        from api.sailing.mast_definitions import load_sailing_mast_definitions
         self.world_entity_types = WorldEntityRepository(cache)
         # Fail before allocating any player scene if the configured cache
         # cannot support the server's registered boat scene descriptors.
@@ -556,10 +554,6 @@ class GameServer:
             sailing_db, self.sailing_boat_definitions,
         )
         self.sailing_cargo_whitelist = load_sailing_cargo_whitelist(sailing_db)
-        self.sailing_mast_definitions = load_sailing_mast_definitions(sailing_db, self.sailing_boat_definitions)
-        self.sailing_hull_keel_definitions = load_sailing_hull_keel_definitions(
-            sailing_db, self.sailing_boat_definitions,
-        )
         self.sailing_boat_parts = load_sailing_boat_parts(sailing_db, self.sailing_boat_definitions)
         del sailing_db
         self.revision = revision
