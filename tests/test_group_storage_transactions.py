@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
+from api.bank import bank_transactions
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
@@ -181,7 +182,7 @@ class GroupStorageTests(unittest.TestCase):
         self.storage[:] = [(COINS, 1)] * self.storage.size
         self.storage[1] = (SHARK, 4)
         self.backpack[0], self.backpack[2], self.backpack[4] = (379, 1), (SHARK, 1), (COINS, 5)
-        self.player.varps.set_varp(bank.VARP_BANK_LOCKED_SLOTS, 1 << 2)
+        self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1 << 2)
         banking._on_group_deposit_inv(self.player, self.server)
         self.assertEqual(self.effects.mock_calls, [
             call.message(self.player, "You don't have enough space in your group storage."),

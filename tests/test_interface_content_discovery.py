@@ -11,7 +11,7 @@ from api.plugins import load_api_plugins
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
-from content.interfaces.bank import bank, deposit_box, group_storage
+from content.interfaces.bank import bank, deposit_box, group_storage, slot_locks
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -56,6 +56,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             bank.COMP_BANK_ITEMS,
             bank.COMP_SIDE_ITEMS,
             deposit_box.COMP_BOX_INVENTORY,
+            slot_locks.COMP_LOCKS_SLOTS,
+            slot_locks.COMP_LOCKS_IGNORE,
+            slot_locks.COMP_LOCKS_EXTRAOPTIONS,
             group_storage.COMP_GROUP_ITEMS,
             group_storage.COMP_GROUP_SIDE_ITEMS,
             item_picker.CANVAS,

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch, call
 
-from api.bank import bank_item_forms, bank_storage
+from api.bank import bank_item_forms, bank_storage, bank_transactions
 from api.mechanics.service_payment import pay_service_fee
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
@@ -39,7 +39,7 @@ class BankStorageTests(unittest.TestCase):
         store.defs[banking.VARBIT_CURRENT_TAB] = (115, 4, 7)
         store.defs[banking.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
         store.defs[banking.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
-        store.defs[banking.VARBIT_LOCKS_IGNORE] = (banking.VARP_BANK_LOCKED_SLOTS, 30, 30)
+        store.defs[bank_transactions.VARBIT_LOCKS_IGNORE] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 30, 30)
         self.player = Player(username="Banker", varps=PlayerVarps(store))
         self.bank = get_inv(self.player, INV_BANK)
 
@@ -175,7 +175,7 @@ class BankStorageTests(unittest.TestCase):
             backpack[slot] = (SHARK, 1)
         self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
         # Bulk locks do not block an explicit clicked-slot deposit.
-        self.player.varps.set_varp(banking.VARP_BANK_LOCKED_SLOTS, 1 << 5)
+        self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1 << 5)
         effects = Mock()
         with patch.multiple(banking, inv_send=effects.send, mes=effects.message,
                             _refresh_side_ops=effects.refresh):
@@ -257,7 +257,7 @@ class BankStorageTests(unittest.TestCase):
         backpack[1] = (NOTE, 4)
         backpack[2] = (379, 1)
         backpack[3] = (COINS, 5)
-        self.player.varps.set_varp(banking.VARP_BANK_LOCKED_SLOTS, 1)
+        self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1)
         effects = Mock()
         with patch.multiple(banking, inv_send=effects.send, mes=effects.message,
                             _refresh_side_ops=effects.refresh):
@@ -278,7 +278,7 @@ class BankStorageTests(unittest.TestCase):
                 call.message(self.player, "You have nothing to deposit."),
             ])
             effects.reset_mock()
-            self.player.varps.set_varbit(banking.VARBIT_LOCKS_IGNORE, 1)
+            self.player.varps.set_varbit(bank_transactions.VARBIT_LOCKS_IGNORE, 1)
             banking._on_deposit_inventory(self.player, self.server)
         self.assertEqual(effects.mock_calls, [
             call.send(self.player, backpack), call.send(self.player, self.bank),
@@ -288,7 +288,7 @@ class BankStorageTests(unittest.TestCase):
         self.assertTrue(backpack.is_empty())
 
     def test_worn_single_and_looting_bag_bulk_do_not_inherit_backpack_locks(self):
-        self.player.varps.set_varp(banking.VARP_BANK_LOCKED_SLOTS, 1)
+        self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1)
         worn = get_inv(self.player, INV_WORN)
         bag = get_inv(self.player, INV_LOOTING_BAG)
         charged = item_stack(1323, 1, {"charges": 17})
@@ -368,7 +368,7 @@ class BankStorageTests(unittest.TestCase):
         ])
 
     def test_bulk_worn_deposit_refreshes_equipment_only_after_bank_send(self):
-        self.player.varps.set_varp(banking.VARP_BANK_LOCKED_SLOTS, 1)
+        self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1)
         self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
         worn = get_inv(self.player, INV_WORN)
         charged = item_stack(1323, 1, {"charges": 31})

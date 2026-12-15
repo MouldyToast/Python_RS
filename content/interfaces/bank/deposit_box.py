@@ -19,6 +19,7 @@ from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import count_dialog, if_open_main_modal, if_set_events
 from api.script.script_dsl import on_if_button_id, on_if_drag, on_op_loc_generic
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv, inv_send
+from . import slot_locks
 from .bank_controls import _ALL, _DIALOG_TITLE, _OP_SLOTS, _examine, _ops
 
 logger = logging.getLogger("rsprox.content.bank")
@@ -35,9 +36,6 @@ class DepositBoxActions:
     side_extra_op: Callable
     refresh_side_ops: Callable
     drag_side_grid: Callable
-    locks_button: Callable
-    locking_active: Callable
-    toggle_slot_lock: Callable
     setting_toggle: Callable
 
 
@@ -160,8 +158,8 @@ def _on_box_grid_op(session, server, equip_ctx, op, sub, actions):
     if op == BOX_OP_EXAMINE:
         # [proc,bank_depositbox_drawslot] gates on the same ~script7795
         # as bankside, so both grids gain locking together.
-        if actions.locking_active(session):
-            actions.toggle_slot_lock(session, sub)
+        if slot_locks._locking_active(session):
+            slot_locks._toggle_slot_lock(session, sub)
             return
         _examine(session, server, _get_inv(session), sub)
         return
@@ -285,7 +283,7 @@ def register_handlers(bus, server, equip_ctx, actions):
                             f"'Empty containers' not implemented"))
     on_if_button_id(bus, IFACE_DEPOSITBOX, COMP_BOX_LOCK_MENU,
                     lambda session, op=1, **_:
-                        actions.locks_button(session, op, COMP_BOX_POPUP))
+                        slot_locks._on_locks_button(session, op, COMP_BOX_POPUP))
 
     on_if_drag(bus, "bank_depositbox:inventory",
                "bank_depositbox:inventory",
