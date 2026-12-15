@@ -89,10 +89,6 @@ CS2_PVP_ICONS           = refs.client_scripts.pvp_icons_comlevelrange
 
 OBJ_COINS     = 995
 
-# Multiloc-resolved ledger variants (all 23 dock ledgers resolve to these)
-LOC_LEDGER_WITHDRAW = 60320   # dock_loading_bay_ledger_table_withdraw
-LOC_LEDGER_DEPOSIT  = 60321   # dock_loading_bay_ledger_table_deposit
-
 # Chat left (NPC dialog) components
 IF_CHAT_LEFT            = refs.interfaces.chat_left
 COMP_CHAT_LEFT_HEAD     = refs.components.chat_left_head
@@ -820,12 +816,7 @@ def _task_coin_reward(level: int) -> int:
 # ═══════════════════════════════════════════════════════════════════
 
 def _on_ledger_click(session, dispatcher, info, server, **_):
-    """oploc1 handler for resolved ledger variants (60320/60321).
-
-    All dock ledgers are multilocs resolving to these two variants.
-    info["base_id"] holds the dock-specific base loc (60322, 60324, ...)
-    which maps to the dock in _DOCK_BY_LEDGER.
-    """
+    """Handle either packed ledger op1; the placed parent identifies the dock."""
     from api.player_output.ui_api import mes
     from engine.game.inv import get_inv
 
@@ -908,15 +899,13 @@ def register_tasks(bus, server):
                     _on_task_board_click)
     on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
 
-    # Ledger loc clicks — all dock ledgers are multilocs that resolve
-    # to 60320 (withdraw) or 60321 (deposit).  Register for the two
-    # resolved variants; the handler reads info["base_id"] for the dock.
+    # Register the packed variants; the placed parent identifies the dock.
     _ledger_handler = (
         lambda session, dispatcher, info, _s=server, **kw:
             _on_ledger_click(session, dispatcher, info, _s, **kw)
     )
-    bus.subscribe("loc_op1", LOC_LEDGER_WITHDRAW, _ledger_handler)
-    bus.subscribe("loc_op1", LOC_LEDGER_DEPOSIT, _ledger_handler)
+    for loc_id in sorted(server.sailing_ledger_loc_ids):
+        bus.subscribe("loc_op1", loc_id, _ledger_handler)
 
     # Pausebutton handlers
     register_pausebutton_handler(IF_CHAT_LEFT, _on_chat_left_continue)

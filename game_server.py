@@ -876,6 +876,10 @@ class GameServer:
         self.sailing_cargo_hold_loc_ids = load_cargo_hold_loc_ids(
             self.sailing_facility_definitions, self.loc_world.loc_types,
             self.interactions._multiloc_table)
+        from api.sailing.dock_definitions import DOCK_LIST
+        from api.sailing.port_task_tables import load_ledger_loc_ids
+        self.sailing_ledger_loc_ids = load_ledger_loc_ids(
+            DOCK_LIST, self.loc_world.loc_types, self.interactions._multiloc_table)
 
         # Reinit resolver now that entity_defs exists (for npc/obj/loc syms)
         if self.dumps_loader is not None:

@@ -31,7 +31,8 @@ class TaskLifecycleTests(unittest.TestCase):
                                        by_row={101: self.task, 102: self.other},
                                        rows_by_starting_port={30: (101, 102)},
                                        cargo_item_ids=frozenset({700, 701}))
-        self.server = SimpleNamespace(sailing_port_task_tables=self.catalog)
+        self.server = SimpleNamespace(sailing_port_task_tables=self.catalog,
+                                      sailing_ledger_loc_ids=frozenset({1234, 1235}))
         self.worn = get_inv(self.session, tasks.INV_WORN)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]

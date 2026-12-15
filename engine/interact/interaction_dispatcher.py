@@ -304,21 +304,37 @@ class InteractionDispatcher:
                     f"{info['id']} — no variant for current var value")
                 return
         elif kind == "loc":
-            # A dynamic loc can send the variant ID directly after a door opens.
-            base_loc_by_variant = getattr(self, "_resolved_to_base", None)
-            if base_loc_by_variant is None:
-                base_loc_by_variant = {}
-                for placed_target_id, (
-                    _var_kind, _var_id, variants, default_variant_id,
-                ) in self._multiloc_table.items():
-                    for _var_value, variant_id in variants.items():
-                        base_loc_by_variant[variant_id] = placed_target_id
-                    if default_variant_id is not None:
-                        base_loc_by_variant[default_variant_id] = placed_target_id
-                self._resolved_to_base = base_loc_by_variant
-            placed_loc_id = base_loc_by_variant.get(info["id"])
-            if placed_loc_id is not None:
-                info["base_id"] = placed_loc_id
+            # A visible variant may belong to multiple placed parents (all
+            # dock ledgers, for example). Resolve by the clicked placement,
+            # not by the last parent in the indexed transform table.
+            variant_parents = getattr(self, "_variant_parents", None)
+            if variant_parents is None:
+                variant_parents = {}
+                for parent_id, (_, _, variants, fallback) in self._multiloc_table.items():
+                    for variant_id in {*variants.values(), fallback} - {None}:
+                        variant_parents.setdefault(variant_id, set()).add(parent_id)
+                self._variant_parents = variant_parents
+            candidates = variant_parents.get(info["id"], set())
+            if candidates:
+                world = getattr(self, "loc_world", None)
+                level = self._loc_target_level(session, info["x"])
+                def placed(loc_id):
+                    return world is not None and world.live_loc_is(
+                        info["x"], info["z"], level, loc_id)[0] is not None
+
+                if not placed(info["id"]):
+                    live = [parent for parent in candidates if placed(parent)]
+                    matches = [parent for parent in live
+                               if self._resolve_multiloc(session, parent) == info["id"]]
+                    if len(matches) == 1:
+                        info["base_id"] = matches[0]
+                    elif live or len(candidates) != 1:
+                        # A stale or ambiguous variant cannot select a port
+                        # or another interaction at an arbitrary parent.
+                        return
+                    else:
+                        # Preserve existing unindexed single-parent routing.
+                        info["base_id"] = next(iter(candidates))
         target_definition = getattr(self.defs, kind + "s").get(info["id"])
         name = target_definition.name if target_definition else f"{kind}_{info['id']}"
         # The client defaults ground item op 3 to Take even if the dump omits it.
