@@ -383,6 +383,7 @@ function closeSession(socket, failure) {
     currentScene?.dispose();
     currentScene = undefined;
     renderer.clearSceneFrame();
+    renderer.resetFollowFocal();
     currentPosition = undefined;
     visiblePlayers = [];
     visibleNpcs = new Map();

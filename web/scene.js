@@ -49,7 +49,8 @@ import { cancelPendingMapUploads } from "./render/render/streaming.js";
 import { mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
-import { cameraView, installOrbit } from "./camera.js";
+import { installOrbit } from "./camera.js";
+import { updateCameraFollow } from "./render/render/camera2.js";
 
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
@@ -981,10 +982,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : position;
         publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
             players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap, local);
-        const x = position.x - baseX, z = position.z - baseZ;
         const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
-        const target = [x - 31.5, y + 0.75, z - 31.5];
-        view = cameraView(controls.orbit, target, canvas.width / canvas.height);
+        // Grounding and projection use the player's actual drawn position.
+        // Only the horizontal camera focal point follows TSPS easing.
+        view = updateCameraFollow(renderer, controls.orbit, position, y, baseX, baseZ,
+            canvas.width / canvas.height, frameCycle);
         const eye = view.ray(0, 0).eye;
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
