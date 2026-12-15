@@ -47,6 +47,24 @@ def _set_varp(session, varp_id, value):
     session.varps.set_varp(varp_id, value)
 
 
+def supplemental_defence_varps(stats):
+    """Shared authored per-style defence projection, in existing write order."""
+    from content.skills.sailing.sailing_defs import (
+        VP_SIDEPANEL_STAB_DEF, VP_SIDEPANEL_SLASH_DEF, VP_SIDEPANEL_CRUSH_DEF,
+        VP_SIDEPANEL_HEAVY_RANGE, VP_SIDEPANEL_STD_RANGE,
+        VP_SIDEPANEL_LIGHT_RANGE, VP_SIDEPANEL_MAGIC_DEF,
+    )
+    return (
+        (VP_SIDEPANEL_STAB_DEF, stats.stab_def),
+        (VP_SIDEPANEL_SLASH_DEF, stats.slash_def),
+        (VP_SIDEPANEL_CRUSH_DEF, stats.crush_def),
+        (VP_SIDEPANEL_HEAVY_RANGE, stats.heavy_ranged_def),
+        (VP_SIDEPANEL_STD_RANGE, stats.std_ranged_def),
+        (VP_SIDEPANEL_LIGHT_RANGE, stats.light_ranged_def),
+        (VP_SIDEPANEL_MAGIC_DEF, stats.magic_def),
+    )
+
+
 def _flush_varps(session):
     """Flush all pending varp/varbit changes to the wire."""
     for prot, payload, desc in session.varps.flush_changed():

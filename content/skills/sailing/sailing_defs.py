@@ -343,7 +343,7 @@ def hotspot_varbit(slot: int, hotspot: int) -> int:
 
 
 # Animations to preload (from capture — 20 sea creature anims)
-PRELOAD_ANIMS = [
+PRELOAD_ANIMS = (
     13199, 13200,
     13202, 13203, 13205,
     13217, 13219,
@@ -353,22 +353,40 @@ PRELOAD_ANIMS = [
     13260, 13261,
     13265, 13266,
     13270, 13271,
-]
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # RAFT STATS
 # ═══════════════════════════════════════════════════════════════════
-RAFT_STATS = {
-    "stab_def": 24,
-    "slash_def": 11,
-    "crush_def": 6,
-    "magic_def": 9,
-    "heavy_ranged_def": 4,
-    "std_ranged_def": 13,
-    "light_ranged_def": 26,
-    "repairkits": 10,
-    "shipyard_fine_dz": 0,       # capture-confirmed baseline (handoff 2d)
-}
+@dataclass(frozen=True)
+class BoatSupplementalStats:
+    """Authored presentation stats, separate from the packed fitted-part stats.
+
+    TSPS 62775a1694d0: BoatParts.Sailing.js owns fitted stats;
+    Sidepanel.Sailing.js merges those with the type's supplemental stats.
+    Do not infer these defences or initial repair-kit display from packed
+    hull/keel columns.
+    """
+    stab_def: int
+    slash_def: int
+    crush_def: int
+    magic_def: int
+    heavy_ranged_def: int
+    std_ranged_def: int
+    light_ranged_def: int
+    defence: int | None = None
+    repairkits: int = 10
+
+
+RAFT_STATS = BoatSupplementalStats(
+    stab_def=24,
+    slash_def=11,
+    crush_def=6,
+    magic_def=9,
+    heavy_ranged_def=4,
+    std_ranged_def=13,
+    light_ranged_def=26,
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # SPEED SYSTEM
@@ -475,7 +493,7 @@ class BoatTypeDef:
     Stored on session as session.sailing_boat_type after boarding.
     Persisted by key so the login-aboard restore can reconstruct."""
     key: str                            # lookup key ("raft", "sloop", …)
-    stats: dict                         # hp, speed, defences
+    stats: BoatSupplementalStats        # authored defences and repair-kit display
     deck_locs: list                     # List[DeckLoc]
     base_template_zone: Tuple[int, int] # tier-zero source zone
     subscene_size: Tuple[int, int]      # (zones_x, zones_z)
@@ -485,10 +503,12 @@ class BoatTypeDef:
     hp_npc_index: int                   # client npc slot
     we_type_id: int                     # cache worldentity type
     boat_name: Tuple[int, int]          # (name_2, name_3) varbit values
-    preload_anims: list                 # List[int] — sea creature seqs
-    synth_board: int                    # boarding / disembarking synth
     sail: SailConfig
     helm: HelmConfig
+    preload_anims: tuple[int, ...] = PRELOAD_ANIMS
+    synth_board: int = SYNTH_BOARD
+    dock_fine_offset: Tuple[int, int] = (0, 0)
+    shipyard_fine_offset: Tuple[int, int] = (0, 0)
     # Template tile of the helm LOC. The raft boards ON its helm tile
     # (board_dest == helm) and the helm code inherited that
     # coincidence; the skiff boards at (3844,6452) while its helm loc
@@ -581,8 +601,6 @@ RAFT_TYPE = BoatTypeDef(
     hp_npc_index=BOAT_HP_NPC_INDEX,                      # 42480
     we_type_id=BOAT_WE_TYPE_ID,                          # 1
     boat_name=(55, 6),
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=SYNTH_BOARD,                              # 10754
     sail=RAFT_SAIL,
     helm=RAFT_HELM,
 )
@@ -605,20 +623,16 @@ SKIFF_DECK_LOCS = [
     DeckLoc(32545, 3845, 6453, 1, 22, 0, 0),         # invisible_nonblocking
 ]
 
-SKIFF_STATS = {
-    "defence": 10,
-    "stab_def": 26,
-    "slash_def": 19,
-    "crush_def": 13,
-    "magic_def": 16,
-    "heavy_ranged_def": 8,
-    "std_ranged_def": 17,
-    "light_ranged_def": 28,
-    "repairkits": 10,
-    "dock_fine_dx": 128,         # capture: skiff moors +1 tile out
-    "shipyard_fine_dx": 128,       # east/west fine offset — tune in-game (128 = 1 tile)
-    "shipyard_fine_dz": 0,    # estimate, handoff 2d range -256..-384 — tune in-game
-}
+SKIFF_STATS = BoatSupplementalStats(
+    defence=10,
+    stab_def=26,
+    slash_def=19,
+    crush_def=13,
+    magic_def=16,
+    heavy_ranged_def=8,
+    std_ranged_def=17,
+    light_ranged_def=28,
+)
 
 SKIFF_SAIL = SailConfig(
     opflags_down=0b10,
@@ -675,8 +689,8 @@ SKIFF_TYPE = BoatTypeDef(
     hp_npc_index=35302,
     we_type_id=2,                                        # worldentity_2
     boat_name=(122, 19),
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=10754,
+    dock_fine_offset=(128, 0),       # existing capture-backed dock offset
+    shipyard_fine_offset=(128, 0),   # existing estimate; check in-game
     sail=SKIFF_SAIL,
     helm=SKIFF_HELM,
 )
@@ -711,20 +725,16 @@ SLOOP_DECK_LOCS = [
     DeckLoc(58568, 3844, 6441, 1, 22, 0, 0),         # randomsound_waves
 ]
 
-SLOOP_STATS = {
-    "defence": 15,
-    "stab_def": 28,
-    "slash_def": 27,
-    "crush_def": 20,
-    "magic_def": 23,
-    "heavy_ranged_def": 12,
-    "std_ranged_def": 21,
-    "light_ranged_def": 30,
-    "repairkits": 10,
-    "dock_fine_dx": 192,
-    "shipyard_fine_dx": 256,       # east/west fine offset — tune in-game (128 = 1 tile)
-    "shipyard_fine_dz": 0,    # was -640 (dock terrain); matches skiff — tune in-game
-}
+SLOOP_STATS = BoatSupplementalStats(
+    defence=15,
+    stab_def=28,
+    slash_def=27,
+    crush_def=20,
+    magic_def=23,
+    heavy_ranged_def=12,
+    std_ranged_def=21,
+    light_ranged_def=30,
+)
 
 SLOOP_SAIL = SailConfig(
     opflags_down=SAIL_OPFLAGS_DOWN,                      # 0b10
@@ -784,8 +794,8 @@ SLOOP_TYPE = BoatTypeDef(
     hp_npc_index=28124,
     we_type_id=3,                                        # worldentity_3
     boat_name=(55, 6),                                   # placeholder (CS2 uses displayname)
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=10754,
+    dock_fine_offset=(192, 0),
+    shipyard_fine_offset=(256, 0),   # existing estimate; check in-game
     sail=SLOOP_SAIL,
     helm=SLOOP_HELM,
 )

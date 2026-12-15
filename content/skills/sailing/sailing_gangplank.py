@@ -148,7 +148,7 @@ from api.sailing.sailing_ui_helpers import (
     _fade_to_black, _fade_from_black,
     _pkt, _set_varbit, _set_varp, _flush_varps,
     _if_sethide, _if_settext, _minimap_toggle,
-    _play_music, _if_setevents,
+    _play_music, _if_setevents, supplemental_defence_varps,
 )
 
 
@@ -216,7 +216,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
-    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.get("repairkits", 0))
+    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.repairkits)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, 1)
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 1)
@@ -629,16 +629,11 @@ def _board_stats_block(session, mast, hull_keel):
     # Boat defence stats
     stats = session.sailing_boat_type.stats
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 1)
-    _set_varp(session, VP_SIDEPANEL_STAB_DEF, stats["stab_def"])
-    _set_varp(session, VP_SIDEPANEL_SLASH_DEF, stats["slash_def"])
-    _set_varp(session, VP_SIDEPANEL_CRUSH_DEF, stats["crush_def"])
-    _set_varp(session, VP_SIDEPANEL_HEAVY_RANGE, stats["heavy_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_STD_RANGE, stats["std_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_LIGHT_RANGE, stats["light_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_MAGIC_DEF, stats["magic_def"])
+    for varp, value in supplemental_defence_varps(stats):
+        _set_varp(session, varp, value)
     _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
-    if "defence" in stats:
-        _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, stats["defence"])
+    if stats.defence is not None:
+        _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, stats.defence)
 
     _set_boat_speed_stats(session, mast, hull_keel)
 

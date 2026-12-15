@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from dataclasses import fields
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -335,6 +336,61 @@ class SailingPackedCacheTests(unittest.TestCase):
         values[boat_slot_varbit(2, _SLOT_KEEL)] = 15
         self.assertEqual(fitted_hull_keel(definitions, varps, "sloop", 2),
                          fitted_hull_keel(definitions, varps, "sloop", 1))
+
+    def test_existing_supplemental_references_resolve_in_packed_indexes(self):
+        """Check reference existence, not visual or animation parity."""
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        configs = ArchiveIndex.parse(cache, 2).group_file_ids
+        sounds = ArchiveIndex.parse(cache, 4).group_file_ids
+        for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
+            with self.subTest(boat=boat.key):
+                sequences = set(boat.preload_anims)
+                sequences.update(getattr(boat.helm, name) for name in (
+                    "loc_inactive", "loc_active", "loc_loop", "player_grab", "player_loop",
+                ))
+                synths = {boat.synth_board, boat.helm.synth_grab, boat.helm.synth_release}
+                for field in fields(boat.sail):
+                    value = getattr(boat.sail, field.name)
+                    if field.name.startswith("anim_"):
+                        sequences.update(value)
+                    elif field.name.startswith("trim_"):
+                        sequences.add(value)
+                    elif field.name.startswith("synth_"):
+                        synths.add(value)
+                self.assertIn(boat.hp_npc_id, configs[9])
+                self.assertLessEqual(sequences, set(configs[12]))
+                self.assertLessEqual({boat.sail.vfx_wind, boat.sail.vfx_speedboost}, set(configs[13]))
+                self.assertLessEqual(synths, sounds.keys())
+
+    def test_boarding_uses_fitted_cache_stats_without_mutating_supplemental_stats(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        hull_keel = load_sailing_hull_keel_definitions(db, boats)
+        masts = load_sailing_mast_definitions(db, boats)
+        for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
+            with self.subTest(boat=boat.key):
+                slot = 2
+                values = {boat_slot_varbit(slot, _SLOT_HULL): 1,
+                          boat_slot_varbit(slot, _SLOT_KEEL): 1,
+                          boat_slot_varbit(slot, _SLOT_SAIL): 1}
+                varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+                fitted = fitted_hull_keel(hull_keel, varps, boat.key, slot)
+                _, mast = fitted_mast(masts, varps, boat.key, slot)
+                supplemental = boat.stats
+                session = SimpleNamespace(sailing_boat_type=boat)
+                with (patch.object(gangplank, "_set_varp") as set_varp,
+                      patch.object(gangplank, "_set_varbit") as set_varbit,
+                      patch.object(gangplank, "_flush_varps")):
+                    gangplank._board_stats_block(session, mast, fitted)
+                set_varp.assert_any_call(session, gangplank.VP_SIDEPANEL_BOAT_ARMOUR, fitted.armour)
+                set_varp.assert_any_call(session, gangplank.VP_SIDEPANEL_STAB_DEF, supplemental.stab_def)
+                set_varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_BASESPEED, fitted.base_speed)
+                set_varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_SPEEDCAP, fitted.speed_cap)
+                set_varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+                self.assertIs(boat.stats, supplemental)
 
     def test_shipyard_repairs_only_the_selected_boat_to_its_fitted_maximum(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

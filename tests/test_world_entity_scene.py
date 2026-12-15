@@ -22,7 +22,7 @@ class WorldEntitySceneTests(unittest.TestCase):
         self.region = SimpleNamespace(base_x=6400, base_z=64)
         self.boat_type = SimpleNamespace(we_type_id=123, subscene_size=(2, 3),
                                          template_zone=(100, 200), hp_npc_pos=(1, 2, 0),
-                                         hp_npc_id=42, hp_npc_index=32, stats={},
+                                         hp_npc_id=42, hp_npc_index=32, shipyard_fine_offset=(0, 0),
                                          sail=object())
         self.session = SimpleNamespace(username="Fixture", worldentity_ride=(50, 80, 80, 0),
                                        build_center_x=80, build_center_z=80,

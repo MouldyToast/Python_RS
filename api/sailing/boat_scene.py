@@ -170,8 +170,7 @@ def dock_pose(dock, boat_type):
         return x * 128 + 64, z * 128 + 64, dock.angle
 
     # Port Sarim and The Pandemonium use the captured base pose and hull offsets.
-    dx = boat_type.stats.get("dock_fine_dx", 0)
-    dz = boat_type.stats.get("dock_fine_dz", 0)
+    dx, dz = boat_type.dock_fine_offset
     return (dock.boat_fine_x + dx, dock.boat_fine_z + dz, dock.angle)
 
 

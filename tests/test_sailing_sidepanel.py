@@ -1,11 +1,12 @@
 """Verify shared event ranges through the existing sidepanel entry points."""
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import call, patch
 
 from api.player_output.interfaces import IfEvent
-from content.skills.sailing import sailing_shipyard as shipyard, sailing_sidepanel as panel
-from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE
+from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_sidepanel as panel
+from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, BoatSupplementalStats
 
 
 class SailingSidepanelTests(TestCase):
@@ -23,6 +24,35 @@ class SailingSidepanelTests(TestCase):
             call(session, panel.COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER, 0, 1, IfEvent.TgtPlayer),
             call(session, panel.COMP_SIDEPANEL_CREW_RADIO_BUTTONS, 0, 3, IfEvent.Op1),
         ]
+
+    def test_board_stats_keep_fitted_armour_and_supplemental_defences_separate(self):
+        stats = BoatSupplementalStats(
+            stab_def=11, slash_def=12, crush_def=13, magic_def=14,
+            heavy_ranged_def=15, std_ranged_def=16, light_ranged_def=17, defence=18,
+        )
+        session = SimpleNamespace(sailing_boat_type=replace(RAFT_TYPE, stats=stats))
+        mast = SimpleNamespace(boost_ticks=21, acceleration=22)
+        hull_keel = SimpleNamespace(armour=23, base_speed=24, speed_cap=25)
+        with (patch.object(gangplank, "_set_varp") as varp,
+              patch.object(gangplank, "_set_varbit") as varbit,
+              patch.object(gangplank, "_flush_varps") as flush):
+            gangplank._board_stats_block(session, mast, hull_keel)
+        self.assertEqual(varp.call_args_list, [
+            call(session, gangplank.VP_SIDEPANEL_BOAT_DEFENCE, 1),
+            call(session, gangplank.VP_SIDEPANEL_STAB_DEF, stats.stab_def),
+            call(session, gangplank.VP_SIDEPANEL_SLASH_DEF, stats.slash_def),
+            call(session, gangplank.VP_SIDEPANEL_CRUSH_DEF, stats.crush_def),
+            call(session, gangplank.VP_SIDEPANEL_HEAVY_RANGE, stats.heavy_ranged_def),
+            call(session, gangplank.VP_SIDEPANEL_STD_RANGE, stats.std_ranged_def),
+            call(session, gangplank.VP_SIDEPANEL_LIGHT_RANGE, stats.light_ranged_def),
+            call(session, gangplank.VP_SIDEPANEL_MAGIC_DEF, stats.magic_def),
+            call(session, gangplank.VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour),
+            call(session, gangplank.VP_SIDEPANEL_BOAT_DEFENCE, stats.defence),
+        ])
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
+        varbit.assert_any_call(session, gangplank.VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+        flush.assert_called_once_with(session)
 
     def test_boarding_and_guest_use_the_owners_range(self):
         session = SimpleNamespace(username="Guest", sailing_boat_type=RAFT_TYPE)

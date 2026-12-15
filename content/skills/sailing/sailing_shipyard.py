@@ -111,7 +111,7 @@ from api.sailing.facility_definitions import initialize_facilities, sync_facilit
 from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
-    _minimap_toggle, _play_music, _if_setevents,
+    _minimap_toggle, _play_music, _if_setevents, supplemental_defence_varps,
 )
 
 logger = logging.getLogger("rsprox.sailing.shipyard")
@@ -427,18 +427,13 @@ def _shipyard_teleport(session, server):
     _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
     _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
-    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats["repairkits"])
+    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.repairkits)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
 
     # Defence stats
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 1)
-    _set_varp(session, VP_SIDEPANEL_STAB_DEF, stats["stab_def"])
-    _set_varp(session, VP_SIDEPANEL_SLASH_DEF, stats["slash_def"])
-    _set_varp(session, VP_SIDEPANEL_CRUSH_DEF, stats["crush_def"])
-    _set_varp(session, VP_SIDEPANEL_HEAVY_RANGE, stats["heavy_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_STD_RANGE, stats["std_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_LIGHT_RANGE, stats["light_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_MAGIC_DEF, stats["magic_def"])
+    for varp, value in supplemental_defence_varps(stats):
+        _set_varp(session, varp, value)
 
     # Speed stats
     _set_varbit(session, VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
@@ -543,10 +538,9 @@ def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_
     # Per-boat-type fine position: the boat faces East (angle 1536)
     # so its length axis runs along Z; bigger boats take a southward
     # offset so the bow doesn't clip dock structures (handoff 2d).
-    fine_x = (SHIPYARD_BOAT_FINE_X
-              + boat_type.stats.get("shipyard_fine_dx", 0))
-    fine_z = (SHIPYARD_BOAT_FINE_Z
-              + boat_type.stats.get("shipyard_fine_dz", 0))
+    dx, dz = boat_type.shipyard_fine_offset
+    fine_x = SHIPYARD_BOAT_FINE_X + dx
+    fine_z = SHIPYARD_BOAT_FINE_Z + dz
 
     # Set worldentity_ride so the tick builder emits the entity
     session.worldentity_ride = (we_index,
