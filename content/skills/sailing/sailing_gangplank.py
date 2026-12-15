@@ -164,7 +164,8 @@ from api.sailing.sailing_ui_helpers import (
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, boat_type_id=None, *, hull_keel, sail_tier=0, steering_tier=0, rapid_resistance=0, guest_count=None):
+                        data_slot=1, *, boat_definition, hull_keel, sail_tier=0,
+                        steering_tier=0, rapid_resistance=0, guest_count=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -174,13 +175,12 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     data_slot: 1–5, the per-player boat storage slot. Controls which
     per-slot varbit family gets written.
 
-    boat_type_id: 0=raft, 1=skiff, 2=sloop. Derived from boat_type.key
-    when None.
+    boat_definition: packed boat identity (type ID for saved state,
+    DB row ID for the client sidepanel).
 
     pose: optional (fine_x, fine_z, angle) for the spawned_* pose
     family (SL5). None = the dock pose."""
-    if boat_type_id is None:
-        boat_type_id = BOAT_TYPE_IDS.get(boat_type.key, 0)
+    boat_type_id = boat_definition.type_id
     new_boat = guest_count is None and not owns_slot(session, data_slot)
     stats = boat_type.stats
     name_2, name_3 = boat_type.boat_name
@@ -201,7 +201,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     # panel into the shipyard branch (invisible hover-only buttons +
     # move-up arrows). Boarding is authoritative: always 0 here.
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 0)
-    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, stats["boat_type"])
+    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, boat_definition.row_id)
     _set_varbit(session, VB_SIDEPANEL_MOVE_MODE, 4)       # stopped
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, guest_count or 1)
     # Facility varbits are indexes into THIS boat type's dbrow option
@@ -352,7 +352,9 @@ def _enter_guest_deck(session, owner, record, dock, server):
         hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, owner.varps, boat_type.key, slot)
         parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
         steering_tier, steering = fitted_part(parts, owner.varps, slot, "steering")
-        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock, hull_keel=hull_keel,
+        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
+                            boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                            hull_keel=hull_keel,
                             sail_tier=sail_tier, steering_tier=steering_tier,
                             rapid_resistance=steering.rapid_resistance, guest_count=1 + len(record.guests))
         sync_cosmetic_sidepanel(guest.varps, parts, slot, source_varps=owner.varps)
@@ -556,7 +558,9 @@ def _board_tick1(session, server):
     mes(session, "You board your boat.")
     hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, data_slot)
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
-                        pose=pose, data_slot=data_slot, hull_keel=hull_keel, sail_tier=sail_tier,
+                        pose=pose, data_slot=data_slot,
+                        boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     sync_cosmetic_sidepanel(session.varps, parts, data_slot)
     if reused is None:
@@ -1081,7 +1085,9 @@ def _login_embark_tick1(session, server):
 
     world = getattr(server, "world_id", 387)
     _set_aboard_varbits(session, world, boat_type, dock,
-                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot, hull_keel=hull_keel, sail_tier=sail_tier,
+                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
+                        boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     sync_cosmetic_sidepanel(session.varps, parts, saved.slot)
     _flush_varps(session)

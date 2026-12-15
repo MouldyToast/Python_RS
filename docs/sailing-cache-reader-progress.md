@@ -249,3 +249,29 @@ those packed fields directly; no supplemental catalog copied.
 - Synthetic event registration and board acceptance, absent/bounty
   cargo refusal, clicked-slot inventory movement and deferred delivery
   tests verify the replaced consumer path. No in-game acceptance run.
+
+## Packed boat identity in presentation consumers
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`Sidepanel.Sailing.js::boatVarps`, `Shipyard.Sailing.js` customisation
+config, and `BoatParts.Sailing.js::typeRow`. The presentation varp
+requires the DB row identity, distinct from the persisted boat type ID.
+
+- The existing table 166 reader now supplies the identity to the
+  owner/guest embark and login restore varbit writer, shipyard preview,
+  and all three customisation open paths. Removed the three hardcoded
+  row IDs in the per-hull stats dictionaries and the unused optional
+  type-ID override/fallback in the embark writer. No new reader.
+- Packed tests already verify the three row/type pairs; synthetic
+  presentation tests deliberately supply substituted row IDs to verify
+  that the live paths consume the loaded definitions without changing
+  the saved type/slot or fitted facility.
+- TSPS's `statsOf` explicitly describes per-style defences as captured
+  supplemental data rather than packed part stats. Retain those
+  fields rather than treating them as obsolete. The sloop sidepanel
+  event-end value differs between Python_RS (52) and TSPS (64);
+  retained 52 pending client-script/event-range verification, not
+  assumed to be a packed hotspot count. Remaining inline placement
+  data is not replaced by this change.
+- No changes to the packet order, cache asset data, or saved schema.
+  In-game verification remains open.

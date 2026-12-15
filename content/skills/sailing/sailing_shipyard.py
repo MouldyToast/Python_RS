@@ -430,7 +430,8 @@ def _shipyard_teleport(session, server):
     # ── A. Shipyard varbits ──────────────────────────────────────
     _set_varbit(session, VB_SIDEPANEL_TABS, 1)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
-    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, stats["boat_type"])
+    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE,
+              server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]].row_id)
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 1)
 
     # Pre-built facility (e.g. cargo hold): set the correct sidepanel
@@ -725,7 +726,7 @@ def _shipyard_arrive(session):
 # CUSTOMISATION INTERFACE — schematics table (loc 59718)
 # ═══════════════════════════════════════════════════════════════════
 
-def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, facility_definitions):
+def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, server):
     """Open IF 939 with context varbits, events, and double CS2 init.
 
     cust_type: 0 = schematics (full boat), 1 = hotspot (single slot).
@@ -734,9 +735,9 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, facil
     """
     from api.player_output.interfaces import IfEvent
 
-    stats = boat_type.stats
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
-    _set_varp(session, VP_CUST_BOAT, stats["boat_type"])
+    _set_varp(session, VP_CUST_BOAT,
+              server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]].row_id)
     _set_varbit(session, VB_CUST_TYPE, cust_type)
     _set_varbit(session, VB_CUST_BOAT_SLOT, boat_slot)
     _flush_varps(session)
@@ -745,7 +746,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, facil
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
     trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    options = facility_definitions.options_for(boat_type.key)
+    options = server.sailing_facility_definitions.options_for(boat_type.key)
     if cust_type == 1 and hotspot < len(options):
         end = len(options[hotspot]) - 1
     elif options:
@@ -779,7 +780,7 @@ def _handle_placeholder_click(session, info, server):
                        f"click on unknown loc {loc_id}")
         return
 
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1, server.sailing_facility_definitions)
+    _open_customisation(session, boat_type, boat_slot, hotspot, 1, server)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -801,7 +802,7 @@ def _handle_schematics_open(session, info, server):
     if boat_type is None:
         return
 
-    _open_customisation(session, boat_type, boat_slot, 0, 0, server.sailing_facility_definitions)
+    _open_customisation(session, boat_type, boat_slot, 0, 0, server)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -1440,8 +1441,7 @@ def _handle_facility_op5(session, info, server):
             _confirm_remove(session, edit, server)
         elif pick == 2:
             # "Replace it" — open IF 939 focused on this hotspot
-            _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1,
-                                server.sailing_facility_definitions)
+            _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1, server)
         # pick == 3 "Do nothing" — just dismiss
 
     choice_dialog(session,

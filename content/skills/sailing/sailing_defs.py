@@ -436,7 +436,6 @@ PRELOAD_ANIMS = [
 # RAFT STATS
 # ═══════════════════════════════════════════════════════════════════
 RAFT_STATS = {
-    "boat_type": 8110,
     "stab_def": 24,
     "slash_def": 11,
     "crush_def": 6,
@@ -688,7 +687,6 @@ SKIFF_DECK_LOCS = [
 ]
 
 SKIFF_STATS = {
-    "boat_type": 8111,          # dbrow sailing_boat_skiff
     "defence": 10,
     "stab_def": 26,
     "slash_def": 19,
@@ -814,7 +812,6 @@ SLOOP_DECK_LOCS = [
 ]
 
 SLOOP_STATS = {
-    "boat_type": 8112,          # dbrow sailing_boat_sloop
     "defence": 15,
     "stab_def": 28,
     "slash_def": 27,

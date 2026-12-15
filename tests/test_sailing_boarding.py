@@ -96,14 +96,34 @@ class SailingBoardingTests(unittest.TestCase):
         values = {boat_slot_varbit(slot, _SLOT_OWNED): 1, hotspot_varbit(slot, 0): 16}
         session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
-              patch.object(gangplank, "_set_varp")):
+              patch.object(gangplank, "_set_varp") as set_varp):
             gangplank._set_aboard_varbits(
-                session, 387, RAFT_TYPE, self.dock, data_slot=slot, hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+                session, 387, RAFT_TYPE, self.dock, data_slot=slot,
+                boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
+                hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
             )
 
+        set_varp.assert_any_call(session, gangplank.VP_SIDEPANEL_BOAT_TYPE, 9999)
+        self.assertEqual(values[gangplank.VB_BOARDED_BOAT_TYPE], 0)
         self.assertEqual(values[hotspot_varbit(slot, 0)], 16)
         self.assertEqual(values[VB_SIDEPANEL_HOTSPOT0], 16)
         self.assertNotIn(boat_slot_varbit(slot, _SLOT_FACILITIES_UNALT), values)
+
+    def test_customisation_uses_the_loaded_row_not_the_saved_type_id(self):
+        session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+                                  _shipyard_boat_slot=2)
+        server = SimpleNamespace(
+            sailing_boat_definitions={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
+            sailing_facility_definitions=SimpleNamespace(options_for=lambda key: ((1, 2), (3,))),
+        )
+        with ExitStack() as stack:
+            for name in ("_set_varbit", "_flush_varps", "if_open_main_modal",
+                         "run_client_script", "_if_setevents", "queue_action"):
+                stack.enter_context(patch.object(shipyard, name))
+            set_varp = stack.enter_context(patch.object(shipyard, "_set_varp"))
+            shipyard._handle_schematics_open(session, {}, server)
+            set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
+            shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest
@@ -209,7 +229,7 @@ class SailingBoardingTests(unittest.TestCase):
             helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
             hull = SailingPartDefinition(8264, 1, 1, (), 19)
             parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
-            server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
+            server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
 
@@ -218,6 +238,7 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertEqual(self.record.state.acceleration, 128)
             self.assertEqual(self.record.state.max_speed, 256)
             self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
+            self.assertIs(gangplank._set_aboard_varbits.call_args.kwargs["boat_definition"], self.boats[0])
             self.assertIs(owner.sailing_region, self.record.region)
             self.assertEqual(tracker.own_index, 1024)
             alloc.assert_not_called()
