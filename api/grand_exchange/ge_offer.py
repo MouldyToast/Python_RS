@@ -1,4 +1,4 @@
-"""Shared offer model, wire status values and collection payout slots."""
+"""Shared offer model, wire status values and inventory layout."""
 
 from dataclasses import dataclass, field
 import time
@@ -28,6 +28,42 @@ OBJ_COINS = 995
 COLLECT_SLOT_ITEMS = 0   # bought items / unsold items
 COLLECT_SLOT_COINS = 1   # gold received / gold refunded
 
+
+# ── collection inventories — enum_150 mapping ─────────────────────
+# CRITICAL — slots 0–5 use legacy tradingpost_sell_* names, NOT
+# ge_collect_*. Only slots 6–7 use ge_collect_*. enum_150 is the
+# sole authority.
+#
+# Revision 243 defines three slots per container. The collection UI
+# addresses two payout slots:
+#   slot 0 = items (bought items for buy, unsold items for cancelled sell)
+#   slot 1 = coins (gold received for sell, gold refunded for cancelled buy)
+COLLECTION_INVS = {
+    0: 518,   # tradingpost_sell_0
+    1: 519,   # tradingpost_sell_1
+    2: 520,   # tradingpost_sell_2
+    3: 521,   # tradingpost_sell_3
+    4: 522,   # tradingpost_sell_4
+    5: 523,   # tradingpost_sell_5
+    6: 539,   # ge_collect_6
+    7: 540,   # ge_collect_7
+}
+COLLECTION_PAYOUT_SLOTS = 2
+
+# ── offer inventories (server-side only, NOT transmitted) ─────────
+OFFER_INVS = {
+    0: 526,   # ge_offer_0
+    1: 527,   # ge_offer_1
+    2: 528,   # ge_offer_2
+    3: 529,   # ge_offer_3
+    4: 530,   # ge_offer_4
+    5: 531,   # ge_offer_5
+    6: 537,   # ge_offer_6
+    7: 538,   # ge_offer_7
+}
+
+# ── constants ─────────────────────────────────────────────────────
+GE_SLOTS  = 8
 
 # ── offer dataclass ───────────────────────────────────────────────
 @dataclass

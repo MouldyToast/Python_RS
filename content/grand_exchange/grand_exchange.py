@@ -40,9 +40,7 @@ INTERFACE ONLOAD CHAIN
       4. Transmit the backpack (side panel reads it)
 """
 
-import json
 import logging
-import os
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
@@ -58,16 +56,17 @@ from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
 from net.player_codecs import stockmarket_slot
 from net.protocol import register_interface_handler
 
+from api.grand_exchange import ge_repository as repository
 from api.grand_exchange.ge_offer import (
     GEOffer, STATUS_EMPTY, STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE,
     TYPE_BUY, TYPE_SELL, COLLECT_SLOT_ITEMS, COLLECT_SLOT_COINS, OBJ_COINS,
+    COLLECTION_PAYOUT_SLOTS, GE_SLOTS,
 )
 from api.grand_exchange.offer_matching import match_offer
 
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
     IFACE_GE_OFFERS, IFACE_GE_SIDE, IFACE_GE_COLLECT, IFACE_GE_HISTORY,
-    COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS, GE_SLOTS,
     VARBIT_NEWOFFER_QUANTITY, VARBIT_NEWOFFER_TYPE,
     VARBIT_NEWOFFER_PRICE, VARBIT_SELECTED_SLOT,
     VARP_TRADINGPOST_SEARCH, VARP_GE_LAST_SEARCHED,
@@ -80,11 +79,6 @@ from content.grand_exchange.ge_defs import (
 )
 
 logger = logging.getLogger("rsprox.content.ge")
-
-# ── persistence path ──────────────────────────────────────────────
-GE_DATA_DIR  = "data"
-GE_DATA_FILE = os.path.join(GE_DATA_DIR, "grand_exchange.json")
-
 
 # ── packet builder ────────────────────────────────────────────────
 
@@ -115,14 +109,10 @@ def _send_offer(session, offer):
 
 # ── collection inv helpers ────────────────────────────────────────
 
-def _get_collection_inv(session, slot):
-    return get_inv(session, COLLECTION_INVS[slot])
-
-
 def _send_all_collection_invs(session):
     """Transmit all 8 collection inventories."""
     for slot in range(GE_SLOTS):
-        inv = _get_collection_inv(session, slot)
+        inv = repository.get_collection_inv(session, slot)
         inv_send(session, inv, force_full=True)
 
 
@@ -201,7 +191,7 @@ def _on_index_slot_click(session, slot, op=1, sub=-1, **_):
     """
     username = session.username.lower()
     key = (username, slot)
-    offer = _offer_book.get(key)
+    offer = repository.offer_book.get(key)
     pv = session.varps
 
     if offer is None or offer.status == STATUS_EMPTY:
@@ -372,7 +362,7 @@ def _find_free_slot(session):
     """Find the first empty GE slot for this player, or None."""
     username = session.username.lower()
     for i in range(GE_SLOTS):
-        if (username, i) not in _offer_book:
+        if (username, i) not in repository.offer_book:
             return i
     return None
 
@@ -396,11 +386,11 @@ def _on_collect_all(session, op=1, **_):
 
     for slot in range(GE_SLOTS):
         key = (username, slot)
-        offer = _offer_book.get(key)
+        offer = repository.offer_book.get(key)
         if offer is None:
             continue
 
-        collection = _get_collection_inv(session, slot)
+        collection = repository.get_collection_inv(session, slot)
         for i in range(collection.size):
             entry = collection[i]
             if entry is None:
@@ -427,8 +417,8 @@ def _on_collect_all(session, op=1, **_):
     if any_collected:
         if not to_bank:
             inv_send(session, target)
-        _save_collection_state(session)
-        _save_ge_data()
+        repository.save_collection_state(session)
+        repository.save_ge_data()
 
 
 def _on_collect_slot(session, op=1, sub=-1, **_):
@@ -457,11 +447,11 @@ def _on_collect_slot(session, op=1, sub=-1, **_):
 
     username = session.username.lower()
     key = (username, ge_slot)
-    offer = _offer_book.get(key)
+    offer = repository.offer_book.get(key)
     if offer is None:
         return
 
-    collection = _get_collection_inv(session, ge_slot)
+    collection = repository.get_collection_inv(session, ge_slot)
     entry = collection[collect_idx]
     if entry is None:
         return
@@ -508,8 +498,8 @@ def _on_collect_slot(session, op=1, sub=-1, **_):
     if _collection_empty(collection) and _offer_finished(offer):
         _clear_finished_offer(session, username, ge_slot, offer)
 
-    _save_collection_state(session)
-    _save_ge_data()
+    repository.save_collection_state(session)
+    repository.save_ge_data()
 
 
 def _collection_empty(collection):
@@ -533,7 +523,7 @@ def _clear_finished_offer(session, username, slot, offer):
     so the client re-draws the index as an available slot.
     """
     key = (username, slot)
-    del _offer_book[key]
+    del repository.offer_book[key]
     _send_stockmarket_slot(session, slot)
 
     # Return to index view — setting ge_selectedslot to 0 triggers
@@ -543,7 +533,7 @@ def _clear_finished_offer(session, username, slot, offer):
 
     # Record in history (matches Zenyte — only if amount != 0)
     if offer.completed_count > 0:
-        _add_history(username, {
+        repository.add_history(username, {
             "obj_id": offer.obj_id,
             "quantity": offer.completed_count,
             "price": offer.completed_gold,
@@ -551,15 +541,6 @@ def _clear_finished_offer(session, username, slot, offer):
         })
 
     logger.info(f"[{session.username}] GE slot {slot} cleared after collection")
-
-
-def _add_history(username, entry):
-    """Add a history entry, capping at MAX_HISTORY."""
-    if username not in _history_data:
-        _history_data[username] = []
-    _history_data[username].append(entry)
-    while len(_history_data[username]) > MAX_HISTORY:
-        _history_data[username].pop(0)
 
 
 # ── noted item helper ─────────────────────────────────────────────
@@ -585,53 +566,24 @@ def _get_noted_id(unnoted_id, obj_types):
 def _match_offer(session, new_offer):
     """Execute matching, then refresh the initiating player's interface."""
     any_filled = match_offer(
-        new_offer, _offer_book,
-        deposit_to_collection=_deposit_to_collection, notify_owner=_notify_owner,
+        new_offer, repository.offer_book,
+        deposit_to_collection=repository.deposit_to_collection, notify_owner=_notify_owner,
     )
     if any_filled:
         # Refresh the aggressor's collection inv + stockmarket slot
-        collection = _get_collection_inv(session, new_offer.slot)
+        collection = repository.get_collection_inv(session, new_offer.slot)
         inv_send(session, collection, force_full=True)
         _send_offer(session, new_offer)
-        _save_collection_state(session)
-
-
-def _deposit_to_collection(owner, slot, collect_slot, obj_id, count):
-    """Add items/coins to a player's collection inv.
-
-    ALWAYS updates _collection_data (for JSON persistence).
-    ALSO updates the live session inv if the player is online.
-    """
-    # Always update _collection_data so _save_ge_data() persists it
-    if owner not in _collection_data:
-        _collection_data[owner] = {}
-    slot_key = str(slot)
-    if slot_key not in _collection_data[owner]:
-        _collection_data[owner][slot_key] = [None, None]
-    slot_data = _collection_data[owner][slot_key]
-    while len(slot_data) <= collect_slot:
-        slot_data.append(None)
-    existing = slot_data[collect_slot]
-    old_count = existing[1] if existing and len(existing) >= 2 else 0
-    slot_data[collect_slot] = [obj_id, old_count + count]
-
-    # Also update the live session inv if the player is online
-    for _idx, s in _get_all_sessions().items():
-        if getattr(s, 'username', '').lower() == owner:
-            inv = _get_collection_inv(s, slot)
-            existing_inv = inv[collect_slot]
-            old_inv = existing_inv[1] if existing_inv else 0
-            inv[collect_slot] = (obj_id, old_inv + count)
-            return
+        repository.save_collection_state(session)
 
 
 def _notify_owner(offer):
     """If the offer owner is online, send updated stockmarket slot +
     collection inv so their client shows the fill immediately."""
-    for _idx, s in _get_all_sessions().items():
+    for _idx, s in repository.get_all_sessions().items():
         if getattr(s, 'username', '').lower() == offer.owner:
             _send_offer(s, offer)
-            inv = _get_collection_inv(s, offer.slot)
+            inv = repository.get_collection_inv(s, offer.slot)
             inv_send(s, inv, force_full=True)
             _synth_sound(s, SOUND_GE_COIN_POUCH, delay=0)
             logger.info(f"ge: notified {offer.owner} — slot {offer.slot} "
@@ -640,15 +592,7 @@ def _notify_owner(offer):
     logger.info(f"ge: {offer.owner} offline — skipped live notification")
 
 
-_sessions_ref = None  # set during startup
 _server_ref = None    # set during startup — needed for inv_add stackability
-
-
-def _get_all_sessions():
-    """Return the global players dict {index: session}."""
-    if _sessions_ref is not None:
-        return _sessions_ref
-    return {}
 
 
 # ── offer creation ────────────────────────────────────────────────
@@ -689,7 +633,7 @@ def _on_confirm(session, server, op=1, sub=-1, **_):
 
     username = session.username.lower()
     key = (username, slot)
-    if key in _offer_book:
+    if key in repository.offer_book:
         mes(session, "That slot already has an offer.")
         return
 
@@ -754,7 +698,7 @@ def _on_confirm(session, server, op=1, sub=-1, **_):
         status=status,
         created_at=time.time(),
     )
-    _offer_book[key] = offer
+    repository.offer_book[key] = offer
 
     # ── Run the matching engine ───────────────────────────────────
     _match_offer(session, offer)
@@ -781,7 +725,7 @@ def _on_confirm(session, server, op=1, sub=-1, **_):
     # Update the backpack
     inv_send(session, backpack)
 
-    _save_ge_data()
+    repository.save_ge_data()
 
     type_str = "Buy" if offer_type == TYPE_BUY else "Sell"
     logger.info(f"[{session.username}] GE {type_str}: slot={slot} "
@@ -974,12 +918,12 @@ def _on_abort(session, server, slot, **_):
     """
     username = session.username.lower()
     key = (username, slot)
-    offer = _offer_book.get(key)
+    offer = repository.offer_book.get(key)
     if offer is None or not offer.is_active:
         mes(session, "No active offer in that slot.")
         return
 
-    collection = _get_collection_inv(session, slot)
+    collection = repository.get_collection_inv(session, slot)
 
     if offer.offer_type == TYPE_BUY:
         # Refund unspent coins: (quantity - completed) × price
@@ -1014,121 +958,16 @@ def _on_abort(session, server, slot, **_):
             created_at=offer.created_at,
         )
 
-    _offer_book[key] = offer
+    repository.offer_book[key] = offer
     _send_offer(session, offer)
     inv_send(session, collection, force_full=True)
 
-    _save_collection_state(session)
-    _save_ge_data()
+    repository.save_collection_state(session)
+    repository.save_ge_data()
 
     type_str = "Buy" if offer.offer_type == TYPE_BUY else "Sell"
     logger.info(f"[{session.username}] GE ABORT {type_str}: slot={offer.slot} "
                 f"obj={offer.obj_id} filled={offer.completed_count}/{offer.quantity}")
-
-
-def _save_collection_state(session):
-    """Snapshot this player's collection inv contents into the global
-    _collection_data dict so _save_ge_data() persists it."""
-    username = session.username.lower()
-    coll = {}
-    for slot in range(GE_SLOTS):
-        inv = _get_collection_inv(session, slot)
-        slot_data = []
-        for i in range(inv.size):
-            entry = inv[i]
-            slot_data.append(list(entry) if entry else None)
-        if any(e is not None for e in slot_data):
-            coll[str(slot)] = slot_data
-    if coll:
-        _collection_data[username] = coll
-    elif username in _collection_data:
-        del _collection_data[username]
-
-
-# ── offer book (global, cross-session) ────────────────────────────
-
-_offer_book = {}   # (username_lower, slot) -> GEOffer
-# collection state stored per-player as inv objects on the session,
-# populated from JSON at login.
-
-# Per-player collection data loaded from JSON at login, keyed by
-# username_lower. Each entry is a dict of slot -> [(obj, count), ...].
-_collection_data = {}
-
-# Trade history, keyed by username_lower. Each entry is a list of dicts.
-# Max 20 entries per player (matches Zenyte). Newest at end.
-_history_data = {}
-MAX_HISTORY = 20
-
-
-def _load_ge_data():
-    """Load the global GE state from JSON at server boot."""
-    global _offer_book, _collection_data, _history_data
-    if not os.path.exists(GE_DATA_FILE):
-        logger.info("ge: no save file, starting fresh")
-        return
-
-    try:
-        with open(GE_DATA_FILE, "r") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError) as e:
-        logger.error(f"ge: failed to load {GE_DATA_FILE}: {e}")
-        return
-
-    # Restore offers
-    for raw in data.get("offers", []):
-        offer = GEOffer(
-            owner=raw["owner"],
-            slot=raw["slot"],
-            offer_type=raw["offer_type"],
-            obj_id=raw["obj_id"],
-            quantity=raw["quantity"],
-            price=raw["price"],
-            completed_count=raw.get("completed_count", 0),
-            completed_gold=raw.get("completed_gold", 0),
-            status=raw.get("status", STATUS_EMPTY),
-            created_at=raw.get("created_at", 0.0),
-        )
-        _offer_book[(offer.owner, offer.slot)] = offer
-
-    # Restore collection data
-    _collection_data = data.get("collections", {})
-    _history_data = data.get("history", {})
-
-    logger.info(f"ge: loaded {len(_offer_book)} offers, "
-                f"{len(_collection_data)} players with collections")
-
-
-def _save_ge_data():
-    """Save the global GE state to JSON."""
-    os.makedirs(GE_DATA_DIR, exist_ok=True)
-
-    offers = []
-    for offer in _offer_book.values():
-        offers.append({
-            "owner": offer.owner,
-            "slot": offer.slot,
-            "offer_type": offer.offer_type,
-            "obj_id": offer.obj_id,
-            "quantity": offer.quantity,
-            "price": offer.price,
-            "completed_count": offer.completed_count,
-            "completed_gold": offer.completed_gold,
-            "status": offer.status,
-            "created_at": offer.created_at,
-        })
-
-    data = {
-        "offers": offers,
-        "collections": _collection_data,
-        "history": _history_data,
-    }
-
-    try:
-        with open(GE_DATA_FILE, "w") as f:
-            json.dump(data, f, indent=2)
-    except OSError as e:
-        logger.error(f"ge: failed to save {GE_DATA_FILE}: {e}")
 
 
 # ── login hook: restore player's GE state ─────────────────────────
@@ -1146,15 +985,7 @@ def _on_player_login(session=None, send=None, **_):
     """
     username = session.username.lower()
 
-    # Restore collection inv contents from saved data (in-memory only)
-    coll = _collection_data.get(username, {})
-    for slot in range(GE_SLOTS):
-        inv = _get_collection_inv(session, slot)
-        saved = coll.get(str(slot))
-        if saved:
-            for i, entry in enumerate(saved):
-                if i < inv.size and entry is not None:
-                    inv[i] = tuple(entry)
+    repository.restore_collection_state(session, username)
 
     # Send stockmarket slots through the login buffer.
     # The client's engine builtins (stockmarket_isofferempty etc.)
@@ -1162,7 +993,7 @@ def _on_player_login(session=None, send=None, **_):
     if send is not None:
         for slot in range(GE_SLOTS):
             key = (username, slot)
-            offer = _offer_book.get(key)
+            offer = repository.offer_book.get(key)
             if offer:
                 packet = stockmarket_slot(
                     offer.slot, offer.status, offer.obj_id, offer.price,
@@ -1192,7 +1023,7 @@ def _on_exchange(session, server, **_):
     # (stockmarket_isofferempty, stockmarket_getofferitem etc.) have data.
     for slot in range(GE_SLOTS):
         key = (username, slot)
-        offer = _offer_book.get(key)
+        offer = repository.offer_book.get(key)
         if offer:
             _send_offer(session, offer)
         else:
@@ -1261,7 +1092,7 @@ def _on_history(session, **_):
     if_open_main_modal(session, IFACE_GE_HISTORY)
 
     username = session.username.lower()
-    history = _history_data.get(username, [])
+    history = repository.history_data.get(username, [])
 
     # CS2 1644 — init (clears the list)
     run_client_script(session, refs.client_scripts.ge_history_init)
@@ -1307,7 +1138,7 @@ def _on_collect_box(session, server, **_):
     username = session.username.lower()
     for slot in range(GE_SLOTS):
         key = (username, slot)
-        offer = _offer_book.get(key)
+        offer = repository.offer_book.get(key)
         if offer:
             _send_offer(session, offer)
         else:
@@ -1342,11 +1173,11 @@ def _on_collect_box_slot(session, slot, sub=-1, op=1, **_):
 
     username = session.username.lower()
     key = (username, slot)
-    offer = _offer_book.get(key)
+    offer = repository.offer_book.get(key)
     if offer is None:
         return
 
-    collection = _get_collection_inv(session, slot)
+    collection = repository.get_collection_inv(session, slot)
     entry = collection[collect_idx]
     if entry is None:
         return
@@ -1390,8 +1221,8 @@ def _on_collect_box_slot(session, slot, sub=-1, op=1, **_):
     if _collection_empty(collection) and _offer_finished(offer):
         _clear_finished_offer(session, username, slot, offer)
 
-    _save_collection_state(session)
-    _save_ge_data()
+    repository.save_collection_state(session)
+    repository.save_ge_data()
 
 
 def _on_collect_box_all(session, to_bank=False, **_):
@@ -1407,7 +1238,7 @@ def _on_collect_box_all(session, to_bank=False, **_):
 class GrandExchangePlugin(PluginScript):
     def startup(self, bus, server):
         # Load global GE state from JSON
-        _load_ge_data()
+        repository.load_ge_data()
 
         # Rolling price tracker
         from api.grand_exchange.ge_price_manager import load_prices
@@ -1416,15 +1247,15 @@ class GrandExchangePlugin(PluginScript):
         # Seed system sell offers for runes/arrows/bolts/tools
         from content.grand_exchange.ge_initial_stock import seed_initial_stock
         obj_types = getattr(server, "obj_types", None)
-        seed_initial_stock(_offer_book, obj_types)
-        _save_ge_data()
+        seed_initial_stock(repository.offer_book, obj_types)
+        repository.save_ge_data()
 
         # Stash reference to the global players dict for cross-player
         # matching engine notifications
-        global _sessions_ref, _server_ref
-        _sessions_ref = getattr(server, '_players', None)
+        global _server_ref
+        repository.sessions_ref = getattr(server, '_players', None)
         _server_ref = server
-        if _sessions_ref is None:
+        if repository.sessions_ref is None:
             # Fallback: check if it's passed differently
             logger.warning("ge: could not find server._players for "
                            "cross-player notifications")
@@ -1552,6 +1383,6 @@ class GrandExchangePlugin(PluginScript):
         logger.info(
             f"Grand Exchange: op{OP_EXCHANGE} Exchange + "
             f"op{OP_HISTORY} History on npcs {GE_CLERKS}; "
-            f"{len(_offer_book)} offers loaded; "
+            f"{len(repository.offer_book)} offers loaded; "
             f"login hook registered"
         )
