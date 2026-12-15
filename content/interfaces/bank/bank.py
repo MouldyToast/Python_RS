@@ -72,21 +72,18 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 import logging
 
 from api.config import refs
-from api.bank import bank_item_forms, bank_storage, bank_transactions, group_storage
-from api.bank.group_storage import GROUP_STORAGE_SLOTS
+from api.bank import bank_item_forms, bank_storage, bank_transactions
 from api.bank.bank_transactions import (
     BANK_LOCK_SLOTS, VARBIT_LEAVE_PLACEHOLDERS, VARBIT_LOCKS_IGNORE,
     VARBIT_WITHDRAW_NOTES, VARP_BANK_LOCKED_SLOTS,
 )
 from api.bank.bank_storage import (
-    BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY, MAX_STACK_SIZE,
+    BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
     TAB_ALL, TAB_LAST, TAB_POTIONSTORE, VARBIT_CURRENT_TAB,
 )
 from engine.events.event_bus import EventBus, PluginScript
-from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
-                             INV_INVENTORY, INV_LOOTING_BAG,
-                             INV_PLAYER_TEMP, INV_WORN,
-                             _get_inv, get_inv, inv_send,
+from engine.game.inv import (INV_BANK, INV_INVENTORY, INV_LOOTING_BAG,
+                             INV_WORN, _get_inv, get_inv, inv_send,
                              inv_send_stop)
 from api.player_output.dialogs import register_pausebutton_handler
 from api.player_output.interfaces import IfEvent, pack_combined
@@ -100,6 +97,15 @@ from api.player_output.ui_api import (close_modals, confirm_overlay,
 from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_if_drag, on_op_loc_generic,
                                    on_op_npc_generic)
+
+from . import group_storage
+from .bank_controls import (
+    CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
+    VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
+    _ALL, _DIALOG_TITLE, _OP_EXAMINE_SIDE, _WITHDRAW_FIXED, _examine,
+    _last_x_qty, _leftclick_qty, _on_note_toggle, _on_quantity_button,
+    _on_swap_insert_toggle, _ops,
+)
 
 logger = logging.getLogger("rsprox.content.bank")
 
@@ -168,10 +174,6 @@ COMP_POPUP = refs.components.bankmain_popup         # bankmain:popup
 # [proc,bankmain_swapinsert] replaces at runtime; that clientscript
 # only flashes the graphic and writes nothing.
 COMP_SWAP_INSERT = refs.components.bankmain_swap_insert.child
-
-# symbols/varbit.sym; basevar `bankinsert`, bit 0 — single-bit.
-# [clientscript,bankmain_swapinsert_op] writes it client-side.
-VARBIT_INSERT_MODE = refs.varbits.bank_insertmode
 
 # rsmod bank_comsubs.tab_extended_slots_offset, offset by
 # bank.indices.last: the subs the client sends when an obj is dropped
@@ -406,7 +408,6 @@ TAB_OTHER_LAST = 19
 COMP_BANK_TUT = refs.components.bankmain_bank_tut.child               # bankmain:bank_tut            events=2
 COMP_POPUP_OUT = refs.components.bankmain_popup_button_out.child             # bankmain:popup_button_out    events=14
 COMP_POPUP_IN = refs.components.bankmain_popup_button_in.child             # bankmain:popup_button_in     events=2
-COMP_GIM_STORAGE = refs.components.bankmain_gim_storage.child          # bankmain:gim_storage         events=2
 COMP_POTIONSTORE_BUTTON = refs.components.bankmain_potionstore_button.child   # bankmain:potionstore_button  events=2
 
 # [proc,script9219]'s labels on 12:52:
@@ -433,11 +434,6 @@ VARBIT_POTIONSTORE_PREV_TAB = refs.varbits.potionstore_previous_tab
 # hides 12:126 and clears its op when this is 0, so the button only
 # exists once the Mahogany Homes reward is unlocked.
 VARBIT_POTIONSTORE_UNLOCKED = refs.varbits.mm_potion_storage_unlocked
-# basevar magic_carpet_var, bits 3-5.  [proc,is_group_iron] is
-# literally `%ironman = 4 | %ironman = 5 | %ironman = 6`.
-VARBIT_IRONMAN = refs.varbits.ironman
-_GROUP_IRONMAN_MODES = (4, 5, 6)
-
 # ── bank tutorial ─────────────────────────────────────────────────
 # [rsmod content/interfaces/bank/scripts/BankTutorialScript.kt]
 #
@@ -575,81 +571,6 @@ _TUTORIAL_PAGES = (
      30, 30, 10, 40, SETPOS_ABS_LEFT, SETPOS_ABS_TOP, 0),
 )
 
-# ── group storage ─────────────────────────────────────────────────
-# symbols/interface.sym.  A main/side pair like 12/15, opened from
-# 12:125 gim_storage or 12:52 op2.  rsmod implements none of this —
-# grep for shared_bank across the tree is empty — so the rev-239 CS2
-# is the only source.
-IFACE_SHARED_BANK = refs.interfaces.shared_bank
-IFACE_SHARED_BANK_SIDE = refs.interfaces.shared_bank_side
-
-# Both are bare type=layer with no static events= — the only two
-# components on either interface that need a grant.  Everything else
-# on 724 declares events=2 in shared_bank.if3.
-COMP_GROUP_ITEMS = refs.components.shared_bank_items        # shared_bank:items
-COMP_GROUP_SIDE_ITEMS = refs.components.shared_bank_side_items    # shared_bank_side:items
-
-COMP_GROUP_CLOSE = refs.components.shared_bank_close.child                # events=2, op1=*
-COMP_GROUP_MAIN_BANK = refs.components.shared_bank_main_bank.child            # events=2, op1=* "Back to bank"
-COMP_GROUP_UNLOCKS = refs.components.shared_bank_storage_unlocks.child             # events=2, op1="Storage Unlocks"
-COMP_GROUP_COMPRESS = refs.components.shared_bank_compress.child            # events=2, op1="Shuffle items up"
-COMP_GROUP_SEARCH = refs.components.shared_bank_search.child              # events=2, op1="Search"
-COMP_GROUP_DEPOSIT_INV = refs.components.shared_bank_depositinv.child         # events=2, op1="Deposit inventory"
-COMP_GROUP_SWAP_INSERT = refs.components.shared_bank_swap_insert.child         # events=2, op1=*
-COMP_GROUP_NOTE = refs.components.shared_bank_note.child                # events=2, op1=*
-COMP_GROUP_SAVE = refs.components.shared_bank_save_button.child                # events=2, op1="Save"
-COMP_GROUP_POPUP = refs.components.shared_bank_popup        # shared_bank:popup — overlay anchor
-
-# [clientscript,shared_bank_init] reads all four at onload.  THESE ARE
-# VARPS 261-264 — the same four _refresh_side_ops writes as the
-# bankside extra-op bit masks (VARP_IF1_SPECIAL and friends), reused
-# here with completely different meanings.  Safe only because 724/725
-# replace 12/15 in the modal slots and open_bank re-runs
-# _refresh_side_ops on the way back.  Deliverable 10 must not assume
-# it owns these.
-VARP_GROUP_COUNT = refs.varps.if1      # %if1 — occupied count in the header
-VARP_GROUP_ACCESS = refs.varps.if2     # %if2 — 0 view / 1 deposit / 2 full
-VARP_GROUP_SLOTS = refs.varps.if3      # %if3 — unlocked slots; cell count AND text
-VARP_GROUP_SHOW_BACK = refs.varps.if4  # %if4 — 1 shows "Back to bank" on 724:9
-
-# [proc,shared_bank_drawcap]'s branches: <1 renders "View only",
-# <2 "Deposit only", else the count.  The wiki's "only one player can
-# access it at a time" is what this gates; solo, the only player
-# always holds it.
-GROUP_ACCESS_FULL = 2
-
-# symbols/varbit.sym.  NO clientscript writes it — only
-# [proc,shared_bank_closebutton] reads it, to relabel 724:3 to "Save
-# and Close" and swap its op to opsound (i.e. hand the close to the
-# server).  Held at 0 so the close keeps the standard
-# closebutton_click path; see the module note on write-through.
-VARBIT_GROUP_HASEDITED = refs.varbits.gim_shared_bank_hasedited
-
-# [proc,shared_bank_drawitem].  Ops 1-8 are byte-identical to
-# bankmain's, so _WITHDRAW_FIXED and _leftclick_qty are reused.  Ops 9
-# (charges) and 10 (placeholder) do NOT exist here, and Examine moves
-# from 11 to 10.
-GROUP_OP_X = 6
-GROUP_OP_ALL = 7
-GROUP_OP_ALL_BUT_1 = 8
-GROUP_OP_EXAMINE = 10
-
-# [proc,shared_bank_side_drawitem].  NOT bankside's numbering —
-# _DEPOSIT_FIXED is {3: 1, 4: 5, 5: 10, 8: _ALL} and this is not, and
-# there is no Deposit-All-but-1.
-_GROUP_DEPOSIT_FIXED = {2: 1, 3: 5, 4: 10}
-GROUP_SIDE_OP_X = 6
-GROUP_SIDE_OP_ALL = 7
-
-
-def _ops(*nums):
-    """OR together IfEvent.OpN for each N."""
-    mask = 0
-    for n in nums:
-        mask |= getattr(IfEvent, f"Op{n}")
-    return mask
-
-
 # bankmain:items — ops 1..11.  ONE WIDER THAN RSMOD, which grants
 # Op1..Op10: rev 239's [proc,script669] + [proc,bankmain_drawitem] put
 # Configure-Charges at 9, Placeholder at 10 and Examine at **11**.
@@ -680,13 +601,6 @@ _MASK_TAB_MAIN = _ops(1, 7) | IfEvent.DragTarget
 # 3B; until then _on_tab_op logs them.
 _MASK_TAB_OTHER = _ops(1, 6, 7) | IfEvent.Depth1 | IfEvent.DragTarget
 
-
-# ── bank state ────────────────────────────────────────────────────
-# symbols/varbit.sym.  Both are CLIENT varbits: the client reads them
-# to decide which ops to show ([proc,bankside_drawitem]), so the
-# server must read the same values to interpret the click.
-VARBIT_QUANTITY_TYPE = refs.varbits.bank_quantity_type        # left-click quantity mode
-VARBIT_REQUESTED_QUANTITY = refs.varbits.bank_requestedquantity   # last X entered
 
 # ── settings toggles ──────────────────────────────────────────────
 # 12:130 .. 12:139.  [clientscript,script1428] wires all ten at
@@ -736,30 +650,6 @@ COMP_BOX_SETTING_TOGGLES = {
 # Mirrored so the read is ready when it is.
 VARBIT_BANKOPS_ON = refs.varbits.bank_bankops_toggle_on
 
-# [proc,script2579] — the label the client puts on the default op:
-#   0 -> "1"   1 -> "5"   2 -> "10"
-#   3 -> tostring(max(1, %bank_requestedquantity))
-#   4 -> "All"
-_QTY_BY_MODE = {0: 1, 1: 5, 2: 10}
-
-# rsmod uses Int.MAX_VALUE for "All" and lets the transfer clamp.
-_ALL = MAX_STACK_SIZE
-
-def _leftclick_qty(session):
-    """[rsmod resolveLeftClickQty] via [proc,script2579]."""
-    mode = session.varps.get_varbit(VARBIT_QUANTITY_TYPE)
-    if mode == 3:
-        return max(1, session.varps.get_varbit(VARBIT_REQUESTED_QUANTITY))
-    if mode == 4:
-        return _ALL
-    return _QTY_BY_MODE.get(mode, 1)
-
-
-def _last_x_qty(session):
-    """[rsmod resolveLastDepositQty] = max(1, lastQtyInput)."""
-    return max(1, session.varps.get_varbit(VARBIT_REQUESTED_QUANTITY))
-
-
 # ── quantity buttons ──────────────────────────────────────────────
 # 12:29/31/33/35/37.  ALL FIVE already declare `events=` in
 # bankmain.if3 (2 = Op1; 6 = Op1|Op2 on X), so they need NO grant —
@@ -775,69 +665,7 @@ COMP_QUANTITY = {
     refs.components.bankmain_quantityx.child: 3,     # quantityx
     refs.components.bankmain_quantityall.child: 4,     # quantityall
 }
-QUANTITY_MODE_X = 3
 COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
-
-_DIALOG_TITLE = "Enter amount:"
-
-
-def _set_custom_quantity(session, amount):
-    """[rsmod BankSettingsScript.selectQuantityX]
-
-        leftClickQtyMode = if (lastQtyInput == 0) One else X
-
-    The zero fallback matters: without it the menu would offer
-    "Withdraw-0".
-    """
-    amount = max(0, int(amount))
-    session.varps.set_varbit(VARBIT_REQUESTED_QUANTITY, amount)
-    session.varps.set_varbit(VARBIT_QUANTITY_TYPE,
-                             0 if amount == 0 else QUANTITY_MODE_X)
-
-
-def _on_quantity_button(session, mode, op):
-    """[rsmod BankSettingsScript quantity_1..all + selectQuantityX]
-
-    The CLIENT has ALREADY set %bank_quantity_type itself —
-    [clientscript,bankmain_quantity_op] does `%bank_quantity_type =
-    $int6` with no server round trip.  This mirrors it server-side so
-    _leftclick_qty reads the same value the menu was drawn from.
-    Without it the button highlights, the ops relabel, and the server
-    keeps using its stale value.
-
-    Echoing the varbit back is harmless (the client already holds it)
-    and is what makes the setting persist: it rides the varps map into
-    the save file.
-    """
-    if mode != QUANTITY_MODE_X:
-        session.varps.set_varbit(VARBIT_QUANTITY_TYPE, mode)
-        return
-    if op == 2:                       # "Set custom quantity"
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda n, _s=session: _set_custom_quantity(_s, n))
-        return
-    # Op1 reuses the stored value without prompting.
-    _set_custom_quantity(
-        session, session.varps.get_varbit(VARBIT_REQUESTED_QUANTITY))
-
-
-def _on_note_toggle(session):
-    """[rsmod BankSettingsScript withdraw_mode_item/note]
-
-    [clientscript,bankmain_itemnote_op] has ALREADY flipped
-    %bank_withdrawnotes client-side and relabelled the button.  This
-    mirrors it so withdraw() reads the same value the button shows.
-
-    Unlike the quantity buttons — five components, each naming an
-    absolute mode — this is one component that toggles, so the server
-    flips its own copy and relies on the two staying in step.  They
-    do: both start at 0 after VARP_RESET, both flip once per click,
-    and the login varp flush pushes the server's value to the client.
-    If a second path ever writes this varbit, that assumption breaks.
-    """
-    current = session.varps.get_varbit(VARBIT_WITHDRAW_NOTES)
-    session.varps.set_varbit(VARBIT_WITHDRAW_NOTES, 0 if current else 1)
-
 
 def _on_placeholder_toggle(session, op):
     """[rsmod BankSettingsScript.kt:39
@@ -1374,24 +1202,12 @@ def _on_deposit_worn(session, server, equip_ctx):
     after_equipment_change(equip_ctx, session)
 
 
-def _examine(session, server, inv, slot):
-    """dump.obj `desc=`.  rsmod objExamine."""
-    entry = inv[slot] if 0 <= slot < inv.size else None
-    if entry is None:
-        return
-    defs = getattr(server, "entity_defs", None)
-    defn = defs.objs.get(entry[0]) if defs is not None else None
-    desc = defn.raw.get("desc") if defn is not None else None
-    mes(session, desc or "It's an item.")
-
-
 # Op -> deposit quantity.  [proc,bankside_drawitem], confirmed by the
 # Deliverable 3 click experiment (left-click arrived as op 2).
 #   1  View/Configure  — containers only, client-side, no server op
 #   7  Deposit-X       — needs the count dialog, deferred
 #   9  extra op        — needs setBanksideExtraOps varps, deferred
 _DEPOSIT_FIXED = {3: 1, 4: 5, 5: 10, 8: _ALL}
-_OP_EXAMINE_SIDE = 10
 
 
 def _prompted_deposit(session, server, slot, amount):
@@ -1532,7 +1348,7 @@ def withdraw(session, server, slot, count, placehold=False):
 #                             all+placeholder; rev 239 disagrees)
 #   10  Placeholder         — handled in _on_main_op: withdraw all
 #                             with placehold=True
-_WITHDRAW_FIXED = {2: 1, 3: 5, 4: 10}
+# _WITHDRAW_FIXED lives in bank_controls and is shared with group storage.
 
 # [proc,script669] cc_setop(10, "Placeholder"), gated on
 # %bank_leaveplaceholders = 0.  rsmod's equivalent is Op9
@@ -1950,15 +1766,6 @@ def open_bank(session, server):
                 f"({bank.occupied_space()}/{bank.size} used)")
 
 
-# rsmod ClientScripts.mesLayerClose: runClientScript(101, layerMode).
-# The clientscript is mode-guarded —
-#   if (%meslayermode = $int | %meslayermode <= 0 | $int <= 0)
-# — so asking for 11 closes the item search and leaves a count dialog
-# (mode 7) alone.  A pending Deposit-X cannot be eaten by this.
-CS2_MESLAYER_CLOSE = refs.client_scripts.meslayer_close
-MESLAYER_MODE_OBJSEARCH = 11
-
-
 def _on_bank_close(session):
     """[rsmod BankOpenScript.onBankClose, BankOpenScript.kt:76-83]
 
@@ -2328,25 +2135,6 @@ def _on_drag_tab(session, server, sel_sub, tgt_sub):
                 f"position {into_tab}")
 
 
-def _on_swap_insert_toggle(session, op):
-    """[rsmod BankSettingsScript.kt:35-36 rearrange_mode_swap/_insert]
-
-    rsmod has two components, one per mode.  Rev 239 merged them into
-    the single 12:23 toggle, so the server flips rather than assigning
-    — the note-toggle shape, with the same in-step argument.
-
-    [clientscript,bankmain_swapinsert_op] has already written the
-    varbit and [proc,bankmain_swapinsert] has already relabelled the
-    button.  The .if3's `onop=bankmain_depositall(...)` never runs:
-    bankmain_swapinsert rebinds the op at load, and depositall only
-    flashes the graphic.
-    """
-    if op != 1:
-        return
-    current = session.varps.get_varbit(VARBIT_INSERT_MODE)
-    session.varps.set_varbit(VARBIT_INSERT_MODE, 0 if current else 1)
-
-
 def _on_drag_main_grid(session, server, sel_sub, tgt_sub, sel_obj):
     """Reorder inside the bank grid.
     [rsmod dragMainInv; rev-239 [clientscript,bankmain_reorder]]
@@ -2652,27 +2440,6 @@ def _on_popup_tab_toggle(session, value, op):
     session.varps.set_varbit(VARBIT_POPUP_TAB_OPEN, value)
 
 
-def _on_gim_storage(session, server, op):
-    """Op1 on 12:125 gim_storage, and op2 on 12:52.
-
-    [proc,script5300] sets the op text and binds NO if_setonop, so
-    this op is entirely server-side.  It only exists on a group
-    ironman: script5300 clears the ops and script9219 if_sethides the
-    component unless ~is_group_iron, which is %ironman in (4, 5, 6).
-
-    rsmod implements no group storage, so the rev-239 CS2 is the only
-    source — see bank_group_storage_a_v1.md for the derivation.
-    close_modals first because open_group_storage opens into the same
-    two modal slots bankmain and bankside occupy.
-    """
-    if op != 1:
-        return
-    if session.varps.get_varbit(VARBIT_IRONMAN) not in _GROUP_IRONMAN_MODES:
-        return
-    close_modals(session)
-    open_group_storage(session, server)
-
-
 def _select_potionstore(session):
     """[clientscript,bankmain_switchtab]'s tab-15 branch, mirrored:
 
@@ -2740,7 +2507,7 @@ def _on_potionstore_button(session, op):
     _select_potionstore(session)
 
 
-def _on_popup_out_op(session, op):
+def _on_popup_out_op(session, server, op):
     """12:52 popup_button_out — events=14, so ops 1-3 all arrive.
 
     [proc,script9219] labels them "Open storage tab", "Group Storage"
@@ -2751,7 +2518,7 @@ def _on_popup_out_op(session, op):
     if op == 1:
         _on_popup_tab_toggle(session, 1, op)
     elif op == OP_POPUP_GIM:
-        _on_gim_storage(session, 1)
+        group_storage._on_gim_storage(session, server, 1)
     elif op == OP_POPUP_POTIONSTORE:
         _on_potionstore_button(session, 1)
     else:
@@ -2906,321 +2673,12 @@ def _end_bank_tutorial(session, server):
     _flush_varps(session)
 
 
-# ── group storage ─────────────────────────────────────────────────
-
 # Ops 1-8 plus Examine, matching the other side grids.  The exact
 # table is [proc,bankside_bag_draw]'s and is not yet confirmed against
 # a live click — _on_lootingbag_op logs anything it does not know, so
 # the first real right-click settles it.
 _MASK_LOOTINGBAG_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 10)
                           | IfEvent.Depth1)
-
-_MASK_GROUP_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 10)
-                     | IfEvent.Depth2 | IfEvent.DragTarget)
-_MASK_GROUP_SIDE_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 10)
-                          | IfEvent.Depth1 | IfEvent.DragTarget)
-# DragTarget matters because both [clientscript,shared_bank_reorder]
-# and [clientscript,shared_bank_side_reorder] only REDRAW the affected
-# cells — neither writes the inv.  The client's move is optimistic and
-# the server performs the real one, so without the grant the display
-# and the container diverge until the next transmit.
-
-
-def _group_send(session, storage, backpack):
-    """Transmit both containers the shared bank reads.
-
-    inv_player_temp (660) is kept as a straight mirror of inv 93
-    rather than a staged copy — see the write-through note.  Only
-    changed slots are written so Inv.modified stays meaningful and
-    partial transmit keeps working.
-    """
-    staged = get_inv(session, INV_PLAYER_TEMP)
-    for i in range(staged.size):
-        want = backpack[i] if i < backpack.size else None
-        if staged[i] != want:
-            staged[i] = want
-    inv_send(session, storage)
-    inv_send(session, staged)
-    session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
-
-
-def _send_group_transfer_feedback(session, result):
-    """Replay feedback before updating storage and the staged backpack."""
-    for message in result.messages:
-        mes(session, message)
-    if result.refresh:
-        _group_send(session, result.storage, result.backpack)
-
-
-def _group_withdraw(session, server, slot, count):
-    """724:10 — group storage into the backpack."""
-    _send_group_transfer_feedback(session, group_storage.withdraw(session, server, slot, count))
-
-
-def _group_deposit(session, server, slot, count):
-    """725:0 — backpack into group storage."""
-    _send_group_transfer_feedback(session, group_storage.deposit(session, server, slot, count))
-
-
-def _on_group_grid_op(session, server, op, sub):
-    """Op on 724:10.  [proc,shared_bank_drawitem]'s table."""
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    if not 0 <= sub < GROUP_STORAGE_SLOTS:
-        return
-
-    if op == GROUP_OP_EXAMINE:
-        _examine(session, server, storage, sub)
-        return
-    if op == 1:
-        _group_withdraw(session, server, sub, _leftclick_qty(session))
-        return
-    if op in _WITHDRAW_FIXED:
-        _group_withdraw(session, server, sub, _WITHDRAW_FIXED[op])
-        return
-    if op == 5:
-        _group_withdraw(session, server, sub, _last_x_qty(session))
-        return
-    if op == GROUP_OP_X:
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda amount, _sl=sub, _s=server:
-                         _group_withdraw(session, _s, _sl, amount))
-        return
-    if op == GROUP_OP_ALL:
-        _group_withdraw(session, server, sub, _ALL)
-        return
-    if op == GROUP_OP_ALL_BUT_1:
-        entry = storage[sub]
-        if entry is not None and entry[1] > 1:
-            _group_withdraw(session, server, sub, entry[1] - 1)
-        return
-    logger.info(f"[{session.username}] group storage: unhandled grid "
-                f"op {op} sub={sub}")
-
-
-def _on_group_side_op(session, server, op, sub):
-    """Op on 725:0.  [proc,shared_bank_side_drawitem]'s table — NOT
-    bankside's, and with no Deposit-All-but-1."""
-    backpack = _get_inv(session)
-    if not 0 <= sub < backpack.size:
-        return
-
-    if op == GROUP_SIDE_OP_ALL:
-        _group_deposit(session, server, sub, _ALL)
-        return
-    if op == _OP_EXAMINE_SIDE:
-        _examine(session, server, backpack, sub)
-        return
-    if op == 1:
-        _group_deposit(session, server, sub, _leftclick_qty(session))
-        return
-    if op in _GROUP_DEPOSIT_FIXED:
-        _group_deposit(session, server, sub, _GROUP_DEPOSIT_FIXED[op])
-        return
-    if op == 5:
-        _group_deposit(session, server, sub, _last_x_qty(session))
-        return
-    if op == GROUP_SIDE_OP_X:
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda amount, _sl=sub, _s=server:
-                         _group_deposit(session, _s, _sl, amount))
-        return
-    logger.info(f"[{session.username}] group storage: unhandled side "
-                f"op {op} sub={sub}")
-
-
-def _on_group_deposit_inv(session, server):
-    """724:18 "Deposit inventory".  Every occupied backpack slot."""
-    backpack = _get_inv(session)
-    for slot in range(backpack.size):
-        if backpack[slot] is not None:
-            _group_deposit(session, server, slot, _ALL)
-
-
-def _on_group_drag_grid(session, server, sel_sub, tgt_sub, sel_obj):
-    """Reorder inside 724:10.  [clientscript,shared_bank_reorder]
-
-    Its rule, verbatim:
-
-        if (%bank_insertmode = 0 | $int4 = calc($int2 + 1)
-            | $int4 = calc($int2 - 1) | $obj9 = null) { swap }
-
-    NOT _on_drag_main_grid's.  Target-empty sits inside the swap
-    condition unconditionally here, where bankmain refuses an insert
-    onto empty unless the slot is in the main tab — there are no tabs
-    to qualify it with.  Everything tab-shaped in _on_drag_main_grid
-    (EXT_TAB_OFFSET, _move_slot_to_tab, bank_storage.tab_of_slot, the cross-tab
-    refusal) has no counterpart on 724 at all.
-
-    No obj verification, for the same reason _on_drag_main_grid gives:
-    the slot is re-read below and the client's claim is never acted on.
-
-    The client refuses drags while searching and the server cannot see
-    that state, so a drag mid-search arrives with no client-side move
-    behind it.  Every path below ends in _group_send, which corrects
-    the display either way.
-    """
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not (0 <= sel_sub < GROUP_STORAGE_SLOTS
-            and 0 <= tgt_sub < GROUP_STORAGE_SLOTS):
-        return
-    if sel_sub == tgt_sub:
-        return
-    if storage[sel_sub] is None:
-        logger.info(f"[{session.username}] group storage drag "
-                    f"rejected: slot {sel_sub} is empty")
-        _group_send(session, storage, backpack)
-        return
-
-    insert = bool(session.varps.get_varbit(VARBIT_INSERT_MODE))
-    group_storage.move_stored(storage, sel_sub, tgt_sub, insert)
-
-    _group_send(session, storage, backpack)
-
-
-def _on_group_drag_side(session, server, sel_sub, tgt_sub, sel_obj):
-    """Reorder inside 725:0.  [clientscript,shared_bank_side_reorder]
-
-    A plain two-cell swap — that script has NO %bank_insertmode branch,
-    which is why this is not _on_drag_side_grid.
-
-    The cells show inv_player_temp, which is a mirror of inv 93, so the
-    real move is in the backpack and _group_send re-mirrors.  Writing
-    660 directly would be undone by the next mirror pass.
-    """
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not (0 <= sel_sub < backpack.size
-            and 0 <= tgt_sub < backpack.size):
-        return
-    if sel_sub == tgt_sub:
-        return
-    if backpack[sel_sub] is None:
-        _group_send(session, storage, backpack)
-        return
-
-    group_storage.move_held(backpack, sel_sub, tgt_sub)
-    _group_send(session, storage, backpack)
-
-
-def _on_group_compress(session, server, op):
-    """724:14 "Shuffle items up".
-
-    Server-owned: the component's onop is bankmain_depositall, which is
-    only the pressed/unpressed graphic swap, and no clientscript
-    compacts anything.
-
-    NOT a port of bank_storage.compress_bank — that is bank_storage.trim_tab over TAB_LAST tabs
-    plus TAB_ALL, and there are no tabs here.  A forward-compaction
-    preserving order is both the simpler thing and what the op text
-    says.
-    """
-    if op != 1:
-        return
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    if not group_storage.compress(storage):
-        return
-    _group_send(session, storage, _get_inv(session))
-
-
-def _on_group_close(session):
-    """724 closed.  Mirrors _on_bank_close's meslayer half.
-
-    [clientscript,shared_bank_search_toggle] opens the client's search
-    entry with ~meslayer_mode11 and the server never learns a search is
-    running — ~bankmain_searching is varc.  Closing the interface with
-    one open would strand the layer, so the close is unconditional,
-    exactly as _on_bank_close does it for 12.
-
-    No inv_send_stop: 659 must keep its transmit state for the next
-    open, and 660 is rebuilt from the backpack every send anyway.
-    """
-    run_client_script(session, CS2_MESLAYER_CLOSE,
-                      MESLAYER_MODE_OBJSEARCH)
-
-
-def open_group_storage(session, server):
-    """Open 724 + 725 over inv 659.
-
-    THE FLUSH IS LOAD-BEARING and for the same reason the tutorial's
-    is: shared_bank_init is an `onload=` hook, so it runs the moment
-    IF_OPENSUB lands and reads %if1..%if4 as they stand THEN.  Those
-    are set_varp writes, which only mark the varp dirty — send them
-    first or the client builds the grid from the previous values, and
-    on a fresh login that means %if3 = 0 and a bank with no cells.
-    """
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
-    session.varps.set_varp(VARP_GROUP_ACCESS, GROUP_ACCESS_FULL)
-    session.varps.set_varp(VARP_GROUP_SLOTS, GROUP_STORAGE_SLOTS)
-    session.varps.set_varp(VARP_GROUP_SHOW_BACK, 1)
-    session.varps.set_varbit(VARBIT_GROUP_HASEDITED, 0)
-    _flush_varps(session)
-
-    if_open_main_side_pair(session, IFACE_SHARED_BANK,
-                           IFACE_SHARED_BANK_SIDE,
-                           colour=-1, transparency=-2)
-    if_set_events(session, COMP_GROUP_ITEMS,
-                  0, GROUP_STORAGE_SLOTS - 1, _MASK_GROUP_ITEMS)
-    if_set_events(session, COMP_GROUP_SIDE_ITEMS,
-                  0, backpack.size - 1, _MASK_GROUP_SIDE_ITEMS)
-    _group_send(session, storage, backpack)
-    logger.info(f"[{session.username}] group storage opened "
-                f"({storage.occupied_space()}/{GROUP_STORAGE_SLOTS} "
-                f"used)")
-
-
-def _on_group_save(session, server, op):
-    """724:27 Save.  ~options_bigbutton_init($save_button, "Save",
-    "Refresh", b12_full) — two labels, one button.
-
-    Live stages edits against the group's authoritative copy while you
-    hold the access lease, and Save commits them.  Writing through
-    means there is nothing to commit, so Save IS Refresh: re-transmit
-    both containers and clear the dirty flag.  Not a stub — with one
-    editor there is no second copy to reconcile.
-    """
-    if op != 1:
-        return
-    session.varps.set_varbit(VARBIT_GROUP_HASEDITED, 0)
-    _group_send(session, get_inv(session, INV_GROUP_STORAGE),
-                _get_inv(session))
-
-
-def _on_group_back_to_bank(session, server, op):
-    """724:9 main_bank, labelled "Back to bank" when %if4 = 1.
-
-    close_modals first: open_bank opens into the same two modal slots,
-    and leaving 724/725 in them would have the client tear down the
-    shared bank AFTER the personal bank had already been opened into
-    the slot.
-    """
-    if op != 1:
-        return
-    close_modals(session)
-    open_bank(session, server)
-    _flush_varps(session)
-
-
-def _on_group_unlocks(session, op):
-    """724:12 "Storage Unlocks" — interface 743
-    gim_shared_bank_unlocks.
-
-    The unlock tasks, their slot rewards and the five-week eligibility
-    gate are group-account state this server has none of, and
-    GROUP_STORAGE_SLOTS is flat 200 — the cap — so there is nothing
-    left to unlock and nothing for 743 to show.  The message is
-    invented; live says something else.
-    """
-    if op != 1:
-        return
-    mes(session, f"All {GROUP_STORAGE_SLOTS} group storage slots are "
-                 f"already unlocked.")
-
 
 class BankOpenScript(PluginScript):
     def startup(self, bus, server):
@@ -3499,98 +2957,12 @@ class BankOpenScript(PluginScript):
                         lambda session, op=1, _s=server, **_:
                             _start_bank_tutorial(session, _s, op))
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_POPUP_OUT,
-                        lambda session, op=1, **_:
-                            _on_popup_out_op(session, op))
+                        lambda session, op=1, _s=server, **_:
+                            _on_popup_out_op(session, _s, op))
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_POPUP_IN,
                         lambda session, op=1, **_:
                             _on_popup_tab_toggle(session, 0, op))
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_GIM_STORAGE,
-                        lambda session, op=1, _s=server, **_:
-                            _on_gim_storage(session, _s, op))
-
-        # ── group storage (724 / 725) ────────────────────────────
-        # Only the two grids need grants; every other component on
-        # 724 declares events=2 in shared_bank.if3.
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_ITEMS[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_group_grid_op(session, _s, op, sub))
-        on_if_button_id(bus, IFACE_SHARED_BANK_SIDE,
-                        COMP_GROUP_SIDE_ITEMS[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_group_side_op(session, _s, op, sub))
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_DEPOSIT_INV,
-                        lambda session, _s=server, **_:
-                            _on_group_deposit_inv(session, _s))
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SAVE,
-                        lambda session, op=1, _s=server, **_:
-                            _on_group_save(session, _s, op))
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_MAIN_BANK,
-                        lambda session, op=1, _s=server, **_:
-                            _on_group_back_to_bank(session, _s, op))
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_UNLOCKS,
-                        lambda session, op=1, **_:
-                            _on_group_unlocks(session, op))
-
-        # 724 reuses bankmain's own procs for these three, against the
-        # same varbits — ~bankmain_swapinsert, ~bankmain_itemnote and
-        # ~bankmain_quantity_buttons are all called from
-        # [clientscript,shared_bank_init] — so the existing handlers
-        # serve unchanged.
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_NOTE,
-                        lambda session, **_: _on_note_toggle(session))
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SWAP_INSERT,
-                        lambda session, op=1, **_:
-                            _on_swap_insert_toggle(session, op))
-        # NOT COMP_QUANTITY — 724's quantity children sit two higher
-        # than bankmain's.  component.sym:
-        #   bankmain     29 quantity1 .. 37 quantityall
-        #   shared_bank  31 quantity1 .. 39 quantityall
-        # The modes are the same 0..4 in the same order, and
-        # QUANTITY_MODE_X = 3 lands on 724:37 quantityx, which is what
-        # routes the "Set custom quantity" op2 branch.
-        for _child, _mode in ((31, 0), (33, 1), (35, 2),
-                              (37, 3), (39, 4)):
-            on_if_button_id(bus, IFACE_SHARED_BANK, _child,
-                            lambda session, op=1, _m=_mode, **_:
-                                _on_quantity_button(session, _m, op))
-
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_COMPRESS,
-                        lambda session, op=1, _s=server, **_:
-                            _on_group_compress(session, _s, op))
-
-        # 724:16 search is entirely client-side — shared_bank_search
-        # _toggle runs meslayer_mode11 and shared_bank_update, and both
-        # ~bankmain_searching and ~bankmain_filterstring are varc the
-        # server cannot read.  It still has events=2, so the click
-        # arrives; there is nothing to do with it.  NOT
-        # _on_search_toggle, whose only action is zeroing
-        # bank_currenttab, and 724 has no tabs.
-        on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SEARCH,
-                        lambda session, **_: None)
-
-        on_if_drag(bus, "shared_bank:items", "shared_bank:items",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_group_drag_grid(session, _s, sel_sub,
-                                           tgt_sub, sel_obj))
-        on_if_drag(bus, "shared_bank_side:items",
-                   "shared_bank_side:items",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_group_drag_side(session, _s, sel_sub,
-                                           tgt_sub, sel_obj))
-
-        on_if_close_id(bus, IFACE_SHARED_BANK,
-                       lambda session, **_: _on_group_close(session))
-
-        # 724:8 countdown gets no code.  It is a bare type=layer with
-        # no events, no onload and no op, and shared_bank_init never
-        # calls [clientscript,shared_bank_init_timer] (CS2 5265) — the
-        # server drives that timer or the layer stays empty.  It is the
-        # access lease: how long you hold exclusive access before
-        # another member can take it.  With one member there is no
-        # second claimant, so never running 5265 is the correct
-        # behaviour rather than a gap.
+        group_storage.register_handlers(bus, server, open_bank)
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_POTIONSTORE_BUTTON,
                         lambda session, op=1, **_:
                             _on_potionstore_button(session, op))
