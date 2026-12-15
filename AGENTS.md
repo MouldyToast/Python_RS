@@ -1,19 +1,5 @@
 # Python_RS agent instructions
 
-## Sailing continuation (rev243_testing)
-
-For sailing cache-reader migration, architecture cleanup and sailing gameplay
-continuation, **read `docs/sailing-cache-reader-progress.md` first** and execute
-its first unfinished item. That file is the authoritative execution plan,
-including the consolidation gate, reference pin, cache, test and push rules.
-For this work fetch and push `rev243_testing`, use revision 243/cache 2796
-and pin TSPS to `62775a1694d0c48baf44417f17206b018c784553`. These sailing-specific
-branch/reference instructions take precedence over the browser-renderer
-defaults below. Do not add readers or modules for already-owned responsibilities,
-skip unresolved implementation work, or treat a loaded reader as a finished
-gameplay feature. Remove completed items from the handover in each verified
-commit. Explicit user instructions take precedence.
-
 ## Browser renderer implementation
 
 Use revision 243 and OpenRS2 cache 2796 as configured in `web/game-cache.json`.
@@ -65,14 +51,6 @@ Record the IDs or symbols, the relevant caller and consumer, and the
 expected result in the test or change notes. Verify the feature
 through its normal entry point when the change crosses modules.
 
-## Continuing planned work
-
-Fetch the latest `rev243_WebGL` and preserve newer work. Read the plan named in
-the request. For the WebGL actor upgrade, use `docs/TSPS-NPC-upgrade-plan.md`.
-When asked to continue, take the next open item from the current branch.
-If the implementation already matches TSPS, record the evidence, close that
-item and proceed to the next verified difference.
-
 ## Verification and delivery
 
 Run the smallest test that proves the change. Use focused tests for packet
@@ -86,5 +64,5 @@ verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
 Update the affected plan item and remove completed tasks from the active list.
-Push verified changes to `rev243_WebGL`. Report the pushed commit, what was
+Push verified changes to `main`. Report the pushed commit, what was
 verified and what remains open.
