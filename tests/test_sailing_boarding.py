@@ -239,13 +239,14 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20)
-            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85)
+            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20, (3843, 6459, 1, 10, 0))
+            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85, (3843, 6459, 1, 10, 0))
             owner.varps.get_varbit.return_value = 0
             hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
-            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
+            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554, placement=(3843, 6460, 1, 10, 0))
             hull = SailingPartDefinition(8264, 1, 1, (), 19)
-            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)})
+            pattern = SailingPartDefinition(16257, 1, 1, (), 0, loc_id=29506, placement=(3843, 6461, 1, 10, 0))
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,)})
             server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
@@ -273,7 +274,8 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertIs(live[1024], replacement)
             self.assertIsNone(tracker.own_index)
             self.assertEqual(owner.worldentity_ride[0], 1026)
-            fitted = fit_sail_model(RAFT_TYPE, camphor)
+            from api.sailing.boat_part_definitions import fit_boat_part_models
+            fitted = fit_boat_part_models(fit_sail_model(RAFT_TYPE, camphor, pattern), parts, owner.varps, 1)
             self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
             alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(

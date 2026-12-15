@@ -154,10 +154,6 @@ class DeckLoc:
 
 # Raft deck layout — coords from capture (boarding at Port Sarim)
 RAFT_DECK_LOCS = [
-    # Functional locs (shape=10 centrepiece, with ops)
-    DeckLoc(59554, 3843, 6460, 1, 10, 0, 0b1111),   # steering (helm)
-    DeckLoc(59530, 3843, 6459, 1, 10, 0, 0b0010),   # sail_wood
-    DeckLoc(29506, 3843, 6461, 1, 10, 0, 0b0010),   # sail_linen
     # Invisible/sound locs (shape=22 grounddecor, no ops)
     DeckLoc(32545, 3842, 6459, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3844, 6459, 1, 22, 0, 0),         # randomsound_gulls
@@ -212,9 +208,6 @@ VB_KEEP_SAILING_WHEN_LEAVING_HELM = refs.varbits.keep_sailing_boat_when_leaving_
 VB_START_BOAT_WHEN_SETTING_HEADING = refs.varbits.sailing_start_boat_when_setting_heading
 VB_SIDEPANEL_SAIL_BUTTON    = refs.varbits.sailing_sidepanel_sail_button_toggled
 
-LOC_SAIL_LINEN        = 29506
-TILE_SAIL_LINEN       = (3843, 6461)
-TILE_SAIL_WOOD        = (3843, 6459)
 SAIL_OPFLAGS_DOWN     = 0b10
 SAIL_OPFLAGS_UP       = 0b10000
 SAIL_OPFLAGS_TRIM     = 0b10001     # op1="Trim" + op5="Un-set"
@@ -437,9 +430,6 @@ class SailConfig:
     """Sail animation and loc config for one boat type. Each anim
     field is a (offset_seq, plain_seq) pair — the offset sail (linen)
     and plain sail (wood) always animate as a pair."""
-    linen_tile: Tuple[int, int]         # template coords of offset sail
-    wood_tile: Tuple[int, int]          # template coords of plain sail
-    linen_loc_id: int                   # loc re-added with changing opflags
     opflags_down: int                   # docked / sails-down bitmask
     opflags_up: int                     # sailing / sails-up bitmask
     # (offset_seq, plain_seq) for every transition
@@ -472,6 +462,10 @@ class SailConfig:
     synth_gust: int                     # gust announce sound
     synth_trim_1: int                   # trim click sound 1
     synth_trim_2: int                   # trim click sound 2
+    # Populated from the fitted mast and cloth option placement.
+    linen_tile: Tuple[int, int] | None = None
+    wood_tile: Tuple[int, int] | None = None
+    linen_loc_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -518,7 +512,7 @@ class BoatTypeDef:
     # sits at (3844,6454) — animating board_dest there hits the MAST
     # loc and restarts its sail anim on every helm keepalive,
     # desyncing the rigged sail pair.
-    helm_tile: Tuple[int, int] = None
+    helm_tile: Tuple[int, int] | None = None
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -526,9 +520,6 @@ class BoatTypeDef:
 # ═══════════════════════════════════════════════════════════════════
 
 RAFT_SAIL = SailConfig(
-    linen_tile=TILE_SAIL_LINEN,                                # (3843, 6461)
-    wood_tile=TILE_SAIL_WOOD,                                  # (3843, 6459)
-    linen_loc_id=LOC_SAIL_LINEN,                               # 29506
     opflags_down=SAIL_OPFLAGS_DOWN,                            # 0b10
     opflags_up=SAIL_OPFLAGS_UP,                                # 0b10000
     anim_down_idle=(ANIM_SAIL_DOWN_OFFSET, ANIM_SAIL_DOWN),   # (13875, 13367)
@@ -597,7 +588,6 @@ RAFT_TYPE = BoatTypeDef(
     synth_board=SYNTH_BOARD,                              # 10754
     sail=RAFT_SAIL,
     helm=RAFT_HELM,
-    helm_tile=(3843, 6460),     # == board_dest (raft boards on the helm)
 )
 
 
@@ -606,11 +596,7 @@ RAFT_TYPE = BoatTypeDef(
 # ═══════════════════════════════════════════════════════════════════
 
 SKIFF_DECK_LOCS = [
-    # Keel and trim are fitted from their packed placement tuples.
-    # Level 1 — functional locs
-    DeckLoc(59576, 3844, 6454, 1, 10, 0, 0b1111),   # steering (helm)
-    DeckLoc(59537, 3844, 6452, 1, 10, 0, 0b0010),   # sail_wood
-    DeckLoc(29516, 3844, 6453, 1, 10, 0, 0b0010),   # sail_linen
+    # Core parts are fitted from their packed placement tuples.
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6451, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3845, 6451, 1, 22, 0, 0),         # randomsound_gulls
@@ -638,9 +624,6 @@ SKIFF_STATS = {
 }
 
 SKIFF_SAIL = SailConfig(
-    linen_tile=(3844, 6453),
-    wood_tile=(3844, 6452),
-    linen_loc_id=29516,                                  # sail_kandarin_2x5_linen
     opflags_down=0b10,
     opflags_up=0b10000,
     anim_down_idle=(13884, 13376),                       # down_offset, down
@@ -701,7 +684,6 @@ SKIFF_TYPE = BoatTypeDef(
     synth_board=10754,
     sail=SKIFF_SAIL,
     helm=SKIFF_HELM,
-    helm_tile=(3844, 6454),     # helm loc — board_dest is the MAST tile
 )
 
 
@@ -718,11 +700,7 @@ SKIFF_TYPE = BoatTypeDef(
 SLOOP_DECK_LOCS = [
     # Hull 59508 at (3842, 6435, L0) comes from zone copy — NOT listed here.
     # X, Z
-    # Keel and trim are fitted from their packed placement tuples.
-    # Level 1 — functional locs (center column x=3843)
-    DeckLoc(59598, 3843, 6443, 1, 10, 0, 0b1111),   # steering_3x8_wood (helm)
-    DeckLoc(59544, 3844, 6442, 1, 10, 0, 0b0010),   # sail_3x8_wood (mast)
-    DeckLoc(29526, 3844, 6443, 1, 10, 0, 0b0010),   # sail_3x8_linen (sails)
+    # Core parts are fitted from their packed placement tuples.
 
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6437, 1, 22, 0, 0),         # invisible_nonblocking
@@ -754,9 +732,6 @@ SLOOP_STATS = {
 }
 
 SLOOP_SAIL = SailConfig(
-    linen_tile=(3844, 6443),
-    wood_tile=(3844, 6442),
-    linen_loc_id=29526,                                  # sail_kandarin_3x8_linen
     opflags_down=SAIL_OPFLAGS_DOWN,                      # 0b10
     opflags_up=SAIL_OPFLAGS_UP,                          # 0b10000
     # (offset_seq, plain_seq) — seq.sym: sailing_boat_sail_kandarin_3x8_*
@@ -820,7 +795,6 @@ SLOOP_TYPE = BoatTypeDef(
     synth_board=10754,
     sail=SLOOP_SAIL,
     helm=SLOOP_HELM,
-    helm_tile=(3843, 6443),     # capture-confirmed: 59610 at (3883,6443,1)
 )
 
 

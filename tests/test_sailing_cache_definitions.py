@@ -278,7 +278,9 @@ class SailingPackedCacheTests(unittest.TestCase):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
-        masts = load_sailing_mast_definitions(db, load_sailing_boat_definitions(db))
+        boats = load_sailing_boat_definitions(db)
+        masts = load_sailing_mast_definitions(db, boats)
+        parts = load_sailing_boat_parts(db, boats)[2]
         self.assertEqual([len(masts[type_id]) for type_id in range(3)], [7, 7, 7])
         self.assertEqual([masts[type_id][3].boost_ticks for type_id in range(3)], [26, 27, 27])
         self.assertEqual([mast.acceleration for mast in masts[0]], [64, 64, 64, 64, 128, 128, 128])
@@ -291,8 +293,10 @@ class SailingPackedCacheTests(unittest.TestCase):
         values[boat_slot_varbit(3, _SLOT_SAIL)] = 15
         self.assertEqual(fitted_mast(masts, varps, "sloop", 3), (0, masts[2][0]))
 
+        fitted = fit_configured_sails(SLOOP_TYPE, masts[2][4], parts, varps, 2)
+        fitted = fit_boat_part_models(fitted, parts, varps, 2)
         session = SimpleNamespace(
-            username="Owner", sailing_boat=SimpleNamespace(at_helm=True), sailing_boat_type=SLOOP_TYPE,
+            username="Owner", sailing_boat=SimpleNamespace(at_helm=True), sailing_boat_type=fitted,
             sailing_region=SimpleNamespace(base_x=6432, base_z=32), sailing_data_slot=2, varps=varps,
             player_info_state=Mock(), _trim_gust_active=True,
         )
@@ -427,9 +431,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             shipyard._handle_facility_build_trigger(session, trigger, server)
             xp.assert_called_once()
 
-        for boat_type, options in zip((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE), masts.values(), strict=True):
-            for option in options:
-                fitted = fit_sail_model(boat_type, option)
+        for type_id, boat_type in enumerate((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE)):
+            for option in masts[type_id]:
+                fitted = fit_sail_model(boat_type, option, server.sailing_boat_parts[type_id].upgrades["sail_pattern"][0])
                 ids = {loc.loc_id for loc in fitted.deck_locs}
                 self.assertTrue({option.mast_loc_id, option.cloth_loc_id} <= ids)
                 self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
@@ -512,11 +516,13 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
+        masts = load_sailing_mast_definitions(db, boats)
         records = {}
         for type_id, boat_type in enumerate((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE)):
             model = parts[type_id]
             varps = SimpleNamespace(get_varbit=lambda key: 0)
-            fitted = fit_boat_part_models(boat_type, model, varps, 2)
+            fitted = fit_configured_sails(boat_type, masts[type_id][0], model, varps, 2)
+            fitted = fit_boat_part_models(fitted, model, varps, 2)
             records[boat_type.key] = [
                 (loc.loc_id, loc.x, loc.z, loc.level, loc.shape, loc.rotation, loc.op_flags)
                 for loc in fitted.deck_locs
@@ -544,6 +550,58 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
                          "2413414ac363b43cbfbe9bbaaf8bf7bb4699f5b514c59c5eabed904bf58202b2")
 
+    def test_all_rig_options_use_packed_placements_and_animation_anchors(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        masts = load_sailing_mast_definitions(db, boats)
+        rows = {table: {row.id: row for row in db.get_rows(table)} for table in (179, 181, 230)}
+        varps = SimpleNamespace(get_varbit=lambda _: 0)
+        for type_id, base in enumerate((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE)):
+            model = parts[type_id]
+            patterns = model.upgrades["sail_pattern"]
+            fitted = fit_configured_sails(base, masts[type_id][0], model, varps, 2)
+            fitted = fit_boat_part_models(fitted, model, varps, 2)
+            self.assertIsNone(base.helm_tile)
+            self.assertIsNone(base.sail.wood_tile)
+            for part, options, table, column, schema in (
+                ("mast", masts[type_id], 179, 12, (30, 22, 0, 8, 74)),
+                ("steering", model.upgrades["steering"], 181, 6, (22, 30, 0, 8, 74)),
+                ("sail_pattern", patterns, 230, 12, (30, 22, 0, 8, 74)),
+            ):
+                for tier, option in enumerate(options):
+                    with self.subTest(boat=base.key, part=part, tier=tier):
+                        first, second, rotation, shape, _ = db.require_column(rows[table][option.row_id], column, schema)[0]
+                        coord, loc_id = (first, second) if part == "steering" else (second, first)
+                        expected = ((coord >> 14) & 0x3fff, coord & 0x3fff, (coord >> 28) & 3, shape, rotation)
+                        self.assertEqual(option.placement, expected)
+                        # Existing entity animation packets address a centrepiece on level 1.
+                        self.assertEqual(expected[2:], (1, 10, 0))
+                        if part == "mast":
+                            self.assertEqual(option.mast_loc_id, loc_id)
+                            updated = fit_configured_sails(fitted, option, model, varps, 2)
+                            self.assertEqual(updated.sail.wood_tile, expected[:2])
+                            self.assertEqual(updated.sail.linen_loc_id, option.cloth_loc_id)
+                            self.assertIs(fit_configured_sails(updated, option, model, varps, 2), updated)
+                        elif part == "steering":
+                            self.assertEqual(option.loc_id, loc_id)
+                            updated = fit_boat_part_models(fitted, model, varps, 2, (part, tier))
+                            self.assertEqual(updated.helm_tile, expected[:2])
+                            self.assertIs(fit_boat_part_models(updated, model, varps, 2, (part, tier)), updated)
+                        else:
+                            self.assertEqual(option.loc_id, loc_id)
+                            updated = fit_configured_sails(fitted, masts[type_id][0], model, varps, 2, pattern_tier=tier)
+                            self.assertEqual(updated.sail.linen_tile, expected[:2])
+                            self.assertEqual(updated.sail.linen_loc_id, loc_id)
+                        matches = [loc for loc in updated.deck_locs if loc.loc_id == loc_id]
+                        self.assertEqual(len(matches), 1)
+                        loc = matches[0]
+                        self.assertEqual((loc.x, loc.z, loc.level, loc.shape, loc.rotation), expected)
+                        self.assertEqual(loc.op_flags, 15 if part == "steering" else 2)
+                        self.assertEqual(len(updated.deck_locs), len(fitted.deck_locs))
+
     def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
@@ -566,6 +624,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__, set_varp=Mock()),
         )
+        session._shipyard_boat_type = fit_boat_part_models(
+            fit_configured_sails(SKIFF_TYPE, server.sailing_mast_definitions[1][0], parts[1], session.varps, 2),
+            parts[1], session.varps, 2)
         backpack = get_inv(session, INV_INVENTORY)
         with (
             patch.object(shipyard, "inv_send"),
@@ -639,6 +700,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__, set_varp=Mock()),
         )
+        session._shipyard_boat_type = fit_boat_part_models(
+            fit_configured_sails(SKIFF_TYPE, server.sailing_mast_definitions[1][0], parts[1], session.varps, 2),
+            parts[1], session.varps, 2)
         backpack = get_inv(session, INV_INVENTORY)
         skiff_parts = parts[1]
         paint = skiff_parts.upgrades["sail_pattern"][1]

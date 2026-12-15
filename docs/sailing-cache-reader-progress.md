@@ -403,3 +403,32 @@ Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
   fingerprint remains unchanged. In-game verification still outstanding.
 - Next placement audit: mast, helm and cloth; retain supplemental
   sequence/anchor data where packed columns do not supply it.
+
+## Core deck placement: mast, steering and cloth
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`BoatParts.Sailing.js::specFor/sailClothFor/cosmeticLoc`.
+
+- Mast (179 column 12), steering (181 column 6), and cloth pattern
+  (230 column 12) already supplied fitted loc IDs. Their existing
+  readers now also retain the packed coordinate, shape and rotation
+  using the same tuple placement decoder as keel and trim.
+- Removed the nine captured mast/helm/cloth locs and all static
+  duplicate helm and sail animation anchors from the three base
+  descriptors. Both boarding and shipyard fit the rig before placing
+  the deck. Steering and sails establish their animation anchors from
+  the fitted definitions. Shipyard sail refresh sends the fitted
+  placements rather than constructing a second placement.
+- Retained the supplemental unpatterned cloth material ID mapping used
+  by TSPS, and existing animation sequences, op masks, and board
+  destinations. Packed pattern tier zero supplies the plain cloth
+  placement; painted options use their own tuple.
+- Tests cover all 21 masts, 21 steering options and 30 cloth options,
+  including refit without duplicate locs, fitted anchors, option
+  ordering, and unchanged default non-facility deck fingerprint.
+  Existing animation packets still assume level 1, shape 10, rotation
+  0, verified for every supported packed rig row. No new sequence data
+  inferred from loc models. In-game verification remains open.
+- Next: compare the remaining supplemental invisible/sound deck
+  locations and template/boarding metadata against TSPS and packed
+  rows; keep capture-backed data if no equivalent packed field exists.

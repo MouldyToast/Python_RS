@@ -53,6 +53,10 @@ class SailingBoatParts:
         return min(len(self.upgrades.get("trim", ())), len(self.upgrades["hull"]))
 
 
+def part_placement(coord, rotation, shape):
+    return ((coord >> 14) & 0x3fff, coord & 0x3fff, (coord >> 28) & 3, shape, rotation)
+
+
 def load_sailing_boat_parts(db, boats):
     data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_parts_data.json"
     with data_path.open(encoding="utf-8") as file:
@@ -89,16 +93,18 @@ def load_sailing_boat_parts(db, boats):
                 value = None
                 icy_seas = 0
                 if part == "sail_pattern":
-                    loc = db.require_column(row, 12, (30, 22, 0, 8, 74))[0][0]
+                    loc, coord, rotation, shape, _ = db.require_column(row, 12, (30, 22, 0, 8, 74))[0]
+                    placement = part_placement(coord, rotation, shape)
                 elif part == "steering":
-                    loc = db.require_column(row, 6, (22, 30, 0, 8, 74))[0][1]
+                    coord, loc, rotation, shape, _ = db.require_column(row, 6, (22, 30, 0, 8, 74))[0]
+                    placement = part_placement(coord, rotation, shape)
                     stat_id = db.require_scalar(row, 15, 74)
                     stats = db.require_reference(rows[FACILITY_STATS_TABLE], row, 15, stat_id, FACILITY_STATS_TABLE)
                     rapids = db.require_scalar(stats, 22, 0)
-                elif part in ("keel", "trim", "flag", "brazier"):
+                elif part in ("keel", "trim", "steering", "flag", "brazier"):
                     loc_column = {"keel": 3, "trim": 2, "flag": 5, "brazier": 6}[part]
                     coord, loc, rotation, shape = db.require_column(row, loc_column, (22, 30, 0, 8))[0]
-                    placement = ((coord >> 14) & 0x3fff, coord & 0x3fff, (coord >> 28) & 3, shape, rotation)
+                    placement = part_placement(coord, rotation, shape)
                     if part == "flag":
                         value = db.require_scalar(row, 13, 0)
                     elif part == "brazier":
@@ -159,13 +165,11 @@ def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
     _, keel = fitted_part(parts, varps, slot, "keel", replacement)
     _, steering = fitted_part(parts, varps, slot, "steering", replacement)
     template = (boat_type.subscene_base[0] // 8 + hull_tier, boat_type.template_zone[1])
-    part_locs = {item.loc_id: steering.loc_id for item in parts.upgrades["steering"]}
     _, trim = fitted_part(parts, varps, slot, "trim", replacement)
-    # Core underside parts are placed from their packed tuples, not the
-    # captured base deck. Keep their original order ahead of the deck.
+    # Core parts retain their original order ahead of the rest of the deck.
     core = [DeckLoc(option.loc_id, *option.placement, 0b1111)
-            for option in (keel, trim) if option is not None]
-    removable = {option.loc_id for part in ("keel", "trim", "flag", "brazier")
+            for option in (keel, trim, steering) if option is not None]
+    removable = {option.loc_id for part in ("keel", "trim", "steering", "flag", "brazier")
                  for option in parts.upgrades.get(part, ())}
     added = []
     for part in ("flag", "brazier"):
@@ -174,12 +178,12 @@ def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
             added.append(DeckLoc(option.loc_id, *option.placement, 0))
 
     deck_locs = core + [
-        replace(loc, loc_id=part_locs[loc.loc_id]) if loc.loc_id in part_locs else loc
-        for loc in boat_type.deck_locs if loc.loc_id not in removable
+        loc for loc in boat_type.deck_locs if loc.loc_id not in removable
     ] + added
-    if template == boat_type.template_zone and deck_locs == boat_type.deck_locs:
+    helm_tile = steering.placement[:2]
+    if template == boat_type.template_zone and deck_locs == boat_type.deck_locs and helm_tile == boat_type.helm_tile:
         return boat_type
-    return replace(boat_type, template_zone=template, deck_locs=deck_locs)
+    return replace(boat_type, template_zone=template, deck_locs=deck_locs, helm_tile=helm_tile)
 
 
 _COSMETIC_VARBITS = {

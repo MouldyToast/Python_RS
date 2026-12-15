@@ -13,6 +13,7 @@ from api.cache.db_repository import DbRepository
 from api.sailing.build_requirements import sailing_requirements
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
 from api.sailing.facility_definitions import FACILITY_STATS_TABLE
+from api.sailing.boat_part_definitions import fitted_part, part_placement
 
 SAIL_TABLE = 179
 BOAT_SAIL_OPTIONS = 26
@@ -41,6 +42,7 @@ class SailingMastDefinition:
     mast_loc_id: int
     cloth_loc_id: int
     construction_xp: int
+    placement: tuple[int, int, int, int, int]
     required_unlocks: tuple[int, ...] = ()
 
     @property
@@ -80,6 +82,7 @@ def load_sailing_mast_definitions(
             if not locs or cloth not in cloth_locs:
                 raise ValueError(f"Cache {db.cache_dir}: table {SAIL_TABLE}, row {row_id}, "
                                  f"column {SAIL_LOCS}: missing mast loc or cloth loc for {name!r}")
+            loc, coord, rotation, shape, _ = locs[0]
             masts.append(SailingMastDefinition(
                 row_id=row_id,
                 name=name,
@@ -90,9 +93,10 @@ def load_sailing_mast_definitions(
                 boost_ticks=db.require_scalar(stats, STAT_BOOST_DURATION, 0),
                 trim_xp=xp,
                 materials=db.require_column(sail, SAIL_MATERIALS, (13, 0)),
-                mast_loc_id=locs[0][0],
+                mast_loc_id=loc,
                 cloth_loc_id=cloth_locs[cloth],
                 construction_xp=build_xp,
+                placement=part_placement(coord, rotation, shape),
             ))
         by_type[type_id] = tuple(masts)
     return MappingProxyType(by_type)
@@ -108,27 +112,35 @@ def fitted_mast(definitions, varps, boat_key, boat_slot):
     return tier, options[tier]
 
 
-def fit_sail_model(boat_type, mast: SailingMastDefinition, *, cloth_loc_id=None):
-    """Resolve part loc IDs while keeping the hull's sail animation and tile layout."""
+def fit_sail_model(boat_type, mast: SailingMastDefinition, pattern, *, patterned=False):
+    """Fit the rig from packed placements; cloth material IDs remain supplemental."""
+    from content.skills.sailing.sailing_defs import DeckLoc
+
     sail = boat_type.sail
-    cloth_loc_id = mast.cloth_loc_id if cloth_loc_id is None else cloth_loc_id
-    loc_ids = {sail.wood_tile: mast.mast_loc_id, sail.linen_tile: cloth_loc_id}
-    deck_locs = []
-    changed = False
+    cloth_loc_id = pattern.loc_id if patterned else mast.cloth_loc_id
+    rig = [DeckLoc(mast.mast_loc_id, *mast.placement, sail.opflags_down),
+           DeckLoc(cloth_loc_id, *pattern.placement, sail.opflags_down)]
+    # Replace the existing pair in place, or prepend it on an unfitted deck.
+    old_tiles = (sail.wood_tile, sail.linen_tile)
+    deck = []
+    inserted = False
     for loc in boat_type.deck_locs:
-        fitted_id = loc_ids.get((loc.x, loc.z)) if loc.level == 1 and loc.shape == 10 else None
-        if fitted_id is not None and fitted_id != loc.loc_id:
-            loc = replace(loc, loc_id=fitted_id)
-            changed = True
-        deck_locs.append(loc)
-    if not changed:
+        if (loc.x, loc.z) in old_tiles and loc.level == 1 and loc.shape == 10:
+            if not inserted:
+                deck.extend(rig)
+                inserted = True
+        else:
+            deck.append(loc)
+    if not inserted:
+        deck = rig + deck
+    fitted_sail = replace(sail, wood_tile=mast.placement[:2], linen_tile=pattern.placement[:2],
+                          linen_loc_id=cloth_loc_id)
+    if fitted_sail == sail and deck == boat_type.deck_locs:
         return boat_type
-    return replace(boat_type, sail=replace(sail, linen_loc_id=cloth_loc_id), deck_locs=deck_locs)
+    return replace(boat_type, sail=fitted_sail, deck_locs=deck)
 
 
 def fit_configured_sails(boat_type, mast, parts, varps, slot, *, pattern_tier=None):
-    from api.sailing.boat_part_definitions import fitted_part
-
     replacement = None if pattern_tier is None else ("sail_pattern", pattern_tier)
     tier, pattern = fitted_part(parts, varps, slot, "sail_pattern", replacement)
-    return fit_sail_model(boat_type, mast, cloth_loc_id=pattern.loc_id if tier else None)
+    return fit_sail_model(boat_type, mast, pattern, patterned=bool(tier))

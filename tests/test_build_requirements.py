@@ -39,7 +39,7 @@ class BuildRequirementsTests(unittest.TestCase):
             SailingFacilityDefinition(1, (2,), ((100, 2),), 25, 20, "Fixture facility", 0,
                                       required_unlocks=(55,)),
             SailingPartDefinition(1, 20, 25, ((100, 2),), 0, required_unlocks=(55,)),
-            SailingMastDefinition(1, "Fixture mast", 20, 25, 0, 1, 0, 0, ((100, 2),), 2, 3, 0,
+            SailingMastDefinition(1, "Fixture mast", 20, 25, 0, 1, 0, 0, ((100, 2),), 2, 3, 0, (0, 0, 1, 10, 0),
                                   required_unlocks=(55,)),
         )
         for option in options:

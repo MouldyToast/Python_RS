@@ -1120,11 +1120,13 @@ def _refresh_mast_preview(session, region, boat_type, tier, mast):
 
     sail = boat_type.sail
     packets = []
-    for tile, loc_id in ((sail.wood_tile, mast.mast_loc_id), (sail.linen_tile, sail.linen_loc_id)):
-        x, z = instance_coord(boat_type, region, *tile)
-        packets.append((*partial_header(region.base_x, region.base_z, x, z, 1), "WE_ZONE_HDR(sail swap)"))
-        packets.append((*build_loc_add_change(loc_id, x, z, 10, 0, op_flags=OPFLAGS_SHIPYARD_SAIL),
-                        f"WE_LOC_ADD({loc_id}@{x},{z})"))
+    for loc in boat_type.deck_locs:
+        if (loc.x, loc.z) not in (sail.wood_tile, sail.linen_tile) or loc.shape != 10 or loc.level != 1:
+            continue
+        x, z = instance_coord(boat_type, region, loc.x, loc.z)
+        packets.append((*partial_header(region.base_x, region.base_z, x, z, loc.level), "WE_ZONE_HDR(sail swap)"))
+        packets.append((*build_loc_add_change(loc.loc_id, x, z, loc.shape, loc.rotation, op_flags=OPFLAGS_SHIPYARD_SAIL),
+                        f"WE_LOC_ADD({loc.loc_id}@{x},{z})"))
     send_we_zone_block(session, packets)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, tier)
     _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
