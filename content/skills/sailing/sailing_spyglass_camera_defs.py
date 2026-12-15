@@ -60,7 +60,7 @@ DEFAULT_LOOK_HEIGHT = 100
 #                    cam_offset_x, cam_offset_z,
 #                    look_height)
 #
-# cam_offset is relative to the task coord (from SEA_CHART_TASKS[4]).
+# cam_offset is relative to the task coord (from the chart interaction descriptor).
 # If cam_height is None, use DEFAULT_CAM_HEIGHT.
 # ═══════════════════════════════════════════════════════════════════
 

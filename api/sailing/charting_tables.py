@@ -8,6 +8,7 @@ This reader preserves that boundary, including missing values.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import IntEnum
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository, DbTableView, read_db_table
@@ -18,6 +19,28 @@ TOOL_TABLE = 161
 HAZARD_TABLE = 200
 SEA_TABLE = 201
 DOCK_TABLE = 194
+VP_SPOT_COMPLETE = 5016
+SPOT_WORDS = 12
+
+
+class ChartType(IntEnum):
+    GENERIC = 155
+    SPYGLASS = 156
+    CURRENT_DUCK = 157
+    DRINK_CRATE = 158
+    WEATHER_TROLL = 159
+    MERMAID_GUIDE = 160
+
+
+@dataclass(frozen=True)
+class ChartInteraction:
+    """Supplemental interaction fields not shipped in the typed DB rows."""
+
+    loc_id: int | None
+    npc_id: int | None
+    location: tuple[int, int]
+    destination: tuple[int, int] | None
+    required_level: int
 
 
 @dataclass(frozen=True)
@@ -32,6 +55,20 @@ class ChartDescriptor:
     type_row: int
     hazard_row: int | None
     required_dock_row: int | None
+    interaction: ChartInteraction | None
+
+    @property
+    def completion_flag(self) -> tuple[int, int]:
+        """Client CS2 9004: unique ID selects a bit in the saved varp words."""
+        return VP_SPOT_COMPLETE + (self.unique_id >> 5), 1 << (self.unique_id & 31)
+
+    def is_charted(self, varps) -> bool:
+        word, mask = self.completion_flag
+        return bool(varps.get_varp(word) & mask)
+
+    def mark_charted(self, varps):
+        word, mask = self.completion_flag
+        varps.set_varp(word, varps.get_varp(word) | mask)
 
 
 @dataclass(frozen=True)
@@ -62,6 +99,8 @@ class ChartingTables:
     tool_rows_by_id: Mapping[int, int]
     charts_by_sea: Mapping[int, tuple[int, ...]]
     charts_by_type: Mapping[int, tuple[int, ...]]
+    charts_by_loc: Mapping[int, tuple[int, ...]]
+    charts_by_npc: Mapping[int, tuple[int, ...]]
 
 
 def _reference(source, row, column, target, *, optional=False):
@@ -72,7 +111,14 @@ def _reference(source, row, column, target, *, optional=False):
     return value
 
 
-def load_sailing_charting_tables(db: DbRepository) -> ChartingTables:
+def load_sailing_charting_tables(
+    db: DbRepository, *, interactions: Mapping[int, ChartInteraction] | None = None,
+) -> ChartingTables:
+    """Decode the packed catalog; bind authored interactions for a live server.
+
+    Metadata-only callers can omit interactions. Runtime registration requires
+    an exact match between the packed IDs and the authored interaction IDs.
+    """
     core = read_db_table(db, CORE_TABLE, {
         0: (0,), 1: (36,), 2: (74,), 3: (74,), 4: (1,),
         5: (118,), 6: (74,), 7: (74,),
@@ -119,6 +165,9 @@ def load_sailing_charting_tables(db: DbRepository) -> ChartingTables:
     by_type = {}
     for uid, row in core.integer_index(0).items():
         rid = row.id
+        if not 0 <= uid < SPOT_WORDS * 32:
+            raise ValueError(f"Cache {db.cache_dir}: table {CORE_TABLE}, row {rid}: "
+                             f"chart ID {uid} outside completion words")
         table_id = core.scalar(rid, 5)
         linked = typed_rows.get(rid)
         if linked is None or linked[0] != table_id:
@@ -133,10 +182,26 @@ def load_sailing_charting_tables(db: DbRepository) -> ChartingTables:
             _reference(core, rid, 3, seas, optional=True), bool(repeat),
             table_id, linked[1], _reference(core, rid, 6, hazards, optional=True),
             _reference(core, rid, 7, docks, optional=True),
+            interactions.get(uid) if interactions is not None else None,
         )
         charts[uid] = chart
         by_sea.setdefault(chart.sea_row, []).append(uid)
         by_type.setdefault(table_id, []).append(uid)
+
+    by_loc = {}
+    by_npc = {}
+    if interactions is not None:
+        if set(interactions) != set(charts):
+            raise ValueError("Packed chart IDs do not match the supplemental interaction catalog")
+        # Preserve the original ascending-ID tie break for equidistant tasks.
+        for uid in sorted(charts):
+            interaction = charts[uid].interaction
+            if interaction is None or (interaction.loc_id is None) == (interaction.npc_id is None):
+                raise ValueError(f"Chart {uid}: expected exactly one interaction target")
+            if interaction.loc_id is not None:
+                by_loc.setdefault(interaction.loc_id, []).append(uid)
+            else:
+                by_npc.setdefault(interaction.npc_id, []).append(uid)
 
     return ChartingTables(
         core, MappingProxyType(types), tools, seas, hazards,
@@ -147,4 +212,6 @@ def load_sailing_charting_tables(db: DbRepository) -> ChartingTables:
         MappingProxyType({uid: row.id for uid, row in tools.integer_index(3).items()}),
         MappingProxyType({key: tuple(ids) for key, ids in by_sea.items()}),
         MappingProxyType({key: tuple(ids) for key, ids in by_type.items()}),
+        MappingProxyType({key: tuple(ids) for key, ids in by_loc.items()}),
+        MappingProxyType({key: tuple(ids) for key, ids in by_npc.items()}),
     )

@@ -1,11 +1,13 @@
 """Synthetic charting actions and cutscene lifecycle regression coverage."""
 
 import unittest
+from dataclasses import replace
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.ride_context import RideContext
+from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
 from content.skills.sailing.sailing_gangplank import SailingPersistence
 
@@ -23,7 +25,8 @@ class ChartingLifecycleTests(unittest.TestCase):
                                   set_varbit=self.bits.__setitem__,
                                   get_varp=lambda key: self.varps.get(key, 0),
                                   set_varp=self.varps.__setitem__))
-        self.task = (1000, "G", 1, 1, (100, 200), 1, 10)
+        self.task = ChartDescriptor(10, 10, "Fixture", 20, None, False, ChartType.SPYGLASS,
+                                    11, None, None, ChartInteraction(1, None, (100, 200), None, 10))
         self.stack = self.enterContext(ExitStack())
         self.stack.enter_context(patch("api.sailing.boat_manager._live_boats", self.records))
         self.stack.enter_context(patch("api.player_output.output._flush_varps"))
@@ -70,9 +73,12 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.assertFalse(context.matches(self.session))
 
     def test_loc_and_npc_handlers_use_the_same_guard(self):
-        with (patch.object(chart, "tasks_by_loc", return_value=[10]),
-              patch.object(chart, "tasks_by_npc", return_value=[10]),
-              patch.object(chart, "get_task", return_value=self.task)):
+        loc = replace(self.task, type_table=ChartType.GENERIC)
+        npc = replace(self.task, unique_id=11, type_table=ChartType.MERMAID_GUIDE,
+                      interaction=ChartInteraction(None, 2, (100, 200), None, 10))
+        tables = SimpleNamespace(by_id={10: loc, 11: npc},
+                                 charts_by_loc={1: (10,)}, charts_by_npc={2: (11,)})
+        with patch.object(chart, "_charting_tables", tables):
             chart._on_chart_loc_click(self.session, info={"id": 1, "x": 100, "z": 200})
             callback = self.chart_queue.call_args.args[2]
             chart._on_chart_npc_click(self.session, info={"id": 2, "x": 100, "z": 200})

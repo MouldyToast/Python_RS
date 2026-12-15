@@ -1392,7 +1392,7 @@ class SailingGangplankScript(PluginScript):
         from content.skills.sailing.sailing_charting import (
             register_ocean_charting_locs,
         )
-        register_ocean_charting_locs(server.loc_world,
+        register_ocean_charting_locs(server.loc_world, server.sailing_charting_tables,
                                      xtea_store=server.xtea_store)
 
         # S2: persistence + login-aboard restore + logout region free

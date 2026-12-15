@@ -535,13 +535,16 @@ class GameServer:
         # Fail before allocating any player scene if the configured cache
         # cannot support the server's registered boat scene descriptors.
         from content.skills.sailing.sailing_defs import BOAT_TYPES
+        from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
         for boat_type in BOAT_TYPES.values():
             scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, self.world_entity_types)
             BoatHull.from_world_entity(scene.definition)
         sailing_db = DbRepository(cache)
         self.sailing_appearance_tables = load_sailing_appearance_tables(sailing_db)
         self.omnishop_tables = read_catalog_tables(sailing_db, 39, 40, 41)
-        self.sailing_charting_tables = load_sailing_charting_tables(sailing_db)
+        self.sailing_charting_tables = load_sailing_charting_tables(
+            sailing_db, interactions=CHART_INTERACTIONS,
+        )
         self.sailing_crew_tables = load_sailing_crew_tables(sailing_db)
         self.sailing_port_task_tables = load_sailing_port_task_tables(sailing_db)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)

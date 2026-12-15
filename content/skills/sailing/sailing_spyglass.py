@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.ride_context import RideContext
+from api.sailing.charting_tables import ChartDescriptor, ChartType
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
@@ -51,9 +52,6 @@ logger = logging.getLogger("rsprox.sailing.spyglass")
 
 # Spyglass item (inventory held_op1 trigger)
 OBJ_SPYGLASS          = 31803
-
-# Spyglass charting loc (shared by all 57 spyglass tasks)
-LOC_SPYGLASS_MARKER   = 59281
 
 # Sequences
 SEQ_TELESCOPE         = 13301   # human_sailing_charting_telescope01
@@ -347,52 +345,21 @@ def _find_nearby_spyglass_task(session):
     """Find an uncompleted spyglass task within interaction range of
     the player's current position. Returns (task_id, task_data) or
     (None, None)."""
-    from content.skills.sailing.sailing_charting_defs import (
-        tasks_by_loc, get_task,
-    )
+    from content.skills.sailing.sailing_charting import charting_tables, match_chart_task
 
-    # session.x/z are instance-space (~15939,7492) when aboard.
-    # The boat's root-world position is in worldentity_ride.
+    # Aboard, the ride carries the root-world position (rather than the
+    # player's instance-space tile).
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None:
         px, pz = ride[1], ride[2]
     else:
         px = getattr(session, "x", 0)
         pz = getattr(session, "z", 0)
-    candidates = tasks_by_loc(LOC_SPYGLASS_MARKER)
-    if not candidates:
-        return None, None
-
-    # Use a wider tolerance since the player is aboard the boat,
-    # and the loc is in the world (not on the boat deck).
-    # The boat can be up to ~10 tiles from the loc.
-    tolerance = SPYGLASS_TOLERANCE
-    best_id = None
-    best_dist = 999999
-
-    for tid in candidates:
-        task = get_task(tid)
-        if task is None:
-            continue
-        varbit = task[0]
-        tx, tz = task[4]
-        dx = abs(px - tx)
-        dz = abs(pz - tz)
-        if dx > tolerance or dz > tolerance:
-            continue
-        # Already completed?
-        if session.varps.get_varbit(varbit) != 0:
-            continue
-        dist = dx + dz
-        if dist < best_dist:
-            best_dist = dist
-            best = task
-            best_id = tid
-
-    if best_id is not None:
-        return best_id, get_task(best_id)
+    candidates = tuple(sorted(charting_tables().charts_by_type.get(ChartType.SPYGLASS, ())))
+    chart = match_chart_task(candidates, px, pz, session, tolerance=SPYGLASS_TOLERANCE)
+    if chart is not None:
+        return chart.unique_id, chart
     return None, None
-
 
 # ═══════════════════════════════════════════════════════════════════
 # SPYGLASS CUTSCENE — TICK SEQUENCE
@@ -408,7 +375,7 @@ _OVERRIDE_VARPS = (VP_OPT_AREASOUNDS_OVERRIDE, VP_AREASOUNDS_OVERRIDE)
 class SpyglassSequence:
     context: RideContext
     task_id: int
-    task: tuple
+    task: ChartDescriptor
     camera: tuple
     varbits: dict
     varps: dict
@@ -419,7 +386,7 @@ class SpyglassSequence:
         if not self.context.matches(session):
             return False
         _, px, pz, _ = session.worldentity_ride
-        tx, tz = self.task[4]
+        tx, tz = self.task.interaction.location
         return max(abs(px - tx), abs(pz - tz)) <= SPYGLASS_TOLERANCE
 
     def restore_overrides(self, session):
@@ -493,7 +460,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
         return
 
     # Level check
-    level = task_data[6]
+    level = task_data.interaction.required_level
     if session.stats[STAT_SAILING][0] < level:
         mes(session, f"You need a Sailing level of {level} to chart this.")
         return
@@ -502,7 +469,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
     if session.varps.get_varbit(VB_BUSY) != 0:
         return
 
-    camera = get_spyglass_camera(task_id, task_data[4])
+    camera = get_spyglass_camera(task_id, task_data.interaction.location)
     session._spyglass_sequence = SpyglassSequence(
         context, task_id, task_data, camera,
         {key: session.varps.get_varbit(key) for key in _OVERRIDE_BITS},

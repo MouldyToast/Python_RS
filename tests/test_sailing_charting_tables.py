@@ -9,8 +9,11 @@ from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
-from api.sailing.charting_tables import load_sailing_charting_tables
-from content.skills.sailing.sailing_charting_defs import SEA_CHART_TASKS
+from api.sailing.charting_tables import ChartInteraction, ChartType, load_sailing_charting_tables
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.events.event_bus import EventBus
+from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
+from content.skills.sailing import sailing_spyglass
 from content.skills.sailing import sailing_charting as charting
 from tests.test_sailing_progress_tables import fixture_db, build_row
 
@@ -51,11 +54,13 @@ class ChartingValidationTests(unittest.TestCase):
         self.assertEqual(data.core.field(10, 6).source, "absent")
 
     def test_completion_uses_reader_metadata_and_preserves_word_bits(self):
-        tables = load_sailing_charting_tables(self.fixture())
+        tables = load_sailing_charting_tables(
+            self.fixture(), interactions={2: ChartInteraction(1, None, (100, 200), None, 1)},
+        )
         # A neighboring sea bit is already set. Completing the fixture
         # must not overwrite it or replay the bonus on a second click.
         bits = {}
-        words = {5028: 4, 5029: 4}
+        words = {5016: 2, 5028: 4, 5029: 4}
         session = SimpleNamespace(
             username="Fixture", stats={charting.STAT_SAILING: (10, 10)},
             varps=SimpleNamespace(get_varbit=lambda key: bits.get(key, 0),
@@ -66,7 +71,6 @@ class ChartingValidationTests(unittest.TestCase):
         )
         with ExitStack() as stack:
             stack.enter_context(patch.object(charting, "_charting_tables", tables))
-            stack.enter_context(patch.object(charting, "get_task", return_value=(100, "G", 0, 0, 0, 0, 1)))
             mes = stack.enter_context(patch("api.player_output.ui_api.mes"))
             script = stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
             stack.enter_context(patch("api.player_output.ui_api._open_sub"))
@@ -74,8 +78,8 @@ class ChartingValidationTests(unittest.TestCase):
                 stack.enter_context(patch("api.player_output.output." + name))
             xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
             charting._complete_chart_task(session, 2)
-            self.assertEqual(bits, {100: 1})
-            self.assertEqual(words, {5028: 5, 5029: 5})
+            self.assertEqual(bits, {})
+            self.assertEqual(words, {5016: 6, 5028: 5, 5029: 5})
             self.assertTrue(any("Example region" in call.args[1] and "1/1" in call.args[1]
                                 for call in mes.call_args_list))
             self.assertTrue(any("Example" in call.args for call in script.call_args_list))
@@ -93,6 +97,21 @@ class ChartingValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate typed link"):
             load_sailing_charting_tables(db)
 
+    def test_runtime_interaction_join_requires_exact_keys_and_one_target(self):
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            load_sailing_charting_tables(self.fixture(), interactions={})
+        with self.assertRaisesRegex(ValueError, "exactly one interaction target"):
+            load_sailing_charting_tables(
+                self.fixture(), interactions={2: ChartInteraction(1, 2, (1, 2), None, 1)},
+            )
+        tables = load_sailing_charting_tables(
+            self.fixture(), interactions={2: ChartInteraction(1, None, (1, 2), None, 10)},
+        )
+        self.assertEqual(tables.charts_by_loc, {1: (2,)})
+        self.assertEqual(tables.charts_by_npc, {})
+        self.assertEqual(tables.by_id[2].type_table, ChartType.GENERIC)
+        self.assertEqual(tables.by_id[2].interaction.required_level, 10)
+
     def test_wrong_table_reference_rejected(self):
         db = self.fixture()
         db._rows_by_table[155] = (DbRow(11, 155, {0:DbColumn((74,), ((20,),))}),)
@@ -106,7 +125,8 @@ class PackedChartingTests(unittest.TestCase):
     def setUpClass(cls):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         cls.addClassCleanup(cache.close)
-        cls.data = load_sailing_charting_tables(DbRepository(cache))
+        cls.data = load_sailing_charting_tables(DbRepository(cache), interactions=CHART_INTERACTIONS)
+        cls.varbit_store = VarbitStore(cache)
         cls.config_index = ArchiveIndex.parse(cache, 2)
         root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
         cls.symbols = {}
@@ -140,14 +160,16 @@ class PackedChartingTests(unittest.TestCase):
 
     def test_existing_saved_bits_and_type_and_packed_sea_membership(self):
         data = self.data
-        type_keys = {155:"G", 156:"S", 157:"D", 158:"C", 159:"W", 160:"M"}
         for uid, chart in data.by_id.items():
             with self.subTest(uid=uid):
-                old_task = SEA_CHART_TASKS[uid]
-                bit = self.varbits[self.symbols["varbit"][old_task[0]]]
+                old_varbit = 18574 + uid
+                bit = self.varbits[self.symbols["varbit"][old_varbit]]
                 self.assertEqual(bit["basevar"], f"sailing_charting_completion_{uid >> 5}")
                 self.assertEqual((int(bit["startbit"]), int(bit["endbit"])), (uid & 31, uid & 31))
-                self.assertEqual(old_task[1], type_keys[chart.type_table])
+                word, mask = chart.completion_flag
+                self.assertEqual(self.varbit_store.get(old_varbit), (word, uid & 31, uid & 31))
+                self.assertEqual(mask, 1 << (uid & 31))
+                self.assertEqual(chart.interaction, CHART_INTERACTIONS[uid])
                 self.assertIn(uid, data.charts_by_sea[chart.sea_row])
         self.assertEqual(sum(map(len, data.charts_by_sea.values())), len(data.by_id))
         # Verify both completion words against the decoded varbits for
@@ -163,6 +185,69 @@ class PackedChartingTests(unittest.TestCase):
                 field = "ever_complete" if ever else "completion"
                 self.assertIn((f"sailing_charting_sea_{field}_{uid >> 5}",
                                str(uid & 31), str(uid & 31)), by_word_bit)
+
+    def test_packed_word_writes_are_equivalent_to_saved_varbits(self):
+        # Includes the signed bit 31 and transitions between varp words.
+        for uid in (0, 31, 32, 63, 64, 351, 352, 357):
+            with self.subTest(uid=uid):
+                chart = self.data.by_id[uid]
+                word, mask = chart.completion_flag
+                before = 0xAAAAAAAA & ~mask
+                old = PlayerVarps(self.varbit_store)
+                new = PlayerVarps(self.varbit_store)
+                for varps in (old, new):
+                    varps.set_varp(word, before)
+                    varps.flush_changed()
+                self.assertFalse(chart.is_charted(new))
+                old.set_varbit(18574 + uid, 1)
+                chart.mark_charted(new)
+                self.assertTrue(chart.is_charted(new))
+                self.assertEqual(old.varps, new.varps)
+                self.assertEqual(old.flush_changed(), new.flush_changed())
+                chart.mark_charted(new)
+                self.assertEqual(new.flush_changed(), [])
+
+    def test_runtime_indexes_and_spyglass_use_the_packed_catalog(self):
+        tables = self.data
+        self.assertEqual(sum(map(len, tables.charts_by_loc.values())), 270)
+        self.assertEqual(sum(map(len, tables.charts_by_npc.values())), 88)
+        for index in (tables.charts_by_loc, tables.charts_by_npc):
+            self.assertTrue(all(ids == tuple(sorted(ids)) for ids in index.values()))
+        chart = tables.by_id[2]
+        session = SimpleNamespace(
+            worldentity_ride=(9, *chart.interaction.location, 0),
+            varps=PlayerVarps(self.varbit_store),
+        )
+        with patch.object(charting, "_charting_tables", tables):
+            uid, selected = sailing_spyglass._find_nearby_spyglass_task(session)
+            self.assertEqual(uid, 2)
+            self.assertIs(selected, chart)
+            chart.mark_charted(session.varps)
+            self.assertNotEqual(sailing_spyglass._find_nearby_spyglass_task(session)[0], 2)
+        # A distinct per-interaction level must not be silently replaced
+        # by the packed sea's recommended level.
+        chart = tables.by_id[6]
+        self.assertEqual(chart.interaction.required_level, 1)
+        self.assertEqual(tables.seas_by_row[chart.sea_row].required_level, 5)
+
+    def test_startup_registration_uses_joined_interactions(self):
+        bus = EventBus()
+        noticeboard = Mock()
+        bus.subscribe("loc_op1", 60287, noticeboard)
+        with patch.object(charting, "_charting_tables", None):
+            charting.register_charting(bus, SimpleNamespace(sailing_charting_tables=self.data))
+            self.assertIs(charting.charting_tables(), self.data)
+            self.assertFalse(bus.contains("loc_op1", 59281))  # spyglass item owns this
+            for loc, ids in self.data.charts_by_loc.items():
+                if any(self.data.by_id[uid].type_table != ChartType.SPYGLASS for uid in ids):
+                    self.assertTrue(bus.contains("loc_op1", loc))
+            for npc in self.data.charts_by_npc:
+                self.assertTrue(bus.contains("npc_op1", npc))
+            self.assertTrue(bus.publish("loc_op1", 60287))
+            noticeboard.assert_called_once()
+            loc_world = Mock()
+            charting.register_ocean_charting_locs(loc_world, self.data)
+            self.assertEqual(loc_world.loc_add.call_count, 270)
 
     def test_tool_item_refs(self):
         items = set(self.config_index.group_file_ids[10])
