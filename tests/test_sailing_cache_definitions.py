@@ -230,6 +230,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "_facility_build_close"),
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "_if_setevents"),
+            patch.object(shipyard, "set_sidepanel_events"),
             patch.object(shipyard, "inv_send"),
             patch.object(shipyard, "queue_action") as queue,
             patch("api.player_output.ui_api.run_client_script"),

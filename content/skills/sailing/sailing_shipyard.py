@@ -54,6 +54,7 @@ from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
 from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
+from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
@@ -64,12 +65,6 @@ from content.skills.sailing.sailing_defs import (
     IF_SIDEPANEL, IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
     SLOT_SIDE0, SLOT_STONE0, SLOT_OVERLAY_ATMO,
-    COMP_SIDEPANEL_SWITCH_BUTTON, COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-    COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-    COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-    COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-    COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-    COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
     VB_SIDEPANEL_HOTSPOT0, VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -671,20 +666,7 @@ def _open_sidepanel(session):
     _if_setevents(session, *SLOT_STONE0, -1, -1, IfEvent.Op1)
 
     # Sidepanel interactive events (same set as boarding capture)
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, 16, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-                  0, 16, IfEvent.TgtNpc)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, 16, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    set_sidepanel_events(session, getattr(session, "_shipyard_boat_type", None), preview=True)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1341,23 +1323,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     from api.player_output.ui_api import run_client_script
     run_client_script(session, CS2_SCRIPT8776)
 
-    ev_end = boat_type.stats.get("sidepanel_events_end", 16)
-    from api.player_output.interfaces import IfEvent
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1, IfEvent.Op2,
-                  IfEvent.Op3, IfEvent.Op4)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-                  0, ev_end, IfEvent.TgtNpc)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    set_sidepanel_events(session, boat_type)
 
     logger.info(f"[{session.username}] SHIPYARD: built {facility.name} "
                 f"(loc={facility.loc_id}) at hotspot {hotspot} "
@@ -1548,23 +1514,7 @@ def _facility_remove_commit(session, edit, server):
     run_client_script(session, CS2_SCRIPT8776,
                       session.username or "", 1, "", 1)
 
-    ev_end = boat_type.stats.get("sidepanel_events_end", 40)
-    from api.player_output.interfaces import IfEvent
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1, IfEvent.Op2,
-                  IfEvent.Op3, IfEvent.Op4)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-                  0, ev_end, IfEvent.TgtNpc)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    set_sidepanel_events(session, boat_type)
 
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
@@ -2051,22 +2001,7 @@ def _shipyard_board_tick0(session, server):
                       session.username or "", 1, "", 1)
     run_client_script(session, CS2_SIDEBUTTON_SWITCH, 0)
 
-    ev_end = boat_type.stats.get("sidepanel_events_end", 16)
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-                  0, ev_end, IfEvent.TgtNpc)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    set_sidepanel_events(session, boat_type)
 
     from api.player_output.ui_api import if_set_text
     combat_level = getattr(session, "combat_level", 3)
@@ -2142,22 +2077,8 @@ def _shipyard_disembark_tick1(session):
         ])
 
     # 4. Narrow sidepanel events — preview mode (capture: OP1-only
-    #    on facilities/crew-assign, 937:26 NOT re-sent, ranges use
-    #    the boat's sidepanel_events_end)
-    ev_end = (boat_type.stats.get("sidepanel_events_end", 16)
-              if boat_type else 16)
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, ev_end, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    #    on facilities/crew-assign, 937:26 NOT re-sent).
+    set_sidepanel_events(session, boat_type, preview=True, include_npc_target=False)
 
     from api.player_output.ui_api import if_set_text
     combat_level = getattr(session, "combat_level", 3)
@@ -2286,21 +2207,7 @@ def _exit_shipyard_tick1(session, server):
               SUB_OVERLAY, "combat_interface")
 
     # Sidepanel events — capture shows these re-sent on exit tick
-    _if_setevents(session, *COMP_SIDEPANEL_SWITCH_BUTTON,
-                  0, 12, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-                  0, 40, IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4)
-    _if_setevents(session, *COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-                  0, 40, IfEvent.TgtNpc)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-                  0, 40, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-                  0, 11, IfEvent.Op1)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-                  0, 1, IfEvent.TgtPlayer)
-    _if_setevents(session, *COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
-                  0, 3, IfEvent.Op1)
+    set_sidepanel_events(session, last_slot=40)
 
     # Combat tab CS2 scripts (capture tick 662)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)

@@ -306,3 +306,33 @@ and `ShipyardFacilities.Sailing.js` live placement updates.
   descriptors, alongside packed-cache build/remove and delayed edit
   tests. No in-game acceptance run. Deck/helm/sail supplemental inputs
   and the sidepanel event range are separate remaining items.
+
+## Sidepanel action range ownership
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`Sidepanel.Sailing.js::openSidepanel` and supplemental
+`data/boats.json`. Revision-243 client scripts 8727/8729/8730/9025
+trace the facility content, redraw, per-row action children and
+part/facility sidepanel-layout selection.
+
+- Action children are dynamically created from fitted parts, widget
+  lists, linked rows, assignment controls and preview state. Table 166's
+  facility count is not an action-child upper bound. No new packed
+  reader or assumed count formula added.
+- Centralized the six duplicated shipyard range-send blocks with the
+  boarding/guest sidepanel sender. Removed the three UI range keys
+  from the boat stats dictionaries. The common sender uses the same
+  encoder and immediate output path; preserves mask and packet order,
+  wide and narrow modes, omitted NPC-target resend on disembark,
+  and the existing explicit exit-capture range of 40.
+- Initial shipyard preview previously used the raft range for every
+  hull; it now uses the selected hull's existing range, as do later
+  refreshes. Retained 16/40/52 rather than replacing 52 with the TSPS
+  supplemental sloop value of 64 without a matching capture or proven
+  maximum. The required maximum under different fitted configurations
+  remains an in-game verification item.
+- Entry-point tests compare ordered event ranges for guest/owner,
+  all three initial preview hulls, narrowing and the exit capture.
+  240 focused tests passed against cache 2796; in-game verification
+  remains open. Next reader audit: remaining inline deck and helm/sail
+  definitions (distinguish packed fields from captured inputs).

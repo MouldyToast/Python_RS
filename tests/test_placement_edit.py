@@ -36,7 +36,7 @@ class PlacementEditTests(unittest.TestCase):
         self.backpack[0] = (100, 3)
         self.trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [201, 0]}
         stack = self.enterContext(ExitStack())
-        for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "inv_send", "mes"):
+        for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
         self.cargo = stack.enter_context(patch.object(shop, "_fit_cargo_after_facility_change", return_value=True))

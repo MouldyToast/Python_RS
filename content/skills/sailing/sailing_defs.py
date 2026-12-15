@@ -393,7 +393,6 @@ RAFT_STATS = {
     "hotspot_vb": 19156,       # VB_SIDEPANEL_HOTSPOT0
     "hotspot_val": 15,
     "slot_hotspot0": 15,       # per-slot hotspot_0 value
-    "sidepanel_events_end": 16,  # capture: 937:25/26/20 end=16
     "shipyard_fine_dz": 0,       # capture-confirmed baseline (handoff 2d)
 }
 
@@ -643,7 +642,6 @@ SKIFF_STATS = {
     "hotspot_vb": 19162,       # VB_SIDEPANEL_HOTSPOT6
     "hotspot_val": 1,
     "slot_hotspot0": 0,
-    "sidepanel_events_end": 40,  # capture: 937:25/26/20 end=40
     "dock_fine_dx": 128,         # capture: skiff moors +1 tile out
     "shipyard_fine_dx": 128,       # east/west fine offset — tune in-game (128 = 1 tile)
     "shipyard_fine_dz": 0,    # estimate, handoff 2d range -256..-384 — tune in-game
@@ -767,7 +765,6 @@ SLOOP_STATS = {
     "hotspot_vb": 19166,        # VB_SIDEPANEL_HOTSPOT10 (cargo hold)
     "hotspot_val": 1,           # option 0 = regular cargo hold
     "slot_hotspot0": 0,
-    "sidepanel_events_end": 52,
     "dock_fine_dx": 192,
     "shipyard_fine_dx": 256,       # east/west fine offset — tune in-game (128 = 1 tile)
     "shipyard_fine_dz": 0,    # was -640 (dock terrain); matches skiff — tune in-game
