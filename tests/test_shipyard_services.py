@@ -1,16 +1,20 @@
 """Synthetic purchases and repair confirmations through the service handlers."""
 
 from contextlib import ExitStack
+import os
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
-from api.sailing.sailing_state import saved_boat_name, set_saved_boat_name
+from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
+from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import (
-    RAFT_TYPE, _SLOT_OWNED, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
+    DOCK_BY_NAME, RAFT_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, _SLOT_FACILITIES_UNALT,
+    boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from engine.game.inv import INV_INVENTORY, get_inv
 
@@ -36,7 +40,7 @@ class ShipyardServiceTests(unittest.TestCase):
             username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
             _shipyard_region=self.region, open_modal_ifaces=[],
-            stats={shop.STAT_SAILING: (15, 0)},
+            stats={shop.STAT_SAILING: (15, xp_for_level(15) * 100)},
             varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
@@ -66,7 +70,8 @@ class ShipyardServiceTests(unittest.TestCase):
                 setattr(session, "open_modal_ifaces", [main, side])))
 
     def open_shop(self):
-        shop._handle_shipwright_buy(self.session, {}, self.server)
+        shop._handle_shipwright_buy(self.session, {}, self.server,
+                                    npc=SimpleNamespace(type_id=shop.NPC_SHIPWRIGHT_PORT_SARIM))
 
     def select(self):
         shop._handle_omnishop_list_click(self.session, op=1, sub=0)
@@ -87,7 +92,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
         self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
-        self.session.stats[shop.STAT_SAILING] = (30, 0)
+        self.session.stats[shop.STAT_SAILING] = (50, xp_for_level(50) * 100)
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[0]], 1)
@@ -96,6 +101,8 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[3]], 1)
         self.assertEqual(saved_boat_name(self.session.varps, 1), RAFT_TYPE.initial_name)
         self.assertEqual(saved_boat_name(self.session.varps, 4), (0, 3, 2))
+        self.assertEqual(get_sailing_state(self.session).boats[1].location,
+                         BoatLocation("docked", "Port Sarim"))
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
 
@@ -106,9 +113,10 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()  # no selection
         self.select()
         self.buy(op=2)
-        self.session.stats[shop.STAT_SAILING] = (1, 0)
+        # A visible boost cannot bypass the packed purchase requirement.
+        self.session.stats[shop.STAT_SAILING] = (99, xp_for_level(10) * 100 - 1)
         self.buy()
-        self.session.stats[shop.STAT_SAILING] = (15, 0)
+        self.session.stats[shop.STAT_SAILING] = (15, xp_for_level(15) * 100)
         self.session.open_modal_ifaces = []
         self.buy()
         self.open_shop()
@@ -122,6 +130,78 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 99))
         self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+
+    def test_purchase_binds_delivery_context_and_preserves_existing_boat(self):
+        state = get_sailing_state(self.session)
+        other = DOCK_BY_NAME["Catherby"]
+        original = BoatLocation("docked", other.name, (1000, 2000, 4))
+        state.record(2, "skiff", original)
+        state.return_point = other.return_coords
+        # No shop opens from an unregistered NPC (including a forged dock in info).
+        shop._handle_shipwright_buy(self.session, {"dock": other}, self.server,
+                                    npc=SimpleNamespace(type_id=-1))
+        self.assertFalse(shop._boat_shop_is_open(self.session))
+        self.open_shop()
+        self.select()
+        # A drained current level is not a refusal when the base level is sufficient.
+        self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(15) * 100)
+        self.buy()
+        self.assertEqual(state.active_boat_slot, 2)
+        self.assertEqual(state.return_point, other.return_coords)
+        self.assertEqual(state.boats[2].location, original)
+        self.assertEqual(state.boats[1].location, BoatLocation("docked", "Port Sarim"))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        # The delivery is part of the existing save segment; no new format needed.
+        from api.sailing.sailing_state import SailingState
+        restored = SailingState.from_save(self.session, state.to_save())
+        restored.reconcile_owned_slots(self.session)
+        self.assertEqual(restored, state)
+        shop._handle_omnishop_close(self.session)
+        self.assertIsNone(self.session._boat_shop_dock)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+
+    def test_purchase_keeps_legacy_active_slot(self):
+        self.bits[VB_LAST_PERSONAL_BOAT] = 2
+        self.open_shop()
+        self.select()
+        self.buy()
+        self.assertEqual(get_sailing_state(self.session).active_boat_slot, 2)
+        self.assertEqual(get_sailing_state(self.session).boats[1].location,
+                         BoatLocation("docked", "Port Sarim"))
+
+    def test_purchase_limits_use_base_xp_thresholds(self):
+        for level, limit in ((15, 2), (50, 3), (78, 4), (91, 5)):
+            with self.subTest(level=level):
+                xp = xp_for_level(level) * 100
+                self.assertEqual(shop._max_boats(xp - 1), limit - 1)
+                self.assertEqual(shop._max_boats(xp), limit)
+
+    @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
+    def test_packed_purchase_delivers_selected_boat_at_registered_dock(self):
+        from api.cache.cache_store import CacheStore
+        from api.cache.catalog_tables import read_catalog_tables
+        from api.cache.db_repository import DbRepository
+        from api.sailing.boat_definitions import load_sailing_boat_definitions
+        from api.sailing.boat_shop import load_boat_stock
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        stock = load_boat_stock(db, read_catalog_tables(db, 39, 40, 41),
+                                load_sailing_boat_definitions(db))
+        self.server.sailing_boat_stock = stock
+        index = next(i for i, entry in enumerate(stock) if entry.type_id == 1)
+        entry = stock[index]
+        self.inventory[0] = (shop.OBJ_COINS, entry.cost)
+        self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(entry.level_required) * 100)
+        self.open_shop()
+        shop._handle_omnishop_list_click(self.session, op=1, sub=index * 12)
+        self.buy()
+        self.assertIsNone(self.inventory[0])
+        self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], entry.type_id)
+        boat = get_sailing_state(self.session).boats[1]
+        self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", "Port Sarim")))
 
     def test_shop_selection_and_price_follow_loaded_stock_order(self):
         first = BoatStock(8, 2, 11, 12, 10, 75, "First", 3, 1, 4)

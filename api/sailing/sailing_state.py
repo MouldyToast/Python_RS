@@ -34,9 +34,10 @@ class SailingState:
     active_boat_slot: int | None = None
     return_point: tuple[int, int, int] | None = None
 
-    def record(self, slot, boat_type, location):
+    def record(self, slot, boat_type, location, *, activate=True):
         self.boats[slot] = OwnedBoat(slot, boat_type, location)
-        self.active_boat_slot = slot
+        if activate or self.active_boat_slot is None:
+            self.active_boat_slot = slot
 
     def reconcile_owned_slots(self, session):
         """Ownership flags are authoritative once character varps are restored.

@@ -54,9 +54,10 @@ from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
 from api.sailing.sailing_state import (
-    boat_type_for_slot, get_sailing_state, owns_slot, saved_boat_name,
+    BoatLocation, boat_type_for_slot, get_sailing_state, owns_slot, previous_boat_slot, saved_boat_name,
     set_saved_boat_name, sync_boarded_boat_name,
 )
+from api.stats.stats import STAT_SAILING, xp_for_level
 from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
@@ -285,20 +286,19 @@ def _boat_stock(session):
 OBJ_COINS                   = 995
 OBJ_ETERNAL_BRAZIER_SCHEMATIC = 32403
 SYNTH_READ_SCHEMATIC         = 2655
-STAT_SAILING                = 23
 
 SYNTH_BUILD                 = 938
 SEQ_BUILD                   = 3676         # human_poh_build
 SEQ_REMOVE                  = 3685         # human_throw_away
 SYNTH_REMOVE                = 10753
 
-# Max boats per sailing level bracket
-def _max_boats(level):
-    if level >= 30:
-        return 3
-    if level >= 15:
-        return 2
-    return 1
+# Supplemental ownership limits, not part of the packed stock price.
+# TSPS 62775a1694d0 BoatShop.Sailing.js slotsFor checks base levels.
+_BOAT_SLOT_LEVELS = (1, 15, 50, 78, 91)
+
+
+def _max_boats(sailing_xp):
+    return sum(sailing_xp >= xp_for_level(level) * 100 for level in _BOAT_SLOT_LEVELS)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1439,6 +1439,9 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     Script 9772 does NOT exist in rev-239 (max CS2 ID = 9714).
     Info text is delivered via RUNCLIENTSCRIPT 7146 instead.
     """
+    dock = _dock_for_shipwright(getattr(npc, "type_id", None))
+    if dock is None:
+        return
     db = DBROW_SAILING_BOAT_SHOP
 
     # Reset the previous selection before the client runs the init scripts.
@@ -1449,6 +1452,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
     session._boat_shop_stock = server.sailing_boat_stock
+    session._boat_shop_dock = dock
     session._boat_shop_open = True
 
     # Init scripts
@@ -1503,6 +1507,7 @@ def _omnishop_send_info(session, stock_index):
 def _boat_shop_is_open(session):
     interfaces = getattr(session, "open_modal_ifaces", ()) or ()
     return (getattr(session, "_boat_shop_open", False)
+            and getattr(session, "_boat_shop_dock", None) is not None
             and IF_OMNISHOP_MAIN in interfaces and IF_OMNISHOP_SIDE in interfaces)
 
 
@@ -1571,16 +1576,15 @@ def _omnishop_try_buy(session, stock_index):
     entry = _boat_stock(session)[stock_index]
     type_id, level_req, cost = entry.type_id, entry.level_required, entry.cost
 
-    # Check sailing level
-    stats = getattr(session, "stats", None)
-    sailing_level = stats[STAT_SAILING][0] if stats and STAT_SAILING in stats else 1
-    if sailing_level < level_req:
+    # The reference checks base levels, not temporarily boosted/drained levels.
+    _, sailing_xp = session.stats.get(STAT_SAILING, (1, 0))
+    if sailing_xp < xp_for_level(level_req) * 100:
         mes(session, f"You need a Sailing level of {level_req} to purchase this boat.")
         return
 
     # Count every occupied slot, including sparse/restored ownership, then
     # fill the first gap without overwriting an existing boat.
-    max_allowed = _max_boats(sailing_level)
+    max_allowed = _max_boats(sailing_xp)
     free_slot = plan_owned_slot(
         (session.varps.get_varbit(vb) for vb in _BOAT_OWNED_VBS), max_allowed)
     if free_slot is SlotRefusal.LIMIT:
@@ -1593,6 +1597,10 @@ def _omnishop_try_buy(session, stock_index):
         return
     data_slot = free_slot + 1  # 1-indexed for boat_slot_varbit
     name = next(key for key, value in BOAT_TYPE_IDS.items() if value == type_id)
+    dock = session._boat_shop_dock
+    state = get_sailing_state(session)
+    # Preserve the previous selection, including legacy varp-only saves.
+    previous = previous_boat_slot(session)
 
     # Check cost (coins)
     if cost > 0:
@@ -1601,7 +1609,6 @@ def _omnishop_try_buy(session, stock_index):
             mes(session, "You don't have enough coins.")
             return
         inv_remove(backpack, OBJ_COINS, cost)
-        inv_send(session, backpack, force_full=False)
 
     # Grant the boat — type_id is the small enum (0=raft, 1=skiff, 2=sloop),
     # NOT the dbrow.  CS2 sailing_boat_get_type reads this value and
@@ -1611,7 +1618,13 @@ def _omnishop_try_buy(session, stock_index):
 
     set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)
+    # TSPS BoatShop.Sailing.js deliver -> Sailing.giveBoat: record delivery
+    # at the selling shipwright's dock without selecting a different owned boat.
+    state.active_boat_slot = previous
+    state.record(data_slot, name, BoatLocation("docked", dock.name), activate=False)
 
+    if cost > 0:
+        inv_send(session, backpack, force_full=False)
     _flush_varps(session)
 
     mes(session,
@@ -1631,6 +1644,7 @@ def _handle_omnishop_close(session, **kw):
     """
     session._boat_shop_open = False
     session._boat_shop_stock = ()
+    session._boat_shop_dock = None
     _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
     _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
     _flush_varps(session)
