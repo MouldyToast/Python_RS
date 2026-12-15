@@ -374,6 +374,7 @@ class GameMapLoader:
         # Broader than static_locs (all shapes, not just walls).  Used by
         # transition handlers (staircases) that need the placed rotation.
         self.loc_angles = {}
+        self._loc_keys_by_square = {}
         # NPC spawns decoded from mapsquare FILE 2, consumed by
         # NpcWorld.sync_spawns(): [(square_key, npc_id, x, z, level)]
         self.npc_spawns = []
@@ -499,6 +500,7 @@ class GameMapLoader:
 
     def _apply_locs(self, base_x, base_z, tiles, locs):
         """Apply loc collision flags. Matches rsmod putLocs()."""
+        keys = self._loc_keys_by_square.setdefault((base_x >> 6, base_z >> 6), [])
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
             loc_type = self._get_loc_type(loc_id)
@@ -546,7 +548,10 @@ class GameMapLoader:
                 }
             # Broad placement index for non-wall lookups (transitions,
             # trapdoor shape resolution, etc.).  Stores (shape, angle).
-            self.loc_angles[(abs_x, abs_z, visual_level, loc_id)] = (shape, angle)
+            key = (abs_x, abs_z, visual_level, loc_id)
+            if key not in self.loc_angles:
+                keys.append(key)
+            self.loc_angles[key] = (shape, angle)
             count += 1
         return count
 
@@ -563,6 +568,16 @@ class GameMapLoader:
                 f"Loaded {loaded} mapsquares around ({center_x},{center_z}), "
                 f"{self.collision.zone_count} zones allocated"
             )
+
+    def nearby_loc_keys(self, x, z, level, radius):
+        """Static placement keys from the overlapping world squares."""
+        min_x, max_x, min_z, max_z = x - radius, x + radius, z - radius, z + radius
+        for mx in range(min_x >> 6, (max_x >> 6) + 1):
+            for mz in range(min_z >> 6, (max_z >> 6) + 1):
+                for key in self._loc_keys_by_square.get((mx, mz), ()):
+                    px, pz, plane, _ = key
+                    if plane == level and min_x <= px <= max_x and min_z <= pz <= max_z:
+                        yield key
 
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
         """Check if a size-1 entity can step from (x,z) by (dx,dz)."""

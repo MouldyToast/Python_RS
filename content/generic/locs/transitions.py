@@ -24,7 +24,7 @@ registered at all until requirement gating exists.
 
 Other concerns live elsewhere:
   Open/Close toggling → doors.py (TSPS catalog and loc-pair fallback)
-  Climb-up/down ops   → ladders.py (climb_connections lookup + math)
+  Climb-up/down ops   → ladders.py and the ClimbLinks placement resolver
 """
 
 import logging

@@ -429,6 +429,13 @@ class LocWorld:
                        from_shape if to_shape is None else to_shape,
                        from_angle if to_angle is None else to_angle)
 
+    def dynamic_locs_at(self, x, z, level):
+        """Yield live server-added locs at this tile, excluding visual overlays."""
+        for layer in range(4):
+            entry = self._changes.get((x, z, level, layer))
+            if entry is not None and not entry.get("deleted"):
+                yield entry["id"], entry["shape"], entry["angle"]
+
     def live_loc_is(self, x, z, level, loc_id):
         """(shape, angle) if loc_id is STILL the live loc on this
         tile, else (None, None). The liveness query (move #19);
