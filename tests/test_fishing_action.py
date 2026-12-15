@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.combat_equipment_ops import handle_inventory_click
+from api.player_output.interfaces import InterfaceState
 from api.skills.skill_registry import SkillRegistry
 from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _SpotNode
 from engine.events.event_bus import EventBus
@@ -103,6 +104,9 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         player.combat = CombatState()
         player.stats = {FishingPlugin.STAT: (1, 0)}
         player.varps = Mock(flush_changed=lambda: ())
+        # Fully ready players have interface state initialized during login.
+        player.ui = InterfaceState()
+        player.ui.set_top_level(161)
         player.music_mode = 1
         player.multiway_active = False
         return player
