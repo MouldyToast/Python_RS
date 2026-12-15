@@ -45,7 +45,8 @@ class LegacyItemGameplayTests(unittest.TestCase):
     def test_imported_categories_and_remaining_fallbacks(self):
         for item_id, row in self.catalogue.by_id.items():
             fx = self.equipment.weapon_fx(item_id)
-            if row.weapon_fx.category is None:
+            if weapon_category(item_id) is not None:
+                self.assertIsNone(row.weapon_fx.category, item_id)
                 self.assertEqual(WEAPON_CATEGORY_IDS[fx.category], weapon_category(item_id), item_id)
             if row.weapon_fx.speed:
                 self.assertLessEqual(self.equipment.param(item_id, 14), 0, item_id)
@@ -75,15 +76,16 @@ class LegacyItemGameplayTests(unittest.TestCase):
             state.worn_objs[3] = item_id
             for gender in (0, 1):
                 state.gender = gender
-                self.assertEqual(state.render_animations(), (808, 823, 819, 820, 821, 822, 824))
+                expected = DEFAULT_BAS if item_id in (25987, 25989) else (808, 823, 819, 820, 821, 821, 824)
+                self.assertEqual(state.render_animations(), expected)
 
-    def test_insect_net_raw_attack_is_unchanged(self):
+    def test_insect_net_uses_imported_spear_style(self):
         fx = self.equipment.weapon_fx(10010)
         self.assertEqual(fx.anims, (428, 440, 429, 428))
         self.assertEqual(fx.sounds, UNARMED_SOUNDS)
         self.assertEqual(fx.category, "Spear")
         self.assertEqual(self.equipment.weapon_attack_animation(
-            10010, 1, "slash", against_npc=True), 440)
+            10010, 1, "slash", against_npc=True), 2081)
 
     def test_retired_blocks_use_item_definition_default(self):
         for item_id in (

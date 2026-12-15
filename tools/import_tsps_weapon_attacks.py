@@ -43,6 +43,7 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
     for name, weapon in styles["weaponInterfaces"].items():
         category = weapon["category"]
         by_child = {}
+        spell_children = set()
         for fight_type in weapon["fightTypes"]:
             style = styles["fightTypes"][fight_type]
             child = style["childId"]
@@ -56,6 +57,11 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 raise ValueError(f"Revision-243 XP style mismatch for {fight_type}: {xp_style} != {tsps_style}")
             animation = style["animation"]
             npc_animation = style.get("npcAnimation", animation)
+            # Powered staff casts supply their own animation. Keep the validated
+            # interface for category lookup without exporting sequence zero.
+            if name == "POWERED_STAFF" and attack_type == "magic" and animation == npc_animation == 0:
+                spell_children.add(child)
+                continue
             if not all(seq > 0 and seq in sequence_ids for seq in (animation, npc_animation)):
                 skipped["fight styles without valid rev243 sequences"] += 1
                 continue
@@ -71,7 +77,7 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 )
                 entry.append(ranged_style)
             by_child[child] = entry
-        if by_child:
+        if by_child or (spell_children and spell_children == set(cache_categories[category])):
             interfaces[name] = [category, by_child]
 
     items = {}
@@ -141,7 +147,7 @@ def main():
         if not WEAPON_ATTACKS_PATH.exists() or WEAPON_ATTACKS_PATH.read_text(encoding="utf-8") != output:
             parser.exit(1, "Weapon attack data is out of date. Run the importer without --check.\n")
     else:
-        check_animation_coverage(WEAPON_ATTACKS_PATH, blocks=blocks)
+        check_animation_coverage(WEAPON_ATTACKS_PATH, items=items, blocks=blocks)
         WEAPON_ATTACKS_PATH.write_text(output, encoding="utf-8")
 
 

@@ -1,5 +1,5 @@
 {
-  "source": "https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/server/data/definitions/monsters-complete.json",
+  "source": "https://github.com/RSPSApp/tsps/blob/083efe0615f4aea3bfe443362b3546dd647bd43d/server/data/definitions/monsters-complete.json",
   "derivedFrom": "OSRS Wiki via RSPSApp/osrsreboxed-db",
   "groups": [
     {"light": 55, "standard": 55, "heavy": 55, "npcIds": [1, 2479, 2527, 2528, 2529, 2530, 8636, 11293, 11294]},

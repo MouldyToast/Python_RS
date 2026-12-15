@@ -351,7 +351,7 @@ class EquipmentDefs:
         d = self.defs.objs.get(obj_id)
         row = load_legacy_item_gameplay().weapon_fx(d.sym_name) if d is not None else None
         if row is not None:
-            category = row.category or _CATEGORY_BY_ID[weapon_category(obj_id)]
+            category = _CATEGORY_BY_ID.get(weapon_category(obj_id), row.category or "Unarmed")
             anims = tuple(a if a != -1 else UNARMED_ANIMS[i]
                           for i, a in enumerate(row.anims))
             sounds = tuple(s if s != -1 else UNARMED_SOUNDS[i]
@@ -371,6 +371,8 @@ class EquipmentDefs:
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             attack_range = 1
         interface = weapon_interface(obj_id)
+        if interface == "POWERED_STAFF":
+            category = "PoweredStaff"
         if interface in ("STAFF", "BLADED_STAFF") and d is not None and d.iops.get(2) == "Wield":
             imported = _MELEE_CATEGORIES_WITH_IMPORTED_STYLES[weapon_category(obj_id)]
             if category != imported:
@@ -421,7 +423,7 @@ class EquipmentDefs:
         """WeaponInterfaceManager assigns the tab independently of attack routing."""
         interface = weapon_interface(obj_id)
         # These variants still have a tab when RangedWeapon.getFor has no entry.
-        if obj_id == INACTIVE_BOW_OF_FAERDHINEN or (obj_id in (28540, 31133) and interface == "SHORTBOW"):
+        if obj_id == INACTIVE_BOW_OF_FAERDHINEN or (interface == "SHORTBOW" and self.iops(obj_id).get(2) == "Wield"):
             return "Bow"
         if interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES:
             return "Thrown"

@@ -13,7 +13,7 @@ from api.parsers.entity_defs import _parse_config_dump
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DUMPS = PROJECT_ROOT / "data" / "osrs-dumps"
 TSPS_CHECKOUT = PROJECT_ROOT.parent / "tsps"
-TSPS_REVISION = "50f1ef12fb128611b8d75fec26337095021cef22"
+TSPS_REVISION = "083efe0615f4aea3bfe443362b3546dd647bd43d"
 TSPS_SOURCE = "server/data/definitions/item-gameplay.json"
 # PlayerAppearance sequence order: idle, stand turn, forward, back, left, right, run.
 # The TSPS CW field maps to walk-left (Venator's _stepleft), CCW to walk-right.

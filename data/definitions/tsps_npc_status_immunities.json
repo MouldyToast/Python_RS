@@ -1,5 +1,5 @@
 {
-  "source": "https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/server/data/definitions/npc-status-immunities.json",
+  "source": "https://github.com/RSPSApp/tsps/blob/083efe0615f4aea3bfe443362b3546dd647bd43d/server/data/definitions/npc-status-immunities.json",
   "poison": [
     319, 377, 410, 411, 413, 476, 498, 499, 690, 695, 823, 1060, 1061, 1062, 1065, 1067,
     1068, 1069, 1070, 1071, 1101, 1128, 1173, 1174, 1175, 1267, 1268, 1276, 1277, 1279, 1280, 1281,

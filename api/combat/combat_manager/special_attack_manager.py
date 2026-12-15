@@ -246,10 +246,9 @@ _DOUBLE_VISUAL_STAGGER = 10     # client cycles between double-shot
 
 def _ranged_setup(equipment, session, weapon_id):
     """Validate the stack and resolve the same shot profile as a normal attack.
-    Returns (fx, style, ammo_slot, ammo, travel, launch, shot), or
+    Returns (style, ammo_slot, ammo, travel, launch, shot), or
     None when the shot can't fire (no ammo / no projectile data —
     caller sends MSG_NO_AMMO and stops combat)."""
-    fx = equipment.weapon_fx(weapon_id)
     com_mode = session.varps.get_varp(refs.varps.com_mode)
     style = equipment.ranged_fight_style(weapon_id, com_mode)
     ammo_slot, ammo, ammo_id = shot_ammo(weapon_id, session.worn)
@@ -262,7 +261,7 @@ def _ranged_setup(equipment, session, weapon_id):
     profile = ranged_profile(weapon_id, weapon_interface(weapon_id), weapon.projectile_type)
     if profile is None:
         return None
-    return fx, style, ammo_slot, ammo, travel, launch, profile.shots[0]
+    return style, ammo_slot, ammo, travel, launch, profile.shots[0]
 
 
 def _spawn_ranged_proj(session, npc, travel, shot, offset=0):
@@ -290,7 +289,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         return None
     if setup is False:
         return None                 # wrong ammo — check_ammo messaged
-    fx, style, ammo_slot, ammo, travel, launch, shot = setup
+    style, ammo_slot, ammo, travel, launch, shot = setup
     rstyle = style.name
 
     hits = max(1, spec.hit_count)
@@ -299,7 +298,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         return None
 
     # 1-3. anim / player spot / sound — spec data (with per-weapon
-    # overrides), falling back to the weapon's normal stance fx
+    # overrides), falling back to the weapon's selected ranged style
     seq = spec.seq_id
     player_spot = spec.player_spotanim_id
     target_spot = spec.target_spotanim_id
@@ -310,13 +309,11 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         player_spot = overrides.get("player_spotanim_id", player_spot)
         target_spot = overrides.get("target_spotanim_id", target_spot)
 
-    com_mode = session.varps.get_varp(refs.varps.com_mode)
-    _play_player_anim(session, st,
-                      seq if seq is not None else fx.anims[com_mode & 3],
-                      ANIM_PRIO_ATTACK)
+    if seq is None:
+        seq = equipment.weapon_attack_animation(weapon_id, style.child, "range", against_npc=True)
+    _play_player_anim(session, st, seq, ANIM_PRIO_ATTACK)
     _synth_sound(session, spec.attack_synth_id
-                 if spec.attack_synth_id is not None
-                 else fx.sounds[com_mode & 3])
+                 if spec.attack_synth_id is not None else style.launch_sound)
     if player_spot is not None:
         _send_player_spotanim(session, player_spot)
     elif launch is not None:

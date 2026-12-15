@@ -38,6 +38,40 @@ class RangedSpecialTimingTests(unittest.TestCase):
         return try_spec_attack(None, self.equipment, self.npc_combat, self.player, self.player.combat,
                                self.npc, "ranged", 100)
 
+    def test_generic_special_and_dummy_use_resolved_crossbow_child(self):
+        from api.combat.combat_manager.special_attack_manager import _generic_ranged_core
+        from content.generic.locs.training_dummy import TrainingDummyScript
+
+        # Crossbow child 2 is unused. The selected style resolves to child 0.
+        self.varps[43] = 2
+        self.player.worn[3], self.player.worn[13] = (9185, 1), (9144, 10)
+        self.player.username, self.npc.name = "test", "target"
+        module = "api.combat.combat_manager.special_attack_manager."
+        spec = SimpleNamespace(name="test", hit_count=1, seq_id=None, attack_synth_id=None,
+                               player_spotanim_id=None, target_spotanim_id=None, projectile_spotanim_id=None)
+        with (patch(module + "_play_player_anim") as animation, patch(module + "_synth_sound") as sound,
+              patch(module + "_send_player_spotanim"), patch(module + "_spawn_ranged_proj", return_value=(50, 2)),
+              patch(module + "roll_ranged_hits", return_value=[0]), patch(module + "spend_quiver_shot"),
+              patch(module + "add_ranged_xp"), patch(module + "_play_npc_anim")):
+            _generic_ranged_core(self.equipment, self.npc_combat, self.player, self.player.combat,
+                                 self.npc, spec, 9185, 100)
+            self.assertEqual(animation.call_args.args[2], 7552)
+            sound.assert_called_once_with(self.player, 2695)
+
+        dummy = TrainingDummyScript()
+        dummy.equipment, dummy.server = self.equipment, Mock()
+        dummy.server.weapon_registry = None
+        self.player.varps.get_varbit.return_value = 0
+        self.player.player_info_state = Mock()
+        output = "api.player_output.output."
+        with (patch(output + "_play_player_anim") as animation, patch(output + "_synth_sound") as sound,
+              patch(output + "_msg"), patch("engine.game.loc_world._send_loc_anim_to"),
+              patch.object(dummy, "_ranged_max", return_value=(10, "accurate")) as ranged):
+            dummy._attack(self.player, None, {"shape": 10, "angle": 0})
+            ranged.assert_called_once()
+            self.assertEqual(animation.call_args.args[2], 7552)
+            sound.assert_called_once_with(self.player, 2695)
+
     def test_powershot_rejects_wrong_ammo_before_energy_and_uses_composite_delay(self):
         self.player.worn[3], self.player.worn[13] = (10284, 1), (9144, 1)
         with patch("api.combat.combat_manager.ranged_ammo._msg"):

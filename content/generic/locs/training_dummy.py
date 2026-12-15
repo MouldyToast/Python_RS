@@ -73,19 +73,7 @@ class TrainingDummyScript(PluginScript):
         session.player_info_state.set_face_square(
             info.get("x", session.cur_x), info.get("z", session.cur_z))
 
-        fx = self.equipment.weapon_fx(wid)
         st = getattr(session, "combat", None)
-        if st is not None:
-            style = self.equipment.melee_fight_style(wid, com_mode)
-            if style is not None:
-                sequence = self.equipment.weapon_attack_animation(
-                    wid, com_mode, style.attack_type, against_npc=True,
-                )
-                sound = self.equipment.melee_attack_sound(wid, com_mode)
-            else:
-                sequence, sound = fx.anims[com_mode & 3], fx.sounds[com_mode & 3]
-            _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-            _synth_sound(session, sound)
 
         # Style-aware max hit — detect the wielded mode with the REAL
         # mode function (same call handle_attack_click makes), then
@@ -106,6 +94,17 @@ class TrainingDummyScript(PluginScript):
                 logger.exception("dummy: mode detection failed — "
                                  "reporting melee")
                 mode = "melee"
+
+            if mode == "ranged":
+                style = self.equipment.ranged_fight_style(wid, com_mode)
+                child, attack_type, sound = style.child, "range", style.launch_sound
+            else:
+                child = com_mode
+                attack_type = "magic" if mode == "magic" else self.equipment.stance_type_style(wid, child)[0]
+                sound = self.equipment.melee_attack_sound(wid, child)
+            sequence = self.equipment.weapon_attack_animation(wid, child, attack_type, against_npc=True)
+            _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
+            _synth_sound(session, sound)
 
         max_hit = None
         label = ""

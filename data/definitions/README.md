@@ -25,7 +25,43 @@ the relevant combat modules, not in the definition files.
 - `resolve_defend_anim` selects a positive offhand ID, otherwise the main
   hand. Only the selected item's block is read. Missing definitions use 424.
 
-### Phase C field audit
+### Phase C refresh
+
+All five importers now use TSPS 083efe0615f4aea3bfe443362b3546dd647bd43d.
+The two NPC source files were identical at both pins. The three generated
+NPC datasets changed only in provenance. Cache 2796 checks covered the
+imported item IDs and stance, block and attack sequences.
+
+The refresh added five movement sets and changed five. There are 1,847
+stance records, 2,225 blocks and 1,245 weapons across 53 interfaces. The
+powered staff interface has validated magic children 0, 1 and 3 with
+animation zero in TSPS. Its category is available independently of the
+spell's animation. No placeholder sequence is exported.
+
+Of the 984 legacy rows, 957 now use validated interface categories,
+16 use the unarmed default, and only the 11 crystal halberds still store a
+category. This includes the seven routing corrections listed below. The
+painted shortbow has a combat tab but no ranged registration. The insect
+nets use spear styles and turn sequence 821 in both directions.
+
+Generic ranged specials use the resolved child and launch sound when the
+special omits its own values. Dummy swings also use the shared selectors.
+A four-button NPC attack probe of the 944 non-powered rows found the
+following potential fallback calls, including unused buttons. These counts
+measure resolver paths, not how often players can select each button.
+
+| Buttons requiring fallback per row | Animation rows | Sound rows |
+| --- | ---: | ---: |
+| 0 | 647 | 647 |
+| 1 | 263 | 263 |
+| 2 | 0 | 0 |
+| 3 | 2 | 1 |
+| 4 | 32 | 33 |
+
+The remaining 40 powered rows need separate spell and charge checks.
+Keep the raw animation and sound arrays until fallback paths are resolved.
+
+### Phase C initial field audit (before refresh)
 
 Compared all 984 rows against Python_RS d60b0df, including all four style
 buttons for hand items. The first migration preserved all observed results
@@ -52,7 +88,7 @@ or inventory actions. The seven differing imports are the white sword
 ### Appearance and defence migration
 
 Compared Python_RS `75d8863794ce41d55bf855541fad87904279420a` against TSPS
-main `a29c01a769cea3029e05a7c20fdcfd1481c3f291`. The shared imports remain
+main `a29c01a769cea3029e05a7c20fdcfd1481c3f291`. At that point the shared imports were
 pinned to `50f1ef12fb128611b8d75fec26337095021cef22`. Importers check existing
 stance, female stance and block IDs before writing.
 
@@ -67,10 +103,9 @@ After the earlier removal of 509 redundant stances and 1,143 redundant
 blocks, the final four stances and 30 top-level blocks were retired.
 All 30 now resolve to 424 when selected.
 
-- Insect nets 10010 and 11259 now use default movement
+- Insect nets 10010 and 11259 initially used default movement
   `(808, 823, 819, 820, 821, 822, 824)` and block 424 instead of 430.
-  The current TSPS names match the cache. Their effective sequences agree
-  with the defaults, so no special import or local override is needed.
+  The Phase C refresh above supersedes this movement result.
 - Left hand 9898, 10826, 16890, 16891, 27550, 27551, 27553, 28807,
   29433 and 29435 previously used 1156. Other unlisted positive offhands
   also use 424 even when a weapon has its own block.

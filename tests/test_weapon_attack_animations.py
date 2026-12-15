@@ -339,8 +339,35 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 self.assertFalse(check_ammo(self.equipment, None, weapon, None))
                 message.assert_called_once_with(None, "There is no ammo left in your quiver.")
 
+    def test_imported_interfaces_replace_unarmed_routing(self):
+        for item, category, attack, seq in (
+            (6605, "StabSword", "stab", 412), (20402, "SlashSword", "slash", 390),
+            (20552, "Axe", "slash", 395), (20554, "StabSword", "stab", 386),
+            (20555, "TwoHandedSword", "slash", 407), (20559, "TwoHandedSword", "slash", 407),
+            (21206, "StabSword", "stab", 412), (34766, "StabSword", "stab", 412),
+        ):
+            with self.subTest(item=item):
+                self.assertEqual(self.equipment.combat_tab_category(item), category)
+                self.assertEqual(self.equipment.stance_type_style(item, 0)[0], attack)
+                self.assertEqual(self.equipment.weapon_attack_animation(item, 0, attack, against_npc=True), seq)
+
+    def test_powered_staff_category_without_a_generic_cast_sequence(self):
+        for item in (11905, 28547, 28796, 33255):
+            self.assertEqual(self.equipment.combat_tab_category(item), "PoweredStaff")
+            self.assertIsNone(self.equipment.melee_fight_style(item, 0))
+            self.assertGreater(self.equipment.weapon_attack_animation(item, 0, "magic", against_npc=True), 0)
+
+    def test_updated_item_overrides_by_attack_type_and_target(self):
+        for item, child, attack, seq in (
+            (28810, 0, "slash", 7004), (28810, 2, "crush", 3852),
+            (28997, 0, "crush", 10989), (29850, 0, "crush", 10989),
+            (6528, 0, "crush", 2661),
+        ):
+            for npc in (False, True):
+                self.assertEqual(self.equipment.weapon_attack_animation(item, child, attack, against_npc=npc), seq)
+
     def test_shortbow_tab_can_exist_without_a_ranged_registration(self):
-        for item in (28540, 31133):
+        for item in (28540, 31133, 34772):
             self.assertEqual(self.equipment.combat_tab_category(item), "Bow")
             self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
 
