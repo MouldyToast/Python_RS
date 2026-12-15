@@ -47,7 +47,10 @@ class SailingPartDefinition:
 @dataclass(frozen=True)
 class SailingBoatParts:
     upgrades: Mapping[str, tuple[SailingPartDefinition, ...]]
-    unpainted_trim_locs: tuple[int, ...]
+
+    @property
+    def unpainted_trim_count(self) -> int:
+        return min(len(self.upgrades.get("trim", ())), len(self.upgrades["hull"]))
 
 
 def load_sailing_boat_parts(db, boats):
@@ -87,15 +90,13 @@ def load_sailing_boat_parts(db, boats):
                 icy_seas = 0
                 if part == "sail_pattern":
                     loc = db.require_column(row, 12, (30, 22, 0, 8, 74))[0][0]
-                elif part == "keel":
-                    loc = db.require_column(row, 3, (22, 30, 0, 8))[0][1]
                 elif part == "steering":
                     loc = db.require_column(row, 6, (22, 30, 0, 8, 74))[0][1]
                     stat_id = db.require_scalar(row, 15, 74)
                     stats = db.require_reference(rows[FACILITY_STATS_TABLE], row, 15, stat_id, FACILITY_STATS_TABLE)
                     rapids = db.require_scalar(stats, 22, 0)
-                elif part in ("trim", "flag", "brazier"):
-                    loc_column = {"trim": 2, "flag": 5, "brazier": 6}[part]
+                elif part in ("keel", "trim", "flag", "brazier"):
+                    loc_column = {"keel": 3, "trim": 2, "flag": 5, "brazier": 6}[part]
                     coord, loc, rotation, shape = db.require_column(row, loc_column, (22, 30, 0, 8))[0]
                     placement = ((coord >> 14) & 0x3fff, coord & 0x3fff, (coord >> 28) & 3, shape, rotation)
                     if part == "flag":
@@ -124,8 +125,7 @@ def load_sailing_boat_parts(db, boats):
                 ))
             upgrades[part] = tuple(built)
 
-        trims = tuple(option.loc_id for option in upgrades["trim"][:len(upgrades["hull"])])
-        result[type_id] = SailingBoatParts(MappingProxyType(upgrades), trims)
+        result[type_id] = SailingBoatParts(MappingProxyType(upgrades))
     return MappingProxyType(result)
 
 
@@ -145,7 +145,7 @@ def fitted_part(parts, varps, slot, part, replacement=None):
     if part in ("flag", "brazier"):
         option = next((option for option in options if option.value == tier), None)
         return (tier, option) if option is not None else (0, None)
-    if part == "trim" and not len(parts.unpainted_trim_locs) <= tier < len(options):
+    if part == "trim" and not parts.unpainted_trim_count <= tier < len(options):
         tier, _ = fitted_part(parts, varps, slot, "hull", replacement)
     if not 0 <= tier < len(options):
         tier = 0
@@ -159,20 +159,21 @@ def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
     _, keel = fitted_part(parts, varps, slot, "keel", replacement)
     _, steering = fitted_part(parts, varps, slot, "steering", replacement)
     template = (boat_type.subscene_base[0] // 8 + hull_tier, boat_type.template_zone[1])
-    part_locs = {item.loc_id: keel.loc_id for item in parts.upgrades["keel"]} if keel else {}
-    part_locs.update({item.loc_id: steering.loc_id for item in parts.upgrades["steering"]})
+    part_locs = {item.loc_id: steering.loc_id for item in parts.upgrades["steering"]}
     _, trim = fitted_part(parts, varps, slot, "trim", replacement)
-    if trim is not None:
-        part_locs.update(dict.fromkeys((option.loc_id for option in parts.upgrades["trim"]), trim.loc_id))
+    # Core underside parts are placed from their packed tuples, not the
+    # captured base deck. Keep their original order ahead of the deck.
+    core = [DeckLoc(option.loc_id, *option.placement, 0b1111)
+            for option in (keel, trim) if option is not None]
+    removable = {option.loc_id for part in ("keel", "trim", "flag", "brazier")
+                 for option in parts.upgrades.get(part, ())}
     added = []
-    removable = set()
     for part in ("flag", "brazier"):
-        removable.update(option.loc_id for option in parts.upgrades.get(part, ()))
         _, option = fitted_part(parts, varps, slot, part, replacement)
         if option is not None:
             added.append(DeckLoc(option.loc_id, *option.placement, 0))
 
-    deck_locs = [
+    deck_locs = core + [
         replace(loc, loc_id=part_locs[loc.loc_id]) if loc.loc_id in part_locs else loc
         for loc in boat_type.deck_locs if loc.loc_id not in removable
     ] + added

@@ -432,6 +432,44 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertTrue({option.mast_loc_id, option.cloth_loc_id} <= ids)
                 self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
 
+    def test_fitted_underside_parts_use_packed_placement_and_preserve_deck_order(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        records = {}
+        for type_id, boat_type in enumerate((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE)):
+            model = parts[type_id]
+            varps = SimpleNamespace(get_varbit=lambda key: 0)
+            fitted = fit_boat_part_models(boat_type, model, varps, 2)
+            records[boat_type.key] = [
+                (loc.loc_id, loc.x, loc.z, loc.level, loc.shape, loc.rotation, loc.op_flags)
+                for loc in fitted.deck_locs
+            ]
+            self.assertIs(fit_boat_part_models(fitted, model, varps, 2), fitted)
+            for part, table, column in (("keel", 177, 3), ("trim", 186, 2)):
+                rows = {row.id: row for row in db.get_rows(table)}
+                for tier, option in enumerate(model.upgrades[part]):
+                    with self.subTest(boat=boat_type.key, part=part, tier=tier):
+                        coord, loc_id, rotation, shape = db.require_column(
+                            rows[option.row_id], column, (22, 30, 0, 8))[0]
+                        expected = ((coord >> 14) & 0x3fff, coord & 0x3fff,
+                                    (coord >> 28) & 3, shape, rotation)
+                        self.assertEqual(option.placement, expected)
+                        self.assertEqual(option.loc_id, loc_id)
+                        # Unpainted trim follows hull tier; painted trim is explicit.
+                        replacement = ("hull", tier) if part == "trim" and tier < model.unpainted_trim_count else (part, tier)
+                        updated = fit_boat_part_models(fitted, model, varps, 2, replacement)
+                        matches = [loc for loc in updated.deck_locs if loc.loc_id == loc_id]
+                        self.assertEqual(len(matches), 1)
+                        self.assertEqual((matches[0].x, matches[0].z, matches[0].level,
+                                          matches[0].shape, matches[0].rotation), expected)
+                        self.assertEqual(matches[0].op_flags, 15)
+                        self.assertEqual(len(updated.deck_locs), len(fitted.deck_locs))
+        self.assertEqual(sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                         "6aed6b5a9bdc58f5f6049305e9dd69cb4a03a593191e651498156bc07f8a1f49")
+
     def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

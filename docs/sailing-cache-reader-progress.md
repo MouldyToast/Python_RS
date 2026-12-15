@@ -336,3 +336,43 @@ part/facility sidepanel-layout selection.
   240 focused tests passed against cache 2796; in-game verification
   remains open. Next reader audit: remaining inline deck and helm/sail
   definitions (distinguish packed fields from captured inputs).
+
+## Core deck placement: keel and trim
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`BoatParts.Sailing.js::specFor` and `cosmeticLoc`. The existing
+fitted-part reader already resolves option IDs from table 166; the
+revision-243 packed option rows also contain complete placement tuples.
+
+- Extended the existing keel reader (table 177 column 3) to retain
+  placement using precisely the trim/flag/brazier tuple decoder.
+  Table 186 column 2 already supplied trim placement. Both now feed
+  `fit_boat_part_models` for initial boarding, reconnect, shipyard
+  preview and subsequent upgrades. Removed the four captured keel/trim
+  deck entries, not retained as fallback. Base descriptors now hold
+  only their remaining unfitted deck locs; the runtime fitter prepends
+  the two underside parts in their original order and removes old
+  fitted variants before replacement.
+- All 14 keel and 36 trim option rows were checked against the
+  packed coordinate/shape/rotation. The complete default deck
+  placement/order/op-flag fingerprint for all three hulls matches
+  before removal. Re-fitting remains idempotent; raft has no keel
+  or trim. The existing operation mask is supplemental, unchanged.
+- Removed the unused stored `unpainted_trim_locs` ID tuple. Its
+  consumers only needed the count of hull-matched finish options,
+  now derived from loaded options with no duplicate data.
+- Also audited stable placement fields in table 179 column 12,
+  table 181 column 6 and table 230 column 12: all three base
+  placements match the existing mast, helm and cloth records and
+  remain stable across the ordered tiers. Table 181 animation
+  column 8 is absent in the packed schema; do not infer the sequence
+  sets from a model ID. Those placements/animation anchors remain
+  separate follow-up work.
+- The captured base cargo locs are also duplicated by the fitted
+  hotspot reader. Audit empty-slot/persisted default handling before
+  removing them, since the current live deck builder skips an empty
+  slot but the base list retains a cargo loc. No change to ownership,
+  default facilities or cargo in this patch.
+- 246 focused tests passed against cache 2796 (including part
+  construction, restoration and protocol snapshots). No in-game
+  acceptance run.

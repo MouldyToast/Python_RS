@@ -610,9 +610,7 @@ RAFT_TYPE = BoatTypeDef(
 # ═══════════════════════════════════════════════════════════════════
 
 SKIFF_DECK_LOCS = [
-    # Level 0 — keel + trim (shape=10 centrepiece)
-    DeckLoc(59516, 3842, 6449, 0, 10, 0, 0b1111),   # keel_kandarin_2x5_bronze
-    DeckLoc(59624, 3841, 6449, 0, 10, 0, 0b1111),   # skiff_trim_wooden
+    # Keel and trim are fitted from their packed placement tuples.
     # Level 1 — functional locs
     DeckLoc(59576, 3844, 6454, 1, 10, 0, 0b1111),   # steering (helm)
     DeckLoc(59537, 3844, 6452, 1, 10, 0, 0b0010),   # sail_wood
@@ -728,10 +726,7 @@ SKIFF_TYPE = BoatTypeDef(
 SLOOP_DECK_LOCS = [
     # Hull 59508 at (3842, 6435, L0) comes from zone copy — NOT listed here.
     # X, Z
-    # Level 0 — keel + trim (shape=10 centrepiece, same z as hull)
-    DeckLoc(59523, 3841, 6435, 0, 10, 0, 0b1111),   # keel_kandarin_3x8_bronze
-    DeckLoc(59642, 3841, 6434, 0, 10, 0, 0b1111),   # sloop_trim_wooden
-
+    # Keel and trim are fitted from their packed placement tuples.
     # Level 1 — functional locs (center column x=3843)
     DeckLoc(59598, 3843, 6443, 1, 10, 0, 0b1111),   # steering_3x8_wood (helm)
     DeckLoc(59544, 3844, 6442, 1, 10, 0, 0b0010),   # sail_3x8_wood (mast)

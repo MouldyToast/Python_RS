@@ -952,7 +952,7 @@ def _try_build_part(session, boat_type, boat_slot, row_id, server):
             if option.row_id == row_id:
                 if part in ("flag", "brazier"):
                     tier = option.value
-                elif part == "trim" and tier < len(parts.unpainted_trim_locs):
+                elif part == "trim" and tier < parts.unpainted_trim_count:
                     tier, _ = fitted_part(parts, session.varps, boat_slot, "hull")
                 _build_part(session, boat_type, boat_slot, part, tier, option, parts, server)
                 return True
@@ -1005,9 +1005,9 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
         if obj_id not in getattr(option, "kept_materials", ()):
             inv_remove(backpack, obj_id, count)
     _set_varbit(session, tier_varbit, tier)
-    if part == "hull" and parts.unpainted_trim_locs:
+    if part == "hull" and parts.unpainted_trim_count:
         trim_varbit = boat_slot_varbit(boat_slot, _SLOT_TRIM)
-        if session.varps.get_varbit(trim_varbit) < len(parts.unpainted_trim_locs):
+        if session.varps.get_varbit(trim_varbit) < parts.unpainted_trim_count:
             _set_varbit(session, trim_varbit, tier)
     session._shipyard_boat_type = fitted
     inv_send(session, backpack)

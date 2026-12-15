@@ -244,7 +244,7 @@ class SailingBoardingTests(unittest.TestCase):
             hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
             helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
             hull = SailingPartDefinition(8264, 1, 1, (), 19)
-            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)})
             server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
