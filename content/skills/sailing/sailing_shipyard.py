@@ -53,7 +53,10 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
-from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
+from api.sailing.sailing_state import (
+    boat_type_for_slot, get_sailing_state, owns_slot, saved_boat_name,
+    set_saved_boat_name, sync_boarded_boat_name,
+)
 from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
@@ -81,7 +84,6 @@ from content.skills.sailing.sailing_defs import (
     VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_RAPID_RESISTANCE, sail_pattern_varbit,
     _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM, boat_slot_varbit,
     VB_MINIMAP_STATE, VB_BUSY,
-    VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
     VP_SIDEPANEL_STAB_DEF, VP_SIDEPANEL_SLASH_DEF,
     VP_SIDEPANEL_CRUSH_DEF, VP_SIDEPANEL_MAGIC_DEF,
@@ -406,7 +408,6 @@ def _shipyard_teleport(session, server):
         return
 
     stats = boat_type.stats
-    name_2, name_3 = boat_type.boat_name
 
     # ── A. Shipyard varbits ──────────────────────────────────────
     _set_varbit(session, VB_SIDEPANEL_TABS, 1)
@@ -418,8 +419,8 @@ def _shipyard_teleport(session, server):
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
     sync_facility_sidepanel(server.sailing_facility_definitions, session.varps, boat_type.key, boat_slot)
 
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
+    sync_boarded_boat_name(session.varps, saved_boat_name(session.varps, boat_slot),
+                           server.sailing_appearance_tables.name_word_limits)
     hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, boat_slot)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
@@ -1663,6 +1664,7 @@ def _omnishop_try_buy(session, stock_index):
         mes(session, "You have no free boat slots available.")
         return
     data_slot = free_slot + 1  # 1-indexed for boat_slot_varbit
+    name = next(key for key, value in BOAT_TYPE_IDS.items() if value == type_id)
 
     # Check cost (coins)
     if cost > 0:
@@ -1679,12 +1681,11 @@ def _omnishop_try_buy(session, stock_index):
     _set_varbit(session, _BOAT_OWNED_VBS[free_slot], 1)
     _set_varbit(session, _BOAT_TYPE_VBS[free_slot], type_id)
 
+    set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)
 
     _flush_varps(session)
 
-    boat_names = {0: "raft", 1: "skiff", 2: "sloop"}
-    name = boat_names.get(type_id, "boat")
     mes(session,
         f"You have purchased a {name}! It has been added to boat slot "
         f"{data_slot}.")

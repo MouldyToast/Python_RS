@@ -12,6 +12,8 @@ from types import MappingProxyType
 from api.cache.db_repository import DbRepository, DbTableView, read_db_table
 
 NAME_OPTIONS_TABLE = 187
+# Explicit word-list order confirmed by sailing_boat_name_core, not row sorting.
+NAME_WORD_ROWS = (8545, 8546, 8547)
 LOC_ANGLES_TABLE = 188
 CUSTOMISATION_TAB_TABLE = 189
 ORNAMENT_TABLE = 183
@@ -23,6 +25,7 @@ WIDGET_TABLES = (168, 169, 170, 171, 172, 229)
 @dataclass(frozen=True)
 class AppearanceTables:
     name_options: DbTableView
+    name_word_limits: tuple[int, int, int]
     loc_angles: DbTableView
     customisation_tabs: DbTableView
     ornaments: DbTableView
@@ -46,6 +49,11 @@ def _references(source: DbTableView, row_id: int, column: int,
 
 def load_sailing_appearance_tables(db: DbRepository) -> AppearanceTables:
     names = read_db_table(db, NAME_OPTIONS_TABLE, {0: (36,), 1: (36,)})
+    # Zero selects the packed default, including an empty default. An
+    # absent option list is legitimate and permits no positive indices.
+    for row_id in NAME_WORD_ROWS:
+        names.scalar(row_id, 0)
+    name_word_limits = tuple(len(names.field(row_id, 1).values) for row_id in NAME_WORD_ROWS)
     angles = read_db_table(db, LOC_ANGLES_TABLE, {0: (0,) * 7, 1: (0,) * 7})
     tabs = read_db_table(db, CUSTOMISATION_TAB_TABLE, {
         0: (0,), 1: (0,), 2: (36,), 3: (23,), 4: (0,), 5: (0,), 6: (36,), 7: (0,),
@@ -78,6 +86,6 @@ def load_sailing_appearance_tables(db: DbRepository) -> AppearanceTables:
     for row_id in ornaments.rows:
         _references(ornaments, row_id, 3, angles.rows)
 
-    return AppearanceTables(names, angles, tabs, ornaments, panels,
+    return AppearanceTables(names, name_word_limits, angles, tabs, ornaments, panels,
                             MappingProxyType(widgets), MappingProxyType(facility_angles),
                             MappingProxyType(facility_sidepanels), MappingProxyType(sidepanel_widgets))

@@ -1306,6 +1306,7 @@ class varbits:
     sailing_boarded_boat = 19136
     sailing_boarded_boat_last_dock = 19145
     sailing_boarded_boat_last_standard_dock = 19146
+    sailing_boarded_boat_name_1 = 19148
     sailing_boarded_boat_name_2 = 19149
     sailing_boarded_boat_name_3 = 19150
     sailing_boarded_boat_type = 19137

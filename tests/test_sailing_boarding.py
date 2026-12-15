@@ -99,7 +99,7 @@ class SailingBoardingTests(unittest.TestCase):
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
               patch.object(gangplank, "_set_varp") as set_varp):
             gangplank._set_aboard_varbits(
-                session, 387, RAFT_TYPE, self.dock, data_slot=slot,
+                session, 387, RAFT_TYPE, self.dock, data_slot=slot, name_word_limits=(0, 200, 100),
                 boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
                 facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0, options=tuple(range(16))),)),
                 hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
@@ -248,6 +248,7 @@ class SailingBoardingTests(unittest.TestCase):
             pattern = SailingPartDefinition(16257, 1, 1, (), 0, loc_id=29506, placement=(3843, 6461, 1, 10, 0))
             parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,)})
             server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_boat_definitions=self.boats, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
+                                     sailing_appearance_tables=SimpleNamespace(name_word_limits=(0, 200, 100)),
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
 

@@ -6,7 +6,8 @@ from typing import Literal
 from api.sailing.boat_movement import ANGLE_UNITS
 from content.skills.sailing.sailing_defs import (
     BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
-    _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
+    _SLOT_OWNED, _SLOT_TYPE, _SLOT_NAME_1, _SLOT_NAME_2, _SLOT_NAME_3, boat_slot_varbit,
+    VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
 )
 
 
@@ -119,6 +120,31 @@ def owns_slot(session, slot):
     return slot is not None and 1 <= slot <= 5 and bool(
         session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_OWNED))
     )
+
+
+# Slot varps remain the sole saved source (TSPS 62775a1694d0,
+# BoatVarbits.Sailing.js projects all three saved indices per owner slot).
+_NAME_OFFSETS = (_SLOT_NAME_1, _SLOT_NAME_2, _SLOT_NAME_3)
+_BOARDED_NAME_BITS = (VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3)
+
+
+def saved_boat_name(varps, slot):
+    return tuple(varps.get_varbit(boat_slot_varbit(slot, offset)) for offset in _NAME_OFFSETS)
+
+
+def set_saved_boat_name(varps, slot, words):
+    for offset, word in zip(_NAME_OFFSETS, words, strict=True):
+        varps.set_varbit(boat_slot_varbit(slot, offset), word)
+
+
+def sync_boarded_boat_name(varps, words, word_limits):
+    """Project indices safely; never rewrite the source slot on display.
+
+    Zero is a valid index sentinel selecting the packed default, not a
+    request to initialize a name. Bounds come from the active cache.
+    """
+    for bit, word, limit in zip(_BOARDED_NAME_BITS, words, word_limits, strict=True):
+        varps.set_varbit(bit, word if 0 <= word <= limit else 0)
 
 
 def _legacy_active_slot(session):

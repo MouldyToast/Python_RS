@@ -8,7 +8,7 @@ from types import MappingProxyType
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow, read_db_table
 from api.sailing.appearance_tables import (
-    load_sailing_appearance_tables, FACILITY_TABLE, SIDEPANEL_TABLE,
+    load_sailing_appearance_tables, FACILITY_TABLE, SIDEPANEL_TABLE, NAME_WORD_ROWS,
 )
 
 
@@ -71,6 +71,13 @@ class PackedAppearanceTableTests(unittest.TestCase):
                          (3, 23, 16, 0))
         options = [data.name_options.field(row, 1) for row in data.name_options.rows]
         self.assertEqual(sorted(len(field.values) for field in options), [0, 77, 137])
+        self.assertEqual(data.name_word_limits, (0, 137, 77))
+        self.assertEqual(tuple(bool(data.name_options.scalar(row, 0)) for row in NAME_WORD_ROWS),
+                         (False, False, True))  # Zero selects a packed default, potentially non-empty.
+        from content.skills.sailing.sailing_defs import BOAT_TYPES
+        for boat in BOAT_TYPES.values():
+            self.assertTrue(all(0 <= word <= limit
+                                for word, limit in zip(boat.initial_name, data.name_word_limits, strict=True)))
         self.assertEqual(sum(field.source == "absent" for field in options), 1)
         self.assertTrue(all(data.loc_angles.field(row, 1).source == "absent"
                             for row in data.loc_angles.rows))

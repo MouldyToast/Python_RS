@@ -62,7 +62,7 @@ from api.sailing.boarding import (
 )
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
-    previous_boat_slot,
+    previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name,
 )
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
@@ -83,7 +83,6 @@ from content.skills.sailing.sailing_defs import (
     SLOT_SIDE0, SLOT_OVERLAY_ATMO,
     # Varbits
     VB_BOARDED_BOAT, VB_BOARDED_BOAT_WORLD,
-    VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VB_PLAYER_IS_ON_PLAYER_BOAT, VB_PRELOADED_ANIMS,
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_SIDEPANEL_PLAYER_ROLE,
     VB_SIDEPANEL_MOVE_MODE, VB_SIDEPANEL_PLAYERS_TOTAL,
@@ -98,7 +97,7 @@ from content.skills.sailing.sailing_defs import (
     VP_MUSIC_CURRENT_TRACK, MUSIC_DBROW_SAILING,
     VB_BOAT_SPAWNED, VB_BOAT_SPAWNED_FINEX, VB_BOAT_SPAWNED_FINEZ,
     VB_BOAT_SPAWNED_ANGLE,
-    VB_BOAT_1_OWNED, VB_BOAT_1_NAME_2, VB_BOAT_1_NAME_3,
+    VB_BOAT_1_OWNED,
     VB_BOAT_1_HOTSPOT_0, VB_BOAT_1_FACILITIES_UNALT,
     VB_BOAT_1_BOTTLE_PREV_PORT, VB_LAST_PERSONAL_BOAT,
     VB_PREV_BOAT_DATA_SLOT,
@@ -122,7 +121,7 @@ from content.skills.sailing.sailing_defs import (
     INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
     # Per-boat data slot system
     boat_slot_varbit,
-    _SLOT_OWNED, _SLOT_NAME_2, _SLOT_NAME_3,
+    _SLOT_OWNED,
     _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
@@ -164,8 +163,8 @@ from api.sailing.sailing_ui_helpers import (
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, *, boat_definition, facility_definitions, hull_keel, sail_tier=0,
-                        steering_tier=0, rapid_resistance=0, guest_count=None, facility_source_varps=None):
+                        data_slot=1, *, boat_definition, facility_definitions, hull_keel, name_word_limits, sail_tier=0,
+                        steering_tier=0, rapid_resistance=0, guest_count=None, source_varps=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -183,15 +182,17 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     boat_type_id = boat_definition.type_id
     new_boat = guest_count is None and not owns_slot(session, data_slot)
     stats = boat_type.stats
-    name_2, name_3 = boat_type.boat_name
+    if guest_count is not None and source_varps is None:
+        raise ValueError("guest boarding requires the owner's saved varps")
+    name_indices = (boat_type.initial_name if new_boat else
+                    saved_boat_name(source_varps if source_varps is not None else session.varps, data_slot))
     if pose is None:
         pose = _dock_pose(dock, boat_type)
     pose_fx, pose_fz, pose_ang = pose
     _set_varbit(session, VB_BOARDED_BOAT, 1)
     _set_varbit(session, VB_BOARDED_BOAT_TYPE, boat_type_id)
     _set_varbit(session, VB_BOARDED_BOAT_WORLD, world)
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
+    sync_boarded_boat_name(session.varps, name_indices, name_word_limits)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 1)
     _set_varbit(session, VB_SIDEPANEL_PLAYER_ROLE, 10 if guest_count is None else 0)
     _set_varbit(session, VB_SIDEPANEL_TABS, 0)           # tick 18: 2→0
@@ -212,7 +213,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     if new_boat:
         initialize_facilities(session.varps, boat_type_id, data_slot)
     sync_facility_sidepanel(facility_definitions, session.varps, boat_type.key, data_slot,
-                            source_varps=facility_source_varps)
+                            source_varps=source_varps)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
@@ -232,8 +233,8 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_BOAT_SPAWNED_FINEZ, pose_fz & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_ANGLE, pose_ang)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_2), name_2)
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_3), name_3)
+    if new_boat:
+        set_saved_boat_name(session.varps, data_slot, name_indices)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_BOTTLE_PREV_PORT), 255)
     _set_varbit(session, VB_LAST_PERSONAL_BOAT, data_slot)
     _set_varbit(session, VB_PREV_BOAT_DATA_SLOT, data_slot)
@@ -340,8 +341,9 @@ def _enter_guest_deck(session, owner, record, dock, server):
         parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
         steering_tier, steering = fitted_part(parts, owner.varps, slot, "steering")
         _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
-                            data_slot=slot, facility_source_varps=owner.varps,
+                            data_slot=slot, source_varps=owner.varps,
                             boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                            name_word_limits=server.sailing_appearance_tables.name_word_limits,
                             facility_definitions=server.sailing_facility_definitions,
                             hull_keel=hull_keel,
                             sail_tier=sail_tier, steering_tier=steering_tier,
@@ -549,6 +551,7 @@ def _board_tick1(session, server):
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot,
                         boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_appearance_tables.name_word_limits,
                         facility_definitions=server.sailing_facility_definitions,
                         hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
@@ -1072,6 +1075,7 @@ def _login_embark_tick1(session, server):
     _set_aboard_varbits(session, world, boat_type, dock,
                         pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
                         boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_appearance_tables.name_word_limits,
                         facility_definitions=server.sailing_facility_definitions,
                         hull_keel=hull_keel, sail_tier=sail_tier,
                         steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)

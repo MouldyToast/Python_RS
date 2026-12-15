@@ -7,9 +7,10 @@ from unittest.mock import patch
 
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
+from api.sailing.sailing_state import saved_boat_name, set_saved_boat_name
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import (
-    _SLOT_OWNED, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
+    RAFT_TYPE, _SLOT_OWNED, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from engine.game.inv import INV_INVENTORY, get_inv
 
@@ -82,6 +83,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.open_shop()
         self.select()
         self.bits[shop._BOAT_OWNED_VBS[3]] = 1
+        set_saved_boat_name(self.session.varps, 4, (0, 3, 2))
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
         self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
@@ -92,6 +94,8 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.bits[hotspot_varbit(1, 0)], 15)
         self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_FACILITIES_UNALT)], 1)
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[3]], 1)
+        self.assertEqual(saved_boat_name(self.session.varps, 1), RAFT_TYPE.initial_name)
+        self.assertEqual(saved_boat_name(self.session.varps, 4), (0, 3, 2))
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
 

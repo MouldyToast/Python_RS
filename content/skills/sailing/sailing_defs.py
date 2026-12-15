@@ -53,6 +53,7 @@ SLOT_OVERLAY_ATMO     = (161,  1)
 # — Board / presence state —
 VB_BOARDED_BOAT             = refs.varbits.sailing_boarded_boat
 VB_BOARDED_BOAT_WORLD       = refs.varbits.sailing_boarded_boat_world
+VB_BOARDED_BOAT_NAME_1      = refs.varbits.sailing_boarded_boat_name_1
 VB_BOARDED_BOAT_NAME_2      = refs.varbits.sailing_boarded_boat_name_2
 VB_BOARDED_BOAT_NAME_3      = refs.varbits.sailing_boarded_boat_name_3
 VB_PLAYER_IS_ON_PLAYER_BOAT = refs.varbits.sailing_player_is_on_player_boat
@@ -228,8 +229,6 @@ MUSIC_DBROW_SAILING    = 7073
 # ── S2: boat ownership/spawn family ─────────────────────────────
 # (duplicated from the ownership block above for import convenience;
 #  identical values — kept so existing imports don't break)
-VB_BOAT_1_NAME_2             = refs.varbits.sailing_boat_1_name_2
-VB_BOAT_1_NAME_3             = refs.varbits.sailing_boat_1_name_3
 VB_BOAT_1_HOTSPOT_0          = refs.varbits.sailing_boat_1_hotspot_0
 VB_BOAT_1_FACILITIES_UNALT   = refs.varbits.sailing_boat_1_facilities_unaltered
 VB_BOAT_1_BOTTLE_PREV_PORT   = refs.varbits.sailing_boat_1_bottle_previous_port
@@ -502,7 +501,7 @@ class BoatTypeDef:
     hp_npc_pos: Tuple[int, int, int]    # (x, z, level) entity-local
     hp_npc_index: int                   # client npc slot
     we_type_id: int                     # cache worldentity type
-    boat_name: Tuple[int, int]          # (name_2, name_3) varbit values
+    initial_name: Tuple[int, int, int]  # existing starter word indices, only on acquisition
     sail: SailConfig
     helm: HelmConfig
     preload_anims: tuple[int, ...] = PRELOAD_ANIMS
@@ -600,7 +599,7 @@ RAFT_TYPE = BoatTypeDef(
                 BOAT_HP_NPC_LVL),                        # (3, 3, 1)
     hp_npc_index=BOAT_HP_NPC_INDEX,                      # 42480
     we_type_id=BOAT_WE_TYPE_ID,                          # 1
-    boat_name=(55, 6),
+    initial_name=(0, 55, 6),
     sail=RAFT_SAIL,
     helm=RAFT_HELM,
 )
@@ -688,7 +687,7 @@ SKIFF_TYPE = BoatTypeDef(
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=35302,
     we_type_id=2,                                        # worldentity_2
-    boat_name=(122, 19),
+    initial_name=(0, 122, 19),
     dock_fine_offset=(128, 0),       # existing capture-backed dock offset
     shipyard_fine_offset=(128, 0),   # existing estimate; check in-game
     sail=SKIFF_SAIL,
@@ -793,7 +792,7 @@ SLOOP_TYPE = BoatTypeDef(
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=28124,
     we_type_id=3,                                        # worldentity_3
-    boat_name=(55, 6),                                   # placeholder (CS2 uses displayname)
+    initial_name=(0, 55, 6),                                   # placeholder (CS2 uses displayname)
     dock_fine_offset=(192, 0),
     shipyard_fine_offset=(256, 0),   # existing estimate; check in-game
     sail=SLOOP_SAIL,

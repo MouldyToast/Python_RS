@@ -4,14 +4,18 @@ import unittest
 from dataclasses import fields
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.account.character.character_repository import CharacterRepository
+from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.config import refs
 from api.instances.world_entity_scene import WorldEntityScene
 from api.sailing.boat_definitions import load_sailing_boat_definitions
+from api.sailing.appearance_tables import load_sailing_appearance_tables
 from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
@@ -19,13 +23,16 @@ from api.sailing.boat_scene import dock_pose
 from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
+from api.sailing.sailing_state import saved_boat_name, set_saved_boat_name
 from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
     boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
 )
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
+from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 from engine.game.obj_type_decoder import decode_all_objs
 from api.stats.stats import STAT_CONSTRUCTION, xp_for_level
@@ -337,6 +344,95 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(fitted_hull_keel(definitions, varps, "sloop", 2),
                          fitted_hull_keel(definitions, varps, "sloop", 1))
 
+    def test_saved_name_indices_survive_first_acquisition_relog_guest_and_preview(self):
+        from api.sailing.hull_keel_definitions import FittedHullKeel
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        varbits = VarbitStore(cache)
+        boats = load_sailing_boat_definitions(db)
+        appearance = load_sailing_appearance_tables(db)
+        facilities = load_sailing_facility_definitions(db, boats)
+        limits = appearance.name_word_limits
+        dock = DOCK_BY_NAME["Port Sarim"]
+        bits = (VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3)
+
+        def projected(session):
+            return tuple(session.varps.get_varbit(bit) for bit in bits)
+
+        def board(session, slot, **kwargs):
+            gangplank._set_aboard_varbits(
+                session, 387, RAFT_TYPE, dock, data_slot=slot,
+                boat_definition=boats[0], facility_definitions=facilities,
+                hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+                name_word_limits=limits, **kwargs,
+            )
+
+        owner = SimpleNamespace(username="Owner", varps=PlayerVarps(varbits))
+        board(owner, 1)
+        self.assertEqual(saved_boat_name(owner.varps, 1), RAFT_TYPE.initial_name)
+        self.assertEqual(projected(owner), RAFT_TYPE.initial_name)
+        # A slot's saved zero is a real default selection, not uninitialized.
+        original = (0, limits[1], 0)
+        other = (0, 0, limits[2])
+        set_saved_boat_name(owner.varps, 1, original)
+        set_saved_boat_name(owner.varps, 2, other)
+        owner.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
+        repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        repository.save(owner.username, {"varps": owner.varps.varps})
+        restored = SimpleNamespace(username="Owner", varps=PlayerVarps(varbits))
+        loader = AccountLoader(repository)
+        self.assertTrue(loader.apply_varps(restored, loader.load(restored.username)))
+        for slot, expected in ((2, other), (1, original)):
+            board(restored, slot)
+            self.assertEqual(projected(restored), expected)
+            self.assertEqual(saved_boat_name(restored.varps, 1), original)
+            self.assertEqual(saved_boat_name(restored.varps, 2), other)
+
+        guest = SimpleNamespace(username="Guest", varps=PlayerVarps(varbits))
+        set_saved_boat_name(guest.varps, 2, (0, 1, 1))
+        board(guest, 2, guest_count=2, source_varps=restored.varps)
+        self.assertEqual(projected(guest), other)
+        self.assertEqual(saved_boat_name(guest.varps, 2), (0, 1, 1))
+        self.assertFalse(guest.varps.get_varbit(boat_slot_varbit(2, _SLOT_OWNED)))
+
+        # Preview uses the selected slot, not the last boat shown or the hull default.
+        restored._shipyard_boat_type = RAFT_TYPE
+        restored._shipyard_dock = dock
+        restored._shipyard_boat_slot = 2
+        server = SimpleNamespace(
+            sailing_boat_definitions=boats, sailing_appearance_tables=appearance,
+            sailing_facility_definitions=facilities,
+            sailing_hull_keel_definitions=load_sailing_hull_keel_definitions(db, boats),
+            sailing_mast_definitions=load_sailing_mast_definitions(db, boats),
+            sailing_boat_parts=load_sailing_boat_parts(db, boats),
+        )
+        with (patch.object(shipyard, "_flush_varps"),
+              patch.object(shipyard, "telejump"),
+              patch.object(shipyard, "queue_action"),
+              patch.object(shipyard, "_prepare_shipyard_entity"),
+              patch.object(shipyard, "run_client_script"),
+              patch.object(shipyard, "_open_sidepanel"),
+              patch("api.sailing.boarding.despawn_moored_boat"),
+              patch("net.worldentity_info.reset_tracker")):
+            shipyard._shipyard_teleport(restored, server)
+        self.assertEqual(projected(restored), other)
+        self.assertEqual(saved_boat_name(restored.varps, 2), other)
+        self.assertEqual(saved_boat_name(restored.varps, 1), original)
+
+        set_saved_boat_name(restored.varps, 1, (0, 0, 0))
+        board(restored, 1)
+        self.assertEqual(projected(restored), (0, 0, 0))
+        self.assertEqual(saved_boat_name(restored.varps, 1), (0, 0, 0))
+
+        # Invalid indices never reach the active display; the saved value is retained.
+        invalid = (1, limits[1] + 1, 0)
+        set_saved_boat_name(restored.varps, 1, invalid)
+        board(restored, 1)
+        self.assertEqual(projected(restored), (0, 0, 0))
+        self.assertEqual(saved_boat_name(restored.varps, 1), invalid)
+
     def test_existing_supplemental_references_resolve_in_packed_indexes(self):
         """Check reference existence, not visual or animation parity."""
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
@@ -504,6 +600,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
+        appearance = load_sailing_appearance_tables(db)
         dock = DOCK_BY_NAME["Port Sarim"]
         region = SimpleNamespace(base_x=6432, base_z=32)
         slot = 2
@@ -520,7 +617,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 values = {hotspot_varbit(1, index): 7}
                 owner = SimpleNamespace(varps=varps(values))
                 args = dict(data_slot=slot, boat_definition=boats[type_id],
-                            facility_definitions=definitions,
+                            facility_definitions=definitions, name_word_limits=appearance.name_word_limits,
                             hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320))
                 gangplank._set_aboard_varbits(owner, 387, boat_type, dock, **args)
                 self.assertEqual(values[hotspot_varbit(slot, index)], value)
@@ -560,7 +657,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     values[hotspot_varbit(slot, index)] = saved_value
                     gangplank._set_aboard_varbits(
                         guest, 387, boat_type, dock, **args,
-                        facility_source_varps=owner.varps, guest_count=2,
+                        source_varps=owner.varps, guest_count=2,
                     )
                     self.assertEqual(guest_values[VB_SIDEPANEL_HOTSPOTS_ALL[index]], saved_value)
                     self.assertEqual(guest_values[hotspot_varbit(slot, index)], value)
