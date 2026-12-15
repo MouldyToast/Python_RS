@@ -12,11 +12,10 @@ the relevant combat modules, not in the definition files.
 - `item-gameplay-legacy.json` holds only the 984 raw weapon FX
   definitions, indexed by ID and dump symbol through
   `api/parsers/item_gameplay_definitions.py`.
-  Raw `weaponFx.blockAnim` remains independent of the equipped block.
   Appearance, equipped defence and ammunition no longer read this catalogue.
 
 - `EquipmentDefs.weapon_fx` reads legacy raw FX before applying existing
-  TSPS interface, ranged, attack speed and block overrides.
+  TSPS interface, ranged and attack speed overrides.
 - `EquipmentDefs.weapon_attack_animation` uses TSPS resolution first and
   falls back to the existing FX stance.
 - `EquipmentDefs.ammo_fx` uses only registered ammunition and aliases.
@@ -25,6 +24,30 @@ the relevant combat modules, not in the definition files.
   overrides remain in `PlayerInfoState.render_animations`.
 - `resolve_defend_anim` selects a positive offhand ID, otherwise the main
   hand. Only the selected item's block is read. Missing definitions use 424.
+
+### Phase C field audit
+
+Compared all 984 rows against Python_RS d60b0df, including all four style
+buttons for hand items. The first migration preserved all observed results
+apart from removing the unused block and projectile attributes.
+
+| Legacy field | Rows retained | Resolution |
+| --- | ---: | --- |
+| blockAnim | 0 | Equipped defence selects the offhand or main hand directly. |
+| projectileType | 0 | Shot registrations and profiles supply projectile data. |
+| category | 76 | 908 matched validated interface categories. Seven other imports differed from Unarmed routing. |
+| speed | 48 | 22 crystal bows, 11 crystal halberds, 3 other variants and 12 staff variants. The latter previously got their speed as a side effect of correcting category. |
+| attackRange | 70 | 31 polearms and 39 powered weapons. Ranged profiles and the tome already own their distances. |
+| anims, sounds | 984 | Per-button fallbacks after profile and style selection. Generic specials and the training dummy also read them directly. |
+
+Of the 69 rows without an imported interface at the original pin, 65 have
+right-hand actions. These include 40 powered weapon variants (including
+uncharged copies), 11 crystal halberds, two butterfly nets and 12 utility
+items such as lyres, falconry gloves and a torch. Wearability alone cannot
+establish combat support. The two dummy dragon knives (22812, 22814) are
+offhand items. The two null Heka records (25987, 25989) have no wear slot
+or inventory actions. The seven differing imports are the white sword
+6605 and six battle royale variants 20402, 20552, 20554, 20555, 20559, 21206.
 
 ### Appearance and defence migration
 

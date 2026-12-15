@@ -8,7 +8,8 @@ import unittest
 
 from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, resolve_bas
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, UNARMED_SOUNDS
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs, UNARMED_SOUNDS, WEAPON_CATEGORY_IDS
+from api.combat.combat_weapon.weapon_attack_animations import weapon_category
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
 from api.parsers.entity_defs import _parse_config_dump
 from api.parsers.item_gameplay_definitions import LEGACY_ITEM_GAMEPLAY_PATH, load_legacy_item_gameplay
@@ -37,9 +38,23 @@ class LegacyItemGameplayTests(unittest.TestCase):
         data = json.loads(LEGACY_ITEM_GAMEPLAY_PATH.read_text(encoding="utf-8"))
         for row in data["items"]:
             self.assertEqual(row.keys(), {"id", "symbol", "weaponFx"}, row["id"])
-        # Raw weapon FX remains independent of the equipped block sequence.
-        self.assertEqual(rows[1321].weapon_fx.block_anim, -1)
+            self.assertNotIn("blockAnim", row["weaponFx"])
+            self.assertNotIn("projectileType", row["weaponFx"])
         self.assertEqual(resolve_defend_anim(1321, None), 388)
+
+    def test_imported_categories_and_remaining_fallbacks(self):
+        for item_id, row in self.catalogue.by_id.items():
+            fx = self.equipment.weapon_fx(item_id)
+            if row.weapon_fx.category is None:
+                self.assertEqual(WEAPON_CATEGORY_IDS[fx.category], weapon_category(item_id), item_id)
+            if row.weapon_fx.speed:
+                self.assertLessEqual(self.equipment.param(item_id, 14), 0, item_id)
+                self.assertEqual(fx.speed, row.weapon_fx.speed, item_id)
+            self.assertGreaterEqual(fx.attack_range, 1, item_id)
+
+    def test_category_source_does_not_set_attack_speed(self):
+        for item_id, speed in ((9044, 6), (20553, 5), (21006, 4), (13080, 7), (4214, 5)):
+            self.assertEqual(self.equipment.weapon_fx(item_id).speed, speed, item_id)
 
     def test_import_rejects_lost_ids_even_if_total_count_is_unchanged(self):
         with TemporaryDirectory() as tmp:

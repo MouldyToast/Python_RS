@@ -76,7 +76,7 @@ from api.player.worn.equipment_checks import (
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import (
-    RangedFightStyle, attack_animation, block_animation, ranged_fight_style,
+    RangedFightStyle, attack_animation, ranged_fight_style,
     weapon_category, weapon_fight_style, weapon_interface,
 )
 from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
@@ -174,10 +174,11 @@ WEAPON_CATEGORY_IDS = {
     "Bludgeon": 27, "Bulwark": 28, "Partisan": 30,
     "ExtendingChainmace": 36,
 }
+_CATEGORY_BY_ID = {value: name for name, value in WEAPON_CATEGORY_IDS.items()}
 # Melee categories that can use imported weapon types with the existing
 # melee swing or a registered weapon implementation.
 _MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
-    category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
+    category_id: name for category_id, name in _CATEGORY_BY_ID.items()
     if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 21, 25, 27, 30, 36)
 }
 _RANGED_CATEGORY_BY_PROJECTILE = {
@@ -264,10 +265,8 @@ class WeaponFx:
     """Attack presentation per weapon (or unarmed defaults)."""
     anims: tuple = UNARMED_ANIMS
     sounds: tuple = UNARMED_SOUNDS
-    block_anim: int = UNARMED_BLOCK_ANIM
     speed: int = DEFAULT_ATTACKRATE
     category: str = "Unarmed"
-    proj_anim: str = None
     attack_range: int = 1
 
 
@@ -279,9 +278,9 @@ class EquipmentDefs:
         wearpos / wearpos2 / wearpos3 (names), params 0-12 (bonuses),
         param 14 (attackrate), iop1..iop5
       data/definitions/item-gameplay-legacy.json (by obj sym_name):
-        fallback weapon FX and ammo travel/launch spotanims
+        remaining attack, sound, category, speed and reach fallbacks
       TSPS item gameplay imports: weapon profiles, attacks, blocks and ammunition
-    Speed priority: cache param 14 -> data-file speed -> 4.
+    Speed priority: item profile, cache param 14, interface or legacy fallback, then 4.
     """
 
     def __init__(self, entity_defs):
@@ -342,7 +341,7 @@ class EquipmentDefs:
             return fx
         if obj_id == ASCENSION_CROSSBOWS:
             fx = WeaponFx(
-                sounds=(2695,) * 4, category="Crossbow", proj_anim="bolt",
+                sounds=(2695,) * 4, category="Crossbow",
                 speed=self.param(obj_id, PARAM_ATTACKRATE, 3),
                 attack_range=ranged_attack_distance(
                     obj_id, weapon_interface(obj_id), self.param(obj_id, PARAM_ATTACKRANGE)),
@@ -352,27 +351,24 @@ class EquipmentDefs:
         d = self.defs.objs.get(obj_id)
         row = load_legacy_item_gameplay().weapon_fx(d.sym_name) if d is not None else None
         if row is not None:
-            raw_anims, raw_sounds, raw_block, raw_speed, category, proj, rng = row
+            category = row.category or _CATEGORY_BY_ID[weapon_category(obj_id)]
             anims = tuple(a if a != -1 else UNARMED_ANIMS[i]
-                          for i, a in enumerate(raw_anims))
+                          for i, a in enumerate(row.anims))
             sounds = tuple(s if s != -1 else UNARMED_SOUNDS[i]
-                           for i, s in enumerate(raw_sounds))
-            block = raw_block if raw_block != -1 else UNARMED_BLOCK_ANIM
+                           for i, s in enumerate(row.sounds))
             # speed: cache param 14 -> data-file speed -> default
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
             if speed <= 0:
-                speed = raw_speed if raw_speed > 0 else DEFAULT_ATTACKRATE
-            attack_range = rng if rng > 0 else 1
+                speed = row.speed if row.speed > 0 else DEFAULT_ATTACKRATE
+            attack_range = row.attack_range
         else:
             anims = UNARMED_ANIMS
             sounds = UNARMED_SOUNDS
-            block = UNARMED_BLOCK_ANIM
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
             imported_category = weapon_category(obj_id)
             category = (_MELEE_CATEGORIES_WITH_IMPORTED_STYLES.get(imported_category, "Unarmed")
                         if speed > 0 else "Unarmed")
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
-            proj = None
             attack_range = 1
         interface = weapon_interface(obj_id)
         if interface in ("STAFF", "BLADED_STAFF") and d is not None and d.iops.get(2) == "Wield":
@@ -394,10 +390,8 @@ class EquipmentDefs:
         if ranged_weapon is not None:
             category = ("Chinchompas" if obj_id in CHINCHOMPAS else
                         _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type])
-            proj = ranged_weapon.projectile_type
         elif obj_id in PIPES:
             category = "Thrown"
-            proj = None
         elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
             category = "Bow"
         elif obj_id in TOME_IDS:
@@ -407,11 +401,8 @@ class EquipmentDefs:
             attack_range = ranged_attack_distance(
                 obj_id, interface, self.param(obj_id, PARAM_ATTACKRANGE))
         speed = ITEM_ATTACK_SPEEDS.get(obj_id, speed)
-        imported_block = 15141 if obj_id in TOME_IDS else block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
-                      block_anim=block if imported_block is None else imported_block,
-                      speed=speed, category=category,
-                      proj_anim=proj, attack_range=attack_range)
+                      speed=speed, category=category, attack_range=attack_range)
         self._fx_cache[obj_id] = fx
         return fx
 

@@ -21,10 +21,8 @@ LEGACY_ITEM_GAMEPLAY_PATH = (
 class LegacyWeaponFx(NamedTuple):
     anims: tuple[int, ...]
     sounds: tuple[int, ...]
-    block_anim: int
     speed: int
-    category: str
-    projectile_type: str | None
+    category: str | None
     attack_range: int
 
 
@@ -72,8 +70,7 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
             symbol=symbol,
             weapon_fx=LegacyWeaponFx(
                 _sequences(weapon["anims"], 4), _sequences(weapon["sounds"], 4),
-                weapon["blockAnim"], weapon["speed"], weapon["category"],
-                weapon["projectileType"], weapon["attackRange"],
+                weapon.get("speed", 0), weapon.get("category"), weapon.get("attackRange", 1),
             ),
         )
         by_id[item_id] = by_symbol[symbol] = definition
