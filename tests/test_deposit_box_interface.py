@@ -12,7 +12,7 @@ from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, deposit_box, slot_locks
+from content.interfaces.bank import bank, bank_controls, bank_reorder, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
@@ -39,7 +39,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
         for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
             start = 13 if tab % 2 == 0 else 0
             store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[bank.VARBIT_CURRENT_TAB] = (115, 4, 7)
+        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
         store.defs[deposit_box.VARBIT_BOX_MODE] = (867, 28, 31)
         store.defs[bank_controls.VARBIT_REQUESTED_QUANTITY] = (304, 1, 31)
         store.defs[bank_controls.VARBIT_INSERT_MODE] = (304, 0, 0)
@@ -56,6 +56,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
             bank, inv_send=self.effects.send, mes=self.effects.message,
             _refresh_side_ops=self.effects.refresh, _send_worn_bonuses=self.effects.bonuses,
         ))
+        self.enterContext(patch.object(bank_reorder, "inv_send", self.effects.send))
         self.enterContext(patch.multiple(
             deposit_box, inv_send=self.effects.send, if_open_main_modal=self.effects.open,
             if_set_events=self.effects.grant, count_dialog=self.effects.dialog,
@@ -105,7 +106,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
             self.assertTrue(self.bus.contains(f"loc_op{op}_text", key))
 
     def test_box_mode_and_fixed_quantities_use_selected_tab(self):
-        self.player.varps.set_varbit(bank.VARBIT_CURRENT_TAB, 2)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 2)
         self.backpack[4] = (NOTE, 31)
         self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1 << 4)
         child_for_mode = {mode: child for child, mode in deposit_box.COMP_BOX_QUANTITY.items()}

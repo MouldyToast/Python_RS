@@ -36,7 +36,7 @@ class BankStorageTests(unittest.TestCase):
         for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
             start = 13 if tab % 2 == 0 else 0
             store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[banking.VARBIT_CURRENT_TAB] = (115, 4, 7)
+        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
         store.defs[banking.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
         store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
         store.defs[bank_transactions.VARBIT_LOCKS_IGNORE] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 30, 30)
@@ -78,7 +78,7 @@ class BankStorageTests(unittest.TestCase):
         charged = item_stack(1323, 1, {"charges": 7})
         self.fill([(PLACEHOLDER, 0), charged, (COINS, 10)], [1, 1])
         self.player.bank_capacity = 3
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 2)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 2)
         self.assertTrue(bank_storage.add_banked_item(self.player, self.server, self.bank, SHARK, 4))
         self.assert_packed([(SHARK, 4), charged, (COINS, 10)], [1, 1])
         self.assertFalse(bank_storage.add_banked_item(self.player, self.server, self.bank, 379, 1))
@@ -92,7 +92,7 @@ class BankStorageTests(unittest.TestCase):
 
     def test_separate_metadata_stack_does_not_merge_into_plain_stack(self):
         self.fill([(1323, 2), (COINS, 10)], [1])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         target = bank_storage.bank_place(self.player, self.server, self.bank, 1323, 800,
                                      separate=True)
         self.assertEqual(target, 1)
@@ -104,7 +104,7 @@ class BankStorageTests(unittest.TestCase):
     def test_reorder_collapse_and_compact_keep_tab_sizes_and_shared_bits(self):
         self.fill([(10, 1), (11, 1), (12, 1), (13, 1), (14, 1), (15, 1)],
                   [2, 1, 2])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 3)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 3)
         self.player.varps.set_varbit(banking.VARBIT_WITHDRAW_NOTES, 1)
         self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         bank_storage.reorder_tabs(self.player, self.bank, 3, 1)
@@ -113,7 +113,7 @@ class BankStorageTests(unittest.TestCase):
         bank_storage.collapse_tab(self.player, self.bank, 2)
         self.assert_packed([(13, 1), (14, 1), (12, 1), (15, 1), (10, 1), (11, 1)],
                            [2, 1])
-        self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_CURRENT_TAB), 0)
+        self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
         self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_WITHDRAW_NOTES), 1)
         self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS), 1)
 
@@ -121,11 +121,11 @@ class BankStorageTests(unittest.TestCase):
         charged = item_stack(1323, 1, {"charges": 9})
         self.fill([None, None, (SHARK, 1), None, None, charged, None, (COINS, 20)],
                   [2, 3, 1])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 3)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 3)
         bank_storage.compress_bank(self.player, self.bank)
         self.assert_packed([(SHARK, 1), charged, (COINS, 20)], [1, 1])
         self.assertIs(self.bank[1], charged)
-        self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_CURRENT_TAB), 0)
+        self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
 
     def test_remove_placeholders_from_one_tab_does_not_remove_other_tabs(self):
         self.fill([(PLACEHOLDER, 0), (SHARK, 4), (PLACEHOLDER, 0), (COINS, 5)], [2, 1])
@@ -149,7 +149,7 @@ class BankStorageTests(unittest.TestCase):
 
     def test_normal_interface_deposit_withdraw_placeholder_and_refill(self):
         self.fill([(COINS, 20)], [1])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         backpack = _get_inv(self.player)
         backpack[0] = (NOTE, 4)
         with (patch.object(banking, "inv_send") as send,
@@ -173,7 +173,7 @@ class BankStorageTests(unittest.TestCase):
         backpack = _get_inv(self.player)
         for slot in (0, 2, 5):
             backpack[slot] = (SHARK, 1)
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         # Bulk locks do not block an explicit clicked-slot deposit.
         self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1 << 5)
         effects = Mock()
@@ -198,7 +198,7 @@ class BankStorageTests(unittest.TestCase):
 
     def test_metadata_deposit_preserves_instances_and_refreshes_after_partial_failure(self):
         self.player.bank_capacity = 2
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         backpack = _get_inv(self.player)
         first = item_stack(1323, 1, {"charges": 2})
         clicked = item_stack(1323, 1, {"charges": 5})
@@ -252,7 +252,7 @@ class BankStorageTests(unittest.TestCase):
         backpack = _get_inv(self.player)
         self.fill([(COINS, 2)], [1])
         self.player.bank_capacity = 2
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         backpack[0] = (SHARK, 1)
         backpack[1] = (NOTE, 4)
         backpack[2] = (379, 1)
@@ -311,7 +311,7 @@ class BankStorageTests(unittest.TestCase):
 
     def test_partial_withdraw_then_full_inventory_refusal_keeps_tab_and_placeholder_state(self):
         self.fill([(SHARK, 4), (COINS, 10)], [1])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         backpack = _get_inv(self.player)
         for i in range(backpack.size - 2):
@@ -348,7 +348,7 @@ class BankStorageTests(unittest.TestCase):
         first = item_stack(1323, 1, {"charges": 3})
         second = item_stack(1323, 1, {"charges": 9})
         self.fill([first, second, (COINS, 5)], [1, 1])
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 2)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 2)
         self.player.varps.set_varbit(banking.VARBIT_WITHDRAW_NOTES, 1)
         backpack = _get_inv(self.player)
         effects = Mock()
@@ -360,7 +360,7 @@ class BankStorageTests(unittest.TestCase):
         self.assertEqual(item_meta(backpack[0]), {"charges": 3})
         self.assert_packed([second, (COINS, 5)], [1])
         self.assertIs(self.bank[0], second)
-        self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_CURRENT_TAB), 0)
+        self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
         self.assertEqual(effects.mock_calls, [
             call.message(self.player, "This item cannot be withdrawn as a note."),
             call.send(self.player, backpack), call.send(self.player, self.bank),
@@ -369,7 +369,7 @@ class BankStorageTests(unittest.TestCase):
 
     def test_bulk_worn_deposit_refreshes_equipment_only_after_bank_send(self):
         self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1)
-        self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         worn = get_inv(self.player, INV_WORN)
         charged = item_stack(1323, 1, {"charges": 31})
         worn[0] = charged

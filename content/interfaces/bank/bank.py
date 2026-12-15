@@ -77,7 +77,6 @@ from api.bank import bank_item_forms, bank_storage, bank_transactions
 from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
-    TAB_ALL, TAB_LAST, VARBIT_CURRENT_TAB,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (INV_BANK, INV_INVENTORY, INV_LOOTING_BAG,
@@ -90,14 +89,14 @@ from api.player_output.ui_api import (count_dialog,
                                       if_set_events, if_set_text, mes,
                                       run_client_script)
 from api.script.script_dsl import (on_if_button_id, on_if_close_id,
-                                   on_if_drag, on_op_loc_generic,
+                                   on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import (bank_fillers, bank_incinerator, bank_placeholders,
-               bank_settings, bank_storage_popup, bank_tutorial, deposit_box,
-               group_storage, slot_locks)
+from . import (bank_fillers, bank_incinerator, bank_placeholders, bank_reorder,
+               bank_settings, bank_storage_popup, bank_tabs, bank_tutorial,
+               deposit_box, group_storage, slot_locks)
 from .bank_controls import (
-    CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
+    CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH,
     VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
     _ALL, _DIALOG_TITLE, _OP_EXAMINE_SIDE, _OP_SLOTS, _WITHDRAW_FIXED, _examine,
     _last_x_qty, _leftclick_qty, _on_note_toggle, _on_quantity_button,
@@ -114,7 +113,6 @@ IFACE_BANKSIDE = refs.interfaces.bankside
 # `events=` in the .if3 — dynamic containers whose children are
 # cc_create'd at runtime, so every one needs a grant.
 COMP_BANK_ITEMS = refs.components.bankmain_items     # bankmain:items   — the bank grid
-COMP_BANK_TABS = refs.components.bankmain_tabs      # bankmain:tabs    — the tab row
 COMP_SIDE_ITEMS = refs.components.bankside_items      # bankside:items   — backpack grid
 
 # Bulk deposit buttons.  All three declare events=2 in bankmain.if3,
@@ -125,13 +123,6 @@ COMP_NOTE = refs.components.bankmain_note.child                 # bankmain:note 
 COMP_DEPOSIT_INV = refs.components.bankmain_depositinv.child          # bankmain:depositinv  "Deposit inventory"
 COMP_DEPOSIT_WORN = refs.components.bankmain_depositworn.child         # bankmain:depositworn "Deposit worn items"
 
-# bankmain:search — events=2, op1=Search in bankmain.if3, so no grant.
-# The search itself is entirely client-side: the filter lives in varcs
-# (meslayermode 5, meslayerinput 359) that never cross the wire, and
-# bankmain_build does the filtering.  All the server owns is the
-# %bank_currenttab reset below.
-COMP_SEARCH = refs.components.bankmain_search.child
-
 # rsmod bank_components.confirmation_overlay_target = "bankmain:popup".
 COMP_POPUP = refs.components.bankmain_popup         # bankmain:popup
 
@@ -140,13 +131,6 @@ COMP_POPUP = refs.components.bankmain_popup         # bankmain:popup
 # [proc,bankmain_swapinsert] replaces at runtime; that clientscript
 # only flashes the graphic and writes nothing.
 COMP_SWAP_INSERT = refs.components.bankmain_swap_insert.child
-
-# rsmod bank_comsubs.tab_extended_slots_offset, offset by
-# bank.indices.last: the subs the client sends when an obj is dropped
-# just past a tab's last item.  Offset 19 is the main tab, 20..28 are
-# tabs 1..9 — rsmod reads it as forIndex(tabIndex - 1) ?: Main.
-EXT_TAB_OFFSET_FIRST = 19
-EXT_TAB_OFFSET_LAST = 28
 
 # Header fraction: occupied (12:5) / line (12:6) / capacity (12:8).
 # 12:5 is set CLIENT-side by [proc,bankmain_finishbuilding]
@@ -233,12 +217,6 @@ _UNDEAD_TOOLTIP = (
 #   runClientScript(1495, text, container.packed, tooltip.packed)
 CS2_TOOLTIP = refs.client_scripts.bank_capacity_explanation
 
-# [proc,bankmain_tabicon]: cc_create(tabs, ..., calc($tab + 9 + 1)).
-# Tab 0 -> sub 10, tabs 1-9 -> subs 11..19.
-TAB_MAIN = 10
-TAB_OTHER_FIRST = 11
-TAB_OTHER_LAST = 19
-
 # bankmain:items — ops 1..11.  ONE WIDER THAN RSMOD, which grants
 # Op1..Op10: rev 239's [proc,script669] + [proc,bankmain_drawitem] put
 # Configure-Charges at 9, Placeholder at 10 and Examine at **11**.
@@ -255,20 +233,6 @@ _MASK_BANK_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 # this).
 _MASK_SIDE_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
                     | IfEvent.Depth1 | IfEvent.DragTarget)
-
-# Tab 0: cc_setop(1,"View all items") + cc_setop(7,"Remove
-# placeholders") — both confirmed in [proc,bankmain_tabicon].
-_MASK_TAB_MAIN = _ops(1, 7) | IfEvent.DragTarget
-
-# Tabs 1-9: VERIFIED.  [proc,bankmain_tabicon] delegates the numbered
-# tabs to [proc,script507], which opens with
-#     cc_setop(1, "View tab");
-#     cc_setop(6, "Collapse tab");
-#     cc_setop(7, "Remove placeholders");
-# — exactly rsmod's mask.  Ops 6 and 7 are granted here and land in
-# 3B; until then _on_tab_op logs them.
-_MASK_TAB_OTHER = _ops(1, 6, 7) | IfEvent.Depth1 | IfEvent.DragTarget
-
 
 # ── quantity buttons ──────────────────────────────────────────────
 # 12:29/31/33/35/37.  ALL FIVE already declare `events=` in
@@ -600,20 +564,7 @@ def _grant_bank_events(session, bank, backpack):
                   0, bank.size - 1, _MASK_BANK_ITEMS)
     if_set_events(session, COMP_SIDE_ITEMS,
                   0, backpack.size - 1, _MASK_SIDE_ITEMS)
-    if_set_events(session, COMP_BANK_TABS,
-                  TAB_MAIN, TAB_MAIN, _MASK_TAB_MAIN)
-    if_set_events(session, COMP_BANK_TABS,
-                  TAB_OTHER_FIRST, TAB_OTHER_LAST, _MASK_TAB_OTHER)
-
-    # Extended tab slots — the subs the client sends when an obj is
-    # dropped just past a tab's last item.  rsmod grants exactly this
-    # range as DragTarget (BankOpenScript.kt:107-109).  The container
-    # really does allocate that far: [proc,bankmain_build] hides
-    # children up to calc(1410 + 9 * 3) = 1437.
-    if_set_events(session, COMP_BANK_ITEMS,
-                  bank.size - 1 + EXT_TAB_OFFSET_FIRST,
-                  bank.size - 1 + EXT_TAB_OFFSET_LAST,
-                  IfEvent.DragTarget)
+    bank_tabs.grant_events(session, bank)
 
     # bankside:wornops — the backpack grid the worn view swaps in.
     # type=layer, hide=yes, no static events, children cc_created, so
@@ -1162,347 +1113,6 @@ def _on_bank_close(session):
     bank_tutorial.on_bank_closed(session)
 
 
-def _on_search_toggle(session, op):
-    """[clientscript,bankmain_search_toggle]
-
-    Everything the search does is client-side — ~meslayer_mode11 opens
-    the input, bankmain_build applies the filter, and both the string
-    and the mode are varcs the server cannot see.  One line of that
-    script is ours:
-
-        %bank_currenttab = 0;
-
-    It sits ABOVE the open/close branch, so toggling search either way
-    drops the view to "view all".  bank_storage.bank_place reads the mirrored
-    varbit to choose a deposit's tab, so without this the server keeps
-    filling a tab the player has stopped looking at.
-
-    The bank-tags refusal returns before that line, so a refused
-    toggle must not reset the tab.  We never reach it —
-    %banktags_active_tag is a varc, bank tags are unimplemented, and
-    it reads -1 — but the ordering is the client's and is kept rather
-    than flattened.
-    """
-    if op != 1:
-        return
-    session.varps.set_varbit(VARBIT_CURRENT_TAB, TAB_ALL)
-
-
-def _on_tab_op(session, server, op, sub):
-    """[rsmod BankInvScript.selectTab]
-
-    [proc,bankmain_tabicon] creates the icons at calc($tab + 9 + 1),
-    so the tab number is comsub - TAB_MAIN: sub 10 is the main icon
-    (tab 0) and subs 11..19 are tabs 1..9.  rsmod computes the same
-    thing as `comsub - other_tabs.first` with a null-to-Main fallback.
-
-    Op 1 only.  [clientscript,bankmain_switchtab] returns immediately
-    unless op is 1, and has ALREADY written %bank_currenttab and
-    rebuilt the panel.  This mirrors it — but unlike the note toggle,
-    the value is carried by the click rather than flipped blind, so
-    the two cannot drift.
-    """
-    tab = sub - TAB_MAIN
-    if not TAB_ALL <= tab <= TAB_LAST:
-        return
-
-    bank = get_inv(session, INV_BANK)
-
-    if op == 7:                       # Remove placeholders
-        # rsmod selectTab routes Op7 for the main icon and the
-        # numbered tabs alike, so this sits above the empty-tab guard
-        # — the main tab is never "empty" in the guard's sense.
-        if not bank_storage.remove_tab_placeholders(session, server, bank, tab):
-            mes(session, "You don't have any placeholders to release.")
-            return
-        inv_send(session, bank)
-        return
-
-    if tab == TAB_ALL:
-        if op == 1:
-            session.varps.set_varbit(VARBIT_CURRENT_TAB, TAB_ALL)
-        return
-
-    if op == 6:                       # Collapse tab
-        if bank_storage.tab_size(session, tab) == 0:
-            return
-        bank_storage.collapse_tab(session, bank, tab)
-        inv_send(session, bank)
-        return
-
-    if op != 1:
-        logger.info(f"[{session.username}] bank: unhandled tab op "
-                    f"{op} on tab {tab}")
-        return
-
-    if tab != TAB_ALL and bank_storage.tab_size(session, tab) == 0:
-        # rsmod's guard.  Not reachable from the rev-239 client: an
-        # empty tab is drawn as the "New tab" slot, whose op1 is bound
-        # to opsound and never reaches us.
-        mes(session, "To create a new tab, drag items from your bank "
-                     "onto this tab.")
-        return
-    session.varps.set_varbit(VARBIT_CURRENT_TAB, tab)
-
-
-def _drop_index(bank, from_slot, target, target_empty):
-    """Where the dragged obj ends up, as a post-removal index.
-    [rsmod dragMainInvExtendedSlot's intoSlotOffset + the empty-target
-    swap/leftShift branch]
-
-    rsmod runs two branches — shiftInsert when the target holds
-    something, swap plus leftShift when it does not.  Against a dense
-    list both are pop-then-insert; they differ only in that removing
-    a lower slot first shifts an empty higher target down by one.
-    """
-    if target_empty and from_slot < target:
-        return target - 1
-    return target
-
-
-def _on_drag_to_tab(session, server, sel_sub, tgt_sub, sel_obj):
-    """[rsmod BankInvScript.dragIntoTab -> dragMainInvExtendedSlot]
-
-    The only way to create a tab.  [proc,bankmain_tabicon] binds
-    cc_setondragcomplete on every icon including the "New tab" slot,
-    whose op1 is a bare opsound — so a click cannot do this.
-
-    rsmod (BankInvScript.kt:608-657):
-
-        intoSlots  = intoTab.slotRange
-        emptySlot  = first gap in intoSlots            (normally none)
-        intoSlot   = emptySlot ?: intoSlots.last
-        offset     = 1 if emptySlot is null and fromSlot > intoSlot
-        targetSlot = intoSlot + offset
-        ... move ...
-        fromTab.decreaseSize()
-        if emptySlot is null: intoTab.increaseSize()
-
-    An empty tab has an empty range, so intoSlots.last is one BELOW
-    its start — with the offset that resolves to the tab's first slot,
-    which is exactly where a new tab begins.
-    """
-    bank = get_inv(session, INV_BANK)
-    if not 0 <= sel_sub < bank.size:
-        return
-    entry = bank[sel_sub]
-    if entry is None:
-        logger.info(f"[{session.username}] tab drop rejected: "
-                    f"slot {sel_sub} is empty")
-        inv_send(session, bank)          # rsmod resendSlot — resync
-        return
-
-    into_tab = tgt_sub - TAB_MAIN
-    if not TAB_ALL <= into_tab <= TAB_LAST:
-        return
-    if not _move_slot_to_tab(session, bank, sel_sub, into_tab):
-        inv_send(session, bank)
-        return
-    inv_send(session, bank)
-    logger.info(f"[{session.username}] bank drag: slot {sel_sub} "
-                f"-> tab {into_tab}")
-
-
-def _move_slot_to_tab(session, bank, sel_sub, into_tab):
-    """Move one slot into another tab.
-    [rsmod BankInvScript.dragMainInvExtendedSlot]
-
-    Reached two ways — a drop on a tab icon (12:10) and a drop on a
-    tab's extended slot (12:12, subs lastIndex+19..+28).  rsmod routes
-    both here for the same reason.
-
-    False when the move is refused, so the caller can resync.
-    """
-    from_tab = bank_storage.tab_of_slot(session, bank, sel_sub)
-    if from_tab == into_tab:
-        return False
-
-    start, end = bank_storage.tab_range(session, bank, into_tab)
-    empty_slot = next((i for i in range(start, end)
-                       if bank[i] is None), None)
-    into_slot = empty_slot if empty_slot is not None else end - 1
-    offset = 1 if (empty_slot is None and sel_sub > into_slot) else 0
-    target = into_slot + offset
-    if not 0 <= target < bank.size:
-        inv_send(session, bank)
-        return
-
-    dest = _drop_index(bank, sel_sub, target, bank[target] is None)
-    moved = bank[sel_sub]
-    if sel_sub < dest:
-        for i in range(sel_sub, dest):
-            bank[i] = bank[i + 1]
-    else:
-        for i in range(sel_sub, dest, -1):
-            bank[i] = bank[i - 1]
-    bank[dest] = moved
-
-    if from_tab != TAB_ALL:
-        bank_storage.set_tab_size(session, from_tab, bank_storage.tab_size(session, from_tab) - 1)
-    if empty_slot is None and into_tab != TAB_ALL:
-        bank_storage.set_tab_size(session, into_tab, bank_storage.tab_size(session, into_tab) + 1)
-
-    if from_tab != TAB_ALL and bank_storage.tab_size(session, from_tab) == 0:
-        bank_storage.compact_empty_tabs(session, from_tab)
-    return True
-
-
-def _on_drag_tab(session, server, sel_sub, tgt_sub):
-    """Reorder tabs by dragging one icon onto another.
-    [rsmod BankInvScript.dragTab]
-
-    Both ends are on 12:10, whose DragTarget grant already exists.
-    [clientscript,bankmain_dragtab_graphic] and its _text twin only
-    flash the icon; the move is ours.  Their guards are reproduced
-    below — the client refuses the drag when either end resolves to
-    tab 0 or is absent from the used-tab bitmask, so the server that
-    accepted it anyway would disagree with what the player saw:
-
-        $int6 = calc($int1 - (9 + 1));
-        $int7 = calc($int3 - (9 + 1));
-        if ($int6 = 0 | $int7 = 0 | testbit($int4, $int6) = ^false
-                                  | testbit($int4, $int7) = ^false) {
-            return;
-        }
-
-    `testbit(bitmask, n)` is the client's "tab n holds something",
-    which is bank_storage.tab_size(n) > 0 here.
-    """
-    from_tab = sel_sub - TAB_MAIN
-    into_tab = tgt_sub - TAB_MAIN
-    if not (1 <= from_tab <= TAB_LAST and 1 <= into_tab <= TAB_LAST):
-        return                        # main icon, or off the row
-    if from_tab == into_tab:
-        return
-    if bank_storage.tab_size(session, from_tab) == 0 or bank_storage.tab_size(session, into_tab) == 0:
-        return
-
-    bank = get_inv(session, INV_BANK)
-    bank_storage.reorder_tabs(session, bank, from_tab, into_tab)
-    inv_send(session, bank)
-    logger.info(f"[{session.username}] bank: tab {from_tab} moved to "
-                f"position {into_tab}")
-
-
-def _on_drag_main_grid(session, server, sel_sub, tgt_sub, sel_obj):
-    """Reorder inside the bank grid.
-    [rsmod dragMainInv; rev-239 [clientscript,bankmain_reorder]]
-
-    The client's rules, in its order:
-
-      * a drop on an extended tab slot is a tab move, not a reorder
-      * both slots must be in the SAME tab, or the drag is refused —
-        the client will not draw a cross-tab reorder, so neither will
-        we.  rsmod does allow it; rev 239 governs.
-      * swap when insert mode is off, when the slots are adjacent, or
-        when the target is empty and in the main tab
-      * otherwise an insert onto an empty slot is refused
-      * otherwise shift the range and land on the target
-
-    _on_group_drag_grid is NOT this function with the tabs removed.
-    [clientscript,shared_bank_reorder] puts target-empty inside its
-    swap condition unconditionally, so 724 has no "insert onto empty is
-    refused" branch — the qualifier bankmain applies is `in the main
-    tab`, and 724 has no tabs to apply it with.
-    """
-    bank = get_inv(session, INV_BANK)
-
-    ext_first = bank.size - 1 + EXT_TAB_OFFSET_FIRST
-    ext_last = bank.size - 1 + EXT_TAB_OFFSET_LAST
-    if ext_first <= tgt_sub <= ext_last:
-        into_tab = tgt_sub - ext_first
-        if not 0 <= sel_sub < bank.size or bank[sel_sub] is None:
-            inv_send(session, bank)
-            return
-        if not _move_slot_to_tab(session, bank, sel_sub, into_tab):
-            inv_send(session, bank)      # rsmod resendSlot
-            return
-        inv_send(session, bank)
-        logger.info(f"[{session.username}] bank drag: slot {sel_sub} "
-                    f"-> tab {into_tab} (extended slot {tgt_sub})")
-        return
-
-    if not (0 <= sel_sub < bank.size and 0 <= tgt_sub < bank.size):
-        return
-    if sel_sub == tgt_sub:
-        return
-    # NO obj verification.  _handle_if_buttond skips it for this
-    # packet by design — the server re-reads the slot below and never
-    # acts on the client's claim, so the only thing the check can do
-    # is reject a drag that was fine.
-    entry = bank[sel_sub]
-    if entry is None:
-        logger.info(f"[{session.username}] bank drag rejected: "
-                    f"slot {sel_sub} is empty")
-        inv_send(session, bank)
-        return
-
-    into_tab = bank_storage.tab_of_slot(session, bank, tgt_sub)
-    from_tab = bank_storage.tab_of_slot(session, bank, sel_sub)
-    if from_tab != into_tab:
-        # [clientscript,bankmain_reorder] refuses this too.
-        logger.info(f"[{session.username}] bank drag rejected: "
-                    f"slot {sel_sub} is tab {from_tab}, slot "
-                    f"{tgt_sub} is tab {into_tab}")
-        inv_send(session, bank)
-        return
-
-    target = bank[tgt_sub]
-    insert = bool(session.varps.get_varbit(VARBIT_INSERT_MODE))
-    adjacent = abs(tgt_sub - sel_sub) == 1
-
-    if not insert or adjacent or (target is None
-                                  and into_tab == TAB_ALL):
-        bank[sel_sub], bank[tgt_sub] = bank[tgt_sub], bank[sel_sub]
-    elif target is None:
-        # An insert has nothing to shift against.
-        logger.info(f"[{session.username}] bank drag rejected: insert "
-                    f"onto empty slot {tgt_sub}")
-        inv_send(session, bank)
-        return
-    else:
-        moved = bank[sel_sub]
-        if sel_sub < tgt_sub:
-            for i in range(sel_sub, tgt_sub):
-                bank[i] = bank[i + 1]
-        else:
-            for i in range(sel_sub, tgt_sub, -1):
-                bank[i] = bank[i - 1]
-        bank[tgt_sub] = moved
-
-    inv_send(session, bank)
-
-
-def _on_drag_side_grid(session, server, sel_sub, tgt_sub, sel_obj):
-    """Reorder the backpack inside the bank.
-    [rsmod dragSideInv -> invMoveToSlot, which is invSwap]
-
-    A plain swap — [clientscript,bankside_reorder] draws the two slots
-    exchanged and has no %bank_insertmode branch anywhere in it, so
-    the toggle does not reach this grid.
-
-    rsmod re-runs setBanksideExtraOps afterwards; the per-slot masks
-    are indexed by slot, so a swap invalidates them.
-    """
-    backpack = _get_inv(session)
-    if not (0 <= sel_sub < backpack.size
-            and 0 <= tgt_sub < backpack.size):
-        return
-    if sel_sub == tgt_sub:
-        return
-    entry = backpack[sel_sub]
-    if entry is None:
-        logger.info(f"[{session.username}] bankside drag rejected: "
-                    f"slot {sel_sub} is empty")
-        inv_send(session, backpack)
-        return
-
-    backpack[sel_sub], backpack[tgt_sub] = (backpack[tgt_sub],
-                                            backpack[sel_sub])
-    inv_send(session, backpack)
-    _refresh_side_ops(session, server)
-
-
 # Ops 1-8 plus Examine, matching the other side grids.  The exact
 # table is [proc,bankside_bag_draw]'s and is not yet confirmed against
 # a live click — _on_lootingbag_op logs anything it does not know, so
@@ -1519,7 +1129,8 @@ def _deposit_box_actions():
         worn_slot_op=_on_worn_slot_op,
         side_extra_op=_on_side_extra_op,
         refresh_side_ops=_refresh_side_ops,
-        drag_side_grid=_on_drag_side_grid,
+        drag_side_grid=partial(bank_reorder.on_drag_side_grid,
+                               refresh_side_ops=_refresh_side_ops),
         setting_toggle=partial(bank_settings.on_setting_toggle,
                                refresh_side_ops=_refresh_side_ops),
     )
@@ -1581,42 +1192,9 @@ class BankOpenScript(PluginScript):
         bank_placeholders.register_handlers(bus, server)
         slot_locks.register_handlers(bus, COMP_POPUP)
 
-        # Tab icons — 12:10 subs 10..19, granted in
-        # _grant_bank_events.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_BANK_TABS[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_tab_op(session, _s, op, sub))
+        bank_tabs.register_handlers(bus, server)
 
-        # Drag an item from the grid onto a tab icon.  rsmod:
-        # onIfModalDrag(main_inventory, tabs).  DragTarget is already
-        # in _MASK_TAB_MAIN and _MASK_TAB_OTHER, so no new grant.
-        on_if_drag(bus, "bankmain:items", "bankmain:tabs",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_drag_to_tab(session, _s, sel_sub, tgt_sub,
-                                       sel_obj))
-
-        # Tab icon onto tab icon — reorder.  rsmod:
-        # onIfModalDrag(bank_components.tabs).  Same component both
-        # ends, so the composed key is tabs/tabs.
-        on_if_drag(bus, "bankmain:tabs", "bankmain:tabs",
-                   lambda session, sel_sub=-1, tgt_sub=-1, _s=server,
-                   **_:
-                       _on_drag_tab(session, _s, sel_sub, tgt_sub))
-
-        # Grid reorder.  DragTarget on 12:12 and 15:3 has been granted
-        # since the first bank patch — these drags were already being
-        # sent and falling through to a decode log.
-        on_if_drag(bus, "bankmain:items", "bankmain:items",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_drag_main_grid(session, _s, sel_sub,
-                                          tgt_sub, sel_obj))
-        on_if_drag(bus, "bankside:items", "bankside:items",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_drag_side_grid(session, _s, sel_sub,
-                                          tgt_sub, sel_obj))
+        bank_reorder.register_handlers(bus, server, _refresh_side_ops)
 
         # Swap/insert toggle.  events=2 in bankmain.if3 — no grant.
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_SWAP_INSERT,
@@ -1642,11 +1220,7 @@ class BankOpenScript(PluginScript):
                         lambda session, op=1, sub=-1, _s=server,
                         _c=equip_ctx, **_:
                             _on_side_worn_op(session, _s, _c, op, sub))
-        on_if_drag(bus, "bankside:wornops", "bankside:wornops",
-                   lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-                   _s=server, **_:
-                       _on_drag_side_grid(session, _s, sel_sub,
-                                          tgt_sub, sel_obj))
+        bank_reorder.register_worn_handler(bus, server, _refresh_side_ops)
 
         bank_fillers.register_handlers(bus, server)
 
@@ -1654,11 +1228,7 @@ class BankOpenScript(PluginScript):
 
         deposit_box.register_handlers(bus, server, equip_ctx, _deposit_box_actions())
 
-        # Search.  events=2 in bankmain.if3 — no grant.  The filter is
-        # client-side; this only mirrors the tab reset.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_SEARCH,
-                        lambda session, op=1, **_:
-                            _on_search_toggle(session, op))
+        bank_tabs.register_search_handler(bus)
 
         # rsmod onIfClose(bank_main).  Fired from the CLOSE_MODAL
         # branch in player_input_process.

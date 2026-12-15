@@ -40,7 +40,7 @@ class BankSlotLocksTests(unittest.TestCase):
         for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
             start = 13 if tab % 2 == 0 else 0
             store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[bank.VARBIT_CURRENT_TAB] = (115, 4, 7)
+        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
         store.defs[IGNORE] = (LOCKS, 30, 30)
         store.defs[slot_locks.VARBIT_LOCKS_SHOWOP] = (LOCKS, 31, 31)
         self.player = Player(username="LockTester", varps=PlayerVarps(store))

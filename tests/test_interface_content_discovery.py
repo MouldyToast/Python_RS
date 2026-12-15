@@ -13,7 +13,8 @@ from api.script import script_dsl
 from content.interfaces import item_picker
 from content.interfaces.bank import (bank, bank_fillers, bank_incinerator,
                                     bank_placeholders, bank_settings, bank_storage_popup,
-                                    bank_tutorial, deposit_box, group_storage, slot_locks)
+                                    bank_tabs, bank_tutorial, deposit_box,
+                                    group_storage, slot_locks)
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -56,6 +57,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             components.orbs_worldmap,
             components.orbs_xp_drops,
             bank.COMP_BANK_ITEMS,
+            bank_tabs.COMP_BANK_TABS,
+            (bank.IFACE_BANKMAIN, bank_tabs.COMP_SEARCH),
             *((bank.IFACE_BANKMAIN, child) for child in bank_fillers.COMP_FILLER_MODES),
             (bank.IFACE_BANKMAIN, bank_fillers.COMP_FILLER_CONFIRM),
             bank_incinerator.COMP_INCINERATOR_CONFIRM,
@@ -82,6 +85,18 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         ):
             with self.subTest(component=comp):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+
+        for source, target in (
+            (bank.COMP_BANK_ITEMS, bank_tabs.COMP_BANK_TABS),
+            (bank_tabs.COMP_BANK_TABS, bank_tabs.COMP_BANK_TABS),
+            (bank.COMP_BANK_ITEMS, bank.COMP_BANK_ITEMS),
+            (bank.COMP_SIDE_ITEMS, bank.COMP_SIDE_ITEMS),
+            (bank.COMP_SIDE_WORNOPS, bank.COMP_SIDE_WORNOPS),
+            (deposit_box.COMP_BOX_INVENTORY, deposit_box.COMP_BOX_INVENTORY),
+        ):
+            key = EventBus.compose_key((source[0] << 16) | source[1],
+                                       (target[0] << 16) | target[1])
+            self.assertTrue(bus.contains("if_drag", key))
 
         self.assertIn(bank_tutorial.IFACE_SCREENHIGHLIGHT, PAUSEBUTTON_HANDLERS)
 

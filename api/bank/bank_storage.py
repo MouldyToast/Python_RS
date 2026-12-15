@@ -288,6 +288,66 @@ def remove_tab_placeholders(session, server, bank, tab):
     return True
 
 
+def _drop_index(bank, from_slot, target, target_empty):
+    """Where the dragged obj ends up, as a post-removal index.
+    [rsmod dragMainInvExtendedSlot's intoSlotOffset + the empty-target
+    swap/leftShift branch]
+
+    rsmod runs two branches — shiftInsert when the target holds
+    something, swap plus leftShift when it does not.  Against a dense
+    list both are pop-then-insert; they differ only in that removing
+    a lower slot first shifts an empty higher target down by one.
+    """
+    if target_empty and from_slot < target:
+        return target - 1
+    return target
+
+
+def move_slot_to_tab(session, bank, sel_sub, into_tab):
+    """Move one slot into another tab.
+    [rsmod BankInvScript.dragMainInvExtendedSlot]
+
+    Reached two ways — a drop on a tab icon (12:10) and a drop on a
+    tab's extended slot (12:12, subs lastIndex+19..+28).  rsmod routes
+    both here for the same reason.
+
+    True on a move, False for a same-tab drop, None for an out-of-range
+    computed destination. The interface preserves the original resync
+    for each result; the storage API does not send packets.
+    """
+    from_tab = tab_of_slot(session, bank, sel_sub)
+    if from_tab == into_tab:
+        return False
+
+    start, end = tab_range(session, bank, into_tab)
+    empty_slot = next((i for i in range(start, end)
+                       if bank[i] is None), None)
+    into_slot = empty_slot if empty_slot is not None else end - 1
+    offset = 1 if (empty_slot is None and sel_sub > into_slot) else 0
+    target = into_slot + offset
+    if not 0 <= target < bank.size:
+        return None
+
+    dest = _drop_index(bank, sel_sub, target, bank[target] is None)
+    moved = bank[sel_sub]
+    if sel_sub < dest:
+        for i in range(sel_sub, dest):
+            bank[i] = bank[i + 1]
+    else:
+        for i in range(sel_sub, dest, -1):
+            bank[i] = bank[i - 1]
+    bank[dest] = moved
+
+    if from_tab != TAB_ALL:
+        set_tab_size(session, from_tab, tab_size(session, from_tab) - 1)
+    if empty_slot is None and into_tab != TAB_ALL:
+        set_tab_size(session, into_tab, tab_size(session, into_tab) + 1)
+
+    if from_tab != TAB_ALL and tab_size(session, from_tab) == 0:
+        compact_empty_tabs(session, from_tab)
+    return True
+
+
 def reorder_tabs(session, bank, from_tab, into_tab):
     """Move tab `from_tab` to `into_tab`'s position.
     [rsmod BankInvScript.dragTab]

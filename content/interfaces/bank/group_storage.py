@@ -257,14 +257,14 @@ def _on_group_drag_grid(session, server, sel_sub, tgt_sub, sel_obj):
         if (%bank_insertmode = 0 | $int4 = calc($int2 + 1)
             | $int4 = calc($int2 - 1) | $obj9 = null) { swap }
 
-    NOT _on_drag_main_grid's.  Target-empty sits inside the swap
+    NOT bank_reorder._on_drag_main_grid's.  Target-empty sits inside the swap
     condition unconditionally here, where bankmain refuses an insert
     onto empty unless the slot is in the main tab — there are no tabs
-    to qualify it with.  Everything tab-shaped in _on_drag_main_grid
-    (EXT_TAB_OFFSET, _move_slot_to_tab, bank_storage.tab_of_slot, the cross-tab
+    to qualify it with.  Everything tab-shaped in personal-bank reorder
+    (extended offsets, bank_storage.move_slot_to_tab, tab_of_slot, the cross-tab
     refusal) has no counterpart on 724 at all.
 
-    No obj verification, for the same reason _on_drag_main_grid gives:
+    No obj verification, for the same reason personal-bank reorder gives:
     the slot is re-read below and the client's claim is never acted on.
 
     The client refuses drags while searching and the server cannot see
@@ -296,7 +296,7 @@ def _on_group_drag_side(session, server, sel_sub, tgt_sub, sel_obj):
     """Reorder inside 725:0.  [clientscript,shared_bank_side_reorder]
 
     A plain two-cell swap — that script has NO %bank_insertmode branch,
-    which is why this is not _on_drag_side_grid.
+    which is why this is not bank_reorder.on_drag_side_grid.
 
     The cells show inv_player_temp, which is a mirror of inv 93, so the
     real move is in the backpack and _group_send re-mirrors.  Writing
@@ -496,7 +496,7 @@ def register_handlers(bus, server, open_bank):
     # ~bankmain_searching and ~bankmain_filterstring are varc the
     # server cannot read.  It still has events=2, so the click
     # arrives; there is nothing to do with it.  NOT
-    # _on_search_toggle, whose only action is zeroing
+    # bank_tabs._on_search_toggle, whose only action is zeroing
     # bank_currenttab, and 724 has no tabs.
     on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SEARCH,
                     lambda session, **_: None)
