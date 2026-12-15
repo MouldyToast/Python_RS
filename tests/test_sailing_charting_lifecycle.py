@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.ride_context import RideContext
-from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType
+from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType, SpyglassShot, SpyglassView
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
 from content.skills.sailing.sailing_gangplank import SailingPersistence
 
@@ -26,7 +26,14 @@ class ChartingLifecycleTests(unittest.TestCase):
                                   get_varp=lambda key: self.varps.get(key, 0),
                                   set_varp=self.varps.__setitem__))
         self.task = ChartDescriptor(10, 10, "Fixture", 20, None, False, ChartType.SPYGLASS,
-                                    11, None, None, ChartInteraction(1, None, (100, 200), None, 10))
+                                    11, None, None, ChartInteraction(1, None, (100, 200), None, 10),
+                                    SpyglassView((
+                                        SpyglassShot(0, "moveto", 1, 2, 3, 232, 100),
+                                        SpyglassShot(0, "lookat", 4, 5, 6, 232, 100),
+                                        SpyglassShot(4, "lookat", 7, 8, 9, 1, 20),
+                                        SpyglassShot(9, "moveto", 10, 11, 12, 50, 30),
+                                        SpyglassShot(13, "lookat", 13, 14, 15, 5, 10),
+                                    ), 22))
         self.stack = self.enterContext(ExitStack())
         self.stack.enter_context(patch("api.sailing.boat_manager._live_boats", self.records))
         self.stack.enter_context(patch("api.player_output.output._flush_varps"))
@@ -34,7 +41,6 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
         self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
-        self.stack.enter_context(patch.object(spy, "get_spyglass_camera", return_value=(1, 2, 3, 4, 5, 6)))
         for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "_if_set_hide",
                      "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
                      "_cam_shake_reset", "_cam_reset", "_cam_unlock",
@@ -119,7 +125,7 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.spy_start()
         for _ in range(9):
             self.advance()
-        # Tick 27 has restored settings; tick 29 commits.
+        # The view has restored settings; the last callback commits.
         last = self.spy_queue.call_args.args[2]
         last(self.session)
         last(self.session)
@@ -131,6 +137,19 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
         self.restore_tabs.assert_called_once()
         self.close.assert_called_once()
+
+    def test_spyglass_uses_per_view_ticks_and_exact_packets(self):
+        self.spy_start()
+        ticks = []
+        for _ in range(10):
+            ticks.append(self.spy_queue.call_args.args[1])
+            self.advance()
+        self.assertEqual(ticks, [1, 1, 2, 2, 2, 5, 4, 9, 3, 2])
+        self.assertEqual([c.args[1:] for c in spy._cam_moveto_v3.call_args_list],
+                         [(1, 2, 3, 232, 100), (10, 11, 12, 50, 30)])
+        self.assertEqual([c.args[1:] for c in spy._cam_lookat_v3.call_args_list],
+                         [(4, 5, 6, 232, 100), (7, 8, 9, 1, 20), (13, 14, 15, 5, 10)])
+        self.complete.assert_called_once()
 
     def test_spyglass_aborts_after_ride_changes_mid_cutscene(self):
         self.enter_cutscene()

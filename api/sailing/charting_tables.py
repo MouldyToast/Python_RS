@@ -9,6 +9,8 @@ This reader preserves that boundary, including missing values.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum
+import json
+from pathlib import Path
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository, DbTableView, read_db_table
@@ -44,6 +46,55 @@ class ChartInteraction:
 
 
 @dataclass(frozen=True)
+class SpyglassShot:
+    tick: int
+    kind: str
+    x: int
+    z: int
+    height: int
+    rate: int
+    rate2: int
+
+
+@dataclass(frozen=True)
+class SpyglassView:
+    """Captured camera packets relative to the first shot, not packed fields."""
+    shots: tuple[SpyglassShot, ...]
+    fade_out: int
+
+
+def load_spyglass_views(path=None) -> Mapping[int, SpyglassView]:
+    """Load only camera events; chart identity comes from table 156/154."""
+    if path is None:
+        path = Path(__file__).resolve().parents[2] / "data" / "sailing_spyglass_views.json"
+    with Path(path).open(encoding="utf-8") as file:
+        rows = json.load(file)["views"]
+    views = {}
+    for key, row in rows.items():
+        uid = int(key)
+        fade = row["fadeOut"]
+        if uid in views or type(fade) is not int or fade <= 2:
+            raise ValueError(f"Invalid spyglass view {key}")
+        shots = []
+        for values in row["shots"]:
+            if len(values) != 7:
+                raise ValueError(f"Invalid spyglass shot for {uid}")
+            tick, kind, x, z, height, rate, rate2 = values
+            if (kind not in ("moveto", "lookat")
+                    or any(type(n) is not int for n in (tick, x, z, height, rate, rate2))
+                    or not 0 <= tick < fade
+                    or not all(0 <= n <= 65535 for n in (x, z, height))
+                    or not all(0 <= n <= 255 for n in (rate, rate2))
+                    or shots and tick < shots[-1].tick):
+                raise ValueError(f"Invalid spyglass shot for {uid}")
+            shots.append(SpyglassShot(*values))
+        if not shots or shots[0].tick != 0:
+            raise ValueError(f"Missing initial spyglass shot for {uid}")
+        views[uid] = SpyglassView(tuple(shots), fade)
+    return MappingProxyType(views)
+
+
+@dataclass(frozen=True)
 class ChartDescriptor:
     row_id: int
     unique_id: int
@@ -56,6 +107,7 @@ class ChartDescriptor:
     hazard_row: int | None
     required_dock_row: int | None
     interaction: ChartInteraction | None
+    view: SpyglassView | None = None
 
     @property
     def completion_flag(self) -> tuple[int, int]:
@@ -113,11 +165,13 @@ def _reference(source, row, column, target, *, optional=False):
 
 def load_sailing_charting_tables(
     db: DbRepository, *, interactions: Mapping[int, ChartInteraction] | None = None,
+    spyglass_views: Mapping[int, SpyglassView] | None = None,
 ) -> ChartingTables:
     """Decode the packed catalog; bind authored interactions for a live server.
 
     Metadata-only callers can omit interactions. Runtime registration requires
-    an exact match between the packed IDs and the authored interaction IDs.
+    an exact match between packed IDs and supplemental interactions, and
+    between packed spyglass IDs and captured view IDs.
     """
     core = read_db_table(db, CORE_TABLE, {
         0: (0,), 1: (36,), 2: (74,), 3: (74,), 4: (1,),
@@ -183,10 +237,14 @@ def load_sailing_charting_tables(
             table_id, linked[1], _reference(core, rid, 6, hazards, optional=True),
             _reference(core, rid, 7, docks, optional=True),
             interactions.get(uid) if interactions is not None else None,
+            spyglass_views.get(uid) if spyglass_views is not None else None,
         )
         charts[uid] = chart
         by_sea.setdefault(chart.sea_row, []).append(uid)
         by_type.setdefault(table_id, []).append(uid)
+
+    if spyglass_views is not None and set(spyglass_views) != set(by_type.get(ChartType.SPYGLASS, ())):
+        raise ValueError("Packed spyglass IDs do not match the supplemental camera views")
 
     by_loc = {}
     by_npc = {}

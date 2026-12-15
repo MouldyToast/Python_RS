@@ -4,22 +4,9 @@ content/skills/sailing/sailing_spyglass.py — Spyglass charting cutscene.
 Triggered by held_op1 on sailing_charting_spyglass (31803) while aboard
 the boat near a spyglass charting loc (59281).
 
-The sequence is a ~30-tick camera cutscene:
-  Tick  0: helm release + busy=1
-  Tick  1: telescope animation (seq 13301)
-  Tick  2: fade to black (fade_overlay 948)
-  Tick  4: enter cutscene mode (varbits + close tabs + camera snap)
-  Tick  6: spyglass border overlay (IF 936, fade_component 7059)
-  Tick  8: camera pan start (slow rates)
-  Tick 12: camera pan mid (rise + shift)
-  Tick 18: camera pan final (settle)
-  Tick 24: spyglass border fade out
-  Tick 27: exit cutscene (restore varbits + tabs + camera)
-  Tick 29: charting completion (varbit + messages + XP)
-
-Capture evidence: looking_glass_2.txt (ticks 1982–2025).
-
-Install: content/skills/sailing/sailing_spyglass.py
+Camera shots and fade-out timing are resolved through the packed chart
+catalog with the supplemental captured views. The existing guarded action
+queue owns HUD, camera and completion restoration.
 """
 
 from __future__ import annotations
@@ -31,7 +18,7 @@ from dataclasses import dataclass
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.ride_context import RideContext
-from api.sailing.charting_tables import ChartDescriptor, ChartType
+from api.sailing.charting_tables import ChartDescriptor, ChartType, SpyglassView
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
@@ -201,19 +188,6 @@ def _if_open(session, sub_if, parent_child, sub_type=0):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# CAMERA POSITION DERIVATION
-#
-# Per-task camera data extracted from rev-239 cache dbrow hint text.
-# Heights, distances, and pan rates calibrated from packet captures
-# (Wizards' Tower uid=2, Lumbridge Mine uid=19).
-# ═══════════════════════════════════════════════════════════════════
-
-from content.skills.sailing.sailing_spyglass_camera_defs import (
-    get_spyglass_camera,
-)
-
-
-# ═══════════════════════════════════════════════════════════════════
 # CUTSCENE TAB MANAGEMENT
 # ═══════════════════════════════════════════════════════════════════
 
@@ -376,11 +350,12 @@ class SpyglassSequence:
     context: RideContext
     task_id: int
     task: ChartDescriptor
-    camera: tuple
+    view: SpyglassView
     varbits: dict
     varps: dict
     faded: bool = False
     entered: bool = False
+    view_tick: int = 0
 
     def matches(self, session):
         if not self.context.matches(session):
@@ -469,9 +444,11 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
     if session.varps.get_varbit(VB_BUSY) != 0:
         return
 
-    camera = get_spyglass_camera(task_id, task_data.interaction.location)
+    view = task_data.view
+    if view is None:
+        raise RuntimeError(f"Chart {task_id} missing resolved spyglass view")
     session._spyglass_sequence = SpyglassSequence(
-        context, task_id, task_data, camera,
+        context, task_id, task_data, view,
         {key: session.varps.get_varbit(key) for key in _OVERRIDE_BITS},
         {key: session.varps.get_varp(key) for key in _OVERRIDE_VARPS},
     )
@@ -488,9 +465,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
         _flush(session)
         _synth_sound(session, 10793)
 
-    cam_x, cam_z, cam_h, *_ = camera
-    logger.info(f"[{session.username}] Spyglass: task {task_id}, "
-                f"cam=({cam_x},{cam_z},h={cam_h})")
+    logger.info(f"[{session.username}] Spyglass: task {task_id}")
 
     # Queue tick 1
     _queue_spyglass(session, 1, _spyglass_tick1)
@@ -554,74 +529,46 @@ def _spyglass_tick4(session):
     # Close side tabs
     _close_cutscene_tabs(session)
 
-    # Camera snap (rate 232 = near-instant)
-    cam = session._spyglass_sequence.camera
-    cam_x, cam_z, cam_h, look_x, look_z, look_h = cam
-    _cam_moveto_v3(session, cam_x, cam_z, cam_h, 232, 100)
-    _cam_lookat_v3(session, look_x, look_z, look_h, 232, 100)
-
-    # Disable minimap
+    # The reference sends actual captured packets in order, including
+    # views whose first shot has no look-at packet.
+    _shoot_view(session, 0)
     _minimap_toggle(session, 2)
-
-    _queue_spyglass(session, 2, _spyglass_tick6)
-
-
-def _spyglass_tick6(session):
-    """Tick 6: Open spyglass border overlay (IF 936) and fade it in."""
-    # Open spyglass border on atmosphere slot (replaces fade_overlay)
-    _open_sub(session, IF_SPYGLASS_BORDER,
-              COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],
-              SUB_OVERLAY, "spyglass_border")
-
-    # Fade the border in: 0→255 on the fade component
-    run_client_script(session, CS2_FADE_COMPONENT,
-                      0, 255, 50,
-                      (COMP_SPYGLASS_FADE[0] << 16 |
-                       COMP_SPYGLASS_FADE[1]))
-
-    _queue_spyglass(session, 2, _spyglass_tick8)
+    _queue_next_view_event(session)
 
 
-def _spyglass_tick8(session):
-    """Tick 8: Camera pan start — slow approach."""
-    cam = session._spyglass_sequence.camera
-    cam_x, cam_z, cam_h, look_x, look_z, look_h = cam
-    _cam_moveto_v3(session, cam_x, cam_z, cam_h, 10, 20)
-    _cam_lookat_v3(session, look_x, look_z, look_h, 1, 20)
-    _queue_spyglass(session, 4, _spyglass_tick12)
+def _shoot_view(session, tick):
+    for shot in session._spyglass_sequence.view.shots:
+        if shot.tick == tick:
+            send = _cam_moveto_v3 if shot.kind == "moveto" else _cam_lookat_v3
+            send(session, shot.x, shot.z, shot.height, shot.rate, shot.rate2)
 
 
-def _spyglass_tick12(session):
-    """Tick 12: Camera pan mid — rise + eastward shift."""
-    cam = session._spyglass_sequence.camera
-    cam_x, cam_z, cam_h, look_x, look_z, look_h = cam
-    # Rise 500 units, shift lookat east by 5 and up by 400
-    _cam_moveto_v3(session, cam_x, cam_z, cam_h + 500, 10, 20)
-    _cam_lookat_v3(session, look_x + 5, look_z, look_h + 400, 1, 20)
-    _queue_spyglass(session, 6, _spyglass_tick18)
+def _queue_next_view_event(session):
+    sequence = session._spyglass_sequence
+    events = {2, sequence.view.fade_out, *(shot.tick for shot in sequence.view.shots)}
+    next_tick = min(tick for tick in events if tick > sequence.view_tick)
+
+    def advance(s):
+        sequence.view_tick = next_tick
+        _shoot_view(s, next_tick)
+        if next_tick == 2:
+            _open_sub(s, IF_SPYGLASS_BORDER,
+                      COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],
+                      SUB_OVERLAY, "spyglass_border")
+            run_client_script(s, CS2_FADE_COMPONENT, 0, 255, 50,
+                              (COMP_SPYGLASS_FADE[0] << 16 | COMP_SPYGLASS_FADE[1]))
+        if next_tick == sequence.view.fade_out:
+            run_client_script(s, CS2_FADE_COMPONENT, 255, 0, 50,
+                              (COMP_SPYGLASS_FADE[0] << 16 | COMP_SPYGLASS_FADE[1]))
+            _queue_spyglass(s, 3, _restore_spyglass)
+        else:
+            _queue_next_view_event(s)
+
+    _queue_spyglass(session, next_tick - sequence.view_tick, advance)
 
 
-def _spyglass_tick18(session):
-    """Tick 18: Camera pan final — settle back."""
-    cam = session._spyglass_sequence.camera
-    cam_x, cam_z, cam_h, look_x, look_z, look_h = cam
-    # Settle to base height, continue east shift
-    _cam_moveto_v3(session, cam_x, cam_z, cam_h, 10, 20)
-    _cam_lookat_v3(session, look_x + 10, look_z, look_h, 1, 20)
-    _queue_spyglass(session, 6, _spyglass_tick24)
-
-
-def _spyglass_tick24(session):
-    """Tick 24: Fade out the spyglass border overlay."""
-    run_client_script(session, CS2_FADE_COMPONENT,
-                      255, 0, 50,
-                      (COMP_SPYGLASS_FADE[0] << 16 |
-                       COMP_SPYGLASS_FADE[1]))
-    _queue_spyglass(session, 3, _spyglass_tick27)
-
-
-def _spyglass_tick27(session):
-    """Tick 27: Exit cutscene mode — restore varbits, tabs, camera."""
+def _restore_spyglass(session):
+    """Restore varbits, tabs and camera three ticks after the view fades."""
     sequence = session._spyglass_sequence
     sequence.restore_overrides(session)
     _flush(session)
@@ -646,11 +593,11 @@ def _spyglass_tick27(session):
     # Fade: opaque → transparent
     run_client_script(session, CS2_FADE_OVERLAY, 0, 0, 0, 255, 50)
 
-    _queue_spyglass(session, 2, _spyglass_tick29)
+    _queue_spyglass(session, 2, _complete_spyglass)
 
 
-def _spyglass_tick29(session):
-    """Tick 29: Charting completion — varbit, messages, XP, notification."""
+def _complete_spyglass(session):
+    """Charting completion after the view has been restored."""
     sequence = session._spyglass_sequence
     from content.skills.sailing.sailing_charting import _complete_chart_task
 

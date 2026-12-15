@@ -620,6 +620,9 @@ def register_charting(bus, server):
     tables = server.sailing_charting_tables
     if any(chart.interaction is None for chart in tables.by_id.values()):
         raise ValueError("Packed chart catalog has no supplemental interactions")
+    if any(chart.view is None for chart in tables.by_id.values()
+           if chart.type_table == ChartType.SPYGLASS):
+        raise ValueError("Packed chart catalog has no supplemental spyglass views")
     _charting_tables = tables
 
     # ── Captain's log item clicks (inventory held ops) ────────────

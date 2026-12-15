@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
-from api.sailing.charting_tables import ChartInteraction, ChartType, load_sailing_charting_tables
+from api.sailing.charting_tables import ChartInteraction, ChartType, load_sailing_charting_tables, load_spyglass_views
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.events.event_bus import EventBus
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
@@ -112,6 +112,10 @@ class ChartingValidationTests(unittest.TestCase):
         self.assertEqual(tables.by_id[2].type_table, ChartType.GENERIC)
         self.assertEqual(tables.by_id[2].interaction.required_level, 10)
 
+    def test_spyglass_join_rejects_view_for_non_spyglass(self):
+        with self.assertRaisesRegex(ValueError, "spyglass IDs do not match"):
+            load_sailing_charting_tables(self.fixture(), spyglass_views={2: load_spyglass_views()[2]})
+
     def test_wrong_table_reference_rejected(self):
         db = self.fixture()
         db._rows_by_table[155] = (DbRow(11, 155, {0:DbColumn((74,), ((20,),))}),)
@@ -125,7 +129,8 @@ class PackedChartingTests(unittest.TestCase):
     def setUpClass(cls):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         cls.addClassCleanup(cache.close)
-        cls.data = load_sailing_charting_tables(DbRepository(cache), interactions=CHART_INTERACTIONS)
+        cls.data = load_sailing_charting_tables(DbRepository(cache), interactions=CHART_INTERACTIONS,
+                                                  spyglass_views=load_spyglass_views())
         cls.varbit_store = VarbitStore(cache)
         cls.config_index = ArchiveIndex.parse(cache, 2)
         root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
@@ -229,6 +234,22 @@ class PackedChartingTests(unittest.TestCase):
         chart = tables.by_id[6]
         self.assertEqual(chart.interaction.required_level, 1)
         self.assertEqual(tables.seas_by_row[chart.sea_row].required_level, 5)
+
+    def test_spyglass_views_join_every_packed_spyglass_and_no_other_chart(self):
+        views = load_spyglass_views()
+        self.assertEqual(len(views), 57)
+        self.assertEqual(set(views), set(self.data.charts_by_type[ChartType.SPYGLASS]))
+        for uid, chart in self.data.by_id.items():
+            self.assertEqual(chart.view, views.get(uid))
+        # Confirm exact captured first camera and independently timed views.
+        shot = self.data.by_id[2].view.shots[0]
+        self.assertEqual((shot.tick, shot.kind, shot.x, shot.z, shot.height, shot.rate, shot.rate2),
+                         (0, "moveto", 3105, 3178, 2000, 232, 100))
+        self.assertEqual(self.data.by_id[111].view.fade_out, 56)
+        self.assertEqual(self.data.by_id[357].view.fade_out, 10)
+        # The capture for 285 omits the initial look-at; do not synthesize it.
+        self.assertEqual([s.kind for s in self.data.by_id[285].view.shots if s.tick == 0],
+                         ["moveto"])
 
     def test_startup_registration_uses_joined_interactions(self):
         bus = EventBus()
