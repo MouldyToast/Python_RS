@@ -74,6 +74,9 @@ def active_flow(state, now):
 class ZoryasTome(MagicWeapon):
     owns_attack_delay = True
 
+    def cast_presentation(self, session, weapon):
+        return STANDARD[1 if session.player_info_state.gender == 1 else 0], None
+
     def __init__(self, server):
         self.server = server
         self.manager = server.weapon_attack_manager

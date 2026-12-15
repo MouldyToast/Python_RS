@@ -9,21 +9,40 @@ the relevant combat modules, not in the definition files.
 
 - `tsps_weapon_attacks.json` and `tsps_weapon_stances.json`: validated
   TSPS imports, with original import metadata and importer checks.
-- `item-gameplay-legacy.json` holds 973 animation and sound
-  fallbacks, indexed by ID and dump symbol through
-  `api/parsers/item_gameplay_definitions.py`.
-  Appearance, equipped defence and ammunition no longer read this catalogue.
-
-- `EquipmentDefs.weapon_fx` resolves category, speed and reach independently
-  of the legacy animation and sound arrays.
-- `EquipmentDefs.weapon_attack_animation` uses TSPS resolution first and
-  falls back to the existing FX stance.
+- EquipmentDefs.weapon_fx supplies category, speed and reach.
+- Weapon animations and sounds use the selected fight style, item definition
+  and combat profiles. Spell handlers supply their own cast effects.
 - `EquipmentDefs.ammo_fx` uses only registered ammunition and aliases.
 - `resolve_bas` checks the gender-specific and standard imported sequences,
   then uses the default human movement set. Transformations and temporary
   overrides remain in `PlayerInfoState.render_animations`.
 - `resolve_defend_anim` selects a positive offhand ID, otherwise the main
   hand. Only the selected item's block is read. Missing definitions use 424.
+
+### Phase C animation and sound resolution
+
+Against TSPS 083efe0615f4aea3bfe443362b3546dd647bd43d, the remaining
+973 raw animation and sound rows and their loader were removed. The
+unused object TOML source was also retired. The NPC TOML remains in use.
+
+- WeaponInterfaceManager.assign selects a valid combat button or the lowest
+  available child. An item without an interface uses the unarmed styles.
+  Cache buttons with no validated damage type can supply presentation only.
+- Player.getAttackAnim checks the item profile, the equipped item's own
+  attackAnim for the selected type, the interface profile and finally the
+  fight style. Target-specific NPC sequences take precedence within a profile.
+  The Echo venator bow shares the base profile and sound but has no attackAnim
+  of its own, so its shortbow sequence is 426. The original bow uses 9858.
+- Player.getAttackSound honours explicit silence, then falls back from item
+  to interface to fight style. RangedCombatMethod uses the selected fire
+  sound or SHOOT_ARROW. Dark bow uses 3734 for one arrow and 3731 for two.
+- Powered staff styles have no generic swing. Registered casts supply their
+  own effects. The training dummy previews those effects without attacking
+  or spending charges.
+
+The comparison covered 1,261 distinct IDs across the retired and imported
+sets, all four buttons, both target types and the corresponding sounds.
+Cache 2796 contained all 74 attack sequences and 33 sounds checked.
 
 ### Phase C categories, attack speed and reach
 
@@ -46,8 +65,8 @@ The PvN approach range and final swing check both use this distinction.
 
 The previous 48 speed, 70 reach and 11 category fields have been removed.
 Powered staff fallback distances read cache param 13. Spell and charge
-handlers retain their own range decisions. The remaining legacy arrays
-still serve animation and sound fallbacks, including unsupported buttons.
+handlers retain their own range decisions. The later animation and
+sound migration removed the remaining fallback arrays.
 
 ### Earlier Phase C import refresh
 
@@ -81,8 +100,7 @@ measure resolver paths, not how often players can select each button.
 | 3 | 2 | 1 |
 | 4 | 32 | 33 |
 
-The remaining 40 powered rows need separate spell and charge checks.
-Keep the raw animation and sound arrays until fallback paths are resolved.
+The 40 powered rows were handled separately by the cast owners.
 
 ### Phase C initial field audit (before refresh)
 
@@ -191,7 +209,7 @@ maintained shared definitions, separate from the pinned generated imports.
   ammunition. Poisoned throws resolve through the weapon group. Loaded
   pipes keep their plugin data and the Rosewood quiver gate checks raw
   dart IDs. Ascension bolts stay in their own five-item view.
-- `weapon-profiles.json` contains 95 item overrides, 15 interfaces and ten
+- `weapon-profiles.json` contains 105 item overrides, 15 interfaces and ten
   shot descriptions. Item overrides precede interface and registered
   projectile families. Darts start at 142 quarter-units, other ordinary
   throws at 163. Both use delay 32 and five cycles per tile.
@@ -227,7 +245,7 @@ The first cleanup removed the unused special projectile view and 95 ammo
 copies without changing any of 382,032 lookups. The 14 differing dragon
 bolt variants retained their registered graphics. The following change
 retired the final 80 legacy ammunition entries and the category and raw
-projectile fallbacks. The legacy catalogue now holds weapon FX only.
+projectile fallbacks. The remaining weapon FX were retired in Phase C.
 
 Compared with `2b38231a43c6d7ab008df24317b2064e88f33e6c`, 45 additional
 IDs resolve ammunition. Six existing direct values changed to match TSPS.

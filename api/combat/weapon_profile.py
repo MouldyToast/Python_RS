@@ -91,7 +91,7 @@ ITEM_ATTACK_SPEEDS = {item: row["attackSpeed"] for item, row in _ITEMS.items() i
 
 
 def item_attack_animations(item_id):
-    animations = _ITEMS.get(item_id, {}).get("attackAnimations")
+    animations = _ITEMS.get(VENATOR_BOW_ALIASES.get(item_id, item_id), {}).get("attackAnimations")
     return tuple(animations) if animations is not None else None
 
 
@@ -105,10 +105,16 @@ def uses_melee_strength(item_id):
     return _ITEMS.get(item_id, {}).get("usesMeleeStrength", False)
 
 
-def ranged_launch_profile(item_id, interface, fallback_sound):
+def attack_sound(item_id, interface, fight_sound):
+    """Player.getAttackSound preserves an explicit silent profile."""
+    profile = _ITEMS.get(VENATOR_BOW_ALIASES.get(item_id, item_id), {})
+    return profile.get("attackSound", _INTERFACES.get(interface, {}).get("attackSound", fight_sound))
+
+
+def ranged_launch_profile(item_id, interface):
     profile = _INTERFACES.get(interface, {})
     defence_type = profile.get("defenceType", "standard")
-    sound = profile.get("launchSound", fallback_sound)
+    sound = profile.get("launchSound", 2702)  # RangedCombatMethod defaults to Sound.SHOOT_ARROW
     profile_item = VENATOR_BOW_ALIASES.get(item_id, item_id)
     return defence_type, _ITEMS.get(profile_item, {}).get("launchSound", sound)
 

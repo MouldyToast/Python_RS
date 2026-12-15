@@ -454,7 +454,7 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
         get_attack_style, get_attack_type, weapon_attack_range,
     )
     atk_type = get_attack_type(session, equipment)
-    if atk_type is not None and atk_type.is_magic:
+    if weapon_interface(wid) == "POWERED_STAFF" or (atk_type is not None and atk_type.is_magic):
         rng = equipment.param(wid, PARAM_ATTACKRANGE, 0) if wid else 0
         return ("magic", min(MAX_ATTACK_RANGE, max(1, rng)))
     # A tab alone does not register a ranged combat method. Keep empty

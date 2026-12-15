@@ -56,6 +56,18 @@ class PoweredStaffTests(unittest.TestCase):
         player = self.player
         return magic_attack(self.server, self.equipment, player, player.combat, self.target, 100)
 
+    def test_dummy_previews_registered_cast_without_spending_charges(self):
+        from content.generic.locs.training_dummy import TrainingDummyScript
+
+        dummy = TrainingDummyScript()
+        dummy.server = self.server
+        for item, expected in ((33323, (11430, 178)), (CHARGED, (10500, None))):
+            weapon = (item, 1)
+            self.player.worn[3] = weapon
+            self.assertEqual(dummy._cast_presentation(self.player, weapon), expected)
+            self.assertIs(self.player.worn[3], weapon)
+        self.assertFalse(self.manager.mock_calls)
+
     def test_full_seas_dispatches_before_autocast_and_preserves_the_other_copy(self):
         player = self.player
         player.worn[3] = (33323, 1)

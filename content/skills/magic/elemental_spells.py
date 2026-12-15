@@ -61,6 +61,9 @@ class ElementalSpellAttack(SpellAttack):
     """One elemental spell's attack behavior (OpenRune private class
     ElementalSpellAttack)."""
 
+    def cast_presentation(self, session, weapon):
+        return (self.staff_anim if self._is_staff(weapon) else self.unarmed_anim), self.cast_sound
+
     def __init__(self, manager, entity_defs, staff_anim, unarmed_anim,
                  launch, travel, impact, cast_sound, hit_sound,
                  get_max_hit):
@@ -95,8 +98,7 @@ class ElementalSpellAttack(SpellAttack):
             # Combat already stopped inside attempt_cast.
             return False
 
-        cast_anim = (self.staff_anim if self._is_staff(attack.weapon)
-                     else self.unarmed_anim)
+        cast_anim, _ = self.cast_presentation(session, attack.weapon)
         _play_player_anim(session, st, cast_anim, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, self.launch,
                               height=SPOT_CAST_HEIGHT, delay=0)

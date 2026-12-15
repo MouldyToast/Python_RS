@@ -25,7 +25,7 @@ RUNELITE_HOME = Path(os.path.expanduser("~")) / RUNELITE_HOME_NAME
 
 # Project-local data directory — override with DATA_DIR env var.
 # Primary location for npc_spawns.json, music_regions.json,
-# rsmod_objs.toml, rsmod_npcs.toml, prices.js, osrs-dumps/, etc.
+# rsmod_npcs.toml, prices.js, osrs-dumps/, etc.
 DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
     else Path(__file__).resolve().parent / "data"
 

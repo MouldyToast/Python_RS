@@ -49,7 +49,10 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             child = style["childId"]
             attack_type = style["attackType"].lower()
             cache_attack, xp_style = cache_categories.get(category, {}).get(child, (None, None))
-            if cache_attack != attack_type:
+            # Some cache buttons have no damage or XP type (Aim and Fire,
+            # Block). Validate their presentation without enabling an attack.
+            presentation_only = child in cache_categories.get(category, {}) and cache_attack is None
+            if not presentation_only and cache_attack != attack_type:
                 skipped["fight styles without a matching rev243 attack type"] += 1
                 continue
             tsps_style = style["style"].lower()
@@ -70,6 +73,9 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             sound = sounds.get(style["sound"], sounds["WEAPON"])
             if sound not in synth_ids:
                 sound = None
+            if presentation_only:
+                by_child[child] = [None, animation, npc_animation, None, sound]
+                continue
             entry = [attack_type, animation, npc_animation, tsps_style, sound]
             if attack_type == "range":
                 ranged_style = "rapid" if style.get("rapid") else (
@@ -126,9 +132,9 @@ def main():
     synth_ids = {int(line.split("\t", 1)[0]) for line in synths.splitlines() if line}
     sound_source = read_source(SOUND_SOURCE).decode()
     sounds = {name: int(seq) for name, seq in re.findall(
-        r"static (\w+) = new Sound\((\d+),", sound_source
+        r"static (?:readonly )?(\w+) = new Sound\((\d+),", sound_source
     )}
-    for name, alias in re.findall(r"static (\w+) = Sound\.(\w+)", sound_source):
+    for name, alias in re.findall(r"static (?:readonly )?(\w+) = Sound\.(\w+)", sound_source):
         sounds[name] = sounds[alias]
     interfaces, items, blocks, skipped = import_attacks(
         json.loads(read_source(TSPS_SOURCE)), json.loads(read_source(STYLE_SOURCE)), objects,

@@ -44,11 +44,28 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         self.assertEqual(self.equipment.weapon_attack_animation(28338, 0, "slash", against_npc=True), 10171)
         self.assertEqual(self.equipment.weapon_attack_animation(28338, 2, "crush", against_npc=True), 10172)
 
+    def test_unavailable_style_uses_first_valid_child_for_sound_and_animation(self):
+        for item, child, expected_seq, expected_sound in (
+            (6082, 0, 422, 2566), (6082, 1, 423, 2565), (6082, 2, 422, 2566),
+            (21015, 3, 7507, 2503), (3204, 2, 440, 2549),
+        ):
+            with self.subTest(item=item, child=child):
+                self.assertEqual(self.equipment.weapon_attack_animation(
+                    item, child, "crush", against_npc=True), expected_seq)
+                self.assertEqual(self.equipment.melee_attack_sound(item, child), expected_sound)
+        self.assertIsNone(self.equipment.melee_fight_style(6082, 0))
+        self.assertIsNone(self.equipment.melee_fight_style(21015, 3))
+
+    def test_interface_presentation_does_not_require_a_ranged_registration(self):
+        for item, seq in ((34772, 426), (818, 806), (31575, 5061)):
+            self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+            self.assertEqual(self.equipment.weapon_attack_animation(item, 0, "range", against_npc=True), seq)
+
     def test_longrange_uses_button_three_and_npc_profile(self):
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 3, "range", against_npc=True), 7552)
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 3, "range", against_npc=False), 4230)
         # Crossbows do not have a style on button two.
-        self.assertEqual(self.equipment.weapon_attack_animation(9185, 2, "range", against_npc=True), 422)
+        self.assertEqual(self.equipment.weapon_attack_animation(9185, 2, "range", against_npc=True), 7552)
 
     def test_shared_crossbow_style_resolves_slot_and_launch_sound(self):
         session = SimpleNamespace(worn=[None] * 14, varps=SimpleNamespace(get_varp=lambda _: 3))
@@ -355,7 +372,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for item in (11905, 28547, 28796, 33255):
             self.assertEqual(self.equipment.combat_tab_category(item), "PoweredStaff")
             self.assertIsNone(self.equipment.melee_fight_style(item, 0))
-            self.assertGreater(self.equipment.weapon_attack_animation(item, 0, "magic", against_npc=True), 0)
+            self.assertIsNone(self.equipment.weapon_attack_animation(item, 0, "magic", against_npc=True))
+            self.assertIsNone(self.equipment.melee_attack_sound(item, 0))
 
     def test_updated_item_overrides_by_attack_type_and_target(self):
         for item, child, attack, seq in (
@@ -612,7 +630,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for weapon, ammo, distance, mode, animation, cooldown, shot, delay in (
             (20403, 20388, 2, 1, 426, 3, (13, 41, 56, 16, 64), 2),
             (28794, 21326, 9, 3, 426, 4, (1384, 41, 91, 16, 64), 4),
-            (30436, 11212, 8, 3, 9858, 5, (2291, 31, 62, 255, 11), 3),
+            (30436, 11212, 8, 3, 426, 5, (2291, 31, 62, 255, 11), 3),
         ):
             session = SimpleNamespace(
                 username="archer", player_index=0, cur_x=3200, cur_z=3200,
@@ -807,9 +825,9 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_dark_bow_and_ballista_use_profile_flights_and_pay_after_hits(self):
         path = "api.combat.combat_scripts.combat_pvn."
         for weapon, ammo, count, launch_id, synth_id, expected in (
-            (11235, 882, 2, 1104, 2700,
+            (11235, 882, 2, 1104, 3731,
              [(10, 163, 146, 41, 81, 16, 64, 3), (10, 192, 124, 41, 125, 16, 64, 5)]),
-            (11235, 11229, 2, 1111, 2700,
+            (11235, 11229, 2, 1111, 3731,
              [(1120, 163, 146, 41, 81, 16, 64, 3), (1120, 192, 124, 41, 125, 16, 64, 5)]),
             (12765, 11212, 1, 1116, 3734, [(1120, 163, 146, 41, 81, 16, 64, 3)]),
             (12765, 882, 1, 19, 3734, [(10, 163, 146, 41, 81, 16, 64, 3)]),

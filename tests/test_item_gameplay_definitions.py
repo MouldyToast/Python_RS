@@ -1,6 +1,5 @@
 """Regression coverage for the shared revision-243 item gameplay catalogue."""
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -8,45 +7,42 @@ import unittest
 
 from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, resolve_bas
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, UNARMED_SOUNDS, WEAPON_CATEGORY_IDS
-from api.combat.combat_weapon.weapon_attack_animations import weapon_category
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
 from api.parsers.entity_defs import _parse_config_dump
-from api.parsers.item_gameplay_definitions import LEGACY_ITEM_GAMEPLAY_PATH, load_legacy_item_gameplay
 from net.player_info import PlayerInfoState
 from tools.import_tsps_weapon_stances import check_animation_coverage
 
 
-class LegacyItemGameplayTests(unittest.TestCase):
+class ItemGameplayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         path = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
         cls.objs = _parse_config_dump(path)
         cls.equipment = EquipmentDefs(SimpleNamespace(objs=cls.objs))
-        cls.catalogue = load_legacy_item_gameplay()
 
-    def test_all_records_resolve_to_revision_243_symbols(self):
-        for item_id, item in self.catalogue.by_id.items():
-            with self.subTest(item_id=item_id):
-                self.assertEqual(item.symbol, self.objs[item_id].sym_name)
-                self.assertIs(item, self.catalogue.by_symbol[item.symbol])
+    def test_unarmed_fight_types_and_missing_interfaces(self):
+        for item in (None, -1, 995, 13080, max(self.objs) + 1):
+            for child, seq, sound in ((0, 422, 2566), (1, 423, 2565), (2, 422, 2566), (3, 422, 2566)):
+                with self.subTest(item=item, child=child):
+                    self.assertEqual(self.equipment.weapon_attack_animation(
+                        item, child, "crush", against_npc=True), seq)
+                    self.assertEqual(self.equipment.melee_attack_sound(item, child), sound)
 
-    def test_legacy_records_only_keep_weapon_fx(self):
-        rows = self.catalogue.by_id
-        self.assertEqual(len(rows), 973)
-        self.assertEqual(sum(r.weapon_fx is not None for r in rows.values()), 973)
-        data = json.loads(LEGACY_ITEM_GAMEPLAY_PATH.read_text(encoding="utf-8"))
-        for row in data["items"]:
-            self.assertEqual(row.keys(), {"id", "symbol", "weaponFx"}, row["id"])
-            self.assertEqual(row["weaponFx"].keys(), {"anims", "sounds"})
+    def test_item_and_interface_sounds_include_explicit_silence(self):
+        for item, seq, sound in (
+            (10487, 5439, 2566), (33249, 13753, None), (28997, 10989, 7930),
+            (29850, 10989, 7930), (4151, 1658, 2720),
+        ):
+            for child in range(4):
+                attack, _ = self.equipment.stance_type_style(item, child)
+                self.assertEqual(self.equipment.melee_attack_sound(item, child), sound)
+                for npc in (False, True):
+                    self.assertEqual(self.equipment.weapon_attack_animation(
+                        item, child, attack, against_npc=npc), seq)
+        for item in (13652, 26708, 28039, 29577):
+            self.assertEqual(self.equipment.melee_attack_sound(item, 3), 4139)
         self.assertEqual(resolve_defend_anim(1321, None), 388)
-
-    def test_imported_categories_and_remaining_fallbacks(self):
-        for item_id, row in self.catalogue.by_id.items():
-            fx = self.equipment.weapon_fx(item_id)
-            if weapon_category(item_id) is not None:
-                self.assertEqual(WEAPON_CATEGORY_IDS[fx.category], weapon_category(item_id), item_id)
-            self.assertGreaterEqual(fx.attack_range, 1, item_id)
 
     def test_category_source_does_not_set_attack_speed(self):
         for item_id, speed in ((9044, 6), (20553, 4), (21006, 4), (13080, 4), (4214, 5)):
@@ -76,8 +72,7 @@ class LegacyItemGameplayTests(unittest.TestCase):
 
     def test_insect_net_uses_imported_spear_style(self):
         fx = self.equipment.weapon_fx(10010)
-        self.assertEqual(fx.anims, (428, 440, 429, 428))
-        self.assertEqual(fx.sounds, UNARMED_SOUNDS)
+        self.assertEqual(self.equipment.melee_attack_sound(10010, 1), 2548)
         self.assertEqual(fx.category, "Spear")
         self.assertEqual(self.equipment.weapon_attack_animation(
             10010, 1, "slash", against_npc=True), 2081)
@@ -107,7 +102,6 @@ class LegacyItemGameplayTests(unittest.TestCase):
         self.assertEqual(self.equipment.ammo_fx(800), (36, 43))
         self.assertEqual(self.equipment.ammo_fx(829), (204, None))
         self.assertEqual(self.equipment.ammo_fx(995), (None, None))
-        self.assertNotIn(21905, self.catalogue.by_id)
         self.assertEqual(self.equipment.ammo_fx(21905), (27, None))
 
     def test_tsps_appearance_and_defaults(self):

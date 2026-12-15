@@ -5,7 +5,7 @@ combat file consolidation, combat_file_audit_v6).
 Absorbs three former combat_commons modules plus the combat-animation
 constants from the dissolved api/npc/npc_death.py:
 
-  - combat_core.py   -> shared constants (hitmarks, unarmed anims,
+  - combat_core.py   -> shared constants (hitmarks, humanoid defaults,
                         ranges, autocast varbits) + _inv helper.
                         History: extracted from combat.py Phase 2a;
                         carved S1/S2/S3; hub closed at S3 cleanup.
@@ -61,9 +61,7 @@ __all__ = [
     "SYNTH_SPELLFAIL",
     "SYNTH_WINDSTRIKE_CAST",
     "SYNTH_WINDSTRIKE_HIT",
-    "UNARMED_ANIMS",
     "UNARMED_BLOCK_ANIM",
-    "UNARMED_SOUNDS",
     "VARBIT_AUTOCAST_DEFMODE",
     "VARBIT_AUTOCAST_SET",
     "VARBIT_AUTOCAST_SPELL",
@@ -121,8 +119,6 @@ HEADBAR_HEALTH_30 = 0
 HEADBAR_SEGMENTS = 30
 
 # Unarmed / humanoid defaults:
-UNARMED_ANIMS = (422, 423, 422, 422)
-UNARMED_SOUNDS = (2564, 2565, 2564, 2564)
 UNARMED_BLOCK_ANIM = 424
 DEFAULT_ATTACKRATE = 4
 HUMANOID_ATTACK_ANIM = 422

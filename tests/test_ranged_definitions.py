@@ -8,7 +8,7 @@ import unittest
 from api.combat.combat_manager.ranged_ammo import check_ammo, shot_ammo
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES
-from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category, weapon_interface
+from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_interface
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN_ARROWS
 from api.combat.ranged.ranged_data import (
     AMMUNITION, ATLATL_DARTS, BALLISTA_WEAPONS, CROSSBOW_WEAPONS,
@@ -51,7 +51,7 @@ class RangedDefinitionTests(unittest.TestCase):
         self.assertEqual(len(DART_AMMUNITION), 9)
         self.assertEqual(len(RANGED_WEAPONS), 214)
         self.assertEqual(len(self.registrations["aliases"]), 103)
-        self.assertEqual(len(self.profiles["items"]), 95)
+        self.assertEqual(len(self.profiles["items"]), 105)
         self.assertEqual(len(self.profiles["interfaces"]), 15)
 
     def test_weapon_speed_priority_and_plugin_overrides(self):
@@ -101,8 +101,8 @@ class RangedDefinitionTests(unittest.TestCase):
         for row in [*self.profiles["items"], *self.profiles["interfaces"]]:
             for animation in row.get("attackAnimations", ()):
                 self.assertIn(animation, self.symbols["seq"])
-            for field in ("launchSound", "singleFireSound"):
-                if field in row:
+            for field in ("launchSound", "singleFireSound", "attackSound"):
+                if row.get(field) is not None:
                     self.assertIn(row[field], self.symbols["synth"])
 
     def test_ammunition_views_and_aliases_keep_original_boundaries(self):
@@ -134,7 +134,7 @@ class RangedDefinitionTests(unittest.TestCase):
         self.assertEqual((king.travel_graphic, king.projectile.start_height, king.projectile.progress), (3738, 145, 70))
         self.assertEqual(king.projectile_end(7, 2), 75)
         self.assertEqual(item_attack_animations(33251), (7218, 7555))
-        self.assertEqual(attack_animation(33251, weapon_category(33251), 0, "range", True), 7555)
+        self.assertEqual(attack_animation(33251, 0, True), 7555)
         dark = ranged_profile(11235, "DARK_BOW", "arrow")
         self.assertEqual((dark.ammo_required, dark.double_start_graphic, dark.single_fire_sound), (2, True, 3734))
         self.assertEqual(len(dark.shots), 2)
@@ -144,7 +144,7 @@ class RangedDefinitionTests(unittest.TestCase):
         self.assertIsNone(ranged_profile(-1, None, None))
         for item in VENATOR_BOWS:
             self.assertEqual(ranged_profile(item, "SHORTBOW", "arrow").shots[0].travel_graphic, 2291)
-            self.assertEqual(ranged_launch_profile(item, "SHORTBOW", 0), ("standard", 6797))
+            self.assertEqual(ranged_launch_profile(item, "SHORTBOW"), ("standard", 6797))
 
     def test_reach_speed_and_bolt_chance_preserve_precedence(self):
         self.assertEqual(ranged_attack_distance(34681, "CROSSBOW", 10), 6)

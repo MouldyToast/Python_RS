@@ -277,6 +277,9 @@ def _play_area_sound(session, source, sound):
 class TumekensShadow(MagicWeapon):
     owns_attack_delay = True
 
+    def cast_presentation(self, session, weapon):
+        return CAST_ANIMATION, CAST_SOUND
+
     def __init__(self, manager, charges):
         self.manager = manager
         self.charges = charges

@@ -95,16 +95,21 @@ class TrainingDummyScript(PluginScript):
                                  "reporting melee")
                 mode = "melee"
 
-            if mode == "ranged":
-                style = self.equipment.ranged_fight_style(wid, com_mode)
-                child, attack_type, sound = style.child, "range", style.launch_sound
+            if mode == "magic":
+                sequence, sound = self._cast_presentation(session, weapon)
             else:
-                child = com_mode
-                attack_type = "magic" if mode == "magic" else self.equipment.stance_type_style(wid, child)[0]
-                sound = self.equipment.melee_attack_sound(wid, child)
-            sequence = self.equipment.weapon_attack_animation(wid, child, attack_type, against_npc=True)
-            _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-            _synth_sound(session, sound)
+                if mode == "ranged":
+                    style = self.equipment.ranged_fight_style(wid, com_mode)
+                    child, attack_type, sound = style.child, "range", style.launch_sound
+                else:
+                    child = com_mode
+                    attack_type = self.equipment.stance_type_style(wid, child)[0]
+                    sound = self.equipment.melee_attack_sound(wid, child)
+                sequence = self.equipment.weapon_attack_animation(wid, child, attack_type, against_npc=True)
+            if sequence is not None:
+                _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
+            if sound is not None:
+                _synth_sound(session, sound)
 
         max_hit = None
         label = ""
@@ -196,6 +201,27 @@ class TrainingDummyScript(PluginScript):
         except Exception:
             logger.exception("dummy: ranged max computation failed")
             return None, ""
+
+    def _cast_presentation(self, session, weapon):
+        """Preview the registered cast without executing it or consuming charges."""
+        from api.combat.combat_commons import VARBIT_AUTOCAST_SPELL
+        from api.combat.combat_scripts.spells_fx_data import SPELLBOOK_INTERFACE
+
+        child = session.combat.cast_spell
+        registry = getattr(self.server, "weapon_registry", None)
+        caster = registry.get_magic(weapon) if registry and child is None else None
+        if caster is None:
+            if child is None:
+                slot = session.varps.get_varbit(VARBIT_AUTOCAST_SPELL)
+                child = self.server.combat_system.autocast_slot_to_child.get(slot)
+            spells = getattr(self.server, "magic_spell_registry", None)
+            attacks = getattr(self.server, "spell_attack_registry", None)
+            if spells and attacks and child is not None:
+                spell = spells.get_by_component((SPELLBOOK_INTERFACE << 16) | child)
+                caster = attacks.get(spell.obj) if spell else None
+        if caster is None or not hasattr(caster, "cast_presentation"):
+            return None, None
+        return caster.cast_presentation(session, weapon)
 
     def _magic_max(self, session):
         """Magic max: autocast spell -> spell service on the spell's

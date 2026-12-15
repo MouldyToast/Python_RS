@@ -67,7 +67,9 @@ class VenatorBowTests(unittest.TestCase):
     def test_all_variants_use_the_venator_profile(self):
         for bow in venator.VENATOR_BOWS:
             self.assertEqual(self.equipment.weapon_fx(bow).attack_range, 6)
-            self.assertEqual(self.equipment.weapon_attack_animation(bow, 1, "range", against_npc=True), 9858)
+            # ItemAliases shares the profile, not the definition's attackAnim.
+            expected = 426 if bow in (30434, 30436) else 9858
+            self.assertEqual(self.equipment.weapon_attack_animation(bow, 1, "range", against_npc=True), expected)
             shot = ranged_profile(bow, "SHORTBOW").shots[0]
             self.assertEqual((shot.travel_graphic, shot.launch_graphic, shot.hit_delay(6), shot.hit_delay(7)),
                              (2291, 2289, 1, 2))
