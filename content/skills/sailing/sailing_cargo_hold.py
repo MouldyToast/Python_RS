@@ -72,6 +72,7 @@ from api.player_output.ui_api import (
     mes, run_client_script, count_dialog,
 )
 from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
+from api.sailing.charting_tables import ChartToolSlot
 from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY
 from engine.game.inv import (
     get_inv, _get_inv, inv_add,
@@ -217,21 +218,13 @@ CARGO_HOLD_LOC_IDS = [
     60642,  # sailing_boat_cargo_hold_rosewood_large_cargo
 ]
 
-# ── Tools compartment definitions ─────────────────────────────────
-#   sub → (obj_id, message, extra_objs)
-#   extra_objs: additional items given alongside the primary.
-#   Capture:
-#     sub 0: sailing_log (31986) — "captain's log"
-#     sub 1: sailing_charting_spyglass (31803) — "a spyglass"
-#     sub 4: hundred_pirate_diving_helmet (7534) — "some diving gear"
-#            + hundred_pirate_diving_backpack (7535)
-TOOL_DEFS = {
-    0: (31986, "You collect your captain's log from the tools compartment.",
-        []),
-    1: (31803, "You collect a spyglass from the tools compartment.",
-        []),
-    4: (7534,  "You collect some diving gear from the tools compartment.",
-        [7535]),
+# Existing reclaim paths only; table 161 owns all item IDs/quantities.
+# TSPS CargoHold.Sailing.js#toolText supplies the presentation grammar.
+# Unlock/ownership and persistent storage need a separate gameplay migration.
+_TOOL_TEXT = {
+    ChartToolSlot.LOG: "your captain's log",
+    ChartToolSlot.SPYGLASS: "a spyglass",
+    ChartToolSlot.DIVING_GEAR: "some diving gear",
 }
 
 
@@ -448,29 +441,26 @@ def _on_tool_op(session, server, sub=-1, **_):
       sub 1 → spyglass (31803)
       sub 4 → diving helmet (7534) + diving backpack (7535)
     """
-    defn = TOOL_DEFS.get(sub)
-    if defn is None:
+    text = _TOOL_TEXT.get(sub)
+    if text is None:
         return
-    obj_id, message, extra_objs = defn
+    tool = server.sailing_charting_tables.tools_by_slot[sub]
     backpack = _get_inv(session)
 
-    # Check space for primary + extras
-    needed = 1 + len(extra_objs)
-    if backpack.free_space() < needed:
+    if backpack.free_space() < len(tool.items):
         mes(session, "You don't have enough inventory space.")
         return
 
-    inv_add(backpack, server, obj_id, 1)
-    for extra in extra_objs:
-        inv_add(backpack, server, extra, 1)
+    for obj_id in tool.items:
+        inv_add(backpack, server, obj_id, 1)
 
-    mes(session, message)
+    mes(session, f"You collect {text} from the tools compartment.")
     inv_send(session, backpack)
     _refresh_side_whitelist(session, server, backpack)
     _synth_sound(session, SYNTH_TOOL_COLLECT)
 
     logger.debug(f"[{session.username}] tool collected: sub={sub} "
-                 f"obj={obj_id}")
+                 f"items={tool.items}")
 
 
 # ═══════════════════════════════════════════════════════════════════

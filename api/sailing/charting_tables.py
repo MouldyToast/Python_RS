@@ -34,6 +34,22 @@ class ChartType(IntEnum):
     MERMAID_GUIDE = 160
 
 
+class ChartToolSlot(IntEnum):
+    LOG = 0
+    SPYGLASS = 1
+    CURRENT_DUCK = 2
+    CROWBAR = 3
+    DIVING_GEAR = 4
+
+
+@dataclass(frozen=True)
+class ChartTool:
+    row_id: int
+    slot: int
+    name: str
+    items: tuple[int, ...]
+
+
 @dataclass(frozen=True)
 class ChartInteraction:
     """Supplemental interaction fields not shipped in the typed DB rows."""
@@ -148,7 +164,7 @@ class ChartingTables:
     seas_by_row: Mapping[int, SeaDescriptor]
     seas_by_id: Mapping[int, SeaDescriptor]
     hazard_rows_by_id: Mapping[int, int]
-    tool_rows_by_id: Mapping[int, int]
+    tools_by_slot: Mapping[int, ChartTool]
     charts_by_sea: Mapping[int, tuple[int, ...]]
     charts_by_type: Mapping[int, tuple[int, ...]]
     charts_by_loc: Mapping[int, tuple[int, ...]]
@@ -261,13 +277,20 @@ def load_sailing_charting_tables(
             else:
                 by_npc.setdefault(interaction.npc_id, []).append(uid)
 
+    tool_descriptors = {}
+    for slot, row in tools.integer_index(3).items():
+        items = tuple(item for item, in tools.field(row.id, 2).values)
+        if not items or len(set(items)) != len(items) or any(item <= 0 for item in items):
+            raise ValueError(f"Cache {db.cache_dir}: invalid charting tool items for slot {slot}")
+        tool_descriptors[slot] = ChartTool(row.id, slot, tools.scalar(row.id, 0), items)
+
     return ChartingTables(
         core, MappingProxyType(types), tools, seas, hazards,
         MappingProxyType(charts),
         MappingProxyType({chart.row_id: chart for chart in charts.values()}),
         MappingProxyType(sea_by_row), MappingProxyType(sea_by_id),
         MappingProxyType({uid: row.id for uid, row in hazards.integer_index(0).items()}),
-        MappingProxyType({uid: row.id for uid, row in tools.integer_index(3).items()}),
+        MappingProxyType(tool_descriptors),
         MappingProxyType({key: tuple(ids) for key, ids in by_sea.items()}),
         MappingProxyType({key: tuple(ids) for key, ids in by_type.items()}),
         MappingProxyType({key: tuple(ids) for key, ids in by_loc.items()}),

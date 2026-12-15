@@ -12,15 +12,7 @@ from types import MappingProxyType
 
 from api.sailing.charting_tables import ChartInteraction, ChartType
 
-# Retained supplemental icon and quest definitions for future consumers.
-CHART_TYPE_ICONS = {
-    ChartType.GENERIC: 31985,
-    ChartType.SPYGLASS: 31803,
-    ChartType.DRINK_CRATE: 31807,
-    ChartType.CURRENT_DUCK: 31805,
-    ChartType.MERMAID_GUIDE: 7534,
-    ChartType.WEATHER_TROLL: 31809,
-}
+# Retained supplemental quest definitions for future consumers.
 CHART_TYPE_QUEST = {
     ChartType.CURRENT_DUCK: "Current Affairs",
     ChartType.DRINK_CRATE: "Prying Times",

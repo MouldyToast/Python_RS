@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.ride_context import RideContext
-from api.sailing.charting_tables import ChartDescriptor, ChartType, SpyglassView
+from api.sailing.charting_tables import ChartDescriptor, ChartType, ChartToolSlot, SpyglassView
 from api.player_output.ui_api import (
     run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
@@ -36,9 +36,6 @@ logger = logging.getLogger("rsprox.sailing.spyglass")
 # ═══════════════════════════════════════════════════════════════════
 # CONSTANTS
 # ═══════════════════════════════════════════════════════════════════
-
-# Spyglass item (inventory held_op1 trigger)
-OBJ_SPYGLASS          = 31803
 
 # Sequences
 SEQ_TELESCOPE         = 13301   # human_sailing_charting_telescope01
@@ -637,7 +634,9 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
         _set_varbit(session, VB_BUSY, 0)
         _flush(session)
 
-    item_statement(session, OBJ_SPYGLASS, _SPYGLASS_DESC, finish, announce=False)
+    from content.skills.sailing.sailing_charting import charting_tables
+    spyglass, = charting_tables().tools_by_slot[ChartToolSlot.SPYGLASS].items
+    item_statement(session, spyglass, _SPYGLASS_DESC, finish, announce=False)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -650,9 +649,10 @@ def register_spyglass(bus, server):
     Client op=2 → held_op1 (BUTTON_OP_TO_HELD_OP subtracts 1)
     Client op=3 → held_op2
     """
+    spyglass, = server.sailing_charting_tables.tools_by_slot[ChartToolSlot.SPYGLASS].items
     # held_op1 = "Look-through" → spyglass cutscene
-    bus.subscribe("held_op1", OBJ_SPYGLASS, _on_spyglass_use)
+    bus.subscribe("held_op1", spyglass, _on_spyglass_use)
     # held_op2 = "Read" → description objectbox
-    bus.subscribe("held_op2", OBJ_SPYGLASS, _on_spyglass_examine)
+    bus.subscribe("held_op2", spyglass, _on_spyglass_examine)
     logger.info("Sailing spyglass: held_op1 + held_op2 registered "
-                f"(obj {OBJ_SPYGLASS})")
+                f"(obj {spyglass})")

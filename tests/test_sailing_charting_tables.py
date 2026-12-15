@@ -154,7 +154,7 @@ class PackedChartingTests(unittest.TestCase):
                          {155:94, 156:57, 157:54, 158:65, 159:31, 160:57})
         self.assertEqual(Counter(s.kind for s in data.seas_by_id.values()), {0:70, 1:6, 2:4, 3:1})
         self.assertEqual(len(data.hazard_rows_by_id), 11)
-        self.assertEqual(len(data.tool_rows_by_id), 5)
+        self.assertEqual(len(data.tools_by_slot), 5)
         self.assertEqual(sum(t.repeat_xp for t in data.by_id.values()), 54)
         self.assertEqual(sum(t.secondary_sea_row is not None for t in data.by_id.values()), 33)
         self.assertEqual(sum(t.hazard_row is not None for t in data.by_id.values()), 96)
@@ -272,7 +272,41 @@ class PackedChartingTests(unittest.TestCase):
 
     def test_tool_item_refs(self):
         items = set(self.config_index.group_file_ids[10])
-        for rid in self.data.tool_rows_by_id.values():
-            refs = self.data.tools.field(rid, 2).values
-            self.assertTrue(refs)
-            self.assertTrue(all(item in items for item, in refs))
+        self.assertEqual({slot: tool.items for slot, tool in self.data.tools_by_slot.items()},
+                         {0: (31986,), 1: (31803,), 2: (31805,),
+                          3: (31807,), 4: (7534, 7535)})
+        for slot, tool in self.data.tools_by_slot.items():
+            self.assertEqual(tool.slot, slot)
+            self.assertEqual(tool.name, self.data.tools.scalar(tool.row_id, 0))
+            self.assertTrue(set(tool.items) <= items)
+
+    def test_tool_actions_use_catalog_ids(self):
+        from dataclasses import replace
+        from content.skills.sailing import sailing_cargo_hold as hold
+        from engine.game.inv import get_inv, INV_INVENTORY
+        # A distinct fixture item proves registration and grant use the
+        # catalog rather than a second inline slot->item table.
+        tools = dict(self.data.tools_by_slot)
+        tools[1] = replace(tools[1], items=(1234,))
+        tables = replace(self.data, tools_by_slot=tools)
+        server = SimpleNamespace(sailing_charting_tables=tables, obj_types={})
+        bus = EventBus()
+        sailing_spyglass.register_spyglass(bus, server)
+        self.assertTrue(bus.contains("held_op1", 1234))
+        self.assertFalse(bus.contains("held_op1", 31803))
+        session = SimpleNamespace(username="Fixture", invs={})
+        inv = get_inv(session, INV_INVENTORY)
+        with patch.multiple(hold, mes=Mock(), inv_send=Mock(),
+                            _refresh_side_whitelist=Mock(), _synth_sound=Mock()), \
+                patch("engine.game.inv._STACKABLE", set()):
+            hold._on_tool_op(session, server, sub=1)
+            self.assertEqual(inv[0], (1234, 1))
+            hold._on_tool_op(session, server, sub=4)
+            self.assertEqual((inv[1], inv[2]), ((7534, 1), (7535, 1)))
+            # Unfinished duck/crowbar reclaim is not silently enabled.
+            hold._on_tool_op(session, server, sub=2)
+            self.assertIsNone(inv[3])
+            for i in range(3, inv.size - 1):
+                inv[i] = (995, 1)
+            hold._on_tool_op(session, server, sub=4)
+            self.assertIsNone(inv[inv.size - 1])

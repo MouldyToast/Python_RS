@@ -32,7 +32,7 @@ logger = logging.getLogger("rsprox.sailing.charting")
 
 from api.config import refs
 from api.sailing.ride_context import RideContext
-from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType
+from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
 
 # Bound once from the configured cache at plugin registration, including
 # the shared completion path used by the spyglass's deferred callback.
@@ -49,7 +49,6 @@ _LEGACY_BONUS_GROUPS = frozenset((78, 79, 80))
 # ── Constants ─────────────────────────────────────────────────────
 
 # Captain's log item + interface
-OBJ_SAILING_LOG     = 31986
 IF_SAILING_LOG      = refs.interfaces.sailing_log
 
 # Tab buttons: 935:7 (sailing_menu_frame)
@@ -623,13 +622,16 @@ def register_charting(bus, server):
     if any(chart.view is None for chart in tables.by_id.values()
            if chart.type_table == ChartType.SPYGLASS):
         raise ValueError("Packed chart catalog has no supplemental spyglass views")
+    if set(tables.tools_by_slot) != set(ChartToolSlot):
+        raise ValueError("Packed chart catalog has incomplete tool slots")
     _charting_tables = tables
 
     # ── Captain's log item clicks (inventory held ops) ────────────
     # held_op3 (iop3 = "View-charts") on sailing_log
-    bus.subscribe("held_op3", OBJ_SAILING_LOG, _on_log_iop3)
+    log, = tables.tools_by_slot[ChartToolSlot.LOG].items
+    bus.subscribe("held_op3", log, _on_log_iop3)
     # held_op4 (iop4 = "View-tasks") on sailing_log
-    bus.subscribe("held_op4", OBJ_SAILING_LOG, _on_log_iop4)
+    bus.subscribe("held_op4", log, _on_log_iop4)
 
     # ── Captain's log tab switching (935:7) ───────────────────────
     on_if_button_id(bus, IF_SAILING_LOG, COMP_MENU_FRAME[1],
