@@ -11,6 +11,7 @@ from api.plugins import load_api_plugins
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_looting_bag,
                                     bank_placeholders, bank_settings, bank_storage_popup,
                                     bank_tabs, bank_tutorial, bank_worn, deposit_box,
@@ -56,7 +57,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             components.magic_spellbook_filtermenu,
             components.orbs_worldmap,
             components.orbs_xp_drops,
-            bank.COMP_BANK_ITEMS,
+            bank_item_ops.COMP_BANK_ITEMS,
             bank_tabs.COMP_BANK_TABS,
             (bank.IFACE_BANKMAIN, bank_tabs.COMP_SEARCH),
             *((bank.IFACE_BANKMAIN, child) for child in bank_fillers.COMP_FILLER_MODES),
@@ -69,7 +70,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POPUP_IN),
             (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POTIONSTORE_BUTTON),
             (deposit_box.IFACE_DEPOSITBOX, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE),
-            bank.COMP_SIDE_ITEMS,
+            bank_item_ops.COMP_SIDE_ITEMS,
             bank_looting_bag.COMP_LOOTINGBAG_ITEMS,
             (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_BANKALL),
             (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_DISMISS),
@@ -94,10 +95,10 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
 
         for source, target in (
-            (bank.COMP_BANK_ITEMS, bank_tabs.COMP_BANK_TABS),
+            (bank_item_ops.COMP_BANK_ITEMS, bank_tabs.COMP_BANK_TABS),
             (bank_tabs.COMP_BANK_TABS, bank_tabs.COMP_BANK_TABS),
-            (bank.COMP_BANK_ITEMS, bank.COMP_BANK_ITEMS),
-            (bank.COMP_SIDE_ITEMS, bank.COMP_SIDE_ITEMS),
+            (bank_item_ops.COMP_BANK_ITEMS, bank_item_ops.COMP_BANK_ITEMS),
+            (bank_item_ops.COMP_SIDE_ITEMS, bank_item_ops.COMP_SIDE_ITEMS),
             (bank_worn.COMP_SIDE_WORNOPS, bank_worn.COMP_SIDE_WORNOPS),
             (deposit_box.COMP_BOX_INVENTORY, deposit_box.COMP_BOX_INVENTORY),
         ):

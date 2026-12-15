@@ -12,6 +12,7 @@ from api.player_output.interfaces import InterfaceState, IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, bank_tutorial as tutorial
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, _get_inv, get_inv
@@ -166,10 +167,10 @@ class BankTutorialTests(unittest.TestCase):
         ])
         self.assertIn(encode_if_open_sub(12, 161, 16, 0), self.output[5:])
         self.assertIn(encode_if_open_sub(15, 161, 74, 0), self.output[5:])
-        self.assertIn(encode_if_set_events(*bank.COMP_BANK_ITEMS, 0,
-                      get_inv(self.player, INV_BANK).size - 1, bank._MASK_BANK_ITEMS), self.output[5:])
-        self.assertIn(encode_if_set_events(*bank.COMP_SIDE_ITEMS, 0,
-                      _get_inv(self.player).size - 1, bank._MASK_SIDE_ITEMS), self.output[5:])
+        self.assertIn(encode_if_set_events(*bank_item_ops.COMP_BANK_ITEMS, 0,
+                      get_inv(self.player, INV_BANK).size - 1, bank_item_ops._MASK_BANK_ITEMS), self.output[5:])
+        self.assertIn(encode_if_set_events(*bank_item_ops.COMP_SIDE_ITEMS, 0,
+                      _get_inv(self.player).size - 1, bank_item_ops._MASK_SIDE_ITEMS), self.output[5:])
         self.assertEqual(get_inv(self.player, INV_BANK)[0], (995, 19))
         self.assertEqual(_get_inv(self.player)[0], (385, 1))
         self.assertEqual(_get_inv(self.player)[1], (385, 1))
@@ -188,10 +189,10 @@ class BankTutorialTests(unittest.TestCase):
         self.resume()
         self.assert_exit(PAGE_COUNT - 1)
         # The normal deposit and withdrawal entry points work after Finish.
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(_get_inv(self.player)[0])
         self.assertEqual(get_inv(self.player, INV_BANK)[1], (385, 1))
-        self.click(bank.COMP_BANK_ITEMS, op=2, sub=1)
+        self.click(bank_item_ops.COMP_BANK_ITEMS, op=2, sub=1)
         self.assertEqual(_get_inv(self.player)[0], (385, 1))
         self.assertEqual(_get_inv(self.player)[1], (385, 1))
         self.assertIsNone(get_inv(self.player, INV_BANK)[1])

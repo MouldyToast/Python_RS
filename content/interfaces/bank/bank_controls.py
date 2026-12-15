@@ -10,6 +10,7 @@ from api.bank.bank_storage import MAX_STACK_SIZE
 from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import count_dialog, mes
+from api.script.script_dsl import on_if_button_id
 
 
 # symbols/varbit.sym; basevar `bankinsert`, bit 0 — single-bit.
@@ -163,3 +164,52 @@ def _ops(*nums):
     for n in nums:
         mask |= getattr(IfEvent, f"Op{n}")
     return mask
+
+
+IFACE_BANKMAIN = refs.interfaces.bankmain
+COMP_NOTE = refs.components.bankmain_note.child                 # bankmain:note  "Enable/Disable Notes"
+
+# bankmain:swap_insert.  events=2 (Op1) — no grant.  The .if3's
+# `onop=bankmain_depositall(...)` is a static default that
+# [proc,bankmain_swapinsert] replaces at runtime; that clientscript
+# only flashes the graphic and writes nothing.
+COMP_SWAP_INSERT = refs.components.bankmain_swap_insert.child
+
+# ── quantity buttons ──────────────────────────────────────────────
+# 12:29/31/33/35/37.  ALL FIVE already declare `events=` in
+# bankmain.if3 (2 = Op1; 6 = Op1|Op2 on X), so they need NO grant —
+# adding one would be the Part 4.2 mistake.
+#
+# Mode numbers come from [proc,bankmain_quantity_buttons]'s
+# if_setonop("bankmain_quantity_op(..., N)", $componentN) calls, read
+# against bankmain_init's onload argument order.
+COMP_QUANTITY = {
+    refs.components.bankmain_quantity1.child: 0,     # quantity1
+    refs.components.bankmain_quantity5.child: 1,     # quantity5
+    refs.components.bankmain_quantity10.child: 2,     # quantity10
+    refs.components.bankmain_quantityx.child: 3,     # quantityx
+    refs.components.bankmain_quantityall.child: 4,     # quantityall
+}
+COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
+
+
+def register_handlers(bus):
+    """Register personal-bank quantity buttons and note toggle."""
+    # Quantity buttons.  No grants — all five carry static
+    # `events=` in bankmain.if3 already.
+    for _child, _mode in COMP_QUANTITY.items():
+        on_if_button_id(bus, IFACE_BANKMAIN, _child,
+                        lambda session, op=1, _m=_mode, **_:
+                            _on_quantity_button(session, _m, op))
+
+    # Notes toggle.  events=2 in bankmain.if3 — no grant.
+    on_if_button_id(bus, IFACE_BANKMAIN, COMP_NOTE,
+                    lambda session, **_: _on_note_toggle(session))
+
+
+def register_swap_handler(bus):
+    """Register rearrange mode at its original startup position."""
+    # Swap/insert toggle.  events=2 in bankmain.if3 — no grant.
+    on_if_button_id(bus, IFACE_BANKMAIN, COMP_SWAP_INSERT,
+                    lambda session, op=1, **_:
+                        _on_swap_insert_toggle(session, op))

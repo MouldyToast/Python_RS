@@ -11,6 +11,7 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
@@ -49,7 +50,7 @@ class BankSlotLocksTests(unittest.TestCase):
         self.worn = get_inv(self.player, INV_WORN)
         self.effects = Mock()
         self.enterContext(patch.multiple(
-            bank,
+            bank_item_ops,
             inv_send=self.effects.send, mes=self.effects.message,
         ))
         self.enterContext(patch.multiple(
@@ -148,7 +149,7 @@ class BankSlotLocksTests(unittest.TestCase):
 
     def test_both_inventory_grids_share_examine_lock_and_ignore_behavior(self):
         self.backpack[4] = (SHARK, 1)
-        grids = (bank.COMP_SIDE_ITEMS, deposit_box.COMP_BOX_INVENTORY)
+        grids = (bank_item_ops.COMP_SIDE_ITEMS, deposit_box.COMP_BOX_INVENTORY)
         desc = self.server.entity_defs.objs[SHARK].raw.get("desc") or "It's an item."
         for grid in grids:
             self.click(grid, op=10, sub=4)
@@ -171,7 +172,7 @@ class BankSlotLocksTests(unittest.TestCase):
     def test_bulk_personal_and_box_skip_locked_slots_but_explicit_deposit_does_not(self):
         self.click(slot_locks.COMP_LOCKS_SLOTS, sub=4)
         self.backpack[4], self.backpack[5] = (NOTE, 5), (NOTE, 2)
-        self.click((bank.IFACE_BANKMAIN, bank.COMP_DEPOSIT_INV))
+        self.click((bank.IFACE_BANKMAIN, bank_item_ops.COMP_DEPOSIT_INV))
         self.assertEqual(self.bank[0], (SHARK, 2))
         self.assertEqual(self.backpack[4], (NOTE, 5))
         self.backpack[5] = (NOTE, 3)

@@ -162,7 +162,7 @@ class VenatorBow(RangedWeapon):
 
 class VenatorBowPlugin(PluginScript):
     def startup(self, bus, server):
-        from content.interfaces.bank.bank import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
+        from content.interfaces.bank.bank_item_ops import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
 
         self.server = server
         method = VenatorBow(server)

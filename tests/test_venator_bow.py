@@ -9,6 +9,7 @@ from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.weapon_profile import ranged_profile
 from api.parsers.entity_defs import _parse_config_dump
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank as banking
 from content.items import venator_bow as venator
 from engine.events.event_bus import EventBus
@@ -156,14 +157,14 @@ class VenatorBowTests(unittest.TestCase):
         inv[0] = (venator.ESSENCE, 20)
         module = "content.items.venator_bow."
         with (patch(module + "count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send")):
-            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 1)
+            bank_item_ops.on_main_op(self.player, self.server, bank_item_ops.OP_CONFIGURE_CHARGES, 1)
             self.assertIn("(0 - 6)", prompt.call_args.args[1])
             prompt.call_args.args[2](100)
             self.assertEqual(venator.charges(bank[0]), 6)
             self.assertEqual(item_meta(bank[0])["copy"], 3)
             self.assertIsNone(bank[1])
 
-            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            bank_item_ops.on_main_op(self.player, self.server, bank_item_ops.OP_CONFIGURE_CHARGES, 0)
             prompt.call_args.args[2](0)
         self.assertEqual(bank[0][0], venator.ECHO_VENATOR_BOW_UNCHARGED)
         self.assertEqual(item_meta(bank[0]), {"copy": 3})
@@ -176,12 +177,12 @@ class VenatorBowTests(unittest.TestCase):
         bank[:2] = [(venator.VENATOR_BOW_UNCHARGED, 2), (venator.ESSENCE, 5)]
         module = "content.items.venator_bow."
         with patch(module + "count_dialog") as prompt, patch(module + "mes") as message:
-            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            bank_item_ops.on_main_op(self.player, self.server, bank_item_ops.OP_CONFIGURE_CHARGES, 0)
             prompt.assert_not_called()
             self.assertIn("one venator bow", message.call_args.args[1])
             original = item_stack(venator.VENATOR_BOW_UNCHARGED, 1, {"copy": 8})
             bank[0] = original
-            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            bank_item_ops.on_main_op(self.player, self.server, bank_item_ops.OP_CONFIGURE_CHARGES, 0)
             resume = prompt.call_args.args[2]
             bank[0] = item_stack(venator.VENATOR_BOW_UNCHARGED, 1, {"copy": 9})
             resume(5)
@@ -226,7 +227,7 @@ class VenatorBowTests(unittest.TestCase):
         bank[0] = bow
         module = "content.items.venator_bow."
         with patch(module + "count_dialog") as prompt, patch(module + "mes") as message:
-            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            bank_item_ops.on_main_op(self.player, self.server, bank_item_ops.OP_CONFIGURE_CHARGES, 0)
             prompt.call_args.args[2](0)
             self.assertIn("enough space", message.call_args.args[1])
         self.assertIs(bank[0], bow)

@@ -13,6 +13,7 @@ from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
@@ -224,7 +225,7 @@ class BankPlaceholderTests(unittest.TestCase):
     def test_reopened_bank_reuses_freed_capacity_for_existing_transfers(self):
         self.seed([PLACEHOLDER, COINS], [1, 1], selected=2, capacity=2)
         self.backpack[0] = (1323, 1)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertEqual(self.backpack[0], (1323, 1))
         self.click(RELEASE_ALL)
         self.resume(1)
@@ -233,7 +234,7 @@ class BankPlaceholderTests(unittest.TestCase):
         bank.open_bank(self.player, self.server)
         _flush_varps(self.player)
         self.assert_layout([COINS], [1])
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(self.backpack[0])
         self.assert_layout([COINS, (1323, 1)], [1])
         self.click(GRID, op=2, sub=1)
@@ -246,14 +247,14 @@ class BankPlaceholderTests(unittest.TestCase):
         self.click(GRID, op=2, sub=0)
         self.assert_layout([PLACEHOLDER, COINS], [1])
         self.assertEqual(self.backpack[0], SHARK)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assert_layout([SHARK, COINS], [1])
         self.assertIsNone(self.backpack[0])
         self.click(TOGGLE)
         self.click(GRID, op=10, sub=0)
         self.assert_layout([PLACEHOLDER, COINS], [1])
         self.assertEqual(self.backpack[0], SHARK)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assert_layout([SHARK, COINS], [1])
         self.click(GRID, op=2, sub=0)
         self.assert_layout([COINS], [])

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.bank import bank_transactions
 from api.bank import bank_storage
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
@@ -12,6 +13,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_side_ops, deposit_box, group_storage
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
@@ -207,7 +209,7 @@ class BankSettingsPopupTests(unittest.TestCase):
         self.seed([COINS, SHARK], [1, 1], selected=2)
         varps = self.player.varps
         varps.set_varbit(POTION_UNLOCKED, 1)
-        varps.set_varbit(bank.VARBIT_WITHDRAW_NOTES, 1)
+        varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.flush()
         current = bank_storage.VARBIT_CURRENT_TAB
         prev_parent, current_parent = self.store.defs[PREVIOUS_TAB][0], self.store.defs[current][0]
@@ -215,7 +217,7 @@ class BankSettingsPopupTests(unittest.TestCase):
             self.click(comp, op)
             self.assertEqual(varps.get_varbit(current), 15)
             self.assertEqual(varps.get_varbit(PREVIOUS_TAB), 2)
-            self.assertEqual(varps.get_varbit(bank.VARBIT_WITHDRAW_NOTES), 1)
+            self.assertEqual(varps.get_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES), 1)
             self.assertEqual(bank_storage.current_tab(self.player), 0)
             if comp == POTION:
                 self.assert_varp_packets(prev_parent, current_parent)
@@ -252,7 +254,7 @@ class BankSettingsPopupTests(unittest.TestCase):
         self.click(POPUP_OUT, 3)
         self.assertEqual(bank_storage.current_tab(self.player), 0)
         self.backpack[0] = (1323, 1)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.bank[2], (1323, 1))
         self.click(GRID, op=2, sub=2)

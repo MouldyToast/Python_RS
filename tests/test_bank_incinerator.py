@@ -12,6 +12,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank_worn
 from content.interfaces.bank import bank
 from engine.events.event_bus import EventBus
@@ -200,12 +201,12 @@ class BankIncineratorTests(unittest.TestCase):
     def test_freed_capacity_is_available_to_existing_deposit_withdraw_paths(self):
         self.seed([COINS, SHARK], [], capacity=2)
         self.backpack[0] = (1323, 1)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertEqual(self.backpack[0], (1323, 1))
         self.assert_contents([COINS, SHARK])
         self.click(CONFIRM, sub=2)
         self.assert_contents([COINS])
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(self.backpack[0])
         self.assert_contents([COINS, (1323, 1)])
         self.click(GRID, op=2, sub=1)

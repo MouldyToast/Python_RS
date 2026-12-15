@@ -11,6 +11,7 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, bank_storage_popup
 from content.interfaces.bank import group_storage as banking
 from engine.events.event_bus import EventBus
@@ -35,7 +36,7 @@ class GroupStorageTests(unittest.TestCase):
 
     def setUp(self):
         store = VarbitStore()
-        store.defs[bank.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
+        store.defs[bank_transactions.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
         store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
         store.defs[bank_controls.VARBIT_INSERT_MODE] = (304, 0, 0)
         store.defs[bank_controls.VARBIT_REQUESTED_QUANTITY] = (304, 1, 31)
@@ -136,7 +137,7 @@ class GroupStorageTests(unittest.TestCase):
 
     def test_note_withdrawal_never_leaves_placeholder_or_compacts(self):
         self.storage[3], self.storage[6] = (SHARK, 4), (SHARK, 6)
-        self.player.varps.set_varbit(bank.VARBIT_WITHDRAW_NOTES, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         banking._on_group_grid_op(self.player, self.server, banking.GROUP_OP_ALL, 3)
         self.assertIsNone(self.storage[3])
@@ -147,7 +148,7 @@ class GroupStorageTests(unittest.TestCase):
     def test_partial_withdrawal_warns_after_note_fallback_then_refresh(self):
         self.storage[7] = (6570, 3)  # fire cape has no note
         self.backpack[:27] = [(379, 1)] * 27
-        self.player.varps.set_varbit(bank.VARBIT_WITHDRAW_NOTES, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.withdraw(7, FULL)
         self.assertEqual(self.storage[7], (6570, 2))
         self.assertEqual(self.backpack[27], (6570, 1))
@@ -163,7 +164,7 @@ class GroupStorageTests(unittest.TestCase):
     def test_metadata_withdrawal_preserves_charges_and_note_fallback(self):
         charged = item_stack(1323, 1, {"charges": 17})
         self.storage[7] = charged
-        self.player.varps.set_varbit(bank.VARBIT_WITHDRAW_NOTES, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.withdraw(7, 1)
         self.assertIsNone(self.storage[7])
         self.assertEqual(item_meta(self.backpack[0]), {"charges": 17})
@@ -311,7 +312,7 @@ class GroupStorageTests(unittest.TestCase):
     def test_registered_settings_count_dialogs_and_drag(self):
         bus = self.start_bus()
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_NOTE, op=1)
-        self.assertEqual(self.player.varps.get_varbit(bank.VARBIT_WITHDRAW_NOTES), 1)
+        self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES), 1)
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_SWAP_INSERT, op=1)
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_INSERT_MODE), 1)
         self.click(bus, banking.IFACE_SHARED_BANK, 33, op=1)
@@ -353,11 +354,11 @@ class GroupStorageTests(unittest.TestCase):
 
     def test_personal_and_group_bank_handlers_share_setting_state(self):
         bus = self.start_bus()
-        self.click(bus, bank.IFACE_BANKMAIN, bank.COMP_NOTE, op=1)
-        self.assertEqual(self.player.varps.get_varbit(bank.VARBIT_WITHDRAW_NOTES), 1)
+        self.click(bus, bank.IFACE_BANKMAIN, bank_controls.COMP_NOTE, op=1)
+        self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES), 1)
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_NOTE, op=1)
-        self.assertEqual(self.player.varps.get_varbit(bank.VARBIT_WITHDRAW_NOTES), 0)
-        self.click(bus, bank.IFACE_BANKMAIN, bank.COMP_SWAP_INSERT, op=1)
+        self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES), 0)
+        self.click(bus, bank.IFACE_BANKMAIN, bank_controls.COMP_SWAP_INSERT, op=1)
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_SWAP_INSERT, op=1)
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_INSERT_MODE), 0)
         self.click(bus, bank.IFACE_BANKMAIN, 35, op=1)
@@ -374,8 +375,8 @@ class GroupStorageTests(unittest.TestCase):
         with patch.object(bank_controls, "mes", self.effects.message):
             self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_ITEMS[1],
                        op=banking.GROUP_OP_EXAMINE, sub=0)
-            self.click(bus, bank.IFACE_BANKMAIN, bank.COMP_BANK_ITEMS[1],
-                       op=bank.OP_EXAMINE_BANK, sub=0)
+            self.click(bus, bank.IFACE_BANKMAIN, bank_item_ops.COMP_BANK_ITEMS[1],
+                       op=bank_item_ops.OP_EXAMINE_BANK, sub=0)
         self.assertEqual(self.effects.mock_calls, [
             call.message(self.player, self.server.entity_defs.objs[SHARK].raw.get("desc") or "It's an item."),
         ] * 2)

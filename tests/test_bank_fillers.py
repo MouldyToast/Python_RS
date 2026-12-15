@@ -13,6 +13,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
+from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, bank_fillers as fillers
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
@@ -214,7 +215,7 @@ class BankFillerTests(unittest.TestCase):
         self.seed([FILLER, SHARK, COINS], [1, 1], selected=2)
         callback = Mock()
         for op in range(1, 12):
-            self.bus.subscribe(bank.BANK_ITEM_OP_EVENT, EventBus.compose_key(FILLER[0], op), callback)
+            self.bus.subscribe(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_key(FILLER[0], op), callback)
         for op in (1, 2, 3, 4, 5, 6, 9, 10):
             self.click(GRID, op=op, sub=0)
             self.assertEqual(self.output, [])
@@ -283,7 +284,7 @@ class BankFillerTests(unittest.TestCase):
         # No reopen/repair pass: an immediately following deposit uses the
         # free slot, and withdrawing it restores the same packed bank.
         self.backpack[0] = (1323, 1)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(self.backpack[0])
         self.assert_contents([SHARK, COINS, (1323, 1)], [1])
         self.click(GRID, op=2, sub=2)
@@ -359,11 +360,11 @@ class BankFillerTests(unittest.TestCase):
         self.select(0)
         self.fill()
         self.assert_contents([COINS, FILLER], [])
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertEqual(self.backpack[0], SHARK)
         self.assert_contents([COINS, FILLER], [])
         self.click(GRID, op=CLEAR_ONE, sub=1)
-        self.click(bank.COMP_SIDE_ITEMS, op=2, sub=0)
+        self.click(bank_item_ops.COMP_SIDE_ITEMS, op=2, sub=0)
         self.assertIsNone(self.backpack[0])
         self.assert_contents([COINS, SHARK], [])
         self.click(GRID, op=2, sub=1)

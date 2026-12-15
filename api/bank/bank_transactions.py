@@ -230,7 +230,7 @@ def withdraw(session, server, slot, count, placehold=False):
 
     Neither the isPlaceholder nor the bank-filler branch is here:
     rsmod tests both before the op switch, so they live in
-    _on_main_op where a click is intercepted for every op.
+    bank_item_ops.on_main_op where a click is intercepted for every op.
     """
     bank = get_inv(session, INV_BANK)
     backpack = _get_inv(session)

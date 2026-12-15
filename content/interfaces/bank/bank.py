@@ -5,10 +5,10 @@ content/interfaces/bank/bank.py — opening the bank.
  content/generic/locs/banks/BankBooth.kt +
  content/generic/npcs/banker/Banker.kt]
 
-Deliverable 2 of the bank arc: interfaces 12 (bankmain) and 15
-(bankside) open as a main/side pair and inv 95 is transmitted.
-Item ops, IF_SETEVENTS grants, tabs and the capacity text are
-Deliverables 3 and 4.
+This module coordinates opening/closing interfaces 12 (bankmain) and
+15 (bankside), capacity text, and registration of each bank feature.
+Item operations and feedback live in bank_item_ops, shared controls
+in bank_controls, and item mutation in api.bank.
 
 TRIGGER
     rsmod hooks the `bank_booth` content group (onOpLoc2) and a
@@ -30,10 +30,8 @@ DIVERGENCES FROM RSMOD
     - No onIfOpen event exists here, so the handler opens the pair and
       then transmits rather than transmitting from a side-open hook.
       Same wire order, different mechanism.
-    - No stopInvTransmit on close: inv_send is a one-shot full send and
-      there is no transmit state to stop.  The client can go stale if
-      the bank changes while open; Deliverable 4's per-op resend covers
-      it.
+    - inv_send uses tracked container transmissions; the close handler
+      stops inv 95 and the next open sends a full snapshot.
     - colour/transparency is (-1, -2), matching rsmod's openBank() in
       content/interfaces/bank/PlayerExtensions.kt.  NOT (-1, -1): the
       transparency argument is not cosmetic, it SIZES the modal slot.
@@ -73,34 +71,27 @@ import logging
 from functools import partial
 
 from api.config import refs
-from api.bank import bank_item_forms, bank_storage, bank_transactions
-from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
+from api.bank import bank_storage
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
 )
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import PluginScript
 from engine.game.inv import (INV_BANK, INV_WORN, _get_inv, get_inv,
                              inv_send, inv_send_stop)
-from api.player_output.interfaces import IfEvent, pack_combined
+from api.player_output.interfaces import pack_combined
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (count_dialog,
-                                      if_open_main_side_pair,
-                                      if_set_events, if_set_text, mes,
+from api.player_output.ui_api import (if_open_main_side_pair, if_set_text,
                                       run_client_script)
-from api.script.script_dsl import (on_if_button_id, on_if_close_id,
+from api.script.script_dsl import (on_if_close_id,
                                    on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import (bank_fillers, bank_incinerator, bank_looting_bag,
+from . import (bank_controls, bank_fillers, bank_incinerator, bank_item_ops, bank_looting_bag,
                bank_placeholders, bank_reorder, bank_settings, bank_side_ops,
                bank_side_view, bank_storage_popup, bank_tabs, bank_tutorial, bank_worn,
                deposit_box, group_storage, slot_locks)
 from .bank_controls import (
-    CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH,
-    VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
-    _ALL, _DIALOG_TITLE, _OP_EXAMINE_SIDE, _OP_SLOTS, _WITHDRAW_FIXED, _examine,
-    _last_x_qty, _leftclick_qty, _on_note_toggle, _on_quantity_button,
-    _on_swap_insert_toggle, _ops,
+    CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, _OP_SLOTS,
 )
 
 logger = logging.getLogger("rsprox.content.bank")
@@ -109,27 +100,8 @@ logger = logging.getLogger("rsprox.content.bank")
 IFACE_BANKMAIN = refs.interfaces.bankmain
 IFACE_BANKSIDE = refs.interfaces.bankside
 
-# symbols/component.sym.  All three are `type=layer` with no static
-# `events=` in the .if3 — dynamic containers whose children are
-# cc_create'd at runtime, so every one needs a grant.
-COMP_BANK_ITEMS = refs.components.bankmain_items     # bankmain:items   — the bank grid
-COMP_SIDE_ITEMS = refs.components.bankside_items      # bankside:items   — backpack grid
-
-# Bulk deposit buttons.  All three declare events=2 in bankmain.if3,
-# so they send without a grant.
-#   12:45 depositcontainers "Empty containers" — looting bag / rune
-#         pouch, out of scope.
-COMP_NOTE = refs.components.bankmain_note.child                 # bankmain:note  "Enable/Disable Notes"
-COMP_DEPOSIT_INV = refs.components.bankmain_depositinv.child          # bankmain:depositinv  "Deposit inventory"
-
 # rsmod bank_components.confirmation_overlay_target = "bankmain:popup".
 COMP_POPUP = refs.components.bankmain_popup         # bankmain:popup
-
-# bankmain:swap_insert.  events=2 (Op1) — no grant.  The .if3's
-# `onop=bankmain_depositall(...)` is a static default that
-# [proc,bankmain_swapinsert] replaces at runtime; that clientscript
-# only flashes the graphic and writes nothing.
-COMP_SWAP_INSERT = refs.components.bankmain_swap_insert.child
 
 # Header fraction: occupied (12:5) / line (12:6) / capacity (12:8).
 # 12:5 is set CLIENT-side by [proc,bankmain_finishbuilding]
@@ -142,40 +114,6 @@ COMP_TOOLTIP = refs.components.bankmain_tooltip            # bankmain:tooltip
 # rsmod ClientScripts.tooltip:
 #   runClientScript(1495, text, container.packed, tooltip.packed)
 CS2_TOOLTIP = refs.client_scripts.bank_capacity_explanation
-
-# bankmain:items — ops 1..11.  ONE WIDER THAN RSMOD, which grants
-# Op1..Op10: rev 239's [proc,script669] + [proc,bankmain_drawitem] put
-# Configure-Charges at 9, Placeholder at 10 and Examine at **11**.
-# Verified not to be a cc_setop/wire offset: [proc,inventory_setophelds]
-# uses cc_setop(10,"Examine") and combat_equipment_ops.BUTTON_OP_EXAMINE
-# is 10, so the numbering is 1:1.
-#
-# Configure-Charges is dispatched to the clicked item's plugin.
-_MASK_BANK_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
-                    | IfEvent.Depth2 | IfEvent.DragTarget)
-
-# bankside:items — ops 1..10 per [proc,bankside_drawitem].  Matches
-# rsmod's sideInvOp exactly, Depth1 (NOT Depth2 — the handover omits
-# this).
-_MASK_SIDE_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-                    | IfEvent.Depth1 | IfEvent.DragTarget)
-
-# ── quantity buttons ──────────────────────────────────────────────
-# 12:29/31/33/35/37.  ALL FIVE already declare `events=` in
-# bankmain.if3 (2 = Op1; 6 = Op1|Op2 on X), so they need NO grant —
-# adding one would be the Part 4.2 mistake.
-#
-# Mode numbers come from [proc,bankmain_quantity_buttons]'s
-# if_setonop("bankmain_quantity_op(..., N)", $componentN) calls, read
-# against bankmain_init's onload argument order.
-COMP_QUANTITY = {
-    refs.components.bankmain_quantity1.child: 0,     # quantity1
-    refs.components.bankmain_quantity5.child: 1,     # quantity5
-    refs.components.bankmain_quantity10.child: 2,     # quantity10
-    refs.components.bankmain_quantityx.child: 3,     # quantityx
-    refs.components.bankmain_quantityall.child: 4,     # quantityall
-}
-COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
 
 def _grant_bank_events(session, bank, backpack):
     """[rsmod BankOpenScript.setBankIfEvents]
@@ -195,10 +133,7 @@ def _grant_bank_events(session, bank, backpack):
     `end = range.last`) and the existing _EVENT_TABLE rows.  Both wire
     fields are 16-bit, so 1409 is comfortably in range.
     """
-    if_set_events(session, COMP_BANK_ITEMS,
-                  0, bank.size - 1, _MASK_BANK_ITEMS)
-    if_set_events(session, COMP_SIDE_ITEMS,
-                  0, backpack.size - 1, _MASK_SIDE_ITEMS)
+    bank_item_ops.grant_events(session, bank, backpack)
     bank_tabs.grant_events(session, bank)
 
     bank_worn.grant_events(session, backpack)
@@ -212,220 +147,8 @@ def _grant_bank_events(session, bank, backpack):
     #   bankmain:dropdown_content
 
 
-def _send_transfer_feedback(session, server, result, source):
-    """Publish transaction messages and inventory refreshes in their original order."""
-    for message in result.messages:
-        mes(session, message)
-    if result.resync_source:
-        inv_send(session, source)
-    elif result.refresh_both:
-        inv_send(session, result.backpack)
-        inv_send(session, result.bank)
-        bank_side_ops.refresh_side_ops(session, server)
-
-
-def deposit(session, server, slot, count):
-    """Deposit from a clicked backpack slot, then send its usual feedback."""
-    result = bank_transactions.deposit(session, server, slot, count)
-    _send_transfer_feedback(session, server, result, result.backpack)
-
-
-def deposit_all(session, server, from_inv):
-    """Bulk deposit from the supplied inventory; callers handle inventory sends."""
-    moved, error = bank_transactions.deposit_all(session, server, from_inv)
-    if error is not None:
-        mes(session, error)
-    return moved
-
-
-def _on_deposit_inventory(session, server):
-    """[rsmod BankInvScript.depositInv]"""
-    backpack = _get_inv(session)
-    if not deposit_all(session, server, backpack):
-        return
-    inv_send(session, backpack)
-    inv_send(session, get_inv(session, INV_BANK))
-    bank_side_ops.refresh_side_ops(session, server)
-
-
-# Op -> deposit quantity.  [proc,bankside_drawitem], confirmed by the
-# Deliverable 3 click experiment (left-click arrived as op 2).
-#   1  View/Configure  — containers only, client-side, no server op
-#   7  Deposit-X       — needs the count dialog, deferred
-#   9  extra op        — needs setBanksideExtraOps varps, deferred
-_DEPOSIT_FIXED = {3: 1, 4: 5, 5: 10, 8: _ALL}
-
-
-def _prompted_deposit(session, server, slot, amount):
-    """Resume of the Deposit-X dialog.
-
-    The slot is re-read inside deposit(), so a bank change while the
-    dialog was open cannot move the wrong item — same guarantee rsmod
-    gets from re-reading `inventory[slot]` after its coroutine resumes.
-    The obj could still have CHANGED in that slot; rsmod doesn't check
-    that either.
-    """
-    amount = max(0, int(amount))
-    session.varps.set_varbit(VARBIT_REQUESTED_QUANTITY, amount)
-    if amount > 0:
-        deposit(session, server, slot, amount)
-
-
-def _prompted_withdraw(session, server, slot, amount):
-    """Resume of the Withdraw-X dialog."""
-    amount = max(0, int(amount))
-    session.varps.set_varbit(VARBIT_REQUESTED_QUANTITY, amount)
-    if amount > 0:
-        withdraw(session, server, slot, amount)
-
-
-def _on_side_op(session, server, equip_ctx, op, sub):
-    """[rsmod BankInvScript.sideInvOp]"""
-    if op == _OP_EXAMINE_SIDE:
-        # [proc,bankside_drawitem] relabels op 10 Lock-slot/Unlock-slot
-        # when ~script7795 holds, so the same wire op means two things.
-        if slot_locks._locking_active(session):
-            slot_locks._toggle_slot_lock(session, sub)
-            return
-        _examine(session, server, _get_inv(session), sub)
-        return
-    if op == 2:
-        deposit(session, server, sub, _leftclick_qty(session))
-        return
-    if op == 6:
-        deposit(session, server, sub, _last_x_qty(session))
-        return
-    if op == 7:                       # Deposit-X
-        # rsmod stores the input in lastQtyInput but does NOT change
-        # the quantity mode — only the X button does that.
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda n, _s=session, _sv=server, _slot=sub:
-                         _prompted_deposit(_s, _sv, _slot, n))
-        return
-    if op == 9:                       # the extra op — Wear / Eat / Drink
-        bank_side_ops.on_side_extra_op(session, server, equip_ctx, sub)
-        return
-    count = _DEPOSIT_FIXED.get(op)
-    if count is None:
-        logger.info(f"[{session.username}] bank: unhandled side op "
-                    f"{op} sub={sub}")
-        return
-    deposit(session, server, sub, count)
-
-
-def withdraw(session, server, slot, count, placehold=False):
-    """Withdraw from a clicked bank slot, then send its usual feedback."""
-    result = bank_transactions.withdraw(session, server, slot, count, placehold)
-    _send_transfer_feedback(session, server, result, result.bank)
-
-
-# Op -> withdraw quantity.  [proc,script669], ops 1-8 identical in
-# rsmod's mainInvWithdraw.  Ops 1/5/7/8 depend on runtime state and
-# are resolved in the dispatcher.
-#   6   Withdraw-X          — needs the count dialog, deferred
-#   9   Configure-Charges   — out of scope (rsmod reads 9 as
-#                             all+placeholder; rev 239 disagrees)
-#   10  Placeholder         — handled in _on_main_op: withdraw all
-#                             with placehold=True
-# _WITHDRAW_FIXED lives in bank_controls and is shared with group storage.
-
-# [proc,script669] cc_setop(10, "Placeholder"), gated on
-# %bank_leaveplaceholders = 0.  rsmod's equivalent is Op9
-# (BankInvScript.kt:163) — the same one-op offset that moved Examine
-# from 10 to 11.
-OP_PLACEHOLDER_BANK = 10
-
-# Rev-239 [proc,bankmain_drawitem] puts Examine at 11, one further out
-# than rsmod's Op10, because rev 239 inserted Configure-Charges at 9,
-# pushing Placeholder to 10 and Examine to 11.  CONFIRMED by click —
-# rsmod's mainInvOp table is a revision behind for this grid.
-OP_EXAMINE_BANK = 11
-OP_CONFIGURE_CHARGES = 9
-BANK_ITEM_OP_EVENT = "bank:item-op"
-
-
 def is_bank_open(session):
     return IFACE_BANKMAIN in (getattr(session, "open_modal_ifaces", None) or ())
-
-
-def _on_main_op(session, server, op, sub):
-    """[rsmod BankInvScript.mainInvOp]"""
-    bank = get_inv(session, INV_BANK)
-
-    if op == OP_EXAMINE_BANK:
-        _examine(session, server, bank, sub)
-        return
-
-    entry = bank[sub] if 0 <= sub < bank.size else None
-    if entry is None:
-        inv_send(session, bank)
-        return
-
-    # rsmod tests isPlaceholder BEFORE the op switch
-    # (BankInvScript.kt:124-127), so ANY op on a placeholder clears
-    # the slot — left-click, Withdraw-5, All-but-1 alike.  Examine is
-    # already handled above, matching rsmod's mainInvOp, which routes
-    # Op10 to objExamine before it reaches mainInvWithdraw.
-    #
-    # Reaching withdraw() with a placeholder would be a silent no-op
-    # instead: held is 0, so min(count, held) is 0 and it returns
-    # before touching anything.
-    if bank_item_forms.is_placeholder(server, entry[0]):
-        bank[sub] = None
-        bank_storage.bank_slot_freed(session, bank, sub)
-        inv_send(session, bank)
-        return
-
-    # rsmod tests this immediately after isPlaceholder and above the
-    # op switch (BankInvScript.kt:127-136), so every op other than
-    # these two is a no-op on a filler.  Examine is unaffected — it is
-    # handled before we get here.
-    if bank_fillers._is_filler(entry[0]):
-        bank_fillers.on_item_op(session, server, bank, op, sub)
-        return
-
-    bus = getattr(server, "bus", None)
-    if bus is not None and bus.publish(
-            BANK_ITEM_OP_EVENT, EventBus.compose_key(entry[0], op),
-            session=session, bank=bank, slot=sub, item=entry):
-        return
-
-    held = entry[1]
-
-    if op == 6:                       # Withdraw-X
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda n, _s=session, _sv=server, _slot=sub:
-                         _prompted_withdraw(_s, _sv, _slot, n))
-        return
-
-    if op == 1:
-        count = _leftclick_qty(session)
-    elif op == 5:
-        count = _last_x_qty(session)
-    elif op == 7:                     # All
-        count = held
-    elif op == 8:                     # All-but-1
-        count = held - 1
-    elif op == OP_PLACEHOLDER_BANK:   # 10 — withdraw all, leave one
-        # [proc,script669]:
-        #     if (%bank_leaveplaceholders = 0) {
-        #         cc_setop(10, "Placeholder");
-        #     }
-        # so this op only appears while the toggle is OFF; with it on,
-        # every withdrawal places one and the menu entry is redundant.
-        withdraw(session, server, sub, held, placehold=True)
-        return
-    else:
-        count = _WITHDRAW_FIXED.get(op)
-
-    if count is None:
-        logger.info(
-            f"[{session.username}] bank: UNHANDLED main op {op} "
-            f"sub={sub}. If that was 'Examine', set OP_EXAMINE_BANK = "
-            f"{op} (currently {OP_EXAMINE_BANK}).")
-        return
-
-    withdraw(session, server, sub, count)
 
 
 def _send_capacity(session):
@@ -525,9 +248,9 @@ def _on_bank_close(session):
 def _deposit_box_actions():
     """Bind the existing shared operations without a reverse interface import."""
     return deposit_box.DepositBoxActions(
-        deposit=deposit,
-        deposit_inventory=_on_deposit_inventory,
-        deposit_worn=partial(bank_worn.on_deposit_worn, deposit_all=deposit_all),
+        deposit=bank_item_ops.deposit,
+        deposit_inventory=bank_item_ops.on_deposit_inventory,
+        deposit_worn=partial(bank_worn.on_deposit_worn, deposit_all=bank_item_ops.deposit_all),
         worn_slot_op=partial(bank_worn.on_worn_slot_op,
                              refresh_side_ops=bank_side_ops.refresh_side_ops),
         side_extra_op=bank_side_ops.on_side_extra_op,
@@ -562,33 +285,9 @@ class BankOpenScript(PluginScript):
                               lambda session, _s=server, **_:
                                   open_bank(session, _s))
 
-        # bankside:items — deposit.  IF_BUTTONX carries the obj id as
-        # well as the sub, but _handle_if_button does not forward it
-        # (player_input_process.py:190 passes only op and sub).  Not
-        # needed — deposit reads the server's own slot, so the client's
-        # claim is never trusted — but it does mean we cannot detect a
-        # desync and resend.  Worth wiring through if ghost items ever
-        # show up.
-        on_if_button_id(bus, IFACE_BANKSIDE, COMP_SIDE_ITEMS[1],
-                        lambda session, op=1, sub=-1, _s=server,
-                        _c=equip_ctx, **_:
-                            _on_side_op(session, _s, _c, op, sub))
+        bank_item_ops.register_grid_handlers(bus, server, equip_ctx)
 
-        # bankmain:items — withdraw.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_BANK_ITEMS[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_main_op(session, _s, op, sub))
-
-        # Quantity buttons.  No grants — all five carry static
-        # `events=` in bankmain.if3 already.
-        for _child, _mode in COMP_QUANTITY.items():
-            on_if_button_id(bus, IFACE_BANKMAIN, _child,
-                            lambda session, op=1, _m=_mode, **_:
-                                _on_quantity_button(session, _m, op))
-
-        # Notes toggle.  events=2 in bankmain.if3 — no grant.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_NOTE,
-                        lambda session, **_: _on_note_toggle(session))
+        bank_controls.register_handlers(bus)
 
         bank_settings.register_handlers(bus, server, bank_side_ops.refresh_side_ops)
 
@@ -599,12 +298,9 @@ class BankOpenScript(PluginScript):
 
         bank_reorder.register_handlers(bus, server, bank_side_ops.refresh_side_ops)
 
-        # Swap/insert toggle.  events=2 in bankmain.if3 — no grant.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_SWAP_INSERT,
-                        lambda session, op=1, **_:
-                            _on_swap_insert_toggle(session, op))
+        bank_controls.register_swap_handler(bus)
 
-        bank_worn.register_handlers(bus, server, equip_ctx, deposit=deposit,
+        bank_worn.register_handlers(bus, server, equip_ctx, deposit=bank_item_ops.deposit,
                                     refresh_side_ops=bank_side_ops.refresh_side_ops)
         bank_reorder.register_worn_handler(bus, server, bank_side_ops.refresh_side_ops)
 
@@ -621,13 +317,11 @@ class BankOpenScript(PluginScript):
         on_if_close_id(bus, IFACE_BANKMAIN,
                        lambda session, **_: _on_bank_close(session))
 
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_DEPOSIT_INV,
-                        lambda session, _s=server, **_:
-                            _on_deposit_inventory(session, _s))
+        bank_item_ops.register_deposit_handler(bus, server)
         bank_worn.register_deposit_handler(bus, server, equip_ctx,
-                                           deposit_all=deposit_all)
+                                           deposit_all=bank_item_ops.deposit_all)
 
-        bank_looting_bag.register_handlers(bus, server, deposit_all=deposit_all)
+        bank_looting_bag.register_handlers(bus, server, deposit_all=bank_item_ops.deposit_all)
 
         # ── storage popup tab + tutorial ─────────────────────────
         # Preserve the original order; the tutorial owns its button
@@ -642,6 +336,6 @@ class BankOpenScript(PluginScript):
         logger.info("BankOpenScript: 'Bank' op registered on loc and "
                     "npc slots 1-5 (booths use op2, bankers op3); "
                     "deposit on 15:3, withdraw on 12:12 "
-                    f"(examine op {OP_EXAMINE_BANK}, confirmed by "
+                    f"(examine op {bank_item_ops.OP_EXAMINE_BANK}, confirmed by "
                     f"click); side-op masks on varps "
                     f"{bank_side_ops.VARP_IF2_WEAR}/{bank_side_ops.VARP_IF3_CONSUMABLE}")
