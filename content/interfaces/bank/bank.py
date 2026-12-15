@@ -70,6 +70,7 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 """
 
 import logging
+from functools import partial
 
 from api.config import refs
 from api.bank import bank_item_forms, bank_storage, bank_transactions
@@ -78,7 +79,7 @@ from api.bank.bank_transactions import (
 )
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
-    TAB_ALL, TAB_LAST, TAB_POTIONSTORE, VARBIT_CURRENT_TAB,
+    TAB_ALL, TAB_LAST, VARBIT_CURRENT_TAB,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (INV_BANK, INV_INVENTORY, INV_LOOTING_BAG,
@@ -94,8 +95,9 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_if_drag, on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import (bank_fillers, bank_incinerator, bank_tutorial, deposit_box,
-               group_storage, slot_locks)
+from . import (bank_fillers, bank_incinerator, bank_settings,
+               bank_storage_popup, bank_tutorial, deposit_box, group_storage,
+               slot_locks)
 from .bank_controls import (
     CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
     VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
@@ -246,44 +248,6 @@ TAB_MAIN = 10
 TAB_OTHER_FIRST = 11
 TAB_OTHER_LAST = 19
 
-# ── storage popup tab ─────────────────────────────────────────────
-# [proc,script9219] builds the whole popup tab client-side, gating on
-# ~is_group_iron and %mm_potion_storage_unlocked, and binds
-# if_setonop("script9220(...)") to 12:52 and 12:124.  script9220 opens
-# with `if ($int4 ! 1) { return; }` where $int4 is event_op, so the
-# ONLY ops it handles are the two op1s.  Everything else on these
-# components reaches the server.
-#
-# These carry static events in bankmain.if3 (14, 2, 2) — no
-# grants.  Legacy events is sum(2**op): 14 = op1|op2|op3.
-COMP_POPUP_OUT = refs.components.bankmain_popup_button_out.child             # bankmain:popup_button_out    events=14
-COMP_POPUP_IN = refs.components.bankmain_popup_button_in.child             # bankmain:popup_button_in     events=2
-COMP_POTIONSTORE_BUTTON = refs.components.bankmain_potionstore_button.child   # bankmain:potionstore_button  events=2
-
-# [proc,script9219]'s labels on 12:52:
-#   1 "Open storage tab"  2 "Group Storage"  3 "Potion Storage"
-# Op1 mirrors a client action; 2 and 3 are shortcuts that skip opening
-# the tab and have no client handler at all.
-OP_POPUP_GIM = 2
-OP_POPUP_POTIONSTORE = 3
-
-# symbols/varbit.sym; basevar bank_extratab, bits 20-22.
-# [clientscript,script9220] writes it — 1 from popup_button_out, 0
-# from popup_button_in.  CLIENT-owned, and one of the three entries in
-# the shared-varp clobber table: bank_extratab also carries bank_tab_9
-# (bits 0-12) and bank_setting_forget_popup (bit 23), and
-# flush_changed sends the whole varp.  Mirroring is what stops a tab-9
-# resize from collapsing the popup tab under the player.
-VARBIT_POPUP_TAB_OPEN = refs.varbits.bank_popuptab_open
-
-# basevar potionstore_base_var_1, bits 1-4.
-# [clientscript,bankmain_switchtab] stores the outgoing tab here on
-# the way into tab 15 and reads it back on the way out.
-VARBIT_POTIONSTORE_PREV_TAB = refs.varbits.potionstore_previous_tab
-# basevar mm_rewards_transmit, bit 0.  [proc,potionstore_button_init]
-# hides 12:126 and clears its op when this is 0, so the button only
-# exists once the Mahogany Homes reward is unlocked.
-VARBIT_POTIONSTORE_UNLOCKED = refs.varbits.mm_potion_storage_unlocked
 # bankmain:items — ops 1..11.  ONE WIDER THAN RSMOD, which grants
 # Op1..Op10: rev 239's [proc,script669] + [proc,bankmain_drawitem] put
 # Configure-Charges at 9, Placeholder at 10 and Examine at **11**.
@@ -314,46 +278,6 @@ _MASK_TAB_MAIN = _ops(1, 7) | IfEvent.DragTarget
 # 3B; until then _on_tab_op logs them.
 _MASK_TAB_OTHER = _ops(1, 6, 7) | IfEvent.Depth1 | IfEvent.DragTarget
 
-
-# ── settings toggles ──────────────────────────────────────────────
-# 12:130 .. 12:139.  [clientscript,script1428] wires all ten at
-# bankmain load with
-#     if_setonop("script<N>(event_op, $component, cc_getid)", $comp)
-# and every one of the ten script<N> bodies is the same three lines:
-#     if ($int0 ! 1) { return; }
-#     %<varbit> = calc(1 - %<varbit>);
-#     ~<redraw>($component);
-# The CLIENT owns the value and relabels the button itself.  Same
-# shape as COMP_NOTE — see _on_note_toggle for why a one-component
-# toggle can be mirrored by flipping the server's own copy.
-#
-# All ten are single-bit in dump.varbit (startbit == endbit), so
-# `1 - x` and `0 if current else 1` are the same operation.
-# All ten carry events=2 (Op1) in bankmain.if3 — NO grant.
-#
-# rsmod BankSettingsScript.kt:47-51 has only the first five; the
-# other five post-date it and come from the rev-239 CS2.
-COMP_SETTING_TOGGLES = {
-    refs.components.bankmain_incinerator_toggle.child: refs.varbits.bank_showincinerator,
-    refs.components.bankmain_banktut_toggle.child: refs.varbits.bank_hidebanktut,
-    refs.components.bankmain_sideops_toggle.child: refs.varbits.bank_hidesideops,
-    refs.components.bankmain_bankops_toggle.child: refs.varbits.bank_bankops_toggle_on,
-    refs.components.bankmain_depositinv_toggle.child: refs.varbits.bank_hidedepositinv,
-    refs.components.bankmain_depositworn_toggle.child: refs.varbits.bank_hidedepositworn,
-    refs.components.bankmain_depositcontainers_toggle.child: refs.varbits.bank_hidedepositcontainers,
-    refs.components.bankmain_popup_tab_forgetpos.child: refs.varbits.bank_setting_forget_popup,
-    refs.components.bankmain_depositpotion_toggle.child: refs.varbits.bank_depositpotion,
-    refs.components.bankmain_chuggingbarrel_toggle.child: refs.varbits.bank_chugging_fill_open,
-}
-
-# The only toggle that does more than mirror.  rsmod's
-# toggleInvItemOptions (BankSettingsScript.kt:79-82) flips the var
-# then re-runs setBanksideExtraOps.
-COMP_SIDEOPS_TOGGLE = refs.components.bankmain_sideops_toggle.child
-
-# Gates withdraw op 9 (Configure-Charges), which is not implemented.
-# Mirrored so the read is ready when it is.
-VARBIT_BANKOPS_ON = refs.varbits.bank_bankops_toggle_on
 
 # ── quantity buttons ──────────────────────────────────────────────
 # 12:29/31/33/35/37.  ALL FIVE already declare `events=` in
@@ -448,40 +372,6 @@ def _on_release_placeholders(session, server, op):
         "<col=0dc10d>Release them all</col>",
         lambda ok, _s=session, _sv=server:
             _release_placeholders(_s, _sv, ok))
-
-
-def _on_setting_toggle(session, server, child, varbit, op):
-    """[rsmod BankSettingsScript.kt:47-51 + toggleInvItemOptions]
-
-    One handler for all ten.  The client has ALREADY flipped the
-    varbit and relabelled the button — script1428's op scripts do
-    `%<varbit> = calc(1 - %<varbit>)` with no server round trip — so
-    this mirrors it, exactly as _on_note_toggle does for bankcert.
-
-    The op gate mirrors the CS2's own `if ($int0 ! 1) { return; }`.
-    It is belt-and-braces: events=2 grants Op1 alone, so nothing else
-    can arrive.
-
-    Echoing the varbit back is what makes the setting persist — it
-    rides the varps map into the save file — and is harmless for the
-    bit itself, which the client already holds.  See the shared-varp
-    note below for the cost of echoing the whole varp.
-    """
-    if op != 1:
-        return
-    current = session.varps.get_varbit(varbit)
-    session.varps.set_varbit(varbit, 0 if current else 1)
-
-    # rsmod toggleInvItemOptions re-runs setBanksideExtraOps after the
-    # flip.  The masks themselves do NOT depend on the varbit —
-    # PlayerExtensions.kt:38-83 has no gate, and the suppression lives
-    # in [proc,bankside_extraop]'s opening
-    #     if (%bank_hidesideops = 1) { return(""); }
-    # — so this is a refresh, not a recompute.  Kept because rsmod
-    # does it and because it costs nothing: set_varp only marks dirty
-    # on an actual change.
-    if child == COMP_SIDEOPS_TOGGLE:
-        _refresh_side_ops(session, server)
 
 
 # ── bankside extra ops ────────────────────────────────────────────
@@ -1700,113 +1590,6 @@ def _on_drag_side_grid(session, server, sel_sub, tgt_sub, sel_obj):
     _refresh_side_ops(session, server)
 
 
-# ── storage popup tab ─────────────────────────────────────────────
-
-def _on_popup_tab_toggle(session, value, op):
-    """Op1 on 12:52 popup_button_out / 12:124 popup_button_in.
-
-    [clientscript,script9220] has already written %bank_popuptab_open
-    and re-hidden the three components; it takes the value as a bound
-    argument, 1 from popup_button_out and 0 from popup_button_in.
-    This mirrors the write.
-
-    The mirror matters more here than for the other client-owned bits.
-    bank_popuptab_open shares varp bank_extratab with bank_tab_9 and
-    bank_setting_forget_popup, and flush_changed sends the whole
-    32-bit varp — so without a mirror the next tab-9 resize sends
-    bits 20-22 as zero and collapses the popup tab under the player.
-    """
-    if op != 1:
-        return
-    session.varps.set_varbit(VARBIT_POPUP_TAB_OPEN, value)
-
-
-def _select_potionstore(session):
-    """[clientscript,bankmain_switchtab]'s tab-15 branch, mirrored:
-
-        if (%bank_currenttab = 15 & $int14 = 15) {
-            $int14 = %potionstore_previous_tab;
-        }
-        ...
-        if ($int14 = 15) { %potionstore_previous_tab = %bank_currenttab; }
-        %bank_currenttab = $int14;
-
-    Keeping the server's copy of bank_currenttab in step is not
-    cosmetic.  It lives on varp bankcert bits 4-7 alongside
-    bank_withdrawnotes, and flush_changed resends the whole varp — so
-    a stale copy drags the client back out of the potion store the
-    next time the note toggle flips.
-
-    Placement is unaffected: bank_storage.current_tab still folds 15 to TAB_ALL,
-    which is deliberate.  The potion store's CONTENTS are ~120
-    potionstore_* varbits driven by if_setonvartransmit on 12:58 and
-    are not implemented — this is the tab plumbing only.
-    """
-    current = session.varps.get_varbit(VARBIT_CURRENT_TAB)
-    if current == TAB_POTIONSTORE:
-        prev = session.varps.get_varbit(VARBIT_POTIONSTORE_PREV_TAB)
-        session.varps.set_varbit(
-            VARBIT_CURRENT_TAB,
-            prev if TAB_ALL <= prev <= TAB_LAST else TAB_ALL)
-        return
-    session.varps.set_varbit(VARBIT_POTIONSTORE_PREV_TAB, current)
-    session.varps.set_varbit(VARBIT_CURRENT_TAB, TAB_POTIONSTORE)
-
-
-def _on_potionstore_button(session, op):
-    """Op1 on 12:126 potionstore_button, and op3 on 12:52.
-
-    THE TWO PATHS ARE NOT THE SAME and it is worth being explicit:
-
-      12:126  [clientscript,bankmain_init] binds its onop to
-              bankmain_switchtab(..., event_op, 15, ...), so the
-              client has ALREADY switched.  The component still
-              carries events=2, the click arrives here too, and the
-              write below is a mirror that changes nothing.
-
-      12:52 op3  script9220 returns unless event_op = 1, so the client
-              did NOT switch.  Here the server's write IS the switch —
-              bankmain_init registers
-              if_setonvartransmit("bankmain_build(...){..., bankcert,
-              ...}", $items), so flushing bankcert rebuilds the grid.
-
-    UNVERIFIED: the cache proves op3 reaches the server and that no
-    clientscript consumes it.  It does not prove live treats it as
-    "switch to the potion store" rather than as a dead entry.  rsmod
-    implements neither.  See the open question at the end of this
-    patch.
-    """
-    if op != 1:
-        return
-    if session.varps.get_varbit(VARBIT_POTIONSTORE_UNLOCKED) != 1:
-        # [proc,potionstore_button_init] hides the button and clears
-        # its op when the reward is locked, so this should be
-        # unreachable.  Logged rather than silently mirrored.
-        logger.info(f"[{session.username}] bank: potion store click "
-                    f"with mm_potion_storage_unlocked = 0")
-        return
-    _select_potionstore(session)
-
-
-def _on_popup_out_op(session, server, op):
-    """12:52 popup_button_out — events=14, so ops 1-3 all arrive.
-
-    [proc,script9219] labels them "Open storage tab", "Group Storage"
-    and "Potion Storage", and binds script9220, which returns unless
-    event_op = 1.  So op1 mirrors a client action and ops 2-3 are the
-    whole action.
-    """
-    if op == 1:
-        _on_popup_tab_toggle(session, 1, op)
-    elif op == OP_POPUP_GIM:
-        group_storage._on_gim_storage(session, server, 1)
-    elif op == OP_POPUP_POTIONSTORE:
-        _on_potionstore_button(session, 1)
-    else:
-        logger.info(f"[{session.username}] bank: unhandled popup tab "
-                    f"op {op}")
-
-
 # Ops 1-8 plus Examine, matching the other side grids.  The exact
 # table is [proc,bankside_bag_draw]'s and is not yet confirmed against
 # a live click — _on_lootingbag_op logs anything it does not know, so
@@ -1824,7 +1607,8 @@ def _deposit_box_actions():
         side_extra_op=_on_side_extra_op,
         refresh_side_ops=_refresh_side_ops,
         drag_side_grid=_on_drag_side_grid,
-        setting_toggle=_on_setting_toggle,
+        setting_toggle=partial(bank_settings.on_setting_toggle,
+                               refresh_side_ops=_refresh_side_ops),
     )
 
 
@@ -1879,15 +1663,7 @@ class BankOpenScript(PluginScript):
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_NOTE,
                         lambda session, **_: _on_note_toggle(session))
 
-        # Settings toggles.  All ten carry events=2 in bankmain.if3 —
-        # no grant, same as the quantity buttons.  Bound through
-        # default args so the loop variables are captured per handler.
-        for _child, _varbit in COMP_SETTING_TOGGLES.items():
-            on_if_button_id(bus, IFACE_BANKMAIN, _child,
-                            lambda session, op=1, _ch=_child,
-                            _vb=_varbit, _s=server, **_:
-                                _on_setting_toggle(session, _s, _ch,
-                                                   _vb, op))
+        bank_settings.register_handlers(bus, server, _refresh_side_ops)
 
         # Placeholder controls.  Both events=2 in bankmain.if3 — no
         # grant.
@@ -2007,16 +1783,9 @@ class BankOpenScript(PluginScript):
         # Preserve the original order; the tutorial owns its button
         # and overlay registrations.
         bank_tutorial.register_open_handler(bus, server)
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_POPUP_OUT,
-                        lambda session, op=1, _s=server, **_:
-                            _on_popup_out_op(session, _s, op))
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_POPUP_IN,
-                        lambda session, op=1, **_:
-                            _on_popup_tab_toggle(session, 0, op))
+        bank_storage_popup.register_popup_handlers(bus, server)
         group_storage.register_handlers(bus, server, open_bank)
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_POTIONSTORE_BUTTON,
-                        lambda session, op=1, **_:
-                            _on_potionstore_button(session, op))
+        bank_storage_popup.register_potionstore_handler(bus)
 
         bank_tutorial.register_overlay_handlers(bus, server, open_bank)
 

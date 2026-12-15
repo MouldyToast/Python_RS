@@ -115,7 +115,7 @@ def _locking_active(session):
 def _on_locks_panel_toggle(session, varbit, op):
     """Op1 on 906:10 ignorelocks / 906:11 extraoptions.
 
-    Client-owned mirror, same shape as _on_setting_toggle: clientscripts
+    Client-owned mirror, same shape as bank_settings.on_setting_toggle: clientscripts
     7788 and 7791 have already flipped the varbit and relabelled the
     button, so this only echoes it back to keep the server's gate
     correct and to persist it into the save file.

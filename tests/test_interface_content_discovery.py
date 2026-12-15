@@ -12,8 +12,8 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
 from content.interfaces.bank import (bank, bank_fillers, bank_incinerator,
-                                    bank_tutorial, deposit_box, group_storage,
-                                    slot_locks)
+                                    bank_settings, bank_storage_popup, bank_tutorial,
+                                    deposit_box, group_storage, slot_locks)
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -59,6 +59,11 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             *((bank.IFACE_BANKMAIN, child) for child in bank_fillers.COMP_FILLER_MODES),
             (bank.IFACE_BANKMAIN, bank_fillers.COMP_FILLER_CONFIRM),
             bank_incinerator.COMP_INCINERATOR_CONFIRM,
+            *((bank.IFACE_BANKMAIN, child) for child in bank_settings.COMP_SETTING_TOGGLES),
+            (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POPUP_OUT),
+            (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POPUP_IN),
+            (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POTIONSTORE_BUTTON),
+            (deposit_box.IFACE_DEPOSITBOX, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE),
             bank.COMP_SIDE_ITEMS,
             components.bankmain_bank_tut,
             bank_tutorial.COMP_HIGHLIGHT_NEXT,

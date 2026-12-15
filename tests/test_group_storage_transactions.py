@@ -11,7 +11,8 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, group_storage as banking
+from content.interfaces.bank import bank, bank_controls, bank_storage_popup
+from content.interfaces.bank import group_storage as banking
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
@@ -343,7 +344,8 @@ class GroupStorageTests(unittest.TestCase):
         self.player.varps.set_varbit(banking.VARBIT_IRONMAN, 4)
         with (patch.object(banking, "close_modals", self.effects.close),
               patch.object(banking, "open_group_storage", self.effects.open)):
-            self.click(bus, bank.IFACE_BANKMAIN, bank.COMP_POPUP_OUT, op=bank.OP_POPUP_GIM)
+            self.click(bus, bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POPUP_OUT,
+                       op=bank_storage_popup.OP_POPUP_GIM)
         self.assertEqual(self.effects.mock_calls, [
             call.close(self.player), call.open(self.player, self.server),
         ])

@@ -107,7 +107,7 @@ LOC_CATEGORY_DEPOSITBOX = "category_276"
 # The deposit box's own "Deposit worn items" toggle — 192:42, writing
 # depositbox_hidedepositworn (bank_extratab bit 24), separate from
 # bankmain's 12:135 / bank_hidedepositworn.  Same client-owned shape,
-# so it reuses _on_setting_toggle.
+# so it reuses bank_settings.on_setting_toggle.
 COMP_BOX_SETTING_TOGGLES = {
     refs.components.bank_depositbox_depositworn_toggle.child: refs.varbits.depositbox_hidedepositworn,
 }
