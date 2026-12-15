@@ -72,7 +72,8 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 import logging
 
 from api.config import refs
-from api.bank import bank_item_forms, bank_storage, bank_transactions
+from api.bank import bank_item_forms, bank_storage, bank_transactions, group_storage
+from api.bank.group_storage import GROUP_STORAGE_SLOTS
 from api.bank.bank_transactions import (
     BANK_LOCK_SLOTS, VARBIT_LEAVE_PLACEHOLDERS, VARBIT_LOCKS_IGNORE,
     VARBIT_WITHDRAW_NOTES, VARP_BANK_LOCKED_SLOTS,
@@ -82,11 +83,10 @@ from api.bank.bank_storage import (
     TAB_ALL, TAB_LAST, TAB_POTIONSTORE, VARBIT_CURRENT_TAB,
 )
 from engine.events.event_bus import EventBus, PluginScript
-from engine.game.item import item_meta, item_stack
 from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
                              INV_INVENTORY, INV_LOOTING_BAG,
                              INV_PLAYER_TEMP, INV_WORN,
-                             _get_inv, get_inv, inv_add, inv_send,
+                             _get_inv, get_inv, inv_send,
                              inv_send_stop)
 from api.player_output.dialogs import register_pausebutton_handler
 from api.player_output.interfaces import IfEvent, pack_combined
@@ -617,12 +617,6 @@ VARP_GROUP_SHOW_BACK = refs.varps.if4  # %if4 — 1 shows "Back to bank" on 724:
 # access it at a time" is what this gates; solo, the only player
 # always holds it.
 GROUP_ACCESS_FULL = 2
-
-# dump.inv declares inv_group_temp at 200 — the wiki's maximum — and
-# %if3 gates how many of those cells the client draws.  Flat 200 here:
-# the unlock tasks, their slot rewards and the five-week eligibility
-# gate are all group-account state that does not exist on this server.
-GROUP_STORAGE_SLOTS = 200
 
 # symbols/varbit.sym.  NO clientscript writes it — only
 # [proc,shared_bank_closebutton] reads it, to relabel 724:3 to "Save
@@ -2950,160 +2944,22 @@ def _group_send(session, storage, backpack):
     session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
 
 
-def _group_place(session, server, storage, banked_id, *, separate=False):
-    """First slot that can take `banked_id`.  No tabs, no placeholders,
-    no fillers — group storage has none of the three, so this is the
-    whole of bank_storage.bank_place's job here.
-
-    Merges into an existing stack first because 659 is stack="always",
-    exactly like the bank.
-    """
-    for i in range(GROUP_STORAGE_SLOTS):
-        entry = storage[i]
-        if (not separate and entry is not None and entry[0] == banked_id
-                and not item_meta(entry)):
-            return i
-    for i in range(GROUP_STORAGE_SLOTS):
-        if storage[i] is None:
-            return i
-    return None
+def _send_group_transfer_feedback(session, result):
+    """Replay feedback before updating storage and the staged backpack."""
+    for message in result.messages:
+        mes(session, message)
+    if result.refresh:
+        _group_send(session, result.storage, result.backpack)
 
 
 def _group_withdraw(session, server, slot, count):
-    """724:10 — group storage into the backpack.
-
-    Modelled on withdraw() minus the three things group storage does
-    not have: tabs, placeholders and fillers.  Kept separate rather
-    than adding a container argument to withdraw(), which is the most
-    patched function in this file and is entangled with all three.
-
-    Withdraw-as-note applies — [clientscript,shared_bank_init] wires
-    ~bankmain_itemnote to 724:23 against the same bankcert varbit — so
-    the bank_item_forms.cert branch is carried over verbatim.
-    """
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not 0 <= slot < GROUP_STORAGE_SLOTS:
-        return
-    entry = storage[slot]
-    if entry is None:
-        _group_send(session, storage, backpack)   # resync
-        return
-
-    obj_id, held = entry
-    count = min(count, held)
-    if count < 1:
-        return
-
-    want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
-    give_id = obj_id
-    if want_notes and not item_meta(entry):
-        cert_id = bank_item_forms.cert(server, obj_id)
-        if cert_id is not None:
-            give_id = cert_id
-
-    existing = sum(s[1] for s in backpack
-                   if s is not None and s[0] == give_id)
-    if existing + count > _ALL:
-        mes(session, "You don't have enough inventory space.")
-        return
-
-    moved = inv_add(backpack, server, give_id, count, meta=item_meta(entry))
-    if moved < 1:
-        mes(session, "You don't have enough inventory space.")
-        return
-
-    rest = held - moved
-    storage[slot] = (obj_id, rest) if rest > 0 else None
-
-    if want_notes and give_id == obj_id:
-        mes(session, "This item cannot be withdrawn as a note.")
-    if moved < count:
-        mes(session, "You don't have enough inventory space to "
-                     "withdraw that many.")
-
-    _group_send(session, storage, backpack)
+    """724:10 — group storage into the backpack."""
+    _send_group_transfer_feedback(session, group_storage.withdraw(session, server, slot, count))
 
 
 def _group_deposit(session, server, slot, count):
-    """725:0 — backpack into group storage.
-
-    Same count semantics as deposit(): the request is capped by the
-    backpack TOTAL of that obj, not by the clicked slot, and the
-    clicked slot drains first.  See bank_transactions.deposit for the
-    source on both.
-    """
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not 0 <= slot < backpack.size:
-        return
-    entry = backpack[slot]
-    if entry is None:
-        _group_send(session, storage, backpack)   # resync
-        return
-
-    obj_id = entry[0]
-    total = sum(s[1] for s in backpack
-                if s is not None and s[0] == obj_id)
-    count = min(count, total)
-    if count < 1:
-        return
-
-    if any(s is not None and s[0] == obj_id and item_meta(s) for s in backpack):
-        order = [slot] + [i for i in range(backpack.size) if i != slot]
-        for i in order:
-            if count <= 0:
-                break
-            entry = backpack[i]
-            if entry is None or entry[0] != obj_id:
-                continue
-            target = _group_place(session, server, storage, obj_id, separate=bool(item_meta(entry)))
-            if target is None:
-                mes(session, "You don't have enough space in your group storage.")
-                break
-            if item_meta(entry) or storage[target] is None:
-                storage[target] = entry
-            else:
-                storage[target] = (obj_id, storage[target][1] + entry[1])
-            backpack[i] = None
-            count -= entry[1]
-        _group_send(session, storage, backpack)
-        return
-
-    banked_id = bank_item_forms.uncert(server, obj_id)
-    target = _group_place(session, server, storage, banked_id)
-    if target is None:
-        mes(session, "You don't have enough space in your group "
-                     "storage.")
-        return
-
-    existing = storage[target]
-    have = existing[1] if existing is not None else 0
-    if have + count > _ALL:
-        mes(session, "You already have a full stack of that item "
-                     "in your group storage.")
-        return
-
-    left = count
-    order = [slot] + [i for i in range(backpack.size) if i != slot]
-    for i in order:
-        if left <= 0:
-            break
-        s = backpack[i]
-        if s is None or s[0] != obj_id:
-            continue
-        take = min(s[1], left)
-        rest = s[1] - take
-        backpack[i] = (obj_id, rest) if rest > 0 else None
-        left -= take
-
-    moved = count - left
-    if moved < 1:
-        return
-    storage[target] = (banked_id, have + moved)
-    _group_send(session, storage, backpack)
+    """725:0 — backpack into group storage."""
+    _send_group_transfer_feedback(session, group_storage.deposit(session, server, slot, count))
 
 
 def _on_group_grid_op(session, server, op, sub):
@@ -3218,20 +3074,7 @@ def _on_group_drag_grid(session, server, sel_sub, tgt_sub, sel_obj):
         return
 
     insert = bool(session.varps.get_varbit(VARBIT_INSERT_MODE))
-    adjacent = abs(tgt_sub - sel_sub) == 1
-
-    if not insert or adjacent or storage[tgt_sub] is None:
-        storage[sel_sub], storage[tgt_sub] = (storage[tgt_sub],
-                                             storage[sel_sub])
-    else:
-        moved = storage[sel_sub]
-        if sel_sub < tgt_sub:
-            for i in range(sel_sub, tgt_sub):
-                storage[i] = storage[i + 1]
-        else:
-            for i in range(sel_sub, tgt_sub, -1):
-                storage[i] = storage[i - 1]
-        storage[tgt_sub] = moved
+    group_storage.move_stored(storage, sel_sub, tgt_sub, insert)
 
     _group_send(session, storage, backpack)
 
@@ -3258,8 +3101,7 @@ def _on_group_drag_side(session, server, sel_sub, tgt_sub, sel_obj):
         _group_send(session, storage, backpack)
         return
 
-    backpack[sel_sub], backpack[tgt_sub] = (backpack[tgt_sub],
-                                           backpack[sel_sub])
+    group_storage.move_held(backpack, sel_sub, tgt_sub)
     _group_send(session, storage, backpack)
 
 
@@ -3278,16 +3120,8 @@ def _on_group_compress(session, server, op):
     if op != 1:
         return
     storage = get_inv(session, INV_GROUP_STORAGE)
-    packed = [storage[i] for i in range(GROUP_STORAGE_SLOTS)
-              if storage[i] is not None]
-    # Already packed exactly when the first len(packed) slots are all
-    # occupied — no holes to shuffle out of, so no transmit.
-    if all(storage[i] is not None for i in range(len(packed))):
+    if not group_storage.compress(storage):
         return
-    for i in range(GROUP_STORAGE_SLOTS):
-        want = packed[i] if i < len(packed) else None
-        if storage[i] != want:
-            storage[i] = want
     _group_send(session, storage, _get_inv(session))
 
 
