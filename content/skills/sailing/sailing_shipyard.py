@@ -1096,7 +1096,19 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
     from api.instances.instance_region import get_region_manager
     from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup
     from net.npc_codecs import encode_npc_info_we_add
-    from net.rebuild import rebuild_world_entity_scene, world_entity_payload
+    from net.rebuild import rebuild_world_entity_scene
+
+    scene = getattr(session, "_shipyard_scene", None)
+    if scene is None:
+        logger.warning("[%s] Shipyard preview has no active scene", session.username)
+        mes(session, "The preview is unavailable. Reopen the shipyard and try again.")
+        return None
+    try:
+        scene.require_layout(boat_type.we_type_id, boat_type.subscene_size)
+    except ValueError as error:
+        logger.warning("[%s] Cannot rebuild shipyard preview: %s", session.username, error)
+        mes(session, "The preview is unavailable. Reopen the shipyard and try again.")
+        return None
 
     try:
         region = alloc_boat_instance(boat_type)
@@ -1107,8 +1119,7 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
         return None
 
     try:
-        rebuild = world_entity_payload(region.base_x, region.base_z, *boat_type.subscene_size,
-                                       zone_lookup=make_zone_lookup(boat_type, region))
+        rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
         hp_x, hp_z, _ = boat_type.hp_npc_pos
         npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
         packets = rebuild_world_entity_scene(rebuild, npc)

@@ -17,6 +17,11 @@ class WorldEntityScene:
     definition: WorldEntityType | None = None
 
     def __post_init__(self):
+        if not 0 <= self.type_id <= 0xffff:
+            raise ValueError(f"World entity scene type {self.type_id} is outside unsigned-short range")
+        if not (1 <= self.size_x <= 15 and 1 <= self.size_z <= 15):
+            raise ValueError(f"World entity scene {self.type_id} has invalid zone dimensions "
+                             f"{self.size_x}x{self.size_z}; expected 1..15 per axis")
         if self.definition is not None and self.definition.id != self.type_id:
             raise ValueError(f"World entity definition ID does not match scene type {self.type_id}")
 
@@ -29,6 +34,11 @@ class WorldEntityScene:
             if definition is None:
                 raise ValueError(f"Missing world entity definition {type_id}")
         return cls(type_id, *size, definition)
+
+    def require_layout(self, type_id: int, size: tuple[int, int]):
+        """A rebuild of an existing view cannot change its ADD identity or size."""
+        if (self.type_id, self.size_x, self.size_z) != (type_id, *size):
+            raise ValueError("World entity scene does not match its type or zone dimensions")
 
     def local_add(self, index, fine_x, fine_z, level, angle, center_x, center_z):
         from net.worldentity_codecs import add_local_boat

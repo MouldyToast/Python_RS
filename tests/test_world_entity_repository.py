@@ -1,9 +1,12 @@
+import gzip
 import struct
+from tempfile import TemporaryDirectory
 import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 
+from api.cache.cache_store import CacheStore
 from api.cache.world_entity_repository import WorldEntityRepository, WorldEntityType, load_world_entity_type
 
 
@@ -71,3 +74,33 @@ class WorldEntityRepositoryTests(unittest.TestCase):
         cache = SimpleNamespace(cache_dir=Path("synthetic"), read_group=lambda *_: None)
         with self.assertRaisesRegex(ValueError, "Cache synthetic: Cache archive 2 group 72"):
             WorldEntityRepository(cache)
+
+    def test_reads_compressed_world_entity_group_from_disk_sectors(self):
+        # Build a tiny independent DAT2 with a compressed config group and a
+        # reference table. No external assets or real game data are needed.
+        index = bytes.fromhex("05 00 0001 0048 00000000 00000000 0002 0005 0004")
+        first = bytes.fromhex("02 02 08 0100 09 0200 00")
+        second = b"\x0c" + b"Custom scene" + b"\x00\x00"
+        group = first + second + struct.pack(">iiB", len(first), len(second) - len(first), 1)
+        compressed = gzip.compress(group)
+        packed = b"\x02" + struct.pack(">II", len(compressed), len(group)) + compressed
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            sectors = [bytes(520)]
+            for archive, group_id, payload in ((255, 2, container(index)), (2, 72, packed)):
+                block = len(sectors)
+                header = struct.pack(">HH", group_id, 0) + bytes(3) + bytes([archive])
+                sectors.append((header + payload).ljust(520, b"\x00"))
+                entry = len(payload).to_bytes(3, "big") + block.to_bytes(3, "big")
+                (root / f"main_file_cache.idx{archive}").write_bytes(bytes(group_id * 6) + entry)
+            (root / "main_file_cache.dat2").write_bytes(b"".join(sectors))
+            cache = CacheStore(root)
+            try:
+                repository = WorldEntityRepository(cache)
+                self.assertEqual(set(repository.types), {5, 9})
+                self.assertEqual(repository.get(5), WorldEntityType(5, base_plane=2, bounds_width=256,
+                                                                     bounds_height=512))
+                self.assertEqual(repository.get(9).name, "Custom scene")
+            finally:
+                cache.close()

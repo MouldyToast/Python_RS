@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.config import refs
+from api.instances.world_entity_scene import WorldEntityScene
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
@@ -444,6 +445,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
             _shipyard_boat_slot=2, _shipyard_region=old, cur_x=6436, cur_z=36, cur_level=1,
+            _shipyard_scene=WorldEntityScene.resolve(SKIFF_TYPE.we_type_id, SKIFF_TYPE.subscene_size),
             stats={STAT_SAILING: [99, 0], STAT_CONSTRUCTION: [99, 0]},
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__, set_varp=Mock()),

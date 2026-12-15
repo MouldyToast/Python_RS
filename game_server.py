@@ -516,6 +516,7 @@ class GameServer:
         self.cache = cache
         from api.cache.db_repository import DbRepository
         from api.cache.world_entity_repository import WorldEntityRepository
+        from api.instances.world_entity_scene import WorldEntityScene
         from api.sailing.boat_definitions import load_sailing_boat_definitions
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
@@ -524,6 +525,11 @@ class GameServer:
         from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
         from api.sailing.mast_definitions import load_sailing_mast_definitions
         self.world_entity_types = WorldEntityRepository(cache)
+        # Fail before allocating any player scene if the configured cache
+        # cannot support the server's registered boat scene descriptors.
+        from content.skills.sailing.sailing_defs import BOAT_TYPES
+        for boat_type in BOAT_TYPES.values():
+            WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, self.world_entity_types)
         sailing_db = DbRepository(cache)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
         self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)

@@ -38,8 +38,7 @@ class BoatRecord:
         self.visibility_owner = visibility_owner
         self.region = region              # InstanceRegion (contains())
         self.scene = scene if scene is not None else WorldEntityScene(type_id, size_x, size_z)
-        if (self.scene.type_id, self.scene.size_x, self.scene.size_z) != (type_id, size_x, size_z):
-            raise ValueError("Boat record scene does not match its type or zone dimensions")
+        self.scene.require_layout(type_id, (size_x, size_z))
         self.sail_op_flags = None         # Use the deck loc default until the first change.
         self.rebuild_payload = rebuild_payload    # static per region
         self.npc_payload = npc_payload            # boat HP NPC add
