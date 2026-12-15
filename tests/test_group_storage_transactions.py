@@ -36,7 +36,7 @@ class GroupStorageTests(unittest.TestCase):
     def setUp(self):
         store = VarbitStore()
         store.defs[bank.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
-        store.defs[bank.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
+        store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
         store.defs[bank_controls.VARBIT_INSERT_MODE] = (304, 0, 0)
         store.defs[bank_controls.VARBIT_REQUESTED_QUANTITY] = (304, 1, 31)
         store.defs[bank_controls.VARBIT_QUANTITY_TYPE] = (1666, 2, 4)
@@ -137,7 +137,7 @@ class GroupStorageTests(unittest.TestCase):
     def test_note_withdrawal_never_leaves_placeholder_or_compacts(self):
         self.storage[3], self.storage[6] = (SHARK, 4), (SHARK, 6)
         self.player.varps.set_varbit(bank.VARBIT_WITHDRAW_NOTES, 1)
-        self.player.varps.set_varbit(bank.VARBIT_LEAVE_PLACEHOLDERS, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         banking._on_group_grid_op(self.player, self.server, banking.GROUP_OP_ALL, 3)
         self.assertIsNone(self.storage[3])
         self.assertEqual(self.storage[6], (SHARK, 6))

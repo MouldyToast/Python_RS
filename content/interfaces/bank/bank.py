@@ -74,9 +74,7 @@ from functools import partial
 
 from api.config import refs
 from api.bank import bank_item_forms, bank_storage, bank_transactions
-from api.bank.bank_transactions import (
-    VARBIT_LEAVE_PLACEHOLDERS, VARBIT_WITHDRAW_NOTES,
-)
+from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
     TAB_ALL, TAB_LAST, VARBIT_CURRENT_TAB,
@@ -87,7 +85,7 @@ from engine.game.inv import (INV_BANK, INV_INVENTORY, INV_LOOTING_BAG,
                              inv_send_stop)
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (confirm_overlay, count_dialog,
+from api.player_output.ui_api import (count_dialog,
                                       if_open_main_side_pair,
                                       if_set_events, if_set_text, mes,
                                       run_client_script)
@@ -95,9 +93,9 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_if_drag, on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import (bank_fillers, bank_incinerator, bank_settings,
-               bank_storage_popup, bank_tutorial, deposit_box, group_storage,
-               slot_locks)
+from . import (bank_fillers, bank_incinerator, bank_placeholders,
+               bank_settings, bank_storage_popup, bank_tutorial, deposit_box,
+               group_storage, slot_locks)
 from .bank_controls import (
     CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
     VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
@@ -127,13 +125,6 @@ COMP_NOTE = refs.components.bankmain_note.child                 # bankmain:note 
 COMP_DEPOSIT_INV = refs.components.bankmain_depositinv.child          # bankmain:depositinv  "Deposit inventory"
 COMP_DEPOSIT_WORN = refs.components.bankmain_depositworn.child         # bankmain:depositworn "Deposit worn items"
 
-# Placeholder controls.  Both events=2 (Op1) in bankmain.if3 — no
-# grant.  12:40 is type=graphic with
-# opbase=<col=ff9040>Always set placeholders</col>; 12:140 is a
-# type=layer whose children [proc,script1272] cc_creates, but the op
-# lives on the layer itself and the static events= covers it.
-COMP_PLACEHOLDER_TOGGLE = refs.components.bankmain_placeholder.child   # bankmain:placeholder
-COMP_RELEASE_PLACEHOLDERS = refs.components.bankmain_release_placeholders.child  # bankmain:release_placeholders
 # bankmain:search — events=2, op1=Search in bankmain.if3, so no grant.
 # The search itself is entirely client-side: the filter lives in varcs
 # (meslayermode 5, meslayerinput 359) that never cross the wire, and
@@ -295,84 +286,6 @@ COMP_QUANTITY = {
     refs.components.bankmain_quantityall.child: 4,     # quantityall
 }
 COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
-
-def _on_placeholder_toggle(session, op):
-    """[rsmod BankSettingsScript.kt:39
-        onIfModalButton(comps.always_placehold)
-            { alwaysPlacehold = !alwaysPlacehold }]
-
-    [clientscript,bankmain_toggleplaceholders_op] has already written
-    the varbit — but note the shape: it writes an ABSOLUTE value
-    (`%bank_leaveplaceholders = $int2`), which
-    [proc,bankmain_toggleplaceholders] picked as the opposite of its
-    own copy when it bound the op.  The wire click carries no payload,
-    so the server can only flip, and the two stay in step for the same
-    reason the note toggle does — both start at 0 after VARP_RESET and
-    both change once per click.
-
-    Flipping this to 1 also removes "Placeholder" from the grid menu
-    ([proc,script669] gates cc_setop(10, ...) on the varbit being 0),
-    which the client does off its own copy without a rebuild.
-    """
-    if op != 1:
-        return
-    current = session.varps.get_varbit(VARBIT_LEAVE_PLACEHOLDERS)
-    session.varps.set_varbit(VARBIT_LEAVE_PLACEHOLDERS,
-                             0 if current else 1)
-
-
-def _release_placeholders(session, server, confirmed):
-    """[rsmod BankInvScript.removePlaceholders — the no-tab overload]
-
-    Silent when nothing was removed, per rsmod: only the per-tab
-    overload carries "You don't have any placeholders to release.",
-    and the whole-bank path is already guarded by the caller.
-    """
-    if not confirmed:
-        return
-    bank = get_inv(session, INV_BANK)
-    removed = 0
-    for i in range(bank.size):
-        entry = bank[i]
-        if entry is not None and bank_item_forms.is_placeholder(server, entry[0]):
-            bank[i] = None
-            removed += 1
-    if removed:
-        inv_send(session, bank)
-
-
-def _on_release_placeholders(session, server, op):
-    """[rsmod BankSettingsScript.selectReleasePlaceholders ->
-        BankInvScript.releasePlaceholders]
-
-    The client greys the button and rebinds its op to a bare
-    opsound when it counts no placeholders ([proc,script1272]), but
-    the component's events= is static, so the click still arrives.
-    The containsPlaceholder guard is rsmod's and is what makes that
-    click a no-op rather than an empty confirmation prompt.
-
-    rsmod plays synths.paper_turn after a successful removal.  That
-    synth has no entry in symbols/synth.sym in this dump, so it is
-    omitted rather than guessed; [clientscript,script1273] already
-    plays synth_2266 on the click.
-    """
-    if op != 1:
-        return
-    bank = get_inv(session, INV_BANK)
-    if not any(s is not None and bank_item_forms.is_placeholder(server, s[0])
-               for s in bank):
-        return
-    confirm_overlay(
-        session, COMP_POPUP,
-        "Release all placeholders?",
-        "This option will release <col=ffb83f>all</col> the "
-        "placeholders throughout your <col=ffb83f>whole bank</col>."
-        "<br><br>Are you sure?",
-        "<col=ff0000>Cancel</col>",
-        "<col=0dc10d>Release them all</col>",
-        lambda ok, _s=session, _sv=server:
-            _release_placeholders(_s, _sv, ok))
-
 
 # ── bankside extra ops ────────────────────────────────────────────
 # [proc,bankside_extraop] reads four generic scratch varps.  We drive
@@ -1665,14 +1578,7 @@ class BankOpenScript(PluginScript):
 
         bank_settings.register_handlers(bus, server, _refresh_side_ops)
 
-        # Placeholder controls.  Both events=2 in bankmain.if3 — no
-        # grant.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_PLACEHOLDER_TOGGLE,
-                        lambda session, op=1, **_:
-                            _on_placeholder_toggle(session, op))
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_RELEASE_PLACEHOLDERS,
-                        lambda session, op=1, _s=server, **_:
-                            _on_release_placeholders(session, _s, op))
+        bank_placeholders.register_handlers(bus, server)
         slot_locks.register_handlers(bus, COMP_POPUP)
 
         # Tab icons — 12:10 subs 10..19, granted in

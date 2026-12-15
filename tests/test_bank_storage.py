@@ -38,7 +38,7 @@ class BankStorageTests(unittest.TestCase):
             store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
         store.defs[banking.VARBIT_CURRENT_TAB] = (115, 4, 7)
         store.defs[banking.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
-        store.defs[banking.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
+        store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
         store.defs[bank_transactions.VARBIT_LOCKS_IGNORE] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 30, 30)
         self.player = Player(username="Banker", varps=PlayerVarps(store))
         self.bank = get_inv(self.player, INV_BANK)
@@ -106,7 +106,7 @@ class BankStorageTests(unittest.TestCase):
                   [2, 1, 2])
         self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 3)
         self.player.varps.set_varbit(banking.VARBIT_WITHDRAW_NOTES, 1)
-        self.player.varps.set_varbit(banking.VARBIT_LEAVE_PLACEHOLDERS, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         bank_storage.reorder_tabs(self.player, self.bank, 3, 1)
         self.assert_packed([(13, 1), (14, 1), (10, 1), (11, 1), (12, 1), (15, 1)],
                            [2, 2, 1])
@@ -115,7 +115,7 @@ class BankStorageTests(unittest.TestCase):
                            [2, 1])
         self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_CURRENT_TAB), 0)
         self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_WITHDRAW_NOTES), 1)
-        self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_LEAVE_PLACEHOLDERS), 1)
+        self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS), 1)
 
     def test_compress_repairs_gaps_and_relabels_emptied_tabs(self):
         charged = item_stack(1323, 1, {"charges": 9})
@@ -312,7 +312,7 @@ class BankStorageTests(unittest.TestCase):
     def test_partial_withdraw_then_full_inventory_refusal_keeps_tab_and_placeholder_state(self):
         self.fill([(SHARK, 4), (COINS, 10)], [1])
         self.player.varps.set_varbit(banking.VARBIT_CURRENT_TAB, 1)
-        self.player.varps.set_varbit(banking.VARBIT_LEAVE_PLACEHOLDERS, 1)
+        self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
         backpack = _get_inv(self.player)
         for i in range(backpack.size - 2):
             backpack[i] = (379, 1)
