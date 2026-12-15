@@ -15,6 +15,12 @@ class TaskSlot:
         return cls(*(varps.get_varbit(fields[key]) for key in
                      ("id", "taken", "delivered", "count")))
 
+    def can_collect(self, amount):
+        return 0 <= self.delivered <= self.taken < amount
+
+    def can_deliver(self, amount):
+        return 0 <= self.delivered < self.taken <= amount
+
     @staticmethod
     def reset(varps, fields, task_id=0):
         """Reset all progress before publishing the new identity."""

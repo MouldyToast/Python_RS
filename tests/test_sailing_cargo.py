@@ -38,7 +38,7 @@ class SailingCargoTests(unittest.TestCase):
                 cargo_hold_loc_ids=frozenset({1234, 1235}),
                 facilities=definitions,
                 cargo_whitelist=whitelist,
-                port_tasks=SimpleNamespace(cargo_item_ids=frozenset({32435})),
+                port_tasks=SimpleNamespace(cargo_item_ids=frozenset({32435}), by_id={}),
             ),
             obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
                        378: ObjTypeData(378, category=1176, certtemplate=799),

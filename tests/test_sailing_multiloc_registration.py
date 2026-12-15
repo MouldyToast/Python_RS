@@ -150,7 +150,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                         self.assertEqual(info["id"], visible)
                         with (patch("engine.interact.interaction_processor.process_movement"),
                               patch("api.player_output.ui_api.mes"),
-                              patch.object(tasks, "_active_task_for_dock", return_value=None) as active):
+                              patch.object(tasks, "_tasks_for_dock", return_value=iter(())) as active):
                             process_interaction(session, None, bus, 1)
                         if state == 0:
                             active.assert_called_once_with(session, dock.dbrow, "cargo", tables=self.task_tables)

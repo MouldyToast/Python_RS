@@ -71,8 +71,8 @@ NPC_TASK_MASTER_PANDEMONIUM   = 15461
 
 # Existing live feedback.
 MSG_TASK_ACCEPTED     = "You have accepted the <col=0090bc>{name}</col> port task."
-MSG_CARGO_PICKUP      = "You pick up a crate of {cargo}."
+MSG_CARGO_PICKUP      = "You pick up a {cargo}."
 MSG_CARGO_DEPOSIT     = "You deposit some cargo into the cargo hold."
-MSG_CARGO_DELIVER     = "You deliver the crate of {cargo} and complete your courier task!"
+MSG_CARGO_DELIVER     = "You deliver the {cargo} and complete your courier task!"
 MSG_TASK_REWARD       = "You have finished the <col=0090bc>{name}</col> port task and been given <col=0090bc>{coins} coins</col> as payment."
 MSG_TASK_MASTER_THANKS = "Thanks, sailor. Here's your payment."

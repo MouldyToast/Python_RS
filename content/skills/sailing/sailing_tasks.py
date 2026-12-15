@@ -30,10 +30,10 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 
 from api.config import refs
 from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
-from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
+from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN
 from api.mechanics.task_slots import TaskSlot
-from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
+from api.sailing.cargo import INV_CARGO_HOLD, active_cargo_capacity, cargo_inventory_id
 from api.sailing.port_task_tables import PortTaskTables
 from content.skills.sailing.sailing_task_defs import (
     TASK_SLOTS,
@@ -162,32 +162,95 @@ def _slot_holding_task(session, task_id: int) -> Optional[int]:
     return None
 
 
-def _active_task_for_dock(session, dock_dbrow: int, field: str, *, tables: PortTaskTables, cargo_obj_id=None):
-    """Find an active task matching a dock for pickup or delivery.
-
-    field="cargo":    cargo_port match + TAKEN==0
-    field="delivery": delivery_port match + TAKEN==1
-
-    Returns (task_id, descriptor, slot_index) or None.
-    """
-    cargo_mode = (field == "cargo")
+def _tasks_for_dock(session, dock_dbrow: int, field: str, *, tables: PortTaskTables, cargo_obj_id=None):
+    """Yield held courier tasks with cargo available at the clicked port."""
     for slot_idx, vbs in TASK_SLOTS.items():
-        task_id = session.varps.get_varbit(vbs["id"])
-        if task_id == 0:
+        state = TaskSlot.read(session.varps, vbs)
+        task = tables.by_id.get(state.task_id)
+        if task is None or state.task_id == 0 or not task.cargo_amount:
             continue
-        task = tables.by_id.get(task_id)
-        if task is None or task.cargo_item_id is None:
-            continue
-        port = task.cargo_port if cargo_mode else task.ending_port
-        if port != dock_dbrow or (cargo_obj_id is not None and task.cargo_item_id != cargo_obj_id):
-            continue
-        taken = session.varps.get_varbit(vbs["taken"])
-        if cargo_mode and taken != 0:
-            continue
-        if not cargo_mode and taken != 1:
-            continue
-        return (task_id, task, slot_idx)
-    return None
+        if field == "cargo":
+            if task.cargo_port == dock_dbrow and state.can_collect(task.cargo_amount):
+                yield state.task_id, task, slot_idx
+        elif (task.ending_port == dock_dbrow and task.cargo_item_id == cargo_obj_id
+              and state.can_deliver(task.cargo_amount)):
+            yield state.task_id, task, slot_idx
+
+
+def _cargo_task_slots(session, tables, cargo_obj_id):
+    for index, fields in TASK_SLOTS.items():
+        state = TaskSlot.read(session.varps, fields)
+        task = tables.by_id.get(state.task_id)
+        if state.task_id and task and task.cargo_item_id == cargo_obj_id and state.can_deliver(task.cargo_amount):
+            yield index
+
+
+_CRATE_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def _more_crates(left, verb):
+    if left == 0:
+        return ""
+    if left == 1:
+        return f" There is one more crate of this type to {verb}."
+    count = _CRATE_NUMBERS[left] if left < len(_CRATE_NUMBERS) else left
+    return f" There are {count} more crates of this type to {verb}."
+
+
+def _courier_position(session):
+    return tuple(getattr(session, field, None)
+                 for field in ("cur_x", "cur_z", "cur_level", "worldentity_ride"))
+
+
+def cancel_courier_action(session):
+    """Discard courier feedback or an uncommitted delivery before closing or saving."""
+    if getattr(session, "_courier_action", None) is None:
+        return False
+    session._courier_action = None
+    session.varps.set_varbit(VB_BUSY, 0)
+    return True
+
+
+def _close_courier_action(session, **_):
+    if cancel_courier_action(session):
+        from api.player_output.output import _flush_varps
+
+        _flush_varps(session)
+
+
+def _set_carried_cargo(session, carrying, *, slot_idx=None):
+    session.varps.set_varbit(VB_LAST_CARGO_TAKEN, slot_idx + 1 if carrying and slot_idx is not None else 0)
+    session.varps.set_varbit(VB_CARRYING_CARGO, int(carrying))
+
+
+def _restore_courier_cargo(session, tables, **_):
+    """Restore carried appearance and retry the old one-tick delivery marker."""
+    from api.player_output.output import _flush_varps
+    from engine.game.inv import get_inv
+
+    if session.varps.get_varbit(VB_CARRYING_CARGO) != 1:
+        return
+    entry = get_inv(session, INV_WORN)[CARGO_WORN_SLOT]
+    if entry is None or entry[1] != 1 or entry[0] not in tables.cargo_item_ids:
+        return
+    session.player_info_state.set_bas_override(_CARGO_BAS_OVERRIDE)
+    if session.varps.get_varbit(VB_LAST_CARGO_TAKEN) or not session.varps.get_varbit(VB_BUSY):
+        return
+    # The old delivery wrote delivered=1 and last-cargo=0 before removing the
+    # only crate. New deliveries commit both together and save no courier busy bit.
+    legacy = []
+    for index, fields in TASK_SLOTS.items():
+        state = TaskSlot.read(session.varps, fields)
+        task = tables.by_id.get(state.task_id)
+        if state.task_id and task and task.cargo_item_id == entry[0]:
+            if state.taken == state.delivered == 1:
+                legacy.append((index, fields))
+    if len(legacy) == 1 and not any(_cargo_task_slots(session, tables, entry[0])):
+        index, fields = legacy[0]
+        session.varps.set_varbit(fields["delivered"], 0)
+        _set_carried_cargo(session, True, slot_idx=index)
+        session.varps.set_varbit(VB_BUSY, 0)
+        _flush_varps(session)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -254,7 +317,7 @@ def _task_board_open(session):
     return IF_NOTICEBOARD in (getattr(session, "open_modal_ifaces", ()) or ())
 
 
-def _on_task_board_click(session, op=1, sub=-1, *, tables: PortTaskTables, **_):
+def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
     from api.player_output.ui_api import (
         _open_sub, SUB_OVERLAY, run_client_script,
     )
@@ -281,7 +344,7 @@ def _on_task_board_click(session, op=1, sub=-1, *, tables: PortTaskTables, **_):
                 or not _task_board_open(session)):
             return
         session._task_board_callback = None
-        _on_task_accept_decline(session, count, dbrow, tables)
+        _on_task_accept_decline(session, count, dbrow, server)
 
     session._task_board_callback = resume
     session.pending_count_input = resume
@@ -291,7 +354,7 @@ def _on_task_board_click(session, op=1, sub=-1, *, tables: PortTaskTables, **_):
 # ACCEPT / DECLINE
 # ═══════════════════════════════════════════════════════════════════
 
-def _on_task_accept_decline(session, count: int, dbrow: int, tables: PortTaskTables):
+def _on_task_accept_decline(session, count: int, dbrow: int, server):
     from api.player_output.ui_api import _close_sub, mes
     from api.player_output.output import _flush_varps
 
@@ -301,6 +364,7 @@ def _on_task_accept_decline(session, count: int, dbrow: int, tables: PortTaskTab
     _close_sub(session, IF_NOTICEBOARD, COMP_TASK_BOARD_POPUP[1],
                "task_info")
 
+    tables = server.sailing_content.port_tasks
     if count == 1:
         task = tables.by_row.get(dbrow)
         if task is None:
@@ -310,7 +374,7 @@ def _on_task_accept_decline(session, count: int, dbrow: int, tables: PortTaskTab
         # ── Already holding this task? → cancel confirmation ──────
         existing_slot = _slot_holding_task(session, task_id)
         if existing_slot is not None:
-            _show_cancel_confirm(session, task_id, task, existing_slot, tables)
+            _show_cancel_confirm(session, task_id, task, existing_slot, server)
             return
 
         slot_idx = _find_empty_slot(session)
@@ -334,7 +398,7 @@ def _on_task_accept_decline(session, count: int, dbrow: int, tables: PortTaskTab
         open_task_board(session, dock, tables)
 
 
-def _show_cancel_confirm(session, task_id, task, slot_idx, tables: PortTaskTables):
+def _show_cancel_confirm(session, task_id, task, slot_idx, server):
     """Close the board and show the cancel confirmation chatmenu.
 
     Capture-confirmed sequence (tick 204):
@@ -367,12 +431,12 @@ def _show_cancel_confirm(session, task_id, task, slot_idx, tables: PortTaskTable
         session._task_cancel_token = None
         if getattr(session, "open_modal_ifaces", ()):
             return
-        _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, expected, tables)
+        _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server)
 
     choice_dialog(session, title, options, _on_cancel_choice)
 
 
-def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, expected, tables: PortTaskTables):
+def _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server):
     """Handle the cancel confirmation choice.
 
     pick=1: "Yes." — cancel and reopen board
@@ -384,9 +448,13 @@ def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, exp
 
     if pick not in (1, 2, 3):
         return
+    tables = server.sailing_content.port_tasks
     if pick in (1, 2):
+        task_id, task_name = task.task_id, task.name
         slot_vbs = TASK_SLOTS[slot_idx]
         if TaskSlot.read(session.varps, slot_vbs) != expected or expected.task_id != task_id:
+            return
+        if expected.can_deliver(task.cargo_amount) and not _return_cancelled_cargo(session, server, task, slot_idx, expected):
             return
         TaskSlot.reset(session.varps, slot_vbs)
         _flush_varps(session)
@@ -401,6 +469,37 @@ def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, exp
     # Reopen the original board (all three choices)
     if dock is not None:
         open_task_board(session, dock, tables)
+
+
+def _return_cancelled_cargo(session, server, task, slot_idx, state):
+    from api.player_output.ui_api import mes
+    from engine.game.inv import get_inv, inv_count, inv_remove, inv_send
+
+    item_id = task.cargo_item_id
+    worn = get_inv(session, INV_WORN)
+    carried = worn[CARGO_WORN_SLOT] == (item_id, 1)
+    holds = [inv for inv_id in INV_CARGO_HOLD.values()
+             if (inv := session.invs.get(inv_id)) is not None and inv_count(inv, item_id)]
+    if (carried or holds) and any(index != slot_idx for index in
+                                 _cargo_task_slots(session, server.sailing_content.port_tasks, item_id)):
+        mes(session, "Deliver your shared cargo before cancelling this task.")
+        return False
+
+    remaining = state.taken - state.delivered
+    if carried:
+        worn[CARGO_WORN_SLOT] = None
+        _set_carried_cargo(session, False)
+        inv_send(session, worn)
+        _refresh_appearance(session, server)
+        session.player_info_state.set_bas_override(None)
+        remaining -= 1
+    for hold in holds:
+        if remaining == 0:
+            break
+        remaining -= inv_remove(hold, item_id, remaining)
+        if hold.inv_id == cargo_inventory_id(session):
+            inv_send(session, hold, other=True)
+    return True
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -419,17 +518,18 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
         return
     state = TaskSlot.read(session.varps, slot_vbs)
     worn = get_inv(session, INV_WORN)
-    if state.task_id != task_id or state.taken or state.delivered:
+    if (state.task_id != task_id or not state.can_collect(task.cargo_amount)
+            or getattr(session, "_courier_action", None) is not None):
         return
-    if session.varps.get_varbit(VB_CARRYING_CARGO) or worn[CARGO_WORN_SLOT] is not None:
+    if (session.varps.get_varbit(VB_CARRYING_CARGO) or worn[CARGO_WORN_SLOT] is not None
+            or worn[WEARPOS_LEFTHAND] is not None):
         mes(session, "You cannot pick up any cargo as your hands are full.")
         return
 
     # Tick N+1
-    session.varps.set_varbit(slot_vbs["taken"], 1)
-    session.varps.set_varbit(VB_LAST_CARGO_TAKEN, 1)
-    session.varps.set_varbit(VB_CARRYING_CARGO, 1)
-    _flush_varps(session)
+    token = session._courier_action = object()
+    session.varps.set_varbit(slot_vbs["taken"], state.taken + 1)
+    _set_carried_cargo(session, True, slot_idx=slot_idx)
     session.varps.set_varbit(VB_BUSY, 1)
     _flush_varps(session)
 
@@ -446,21 +546,22 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
 
     # Tick N+1: objectbox — VB_BUSY cleared on continue (tick N+2)
     def _pickup_tick2(session):
+        if getattr(session, "_courier_action", None) is not token:
+            return
         if (TaskSlot.read(session.varps, slot_vbs).task_id != task_id
                 or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)):
-            session.varps.set_varbit(VB_BUSY, 0)
-            _flush_varps(session)
+            _close_courier_action(session)
             return
         cargo_name = _obj_display_name(server, cargo_obj_id)
-        mes(session, MSG_CARGO_PICKUP.format(cargo=cargo_name))
+        text = (MSG_CARGO_PICKUP.format(cargo=cargo_name.lower())
+                + _more_crates(task.cargo_amount - state.taken - 1, "collect"))
+        mes(session, text)
 
         def _pickup_continue():
-            session.varps.set_varbit(VB_BUSY, 0)
-            _flush_varps(session)
+            if getattr(session, "_courier_action", None) is token:
+                _close_courier_action(session)
 
-        _show_objectbox(session, cargo_obj_id,
-                        MSG_CARGO_PICKUP.format(cargo=cargo_name),
-                        callback=_pickup_continue)
+        _show_objectbox(session, cargo_obj_id, text, callback=_pickup_continue)
         if_set_text(session, COMP_COMBAT_TITLE, cargo_name)
         if_set_text(session, COMP_COMBAT_CATEGORY, "Category: Unarmed")
         combat_level = getattr(session.player_info_state,
@@ -485,7 +586,7 @@ def deposit_carried_cargo(session, server):
 
     worn = get_inv(session, INV_WORN)
     entry = worn[CARGO_WORN_SLOT]
-    if entry is None or entry[0] not in server.sailing_content.port_tasks.cargo_item_ids:
+    if entry is None or entry[1] != 1 or entry[0] not in server.sailing_content.port_tasks.cargo_item_ids:
         return
     cargo_obj_id = entry[0]
     cargo_inv = get_inv(session, cargo_inventory_id(session))
@@ -501,7 +602,7 @@ def deposit_carried_cargo(session, server):
     inv_send(session, cargo_inv, other=True)
     _refresh_appearance(session, server)
     pis.set_bas_override(None)
-    session.varps.set_varbit(VB_CARRYING_CARGO, 0)
+    _set_carried_cargo(session, False)
     _flush_varps(session)
 
     def _deposit_tick2(session):
@@ -527,7 +628,8 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
     from engine.game.inv import get_inv, inv_send
 
     worn = get_inv(session, INV_WORN)
-    if session.varps.get_varbit(VB_CARRYING_CARGO) == 1 or worn[CARGO_WORN_SLOT] is not None:
+    if (session.varps.get_varbit(VB_CARRYING_CARGO) or worn[CARGO_WORN_SLOT] is not None
+            or worn[WEARPOS_LEFTHAND] is not None):
         mes(session, "You cannot pick up any cargo as your hands are full.")
         return
 
@@ -553,23 +655,20 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
     _close_sub(session, 161, 74, "cargo_side")
     _close_sub(session, 161, 16, "cargo_main")
 
-    session.varps.set_varbit(VB_CARRYING_CARGO, 1)
+    tables = server.sailing_content.port_tasks
+    slot_idx = next(_cargo_task_slots(session, tables, obj_id), None)
+    _set_carried_cargo(session, True, slot_idx=slot_idx)
     _flush_varps(session)
 
 
 # ═══════════════════════════════════════════════════════════════════
 # CARGO DELIVERY + REWARD
 #
-# Capture-confirmed:
-# Tick N:  VB_LAST_CARGO_TAKEN=0, DELIVERED=1, VB_BUSY=1,
-#          seq 832, synth 2739
-# Tick N+1: clear CARRYING, increment counters, clear slot,
-#           coins + XP + messages + objectbox
-# Tick N+2: NPC dialog "Thanks, sailor."
+# Each hand-in consumes one crate. The final one clears the slot and pays the task reward.
 # ═══════════════════════════════════════════════════════════════════
 
+
 def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
-    """Execute the full cargo delivery + reward sequence."""
     from api.player_output.output import _flush_varps, _synth_sound
     from api.player_output.ui_api import mes
     from engine.game.inv import get_inv, inv_add, inv_has_space, inv_send
@@ -581,122 +680,95 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
     cargo_obj_id = task.cargo_item_id
     if cargo_obj_id is None:
         return
-    task_name = task.name
-    task_level = task.level_required
     state = TaskSlot.read(session.varps, slot_vbs)
     worn = get_inv(session, INV_WORN)
-    if (state.task_id != task_id or state.taken != 1
+    if (state.task_id != task_id or not state.can_deliver(task.cargo_amount)
             or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
             or session.varps.get_varbit(VB_CARRYING_CARGO) != 1
-            or getattr(session, "_pending_task_delivery", None) is not None):
+            or getattr(session, "_courier_action", None) is not None):
         return
-    # Do not consume the task or cargo if the existing reward cannot fit.
-    coins = _task_coin_reward(task_level)
-    backpack = get_inv(session, INV_INVENTORY)
-    if not inv_has_space(backpack, server, OBJ_COINS, coins):
+
+    delivered = state.delivered + 1
+    complete = delivered == task.cargo_amount
+    coins = _task_coin_reward(task.level_required) if complete else 0
+    if complete and not inv_has_space(get_inv(session, INV_INVENTORY), server, OBJ_COINS, coins):
         mes(session, "You need space in your inventory for the reward.")
         return
-    token = session._pending_task_delivery = object()
 
-    # ── Tick N: face + varbits + anim ─────────────────────────────
-    session.varps.set_varbit(VB_LAST_CARGO_TAKEN, 0)
-    session.varps.set_varbit(slot_vbs["delivered"], 1)
-    _flush_varps(session)
+    token = session._courier_action = object()
+    position = _courier_position(session)
+    carried_slot = session.varps.get_varbit(VB_LAST_CARGO_TAKEN)
     session.varps.set_varbit(VB_BUSY, 1)
     _flush_varps(session)
+    session.player_info_state.set_sequence(SEQ_PICKUP_TABLE)
+    _synth_sound(session, SYNTH_CARGO_PICKUP, delay=SYNTH_CARGO_PICKUP_DELAY)
 
-    pis = session.player_info_state
-    pis.set_sequence(SEQ_PICKUP_TABLE)
-    _synth_sound(session, SYNTH_CARGO_PICKUP,
-                 delay=SYNTH_CARGO_PICKUP_DELAY)
-
-    # ── Tick N+1: reward ──────────────────────────────────────────
-    expected = TaskSlot.read(session.varps, slot_vbs)
-
-    def _delivery_tick2(session):
-        if getattr(session, "_pending_task_delivery", None) is not token:
+    def commit(s):
+        if getattr(s, "_courier_action", None) is not token:
             return
-        session._pending_task_delivery = None
-        current = TaskSlot.read(session.varps, slot_vbs)
-        worn = get_inv(session, INV_WORN)
-        backpack = get_inv(session, INV_INVENTORY)
-        if (current != expected or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
-                or session.varps.get_varbit(VB_CARRYING_CARGO) != 1
-                or not inv_has_space(backpack, server, OBJ_COINS, coins)):
-            if current == expected:
-                session.varps.set_varbit(slot_vbs["delivered"], 0)
-            session.varps.set_varbit(VB_BUSY, 0)
-            _flush_varps(session)
+        worn = get_inv(s, INV_WORN)
+        vp = s.varps
+        if (getattr(s, "logged_in", True) is False
+                or _courier_position(s) != position
+                or TaskSlot.read(vp, slot_vbs) != state
+                or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
+                or vp.get_varbit(VB_CARRYING_CARGO) != 1
+                or vp.get_varbit(VB_LAST_CARGO_TAKEN) != carried_slot):
+            _close_courier_action(s)
             return
-        # Clear carrying state
-        session.varps.set_varbit(VB_CARRYING_CARGO, 0)
+        if complete:
+            backpack = get_inv(s, INV_INVENTORY)
+            if not inv_has_space(backpack, server, OBJ_COINS, coins):
+                mes(s, "You need space in your inventory for the reward.")
+                _close_courier_action(s)
+                return
 
-        # Increment completion counters
-        vp = session.varps
-        vp.set_varp(VP_TASKS_COMPLETED,
-                    vp.get_varp(VP_TASKS_COMPLETED) + 1)
-        vp.set_varbit(VB_TASKS_COMPLETED_TODAY,
-                      vp.get_varbit(VB_TASKS_COMPLETED_TODAY) + 1)
-
-        # Clear slot
-        TaskSlot.reset(vp, slot_vbs)
-        _flush_varps(session)
-
-        # Coin reward remains the existing placeholder formula.
-        mes(session, MSG_TASK_REWARD.format(name=task_name, coins=coins))
-
-        # Add coins to backpack
-        inv_add(backpack, server, OBJ_COINS, coins)
-        inv_send(session, backpack)
-
-        # XP reward
-        xp = task.reward_xp
-        if xp is not None and xp > 0:
-            stat_advance(session, STAT_SAILING, xp)
-
-        # Clear worn slot + appearance
-        worn = get_inv(session, INV_WORN)
         worn[CARGO_WORN_SLOT] = None
-        inv_send(session, worn)
-        _refresh_appearance(session, server)
-        session.player_info_state.set_bas_override(None)
+        _set_carried_cargo(s, False)
+        cargo_name = _obj_display_name(server, cargo_obj_id).lower()
+        if complete:
+            vp.set_varp(VP_TASKS_COMPLETED, vp.get_varp(VP_TASKS_COMPLETED) + 1)
+            vp.set_varbit(VB_TASKS_COMPLETED_TODAY, vp.get_varbit(VB_TASKS_COMPLETED_TODAY) + 1)
+            TaskSlot.reset(vp, slot_vbs)
+            inv_add(backpack, server, OBJ_COINS, coins)
+            inv_send(s, backpack)
+            mes(s, MSG_TASK_REWARD.format(name=task.name, coins=coins))
+            if task.reward_xp is not None and task.reward_xp > 0:
+                stat_advance(s, STAT_SAILING, task.reward_xp)
+            _synth_sound(s, SYNTH_TASK_COMPLETE)
+            text = MSG_CARGO_DELIVER.format(cargo=cargo_name)
+        else:
+            vp.set_varbit(slot_vbs["delivered"], delivered)
+            text = f"You deliver the {cargo_name}." + _more_crates(task.cargo_amount - delivered, "deliver")
 
-        # Completion synth
-        _synth_sound(session, SYNTH_TASK_COMPLETE)
+        inv_send(s, worn)
+        _refresh_appearance(s, server)
+        s.player_info_state.set_bas_override(None)
+        _flush_varps(s)
 
-        # Objectbox dialog — VB_BUSY cleared on continue
-        cargo_name = _obj_display_name(server, cargo_obj_id)
+        def resume():
+            if getattr(s, "_courier_action", None) is not token:
+                return
+            if complete:
+                _post_delivery_dialog(s, server, dock, token)
+            else:
+                _close_courier_action(s)
 
-        def _delivery_continue():
-            # VB_BUSY stays 1 — cleared when NPC dialog is dismissed
-            _post_delivery_dialog(session, server, dock)
+        _show_objectbox(s, cargo_obj_id, text, callback=resume)
 
-        _show_objectbox(
-            session, cargo_obj_id,
-            MSG_CARGO_DELIVER.format(cargo=cargo_name),
-            callback=_delivery_continue,
-        )
-
-        logger.info(f"[{session.username}] Delivered '{task_name}': "
-                    f"{coins} coins + {xp} XP")
-
-    queue_action(session, 1, _delivery_tick2)
+    queue_action(session, 1, commit)
 
 
-def _post_delivery_dialog(session, server, dock):
-    """Tick N+2 continuation: NPC task master dialog."""
-    from api.player_output.output import _flush_varps
-
+def _post_delivery_dialog(session, server, dock, token):
+    """The completion objectbox continues to the existing task-master dialogue."""
     npc_id = TASK_MASTER_NPC.get(dock.dbrow)
     if npc_id is None:
-        # No known task master NPC for this dock — clear busy + bail
-        session.varps.set_varbit(VB_BUSY, 0)
-        _flush_varps(session)
+        _close_courier_action(session)
         return
 
     def _npc_dialog_done():
-        session.varps.set_varbit(VB_BUSY, 0)
-        _flush_varps(session)
+        if getattr(session, "_courier_action", None) is token:
+            _close_courier_action(session)
 
     npc_name = _npc_display_name(server, npc_id)
     _show_npc_dialog(session, npc_id, npc_name, MSG_TASK_MASTER_THANKS,
@@ -737,7 +809,7 @@ def _on_ledger_click(session, dispatcher, info, server, **_):
         entry = get_inv(session, INV_WORN)[CARGO_WORN_SLOT]
         if entry is None or entry[1] != 1:
             return
-        result = _active_task_for_dock(session, dock.dbrow, "delivery", tables=tables, cargo_obj_id=entry[0])
+        result = next(_tasks_for_dock(session, dock.dbrow, "delivery", tables=tables, cargo_obj_id=entry[0]), None)
         if result is not None:
             task_id, task, slot_idx = result
             _do_cargo_delivery(session, server, task_id, task,
@@ -746,12 +818,39 @@ def _on_ledger_click(session, dispatcher, info, server, **_):
         mes(session, "You don't have a delivery for this port.")
         return
 
-    result = _active_task_for_dock(session, dock.dbrow, "cargo", tables=tables)
-    if result is None:
+    options = list(_tasks_for_dock(session, dock.dbrow, "cargo", tables=tables))
+    if not options:
         mes(session, "You don't have a task to pick up cargo here.")
         return
-    task_id, task, slot_idx = result
-    _do_cargo_pickup(session, server, task_id, task, slot_idx)
+    if len(options) == 1:
+        _do_cargo_pickup(session, server, *options[0])
+        return
+    worn = get_inv(session, INV_WORN)
+    if worn[CARGO_WORN_SLOT] is not None or worn[WEARPOS_LEFTHAND] is not None:
+        mes(session, "You cannot pick up any cargo as your hands are full.")
+        return
+    _choose_courier_cargo(session, server, dock, options)
+
+
+def _choose_courier_cargo(session, server, dock, options):
+    from api.player_output.dialogs import choice_dialog
+
+    tables = server.sailing_content.port_tasks
+    labels = []
+    for _, task, _ in options:
+        name = _obj_display_name(server, task.cargo_item_id)
+        port = server.sailing_content.docks[task.ending_port]
+        labels.append(f"{name[:1].upper()}{name[1:]} ({port.name}).")
+    position = _courier_position(session)
+
+    def choose(pick):
+        if not 1 <= pick <= len(options) or _courier_position(session) != position:
+            return
+        selected = options[pick - 1]
+        if selected in _tasks_for_dock(session, dock.dbrow, "cargo", tables=tables):
+            _do_cargo_pickup(session, server, *selected)
+
+    choice_dialog(session, "Which cargo would you like to take?", labels, choose)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -801,7 +900,7 @@ def register_tasks(bus, server):
 
     # Task list clicks: if_button 941:3
     on_if_button_id(bus, IF_NOTICEBOARD, COMP_NOTICEBOARD_LIST[1],
-                    partial(_on_task_board_click, tables=tables))
+                    partial(_on_task_board_click, server=server))
     on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
 
     # Register the packed variants; the placed parent identifies the dock.
@@ -812,7 +911,8 @@ def register_tasks(bus, server):
     for loc_id in sorted(server.sailing_content.ledger_loc_ids):
         bus.subscribe("loc_op1", loc_id, _ledger_handler)
 
-    # Pausebutton handlers
+    bus.subscribe_unbound("dialog_close", _close_courier_action)
+    bus.subscribe_unbound("session_engine_login", partial(_restore_courier_cargo, tables=tables))
 
     logger.info(f"Sailing tasks: {len(_DOCK_BY_NOTICEBOARD)} noticeboards "
                 f"+ {len(_DOCK_BY_LEDGER)} ledgers + board click + "

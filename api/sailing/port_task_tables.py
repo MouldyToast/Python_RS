@@ -48,6 +48,15 @@ class PortTaskDescriptor:
             return self.cargo[0][0]
         return None
 
+    @property
+    def cargo_amount(self) -> int:
+        """The packed quantity if it fits the five-bit courier counters."""
+        if self.cargo_item_id is not None:
+            amount = self.cargo[0][1]
+            if 1 <= amount <= 31:
+                return amount
+        return 0
+
 
 @dataclass(frozen=True)
 class BoardLayoutDescriptor:
