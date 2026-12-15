@@ -334,7 +334,7 @@ class PlayerInputProcess:
 
         Keyed "if_drag" subscribers get first refusal (content plugins
         register their own component pairs — e.g. equipment_side:items
-        in content/equipment_tab.py). The inventory:items path below is
+        in content/interfaces/equipment_tab.py). The inventory:items path below is
         the fallback; any other unregistered component pair stays
         decode-log-only, same policy as IF_SUBOP.
         Swap semantics: inv 93 has no insert mode. Check both item

@@ -14,7 +14,7 @@ from api.config.refs import components
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
 from config import DATA_DIR
-from content import equipment_tab
+from content.interfaces import equipment_tab
 from content.consumables.consumables import ConsumablesPlugin
 from content.grand_exchange import grand_exchange as ge
 from engine.events.event_bus import EventBus

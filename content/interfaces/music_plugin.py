@@ -1,5 +1,5 @@
 """
-content/music_plugin.py — music tab jukebox / skip / mode buttons.
+content/interfaces/music_plugin.py — music tab jukebox / skip / mode buttons.
 
 Phase 5 of the event-bus migration (see event_bus_handoff_v1.md).
 Migrates the inline IF_BUTTONX music handling out of

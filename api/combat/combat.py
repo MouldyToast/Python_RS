@@ -327,7 +327,7 @@ class CombatSystem:
         self.worn_slot_comps = self._resolve_slot_comps(
             WORN_ENUM_ID, 387, WORN_SLOT_COMPONENTS_FALLBACK)
         # The equipment-stats screen (84) draws its OWN worn slots,
-        # mapped by the parallel enum 2776. content/equipment_tab.py
+        # mapped by the parallel enum 2776. content/interfaces/equipment_tab.py
         # registers the Remove/Examine handlers against these — the 387
         # registrations in content/combat_plugin.py never covered them,
         # which is why clicking a slot on that screen did nothing.
@@ -449,7 +449,7 @@ class CombatSystem:
         session.player_info_state.combat_level = combat_level(session.stats)
 
     # ------------------------------------------------------------------
-    # equipment stats — thin wrapper for content/equipment_tab.py
+    # equipment stats — thin wrapper for content/interfaces/equipment_tab.py
     # ------------------------------------------------------------------
     def equipment_bonus_texts(self, session):
         """{component_name: text} for the equipment-stats interface (84)

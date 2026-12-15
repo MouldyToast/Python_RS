@@ -1,5 +1,5 @@
 """
-content/skill_guides.py — stats tab skill guide open/close.
+content/interfaces/skill_guides.py — stats tab skill guide open/close.
 
 Phase 4 of the event-bus migration. Ported verbatim from
 tab_content._install_stats().

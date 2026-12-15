@@ -34,7 +34,7 @@ from engine.process.player_input_process import PlayerInputProcess, send_message
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_post_tick_process import PlayerPostTickProcess
-from content.music_plugin import MusicSystem
+from content.interfaces.music_plugin import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
@@ -431,7 +431,7 @@ async def handle_game_login(
     # staff mod level. rsmod constants.mod_clientcode_jmod = 2 — the
     # client unlocks its J-Mod features at this value, which is what
     # makes the world map's ctrl+shift+click send the TELEPORT packet
-    # (opcode 50) that content/worldmap.py handles. Also enables
+    # (opcode 50) that content/interfaces/worldmap.py handles. Also enables
     # ctrl+shift+scroll plane change and ctrl+shift+minimap-click.
     # Set back to 0 to disable all of them at the source.
     # 0 = normal, 1 = player mod (silver crown), 2 = jmod (gold crown).
@@ -615,7 +615,7 @@ class GameServer:
         # content plugins now — registered on the bus by load_plugins
         # below (Phase 4 of the event-bus migration). The shared UI
         # primitives live in api/player_output/ui_api.py; gameframe
-        # switching in content/gameframe.py (batch 1).
+        # switching in content/interfaces/gameframe.py (batch 1).
 
         # Initialize the script DSL name resolver — must happen after
         # dumps_loader and entity_defs are built, before content plugins.
@@ -1014,7 +1014,7 @@ class GameServer:
             logger.warning("music_regions.json not found — area music disabled")
 
         # Music system (Phase 4) — the seven _music* methods now live on
-        # MusicSystem in content/music_plugin.py; the plugin's buttons
+        # MusicSystem in content/interfaces/music_plugin.py; the plugin's buttons
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
@@ -1090,7 +1090,7 @@ class GameServer:
     # Client read loop + packet handlers moved to
     # engine/process/player_input_process.py; _send_message_game is
     # module-level send_message_game there. The seven _music* methods
-    # moved to MusicSystem in content/music_plugin.py. (Phase 4)
+    # moved to MusicSystem in content/interfaces/music_plugin.py. (Phase 4)
 
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""

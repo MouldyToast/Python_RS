@@ -1,5 +1,5 @@
 """
-content/xp_orb.py — XP orb toggle + Configure XP Drops modal.
+content/interfaces/xp_orb.py — XP orb toggle + Configure XP Drops modal.
 
 Live-capture verified: the orb Show/Hide left-click (op1) toggles
 varbit 4702 AND the server opens/closes interface 122 (xp_drops) on

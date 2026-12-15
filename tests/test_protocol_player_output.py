@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from api.stats.stats import _send_stat
 from content.consumables.consumables import send_run_energy
 from content.grand_exchange.grand_exchange import _send_stockmarket_slot
-from content.music_plugin import MusicSystem
+from content.interfaces.music_plugin import MusicSystem
 from content.skills.sailing import sailing_helm, sailing_spyglass
 from engine.game.varbits import PlayerVarps
 from net import effect_codecs, player_codecs

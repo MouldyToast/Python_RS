@@ -1,5 +1,5 @@
 """
-content/equipment_tab.py — equipment stats, price checker,
+content/interfaces/equipment_tab.py — equipment stats, price checker,
 items-kept-on-death, call-follower.
 
 Phase 4 of the event-bus migration. Ported verbatim from

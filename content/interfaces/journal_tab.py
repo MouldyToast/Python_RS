@@ -1,5 +1,5 @@
 """
-content/journal_tab.py — journal tab Summary/Quests/Tasks switching.
+content/interfaces/journal_tab.py — journal tab Summary/Quests/Tasks switching.
 
 Phase 4 of the event-bus migration. Ported verbatim from
 tab_content._install_journal(); journal_login moved from

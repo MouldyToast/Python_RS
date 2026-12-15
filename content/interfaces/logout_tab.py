@@ -1,5 +1,5 @@
 """
-content/logout_tab.py — logout button + world switcher.
+content/interfaces/logout_tab.py — logout button + world switcher.
 
 OpenRune equivalent: content/interfaces/logout-tab/ (LogoutTabScript).
 

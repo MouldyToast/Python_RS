@@ -1,5 +1,5 @@
 """
-content/combat_tab.py — combat tab UI: stance select, auto-retaliate,
+content/interfaces/combat_tab.py — combat tab UI: stance select, auto-retaliate,
 special attack, autocast overlay.
 
 Phase 4 of the event-bus migration. Ported verbatim from

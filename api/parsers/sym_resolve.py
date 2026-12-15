@@ -155,7 +155,7 @@ def _load_seq_ids(loader):
     """Parse symbols/seq.sym -> {name: id} (DumpsLoader doesn't load it).
 
     Convenience over load_sym_names for a DumpsLoader instance; kept
-    under its tab_content name for content/emotes.py and content/bot.py
+    under its tab_content name for content/interfaces/emotes.py and content/bot.py
     (batch 1, move #8)."""
     out = load_sym_names(Path(loader.path), "seq.sym")
     if not out:

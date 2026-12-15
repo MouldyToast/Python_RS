@@ -1,5 +1,5 @@
 """
-content/spellbook_filter.py — magic tab filter toggles (Phase 5d of
+content/interfaces/spellbook_filter.py — magic tab filter toggles (Phase 5d of
 magic port).
 
 Mirrors OpenRune content/interfaces/spellbook/tab/

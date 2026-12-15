@@ -1,11 +1,11 @@
 """
-content/gameframe.py — display-mode / gameframe switching.
+content/interfaces/gameframe.py — display-mode / gameframe switching.
 
 [rsmod content/interfaces/gameframe/GameframeScript.kt]
 
 Moved verbatim from api/player_output/tab_content.py (batch 1, move
 #9). Both consumers are content plugins — content/interfaces/settings_plugin.py's
-display-mode dropdown calls _switch_gameframe, content/worldmap.py's
+display-mode dropdown calls _switch_gameframe, content/interfaces/worldmap.py's
 fullscreen map calls move_gameframe — so the switching CHOREOGRAPHY is
 content. The frame TRANSLATION layer (translate_target and friends) is
 shared plumbing and lives in api/player_output/ui_api.py; the login
@@ -171,7 +171,7 @@ def move_gameframe(session, dest, orb_interface=160):
     """Move the player to toplevel `dest`, preserving the overlay table.
 
     The frame-move half of _switch_gameframe with the display-mode
-    choreography removed. Used by content/worldmap.py to swap between
+    choreography removed. Used by content/interfaces/worldmap.py to swap between
     the player's normal frame and 165 (toplevel_display) for the
     fullscreen map — that is not a display-mode change, so it must not
     write resizable_stone_arrangement or route through an intermediate

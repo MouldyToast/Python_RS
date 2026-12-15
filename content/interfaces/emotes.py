@@ -1,5 +1,5 @@
 """
-content/emotes.py — emote tab: click → PLAYER_INFO SEQUENCE anim.
+content/interfaces/emotes.py — emote tab: click → PLAYER_INFO SEQUENCE anim.
 
 Phase 4 of the event-bus migration. Ported verbatim from
 tab_content._install_emotes(); emote_login (unlock varbits) moved

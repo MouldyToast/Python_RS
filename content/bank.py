@@ -224,7 +224,7 @@ CS2_STAT_TOOLTIP = refs.client_scripts.stat_group_tooltip
 # equivalent.  Pairing them explicitly rather than by dict order keeps
 # this correct if equipment_bonus_texts is ever reordered.
 #
-# NOT transposed.  content/equipment_tab.py swaps magicdef/rangedef on
+# NOT transposed.  content/interfaces/equipment_tab.py swaps magicdef/rangedef on
 # interface 84; setBankWornBonuses writes "Range:" to bankmain:rangedef
 # and "Magic:" to bankmain:magicdef with no swap.  See the patch notes.
 _WORN_BONUS_COMPS = (

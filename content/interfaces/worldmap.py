@@ -1,5 +1,5 @@
 """
-content/worldmap.py — World Map (interface 595).
+content/interfaces/worldmap.py — World Map (interface 595).
 
 OpenRune equivalent: content/interfaces/worldmap/.../WorldMapScript.kt
 plus api/net/.../handlers/ClickWorldMapHandler.kt. Ported 1:1; the
@@ -93,7 +93,7 @@ from api.config.refs import components, interfaces, varbits as refs_varbits
 from api.player_output.ui_api import (
     if_open_overlay, if_close_floating_modal, if_close_sub, run_client_script, mes,
 )
-from content.gameframe import move_gameframe
+from content.interfaces.gameframe import move_gameframe
 from api.player_output.output import _synth_sound
 from net.protocol import register_world_map_handler
 

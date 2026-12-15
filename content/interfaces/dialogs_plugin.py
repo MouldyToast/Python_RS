@@ -1,5 +1,5 @@
 """
-content/dialogs_plugin.py — registers the chatbox dialog RESUME
+content/interfaces/dialogs_plugin.py — registers the chatbox dialog RESUME
 packet handlers at startup (Wave 5).
 
 The dialog subsystem itself lives in api/player_output/dialogs.py;
