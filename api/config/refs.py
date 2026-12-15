@@ -1326,6 +1326,8 @@ class varbits:
     sailing_boat_1_port = 19260
     sailing_boat_1_sail_pattern = 13313
     sailing_boat_1_stored_hp = 19458
+    sailing_boat_1_stored_maxhp = 19463
+    boat_repair_cost_warning_dismissed = 19616
     sailing_boat_cargohold_warning_dismissed = 19123
     sailing_boat_customisation_boat_slot = 19525
     sailing_boat_customisation_hotspot_id = 19524

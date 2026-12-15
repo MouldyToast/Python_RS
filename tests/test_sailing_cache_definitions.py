@@ -920,7 +920,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                                   set_varbit=values.__setitem__, get_varp=lambda _: 0, set_varp=Mock()),
         )
         backpack = get_inv(session, INV_INVENTORY)
-        backpack[0] = (995, 1000)
+        backpack[0] = (995, 20000)
         with (
             patch("api.player_output.dialogs.choice_dialog") as choice,
             patch("api.player_output.ui_api.mes"),
@@ -937,7 +937,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             confirm = choice.call_args.args[3]
             confirm(1)
             confirm(1)
-        self.assertEqual(backpack[0], (995, 500))
+        self.assertEqual(backpack[0], (995, 20000 - (360 - 45) * 50))
         self.assertEqual(values[stored_boat_hp_varbit(1)], 20)
         self.assertEqual(values[stored_boat_hp_varbit(2)], 360)
         self.assertEqual(values[VB_SIDEPANEL_HP], 360)

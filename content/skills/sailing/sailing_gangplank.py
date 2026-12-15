@@ -55,6 +55,7 @@ from api.sailing.boat_part_definitions import (
 from api.sailing.hull_keel_definitions import fitted_hull_keel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
+from api.sailing.boat_health import current_boat_hp, sync_boat_hp
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
@@ -215,7 +216,10 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     sync_facility_sidepanel(facility_definitions, session.varps, boat_type.key, data_slot,
                             source_varps=source_varps)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
-    _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
+    current_hp = (current_boat_hp(source_varps, data_slot, hull_keel.hitpoints)
+                  if guest_count is not None else
+                  sync_boat_hp(session.varps, data_slot, hull_keel.hitpoints, new_boat=new_boat))
+    _set_varbit(session, VB_SIDEPANEL_HP, current_hp)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
     _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.repairkits)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)

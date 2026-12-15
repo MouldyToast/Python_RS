@@ -52,9 +52,11 @@ from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENT
 from api.instances.instance_region import get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
+from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
+from api.sailing.boat_health import current_boat_hp, store_boat_hp, sync_boat_hp
 from api.sailing.shipyard_shop import INV_SHIPYARD_SHOP, SHOP_NAME
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
@@ -85,7 +87,7 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_BOAT_ARMOUR,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
     VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION, VB_SIDEPANEL_FACILITY_SAIL,
-    VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL, stored_boat_hp_varbit,
+    VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL,
     VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_RAPID_RESISTANCE, sail_pattern_varbit,
     _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM, boat_slot_varbit,
     VB_MINIMAP_STATE, VB_BUSY,
@@ -215,7 +217,9 @@ SHOP_QUANTITY_BUTTONS = (
 SHOP_QUANTITIES = (0, 1, 5, 10, 50)
 
 # Repair
-REPAIR_COST                 = 500
+# Supplemental rule: pinned TSPS shipwrightrepairs/Repair.ShipwrightRepairs.js.
+REPAIR_COST_PER_HP          = 50
+VB_REPAIR_WARNING_DISMISSED = refs.varbits.boat_repair_cost_warning_dismissed
 VP_TRACKING_COINS_LOST      = refs.varps.tracking_coins_lost
 SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
@@ -399,7 +403,8 @@ def _shipyard_teleport(session, server):
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
-    _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_HP,
+                sync_boat_hp(session.varps, boat_slot, hull_keel.hitpoints))
     _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
     _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.repairkits)
@@ -1086,7 +1091,8 @@ def _refresh_hull_keel_steering(session, fitted, slot, parts, server):
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
     _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, steering.rapid_resistance)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, stats.hitpoints)
-    _set_varbit(session, VB_SIDEPANEL_HP, stats.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_HP,
+                sync_boat_hp(session.varps, slot, stats.hitpoints))
     _set_varbit(session, VB_SIDEPANEL_BASESPEED, stats.base_speed)
     _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, stats.speed_cap)
     _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, stats.armour)
@@ -1426,6 +1432,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
     session._boat_shop_stock = server.sailing_boat_stock
+    session._boat_shop_hull_keel = server.sailing_hull_keel_definitions
     session._boat_shop_dock = dock
     session._boat_shop_open = True
 
@@ -1592,6 +1599,8 @@ def _omnishop_try_buy(session, stock_index):
 
     set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)
+    maximum = fitted_hull_keel(session._boat_shop_hull_keel, session.varps, name, data_slot).hitpoints
+    sync_boat_hp(session.varps, data_slot, maximum, new_boat=True)
     # TSPS BoatShop.Sailing.js deliver -> Sailing.giveBoat: record delivery
     # at the selling shipwright's dock without selecting a different owned boat.
     state.active_boat_slot = previous
@@ -1618,6 +1627,7 @@ def _handle_omnishop_close(session, **kw):
     """
     session._boat_shop_open = False
     session._boat_shop_stock = ()
+    session._boat_shop_hull_keel = None
     session._boat_shop_dock = None
     _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
     _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
@@ -1787,71 +1797,99 @@ def _repair_selection_current(session, region, boat_type, boat_slot):
             and owns_slot(session, boat_slot))
 
 
-def _handle_manager_repair(session, info, server):
-    """OPNPC4 on shipyard_manager — repair boat dialog.
+def _repair_npc_current(session, npc, server):
+    # NPC interaction processing already validates reach on the first click.
+    # Confirm the same live target remains nearby when the quote commits.
+    return (npc is None or
+            (server.npc_world.get(npc.index) is npc and not npc.dead
+             and npc.level == session.cur_level
+             and max(abs(npc.cur_x - session.cur_x), abs(npc.cur_z - session.cur_z)) <= 5))
 
-    Capture (repair_boat.txt tick 355): multi-choice dialog
-    "Have your boat repaired for 500 coins?" with three options.
-    On Yes: deduct coins, restore HP, fade, message.
-    """
+
+def _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+    if (not _repair_selection_current(session, region, boat_type, boat_slot)
+            or session.varps.get_varbit(VB_BUSY)
+            or not _repair_npc_current(session, npc, server)):
+        return False
+    boat = get_sailing_state(session).boats.get(boat_slot)
+    dock = getattr(session, "_shipyard_dock", None)
+    # The pre-existing visit entry supports legacy owned slots with no
+    # saved location; a recorded boat must still be docked at this visit.
+    return boat is None or (dock is not None and boat.location.docked_at(dock))
+
+
+def _handle_manager_repair(session, info, server, npc=None):
+    """Quote a repair for the selected owned boat's actual missing HP."""
+    session._repair_quote = None
     boat_type = getattr(session, "_shipyard_boat_type", None)
     boat_slot = getattr(session, "_shipyard_boat_slot", None)
     region = getattr(session, "_shipyard_region", None)
-    if not _repair_selection_current(session, region, boat_type, boat_slot):
+    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
         return
 
-    current_hp = session.varps.get_varbit(stored_boat_hp_varbit(boat_slot))
     max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
                               boat_type.key, boat_slot).hitpoints
-
-    # Already full HP?
+    current_hp = current_boat_hp(session.varps, boat_slot, max_hp)
     if current_hp >= max_hp:
         mes(session, "Your boat doesn't need repairs.")
         return
+    if current_hp <= 0:
+        mes(session, "This boat must be recovered before it can be repaired.")
+        return
+    fee = (max_hp - current_hp) * REPAIR_COST_PER_HP
+    quote = object()
+    session._repair_quote = quote
 
-    # Multi-choice dialog
+    def confirm(choice):
+        _repair_callback(session, choice, region, boat_type, boat_slot, server,
+                         npc, quote, current_hp, max_hp, fee)
+
+    if session.varps.get_varbit(VB_REPAIR_WARNING_DISMISSED):
+        confirm(1)
+        return
     from api.player_output.dialogs import choice_dialog
-    choice_dialog(session,
-                  "Have your boat repaired for 500 coins?",
-                  ["Yes.", "Yes, and don't ask again.", "No."],
-                  lambda choice: _repair_callback(session, choice, region, boat_type, boat_slot, server))
+    choice_dialog(session, f"Repair your boat for {fee:,} coins?",
+                  ["Yes.", "Yes, and don't ask again.", "No."], confirm)
 
 
-def _repair_callback(session, choice, region, boat_type, boat_slot, server):
-    """Dialog callback for the repair choice."""
+def _repair_callback(session, choice, region, boat_type, boat_slot, server,
+                     npc, quote, current_hp, max_hp, fee):
+    """Consume the quote once, revalidate HP and charge inventory first."""
+    if getattr(session, "_repair_quote", None) is not quote:
+        return
+    session._repair_quote = None
     if choice not in (1, 2):
         return
 
     from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
+    from engine.game.inv import INV_BANK
 
-    if not _repair_selection_current(session, region, boat_type, boat_slot):
+    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+        return
+    fitted_max = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
+                                  boat_type.key, boat_slot).hitpoints
+    if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
+        mes(session, "Your repair quote has changed. Ask for a new quote.")
         return
 
-    hp_varbit = stored_boat_hp_varbit(boat_slot)
-    max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
-                              boat_type.key, boat_slot).hitpoints
-    if session.varps.get_varbit(hp_varbit) >= max_hp:
-        mes(session, "Your boat doesn't need repairs.")
+    funds = pay_service_fee(session, fee)
+    if funds is None:
+        mes(session, f"You need {fee:,} coins in your inventory or bank.")
         return
 
-    # Check coins
-    backpack = get_inv(session, INV_INVENTORY)
-    if inv_count(backpack, OBJ_COINS) < REPAIR_COST:
-        mes(session, "You don't have enough coins.")
-        return
-
-    # Deduct coins
-    inv_remove(backpack, OBJ_COINS, REPAIR_COST)
-    inv_send(session, backpack)
-
-    # Track coins lost
+    # Payment and stored health commit synchronously; no currency or
+    # health mutation is deferred to the presentation callback.
     old_lost = session.varps.get_varp(VP_TRACKING_COINS_LOST)
-    _set_varp(session, VP_TRACKING_COINS_LOST, old_lost + REPAIR_COST)
-
-    # Restore boat HP
-    _set_varbit(session, hp_varbit, max_hp)
+    _set_varp(session, VP_TRACKING_COINS_LOST, old_lost + fee)
+    store_boat_hp(session.varps, boat_slot, max_hp, max_hp)
+    _set_varbit(session, VB_SIDEPANEL_HP_MAX, max_hp)
     _set_varbit(session, VB_SIDEPANEL_HP, max_hp)
+    if choice == 2:
+        _set_varbit(session, VB_REPAIR_WARNING_DISMISSED, 1)
+    inv_send(session, funds)
+    if funds.inv_id == INV_BANK:
+        mes(session, "Payment taken from your bank.")
     _flush_varps(session)
 
     # Message + fade to black
@@ -1887,7 +1925,7 @@ def _repair_callback(session, choice, region, boat_type, boat_slot, server):
     queue_action(session, 3, _repair_reveal)
 
     logger.info(f"[{session.username}] SHIPYARD: boat repaired, "
-                f"HP→{max_hp}, cost {REPAIR_COST}gp")
+                f"HP→{max_hp}, cost {fee}gp")
 
 
 
@@ -2352,7 +2390,7 @@ class SailingShipyardScript(PluginScript):
             on_op_npc(bus, 4, npc_id,
                 lambda session, dispatcher=None, info=None,
                        npc=None, _s=server, **kw:
-                    _handle_manager_repair(session, info or kw, _s))
+                    _handle_manager_repair(session, info or kw, _s, npc=npc))
 
         # ── Omnishop (boat purchase — OPNPC3 on shipwright) ──
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:

@@ -17,7 +17,9 @@ from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, _SLOT_FACILITIES_UNALT,
     boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
-from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
+from api.sailing.boat_health import stored_max_hp_varbit, store_boat_hp
+from content import bank as bank_content
 from engine.events.event_bus import EventBus
 
 
@@ -55,7 +57,7 @@ class ShipyardServiceTests(unittest.TestCase):
             sailing_boat_stock=(BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),),
         )
         self.inventory = get_inv(self.session, INV_INVENTORY)
-        self.inventory[0] = (shop.OBJ_COINS, 2 * shop.REPAIR_COST)
+        self.inventory[0] = (shop.OBJ_COINS, 1000)
         stack = self.enterContext(ExitStack())
         for name in ("_flush_varps", "_if_settext", "_if_sethide", "_if_setevents",
                      "inv_send", "mes", "run_client_script"):
@@ -92,11 +94,11 @@ class ShipyardServiceTests(unittest.TestCase):
         self.bits[shop._BOAT_OWNED_VBS[3]] = 1
         set_saved_boat_name(self.session.varps, 4, (0, 3, 2))
         self.buy()
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
         self.session.stats[shop.STAT_SAILING] = (50, xp_for_level(50) * 100)
         self.buy()
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[0]], 1)
         self.assertEqual(self.bits[hotspot_varbit(1, 0)], 15)
         self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_FACILITIES_UNALT)], 1)
@@ -106,7 +108,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(get_sailing_state(self.session).boats[1].location,
                          BoatLocation("docked", "Port Sarim"))
         self.buy()
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
 
     def test_purchase_requires_open_modal_valid_selection_op_level_and_funds(self):
         self.select()
@@ -125,7 +127,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.select()
         shop._handle_omnishop_close(self.session)
         shop._handle_omnishop_list_click(self.session, op=2, sub=0)
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.open_shop()
         self.select()
         self.inventory[0] = (shop.OBJ_COINS, 99)
@@ -152,7 +154,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(state.return_point, other.return_coords)
         self.assertEqual(state.boats[2].location, original)
         self.assertEqual(state.boats[1].location, BoatLocation("docked", "Port Sarim"))
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
         # The delivery is part of the existing save segment; no new format needed.
         from api.sailing.sailing_state import SailingState
         restored = SailingState.from_save(self.session, state.to_save())
@@ -161,7 +163,7 @@ class ShipyardServiceTests(unittest.TestCase):
         shop._handle_omnishop_close(self.session)
         self.assertIsNone(self.session._boat_shop_dock)
         self.buy()
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
 
     def test_purchase_keeps_legacy_active_slot(self):
         self.bits[VB_LAST_PERSONAL_BOAT] = 2
@@ -307,46 +309,63 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertIn("Size: Second", shop.run_client_script.call_args.args[-2])
         self.assertIn("Player capacity: 2", shop.run_client_script.call_args.args[-2])
         self.buy()
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 125))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 125))
         self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], 0)
         shop._handle_omnishop_close(self.session)
         self.assertEqual(self.session._boat_shop_stock, ())
 
     def test_stale_repair_context_and_invalid_choices_do_not_charge(self):
-        confirm = self.confirm()
         for choice in (0, 3, 4):
+            self.dialog.reset_mock()
+            confirm = self.confirm()
             confirm(choice)
+            confirm(1)  # declined or malformed quote is consumed
         for field, replacement in (
             ("_shipyard_active", False), ("_shipyard_region", object()),
             ("_shipyard_boat_type", SimpleNamespace(**vars(self.model))),
             ("_shipyard_boat_slot", 1),
         ):
             with self.subTest(field=field):
+                self.dialog.reset_mock()
+                confirm = self.confirm()
                 old = getattr(self.session, field)
                 setattr(self.session, field, replacement)
                 confirm(1)
                 setattr(self.session, field, old)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
         self.bits[self.owned] = 0
         confirm(2)
         self.assertEqual(self.bits[self.hp], 10)
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.queue.assert_not_called()
 
-    def test_repair_checks_funds_and_current_max_then_charges_once(self):
+    def test_repair_requotes_changed_damage_and_prices_per_missing_hp(self):
         confirm = self.confirm()
-        self.inventory[0] = (shop.OBJ_COINS, shop.REPAIR_COST - 1)
+        self.assertIn("750 coins", self.dialog.call_args.args[1])
+        self.inventory[0] = (shop.OBJ_COINS, 749)
         confirm(1)
         self.assertEqual(self.bits[self.hp], 10)
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, shop.REPAIR_COST - 1))
-        self.inventory[0] = (shop.OBJ_COINS, 2 * shop.REPAIR_COST)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 749))
+        self.inventory[0] = (shop.OBJ_COINS, 2000)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
         self.fitted.return_value.hitpoints = 30
+        confirm(2)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2000))
+        self.assertEqual(self.bits.get(shop.VB_REPAIR_WARNING_DISMISSED, 0), 0)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
+        self.assertIn("1,000 coins", self.dialog.call_args.args[1])
         confirm(2)
         confirm(2)
         self.assertEqual(self.bits[self.hp], 30)
+        self.assertEqual(self.bits[stored_max_hp_varbit(2)], 30)
         self.assertEqual(self.bits[stored_boat_hp_varbit(1)], 5)
         self.assertEqual(self.bits[shop.VB_SIDEPANEL_HP], 30)
-        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, shop.REPAIR_COST))
-        self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], shop.REPAIR_COST)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], 1000)
+        self.assertEqual(self.bits[shop.VB_REPAIR_WARNING_DISMISSED], 1)
         self.queue.assert_called_once()
         reveal = self.queue.call_args.args[2]
         self.overlay.reset_mock()
@@ -356,6 +375,74 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session._shipyard_region = self.region
         reveal(self.session)
         self.overlay.assert_called_once()
+        # Saved "don't ask again" skips only the quote, not the fee/checks.
+        self.bits[self.hp] = 29
+        self.dialog.reset_mock()
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
+
+    def test_repair_bank_fallback_preserves_tab_invariants_and_does_not_split_payment(self):
+        bank = get_inv(self.session, INV_BANK)
+        bank[0] = (shop.OBJ_COINS, 700)
+        bank[1] = (1323, 1)
+        bank_content._set_tab_size(self.session, 1, 2)
+        self.inventory[0] = (shop.OBJ_COINS, 100)
+        confirm = self.confirm()
+        confirm(1)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(bank[0], (shop.OBJ_COINS, 700))
+        bank[0] = (shop.OBJ_COINS, 750)
+        self.dialog.reset_mock()
+        self.confirm()(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 100))
+        self.assertEqual(bank[0], (1323, 1))
+        self.assertIsNone(bank[1])
+        self.assertEqual(bank_content._tab_size(self.session, 1), 1)
+        self.assertEqual(self.bits[self.hp], 25)
+
+    def test_repair_refuses_untouched_and_zero_hp_boats_and_uses_latest_quote(self):
+        self.bits[self.hp] = 0  # legacy uninitialized, not a damaged boat
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        store_boat_hp(self.session.varps, 2, 0, 25)
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        store_boat_hp(self.session.varps, 2, 24, 25)
+        stale = self.confirm()
+        self.dialog.reset_mock()
+        current = self.confirm()
+        stale(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        current(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
+
+    def test_repair_rechecks_live_npc_and_changed_health(self):
+        npc = SimpleNamespace(index=25, dead=False, level=0, cur_x=10, cur_z=20)
+        self.server.npc_world = SimpleNamespace(get=lambda index: npc if index == 25 else None)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = (10, 20, 0)
+        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
+        confirm = self.dialog.call_args.args[3]
+        self.session.cur_x = 16
+        confirm(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.session.cur_x = 10
+        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
+        confirm = self.dialog.call_args.args[3]
+        self.bits[self.hp] = 11
+        confirm(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertEqual(self.bits[self.hp], 11)
+
+    def test_repair_prefers_inventory_and_keeps_coin_metadata(self):
+        from engine.game.item import item_stack
+        self.inventory[0] = item_stack(shop.OBJ_COINS, 1000, {"fixture": 1})
+        bank = get_inv(self.session, INV_BANK)
+        bank[0] = (shop.OBJ_COINS, 1000)
+        self.confirm()(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 250))
+        self.assertEqual(self.inventory[0].meta, {"fixture": 1})
+        self.assertEqual(bank[0], (shop.OBJ_COINS, 1000))
 
     def test_repair_requires_active_owned_selection_before_dialog(self):
         self.bits[self.owned] = 0

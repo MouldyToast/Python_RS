@@ -407,7 +407,7 @@ def inv_remove(inv, obj_id, count=1):
             continue
         take = min(slot[1], left)
         remaining = slot[1] - take
-        inv[i] = (obj_id, remaining) if remaining > 0 else None
+        inv[i] = item_stack(obj_id, remaining, item_meta(slot)) if remaining > 0 else None
         left -= take
     return count - left
 
