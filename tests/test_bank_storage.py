@@ -9,7 +9,7 @@ from api.bank import bank_item_forms, bank_storage
 from api.mechanics.service_payment import pay_service_fee
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
-from content.interfaces.bank import bank as banking
+from content.interfaces.bank import bank as banking, deposit_box
 from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -185,7 +185,8 @@ class BankStorageTests(unittest.TestCase):
             self.assertEqual(backpack[0], (SHARK, 1))
             self.assert_packed([(SHARK, 1)], [1])
             # Deposit-box op3 means Deposit-5, capped by the backpack total.
-            banking._on_box_grid_op(self.player, self.server, None, 3, 2)
+            deposit_box._on_box_grid_op(self.player, self.server, None, 3, 2,
+                                        banking._deposit_box_actions())
             self.assertTrue(backpack.is_empty())
             self.assert_packed([(SHARK, 3)], [1])
         self.assertEqual(effects.mock_calls, [

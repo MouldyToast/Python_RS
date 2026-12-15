@@ -32,6 +32,10 @@ _QTY_BY_MODE = {0: 1, 1: 5, 2: 10}
 # rsmod uses Int.MAX_VALUE for "All" and lets the transfer clamp.
 _ALL = MAX_STACK_SIZE
 
+# Slots to register the op-text handler across. Booths use op2,
+# bankers use op3; covering 1-5 also covers deposit-box loc variants.
+_OP_SLOTS = (1, 2, 3, 4, 5)
+
 
 def _leftclick_qty(session):
     """[rsmod resolveLeftClickQty] via [proc,script2579]."""
