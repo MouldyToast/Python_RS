@@ -52,13 +52,6 @@ DIR_OFFSETS = {
 DEFAULT_CAM_HEIGHT = 2000
 DEFAULT_LOOK_HEIGHT = 100
 
-# Pan rates (capture evidence: initial snap rate=232/100, then slow pan)
-SNAP_RATE   = 232
-SNAP_RATE2  = 100
-PAN_RATE    = 10
-PAN_RATE2   = 20
-
-
 # ═══════════════════════════════════════════════════════════════════
 # PER-TASK CAMERA DATA
 #
@@ -208,65 +201,6 @@ def get_spyglass_camera(task_id: int, task_coord: Tuple[int, int]):
     dx, dz = DIR_OFFSETS.get(direction, (0, 17))
     return (tx + dx, tz + dz, DEFAULT_CAM_HEIGHT,
             tx, tz, DEFAULT_LOOK_HEIGHT)
-
-
-def get_spyglass_keyframes(task_id: int, task_coord: Tuple[int, int]):
-    """Return the full 4-keyframe sequence for a spyglass cutscene.
-
-    Returns: dict with keys 'snap', 'pan1', 'pan2', 'pan3'.
-    Each value: {cam: (x,z,h), look: (x,z,h),
-                 cam_rate: (rate,rate2), look_rate: (rate,rate2)}
-
-    For capture-confirmed tasks, returns exact captured data.
-    For others, derives snap from direction and uses generic pan
-    (lookat shifts along the viewing axis, heights stay flat).
-    """
-    if task_id in _CONFIRMED:
-        return _CONFIRMED[task_id]
-
-    # Derive from direction
-    cam_x, cam_z, cam_h, look_x, look_z, look_h = \
-        get_spyglass_camera(task_id, task_coord)
-
-    entry = SPYGLASS_DIRECTIONS.get(task_id)
-    direction = entry[1] if entry else "north"
-    dx, dz = DIR_OFFSETS.get(direction, (0, 17))
-
-    # Pan shifts the lookat along the viewing axis (toward the cam).
-    # Normalize direction to get the pan delta per step.
-    # "from the south" means cam is south, looking north → lookat shifts +z
-    # "from the east" means cam is east, looking west → lookat shifts -x
-    pan_dx = 0 if dx == 0 else (-4 if dx > 0 else 4)
-    pan_dz = 0 if dz == 0 else (-4 if dz > 0 else 4)
-    # Diagonal: split the shift
-    if dx != 0 and dz != 0:
-        pan_dx = -3 if dx > 0 else 3
-        pan_dz = -3 if dz > 0 else 3
-
-    return {
-        "snap": {
-            "cam": (cam_x, cam_z, cam_h), "look": (look_x, look_z, look_h),
-            "cam_rate": (SNAP_RATE, SNAP_RATE2),
-            "look_rate": (SNAP_RATE, SNAP_RATE2),
-        },
-        "pan1": {
-            "cam": (cam_x, cam_z, cam_h), "look": (look_x, look_z, look_h),
-            "cam_rate": (PAN_RATE, PAN_RATE2),
-            "look_rate": (1, PAN_RATE2),
-        },
-        "pan2": {
-            "cam": (cam_x, cam_z, cam_h),
-            "look": (look_x + pan_dx, look_z + pan_dz, look_h),
-            "cam_rate": (PAN_RATE, PAN_RATE2),
-            "look_rate": (1, PAN_RATE2),
-        },
-        "pan3": {
-            "cam": (cam_x, cam_z, cam_h),
-            "look": (look_x + pan_dx * 2, look_z + pan_dz * 2, look_h),
-            "cam_rate": (PAN_RATE, PAN_RATE2),
-            "look_rate": (1, PAN_RATE2),
-        },
-    }
 
 
 # ═══════════════════════════════════════════════════════════════════

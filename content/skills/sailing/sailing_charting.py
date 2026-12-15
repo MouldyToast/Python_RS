@@ -24,10 +24,7 @@ Install: content/skills/sailing/sailing_charting.py
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Dict, List, Optional, Set
-
-if TYPE_CHECKING:
-    pass
+from typing import List, Optional
 
 logger = logging.getLogger("rsprox.sailing.charting")
 
@@ -40,18 +37,11 @@ from content.skills.sailing.sailing_charting_defs import (
     SEA_CHART_TASKS,
     CHART_TYPE_NAMES,
     LOC_SPYGLASS,
-    LOC_CURRENT_DUCK,
-    LOC_SEALED_CRATE,
-    NPC_WEATHER,
-    NPC_MERMAID_1, NPC_MERMAID_2, NPC_MERMAID_3,
-    NPC_MERMAID_4, NPC_MERMAID_5,
-    VB_CHART_MIN, VB_CHART_MAX,
     CHART_TASK_LOC_IDS,
     CHART_TASK_NPC_IDS,
     tasks_by_loc,
     tasks_by_npc,
     get_task,
-    task_level,
 )
 from api.sailing.charting_tables import ChartingTables
 

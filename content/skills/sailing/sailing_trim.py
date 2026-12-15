@@ -30,25 +30,12 @@ from content.skills.sailing.sailing_helm import sail_loop
 
 from content.skills.sailing.sailing_defs import (
     TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW,
-    TILE_HELM, STAT_SAILING,
+    STAT_SAILING,
     MOVE_MODE_FULL, MOVE_MODE_HALF,
     VB_SIDEPANEL_MOVE_MODE,
 )
 
 logger = logging.getLogger("rsprox.sailing.trim")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# TRIM STATE — per-session, lives on the session object
-# ═══════════════════════════════════════════════════════════════════
-
-def _clear_trim_state(session):
-    """Reset all trim state on session."""
-    session._trim_gust_active = False
-    session._trim_gust_ticks = 0
-    session._trim_boosting = False
-    session._trim_boost_ticks = 0
-    session._trim_cooldown = 0
 
 
 # ═══════════════════════════════════════════════════════════════════

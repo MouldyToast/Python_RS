@@ -43,7 +43,7 @@ Source boundaries: table 183 (hull ornaments) is schema-only in cache 2796; no s
 ## 6. Remaining content audit and cleanup
 
 - [ ] Review `sailing_encounter_defs.py`, salvage locations/loot, Barracuda Trials, fixed-ship routes/transfers, sailing combat/ammunition and remaining sailing content against the pinned reference and packed data. Inventory the actual implemented and missing paths, source IDs/variants/NPCs/locs/sequences/items/rows, and keep non-packed authored behavior distinct. Exercise changed interactions.
-- [ ] Continue splitting only the remaining duplicated inline datasets from `sailing_defs.py` and other owners where justified. Track each outstanding dataset's packed vs supplemental source, live consumer and acceptance test. `sailing_upgrade_defs.py`, `sailing_task_registry.py` and `sailing_charting_sea_defs.py` are deleted; no further removal task for them. Do not reintroduce fallbacks for migrated data.
+- [ ] Migrate the remaining **live** inline datasets from `sailing_defs.py`, `sailing_charting_defs.py`, `sailing_task_defs.py` and the workbench only when the replacement consumer is verified. Retain authored capture evidence and prepared readers/definitions for unfinished content (crew, recovery, hazards, encounters and fixed ships); no live consumer is not by itself grounds for deletion. Track each outstanding dataset's packed vs supplemental source, live consumer and acceptance test. `sailing_upgrade_defs.py`, `sailing_task_registry.py` and `sailing_charting_sea_defs.py` are deleted; no further removal task for them. Do not reintroduce fallbacks for migrated data.
 
 ## 7. Final acceptance (not yet confirmed in-game)
 

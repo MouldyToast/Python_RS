@@ -26,14 +26,13 @@ from __future__ import annotations
 
 from net import interface_output
 import logging
-import math
 from dataclasses import dataclass
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.ride_context import RideContext
 from api.player_output.ui_api import (
-    run_client_script, _send_now, _open_sub, SUB_OVERLAY, mes,
+    run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
 from api.player_output.interfaces import IfEvent
 from net import effect_codecs as effects
@@ -101,9 +100,6 @@ COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:conta
 
 # Stat
 STAT_SAILING          = 23
-
-# Spyglass XP (capture: 50 raw = 5.0 wiki XP, higher than oddity's 3.5)
-SPYGLASS_BASE_XP      = 5.0
 
 # ── Side tab slots on toplevel 161 ────────────────────────────────
 # These are the children of toplevel_osrs_stretch that host side tabs.
@@ -310,7 +306,6 @@ def _reopen_all_tabs(session):
     # player_login_process.py's _set_varps_and_tabs rather than
     # constructing it manually here.
     try:
-        from api.config.gameframe_loader import GameframeLoader
         # Trigger a tab-events refresh through the normal login path
         # by calling the same if_set_events for inventory that login does.
         from api.player_output.ui_api import if_set_events

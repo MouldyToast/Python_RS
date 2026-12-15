@@ -24,7 +24,6 @@ __all__ = ["SailingWorkbenchPlugin"]
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from api.config import refs
 from api.player_output.output import _flush_varps
@@ -45,7 +44,7 @@ from api.skills.production_task import (
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (
-    _get_inv, inv_add, inv_count, inv_has, inv_remove, inv_send,
+    _get_inv, inv_add, inv_count, inv_remove, inv_send,
 )
 
 logger = logging.getLogger("rsprox.sailing.workbench")
@@ -187,21 +186,6 @@ class _Task:
 # ═══════════════════════════════════════════════════════════════════
 # MENU HELPERS
 # ═══════════════════════════════════════════════════════════════════
-
-def _can_craft(session, recipe):
-    """Level + material check for a single recipe."""
-    con_level = session.stats[STAT_CONSTRUCTION][0]
-    if con_level < recipe.level:
-        return False
-    inv = _get_inv(session)
-    return inv_count(inv, recipe.material) >= PLANKS_PER
-
-
-def _max_craftable(session, recipe):
-    """How many of this recipe the player can make right now."""
-    inv = _get_inv(session)
-    return inv_count(inv, recipe.material) // PLANKS_PER
-
 
 def _start_crafting(plugin, session, recipe, count):
     """Begin a production loop for the given recipe and quantity."""

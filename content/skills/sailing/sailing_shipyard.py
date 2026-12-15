@@ -42,7 +42,7 @@ from api.script.script_dsl import (
     on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
 )
 from api.player_output.ui_api import (
-    run_client_script, _send_now, if_open_main_modal,
+    run_client_script, if_open_main_modal,
     if_open_main_side_pair, mes,
 )
 from api.player_output.interfaces import IfEvent
@@ -68,9 +68,7 @@ from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
-    resolve_dock, resolve_boat_type,
-    # Boat type
-    RAFT_TYPE,
+    resolve_boat_type,
     # Interfaces / components (shared with gangplank)
     IF_SIDEPANEL, IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
@@ -96,9 +94,6 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_CRUSH_DEF, VP_SIDEPANEL_MAGIC_DEF,
     VP_SIDEPANEL_HEAVY_RANGE, VP_SIDEPANEL_STD_RANGE,
     VP_SIDEPANEL_LIGHT_RANGE,
-    # Sounds / music
-    MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
-    MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     # Clientscripts
     CS2_FADE_OVERLAY, CS2_CC_DELETEALL, CS2_SCRIPT8776,
     CS2_SIDEBUTTON_SWITCH, CS2_PVP_COMBAT_RANGE,

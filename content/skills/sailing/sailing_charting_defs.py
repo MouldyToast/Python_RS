@@ -11,7 +11,7 @@ class SeaChartTask + SeaChartTaskType + SeaChartTaskIndex.
 Install: content/skills/sailing/sailing_charting_defs.py
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from api.config import refs
 
@@ -467,13 +467,6 @@ SEA_CHART_TASKS: List[tuple] = [
 # LOOKUPS
 # ═══════════════════════════════════════════════════════════════════
 
-# varbit → task_id
-_VB_TO_TASK: Dict[int, int] = {t[0]: i for i, t in enumerate(SEA_CHART_TASKS)}
-
-def task_by_varbit(varbit: int) -> Optional[int]:
-    """Return task_id for a chart completion varbit, or None."""
-    return _VB_TO_TASK.get(varbit)
-
 # loc_id → list of task_ids (shared locs map to multiple tasks)
 _LOC_TO_TASKS: Dict[int, List[int]] = {}
 for _i, _t in enumerate(SEA_CHART_TASKS):
@@ -506,18 +499,3 @@ def get_task(task_id: int) -> Optional[tuple]:
     if 0 <= task_id < len(SEA_CHART_TASKS):
         return SEA_CHART_TASKS[task_id]
     return None
-
-def task_location(task_id: int) -> Optional[Tuple[int, int]]:
-    """Return (x, z) world location for a task."""
-    t = get_task(task_id)
-    return t[4] if t else None
-
-def task_destination(task_id: int) -> Optional[Tuple[int, int]]:
-    """Return (x, z) destination for duck/weather tasks, or None."""
-    t = get_task(task_id)
-    return t[5] if t else None
-
-def task_level(task_id: int) -> int:
-    """Return sailing level required, or 0 if unknown."""
-    t = get_task(task_id)
-    return t[6] if t else 0

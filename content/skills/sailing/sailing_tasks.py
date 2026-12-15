@@ -69,7 +69,6 @@ from content.skills.sailing.sailing_task_defs import (
 )
 from content.skills.sailing.sailing_defs import (
     DOCK_LIST,
-    DOCK_BY_DBROW,
     VB_BUSY,
     DockDef,
 )

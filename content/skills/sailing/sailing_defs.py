@@ -22,7 +22,6 @@ STAT_SAILING = 23
 # ═══════════════════════════════════════════════════════════════════
 IF_SIDEPANEL          = refs.interfaces.sailing_sidepanel
 IF_FADE_OVERLAY       = refs.interfaces.fade_overlay
-IF_HPBAR_HUD          = refs.interfaces.hpbar_hud
 IF_COMBAT_INTERFACE   = refs.interfaces.combat_interface
 
 # Sidepanel components (937:child)
@@ -95,7 +94,6 @@ VB_BOAT_SPAWNED             = refs.varbits.sailing_boat_spawned
 VB_BOAT_SPAWNED_ANGLE       = refs.varbits.sailing_boat_spawned_angle
 VB_BOAT_SPAWNED_FINEX       = refs.varbits.sailing_boat_spawned_finex
 VB_BOAT_SPAWNED_FINEZ       = refs.varbits.sailing_boat_spawned_finez
-VB_BOAT_1_OWNED             = refs.varbits.sailing_boat_1_owned
 VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp
 VB_SAILING_INTRO            = refs.varbits.sailing_intro
 
@@ -198,8 +196,6 @@ SAIL_OPFLAGS_DOWN     = 0b10
 SAIL_OPFLAGS_UP       = 0b10000
 SAIL_OPFLAGS_TRIM     = 0b10001     # op1="Trim" + op5="Un-set"
 
-TILE_HELM             = (3843, 6460)  # helm loc tile (template coords)
-
 # ── Trim sail constants ──────────────────────────────────────────
 TRIM_COOLDOWN_TICKS   = 50           # ~30 seconds between gusts
 TRIM_GUST_WINDOW      = 15           # ticks the Trim op stays available
@@ -226,12 +222,7 @@ VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB = refs.varbits.sailing_sidepanel_visible_fr
 VP_MUSIC_CURRENT_TRACK = refs.varps.music_current_track
 MUSIC_DBROW_SAILING    = 7073
 
-# ── S2: boat ownership/spawn family ─────────────────────────────
-# (duplicated from the ownership block above for import convenience;
-#  identical values — kept so existing imports don't break)
-VB_BOAT_1_HOTSPOT_0          = refs.varbits.sailing_boat_1_hotspot_0
-VB_BOAT_1_FACILITIES_UNALT   = refs.varbits.sailing_boat_1_facilities_unaltered
-VB_BOAT_1_BOTTLE_PREV_PORT   = refs.varbits.sailing_boat_1_bottle_previous_port
+# ── Previously boarded boat selection ───────────────────────────
 VB_LAST_PERSONAL_BOAT        = refs.varbits.sailing_last_personal_boat_boarded
 VB_PREV_BOAT_DATA_SLOT       = refs.varbits.sailing_previous_boat_data_slot
 
@@ -810,49 +801,15 @@ BOAT_TYPES: Dict[str, BoatTypeDef] = {
     SLOOP_TYPE.key: SLOOP_TYPE,
 }
 
-# Gangplank loc tile → DockDef (fast Board handler lookup).
-DOCK_BY_LOC: Dict[Tuple[int, int], DockDef] = {
-    d.loc: d for d in DOCK_LIST
-}
-
 # Name → DockDef (persistence restore lookup).
 DOCK_BY_NAME: Dict[str, DockDef] = {
     d.name: d for d in DOCK_LIST
-}
-
-# dbrow → DockDef (task system port resolution).
-DOCK_BY_DBROW: Dict[int, DockDef] = {
-    d.dbrow: d for d in DOCK_LIST if d.dbrow
 }
 
 # Gangplank loc ID → DockDef (alternative to tile-based lookup).
 DOCK_BY_GANGPLANK_ID: Dict[int, DockDef] = {
     d.gangplank_loc_id: d for d in DOCK_LIST if d.gangplank_loc_id
 }
-
-
-def resolve_dock(loc_x: int, loc_z: int) -> DockDef:
-    """Look up the dock nearest to a gangplank click at (loc_x, loc_z).
-
-    Gangplanks are multi-tile objects, so the click coordinate varies.
-    The client also sends the resolved multiloc variant (not the
-    dock-specific base), so we can't use loc ID for boarding.
-    Instead, find the closest dock by Manhattan distance across all
-    three coordinate tuples (ret, loc, boat).  Threshold=10 tiles.
-    Falls back to DOCK_LIST[0] if nothing is close enough.
-    """
-    best, best_dist = DOCK_LIST[0], 999
-    for d in DOCK_LIST:
-        for cx, cz in (d.ret, d.loc, d.boat):
-            dist = abs(cx - loc_x) + abs(cz - loc_z)
-            if dist < best_dist:
-                best, best_dist = d, dist
-    if best_dist > 10:
-        import logging
-        logging.getLogger("rsprox.sailing").warning(
-            f"resolve_dock({loc_x},{loc_z}): nearest dock "
-            f"'{best.name}' is {best_dist} tiles away — using fallback")
-    return best
 
 
 def resolve_boat_type(key: str) -> BoatTypeDef:

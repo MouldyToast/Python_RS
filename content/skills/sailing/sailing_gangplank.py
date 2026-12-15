@@ -42,9 +42,8 @@ from api.script.script_dsl import (
 )
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
-    mes, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
+    mes, run_client_script, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.output import _send
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
@@ -79,7 +78,7 @@ from content.skills.sailing.sailing_defs import (
     # Struct lookups
     resolve_boat_type, DOCK_BY_GANGPLANK_ID,
     # Interfaces / components
-    IF_FADE_OVERLAY, IF_HPBAR_HUD,
+    IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
     SLOT_SIDE0, SLOT_OVERLAY_ATMO,
     # Varbits
@@ -98,9 +97,7 @@ from content.skills.sailing.sailing_defs import (
     VP_MUSIC_CURRENT_TRACK, MUSIC_DBROW_SAILING,
     VB_BOAT_SPAWNED, VB_BOAT_SPAWNED_FINEX, VB_BOAT_SPAWNED_FINEZ,
     VB_BOAT_SPAWNED_ANGLE,
-    VB_BOAT_1_OWNED,
-    VB_BOAT_1_HOTSPOT_0, VB_BOAT_1_FACILITIES_UNALT,
-    VB_BOAT_1_BOTTLE_PREV_PORT, VB_LAST_PERSONAL_BOAT,
+    VB_LAST_PERSONAL_BOAT,
     VB_PREV_BOAT_DATA_SLOT,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
     VP_SIDEPANEL_STAB_DEF, VP_SIDEPANEL_SLASH_DEF,
@@ -109,8 +106,6 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_LIGHT_RANGE,
     # Sounds / music
     MIDI_SAILING,
-    MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
-    MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     # Clientscripts
     CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
     CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
@@ -126,7 +121,7 @@ from content.skills.sailing.sailing_defs import (
     _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
-    VP_SIDEPANEL_BOAT_ARMOUR, VB_SIDEPANEL_HOTSPOT6,
+    VP_SIDEPANEL_BOAT_ARMOUR,
     # Sidepanel facility clear set (CS2 script9026 null/range guard)
     VB_SIDEPANEL_HOTSPOTS_ALL, VB_SIDEPANEL_FACILITY_SAIL,
     VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL,
@@ -147,8 +142,7 @@ def _hint_arrow_reset(session):
 from api.sailing.sailing_ui_helpers import (
     _fade_to_black, _fade_from_black,
     _pkt, _set_varbit, _set_varp, _flush_varps,
-    _if_sethide, _if_settext, _minimap_toggle,
-    _play_music, _if_setevents, supplemental_defence_varps,
+    _play_music, supplemental_defence_varps,
 )
 
 

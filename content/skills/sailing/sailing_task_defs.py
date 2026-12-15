@@ -14,7 +14,7 @@ Covers the courier/bounty delivery task system:
 Install: content/skills/sailing/sailing_task_defs.py
 """
 
-from typing import Dict, Optional
+from typing import Dict
 
 from api.config import refs
 
@@ -60,22 +60,12 @@ TASK_SLOTS = {
     },
 }
 
-# Flat sets for fast varbit→slot lookup
+# Task varbits grouped by field
 VB_TASK_IDS       = {s["id"]        for s in TASK_SLOTS.values()}
 VB_TASK_TAKEN     = {s["taken"]     for s in TASK_SLOTS.values()}
 VB_TASK_DELIVERED = {s["delivered"] for s in TASK_SLOTS.values()}
 VB_TASK_COUNT     = {s["count"]     for s in TASK_SLOTS.values()}
 VB_ALL_TASK       = VB_TASK_IDS | VB_TASK_TAKEN | VB_TASK_DELIVERED | VB_TASK_COUNT
-
-# Reverse: varbit → (slot_index, field_name)
-_VB_TO_SLOT = {}
-for _slot, _vbs in TASK_SLOTS.items():
-    for _field, _vb in _vbs.items():
-        _VB_TO_SLOT[_vb] = (_slot, _field)
-
-def varbit_to_slot(varbit_id: int) -> Optional[tuple]:
-    """Return (slot_index, field_name) for a task varbit, or None."""
-    return _VB_TO_SLOT.get(varbit_id)
 
 # Miscellaneous task varbits
 VB_LAST_CARGO_TAKEN = refs.varbits.port_task_last_cargo_taken
