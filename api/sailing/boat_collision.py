@@ -14,6 +14,16 @@ class BoatHull:
     offset_x: int = 0
     offset_z: int = 0
 
+    @classmethod
+    def from_world_entity(cls, definition):
+        """Use the packed hull bounds (fine units), not the scene origin or zone size."""
+        if definition is None:
+            raise ValueError("Sailing collision requires a world entity definition")
+        if definition.bounds_width <= 0 or definition.bounds_height <= 0:
+            raise ValueError(f"World entity {definition.id}: invalid sailing hull bounds")
+        return cls(definition.bounds_width, definition.bounds_height,
+                   definition.bounds_x, definition.bounds_y)
+
 
 def hull_tiles(hull, fine_x, fine_z, angle):
     """Rotate the cache hull bounds and sample them every half tile."""

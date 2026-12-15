@@ -1,7 +1,7 @@
 """Generic world-entity scene descriptor shared by live and preview instances.
 
-Config dimensions are presentation metadata, not instance zone counts or
-movement collision bounds. Each of those has separate ownership and units.
+Packed bounds metadata does not determine instance zone counts. Movement
+consumers may interpret bounds independently (sailing uses fine units).
 """
 
 from dataclasses import dataclass

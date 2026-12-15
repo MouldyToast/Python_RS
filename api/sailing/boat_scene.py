@@ -34,6 +34,7 @@ from api.instances.instance_region import get_region_manager
 from api.instances.world_entity_scene import WorldEntityScene
 from api.instances.zone_snapshot import encode_zone_snapshot
 from api.sailing.boat import BoatState
+from api.sailing.boat_collision import BoatHull
 from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
 logger = logging.getLogger("rsprox.sailing.scene")
@@ -318,7 +319,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, pose=None, world_entity_types=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, world_entity_types, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -343,6 +344,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
         pose = dock_pose(dock, boat_type)
     pose_fx, pose_fz, pose_ang = pose
     scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
+    hull = BoatHull.from_world_entity(scene.definition)
     # WorldEntityInfo ADD payload
     we_info = scene.local_add(
         we_index,
@@ -379,7 +381,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
         level=dock.level, angle=pose_ang,
         max_speed=base_speed,
         acceleration=acceleration,
-        hull=boat_type.hull,
+        hull=hull,
     )
 
     # SL6a: publish the live boat to the observer registry.

@@ -87,6 +87,7 @@ class BoatObserverTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
 
+        from api.cache.world_entity_repository import WorldEntityType
         from api.sailing.boat_scene import prepare_worldentity_embark
         from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
         from content.skills.sailing.sailing_defs import DOCK_BY_NAME, RAFT_TYPE, hotspot_varbit
@@ -115,7 +116,8 @@ class BoatObserverTests(unittest.TestCase):
             DeckLoc(29506, 3843, 6461, 1, 10, 0, sail.opflags_down), *RAFT_TYPE.deck_locs,
         ])
         with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
-            prepare_worldentity_embark(owner, region, boat, dock, definitions, acceleration=128, base_speed=256)
+            prepare_worldentity_embark(owner, region, boat, dock, definitions, acceleration=128, base_speed=256,
+                                       world_entity_types={boat.we_type_id: WorldEntityType(boat.we_type_id, bounds_width=128, bounds_height=384)})
             definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)
             self.assertEqual(placed.state.acceleration, 128)

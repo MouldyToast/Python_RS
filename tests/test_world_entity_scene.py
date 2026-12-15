@@ -7,6 +7,7 @@ from api.cache.world_entity_repository import WorldEntityType
 from api.instances.world_entity_scene import WorldEntityScene
 from api.sailing import boat_scene, static_ships
 from api.sailing.boat_manager import BoatRecord
+from api.sailing.boat_collision import BoatHull
 from content.skills.sailing import sailing_shipyard
 from net.rebuild import world_entity_payload
 from net.worldentity_codecs import add_local_boat, tracked_world_views
@@ -15,14 +16,14 @@ from net.worldentity_codecs import add_local_boat, tracked_world_views
 class WorldEntitySceneTests(unittest.TestCase):
     def setUp(self):
         self.definition = WorldEntityType(123, base_plane=2, base_x_offset=-16,
-                                           bounds_width=700, bounds_height=900,
+                                           bounds_width=700, bounds_height=900, bounds_x=64, bounds_y=-128,
                                            idle_animation_id=77)
         self.repository = {123: self.definition}
         self.region = SimpleNamespace(base_x=6400, base_z=64)
         self.boat_type = SimpleNamespace(we_type_id=123, subscene_size=(2, 3),
                                          template_zone=(100, 200), hp_npc_pos=(1, 2, 0),
                                          hp_npc_id=42, hp_npc_index=32, stats={},
-                                         hull=object(), sail=object())
+                                         sail=object())
         self.session = SimpleNamespace(username="Fixture", worldentity_ride=(50, 80, 80, 0),
                                        build_center_x=80, build_center_z=80,
                                        player_info_state=SimpleNamespace())
@@ -59,7 +60,7 @@ class WorldEntitySceneTests(unittest.TestCase):
                                                           pose=pose, world_entity_types=self.repository)
                     record = register.call_args.args[0]
                     self.assertIs(record.scene.definition, self.definition)
-                    self.assertIs(record.state.hull, self.boat_type.hull)
+                    self.assertEqual(record.state.hull, BoatHull(700, 900, 64, -128))
                     pending = self.session.player_info_state._we_pending
                     self.assertEqual(tracked_world_views(pending[0], {}), {50: (123, 2, 3)})
                     self.assertEqual(record.rebuild_payload, pending[1])
@@ -131,6 +132,15 @@ class WorldEntitySceneTests(unittest.TestCase):
         with (patch("api.cache.world_entity_repository.WorldEntityRepository", return_value={}),
               patch("api.cache.db_repository.DbRepository") as db,
               self.assertRaisesRegex(ValueError, "Missing world entity definition")):
+            GameServer(object())
+        db.assert_not_called()
+
+    def test_server_rejects_invalid_hull_bounds_before_loading_game_state(self):
+        from game_server import GameServer
+        with (patch("api.cache.world_entity_repository.WorldEntityRepository",
+                    return_value={1: WorldEntityType(1, bounds_width=0, bounds_height=384)}),
+              patch("api.cache.db_repository.DbRepository") as db,
+              self.assertRaisesRegex(ValueError, "invalid sailing hull bounds")):
             GameServer(object())
         db.assert_not_called()
 

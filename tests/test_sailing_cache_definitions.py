@@ -550,6 +550,61 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
                          "2413414ac363b43cbfbe9bbaaf8bf7bb4699f5b514c59c5eabed904bf58202b2")
 
+    def test_hull_bounds_and_template_grid_match_packed_cache(self):
+        from api.cache.world_entity_repository import WorldEntityRepository
+        from api.sailing.boat_collision import BoatHull
+        from api.sailing.boat_scene import instance_coord, make_zone_lookup
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        entities = WorldEntityRepository(cache)
+        boat_rows = {row.id: row for row in db.get_rows(166)}
+        hull_rows = {row.id: row for row in db.get_rows(178)}
+        index = ArchiveIndex.parse(cache, 5)
+        varps = SimpleNamespace(get_varbit=lambda _: 0)
+        region = SimpleNamespace(base_x=6432, base_z=32)
+        for type_id, (base, expected_hull, expected_board) in enumerate((
+            (RAFT_TYPE, BoatHull(128, 384), (3843, 6460, 1)),
+            (SKIFF_TYPE, BoatHull(256, 640), (3844, 6452, 1)),
+            (SLOOP_TYPE, BoatHull(384, 1280, 0, -256), (3844, 6442, 1)),
+        )):
+            self.assertEqual(BoatHull.from_world_entity(entities.get(base.we_type_id)), expected_hull)
+            self.assertEqual(base.board_dest, expected_board)
+            self.assertIsNone(db.get_column(boat_rows[boats[type_id].row_id], 33))
+            bx, bz = base.subscene_base
+            group = (bx >> 6) << 8 | (bz >> 6)
+            static_locs = decode_locs(read_group_files(cache, 5, index, group)[1])
+            # These supplemental placements are not baked into the map template.
+            for loc in base.deck_locs:
+                self.assertNotIn((loc.loc_id, loc.x & 63, loc.z & 63, loc.level, loc.shape, loc.rotation), static_locs)
+            for tier, option in enumerate(parts[type_id].upgrades["hull"]):
+                with self.subTest(boat=base.key, tier=tier):
+                    fitted = fit_boat_part_models(base, parts[type_id], varps, 2, ("hull", tier))
+                    hull_id = db.require_scalar(hull_rows[option.row_id], 3, 30)
+                    zx, zz = fitted.template_zone
+                    sx, sz = base.subscene_size
+                    matches = [loc for loc in static_locs if loc[0] == hull_id
+                               and zx <= ((bx & ~63) + loc[1]) // 8 < zx + sx
+                               and zz <= ((bz & ~63) + loc[2]) // 8 < zz + sz]
+                    self.assertEqual(len(matches), 1)
+                    _, x, z, level, shape, rotation = matches[0]
+                    self.assertEqual((level, shape, rotation), (0, 10, 0))
+                    self.assertEqual(((bx & ~63) + x) // 8, fitted.template_zone[0])
+                    self.assertEqual(((bz & ~63) + z) // 8, fitted.template_zone[1])
+                    self.assertEqual(fitted.subscene_base, base.subscene_base)
+                    self.assertEqual(fitted.board_dest, expected_board)
+                    self.assertEqual(instance_coord(fitted, region, *fitted.board_dest[:2]),
+                                     (region.base_x + base.boarding_tile[0], region.base_z + base.boarding_tile[1]))
+                    lookup = make_zone_lookup(fitted, region)
+                    self.assertEqual(lookup(region.base_x // 8, region.base_z // 8, 0),
+                                     (*fitted.template_zone, 0, 0))
+                    if base.subscene_size[1] == 2:
+                        self.assertEqual(lookup(region.base_x // 8, region.base_z // 8 + 1, 1),
+                                         (fitted.template_zone[0], fitted.template_zone[1] + 1, 1, 0))
+
     def test_all_rig_options_use_packed_placements_and_animation_anchors(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

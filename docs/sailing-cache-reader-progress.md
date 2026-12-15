@@ -432,3 +432,42 @@ Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
 - Next: compare the remaining supplemental invisible/sound deck
   locations and template/boarding metadata against TSPS and packed
   rows; keep capture-backed data if no equivalent packed field exists.
+
+## Boat template grid and world-entity hull bounds
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`data/boats.json`, `BoatParts.Sailing.js::specFor`, and existing
+cache world-entity repository (archive 2 group 72).
+
+- Entity definitions 1, 2 and 3 contain the exact existing collision
+  bounds for the raft, skiff and sloop, including the sloop's negative
+  longitudinal offset. Live embark and login restore now construct
+  BoatHull from these packed bounds, not from BoatTypeDef or the
+  presentation base offsets. Removed the three hardcoded hulls.
+  Server startup rejects missing/non-positive sailing bounds. Static
+  entity scenes and preview dimensions retain their existing separate
+  contracts.
+- The boat-size value (166 column 6) is not a world-entity reference.
+  Keep the TSPS supplemental config IDs instead of guessing an ID
+  mapping from the size. Scene zone counts remain supplemental.
+- Checked the 21 hull model IDs (178 column 3) against map group
+  (60,100) and their actual placement in the selected template zone.
+  All match the TSPS tier-column formula. Consolidated template origin,
+  subscene tile origin and boarding destination into one base zone
+  plus a local boarding tile; hull tier selects the copied template
+  without shifting deck coordinates. Removed redundant raft origin
+  constants. No separate map reader or second source of hull placement.
+- Table 166 column 33 (static facility) has no values for these three
+  boats, and none of the 27 remaining captured invisible/sound locs
+  are baked into their tier-zero template zones. TSPS supplemental
+  ambient placements agree for raft/skiff but differ for sloop
+  (8 versus 11 placements). TSPS also boards sloop at local (3,8)
+  versus the captured Python_RS (4,10). Retained current captured
+  values and separate sound/preview op masks pending in-game evidence.
+- 250 focused tests passed. Actual revision-243 GameServer construction
+  succeeded against cache 2796. Packed checks cover every hull tier, absolute
+  boarding destinations, local instance conversion, both sloop
+  zones, and signed collision offsets. In-game acceptance still open.
+- Next: review remaining supplemental defence values, shipyard/dock
+  pose offsets, and trim VFX against packed stat rows and TSPS before
+  changing protocol-visible behavior.

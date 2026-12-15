@@ -10,7 +10,7 @@ from api.sailing.boat_collision import BoatHull, hull_tiles
 from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, integrate_boats, is_sailable
 from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
-from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE
+from api.cache.world_entity_repository import WorldEntityType
 from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import LOC
 
@@ -42,8 +42,8 @@ def load_map(tiles, *squares):
     return loader
 
 
-def boat_at(x, z, angle, boat_type=RAFT_TYPE, speed=192):
-    boat = BoatState(1, round(x * 128), round(z * 128), 0, angle, speed, 64, boat_type.hull)
+def boat_at(x, z, angle, hull=BoatHull(128, 384), speed=192):
+    boat = BoatState(1, round(x * 128), round(z * 128), 0, angle, speed, 64, hull)
     boat.speed = boat.target_speed = speed
     return boat
 
@@ -89,7 +89,7 @@ class SailingMovementTests(TestCase):
         # rsprox 00983 via TSPS. Start before the west railing at x=3111.
         loader = load_map({(3111, z, 0): (6, True) for z in range(3183, 3200)},
                           (48, 49))
-        skiff = boat_at(3108.25, 3186.5, 1408, SKIFF_TYPE, speed=320)
+        skiff = boat_at(3108.25, 3186.5, 1408, BoatHull(256, 640), speed=320)
         start = skiff.fine_x, skiff.fine_z
         rider = SimpleNamespace(
             sailing_boat=skiff, worldentity_ride=(1, 3108, 3186, 0),
@@ -125,7 +125,8 @@ class SailingMovementTests(TestCase):
         self.assertEqual((boat.fine_z, boat.angle), (12800, 1024))
 
     def test_cache_hulls_and_open_water_vectors(self):
-        self.assertEqual(SLOOP_TYPE.hull, BoatHull(384, 1280, offset_z=-256))
+        self.assertEqual(BoatHull.from_world_entity(WorldEntityType(3, bounds_width=384, bounds_height=1280, bounds_y=-256)),
+                         BoatHull(384, 1280, offset_z=-256))
         self.assertEqual(angle_to_fine_delta(1408, 320), (296, 122))
         self.assertEqual(angle_to_fine_delta(1664, 192), (177, -73))
 

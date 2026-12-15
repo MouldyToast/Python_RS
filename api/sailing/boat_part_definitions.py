@@ -164,7 +164,6 @@ def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
     hull_tier, _ = fitted_part(parts, varps, slot, "hull", replacement)
     _, keel = fitted_part(parts, varps, slot, "keel", replacement)
     _, steering = fitted_part(parts, varps, slot, "steering", replacement)
-    template = (boat_type.subscene_base[0] // 8 + hull_tier, boat_type.template_zone[1])
     _, trim = fitted_part(parts, varps, slot, "trim", replacement)
     # Core parts retain their original order ahead of the rest of the deck.
     core = [DeckLoc(option.loc_id, *option.placement, 0b1111)
@@ -181,9 +180,9 @@ def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
         loc for loc in boat_type.deck_locs if loc.loc_id not in removable
     ] + added
     helm_tile = steering.placement[:2]
-    if template == boat_type.template_zone and deck_locs == boat_type.deck_locs and helm_tile == boat_type.helm_tile:
+    if hull_tier == boat_type.hull_tier and deck_locs == boat_type.deck_locs and helm_tile == boat_type.helm_tile:
         return boat_type
-    return replace(boat_type, template_zone=template, deck_locs=deck_locs, helm_tile=helm_tile)
+    return replace(boat_type, hull_tier=hull_tier, deck_locs=deck_locs, helm_tile=helm_tile)
 
 
 _COSMETIC_VARBITS = {

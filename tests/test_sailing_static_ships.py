@@ -6,7 +6,7 @@ from content.skills.sailing import sailing_static_ship_hooks as hooks
 from api.sailing import static_ships as ships
 from content.skills.sailing.sailing_static_ships import ZENITH
 from content.skills.sailing import sailing_gangplank as gangplank
-from content.skills.sailing.sailing_defs import RAFT_TYPE
+from api.sailing.boat_collision import BoatHull
 from engine.events.event_bus import EventBus
 from api.sailing.boat import BoatState
 from api.sailing.boarding import attach_deck
@@ -77,7 +77,7 @@ class StaticShipOptionTests(unittest.TestCase):
         guest.configure_mock(player_index=2, cur_x=6201, cur_z=41, cur_level=0,
                              we_tracker=WorldEntityTracker(), sailing_return_coords=(3050, 3193, 0))
         guest.we_tracker.allocations[1024] = self.boat.allocation
-        state = BoatState(1025, 3054 << 7, 3193 << 7, 0, 1536, 128, 128, RAFT_TYPE.hull)
+        state = BoatState(1025, 3054 << 7, 3193 << 7, 0, 1536, 128, 128, BoatHull(128, 384))
         state.target_speed = 128
         owner = SimpleNamespace(username="Owner")
         region = SimpleNamespace(base_x=6200, base_z=40)
@@ -114,7 +114,7 @@ class StaticShipOptionTests(unittest.TestCase):
     def test_owner_transfer_keeps_the_tracker_and_rejects_a_reused_index(self):
         session = self.session
         session.we_tracker.allocations[1024] = self.boat.allocation
-        state = BoatState(1025, 3054 << 7, 3193 << 7, 0, 0, 128, 128, RAFT_TYPE.hull)
+        state = BoatState(1025, 3054 << 7, 3193 << 7, 0, 0, 128, 128, BoatHull(128, 384))
         region = SimpleNamespace(base_x=6200, base_z=40)
         origin = BoatRecord(1025, state, session, region, 0, 1, 1, b"", None, lambda _: ())
         live = {1024: self.boat, 1025: origin}

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from api.sailing.boat_movement import tick_boat
 from content.skills.sailing import sailing_helm as helm
 from api.sailing.boat import BoatState
+from api.sailing.boat_collision import BoatHull
 from content.skills.sailing.sailing_boat import handle_set_heading
 from content.skills.sailing.sailing_defs import (
     FACILITY_LOCKEDIN_NAVIGATING, MOVE_MODE_FULL, MOVE_MODE_HALF,
@@ -29,7 +30,7 @@ class SailingHelmTests(TestCase):
         # Supply fitted anchors explicitly in this cache-independent fixture.
         self.sail = replace(SLOOP_TYPE.sail, wood_tile=(3844, 6442), linen_tile=(3844, 6443), linen_loc_id=29526)
         fitted = replace(SLOOP_TYPE, sail=self.sail, helm_tile=(3843, 6443))
-        self.boat = BoatState(1, 390000, 408000, 0, 0, 192, 64, SLOOP_TYPE.hull)
+        self.boat = BoatState(1, 390000, 408000, 0, 0, 192, 64, BoatHull(384, 1280, offset_z=-256))
         self.boat.at_helm = True
         self.session = SimpleNamespace(
             username="Skipper", cur_x=6435, cur_z=43,

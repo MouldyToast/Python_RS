@@ -1,12 +1,9 @@
 """
 content/skills/sailing/sailing_defs.py — Sailing data (capture-confirmed).
 
-All IDs, varbits, coordinates, and sequences confirmed from live OSRS
-packet captures (rev-239, August 2026). Nothing is invented.
-
-v1 refactor: BoatTypeDef + DockDef structs added. Existing module-level
-constants are preserved (widely imported); the struct instances reference
-them — single source of truth, no duplication.
+Supplemental boat geometry, animations and protocol settings retained
+from packet captures. Packed revision-243 definitions are loaded by
+api.sailing and fitted to these descriptors at runtime.
 
 Install: content/skills/sailing/sailing_defs.py
 """
@@ -15,7 +12,6 @@ from dataclasses import dataclass
 from typing import Dict, Tuple
 
 from api.config import refs
-from api.sailing.boat_collision import BoatHull
 from api.sailing.dock_definitions import DOCK_LIST, DockDef
 
 # ── stat ──────────────────────────────────────────────────────────
@@ -168,20 +164,9 @@ RAFT_DECK_LOCS = [
 # ═══════════════════════════════════════════════════════════════════
 # BOARDING COORDINATES
 # ═══════════════════════════════════════════════════════════════════
-SUBSCENE_BASE_X   = 3840
-SUBSCENE_BASE_Z   = 6456
-SUBSCENE_SIZE_X   = 1
-SUBSCENE_SIZE_Z   = 1
-
-BOARD_DEST_X      = SUBSCENE_BASE_X + 3     # 3843
-BOARD_DEST_Z      = SUBSCENE_BASE_Z + 4     # 6460
-BOARD_DEST_LEVEL  = 1
-
 BOAT_WE_TYPE_ID   = 1
 BOAT_WE_INDEX     = 1024
 
-SOURCE_ZONE_X         = 480
-SOURCE_ZONE_Z         = 807
 SEQ_HELM_LOC_INACTIVE = 13334
 SEQ_HELM_LOC_ACTIVE   = 13335
 
@@ -491,12 +476,10 @@ class BoatTypeDef:
     Persisted by key so the login-aboard restore can reconstruct."""
     key: str                            # lookup key ("raft", "sloop", …)
     stats: dict                         # hp, speed, defences
-    hull: BoatHull                      # cache worldentity bounds in fine units
     deck_locs: list                     # List[DeckLoc]
-    template_zone: Tuple[int, int]      # (zone_x, zone_z) for instance copy
-    subscene_base: Tuple[int, int]      # (base_x, base_z) template origin
+    base_template_zone: Tuple[int, int] # tier-zero source zone
     subscene_size: Tuple[int, int]      # (zones_x, zones_z)
-    board_dest: Tuple[int, int, int]    # (x, z, level) in template coords
+    boarding_tile: Tuple[int, int, int] # local (x, z, level) relative to tier zero
     hp_npc_id: int                      # npc type ID for the HP bar
     hp_npc_pos: Tuple[int, int, int]    # (x, z, level) entity-local
     hp_npc_index: int                   # client npc slot
@@ -513,6 +496,23 @@ class BoatTypeDef:
     # loc and restarts its sail anim on every helm keepalive,
     # desyncing the rigged sail pair.
     helm_tile: Tuple[int, int] | None = None
+    hull_tier: int = 0
+
+    @property
+    def template_zone(self) -> Tuple[int, int]:
+        x, z = self.base_template_zone
+        return x + self.hull_tier, z
+
+    @property
+    def subscene_base(self) -> Tuple[int, int]:
+        x, z = self.base_template_zone
+        return x * 8, z * 8
+
+    @property
+    def board_dest(self) -> Tuple[int, int, int]:
+        x, z = self.subscene_base
+        dx, dz, level = self.boarding_tile
+        return x + dx, z + dz, level
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -571,13 +571,10 @@ RAFT_HELM = HelmConfig(
 RAFT_TYPE = BoatTypeDef(
     key="raft",
     stats=RAFT_STATS,
-    hull=BoatHull(128, 384),
     deck_locs=RAFT_DECK_LOCS,
-    template_zone=(SOURCE_ZONE_X, SOURCE_ZONE_Z),       # (480, 807)
-    subscene_base=(SUBSCENE_BASE_X, SUBSCENE_BASE_Z),    # (3840, 6456)
-    subscene_size=(SUBSCENE_SIZE_X, SUBSCENE_SIZE_Z),    # (1, 1)
-    board_dest=(BOARD_DEST_X, BOARD_DEST_Z,
-                BOARD_DEST_LEVEL),                       # (3843, 6460, 1)
+    base_template_zone=(480, 807),
+    subscene_size=(1, 1),
+    boarding_tile=(3, 4, 1),
     hp_npc_id=BOAT_HP_NPC_ID,                            # 15186
     hp_npc_pos=(BOAT_HP_NPC_X, BOAT_HP_NPC_Z,
                 BOAT_HP_NPC_LVL),                        # (3, 3, 1)
@@ -669,12 +666,10 @@ SKIFF_HELM = HelmConfig(
 SKIFF_TYPE = BoatTypeDef(
     key="skiff",
     stats=SKIFF_STATS,
-    hull=BoatHull(256, 640),
     deck_locs=SKIFF_DECK_LOCS,
-    template_zone=(480, 806),                            # zone (3840, 6448)
-    subscene_base=(3840, 6448),
+    base_template_zone=(480, 806),
     subscene_size=(1, 1),
-    board_dest=(3844, 6452, 1),
+    boarding_tile=(4, 4, 1),
     hp_npc_id=15187,                                     # boat_hp_npc_small
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=35302,
@@ -780,12 +775,10 @@ SLOOP_HELM = HelmConfig(
 SLOOP_TYPE = BoatTypeDef(
     key="sloop",
     stats=SLOOP_STATS,
-    hull=BoatHull(384, 1280, offset_z=-256),
     deck_locs=SLOOP_DECK_LOCS,
-    template_zone=(480, 804),                            # zone (3840, 6432)
-    subscene_base=(3840, 6432),
+    base_template_zone=(480, 804),
     subscene_size=(1, 2),                                # TWO zones tall
-    board_dest=(3844, 6442, 1),
+    boarding_tile=(4, 10, 1),                            # capture, not TSPS's (3, 8)
     hp_npc_id=15188,                                     # boat_hp_npc_medium
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=28124,
