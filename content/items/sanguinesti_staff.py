@@ -2,9 +2,6 @@
 
 from random import random
 
-from api.parsers.powered_staff_definitions import (
-    cast_profile, item_pairs, resource_costs, staff_definition,
-)
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from content.consumables.consumables import _heal
@@ -15,23 +12,22 @@ from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
 )
 
-_DEFINITION = staff_definition("sanguinestiStaff")
-_CAST = cast_profile("sanguinestiStaff")
-(BLOOD_RUNE, RUNES_PER_CHARGE), = resource_costs(_DEFINITION["resources"])
+BLOOD_RUNE = 565
+RUNES_PER_CHARGE = 2
 
 
 class SanguinestiStaff(PoweredStaff):
-    pairs = item_pairs(_DEFINITION["pairs"])
-    charges_key = _DEFINITION["chargesKey"]
-    max_charges = _DEFINITION["maxCharges"]
-    minimum_max_hit = _CAST["minimum_max_hit"]
-    max_hit_offset = _CAST["max_hit_offset"]
-    cast_animation = _CAST["cast_animation"]
-    cast_graphic = _CAST["cast_graphic"]
-    travel_graphic = _CAST["travel_graphic"]
-    impact_graphic = _CAST["impact_graphic"]
-    impact_height = _CAST["impact_height"]
-    proc_graphic = _CAST["proc_graphic"]
+    pairs = ((22323, 22481), (25731, 25733))
+    charges_key = "sanguinesti-staff-charges"
+    max_charges = 20_000
+    minimum_max_hit = 6
+    max_hit_offset = 0
+    cast_animation = 1167
+    cast_graphic = 1540
+    travel_graphic = 1539
+    impact_graphic = 1541
+    impact_height = 60
+    proc_graphic = 1542
     no_charges_message = "Your Sanguinesti staff has no charges! You need to charge it with blood runes."
     ran_out_message = "Your Sanguinesti staff has run out of charges."
 

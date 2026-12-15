@@ -6,9 +6,6 @@ from api.config import refs
 from api.areas.wilderness import is_in_location
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import _confirm_destroy, after_equipment_change
-from api.parsers.powered_staff_definitions import (
-    cast_profile, item_id, item_pairs, staff_definition,
-)
 from api.player_output.dialogs import item_statement
 from api.player_output.output import _flush_varps, _send, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
@@ -18,12 +15,11 @@ from content.items.powered_staff import PRESET_TEXT, PoweredStaff, refund_resour
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
+from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
 
-_DEFINITION = staff_definition("accursedSceptre")
-_CAST = cast_profile("accursedSceptre")
-(ACCURSED, ACCURSED_U), (THAMMARONS, THAMMARONS_U) = item_pairs(_DEFINITION["builtInPairs"])
-(ACCURSED_A, ACCURSED_AU), (THAMMARONS_A, THAMMARONS_AU) = item_pairs(_DEFINITION["autocastPairs"])
+ACCURSED, ACCURSED_U, ACCURSED_A, ACCURSED_AU = 27665, 27662, 27679, 27676
+THAMMARONS, THAMMARONS_U, THAMMARONS_A, THAMMARONS_AU = 22555, 22552, 27788, 27785
 BUILT_IN = {ACCURSED: ACCURSED_U, THAMMARONS: THAMMARONS_U}
 AUTOCAST = {ACCURSED_A: ACCURSED_AU, THAMMARONS_A: THAMMARONS_AU}
 UNCHARGED_BY_CHARGED = BUILT_IN | AUTOCAST
@@ -32,15 +28,15 @@ SWAP = dict(zip((ACCURSED, ACCURSED_U, THAMMARONS, THAMMARONS_U),
                 (ACCURSED_A, ACCURSED_AU, THAMMARONS_A, THAMMARONS_AU)))
 SWAP.update({other: original for original, other in SWAP.items()})
 ACCURSED_FORMS = {ACCURSED, ACCURSED_U, ACCURSED_A, ACCURSED_AU}
-CHARGES_KEY = _DEFINITION["chargesKey"]
+CHARGES_KEY = "accursed-sceptre-charges"
 DEPOSIT_META = "accursed-sceptre-deposit"
 UNPAID_META = "accursed-sceptre-unpaid"
-ETHER, SKULL = item_id(_DEFINITION["ether"]), item_id(_DEFINITION["skull"])
-ACTIVATION_ETHER = _DEFINITION["activationEther"]
-MAX_CHARGES = _DEFINITION["maxCharges"]
-DISMANTLE_ETHER = _DEFINITION["dismantleEther"]
+ETHER, SKULL = 21820, 27673
+ACTIVATION_ETHER = 1000
+MAX_CHARGES = 16_000
+DISMANTLE_ETHER = 7500
 BUSY_VARBIT = refs.varbits.busy
-WILDERNESS_MULTIPLIER = _DEFINITION["wildernessMultiplier"]
+WILDERNESS_MULTIPLIER = 1.5
 NO_ETHER = "There is not enough revenant ether left powering your sceptre."
 
 
@@ -100,14 +96,14 @@ class AccursedSceptre(PoweredStaff):
     pairs = tuple(UNCHARGED_BY_CHARGED.items())
     charges_key = CHARGES_KEY
     max_charges = MAX_CHARGES
-    swap_when_empty = _CAST["swap_when_empty"]
+    swap_when_empty = False
     no_charges_message = NO_ETHER
-    cast_animation = _CAST["cast_animation"]
-    travel_graphic = _CAST["travel_graphic"]
-    projectile = _CAST["projectile"]
-    impact_at_landing = _CAST["impact_at_landing"]
-    impact_graphic = _CAST["impact_graphic"]
-    impact_sound = _CAST["impact_sound"]
+    cast_animation = 11430
+    travel_graphic = 2340
+    projectile = PROJ_MAGIC_SPELL
+    impact_at_landing = True
+    impact_graphic = None
+    impact_sound = None
 
     def charge_used(self, session):
         session.accursed_sceptre_payment = self.server.tick, session.worn[WEARPOS_RIGHTHAND]
@@ -135,8 +131,7 @@ class AccursedSceptre(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        level = (_DEFINITION["accursedLevelRequired"] if item[0] in ACCURSED_FORMS
-                 else _DEFINITION["thammaronsLevelRequired"])
+        level = 70 if item[0] in ACCURSED_FORMS else 60
         if session.stats[STAT_MAGIC][1] < xp_for_level(level) * 100:
             result["allow"] = False
             mes(session, f"You need a Magic level of at least {level} to wear this.")

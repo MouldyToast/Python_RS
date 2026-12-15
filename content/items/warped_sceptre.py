@@ -4,9 +4,6 @@ from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.parsers.powered_staff_definitions import (
-    cast_profile, item_pairs, resource_costs, staff_definition,
-)
 from api.player_output.dialogs import choice_dialog, item_statement
 from api.player_output.output import _flush_varps, _send
 from api.player_output.ui_api import count_dialog, mes
@@ -19,30 +16,30 @@ from content.items.powered_staff import (
 )
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
 
-_DEFINITION = staff_definition("warpedSceptre")
-_CAST = cast_profile("warpedSceptre")
-(CHARGED, UNCHARGED), = item_pairs(_DEFINITION["pairs"])
+CHARGED = 28585
+UNCHARGED = 28583
 CHARGES_VARBIT = refs.varbits.charges_warped_sceptre_quantity
 BUSY_VARBIT = refs.varbits.busy
-LEVEL_REQUIRED = _DEFINITION["levelRequired"]
-RUNES = resource_costs(_DEFINITION["resources"])
+LEVEL_REQUIRED = 62
+RUNES = ((562, 2), (557, 5))
 
 
 class WarpedSceptre(PoweredStaff):
     pairs = ((CHARGED, UNCHARGED),)
-    max_charges = _DEFINITION["maxCharges"]
-    charges_key = _DEFINITION["chargesKey"]
-    cast_animation = _CAST["cast_animation"]
-    cast_graphic = _CAST["cast_graphic"]
-    travel_graphic = _CAST["travel_graphic"]
-    impact_graphic = _CAST["impact_graphic"]
-    projectile = _CAST["projectile"]
-    cast_sound = _CAST["cast_sound"]
-    cast_height = _CAST["cast_height"]
-    impact_height = _CAST["impact_height"]
-    impact_at_landing = _CAST["impact_at_landing"]
+    max_charges = 20_000
+    charges_key = "warped-sceptre"
+    cast_animation = 10500
+    cast_graphic = 2567
+    travel_graphic = 2569
+    impact_graphic = 2568
+    projectile = PROJ_MAGIC_SPELL
+    cast_sound = None
+    cast_height = 100
+    impact_height = 0
+    impact_at_landing = True
     no_charges_message = "Your warped sceptre has no charges! You need to charge it with chaos runes and earth runes."
     ran_out_message = "<col=ff3045>Your warped sceptre has run out of charges!</col>"
 

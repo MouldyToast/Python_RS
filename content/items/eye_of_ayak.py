@@ -4,9 +4,6 @@ from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.parsers.powered_staff_definitions import (
-    cast_profile, item_pairs, resource_costs, staff_definition,
-)
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _observers_of
 from api.player_output.ui_api import count_dialog, mes
@@ -21,37 +18,36 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
+from engine.game.proj_types import ProjAnimType
 from engine.game.projectile import tile_distance
 
-_DEFINITION = staff_definition("eyeOfAyak")
-_CAST = cast_profile("eyeOfAyak")
-(CHARGED, UNCHARGED), = item_pairs(_DEFINITION["pairs"])
+CHARGED = 31113
+UNCHARGED = 31115
+DEMON_TEAR = 31111
 MATERIAL_KEY = "eye-of-ayak-charge-material"
 CHARGES_VARBIT = refs.varbits.charges_eye_of_ayak_quantity
-RECIPES = {name: resource_costs(rows) for name, rows in _DEFINITION["materials"].items()}
-(DEMON_TEAR, _), = RECIPES["tears"]
+RECIPES = {"tears": ((DEMON_TEAR, 1),), "runes": ((560, 2), (562, 1))}
 MATERIAL_NAMES = {"tears": "demon tears", "runes": "runes"}
-DISMANTLE_TEARS = _DEFINITION["dismantleTears"]
-LEVEL_REQUIRED = _DEFINITION["levelRequired"]
+DISMANTLE_TEARS = 10_000
 
 
 class EyeOfAyak(PoweredStaff):
     pairs = ((CHARGED, UNCHARGED),)
-    charges_key = _DEFINITION["chargesKey"]
-    max_charges = _DEFINITION["maxCharges"]
-    attack_speed = _CAST["attack_speed"]
-    attack_range = _CAST["attack_range"]
-    minimum_max_hit = _CAST["minimum_max_hit"]
-    max_hit_offset = _CAST["max_hit_offset"]
-    cast_animation = _CAST["cast_animation"]
-    cast_graphic = _CAST["cast_graphic"]
-    cast_height = _CAST["cast_height"]
-    travel_graphic = _CAST["travel_graphic"]
-    impact_graphic = _CAST["impact_graphic"]
-    impact_height = _CAST["impact_height"]
-    land_sound = _CAST["land_sound"]
-    defend_on_impact = _CAST["defend_on_impact"]
-    projectile = _CAST["projectile"]
+    charges_key = "eye-of-ayak-charges"
+    max_charges = 50_000
+    attack_speed = 3
+    attack_range = 6
+    minimum_max_hit = 0
+    max_hit_offset = -6
+    cast_animation = 12397
+    cast_graphic = 3366
+    cast_height = 0
+    travel_graphic = 3367
+    impact_graphic = 3368
+    impact_height = 124
+    land_sound = 3533
+    defend_on_impact = True
+    projectile = ProjAnimType(172, 124, 51, 16, -5, 64, 5)
     no_charges_message = "The Eye of Ayak has no charges! You need to charge it with demon tears or runes."
     ran_out_message = "The Eye of Ayak has run out of charges."
 
@@ -87,9 +83,9 @@ class EyeOfAyak(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        if session.stats[STAT_MAGIC][1] < xp_for_level(LEVEL_REQUIRED) * 100:
+        if session.stats[STAT_MAGIC][1] < xp_for_level(83) * 100:
             result["allow"] = False
-            mes(session, f"You need a Magic level of at least {LEVEL_REQUIRED} to wear this.")
+            mes(session, "You need a Magic level of at least 83 to wear this.")
 
     def material_of(self, item):
         material = (item_meta(item) or {}).get(MATERIAL_KEY)

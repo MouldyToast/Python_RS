@@ -3,9 +3,6 @@
 from dataclasses import dataclass
 from random import random
 
-from api.parsers.powered_staff_definitions import (
-    cast_profile, item_id, item_pairs, resource_costs, staff_definition,
-)
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
@@ -15,11 +12,9 @@ from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
 )
 
-_DEFINITION = staff_definition("trident")
-_CAST = cast_profile("trident")
-RUNES = resource_costs(_DEFINITION["runes"])
-(COINS, _COINS_PER_CHARGE), = resource_costs([_DEFINITION["coins"]])
-(SCALES, _SCALES_PER_CHARGE), = resource_costs([_DEFINITION["scales"]])
+RUNES = ((560, 1), (562, 1), (554, 5))
+COINS = 995
+SCALES = 12934
 
 
 @dataclass(frozen=True)
@@ -30,20 +25,20 @@ class Recipe:
     full_ids: tuple[int, ...] = ()
 
 
-# Preserve the recipe and pair order: full variants precede the refillable
-# variant for the same empty staff, so charging resolves to the latter.
-RECIPES = tuple(
-    Recipe(item_pairs(recipe["pairs"]), recipe["maxCharges"],
-           swamp=recipe["spell"] == "swamp",
-           full_ids=tuple(item_id(pair["charged"]) for pair in recipe["pairs"] if pair.get("startsFull")))
-    for recipe in _DEFINITION["recipes"]
+RECIPES = (
+    # Full variants precede the refillable variant for the same empty staff.
+    Recipe(((11905, 11908), (11907, 11908), (33323, 33434), (33322, 33434)), 2500,
+           full_ids=(11905, 33323)),
+    Recipe(((12899, 12900), (33314, 33316)), 2500, swamp=True),
+    Recipe(((22288, 22290), (33326, 33328)), 20_000),
+    Recipe(((22292, 22294), (33318, 33320)), 20_000, swamp=True),
 )
 
 
 class Trident(PoweredStaff):
-    charges_key = _DEFINITION["chargesKey"]
-    cast_animation = _CAST["cast_animation"]
-    warning_interval = _CAST["warning_interval"]
+    charges_key = "trident-charges"
+    cast_animation = 11430
+    warning_interval = 100
     no_charges_message = "Your trident has no charges! You need to charge it with runes."
     ran_out_message = "Your trident has run out of charges."
 
@@ -52,18 +47,17 @@ class Trident(PoweredStaff):
         self.max_charges = recipe.max_charges
         self.full_ids = recipe.full_ids
         self.swamp = recipe.swamp
-        spell = cast_profile("trident", "swamp" if recipe.swamp else "seas")
-        self.name = spell["name"]
-        self.cast_graphic = spell["cast_graphic"]
-        self.travel_graphic = spell["travel_graphic"]
-        self.impact_graphic = spell["impact_graphic"]
-        self.minimum_max_hit = spell["minimum_max_hit"]
-        self.max_hit_offset = spell["max_hit_offset"]
         if recipe.swamp:
-            self.resources = (*RUNES, (SCALES, _SCALES_PER_CHARGE))
+            self.name = "Trident of the swamp"
+            self.cast_graphic, self.travel_graphic, self.impact_graphic = 665, 1040, 1042
+            self.minimum_max_hit, self.max_hit_offset = 4, -2
+            self.resources = (*RUNES, (SCALES, 1))
             self.refunds = self.resources
         else:
-            self.resources = (*RUNES, (COINS, _COINS_PER_CHARGE))
+            self.name = "Trident of the seas"
+            self.cast_graphic, self.travel_graphic, self.impact_graphic = 1251, 1252, 1253
+            self.minimum_max_hit, self.max_hit_offset = 1, -5
+            self.resources = (*RUNES, (COINS, 10))
             self.refunds = RUNES
         super().__init__(server)
 
