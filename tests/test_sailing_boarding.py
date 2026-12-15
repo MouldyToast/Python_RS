@@ -153,7 +153,8 @@ class SailingBoardingTests(unittest.TestCase):
 
     def test_customisation_uses_the_loaded_row_not_the_saved_type_id(self):
         session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
-                                  _shipyard_boat_slot=2)
+                                  _shipyard_boat_slot=2,
+                                  varps=SimpleNamespace(get_varbit=lambda key: int(key == boat_slot_varbit(2, _SLOT_OWNED))))
         server = SimpleNamespace(
             sailing_content=SimpleNamespace(
                 boats={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},

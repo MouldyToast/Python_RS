@@ -212,11 +212,41 @@ def item_statement(session, item_id, text, callback=None, *, announce=True):
     session.pending_item_statement = (callback,)
 
 
+def double_item_statement(session, first, second, text, callback=None):
+    """Revision-243 objectbox_double (11), from the shared TSPS dialogue."""
+    from api.player_output.output import _send
+    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes
+
+    mes(session, text)
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
+    _flush_varps(session)
+    _show_chatmodal(session)
+    _open_sub(session, 11, *CHAT_MODAL, SUB_MODAL, "objectbox_double")
+    if_set_events(session, (11, 4), -1, -1, EV_PAUSEBUTTON)
+    if_set_text(session, (11, 4), "Click here to continue")
+    _send(session, *interface_output.set_object(11, 1, first, ITEM_STATEMENT_ZOOM), "objectbox first")
+    _send(session, *interface_output.set_object(11, 3, second, ITEM_STATEMENT_ZOOM), "objectbox second")
+    if_set_text(session, (11, 2), text)
+    session.pending_item_statement = (callback, 11)
+
+
+def _double_item_statement_continue(session, child, sub):
+    from api.player_output.ui_api import _close_sub
+
+    pending = getattr(session, "pending_item_statement", None)
+    if child != 4 or pending is None or len(pending) != 2 or pending[1] != 11:
+        return
+    session.pending_item_statement = None
+    _close_sub(session, *CHAT_MODAL, "objectbox_double")
+    if pending[0] is not None:
+        pending[0]()
+
+
 def _item_statement_continue(session, child, sub):
     from api.player_output.ui_api import _close_sub
 
     pending = getattr(session, "pending_item_statement", None)
-    if child != OBJECTBOX_UNIVERSE[1] or pending is None:
+    if child != OBJECTBOX_UNIVERSE[1] or pending is None or len(pending) != 1:
         return
     session.pending_item_statement = None
     _close_sub(session, *CHAT_MODAL, "objectbox")
@@ -243,6 +273,7 @@ def string_dialog(session, title, callback):
 PAUSEBUTTON_HANDLERS = {}
 PAUSEBUTTON_HANDLERS[MESSAGEBOX_INTERFACE] = _mesbox_continue
 PAUSEBUTTON_HANDLERS[OBJECTBOX_INTERFACE] = _item_statement_continue
+PAUSEBUTTON_HANDLERS[11] = _double_item_statement_continue
 PAUSEBUTTON_HANDLERS[interfaces.chat_left] = lambda session, child, sub: _head_dialogue_continue(
     session, interfaces.chat_left, child)
 PAUSEBUTTON_HANDLERS[interfaces.chat_right] = lambda session, child, sub: _head_dialogue_continue(

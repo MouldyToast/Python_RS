@@ -68,6 +68,16 @@ class WorkbenchDefinitions:
         raise ValueError(f"Unknown workbench category {category!r}")
 
 
+def has_build_tools(session, definitions):
+    """TSPS hasTool: saw and hammer in the backpack or either hand."""
+    from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
+
+    held = {item[0] for item in get_inv(session, INV_INVENTORY) if item is not None}
+    worn = get_inv(session, INV_WORN)
+    held.update(worn[slot][0] for slot in (3, 5) if worn[slot] is not None)
+    return bool(held & definitions.hammers) and bool(held & definitions.saws)
+
+
 def load_workbench_definitions(cache, obj_types, dumps_path) -> WorkbenchDefinitions:
     """Resolve exact symbols against the shipped cache; missing data fails boot."""
     symbols = {kind: load_sym_names(dumps_path, kind + ".sym")

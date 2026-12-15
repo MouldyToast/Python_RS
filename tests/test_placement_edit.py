@@ -6,10 +6,10 @@ from unittest.mock import Mock, patch
 
 from api.instances.instance_region import InstanceRegion
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
-from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
+from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
 from api.sailing.sailing_state import boat_slot_varbit, hotspot_varbit, _SLOT_OWNED
-from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
 
 
 class PlacementEditTests(unittest.TestCase):
@@ -19,10 +19,10 @@ class PlacementEditTests(unittest.TestCase):
         self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
         self.key = hotspot_varbit(2, 0)
         self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1,
-                       shop.VB_CUST_HOTSPOT_ID: 0}
+                       shop.VB_CUST_HOTSPOT_ID: 0, shop.VB_CUST_TYPE: 1, shop.VB_CUST_BOAT_SLOT: 2}
         self.session = SimpleNamespace(username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2, _shipyard_region=self.region,
-            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), stats={STAT_SAILING: [30, 0], STAT_CONSTRUCTION: [30, 0]},
+            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), open_modal_ifaces=[939], stats={STAT_SAILING: [30, xp_for_level(30)*100], STAT_CONSTRUCTION: [30, xp_for_level(30)*100]},
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),
                                  set_varbit=self.values.__setitem__))
         self.old = SailingFacilityDefinition(200, (124,), (), 1, 1, "Old fixture", 0)
@@ -31,13 +31,16 @@ class PlacementEditTests(unittest.TestCase):
         repo.hotspots_for.return_value = (hotspot,)
         repo.get_hotspot.side_effect = lambda _, index: hotspot if index == 0 else None
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
+        repo.build_limit_refusal.return_value = None
         repo.get_facility.side_effect = lambda _, hotspot, option: (self.old, self.new)[option]
-        self.server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=repo))
+        self.server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=repo, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
+        worn = get_inv(self.session, INV_WORN)
+        worn[3], worn[5] = (24880, 1), (29775, 1)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.backpack[0] = (100, 3)
         self.trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [201, 0]}
         stack = self.enterContext(ExitStack())
-        for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes"):
+        for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
         self.cargo = stack.enter_context(patch.object(shop, "_fit_cargo_after_facility_change", return_value=True))
@@ -84,12 +87,12 @@ class PlacementEditTests(unittest.TestCase):
         self.zones.assert_not_called()
 
     def test_requirements_checked_before_queue_and_at_commit(self):
-        self.session.stats[STAT_CONSTRUCTION][0] = 19
+        self.session.stats[STAT_CONSTRUCTION] = [19, xp_for_level(19)*100]
         shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
         self.queue.assert_not_called()
-        self.session.stats[STAT_CONSTRUCTION][0] = 20
+        self.session.stats[STAT_CONSTRUCTION] = [20, xp_for_level(20)*100]
         commit = self.queue_build()
-        self.session.stats[STAT_SAILING][0] = 19
+        self.session.stats[STAT_SAILING] = [19, xp_for_level(19)*100]
         commit(self.session)
         self.assertEqual(self.values[self.key], 1)
         self.assertEqual(self.backpack[0], (100, 3))

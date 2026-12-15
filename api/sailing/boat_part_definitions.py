@@ -9,7 +9,7 @@ from types import MappingProxyType
 from api.cache.db_repository import DbRepository
 from api.config import refs
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
-from api.sailing.facility_definitions import FACILITY_STATS_TABLE, sailing_requirements
+from api.sailing.facility_definitions import FACILITY_STATS_TABLE, sailing_requirements, load_sailing_schematics
 
 # Table 166 list column, option table, Sailing, Construction, materials.
 PART_COLUMNS = {
@@ -208,8 +208,10 @@ def _read_part_stats(db, stat_rows, row, part):
     return {field: db.require_scalar(stats, stat_column, 0) for field, stat_column in fields.items()}
 
 
-def load_sailing_boat_parts(db: DbRepository, boats: Mapping[int, SailingBoatDefinition]) -> Mapping[int, SailingBoatParts]:
+def load_sailing_boat_parts(db: DbRepository, boats: Mapping[int, SailingBoatDefinition], *, schematics=None) -> Mapping[int, SailingBoatParts]:
     data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_parts_data.json"
+    if schematics is None:
+        schematics = load_sailing_schematics(db)
     with data_path.open(encoding="utf-8") as file:
         supplemental = json.load(file)
     trim_xp = supplemental["trim_xp"]
@@ -264,7 +266,7 @@ def load_sailing_boat_parts(db: DbRepository, boats: Mapping[int, SailingBoatDef
                     row_id, sail_level, con_level, cost, 0 if no_finish else award,
                     loc_id=loc, placement=placement, value=value,
                     kept_materials=flag_materials if part == "flag" else frozenset(),
-                    required_unlocks=(refs.varbits.lost_schematic_eternal_brazier,) if part == "brazier" else (),
+                    required_unlocks=schematics.required_unlocks(row_id),
                     **stats, **rig,
                 ))
             upgrades[part] = tuple(built)
