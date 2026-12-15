@@ -614,106 +614,43 @@ def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_
 
 
 def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
-    """Build deck loc packets with shipyard opflag overrides and
-    dock-ambient sound loc replacements.
-
-    Reads per-slot facility varbits: if a hotspot has a built facility
-    (varbit > 0), places the facility loc with opflags=0b10000 (op5
-    "Modify") instead of the placeholder (op1 "Build").
-
-    Mirrors build_deck_loc_packets (boat_scene.py): each zone header
-    is followed immediately by its LOC_ADD packets.  Emitting headers
-    and locs in separate loops causes UPDATE_ZONE_FULL_FOLLOWS_V2 to bind
-    all locs to the last-emitted zone, clearing the others."""
-    from net.zone_codecs import full_header, build_loc_add_change
-    from api.sailing.boat_scene import instance_coord as _instance_coord
+    """Project the authored layout and preview appearance before zone encoding."""
+    from api.instances.zone_snapshot import encode_zone_snapshot
+    from api.sailing.boat_scene import instance_coord as _instance_coord, toggle_facility_collision
     from content.skills.sailing.sailing_defs import hotspot_varbit
 
-    base_x, base_z = region.base_x, region.base_z
-    packets = []
-
-    # Group locs by (level, zone) for correct multi-zone headers.
-    from collections import defaultdict
-    by_level_zone = defaultdict(list)
-    for dl in boat_type.deck_locs:
-        lx, lz = _instance_coord(boat_type, region, dl.x, dl.z)
-        zone_key = (dl.level, (lx >> 3) << 3, (lz >> 3) << 3)
-        by_level_zone[zone_key].append((dl, lx, lz))
-
+    # Assemble in template space. Preview-specific operation flags and model
+    # substitutions are resolved before converting to the instance origin.
+    placements = list(boat_type.deck_locs)
     for hs in boat_type.hotspots:
-        lx, lz = _instance_coord(boat_type, region, hs.x, hs.z)
-        zone_key = (hs.level, (lx >> 3) << 3, (lz >> 3) << 3)
-
-        # Check if a facility is already built at this hotspot
-        vb_state = hotspot_varbit(boat_slot, hs.index)
-        facility_value = session.varps.get_varbit(vb_state)
-
-        if facility_value > 0:
-            # Facility built — look up its loc_id, render with op5 only.
-            # Rotation is per-facility: outboard for cannons/hooks,
-            # inboard for everything else.
-            fac = facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
-            if fac is not None:
-                fac_rot = _facility_rotation(hs, fac)
-                built_loc = DeckLoc(fac.loc_id, hs.x, hs.z, hs.level,
-                                    10, fac_rot, 0b10000)
-                by_level_zone[zone_key].append((built_loc, lx, lz))
-                from api.sailing.boat_scene import toggle_facility_collision
-                toggle_facility_collision(
-                    session, fac.loc_id, lx, lz,
-                    hs.level, fac_rot, add=True)
-            else:
-                # Varbit points to an out-of-range option — fall back to
-                # placeholder (data mismatch or stale save)
-                placeholder = DeckLoc(hs.loc_id, hs.x, hs.z, hs.level,
-                                      10, hs.rotation, 0b1)
-                by_level_zone[zone_key].append((placeholder, lx, lz))
+        facility_value = session.varps.get_varbit(hotspot_varbit(boat_slot, hs.index))
+        fac = (facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
+               if facility_value > 0 else None)
+        if fac is not None:
+            fac_rot = _facility_rotation(hs, fac)
+            placements.append(DeckLoc(fac.loc_id, hs.x, hs.z, hs.level, 10, fac_rot, 0b10000))
+            lx, lz = _instance_coord(boat_type, region, hs.x, hs.z)
+            toggle_facility_collision(session, fac.loc_id, lx, lz, hs.level, fac_rot, add=True)
         else:
-            # No facility — show placeholder with op1 "Build"
-            placeholder = DeckLoc(hs.loc_id, hs.x, hs.z, hs.level,
-                                  10, hs.rotation, 0b1)
-            by_level_zone[zone_key].append((placeholder, lx, lz))
+            # Empty or out-of-range saved option: show the existing placeholder.
+            placements.append(DeckLoc(hs.loc_id, hs.x, hs.z, hs.level, 10, hs.rotation, 0b1))
 
-    # Emit zone headers then locs INSIDE the same loop — critical for
-    # UPDATE_ZONE_FULL_FOLLOWS_V2 semantics.
-    for level in (0, 1, 2, 3):
-        zone_keys = sorted(k for k in by_level_zone if k[0] == level)
-        if not zone_keys:
-            packets.append((*full_header(base_x, base_z,
-                                                       base_x, base_z,
-                                                       level),
-                            f"WE_ZONE_FULL(L{level})"))
-            continue
-        for zone_key in zone_keys:
-            _, zx_abs, zz_abs = zone_key
-            packets.append((*full_header(base_x, base_z,
-                                                       zx_abs, zz_abs,
-                                                       level),
-                            f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
-            for dl, lx, lz in by_level_zone[zone_key]:
-                loc_id = dl.loc_id
-                flags = dl.op_flags
-
-                # Shipyard opflag overrides
-                if (dl.x, dl.z) == boat_type.helm_tile and dl.level == 1 and dl.shape == 10:
-                    flags = OPFLAGS_SHIPYARD_HELM
-                elif (dl.x, dl.z) in (boat_type.sail.wood_tile, boat_type.sail.linen_tile) and dl.shape == 10:
-                    flags = OPFLAGS_SHIPYARD_SAIL
-                elif loc_id == LOC_CARGO_HOLD:
-                    flags = OPFLAGS_SHIPYARD_CARGO
-
-                # Dock-ambient sound loc replacements
-                if loc_id == LOC_OCEAN_GULLS:
-                    loc_id = LOC_SHIPYARD_WATER_DROPS
-                elif loc_id == LOC_OCEAN_BG:
-                    loc_id = LOC_SHIPYARD_WATER_WIND
-
-                prot, payload = build_loc_add_change(
-                    loc_id, lx, lz, dl.shape, dl.rotation,
-                    op_flags=flags)
-                packets.append((prot, payload,
-                                f"WE_LOC_ADD({loc_id}@{lx},{lz})"))
-    return packets
+    locations = []
+    for dl in placements:
+        loc_id, flags = dl.loc_id, dl.op_flags
+        if (dl.x, dl.z) == boat_type.helm_tile and dl.level == 1 and dl.shape == 10:
+            flags = OPFLAGS_SHIPYARD_HELM
+        elif (dl.x, dl.z) in (boat_type.sail.wood_tile, boat_type.sail.linen_tile) and dl.shape == 10:
+            flags = OPFLAGS_SHIPYARD_SAIL
+        elif loc_id == LOC_CARGO_HOLD:
+            flags = OPFLAGS_SHIPYARD_CARGO
+        if loc_id == LOC_OCEAN_GULLS:
+            loc_id = LOC_SHIPYARD_WATER_DROPS
+        elif loc_id == LOC_OCEAN_BG:
+            loc_id = LOC_SHIPYARD_WATER_WIND
+        lx, lz = _instance_coord(boat_type, region, dl.x, dl.z)
+        locations.append(DeckLoc(loc_id, lx, lz, dl.level, dl.shape, dl.rotation, flags))
+    return encode_zone_snapshot(region, locations, include_level_in_context=False)
 
 
 # ═══════════════════════════════════════════════════════════════════

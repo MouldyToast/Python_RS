@@ -24,7 +24,6 @@ some pieces still live contentside and are lazy-imported here —
 sailing_defs (BOAT_WE_INDEX). Content imports in this module are lazy.
 """
 
-from collections import defaultdict
 from dataclasses import replace
 from functools import partial
 import logging
@@ -33,6 +32,7 @@ from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
 from api.instances.world_entity_scene import WorldEntityScene
+from api.instances.zone_snapshot import encode_zone_snapshot
 from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
@@ -204,43 +204,11 @@ def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions
 
 def build_deck_loc_packets(region, sail, locs, sail_op_flags):
     """Encode a deck snapshot under the entity's own rebuild origin."""
-    from net.zone_codecs import full_header, build_loc_add_change
-
-    base_x, base_z = region.base_x, region.base_z
-    by_level_zone = defaultdict(list)
-    for loc in locs:
-        zone = (loc.level, (loc.x >> 3) << 3, (loc.z >> 3) << 3)
-        by_level_zone[zone].append(loc)
-
-    packets = []
-    for level in (0, 1, 2, 3):
-        # Collect all zone keys at this level, sorted for determinism
-        zone_keys = sorted(k for k in by_level_zone if k[0] == level)
-        if not zone_keys:
-            # Empty level still needs a FULL header (raft L0 has no locs
-            # but the header is required for the zone state machine)
-            packets.append((*full_header(base_x, base_z,
-                                                       base_x, base_z,
-                                                       level),
-                            f"WE_ZONE_FULL(L{level})"))
-            continue
-        for zone_key in zone_keys:
-            _, zx_abs, zz_abs = zone_key
-            packets.append((*full_header(base_x, base_z,
-                                                       zx_abs, zz_abs,
-                                                       level),
-                            f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
-            for dl in by_level_zone[zone_key]:
-                lx, lz = dl.x, dl.z
-                flags = dl.op_flags
-                if sail_op_flags is not None and dl.loc_id == sail.linen_loc_id:
-                    flags = sail_op_flags
-                prot, payload = build_loc_add_change(
-                    dl.loc_id, lx, lz, dl.shape, dl.rotation,
-                    op_flags=flags)
-                packets.append((prot, payload,
-                                f"WE_LOC_ADD({dl.loc_id}@{lx},{lz},L{level})"))
-    return packets
+    # Keep the immutable placement data intact for future observers.
+    locations = (replace(loc, op_flags=sail_op_flags)
+                 if sail_op_flags is not None and loc.loc_id == sail.linen_loc_id
+                 else loc for loc in locs)
+    return encode_zone_snapshot(region, locations)
 
 
 # ═══════════════════════════════════════════════════════════════════
