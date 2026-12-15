@@ -101,6 +101,40 @@ class SailingHotspotDefinition:
     options: tuple[int, ...]
 
 
+# Facility rotation by subtype (facility_subtype from dump.dbrow).
+# Existing capture-backed policy. TSPS rotationOf at 62775a1694d0
+# differs for some options; leave these rotations unchanged pending acceptance.
+_OUTBOARD_SUBTYPES = frozenset({1, 4, 10, 11})
+#  1 = salvaging hook
+#  4 = cannon
+# 10 = trawling net
+_FORE_SUBTYPES = frozenset({8})
+#  8 = wind/gale catcher
+_AFT_SUBTYPES = frozenset({14})
+# 14 = anchor
+
+
+def facility_rotation(hs_def, facility):
+    """Return the loc rotation for a built facility.
+
+    Uses hs_def.facing (int1 from dump.dbrow) — NOT hs_def.rotation
+    (which is always 1 for placeholder rendering).
+
+    Four categories:
+      outboard → hs_def.facing          (away from boat center)
+      fore     → 0                      (south/bow, constant)
+      aft      → 2                      (north/stern, constant)
+      inboard  → (4 - hs_def.facing) % 4 (toward boat center)
+    """
+    if facility.subtype in _OUTBOARD_SUBTYPES:
+        return hs_def.facing
+    if facility.subtype in _FORE_SUBTYPES:
+        return 0
+    if facility.subtype in _AFT_SUBTYPES:
+        return 2
+    return (4 - hs_def.facing) % 4
+
+
 @dataclass(frozen=True)
 class SailingFacilityDefinitions:
     hotspots_by_type: Mapping[int, tuple[SailingHotspotDefinition, ...]]

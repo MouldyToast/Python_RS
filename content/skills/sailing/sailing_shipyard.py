@@ -585,27 +585,12 @@ def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_
 def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
     """Project the authored layout and preview appearance before zone encoding."""
     from api.instances.zone_snapshot import encode_zone_snapshot
-    from api.sailing.boat_scene import instance_coord as _instance_coord, toggle_facility_collision
-    from content.skills.sailing.sailing_defs import hotspot_varbit
+    from api.sailing.boat_scene import instance_coord as _instance_coord, place_hotspot_locs
 
-    # Assemble in template space. Preview-specific operation flags and model
-    # substitutions are resolved before converting to the instance origin.
-    placements = list(boat_type.deck_locs)
-    for hs in facility_definitions.hotspots_for(boat_type.key):
-        facility_value = session.varps.get_varbit(hotspot_varbit(boat_slot, hs.index))
-        fac = (facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
-               if facility_value > 0 else None)
-        if fac is not None:
-            fac_rot = _facility_rotation(hs, fac)
-            placements.append(DeckLoc(fac.loc_id, hs.x, hs.z, hs.level, 10, fac_rot, 0b10000))
-            lx, lz = _instance_coord(boat_type, region, hs.x, hs.z)
-            toggle_facility_collision(session, fac.loc_id, lx, lz, hs.level, fac_rot, add=True)
-        else:
-            # Empty or out-of-range saved option: show the existing placeholder.
-            placements.append(DeckLoc(hs.loc_id, hs.x, hs.z, hs.level, 10, hs.rotation, 0b1))
-
+    # Resolve preview-specific properties on the base deck, then append
+    # the same fitted placements used by boarding (with yard-only ops).
     locations = []
-    for dl in placements:
+    for dl in boat_type.deck_locs:
         loc_id, flags = dl.loc_id, dl.op_flags
         if (dl.x, dl.z) == boat_type.helm_tile and dl.level == 1 and dl.shape == 10:
             flags = OPFLAGS_SHIPYARD_HELM
@@ -617,6 +602,8 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
             loc_id = LOC_SHIPYARD_WATER_WIND
         lx, lz = _instance_coord(boat_type, region, dl.x, dl.z)
         locations.append(DeckLoc(loc_id, lx, lz, dl.level, dl.shape, dl.rotation, flags))
+    locations.extend(place_hotspot_locs(session, region, boat_type, boat_slot,
+                                        facility_definitions, shipyard=True))
     return encode_zone_snapshot(region, locations, include_level_in_context=False)
 
 
@@ -1146,39 +1133,6 @@ def _facility_build_close(session):
     _synth_sound(session, SYNTH_BUILD)
 
 
-# Facility rotation by subtype (facility_subtype from dump.dbrow).
-# Four categories, each verified in-game.
-_OUTBOARD_SUBTYPES = frozenset({1, 4, 10, 11})
-#  1 = salvaging hook
-#  4 = cannon
-# 10 = trawling net
-_FORE_SUBTYPES = frozenset({8})
-#  8 = wind/gale catcher
-_AFT_SUBTYPES = frozenset({14})
-# 14 = anchor
-
-
-def _facility_rotation(hs_def, facility):
-    """Return the loc rotation for a built facility.
-
-    Uses hs_def.facing (int1 from dump.dbrow) — NOT hs_def.rotation
-    (which is always 1 for placeholder rendering).
-
-    Four categories:
-      outboard → hs_def.facing          (away from boat center)
-      fore     → 0                      (south/bow, constant)
-      aft      → 2                      (north/stern, constant)
-      inboard  → (4 - hs_def.facing) % 4 (toward boat center)
-    """
-    if facility.subtype in _OUTBOARD_SUBTYPES:
-        return hs_def.facing
-    if facility.subtype in _FORE_SUBTYPES:
-        return 0
-    if facility.subtype in _AFT_SUBTYPES:
-        return 2
-    return (4 - hs_def.facing) % 4
-
-
 def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, option_value):
     definitions = server.sailing_facility_definitions
     before = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot)
@@ -1204,7 +1158,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     )
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
-        instance_coord as _instance_coord,
+        hotspot_loc, toggle_facility_collision,
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
@@ -1232,22 +1186,14 @@ def _facility_build_commit(session, edit, option_index, facility, server):
         inv_remove(inv, obj_id, count)
     inv_send(session, inv)
 
+    # Clear the old projection, including any solid empty hotspot.
+    definitions = server.sailing_facility_definitions
+    hs_def = definitions.get_hotspot(boat_type.key, hotspot)
+    old_fac = (definitions.get_facility(boat_type.key, hotspot, edit.original_value - 1)
+               if edit.original_value > 0 else None)
+    old_loc = hotspot_loc(region, boat_type, hs_def, old_fac, shipyard=True)
+    toggle_facility_collision(session, old_loc, add=False)
     vb_state = hotspot_varbit(boat_slot, hotspot)
-
-    # Clear old facility collision if replacing
-    old_fv = session.varps.get_varbit(vb_state)
-    if old_fv > 0:
-        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
-        if old_fac is not None:
-            old_hs = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
-            if old_hs is not None:
-                old_rot = _facility_rotation(old_hs, old_fac)
-                hx_c, hz_c = _instance_coord(boat_type, region,
-                                             old_hs.x, old_hs.z)
-                from api.sailing.boat_scene import toggle_facility_collision
-                toggle_facility_collision(
-                    session, old_fac.loc_id, hx_c, hz_c,
-                    old_hs.level, old_rot, add=False)
 
     _set_varbit(session, vb_state, facility_value)
 
@@ -1261,23 +1207,20 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
-    hs_def = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
-    if hs_def is None:
-        return
-
-    hx, hz = _instance_coord(boat_type, region, hs_def.x, hs_def.z)
+    new_loc = hotspot_loc(region, boat_type, hs_def, facility, shipyard=True)
+    hx, hz = new_loc.x, new_loc.z
     zone_hdr = partial_header(region.base_x, region.base_z,
                                      hx, hz, hs_def.level)
     # Build capture shows 3 LOC_ADDs — all use facility loc_id:
     #   1. at placeholder rotation  → clears the shape+angle slot
     #   2. at facility rotation     → places facility correctly
     #   3. at facility rotation     → with opflags=0b10000 (op5 only)
-    fac_rot = _facility_rotation(hs_def, facility)
+    fac_rot = new_loc.rotation
     loc_clear = build_loc_add_change(facility.loc_id, hx, hz, 10,
                                      hs_def.rotation)
     loc_place = build_loc_add_change(facility.loc_id, hx, hz, 10, fac_rot)
     loc_ops = build_loc_add_change(facility.loc_id, hx, hz, 10, fac_rot,
-                                   op_flags=0b10000)
+                                   op_flags=new_loc.op_flags)
 
     _send_we_zone_block(session, [
         (*zone_hdr,
@@ -1290,11 +1233,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
          f"WE_LOC_ADD({facility.loc_id}@{hx},{hz} ops=0b10000@fac_rot={fac_rot})"),
     ])
 
-    # Stamp new facility collision
-    from api.sailing.boat_scene import toggle_facility_collision
-    toggle_facility_collision(
-        session, facility.loc_id, hx, hz,
-        hs_def.level, fac_rot, add=True)
+    toggle_facility_collision(session, new_loc)
 
     from api.player_output.ui_api import run_client_script
     run_client_script(session, CS2_SCRIPT8776)
@@ -1415,7 +1354,7 @@ def _facility_remove_commit(session, edit, server):
     from content.skills.sailing.sailing_defs import hotspot_varbit, boat_slot_varbit, _SLOT_FACILITIES_UNALT
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
-        instance_coord as _instance_coord,
+        hotspot_loc, toggle_facility_collision,
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
@@ -1426,23 +1365,15 @@ def _facility_remove_commit(session, edit, server):
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, 0):
         return
 
-    # Clear old facility collision before clearing state
+    # Clear the old projection, including any solid empty hotspot.
+    definitions = server.sailing_facility_definitions
+    hs_def = definitions.get_hotspot(boat_type.key, hotspot)
+    old_fac = (definitions.get_facility(boat_type.key, hotspot, edit.original_value - 1)
+               if edit.original_value > 0 else None)
+    old_loc = hotspot_loc(region, boat_type, hs_def, old_fac, shipyard=True)
+    toggle_facility_collision(session, old_loc, add=False)
     vb_state = hotspot_varbit(boat_slot, hotspot)
-    old_fv = session.varps.get_varbit(vb_state)
-    if old_fv > 0:
-        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
-        if old_fac is not None:
-            old_hs = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
-            if old_hs is not None:
-                old_rot = _facility_rotation(old_hs, old_fac)
-                hx_c, hz_c = _instance_coord(boat_type, region,
-                                             old_hs.x, old_hs.z)
-                from api.sailing.boat_scene import toggle_facility_collision
-                toggle_facility_collision(
-                    session, old_fac.loc_id, hx_c, hz_c,
-                    old_hs.level, old_rot, add=False)
 
-    # Clear facility state varbit
     _set_varbit(session, vb_state, 0)
     _set_varbit(session, boat_slot_varbit(boat_slot, _SLOT_FACILITIES_UNALT), 0)
 
@@ -1457,11 +1388,8 @@ def _facility_remove_commit(session, edit, server):
     # Restore placeholder loc — capture shows TWO loc_adds:
     #   1. placeholder with opflags=0b10000 (clears facility's op state)
     #   2. placeholder with default opflags (restores op1 "Build")
-    hs_def = server.sailing_facility_definitions.get_hotspot(boat_type.key, hotspot)
-    if hs_def is None:
-        return
-
-    hx, hz = _instance_coord(boat_type, region, hs_def.x, hs_def.z)
+    new_loc = hotspot_loc(region, boat_type, hs_def, None, shipyard=True)
+    hx, hz = new_loc.x, new_loc.z
     zone_hdr = partial_header(region.base_x, region.base_z,
                                      hx, hz, hs_def.level)
     loc_clear = build_loc_add_change(hs_def.loc_id, hx, hz, 10, hs_def.rotation,
@@ -1477,6 +1405,8 @@ def _facility_remove_commit(session, edit, server):
         (*loc_restore,
          f"WE_LOC_ADD({hs_def.loc_id}@{hx},{hz} restore)"),
     ])
+
+    toggle_facility_collision(session, new_loc)
 
     # Sidepanel refresh (capture tick 699)
     from api.player_output.ui_api import run_client_script

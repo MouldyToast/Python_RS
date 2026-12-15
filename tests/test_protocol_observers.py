@@ -143,7 +143,7 @@ class BoatObserverTests(unittest.TestCase):
                 self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,33,L1)"])
                 linen = next((prot, payload) for prot, payload, ctx in zones if ctx.startswith("WE_LOC_ADD(29506"))
                 self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=17))
-            place.assert_called_once_with(owner, 60247, 6435, 33, 1, 0)
+            place.assert_called_once_with(owner, DeckLoc(60247, 6435, 33, 1, 10, 0, 15))
 
     def test_movement_removal_and_reentry(self):
         from net.worldentity_codecs import tracked_world_views

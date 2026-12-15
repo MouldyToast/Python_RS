@@ -40,8 +40,7 @@ from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_bo
 logger = logging.getLogger("rsprox.sailing.scene")
 
 
-def toggle_facility_collision(session, loc_id, x, z, level,
-                              rotation, add=True):
+def toggle_facility_collision(session, loc, add=True):
     """Stamp or clear collision flags for a facility loc.
 
     Uses the session's collision map and loc types refs (set at
@@ -53,13 +52,13 @@ def toggle_facility_collision(session, loc_id, x, z, level,
     loc_types = getattr(session, '_loc_types_ref', None)
     if collision is None or loc_types is None:
         return
-    lt = loc_types.get(loc_id)
+    lt = loc_types.get(loc.loc_id)
     if lt is None or lt["block_walk"] == 0:
         return
     from engine.routefinder.loc_collision import toggle_loc
-    toggle_loc(collision, x, z, level,
+    toggle_loc(collision, loc.x, loc.z, loc.level,
                width=lt["width"], length=lt["length"],
-               shape=10, angle=rotation,
+               shape=loc.shape, angle=loc.rotation,
                block_walk=lt["block_walk"],
                block_range=lt["block_range"],
                break_route_finding=lt["break_route_finding"],
@@ -178,27 +177,51 @@ def dock_pose(dock, boat_type):
 # LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
+# TSPS BoatFacilities.Sailing.js (62775a1694d0): the same fitted
+# placement is used at sea and in the yard, with different op masks.
+FACILITY_OPS_AT_SEA = 0b01111
+FACILITY_OPS_SHIPYARD = 0b10000
+HOTSPOT_OPS_SHIPYARD = 0b00001
+
+
+def hotspot_loc(region, boat_type, hotspot, facility, *, shipyard=False):
+    """Resolve an instance-space placement, not a second layout table."""
+    from api.sailing.facility_definitions import facility_rotation
+    from content.skills.sailing.sailing_defs import DeckLoc
+
+    x, z = instance_coord(boat_type, region, hotspot.x, hotspot.z)
+    if facility is None:
+        if not shipyard:
+            return None
+        return DeckLoc(hotspot.loc_id, x, z, hotspot.level, 10,
+                       hotspot.rotation, HOTSPOT_OPS_SHIPYARD)
+    return DeckLoc(facility.loc_id, x, z, hotspot.level, 10,
+                   facility_rotation(hotspot, facility),
+                   FACILITY_OPS_SHIPYARD if shipyard else FACILITY_OPS_AT_SEA)
+
+
+def place_hotspot_locs(session, region, boat_type, boat_slot, definitions, *, shipyard=False):
+    """Project saved options and stamp the corresponding packed loc collision."""
+    from content.skills.sailing.sailing_defs import hotspot_varbit
+
+    for hotspot in definitions.hotspots_for(boat_type.key):
+        value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
+        facility = definitions.get_facility(boat_type.key, hotspot.index, value - 1) if value > 0 else None
+        loc = hotspot_loc(region, boat_type, hotspot, facility, shipyard=shipyard)
+        if loc is not None:
+            toggle_facility_collision(session, loc)
+            yield loc
+
+
 def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions):
     """Build the instance's loc list and stamp facility collision once at embark."""
-    from content.skills.sailing.sailing_defs import DeckLoc, hotspot_varbit
-    from content.skills.sailing.sailing_shipyard import _facility_rotation
-
     locs = {}
     for loc in boat_type.deck_locs:
         x, z = instance_coord(boat_type, region, loc.x, loc.z)
         locs[x, z, loc.level, loc.shape] = replace(loc, x=x, z=z)
 
-    for hotspot in facility_definitions.hotspots_for(boat_type.key):
-        value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
-        if value <= 0:
-            continue
-        facility = facility_definitions.get_facility(boat_type.key, hotspot.index, value - 1)
-        if facility is None:
-            continue
-        x, z = instance_coord(boat_type, region, hotspot.x, hotspot.z)
-        rotation = _facility_rotation(hotspot, facility)
-        locs[x, z, hotspot.level, 10] = DeckLoc(facility.loc_id, x, z, hotspot.level, 10, rotation, 0b01111)
-        toggle_facility_collision(session, facility.loc_id, x, z, hotspot.level, rotation)
+    for loc in place_hotspot_locs(session, region, boat_type, boat_slot, facility_definitions):
+        locs[loc.x, loc.z, loc.level, loc.shape] = loc
     return tuple(locs.values())
 
 

@@ -215,6 +215,158 @@ class SailingPackedCacheTests(unittest.TestCase):
         actual = sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         self.assertEqual(actual, "140eacc5541e63bc39a0138b4e5187d2c48de799d6a01c32aea84b9978499c0b")
 
+    def test_hotspot_collision_and_operation_flags_match_packed_locs(self):
+        from api.instances.instance_region import InstanceRegionManager
+        from api.sailing.boat_scene import (
+            _place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
+        )
+        from engine.map.map_loader import GameMapLoader
+        from engine.routefinder.collision_flags import LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
+        from net.zone_codecs import build_loc_add_change
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        loader = GameMapLoader(cache)
+        manager = InstanceRegionManager(loader)
+        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 6)
+        loc_types = loader._ensure_loc_types()
+        collision = loader.collision
+        values = {}
+        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)),
+                                  _collision_ref=collision, _loc_types_ref=loc_types)
+        slot = 2
+        blocking_placeholders = set()
+        options_checked = 0
+
+        def mask(loc_id):
+            lt = loc_types[loc_id]
+            self.assertEqual((lt["width"], lt["length"]), (1, 1))
+            if not lt["block_walk"]:
+                return 0
+            return (LOC | (LOC_PROJ_BLOCKER if lt["block_range"] else 0)
+                    | (LOC_ROUTE_BLOCKER if lt["break_route_finding"] else 0))
+
+        for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
+            with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
+                region = alloc_boat_instance(boat)
+            hotspots = definitions.hotspots_for(boat.key)
+            for hs in hotspots:
+                self.assertIn(hs.loc_id, loc_types)
+                # The packed files begin with an operation-one opcode.
+                self.assertEqual(files[hs.loc_id][0], 30)
+                if mask(hs.loc_id):
+                    blocking_placeholders.add(hs.loc_id)
+                coords = (*instance_coord(boat, region, hs.x, hs.z), hs.level)
+                baseline = collision.get(*coords)
+                self.assertEqual(baseline & (LOC | LOC_PROJ_BLOCKER | LOC_ROUTE_BLOCKER), 0)
+                self.assertFalse(any((loc.x, loc.z, loc.level, loc.shape) ==
+                                     (hs.x, hs.z, hs.level, 10) for loc in boat.deck_locs))
+                for value in (0, *range(1, len(hs.options) + 1), len(hs.options) + 1):
+                    with self.subTest(boat=boat.key, hotspot=hs.index, value=value):
+                        values[hotspot_varbit(slot, hs.index)] = value
+                        picked = definitions.get_facility(boat.key, hs.index, value - 1)
+                        live = _place_deck_locs(session, region, boat, slot, definitions)
+                        at = [loc for loc in live if (loc.x, loc.z, loc.level, loc.shape) ==
+                              (*coords, 10)]
+                        if picked is not None:
+                            options_checked += 1
+                            self.assertEqual(len(at), 1)
+                            loc = at[0]
+                            self.assertEqual((loc.loc_id, loc.op_flags), (picked.loc_id, 15))
+                            self.assertEqual(collision.get(*coords), baseline | mask(picked.loc_id))
+                            toggle_facility_collision(session, loc, add=False)
+                            self.assertEqual(collision.get(*coords), baseline)
+                            loc_id, rotation, flags = picked.loc_id, loc.rotation, 16
+                        else:
+                            self.assertFalse(at)
+                            self.assertEqual(collision.get(*coords), baseline)
+                            loc_id, rotation, flags = hs.loc_id, hs.rotation, 1
+                        packets = shipyard._build_shipyard_deck_locs(region, boat, session, slot, definitions)
+                        self.assertIn(build_loc_add_change(loc_id, *coords[:2], 10, rotation, op_flags=flags),
+                                      [p[:2] for p in packets])
+                        self.assertEqual(collision.get(*coords), baseline | mask(loc_id))
+                        # Reset this existing instance using the same collision API
+                        # so the next case starts with its original packed terrain.
+                        from content.skills.sailing.sailing_defs import DeckLoc
+                        toggle_facility_collision(session, DeckLoc(loc_id, *coords, 10, rotation, flags), add=False)
+                        self.assertEqual(collision.get(*coords), baseline)
+                values.clear()
+                # Preview stamped the other empty hotspots too; clear those
+                # before testing their live empty state.
+                for other in hotspots:
+                    x, z = instance_coord(boat, region, other.x, other.z)
+                    toggle_facility_collision(session, DeckLoc(other.loc_id, x, z, other.level,
+                                                               10, other.rotation, 1), add=False)
+            manager.free(region)
+        self.assertEqual(options_checked, 238)
+        self.assertEqual(blocking_placeholders, {59665, 59669, 59670, 59680, 59681})
+
+    def test_shipyard_edits_restore_packed_placeholder_collision(self):
+        from api.instances.instance_region import InstanceRegionManager
+        from api.sailing.boat_scene import alloc_boat_instance, instance_coord
+        from engine.map.map_loader import GameMapLoader
+        from engine.routefinder.collision_flags import LOC
+        from net.zone_codecs import build_loc_add_change
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        loader = GameMapLoader(cache)
+        manager = InstanceRegionManager(loader)
+        with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
+            region = alloc_boat_instance(SKIFF_TYPE)
+        self.addCleanup(manager.free, region)
+        server = SimpleNamespace(sailing_facility_definitions=definitions)
+        hs = definitions.get_hotspot("skiff", 1)
+        slot = 2
+        key = hotspot_varbit(slot, hs.index)
+        values = {boat_slot_varbit(slot, _SLOT_OWNED): 1}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            _shipyard_boat_slot=slot, _shipyard_region=region,
+            _collision_ref=loader.collision, _loc_types_ref=loader._ensure_loc_types(),
+            stats={STAT_SAILING: (99, 0), STAT_CONSTRUCTION: (99, 0)},
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__),
+        )
+        x, z = instance_coord(SKIFF_TYPE, region, hs.x, hs.z)
+        original = loader.collision.get(x, z, hs.level)
+        self.assertFalse(original & LOC)
+        shipyard._build_shipyard_deck_locs(region, SKIFF_TYPE, session, slot, definitions)
+        self.assertEqual(loader.collision.get(x, z, hs.level), original | LOC)
+        backpack = get_inv(session, INV_INVENTORY)
+        with (
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "set_sidepanel_events"),
+            patch.object(shipyard, "inv_send"),
+            patch("api.player_output.ui_api.run_client_script"),
+            patch("api.player_output.ui_api.if_set_text"),
+            patch("api.sailing.boat_scene.send_we_zone_block") as zones,
+        ):
+            # Build and replace using real packed material requirements.
+            for index in (0, 1):
+                fac = definitions.get_facility("skiff", hs.index, index)
+                for inv_slot, entry in enumerate(fac.build_requirements.material_totals()):
+                    backpack[inv_slot] = entry
+                edit = shipyard._capture_facility_edit(session, SKIFF_TYPE, slot, hs.index, server)
+                shipyard._facility_build_commit(session, edit, index, fac, server)
+                self.assertTrue(backpack.is_empty())
+                self.assertEqual(values[key], index + 1)
+                self.assertEqual(loader.collision.get(x, z, hs.level), original | LOC)
+                self.assertEqual(zones.call_args.args[1][-1][:2],
+                                 build_loc_add_change(fac.loc_id, x, z, 10, hs.facing, op_flags=16))
+
+            edit = shipyard._capture_facility_edit(session, SKIFF_TYPE, slot, hs.index, server)
+            shipyard._facility_remove_commit(session, edit, server)
+            self.assertEqual(values[key], 0)
+            self.assertEqual(loader.collision.get(x, z, hs.level), original | LOC)
+            # Existing capture-backed two-update removal sequence is preserved.
+            self.assertEqual(zones.call_args.args[1][-1][:2],
+                             build_loc_add_change(hs.loc_id, x, z, 10, hs.rotation))
+
     def test_shipyard_build_and_remove_resolve_the_cache_facility(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
@@ -253,7 +405,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertTrue(backpack.is_empty())
             self.assertEqual(values[hotspot_varbit(2, 0)], 8)
             self.assertEqual(values[hotspot_varbit(1, 0)], 15)
-            self.assertEqual(collision.call_args.args[1], 60483)
+            self.assertEqual(collision.call_args.args[1].loc_id, 60483)
             self.assertIn("WE_LOC_ADD(60483", zones.call_args.args[1][-1][2])
 
             values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)] = 1
@@ -264,8 +416,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertEqual(values[hotspot_varbit(2, 0)], 0)
             self.assertEqual(values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)], 0)
             self.assertEqual(values[hotspot_varbit(1, 0)], 15)
-            self.assertEqual(collision.call_args.args[1], 60483)
-            self.assertFalse(collision.call_args.kwargs["add"])
+            self.assertEqual(collision.call_args_list[-2].args[1].loc_id, 60483)
+            self.assertFalse(collision.call_args_list[-2].kwargs["add"])
+            self.assertEqual(collision.call_args.args[1].loc_id, 59663)
             self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
 
     def test_cargo_whitelist_matches_packed_items_and_category_members(self):
@@ -633,7 +786,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertEqual(sum(loc.loc_id == facility.loc_id for loc in live), 1)
                     prefix = f"WE_LOC_ADD({facility.loc_id}@"
                     self.assertEqual(sum(ctx.startswith(prefix) for _, _, ctx in preview), 1)
-                    self.assertEqual(collision.call_count, 2)
+                    self.assertEqual(collision.call_count, 1 + len(definitions.hotspots_for(boat_type.key)))
 
                 # Removing the facility then reconnecting must not recreate it.
                 values[hotspot_varbit(slot, index)] = 0
@@ -648,7 +801,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertFalse(any(ctx.startswith(prefix) for _, _, ctx in preview))
                     placeholder = definitions.get_hotspot(boat_type.key, index).loc_id
                     self.assertTrue(any(ctx.startswith(f"WE_LOC_ADD({placeholder}@") for _, _, ctx in preview))
-                    collision.assert_not_called()
+                    self.assertEqual(collision.call_count, len(definitions.hotspots_for(boat_type.key)))
+                    self.assertTrue(all(call.args[1].op_flags == 1 for call in collision.call_args_list))
 
                 # Guests see the owner's empty or fitted slot, not their own saved cargo.
                 guest_values = {hotspot_varbit(slot, index): value}

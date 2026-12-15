@@ -70,7 +70,7 @@ class ZoneSnapshotTests(unittest.TestCase):
         with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
             placements = _place_deck_locs(session, self.region, boat, 2, definitions)
         self.assertEqual(placements, (DeckLoc(127, 6403, 67, 1, 10, 1, 15),))
-        collision.assert_called_once_with(session, 127, 6403, 67, 1, 1)
+        collision.assert_called_once_with(session, placements[0])
 
     def test_preview_projects_model_flags_and_facilities_before_encoding(self):
         # Synthetic object IDs and template coordinates, not a real deck layout.
@@ -83,9 +83,8 @@ class ZoneSnapshotTests(unittest.TestCase):
         session.varps.get_varbit.side_effect = [2, 8]
         facilities = Mock()
         facilities.hotspots_for.return_value = hotspots
-        facilities.get_facility.side_effect = [SimpleNamespace(loc_id=127), None]
-        with (patch.object(sailing_shipyard, "_facility_rotation", return_value=2),
-              patch("api.sailing.boat_scene.toggle_facility_collision") as collision):
+        facilities.get_facility.side_effect = [SailingFacilityDefinition(201, (127,), (), 1, 1, "Fixture", 14), None]
+        with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
             actual = sailing_shipyard._build_shipyard_deck_locs(self.region, boat, session, 2, facilities)
         expected = encode_zone_snapshot(self.region, [
             DeckLoc(123, 6401, 65, 1, 10, 2, sailing_shipyard.OPFLAGS_SHIPYARD_HELM),
@@ -96,5 +95,7 @@ class ZoneSnapshotTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(facilities.get_facility.call_args_list[0].args, ("fixture", 0, 1))
         self.assertEqual(facilities.get_facility.call_args_list[1].args, ("fixture", 1, 7))
-        collision.assert_called_once_with(session, 127, 6403, 67, 1, 2, add=True)
+        self.assertEqual([call.args[1] for call in collision.call_args_list], [
+            DeckLoc(127, 6403, 67, 1, 10, 2, 16), DeckLoc(126, 6410, 65, 1, 10, 3, 1),
+        ])
         self.assertEqual(deck[0], DeckLoc(123, 101, 201, 1, 10, 2, 6))
