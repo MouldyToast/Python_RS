@@ -1,7 +1,7 @@
 import json
 import os
 import unittest
-from dataclasses import fields
+from dataclasses import fields, replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,10 +23,11 @@ from api.sailing.boat_scene import dock_pose
 from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
-from api.sailing.sailing_state import saved_boat_name, set_saved_boat_name
+from api.sailing.sailing_state import BoatLocation, get_sailing_state, saved_boat_name, set_saved_boat_name
 from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    VB_BUSY, VB_MINIMAP_STATE,
     VB_BOARDED_BOAT_NAME_1, VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
     boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
@@ -87,6 +88,11 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(set(definitions) - {dock.dbrow for dock in DOCK_LIST}, {17362})
         self.assertEqual(definitions[8609].level_required, 52)  # Red Rock's old inline value was 50.
         self.assertEqual(definitions[17362].name, "The Graveyard")
+        quests = {row.id for row in db.get_rows(0)}
+        references = [dock.quest_row for dock in definitions.values() if dock.quest_row is not None]
+        self.assertEqual(len(references), 16)
+        self.assertEqual(len(set(references)), 10)
+        self.assertLessEqual(set(references), quests)
         self.assertEqual(set(db.tables[194]), {0, 1, 2, 4, 5, 13})  # Geometry is server-side.
         index = ArchiveIndex.parse(cache, 5)
         locations = {}
@@ -110,6 +116,21 @@ class SailingPackedCacheTests(unittest.TestCase):
         cavern = gangplank._clicked_dock({"base_id": 62398, "x": 2582, "z": 8606, "level": 0})
         self.assertEqual(cavern.return_coords, (2583, 8605, 0))
 
+    def test_dock_reader_rejects_invalid_quest_reference(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        rows = db.get_rows(194)
+        row = next(row for row in rows if db.get_column(row, 5) is not None)
+        invalid = replace(row, columns={**row.columns, 5: DbColumn((74,), ((-1,),))})
+        get_rows = db.get_rows
+        with patch.object(db, "get_rows", side_effect=lambda table: (
+            tuple(invalid if r.id == row.id else r for r in rows)
+            if table == 194 else get_rows(table)
+        )):
+            with self.assertRaisesRegex(ValueError, rf"table 194, row {row.id}, column 5: missing table 0 row -1"):
+                load_sailing_dock_definitions(db)
+
     def test_guest_disembarking_uses_packed_mooring_requirement(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
@@ -127,10 +148,12 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.player_output.dialogs.mesbox") as message,
             patch.object(gangplank, "_fade_to_black"),
             patch.object(gangplank, "_leave_guest"),
+            patch.object(gangplank, "_set_varbit"),
+            patch.object(gangplank, "_flush_varps"),
             patch.object(gangplank, "queue_action") as queue,
             patch.object(gangplank, "telejump") as move,
             patch.object(gangplank, "_synth_sound"),
-            patch.object(gangplank, "mes"),
+            patch.object(gangplank, "mes") as chat,
         ):
             gangplank._disembark_guest(guest, record, dock, server)
             message.assert_called_once_with(guest, "You need a Sailing level of 76 to disembark here.", None)
@@ -138,8 +161,108 @@ class SailingPackedCacheTests(unittest.TestCase):
 
             guest.stats[STAT_SAILING] = (1, xp)
             gangplank._disembark_guest(guest, record, dock, server)
+            leave = queue.call_args.args[2]
+            guest.stats[STAT_SAILING] = (99, xp - 1)
+            leave(guest)
+            move.assert_not_called()
+            chat.assert_called_once_with(guest, "You need a Sailing level of 76 to disembark here.")
+            guest.stats[STAT_SAILING] = (1, xp)
+            gangplank._disembark_guest(guest, record, dock, server)
             queue.call_args.args[2](guest)
             move.assert_called_once_with(guest, 2081, 3689, 0)
+
+    def test_guest_can_leave_at_an_already_moored_port_without_level(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        dock = DOCK_BY_NAME["Catherby"]
+        fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
+        record = SimpleNamespace(
+            state=SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=dock.level),
+            rider_session=SimpleNamespace(sailing_dock=dock),
+        )
+        guest = SimpleNamespace(stats={STAT_SAILING: (1, 0)}, sailing_guest_boat=record)
+        with (
+            patch("api.player_output.dialogs.mesbox") as message,
+            patch.object(gangplank, "_fade_to_black"),
+            patch.object(gangplank, "_leave_guest"),
+            patch.object(gangplank, "queue_action") as queue,
+            patch.object(gangplank, "telejump") as move,
+            patch.object(gangplank, "_synth_sound"),
+            patch.object(gangplank, "mes"),
+        ):
+            gangplank._disembark_guest(guest, record, dock, server)
+            message.assert_not_called()
+            queue.call_args.args[2](guest)
+            move.assert_called_once_with(guest, *dock.return_coords)
+
+    def test_owner_disembark_checks_packed_level_before_and_after_fade(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        previous = DOCK_BY_NAME["Port Sarim"]
+        for dock in (DOCK_BY_NAME["Catherby"], DOCK_BY_NAME["Buccaneers' Haven"]):
+            with self.subTest(dock=dock.name):
+                level = server.sailing_dock_definitions[dock.dbrow].level_required
+                xp = xp_for_level(level) * 100
+                good = (1, xp) if dock.is_mooring_point else (level, xp - 1)
+                bad = (99, xp - 1) if dock.is_mooring_point else (level - 1, xp)
+                fine_x, fine_z, angle = dock_pose(dock, RAFT_TYPE)
+                boat = SimpleNamespace(we_index=1024, fine_x=fine_x, fine_z=fine_z, level=dock.level, angle=angle)
+                owner = SimpleNamespace(username="Owner", sailing_boat=boat, sailing_dock=previous,
+                                        sailing_data_slot=2, sailing_boat_type=RAFT_TYPE,
+                                        stats={STAT_SAILING: bad})
+                state = get_sailing_state(owner)
+                state.record(1, "raft", BoatLocation("docked", previous.name))
+                original = BoatLocation("at_sea", previous.name, (fine_x, fine_z, angle))
+                state.record(2, "raft", original)
+                state.return_point = previous.return_coords
+                record = SimpleNamespace(state=boat, rider_session=owner)
+                click = {"base_id": dock.gangplank_loc_id}
+                with (
+                    patch.object(gangplank, "get_live_boat", return_value=record),
+                    patch("api.player_output.dialogs.mesbox") as message,
+                    patch.object(gangplank, "_fade_to_black") as fade,
+                    patch.object(gangplank, "_fade_from_black") as reveal,
+                    patch.object(gangplank, "_set_varbit") as bit,
+                    patch.object(gangplank, "_flush_varps") as flush,
+                    patch.object(gangplank, "delay"),
+                    patch.object(gangplank, "queue_action") as queue,
+                    patch.object(gangplank, "_disembark_tick1") as disembark,
+                ):
+                    expected = f"You need a Sailing level of {level} to disembark here."
+                    gangplank._disembark(owner, click, server)
+                    message.assert_called_once_with(owner, expected, None)
+                    queue.assert_not_called()
+                    fade.assert_not_called()
+
+                    owner.stats[STAT_SAILING] = good
+                    gangplank._disembark(owner, click, server)
+                    owner.stats[STAT_SAILING] = bad
+                    queue.call_args.args[2](owner)
+                    message.assert_called_with(owner, expected, None)
+                    reveal.assert_called_once_with(owner)
+                    bit.assert_any_call(owner, VB_BUSY, 0)
+                    bit.assert_any_call(owner, VB_MINIMAP_STATE, 0)
+                    flush.assert_called_once_with(owner)
+                    disembark.assert_not_called()
+                    self.assertIs(owner.sailing_dock, previous)
+                    self.assertEqual(state.boats[2].location, original)
+                    self.assertEqual(state.return_point, previous.return_coords)
+
+                    owner.stats[STAT_SAILING] = good
+                    gangplank._disembark(owner, click, server)
+                    queue.call_args.args[2](owner)
+                    disembark.assert_called_once_with(owner)
+                    self.assertEqual(state.boats[1].location, BoatLocation("docked", previous.name))
+                    self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name, (fine_x, fine_z, angle)))
+                    self.assertEqual(state.return_point, dock.return_coords)
+
+                    # Returning to an already moored dock is not a new unlock.
+                    owner.stats[STAT_SAILING] = (1, 0)
+                    gangplank._disembark(owner, click, server)
+                    queue.call_args.args[2](owner)
+                    self.assertEqual(disembark.call_count, 2)
 
     def test_cargo_inventory_sizes_match_the_packed_inv_types(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 DOCK_TABLE = 194
+QUEST_TABLE = 0
 
 
 @dataclass(frozen=True)
@@ -78,18 +79,22 @@ def load_sailing_dock_definitions(db):
         raise ValueError(f"Cache {db.cache_dir}: missing entries for table {DOCK_TABLE}")
     definitions = {}
     dock_ids = set()
+    quest_rows = {row.id: row for row in db.get_rows(QUEST_TABLE)}
     for row in rows:
         dock_id = db.require_scalar(row, 0, 0)
         if dock_id in dock_ids:
             raise ValueError(f"Cache {db.cache_dir}: table {DOCK_TABLE}, row {row.id}, column 0: "
                              f"duplicate dock ID {dock_id}")
         dock_ids.add(dock_id)
+        quest_row = db.require_scalar(row, 5, 74) if db.get_column(row, 5) is not None else None
+        if quest_row is not None:
+            db.require_reference(quest_rows, row, 5, quest_row, QUEST_TABLE)
         definitions[row.id] = SailingDockDefinition(
             dock_id=dock_id,
             name=db.require_scalar(row, 1, 36),
             inline_name=db.require_scalar(row, 2, 36),
             level_required=db.require_scalar(row, 4, 0),
-            quest_row=db.require_scalar(row, 5, 74) if db.get_column(row, 5) is not None else None,
+            quest_row=quest_row,
             sprite_id=db.require_scalar(row, 13, 23),
         )
     for dock in DOCK_LIST:

@@ -58,7 +58,7 @@ from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
-    moor_boat, pose_at_dock, reattach_moored_boat,
+    moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
 )
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
@@ -378,24 +378,28 @@ def _return_guests(record, dock=None):
 
 def _disembark_guest(session, record, dock, server):
     from api.player_output.dialogs import mesbox
-    if (not dock or record.rider_session is None
-            or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
-        mesbox(session, "You can't disembark here.", None)
-        return
 
-    if dock.is_mooring_point:
-        from api.stats.stats import STAT_SAILING, xp_for_level
-        requirement = server.sailing_dock_definitions[dock.dbrow].level_required
-        _, xp = session.stats.get(STAT_SAILING, (1, 0))
-        if xp < xp_for_level(requirement) * 100:
-            mesbox(session, f"You need a Sailing level of {requirement} to disembark here.", None)
-            return
+    def refusal(guest):
+        if (not dock or record.rider_session is None
+                or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
+            return "You can't disembark here."
+        if dock.is_mooring_point:
+            requirement = unmet_dock_level(guest, dock, server.sailing_dock_definitions)
+            if requirement is not None:
+                return f"You need a Sailing level of {requirement} to disembark here."
+        return None
+
+    if message := refusal(session):
+        mesbox(session, message, None)
+        return
 
     def leave(guest):
         if getattr(guest, "sailing_guest_boat", None) is not record:
             return
-        if record.rider_session is None or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock):
-            mes(guest, "You can't disembark here.")
+        if message := refusal(guest):
+            _set_varbit(guest, VB_MINIMAP_STATE, 0)
+            _flush_varps(guest)
+            mes(guest, message)
         else:
             _leave_guest(guest)
             telejump(guest, *dock.return_coords)
@@ -462,6 +466,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     def refusal(s):
         if getattr(s, "worldentity_ride", None) is not None:
             return "You're already on a boat."
+        if not _near_dock(s, dock):
+            return "There isn't a boat here for you to board."
         previous = get_sailing_state(s).boats.get(data_slot)
         if previous is not None:
             location = previous.location
@@ -482,6 +488,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     def board(s):
         message = refusal(s)
         if message:
+            _set_varbit(s, VB_MINIMAP_STATE, 0)
+            _flush_varps(s)
             _fade_from_black(s)
             mesbox(s, message, None)
             return
@@ -690,8 +698,21 @@ def _disembark(session, info, server):
 
     boat = getattr(session, "sailing_boat", None)
     record = get_live_boat(boat.we_index) if boat is not None else None
-    if not clicked_dock or not record or not boat_at_dock(record, clicked_dock):
-        mesbox(session, "The boat isn't close enough for you to be able to disembark here.", None)
+
+    def refusal(s):
+        if (not clicked_dock or not record or record.rider_session is not s
+                or getattr(s, "sailing_boat", None) is not boat
+                or not boat_at_dock(record, clicked_dock)):
+            return "The boat isn't close enough for you to be able to disembark here."
+        # Returning to the boat's existing dock does not require unlocking it again.
+        if getattr(s, "sailing_dock", None) != clicked_dock:
+            requirement = unmet_dock_level(s, clicked_dock, server.sailing_dock_definitions)
+            if requirement is not None:
+                return f"You need a Sailing level of {requirement} to disembark here."
+        return None
+
+    if message := refusal(session):
+        mesbox(session, message, None)
         return
 
     # busy opens the transition bracket (capture tick 32: 0→1 on the
@@ -702,9 +723,12 @@ def _disembark(session, info, server):
     delay(session, 3)
 
     def _do_disembark(s):
-        if not boat_at_dock(record, clicked_dock) or record.rider_session is not s:
+        if message := refusal(s):
+            _set_varbit(s, VB_BUSY, 0)
+            _set_varbit(s, VB_MINIMAP_STATE, 0)
+            _flush_varps(s)
             _fade_from_black(s)
-            mesbox(s, "The boat isn't close enough for you to be able to disembark here.", None)
+            mesbox(s, message, None)
             return
         s.sailing_dock = clicked_dock
         _remember_dock(s, clicked_dock)

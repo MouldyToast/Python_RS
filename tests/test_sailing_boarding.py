@@ -91,6 +91,43 @@ class SailingBoardingTests(unittest.TestCase):
         self.assertEqual(payload, b"Owner\x00")
         self.assertEqual(decode_string_dialog(payload), "Owner")
 
+    def test_owned_boarding_refuses_stale_selection_but_allows_moored_boat(self):
+        dock = DOCK_BY_NAME["Catherby"]
+        session = SimpleNamespace(
+            cur_x=dock.ret[0] + 20, cur_z=dock.ret[1], cur_level=dock.level,
+            varps=SimpleNamespace(get_varbit=lambda bit: int(bit == boat_slot_varbit(2, _SLOT_OWNED))),
+        )
+        state = get_sailing_state(session)
+        state.record(2, "raft", BoatLocation("docked", dock.name))
+        server = Mock()
+        with (
+            patch("api.player_output.dialogs.mesbox") as message,
+            patch.object(gangplank, "_fade_to_black"),
+            patch.object(gangplank, "_fade_from_black") as reveal,
+            patch.object(gangplank, "_set_varbit"),
+            patch.object(gangplank, "_flush_varps"),
+            patch.object(gangplank, "delay"),
+            patch.object(gangplank, "queue_action") as queue,
+            patch.object(gangplank, "_board_tick1") as board,
+        ):
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            message.assert_called_once()
+            queue.assert_not_called()
+            session.cur_x = dock.ret[0]
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            session.cur_level += 1
+            queue.call_args.args[2](session)
+            board.assert_not_called()
+            reveal.assert_called_once_with(session)
+            self.assertFalse(hasattr(session, "sailing_dock"))
+            self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
+            session.cur_level = dock.level
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            queue.call_args.args[2](session)
+            board.assert_called_once_with(session, server)
+            self.assertEqual(session.sailing_data_slot, 2)
+            self.assertIs(session.sailing_dock, dock)
+
     def test_boarding_projects_the_owned_facility_without_resetting_it(self):
         slot = 2
         values = {boat_slot_varbit(slot, _SLOT_OWNED): 1, hotspot_varbit(slot, 0): 16}
