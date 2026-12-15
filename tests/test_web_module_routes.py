@@ -1,6 +1,8 @@
+import asyncio
 import unittest
+from urllib.request import urlopen
 
-from net.browser_server import ASSETS, WEB_ROOT
+from net.browser_server import ASSETS, WEB_ROOT, serve_browser
 
 
 class BrowserModuleRoutes(unittest.TestCase):
@@ -9,3 +11,23 @@ class BrowserModuleRoutes(unittest.TestCase):
             path = module.relative_to(WEB_ROOT).as_posix()
             with self.subTest(path=path):
                 self.assertEqual(ASSETS.get("/" + path), (path, "text/javascript; charset=utf-8"))
+
+
+class BrowserModuleHttpRoutes(unittest.IsolatedAsyncioTestCase):
+    async def test_camera_import_chain_is_served_with_javascript_mime_type(self):
+        # A filesystem import test cannot catch missing allowlist entries.
+        async with serve_browser(0, 0, 0) as server:
+            port = server.sockets[0].getsockname()[1]
+
+            def fetch_module(path):
+                with urlopen(f"http://127.0.0.1:{port}/{path}", timeout=5) as response:
+                    return response.status, response.headers.get_content_type(), response.read()
+
+            for path in ("game/OsrsClientApp.js", "render/WebGLOsrsRenderer.js",
+                         "scene.js", "render/render/camera2.js",
+                         "render/FollowFocal.js", "camera.js"):
+                with self.subTest(path=path):
+                    status, content_type, body = await asyncio.to_thread(fetch_module, path)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(content_type, "text/javascript")
+                    self.assertEqual(body, (WEB_ROOT / path).read_bytes())
