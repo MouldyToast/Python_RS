@@ -6,10 +6,9 @@ from types import SimpleNamespace
 import unittest
 
 from api.combat.combat_weapon.special_attack_registry import (
-    get_ammo_projectile, get_spec, get_spec_type, get_special_animation_overrides,
+    get_spec, get_spec_type, get_special_animation_overrides,
 )
 from api.parsers.entity_defs import _parse_config_dump
-from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
 from api.parsers.special_attack_definitions import SPECIAL_ATTACKS_PATH, load_special_attack_definitions
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.dragon_halberd import sweep_spotanim
@@ -61,16 +60,6 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
         self.assertEqual(AXE_IDS, (25484, 28338, 33335))
         for item in AXE_IDS:
             self.assertEqual(get_spec(item), (get_spec_type("Behead"), 0))
-
-    def test_legacy_ammo_has_one_source_including_double_graphics(self):
-        rows = load_legacy_item_gameplay().by_id
-        self.assertEqual(sum(row.ammo_fx is not None for row in rows.values()), 175)
-        self.assertEqual(sum(row.ammo_double_launch_graphic is not None for row in rows.values()), 33)
-        arrow = get_ammo_projectile(11212)
-        self.assertEqual((arrow.travel_id, arrow.launch_id, arrow.double_id), (1120, 1116, 1111))
-        javelin = get_ammo_projectile(829)
-        self.assertEqual((javelin.travel_id, javelin.launch_id, javelin.double_id), (204, None, None))
-        self.assertIsNone(get_ammo_projectile(995))
 
     def test_directional_sweep_preserves_large_npc_and_variant_resolution(self):
         npc = SimpleNamespace(cur_x=10, cur_z=10, size=3)

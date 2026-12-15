@@ -10,12 +10,9 @@ from api.combat.combat_manager import special_attack_manager as manager
 from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
 )
-from api.combat.combat_weapon.special_attack_registry import (
-    get_ammo_projectile, get_spec,
-)
+from api.combat.combat_weapon.special_attack_registry import get_spec
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_ATTACK, STAT_STRENGTH, STAT_RANGED
-from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
 from api.parsers.special_attack_definitions import load_special_attack_definitions
 from content.combat.spec_attacks import try_spec_attack
 from engine.game.npc_world import Npc
@@ -52,15 +49,7 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
             spec, cost = get_spec(item)
             self.assertIs(spec, definitions.profiles[name])
             self.assertEqual(cost, energy)
-        for item, row in load_legacy_item_gameplay().by_id.items():
-            if row.ammo_fx is not None:
-                projectile = get_ammo_projectile(item)
-                self.assertEqual((projectile.travel_id, projectile.launch_id),
-                                 tuple(None if value == -1 else value for value in row.ammo_fx))
-                self.assertEqual(projectile.double_id, row.ammo_double_launch_graphic)
-                self.assertIs(get_ammo_projectile(item), projectile)
         self.assertIsNone(get_spec(-1))
-        self.assertIsNone(get_ammo_projectile(-1))
 
     def test_generic_melee_keeps_energy_animation_hit_and_retaliation_order(self):
         self.player.worn[WEARPOS_RIGHTHAND] = (1305, 1)  # Dragon longsword, Cleave

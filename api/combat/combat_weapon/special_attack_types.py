@@ -1,4 +1,4 @@
-"""Definition types for special attacks and legacy ammunition lookups."""
+"""Definition types for special attacks."""
 
 from dataclasses import dataclass
 
@@ -26,10 +26,3 @@ class SpecType:
     heal_pct: int | None = None
     prayer_restore_pct: int | None = None
     min_hit: int | None = None
-
-
-@dataclass(frozen=True)
-class AmmoProjectile:
-    travel_id: int | None = None       # spotanim: arrow/bolt in flight
-    launch_id: int | None = None       # spotanim: glow at shooter on release
-    double_id: int | None = None       # spotanim: dark bow double-shot launch

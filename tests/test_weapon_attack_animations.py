@@ -682,6 +682,9 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for weapon, ammo, count, launch_id, synth_id, expected in (
             (11235, 882, 2, 1104, 2700,
              [(10, 163, 146, 41, 81, 16, 64, 3), (10, 192, 124, 41, 125, 16, 64, 5)]),
+            (11235, 11229, 2, 1111, 2700,
+             [(1120, 163, 146, 41, 81, 16, 64, 3), (1120, 192, 124, 41, 125, 16, 64, 5)]),
+            (12765, 11212, 1, 1116, 3734, [(1120, 163, 146, 41, 81, 16, 64, 3)]),
             (12765, 882, 1, 19, 3734, [(10, 163, 146, 41, 81, 16, 64, 3)]),
             (19481, 19486, 1, None, 2695, [(1301, 155, 177, 42, 65, 14, 120, 4)]),
         ):
@@ -743,6 +746,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for ammo, effect, travel, launch, impact in (
             (882, 1101, 10, 1104, 1103),
             (11228, 1099, 1120, 1111, 1100),
+            (11229, 1099, 1120, 1111, 1100),
         ):
             with self.subTest(ammo=ammo):
                 state = CombatState()

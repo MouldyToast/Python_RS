@@ -9,10 +9,9 @@ the relevant combat modules, not in the definition files.
 
 - `tsps_weapon_attacks.json` and `tsps_weapon_stances.json`: validated
   TSPS imports, with original import metadata and importer checks.
-- `item-gameplay-legacy.json` holds 984 raw weapon FX and 175 ammunition
-  definitions across 1,082 items, indexed by ID and dump symbol through
-  `api/parsers/item_gameplay_definitions.py`. The special-ammo compatibility
-  view shares these rows, including 33 with `doubleLaunchGraphic`.
+- `item-gameplay-legacy.json` holds 984 raw weapon FX and 80 ammunition
+  definitions across 987 items, indexed by ID and dump symbol through
+  `api/parsers/item_gameplay_definitions.py`.
   Raw `weaponFx.blockAnim` remains independent of the equipped block.
   Appearance and equipped defence no longer read this catalogue.
 
@@ -84,10 +83,6 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
   The unused older `BOLT_PROC_EFFECTS` table was removed (it even
   disagreed on ruby and onyx graphics); the live configuration is the
   single source for bolt proc effects.
-- `item-gameplay-legacy.json`: the existing legacy ammo catalogue is
-  also the source for the compatibility lookup `get_ammo_projectile`.
-  Normal ranged attacks still use the current TSPS `AMMUNITION`
-  registrations and existing fallback order, not a new resolution path.
 
 Reference TSPS commit: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
 In TSPS, `server/plugins/combat/SpecialAttacks.plugin.js` registers the
@@ -143,11 +138,12 @@ cache param, interface default precedence; animation retains item
 profile, imported item override, interface profile, then fight style.
 These files extract the existing port, not a new TSPS import.
 
-The 95 normal-ammo overlaps with the older fallback catalogue are
-intentional: 81 agree on travel/launch values and 14 dragon bolt rows
-differ. Equipment still prefers Ascension and registered ammo, then
-legacy symbols. The raw legacy data and its separate compatibility
-lookup remain intact until removal is independently justified.
+Compared with TSPS `a29c01a769cea3029e05a7c20fdcfd1481c3f291`.
+Removed the unused special projectile view and 95 duplicated ammo definitions.
+The 14 dragon bolt variants with different legacy graphics retain their
+registered values. All 382,032 equipment lookups matched the parent.
+Normal and special dark bow shots use the registered arrow's double launch,
+including poisoned aliases. The remaining 80 items still use legacy ammo.
 
 ## Blowpipe and ammunition recovery
 

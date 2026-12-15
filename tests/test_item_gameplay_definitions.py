@@ -32,9 +32,9 @@ class LegacyItemGameplayTests(unittest.TestCase):
 
     def test_legacy_records_only_keep_weapon_fx_and_ammo(self):
         rows = self.catalogue.by_id
-        self.assertEqual(len(rows), 1082)
+        self.assertEqual(len(rows), 987)
         self.assertEqual(sum(r.weapon_fx is not None for r in rows.values()), 984)
-        self.assertEqual(sum(r.ammo_fx is not None for r in rows.values()), 175)
+        self.assertEqual(sum(r.ammo_fx is not None for r in rows.values()), 80)
         data = json.loads(LEGACY_ITEM_GAMEPLAY_PATH.read_text(encoding="utf-8"))
         for row in data["items"]:
             self.assertTrue(row.keys() <= {"id", "symbol", "weaponFx", "ammo"}, row["id"])
@@ -97,7 +97,7 @@ class LegacyItemGameplayTests(unittest.TestCase):
         self.assertEqual(self.equipment.ammo_fx(800), (36, 43))
         self.assertEqual(self.equipment.ammo_fx(829), (204, None))
         self.assertEqual(self.equipment.ammo_fx(995), (None, None))
-        self.assertEqual(self.catalogue.by_id[21905].ammo_fx, (1468, -1))
+        self.assertNotIn(21905, self.catalogue.by_id)
         self.assertEqual(self.equipment.ammo_fx(21905), (27, None))
 
     def test_tsps_appearance_and_defaults(self):

@@ -34,7 +34,6 @@ class LegacyItemGameplayDefinition:
     symbol: str
     weapon_fx: LegacyWeaponFx | None
     ammo_fx: tuple[int, int] | None
-    ammo_double_launch_graphic: int | None
 
 
 @dataclass(frozen=True)
@@ -83,7 +82,6 @@ def load_legacy_item_gameplay() -> LegacyItemGameplayDefinitions:
                 weapon["projectileType"], weapon["attackRange"],
             ) if weapon is not None else None,
             ammo_fx=(ammo["projectileId"], ammo["launchGraphic"]) if ammo is not None else None,
-            ammo_double_launch_graphic=ammo.get("doubleLaunchGraphic") if ammo is not None else None,
         )
         by_id[item_id] = by_symbol[symbol] = definition
     return LegacyItemGameplayDefinitions(MappingProxyType(by_id), MappingProxyType(by_symbol))
