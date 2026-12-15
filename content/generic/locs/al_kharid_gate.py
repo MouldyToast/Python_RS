@@ -8,7 +8,7 @@ from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, process_movement
 from engine.game.player_queue import delay, is_delayed, queue_action
 
-from .door_mechanics import Loc
+from api.locs.door_state import Loc
 
 COINS = 995
 TOLL = 10

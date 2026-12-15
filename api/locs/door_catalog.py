@@ -1,13 +1,9 @@
-"""Build the packed loc catalog in the order used by TSPS Doors.plugin.js."""
+"""Build door indexes from content-supplied rules in TSPS Doors.plugin.js order."""
 
-import json
 import re
 from collections import defaultdict
-from pathlib import Path
 
 
-DOOR_DATA = json.loads(Path(__file__).with_name("door_catalog.json").read_text(encoding="utf-8"))
-DOOR_NAMES = frozenset(DOOR_DATA["names"])
 LEAF_SIDE_SUFFIXES = {("", "l"), ("", "r"), ("l", "r"), ("left", "right"), ("", "_mirr"), ("", "_mirror")}
 MIRROR_NAME = re.compile(r"(.+)(_mirr(?:or)?)")
 DOOR_END = re.compile(r"_((?:door|gate)\d*)$")
@@ -32,7 +28,7 @@ def _is_mirrored_leaf_name(a, b):
 
 
 class DoorCatalog:
-    def __init__(self, loc_types, symbol_ids, data=DOOR_DATA):
+    def __init__(self, loc_types, symbol_ids, data, door_names):
         self.closed_to_open = {}
         self.open_to_closed = {}
         self.own_tile = set(data["ownTile"])
@@ -46,7 +42,7 @@ class DoorCatalog:
         self.double_open_ids = dict(data["doubleOpenIds"])
         self.same_wall = set()
 
-        self._build(loc_types, symbol_ids, data)
+        self._build(loc_types, symbol_ids, data, door_names)
 
     def _register_double(self, left, right, left_open, right_open):
         family = tuple(dict.fromkeys((left, right, left_open, right_open)))
@@ -58,7 +54,7 @@ class DoorCatalog:
         self.double_open_ids[left] = left_open
         self.double_open_ids[right] = right_open
 
-    def _build(self, loc_types, symbol_ids, data):
+    def _build(self, loc_types, symbol_ids, data, door_names):
         names = {loc_id: name for name, loc_id in symbol_ids.items()}
         actions = {loc_id: frozenset(option.lower() for option in loc["ops"].values() if option)
                    for loc_id, loc in loc_types.items() if loc["ops"]}
@@ -105,7 +101,7 @@ class DoorCatalog:
         for loc_id in sorted(loc_types):
             definition = loc_types[loc_id]
             name = definition["name"]
-            if name not in DOOR_NAMES or not is_open(loc_id) or loc_id in wooden_ids:
+            if name not in door_names or not is_open(loc_id) or loc_id in wooden_ids:
                 continue
             if loc_id in self_opening:
                 forward[loc_id] = loc_id
@@ -179,7 +175,7 @@ class DoorCatalog:
             family = (left, right, left_open, right_open)
             if any(loc_id is None or loc_id in double_ids or loc_id in single_open for loc_id in family):
                 continue
-            if (not all(loc_types.get(loc_id, {}).get("name") in DOOR_NAMES for loc_id in family)
+            if (not all(loc_types.get(loc_id, {}).get("name") in door_names for loc_id in family)
                     or not all(open_only(loc_id) for loc_id in (left, right))
                     or not all(close_only(loc_id) for loc_id in (left_open, right_open))
                     or not models(left) or len({models(loc_id) for loc_id in family}) != 1):

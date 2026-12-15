@@ -1,8 +1,9 @@
 """
 loc_world.py — Dynamic loc state layered over static cache data.
 
-Engine-only after move #15 (door/gate MECHANICS live in
-content/generic/locs/door_mechanics.py). This module owns:
+Engine-only (shared door state lives in api/locs/door_state.py;
+content-specific rules live in content/generic/locs/door_mechanics.py).
+This module owns:
   - Zone update delivery using net.zone_codecs and net.effect_codecs
   - LocWorld — the dynamic loc registry (_changes), collision hooks,
     the revert scheduler (process_reverts / schedule_revert), and the

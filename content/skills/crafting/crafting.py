@@ -2214,5 +2214,5 @@ class CraftingPlugin(PluginScript):
             return
 
         # Passed — open the door normally
-        from content.generic.locs.door_mechanics import handle_door_open
+        from api.locs.door_state import handle_door_open
         handle_door_open(session, dispatcher, info)
