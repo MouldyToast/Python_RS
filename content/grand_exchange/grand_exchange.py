@@ -58,13 +58,16 @@ from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
 from net.player_codecs import stockmarket_slot
 from net.protocol import register_interface_handler
 
+from api.grand_exchange.ge_offer import (
+    GEOffer, STATUS_EMPTY, STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE,
+    TYPE_BUY, TYPE_SELL, COLLECT_SLOT_ITEMS, COLLECT_SLOT_COINS, OBJ_COINS,
+)
+from api.grand_exchange.offer_matching import match_offer
+
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
     IFACE_GE_OFFERS, IFACE_GE_SIDE, IFACE_GE_COLLECT, IFACE_GE_HISTORY,
-    COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS, GE_SLOTS, OBJ_COINS,
-    STATUS_EMPTY, STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE,
-    TYPE_BUY, TYPE_SELL,
-    COLLECT_SLOT_ITEMS, COLLECT_SLOT_COINS,
+    COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS, GE_SLOTS,
     VARBIT_NEWOFFER_QUANTITY, VARBIT_NEWOFFER_TYPE,
     VARBIT_NEWOFFER_PRICE, VARBIT_SELECTED_SLOT,
     VARP_TRADINGPOST_SEARCH, VARP_GE_LAST_SEARCHED,
@@ -73,7 +76,7 @@ from content.grand_exchange.ge_defs import (
     SOUND_GE_OFFER_PLACED, SOUND_GE_COIN_POUCH,
     CS2_GE_ITEM_SEARCH,
     CMP_CONFIRM,
-    GEOffer, LOC_GE_BOOTH,
+    LOC_GE_BOOTH,
 )
 
 logger = logging.getLogger("rsprox.content.ge")
@@ -169,7 +172,7 @@ def _handle_resume_obj_dialog(session, obj_id, players):
 
     # Look up guide price from obj cost field (fallback to 1)
     server = getattr(session, '_ge_server_ref', None)
-    from content.grand_exchange.ge_price_manager import get_guide_price
+    from api.grand_exchange.ge_price_manager import get_guide_price
     obj_types = getattr(server, "obj_types", None) if server else None
     guide_price = get_guide_price(obj_id, obj_types)
 
@@ -333,7 +336,7 @@ def _on_side_panel_click(session, server, sub=-1, obj=-1, op=1, **_):
             total_count += inv_count(backpack, ot.certlink)
 
     # Guide price
-    from content.grand_exchange.ge_price_manager import get_guide_price
+    from api.grand_exchange.ge_price_manager import get_guide_price
     guide_price = get_guide_price(sell_id, obj_types)
 
     pv = session.varps
@@ -575,174 +578,22 @@ def _get_noted_id(unnoted_id, obj_types):
     return -1
 
 
-# ── matching engine ───────────────────────────────────────────────
-# Port of Zenyte GrandExchangeOfferExecutor.java.
-# Runs synchronously when an offer is created. Scans _offer_book for
-# compatible counter-offers from other players, fills both sides, and
-# deposits results into collection inventories.
+# ── matching integration ─────────────────────────────────────────
+# api.grand_exchange.offer_matching runs the existing fill algorithm.
+# Content supplies the collection and notification callbacks.
 
 def _match_offer(session, new_offer):
-    """Try to match a newly-created offer against existing counter-offers.
-
-    Buy offers match against sells at ≤ buy price.
-    Sell offers match against buys at ≥ sell price.
-    Exchange price = the existing (resting) offer's price.
-    Surplus coins refunded to buyer immediately.
-    """
-    matches = _find_matching_offers(new_offer)
-    if not matches:
-        return
-
-    is_buy = new_offer.offer_type == TYPE_BUY
-    _sort_matches(matches, is_buy)
-
-    remaining = new_offer.remaining
-    any_filled = False
-
-    # Iterate from the end (best match last after sort)
-    for counter in reversed(matches):
-        if remaining <= 0:
-            break
-        fill_qty = min(remaining, counter.remaining)
-        if fill_qty <= 0:
-            continue
-
-        # Exchange price = the resting (existing) offer's price
-        if is_buy:
-            exchange_price = counter.price
-        else:
-            exchange_price = counter.price
-
-        exchange_gold = fill_qty * exchange_price
-
-        # ── Update the counter-offer (resting side) ───────────
-        counter.completed_count += fill_qty
-        counter.completed_gold += exchange_gold
-
-        # Deposit into counter's collection inv
-        if counter.offer_type == TYPE_SELL:
-            # Seller gets coins
-            _deposit_to_collection(counter.owner, counter.slot,
-                                   COLLECT_SLOT_COINS, OBJ_COINS,
-                                   exchange_gold)
-        else:
-            # Buyer gets items
-            _deposit_to_collection(counter.owner, counter.slot,
-                                   COLLECT_SLOT_ITEMS, new_offer.obj_id,
-                                   fill_qty)
-            # Buyer gets surplus refund if their price > exchange price
-            surplus = fill_qty * (counter.price - exchange_price)
-            if surplus > 0:
-                _deposit_to_collection(counter.owner, counter.slot,
-                                       COLLECT_SLOT_COINS, OBJ_COINS,
-                                       surplus)
-
-        # Update counter status
-        if counter.completed_count >= counter.quantity:
-            counter.status = counter.complete_status()
-
-        # Notify the counter-offer owner if online
-        _notify_owner(counter)
-
-        # ── Update the new offer (aggressor side) ─────────────
-        new_offer.completed_count += fill_qty
-        new_offer.completed_gold += exchange_gold
-
-        if is_buy:
-            # Buyer gets items
-            _deposit_to_collection(new_offer.owner, new_offer.slot,
-                                   COLLECT_SLOT_ITEMS, new_offer.obj_id,
-                                   fill_qty)
-            # Buyer gets surplus refund
-            surplus = fill_qty * (new_offer.price - exchange_price)
-            if surplus > 0:
-                _deposit_to_collection(new_offer.owner, new_offer.slot,
-                                       COLLECT_SLOT_COINS, OBJ_COINS,
-                                       surplus)
-        else:
-            # Seller gets coins
-            _deposit_to_collection(new_offer.owner, new_offer.slot,
-                                   COLLECT_SLOT_COINS, OBJ_COINS,
-                                   exchange_gold)
-
-        remaining = new_offer.remaining
-        any_filled = True
-
-        logger.info(
-            f"GE MATCH: {fill_qty}x obj {new_offer.obj_id} @ "
-            f"{exchange_gold // fill_qty}/ea — "
-            f"{new_offer.owner} {'bought from' if is_buy else 'sold to'} "
-            f"{counter.owner}")
-
-        # Feed the rolling price tracker
-        from content.grand_exchange.ge_price_manager import post_trade
-        post_trade(new_offer.obj_id, fill_qty, exchange_price)
-
-    # Update new offer status
-    if new_offer.completed_count >= new_offer.quantity:
-        new_offer.status = new_offer.complete_status()
-
+    """Execute matching, then refresh the initiating player's interface."""
+    any_filled = match_offer(
+        new_offer, _offer_book,
+        deposit_to_collection=_deposit_to_collection, notify_owner=_notify_owner,
+    )
     if any_filled:
         # Refresh the aggressor's collection inv + stockmarket slot
         collection = _get_collection_inv(session, new_offer.slot)
         inv_send(session, collection, force_full=True)
         _send_offer(session, new_offer)
         _save_collection_state(session)
-
-
-def _find_matching_offers(offer):
-    """Find all counter-offers that can fill this offer.
-
-    Filters: same item, opposite type, price compatible, active, not
-    own offers. Matches Zenyte GrandExchangeOfferExecutor.getMatchingOffers().
-    """
-    matches = []
-    is_buy = offer.offer_type == TYPE_BUY
-
-    for (owner, slot), o in _offer_book.items():
-        # Skip own offers
-        if owner == offer.owner:
-            continue
-        # Must be opposite type
-        if o.offer_type == offer.offer_type:
-            continue
-        # Must be same item
-        if o.obj_id != offer.obj_id:
-            continue
-        # Must be active
-        if not o.is_active:
-            continue
-        # Must have remaining quantity
-        if o.remaining <= 0:
-            continue
-        # Price compatibility
-        if is_buy:
-            # Buy: my price must be >= seller's asking price
-            if offer.price < o.price:
-                continue
-        else:
-            # Sell: my price must be <= buyer's bid price
-            if offer.price > o.price:
-                continue
-
-        matches.append(o)
-
-    return matches
-
-
-def _sort_matches(matches, is_buy):
-    """Sort matches so the best deal is LAST (iterated with reversed()).
-
-    Buy: sellers sorted descending by price (worst first), then oldest.
-    Sell: buyers sorted ascending by price (worst first), then oldest.
-    This way reversed() iteration hits cheapest seller / highest buyer first.
-    """
-    if is_buy:
-        # Worst sellers first → best (cheapest) sellers last
-        matches.sort(key=lambda o: (-o.price, -o.created_at))
-    else:
-        # Worst buyers first → best (highest) buyers last
-        matches.sort(key=lambda o: (o.price, -o.created_at))
 
 
 def _deposit_to_collection(owner, slot, collect_slot, obj_id, count):
@@ -1077,7 +928,7 @@ def _on_setup_button(session, server, sub=-1, op=1, **_):
             price = max(1, price - decrease)
         elif sub == 11:
             # Guide price
-            from content.grand_exchange.ge_price_manager import get_guide_price
+            from api.grand_exchange.ge_price_manager import get_guide_price
             price = get_guide_price(obj_id, obj_types)
         elif sub == 12:
             # Custom price input
@@ -1559,7 +1410,7 @@ class GrandExchangePlugin(PluginScript):
         _load_ge_data()
 
         # Rolling price tracker
-        from content.grand_exchange.ge_price_manager import load_prices
+        from api.grand_exchange.ge_price_manager import load_prices
         load_prices()
 
         # Seed system sell offers for runes/arrows/bolts/tools

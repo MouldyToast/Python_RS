@@ -20,7 +20,7 @@ REF  Zenyte InitialStock.java
 import logging
 import time
 
-from content.grand_exchange.ge_defs import (
+from api.grand_exchange.ge_offer import (
     GEOffer, TYPE_SELL, STATUS_SELL_ACTIVE,
 )
 

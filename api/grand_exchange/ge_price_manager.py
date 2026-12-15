@@ -1,5 +1,5 @@
 """
-content/grand_exchange/ge_price_manager.py — Rolling average price tracker.
+api/grand_exchange/ge_price_manager.py — Rolling average price tracker.
 
 Tracks completed trades and adjusts guide prices every 6 hours, clamped
 at ±5%/day. Prices and the last-update timestamp are persisted to
@@ -16,15 +16,15 @@ HOW IT WORKS
 
 USAGE
     Boot (after obj_types loaded):
-        from content.grand_exchange.ge_price_manager import load_prices
+        from api.grand_exchange.ge_price_manager import load_prices
         load_prices()
 
-    After each match fill (in _match_offer):
-        from content.grand_exchange.ge_price_manager import post_trade
+    After each match fill (in match_offer):
+        from api.grand_exchange.ge_price_manager import post_trade
         post_trade(obj_id, fill_qty, exchange_price)
 
     Guide price lookup:
-        from content.grand_exchange.ge_price_manager import get_guide_price
+        from api.grand_exchange.ge_price_manager import get_guide_price
         price = get_guide_price(obj_id, obj_types)
 
 REF  Zenyte GrandExchangePriceManager.java
@@ -57,7 +57,7 @@ _lock = threading.Lock()
 # ── public API ────────────────────────────────────────────────────
 
 def post_trade(obj_id, amount, price):
-    """Record a completed trade fill. Called from _match_offer.
+    """Record a completed trade fill. Called from match_offer.
 
     Automatically triggers update_prices() if 6+ hours have passed
     since the last update.

@@ -35,9 +35,6 @@ WIRE FORMAT  (rsprot osrs-239 UpdateStockMarketSlotEncoder)
     p4(completedCount) p4(completedGold)
 """
 
-from dataclasses import dataclass, field
-import time
-
 from api.config import refs
 
 # ── NPCs (npc.sym) ────────────────────────────────────────────────
@@ -147,27 +144,7 @@ OFFER_INVS = {
     7: 538,   # ge_offer_7
 }
 
-# ── status byte values ────────────────────────────────────────────
-# From RuneLite RSGrandExchangeOfferMixin — the real bit flag layout:
-#   Bit 3 (8): IS_SELLING     type()   = (state & 8) >> 3
-#   Bit 2 (4): COMPLETED      stockmarket_isofferfinished checks this
-#   Bit 1 (2): LIVE           active offers
-#   Bit 0 (1): LOCAL          just-made / just-cancelled / completed
-# Cancelled and complete send the same wire byte (COMPLETED + LOCAL);
-# the client distinguishes them by completedCount < totalQuantity.
-STATUS_EMPTY          = 0
-STATUS_BUY_ACTIVE     = 2    # LIVE
-STATUS_BUY_COMPLETE   = 5    # COMPLETED + LOCAL
-STATUS_BUY_CANCELLED  = 5    # COMPLETED + LOCAL (same as complete)
-STATUS_SELL_ACTIVE    = 10   # IS_SELLING + LIVE
-STATUS_SELL_COMPLETE  = 13   # IS_SELLING + COMPLETED + LOCAL
-STATUS_SELL_CANCELLED = 13   # IS_SELLING + COMPLETED + LOCAL (same as complete)
-
-TYPE_BUY  = 0
-TYPE_SELL = 1
-
 # ── constants ─────────────────────────────────────────────────────
-OBJ_COINS = 995
 GE_SLOTS  = 8
 
 # ── sounds (from probe log) ──────────────────────────────────────
@@ -182,45 +159,3 @@ VARP_GE_LAST_OFFER_PRICE    = refs.varps.ge_last_offer_price   # ge_last_offer_p
 # ── CS2 scripts ───────────────────────────────────────────────────
 CS2_GE_ITEM_SEARCH = refs.client_scripts.meslayer_mode14   # opens item search bar
     # Probe: src=[750, "What would you like to buy?", 1, -1, 1]
-
-# Collection inv slot indices
-COLLECT_SLOT_ITEMS = 0   # bought items / unsold items
-COLLECT_SLOT_COINS = 1   # gold received / gold refunded
-
-
-# ── offer dataclass ───────────────────────────────────────────────
-@dataclass
-class GEOffer:
-    """A single GE offer. Stored globally, keyed by (owner, slot)."""
-    owner: str              # username (lowercase)
-    slot: int               # 0–7
-    offer_type: int         # TYPE_BUY (0) or TYPE_SELL (1)
-    obj_id: int             # item ID
-    quantity: int           # total to buy/sell
-    price: int              # price per item
-    completed_count: int = 0
-    completed_gold: int = 0
-    status: int = STATUS_BUY_ACTIVE
-    created_at: float = field(default_factory=time.time)
-
-    def active_status(self):
-        """The wire status byte for an active offer of this type."""
-        return STATUS_SELL_ACTIVE if self.offer_type == TYPE_SELL else STATUS_BUY_ACTIVE
-
-    def complete_status(self):
-        return STATUS_SELL_COMPLETE if self.offer_type == TYPE_SELL else STATUS_BUY_COMPLETE
-
-    def cancelled_status(self):
-        return STATUS_SELL_CANCELLED if self.offer_type == TYPE_SELL else STATUS_BUY_CANCELLED
-
-    @property
-    def remaining(self):
-        return self.quantity - self.completed_count
-
-    @property
-    def is_finished(self):
-        return self.completed_count >= self.quantity
-
-    @property
-    def is_active(self):
-        return self.status in (STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE)
