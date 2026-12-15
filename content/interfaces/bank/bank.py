@@ -72,6 +72,11 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 import logging
 
 from api.config import refs
+from api.bank import bank_item_forms, bank_storage
+from api.bank.bank_storage import (
+    BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY, MAX_STACK_SIZE,
+    TAB_ALL, TAB_LAST, TAB_POTIONSTORE, VARBIT_CURRENT_TAB,
+)
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.item import item_meta, item_stack
 from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
@@ -258,7 +263,7 @@ _UNDEAD_TOOLTIP = (
 # ── bank fillers ──────────────────────────────────────────────────
 # symbols/obj.sym.  dump.obj: stackable=never, cost=0, weight=0g,
 # desc="Fills your bank." — one slot each, which is the whole point.
-# No certlink and no placeholderlink, so _cert and _placeholder_for
+# No certlink and no placeholderlink, so bank_item_forms.cert and bank_item_forms.placeholder_for
 # already return None for it.
 OBJ_BANK_FILLER = 20594
 
@@ -386,41 +391,6 @@ CS2_TOOLTIP = refs.client_scripts.bank_capacity_explanation
 TAB_MAIN = 10
 TAB_OTHER_FIRST = 11
 TAB_OTHER_LAST = 19
-
-# ── tabs ──────────────────────────────────────────────────────────
-# Tab NUMBERS, as opposed to the comsubs above:
-#   0     "view all items" — slots [sum(tab_1..tab_9), bank.size)
-#   1..9  a block of `bank_tab_N` slots, laid end to end from 0
-#   15    potion storage — a separate container, not handled here
-# [clientscript,bankmain_switchtab] accepts 0..9 and 15 only.
-TAB_ALL = 0
-TAB_POTIONSTORE = 15
-TAB_LAST = 9
-
-# symbols/varbit.sym.  All nine are 13-bit (startbit..endbit spans 13),
-# so a tab can hold far more than the 800 cap.
-VARBIT_TAB_SIZE = {
-    1: refs.varbits.bank_tab_1,   # bank_tab_1   prayer23      bits 0-12
-    2: refs.varbits.bank_tab_2,   # bank_tab_2   prayer23      bits 13-25
-    3: refs.varbits.bank_tab_3,   # bank_tab_3   prayer25      bits 0-12
-    4: refs.varbits.bank_tab_4,   # bank_tab_4   prayer25      bits 13-25
-    5: refs.varbits.bank_tab_5,   # bank_tab_5   prayer26      bits 0-12
-    6: refs.varbits.bank_tab_6,   # bank_tab_6   prayer26      bits 13-25
-    7: refs.varbits.bank_tab_7,   # bank_tab_7   bankdeposit   bits 0-12
-    8: refs.varbits.bank_tab_8,   # bank_tab_8   bankdeposit   bits 13-25
-    9: refs.varbits.bank_tab_9,   # bank_tab_9   bank_extratab bits 0-12
-}
-
-# rsmod bank_varbits.selected_tab.  Lives on `bankcert` bits 4-7,
-# alongside bank_withdrawnotes — which is why mirroring it here also
-# fixes the note toggle resetting the open tab (see
-# bank_settings_toggles_v1.md's shared-varp note).
-VARBIT_CURRENT_TAB = refs.varbits.bank_currenttab
-
-# rsmod tracks a bank_tab_main size varbit as well.  It does NOT exist
-# in rev-239 dump.varbit — find("bank_tab_main") carries no cache hash
-# — and [proc,bank_gettabrange] derives the main tab's end as 1410
-# rather than from a count.  Nothing here stores a main-tab size.
 
 # ── storage popup tab ─────────────────────────────────────────────
 # [proc,script9219] builds the whole popup tab client-side, gating on
@@ -782,20 +752,7 @@ VARBIT_BANKOPS_ON = refs.varbits.bank_bankops_toggle_on
 _QTY_BY_MODE = {0: 1, 1: 5, 2: 10}
 
 # rsmod uses Int.MAX_VALUE for "All" and lets the transfer clamp.
-_ALL = 0x7FFFFFFF
-
-# rsmod bank_constants.default_capacity.  Capacity is server-only
-# state — rsmod hides it behind a varbit on a SYNTHETIC varp
-# (inv_capacity_65530), absent from the cache, so nothing is sent.
-BANK_DEFAULT_CAPACITY = 800
-# rsmod bank_constants.purchasable_capacity — tooltip text only; no
-# banker dialogue sells it yet.
-BANK_PURCHASABLE_CAPACITY = 400
-
-
-def bank_capacity(session):
-    return getattr(session, "bank_capacity", None) or BANK_DEFAULT_CAPACITY
-
+_ALL = MAX_STACK_SIZE
 
 def _leftclick_qty(session):
     """[rsmod resolveLeftClickQty] via [proc,script2579]."""
@@ -929,7 +886,7 @@ def _release_placeholders(session, server, confirmed):
     removed = 0
     for i in range(bank.size):
         entry = bank[i]
-        if entry is not None and _is_placeholder(server, entry[0]):
+        if entry is not None and bank_item_forms.is_placeholder(server, entry[0]):
             bank[i] = None
             removed += 1
     if removed:
@@ -954,7 +911,7 @@ def _on_release_placeholders(session, server, op):
     if op != 1:
         return
     bank = get_inv(session, INV_BANK)
-    if not any(s is not None and _is_placeholder(server, s[0])
+    if not any(s is not None and bank_item_forms.is_placeholder(server, s[0])
                for s in bank):
         return
     confirm_overlay(
@@ -1001,96 +958,6 @@ def _on_setting_toggle(session, server, child, varbit, op):
     # on an actual change.
     if child == COMP_SIDEOPS_TOGGLE:
         _refresh_side_ops(session, server)
-
-
-def _uncert(server, obj_id):
-    """Noted obj -> its unnoted form.  [rsmod ObjTypeList.uncert]
-
-    dump.obj marks a noted item with `certtemplate=`; its `certlink=`
-    names the unnoted symbol.  Unnoted items also carry `certlink=`
-    (pointing the other way), so certtemplate is what identifies a
-    note.  Returns obj_id unchanged if it isn't one.
-    """
-    defs = getattr(server, "entity_defs", None)
-    if defs is None:
-        return obj_id
-    defn = defs.objs.get(obj_id)
-    if defn is None or "certtemplate" not in defn.raw:
-        return obj_id
-    target = defs.objs_by_sym.get(defn.raw.get("certlink"))
-    return obj_id if target is None else target.id
-
-
-def _cert(server, obj_id):
-    """Unnoted obj -> its bank-note form, or None if it has none.
-    [rsmod ObjType.canCert]
-
-        !stackable && certlink > 0 && certtemplate == 0
-                   && objvar.isEmpty()
-
-    The objvar clause is NOT enforced: rev-239 dump.obj exposes no
-    such field, and obj_charges.py tracks charges by varobj rather
-    than by an obj field.  A charged item that live refuses to note
-    may be notable here.
-    """
-    defs = getattr(server, "entity_defs", None)
-    if defs is None:
-        return None
-    defn = defs.objs.get(obj_id)
-    if defn is None:
-        return None
-    raw = defn.raw
-    if raw.get("stackable") == "yes":
-        return None          # already stackable — nothing to note
-    if "certtemplate" in raw:
-        return None          # it IS a note
-    link = raw.get("certlink")
-    if not link:
-        return None          # no noted counterpart exists
-    target = defs.objs_by_sym.get(link)
-    return None if target is None else target.id
-
-
-def _is_placeholder(server, obj_id):
-    """[rsmod ObjType.isPlaceholder = placeholdertemplate != 0]
-
-    dump.obj marks the placeholder form with
-    `placeholdertemplate=template_for_placeholder`; the real item does
-    not carry it.  Both forms carry `placeholderlink` pointing at each
-    other, so — exactly as with certlink/certtemplate — the template
-    field is what tells the two apart.
-
-    The client's own test is the same relation read the other way:
-    [proc,script1272] counts a slot when
-    `oc_unplaceholder($obj) ! $obj`.
-    """
-    defn = _objdef(server, obj_id)
-    return defn is not None and "placeholdertemplate" in defn.raw
-
-
-def _placeholder_for(server, obj_id):
-    """Real obj -> its placeholder form, or None if it has none.
-    [rsmod ObjTypeList.placeholder / ObjType.hasPlaceholder]
-
-    19304 objs carry placeholderlink and 9652 carry
-    placeholdertemplate, so roughly half the linked objs are the
-    placeholders themselves — passing one in returns None rather than
-    walking back to the real item.
-    """
-    defs = getattr(server, "entity_defs", None)
-    if defs is None:
-        return None
-    defn = defs.objs.get(obj_id)
-    if defn is None:
-        return None
-    raw = defn.raw
-    if "placeholdertemplate" in raw:
-        return None          # it IS a placeholder
-    link = raw.get("placeholderlink")
-    if not link:
-        return None          # no placeholder form exists
-    target = defs.objs_by_sym.get(link)
-    return None if target is None else target.id
 
 
 # ── bankside extra ops ────────────────────────────────────────────
@@ -1197,11 +1064,6 @@ _CONSUME_OPS = frozenset(("eat", "drink", "heal", "consume",
                           "chew", "chomp"))
 
 
-def _objdef(server, obj_id):
-    defs = getattr(server, "entity_defs", None)
-    return defs.objs.get(obj_id) if defs is not None else None
-
-
 def _has_wear_op(server, obj_id):
     """[rsmod setBanksideExtraOps]
 
@@ -1216,7 +1078,7 @@ def _has_wear_op(server, obj_id):
     clue scrolls, plus Check, Remove-one, Open, Empty.  Without the
     gate every clue scroll would offer "Check steps" in the bank.
     """
-    defn = _objdef(server, obj_id)
+    defn = bank_item_forms.objdef(server, obj_id)
     if defn is None or not defn.raw.get("wearpos"):
         return False
     idx = defn.param_int(PARAM_WEAR_OP_INDEX, 2)
@@ -1227,7 +1089,7 @@ def _has_wear_op(server, obj_id):
 
 def _is_consumable(server, obj_id):
     """iop1 is a consumption verb.  See _CONSUME_OPS."""
-    defn = _objdef(server, obj_id)
+    defn = bank_item_forms.objdef(server, obj_id)
     if defn is None:
         return False
     return (defn.raw.get("iop1", "").strip().lower() in _CONSUME_OPS)
@@ -1237,7 +1099,7 @@ def _has_static_extra_op(server, obj_id):
     """param_595 — a fixed extra-op string on the obj.  The CS2 keeps
     it in preference to any computed op, so those slots are skipped.
     [rsmod: extraOpText.isNotBlank() -> continue]"""
-    defn = _objdef(server, obj_id)
+    defn = bank_item_forms.objdef(server, obj_id)
     if defn is None:
         return False
     return bool(defn.params.get(PARAM_STATIC_EXTRAOP, "").strip())
@@ -1457,387 +1319,6 @@ def _grant_bank_events(session, bank, backpack):
     #   bankmain:incinerator_confirm, bankmain:dropdown_content
 
 
-def _tab_size(session, tab):
-    """Item count held by tab 1..9.  0 for the main tab."""
-    varbit = VARBIT_TAB_SIZE.get(tab)
-    return 0 if varbit is None else session.varps.get_varbit(varbit)
-
-
-def _set_tab_size(session, tab, size):
-    varbit = VARBIT_TAB_SIZE.get(tab)
-    if varbit is not None:
-        session.varps.set_varbit(varbit, max(0, size))
-
-
-def _tab_range(session, bank, tab):
-    """(start, end) for a tab — END-EXCLUSIVE.
-    [proc,bank_gettabrange], verbatim:
-
-        tab 1      -> (0, %bank_tab_1)
-        tab 2..9   -> (sum of the lower tabs, that + %bank_tab_N)
-        otherwise  -> (sum of all nine, 1410)
-
-    [proc,bankmain_build] draws a slot when
-    `$int25 >= $int38 & $int25 < $int39`, which is what makes the
-    upper bound exclusive.  rsmod's slotRange is the same range as an
-    inclusive IntRange.
-    """
-    start = 0
-    for n in range(1, TAB_LAST + 1):
-        size = _tab_size(session, n)
-        if n == tab:
-            return start, start + size
-        start += size
-    return start, bank.size
-
-
-def _tab_of_slot(session, bank, slot):
-    """Which tab owns `slot`.  [rsmod BankTab.forSlot]
-
-    Returns TAB_ALL for anything at or past the numbered tabs, which
-    is the main tab by definition — unlike rsmod's forSlot, this
-    cannot return null, because the main tab runs to the container
-    end rather than to a tracked size.
-    """
-    start = 0
-    for n in range(1, TAB_LAST + 1):
-        size = _tab_size(session, n)
-        if start <= slot < start + size:
-            return n
-        start += size
-    return TAB_ALL
-
-
-def _current_tab(session):
-    tab = session.varps.get_varbit(VARBIT_CURRENT_TAB)
-    # 15 is potion storage, a separate container.  Treat it as the
-    # main tab for placement rather than indexing off the end.
-    return tab if 0 <= tab <= TAB_LAST else TAB_ALL
-
-
-def _compact_empty_tabs(session, from_tab):
-    """Pull every tab size down one place from `from_tab`.
-    [rsmod BankInvScript.compactEmptyTabs]
-
-    An emptied tab does not linger: tab 3 going empty makes the old
-    tab 4 the new tab 3, and tab 9 becomes 0.  The slots themselves
-    do not move — the ranges are derived, so re-labelling the sizes
-    is the whole operation.
-    """
-    for n in range(from_tab, TAB_LAST + 1):
-        _set_tab_size(session, n, _tab_size(session, n + 1)
-                      if n < TAB_LAST else 0)
-    if _current_tab(session) > _last_used_tab(session):
-        session.varps.set_varbit(VARBIT_CURRENT_TAB, TAB_ALL)
-
-
-def _last_used_tab(session):
-    """Highest numbered tab that still holds anything."""
-    last = 0
-    for n in range(1, TAB_LAST + 1):
-        if _tab_size(session, n) > 0:
-            last = n
-    return last
-
-
-def _insert_gap(bank, index):
-    """Open `index` by pushing [index, first_free) down one slot.
-    [rsmod's rightShift(startSlot = tabSlots.last + 1, shiftCount = 1)]
-
-    Relies on the packing invariant: the free space is one contiguous
-    run at the tail, so first_free() is both the lowest empty slot and
-    the end of the occupied region.  False if the bank is full.
-    """
-    free = bank.first_free()
-    if free is None or free < index:
-        return False
-    for i in range(free, index, -1):
-        bank[i] = bank[i - 1]
-    bank[index] = None
-    return True
-
-
-def _trim_tab(session, bank, tab):
-    """Compact one tab's range and close the gap it leaves behind.
-    [rsmod trimGapsAndReturnTrailingGaps(tab)]
-
-    rsmod runs BankSlots.shiftLeadingGapsToTail over the tab's range,
-    counts the trailing gaps that opened, decreases the tab by that
-    many, then leftShifts the whole remainder of the bank down by the
-    same amount.  Against a dense Python list that is one pass:
-    rewrite the range from its own non-empty entries, then pull
-    everything above the range down over the shortfall.
-
-    Correct for any number of gaps anywhere in the range — which the
-    3A version was not, and which clearing a tab's placeholders needs.
-
-    Returns the number of gaps closed.
-    """
-    start, end = _tab_range(session, bank, tab)
-    items = [bank[i] for i in range(start, end) if bank[i] is not None]
-    gaps = (end - start) - len(items)
-    if gaps <= 0:
-        return 0
-
-    write = start
-    for entry in items:
-        bank[write] = entry
-        write += 1
-    for i in range(end, bank.size):
-        bank[write] = bank[i]
-        write += 1
-    for i in range(write, bank.size):
-        bank[i] = None
-
-    if tab != TAB_ALL:
-        _set_tab_size(session, tab, _tab_size(session, tab) - gaps)
-        if _tab_size(session, tab) == 0:
-            _compact_empty_tabs(session, tab)
-    return gaps
-
-
-def _bank_slot_freed(session, bank, slot):
-    """A slot went empty — close the gap and shrink its tab.
-    [rsmod notifySlotUpdate(slot)]
-
-    Called only when the slot really is None.  Leaving a placeholder
-    keeps the slot occupied, so neither the tab size nor the packing
-    changes — which is why withdraw calls this on the else branch
-    only.
-    """
-    _trim_tab(session, bank, _tab_of_slot(session, bank, slot))
-
-
-def _collapse_tab(session, bank, tab):
-    """Empty a tab into the main tab.  [rsmod BankInvScript.collapseTab]
-
-    rsmod first fills any gaps the main tab has, then bulkShifts the
-    remainder to targetTabSlots.last.  Under the packing invariant the
-    main tab has no interior gaps, so targetEmptySlots is always empty
-    and every item takes the bulkShift path — which makes the whole
-    operation "move this block to the end of the occupied region".
-    The tabs above it slide down by the block's length; their SIZES
-    are unchanged, because a size describes a block, not a position.
-
-    rsmod's closing bookkeeping — trim, two decreaseSize calls,
-    compactEmptyTabs — reduces to setting the tab to 0 and relabelling.
-    """
-    start, end = _tab_range(session, bank, tab)
-    if end <= start:
-        return
-    block = [bank[i] for i in range(start, end)]
-    rest = [bank[i] for i in range(end, bank.size) if bank[i] is not None]
-
-    write = start
-    for entry in rest:
-        bank[write] = entry
-        write += 1
-    for entry in block:
-        bank[write] = entry
-        write += 1
-    for i in range(write, bank.size):
-        bank[i] = None
-
-    _set_tab_size(session, tab, 0)
-    _compact_empty_tabs(session, tab)
-
-
-def _remove_tab_placeholders(session, server, bank, tab):
-    """Clear every placeholder inside one tab.
-    [rsmod BankInvScript.removePlaceholders(tab)]
-
-    Distinct from _release_placeholders, which covers the whole bank
-    behind a confirmation.  This one has no prompt and no sound —
-    only rsmod's whole-bank overload plays synths.paper_turn.
-
-    Returns False when the tab held none, so the caller can send
-    rsmod's message.
-    """
-    start, end = _tab_range(session, bank, tab)
-    if end <= start:
-        return False
-    removed = 0
-    for i in range(start, end):
-        entry = bank[i]
-        if entry is not None and _is_placeholder(server, entry[0]):
-            bank[i] = None
-            removed += 1
-    if removed == 0:
-        return False
-    _trim_tab(session, bank, tab)
-    return True
-
-
-def _reorder_tabs(session, bank, from_tab, into_tab):
-    """Move tab `from_tab` to `into_tab`'s position.
-    [rsmod BankInvScript.dragTab]
-
-    rsmod bulkShifts the block to intoSlots.first when moving a higher
-    tab down and to intoSlots.last when moving a lower tab up, then
-    rotates the size varbits through the intervening tabs and writes
-    the moved tab's size into the destination.
-
-    Both halves are one list move: the occupied prefix is the tab
-    blocks laid end to end, so relocating a block and applying the
-    same rotation to the size list keeps them in step.  Doing it that
-    way makes the two directions one branch instead of two.
-    """
-    start, end = _tab_range(session, bank, from_tab)
-    size = end - start
-    if size <= 0:
-        return
-    block = [bank[i] for i in range(start, end)]
-    others = [bank[i] for i in range(bank.size)
-              if not (start <= i < end)]
-
-    sizes = [_tab_size(session, n) for n in range(1, TAB_LAST + 1)]
-    del sizes[from_tab - 1]
-    sizes.insert(into_tab - 1, size)
-
-    insert_at = sum(sizes[:into_tab - 1])
-    merged = others[:insert_at] + block + others[insert_at:]
-    for i in range(bank.size):
-        bank[i] = merged[i]
-    for n, value in enumerate(sizes, start=1):
-        _set_tab_size(session, n, value)
-
-
-def _compress_bank(session, bank):
-    """Repair pass over every tab.  [rsmod BankInvScript.compressBank,
-    queued from BankOpenScript.kt:82 as queue(bank_compress, 1)]
-
-    A no-op while the packing invariant holds; it exists so a bank
-    saved before tabs existed, or left inconsistent by a bug, is
-    corrected on the next open rather than compounding.
-
-    The index is only advanced when a tab came back unchanged: a tab
-    that shrinks to nothing makes _compact_empty_tabs pull the next
-    one into its place, so that index has to be re-examined.  Total
-    tab size strictly decreases whenever the index holds, which is
-    what terminates the loop.
-    """
-    n = 1
-    while n <= TAB_LAST:
-        before = _tab_size(session, n)
-        _trim_tab(session, bank, n)
-        if _tab_size(session, n) == before:
-            n += 1
-    _trim_tab(session, bank, TAB_ALL)
-
-
-def _bank_slot_for(bank, banked_id, capacity, placeholder_id=None):
-    """Existing stack of banked_id, else its placeholder, else the
-    lowest free slot inside capacity, else None.  [rsmod invDeposit's
-    containedObjSlot / prioritySlot, with the tab branches collapsed —
-    tab 0 spans the whole bank and we have no tabs.]
-
-    rsmod BankInvScript.kt:234-235:
-
-        val placeholder = objTypes.placeholder(objType)
-        bank.indexOfFirst { it?.id == obj.id || it?.id == placeholder.id }
-
-    — one scan matching EITHER id, so whichever comes first in slot
-    order wins.  The caller resolves placeholder_id; this stays a pure
-    function of the container.
-
-    Depositing onto a placeholder slot replaces it: the caller writes
-    (banked_id, have + moved) and `have` is the placeholder's count,
-    which is 0.
-    """
-    for i in range(bank.size):
-        slot = bank[i]
-        if slot is None:
-            continue
-        if slot[0] == banked_id:
-            return i
-        if placeholder_id is not None and slot[0] == placeholder_id:
-            return i
-    free = bank.first_free()
-    if free is None or free >= capacity:
-        return None
-    return free
-
-
-def _bank_place(session, server, bank, banked_id, capacity, *, separate=False):
-    """Slot for a deposit of banked_id, opening one if the selected
-    tab has no room.  [rsmod invDeposit's prioritySlot + rightShift]
-
-    rsmod's order (BankInvScript.kt:232-268):
-
-      1. containedObjSlot — the obj or its placeholder ANYWHERE in the
-         bank, tab irrelevant.  An existing stack always wins.
-      2. else the first empty slot inside the selected tab's range.
-         With the packing invariant there is never one for a numbered
-         tab, so this only fires for the main tab.
-      3. else, for a numbered tab, rightShift from `tabSlots.last + 1`
-         and land there, growing the tab by one.
-
-    The gap in step 3 is opened before the deposit is known to
-    succeed, matching rsmod's transaction.  It cannot strand one: the
-    only later failure is the stack-overflow check, and that branch is
-    unreachable here — a step-3 target is empty, so `have` is 0 and
-    `have + count` cannot exceed a 32-bit stack.
-
-    The capacity test is rsmod's `bank.occupiedSpace() >= bankCapacity`
-    rather than the positional `free >= capacity` this replaces.  Under
-    the packing invariant first_free() equals occupied_space(), so the
-    two agree; rsmod's reads correctly if the invariant is ever broken.
-    """
-    ph_id = _placeholder_for(server, banked_id)
-    for i in range(bank.size):
-        entry = bank[i]
-        if entry is not None and (entry[0] == ph_id or (
-                not separate and entry[0] == banked_id and not item_meta(entry))):
-            return i
-
-    if bank.occupied_space() >= capacity:
-        return None
-
-    tab = _current_tab(session)
-    start, end = _tab_range(session, bank, tab)
-    for i in range(start, end):
-        if bank[i] is None:
-            return i
-
-    if tab == TAB_ALL:
-        return None          # the main tab already runs to the end
-    if not _insert_gap(bank, end):
-        return None
-    _set_tab_size(session, tab, _tab_size(session, tab) + 1)
-    return end
-
-
-def add_banked_item(session, server, bank, obj_id, amount):
-    """Add a stackable refund to its existing stack or the selected bank tab."""
-    slot = _bank_place(session, server, bank, obj_id, bank_capacity(session))
-    if slot is None:
-        return False
-    entry = bank[slot]
-    held = entry[1] if entry is not None else 0
-    if held + amount > _ALL:
-        return False
-    bank[slot] = (obj_id, held + amount)
-    return True
-
-
-def remove_banked_item(session, bank, obj_id, amount):
-    """Remove from matching stacks, keeping bank tab counts and slots packed."""
-    changes = []
-    for slot, entry in enumerate(bank):
-        if not amount:
-            break
-        if entry is None or entry[0] != obj_id:
-            continue
-        used = min(entry[1], amount)
-        amount -= used
-        left = entry[1] - used
-        changes.append((slot, item_stack(obj_id, left, item_meta(entry)) if left else None))
-    for slot, item in reversed(changes):
-        bank[slot] = item
-        if item is None:
-            _bank_slot_freed(session, bank, slot)
-
-
 def deposit(session, server, slot, count):
     """Move up to `count` of the obj in backpack `slot` into the bank.
     [rsmod BankInvScript.invDeposit]
@@ -1879,9 +1360,9 @@ def deposit(session, server, slot, count):
         _refresh_side_ops(session, server)
         return
 
-    banked_id = _uncert(server, obj_id)
-    capacity = bank_capacity(session)
-    target = _bank_place(session, server, bank, banked_id, capacity)
+    banked_id = bank_item_forms.uncert(server, obj_id)
+    capacity = bank_storage.bank_capacity(session)
+    target = bank_storage.bank_place(session, server, bank, banked_id, capacity)
     if target is None:
         mes(session, "You don't have enough space in your bank account.")
         return
@@ -1938,7 +1419,7 @@ def deposit_all(session, server, from_inv):
         mes(session, "You have nothing to deposit.")
         return False
 
-    capacity = bank_capacity(session)
+    capacity = bank_storage.bank_capacity(session)
     moved_any = False
     no_space = False
 
@@ -1958,8 +1439,8 @@ def deposit_all(session, server, from_inv):
         if _slot_locked(session, from_inv, slot):
             continue
         obj_id, count = entry
-        banked_id = _uncert(server, obj_id)
-        target = _bank_place(session, server, bank, banked_id, capacity,
+        banked_id = bank_item_forms.uncert(server, obj_id)
+        target = bank_storage.bank_place(session, server, bank, banked_id, capacity,
                              separate=bool(item_meta(entry)))
         if target is None:
             no_space = True
@@ -2199,12 +1680,12 @@ def withdraw(session, server, slot, count, placehold=False):
     # Withdraw-as-note.  The BANK always stores unnoted, so only what
     # lands in the backpack changes — the slot below is decremented by
     # obj_id either way, keeping this symmetric with deposit's
-    # _uncert.  Notes are stackable, so a noted withdrawal either
+    # bank_item_forms.uncert.  Notes are stackable, so a noted withdrawal either
     # fits whole or not at all.
     want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
     give_id = obj_id
     if want_notes and not item_meta(entry):
-        cert_id = _cert(server, obj_id)
+        cert_id = bank_item_forms.cert(server, obj_id)
         if cert_id is not None:
             give_id = cert_id
 
@@ -2235,12 +1716,12 @@ def withdraw(session, server, slot, count, placehold=False):
         # which is right: the stack is still there.
         leave = placehold or bool(
             session.varps.get_varbit(VARBIT_LEAVE_PLACEHOLDERS))
-        ph_id = _placeholder_for(server, obj_id) if leave else None
+        ph_id = bank_item_forms.placeholder_for(server, obj_id) if leave else None
         if ph_id is not None:
             bank[slot] = (ph_id, 0)     # slot stays occupied
         else:
             bank[slot] = None
-            _bank_slot_freed(session, bank, slot)
+            bank_storage.bank_slot_freed(session, bank, slot)
 
     # rsmod messages AFTER a successful transfer — the item still
     # comes out, unnoted, and the player is told why.
@@ -2311,9 +1792,9 @@ def _on_main_op(session, server, op, sub):
     # Reaching withdraw() with a placeholder would be a silent no-op
     # instead: held is 0, so min(count, held) is 0 and it returns
     # before touching anything.
-    if _is_placeholder(server, entry[0]):
+    if bank_item_forms.is_placeholder(server, entry[0]):
         bank[sub] = None
-        _bank_slot_freed(session, bank, sub)
+        bank_storage.bank_slot_freed(session, bank, sub)
         inv_send(session, bank)
         return
 
@@ -2324,7 +1805,7 @@ def _on_main_op(session, server, op, sub):
     if _is_filler(entry[0]):
         if op == OP_FILLER_REMOVE_ONE:          # "Withdraw-All"
             bank[sub] = None
-            _bank_slot_freed(session, bank, sub)
+            bank_storage.bank_slot_freed(session, bank, sub)
             inv_send(session, bank)
         elif op == OP_FILLER_REMOVE_ALL:        # "Withdraw-All-but-1"
             _on_remove_fillers(session, server)
@@ -2382,7 +1863,7 @@ def _send_capacity(session):
     every rebuild, so sending it would be redundant and would fight
     the client on the next inv transmit.
     """
-    capacity = bank_capacity(session)
+    capacity = bank_storage.bank_capacity(session)
     if_set_text(session, COMP_CAPACITY_TEXT, str(capacity))
     run_client_script(
         session, CS2_TOOLTIP,
@@ -2409,11 +1890,11 @@ def _add_fillers(session, server, count):
     rsmod builds them as InvObj(filler, vars = 1) so later
     transactions cannot merge them.  Nothing here merges a slot it did
     not place — the bank's always-stack rule only applies through
-    _bank_place, which fillers never reach — so they are stored as an
+    bank_storage.bank_place, which fillers never reach — so they are stored as an
     ordinary (obj, 1).
     """
     bank = get_inv(session, INV_BANK)
-    capacity = bank_capacity(session)
+    capacity = bank_storage.bank_capacity(session)
     free = capacity - bank.occupied_space()
     if free <= 0:
         mes(session, "Your bank is already full, so there is no "
@@ -2424,7 +1905,7 @@ def _add_fillers(session, server, count):
     if count == 0:
         return
 
-    start, _end = _tab_range(session, bank, TAB_ALL)
+    start, _end = bank_storage.tab_range(session, bank, TAB_ALL)
     added = 0
     for slot in range(start, min(capacity, bank.size)):
         if added >= count:
@@ -2451,15 +1932,15 @@ def _clear_fillers(session, server, confirmed):
     for slot in range(bank.size):
         entry = bank[slot]
         if entry is not None and _is_filler(entry[0]):
-            tabs.add(_tab_of_slot(session, bank, slot))
+            tabs.add(bank_storage.tab_of_slot(session, bank, slot))
             bank[slot] = None
     if not tabs:
         return
-    # rsmod notifies each affected tab; _trim_tab is that per tab, and
+    # rsmod notifies each affected tab; bank_storage.trim_tab is that per tab, and
     # closing a lower tab's gaps shifts the higher ones, so they go in
     # ascending order with the main tab last.
     for tab in sorted(tabs, key=lambda t: (t == TAB_ALL, t)):
-        _trim_tab(session, bank, tab)
+        bank_storage.trim_tab(session, bank, tab)
     inv_send(session, bank)
 
 
@@ -2552,7 +2033,7 @@ def _deposit_one(session, server, from_inv, slot):
     deposit() reads the backpack by name and caps by the backpack's
     total of that obj, neither of which suits a worn slot.  This is
     deposit_all's inner body for a single slot, so it goes through
-    _bank_place and lands in the selected tab like everything else.
+    bank_storage.bank_place and lands in the selected tab like everything else.
 
     Returns False and messages on failure, matching deposit().
     """
@@ -2560,10 +2041,10 @@ def _deposit_one(session, server, from_inv, slot):
     if entry is None:
         return False
     obj_id, count = entry
-    banked_id = _uncert(server, obj_id)
+    banked_id = bank_item_forms.uncert(server, obj_id)
     bank = get_inv(session, INV_BANK)
-    target = _bank_place(session, server, bank, banked_id,
-                         bank_capacity(session), separate=bool(item_meta(entry)))
+    target = bank_storage.bank_place(session, server, bank, banked_id,
+                         bank_storage.bank_capacity(session), separate=bool(item_meta(entry)))
     if target is None:
         mes(session, "You don't have enough space in your bank account.")
         return False
@@ -2697,7 +2178,7 @@ def open_bank(session, server):
     # queue(bank_compress, 1)) to escape the interface-open protected
     # access; nothing here needs that, so it runs inline — before the
     # transmit, so the client draws the repaired state.
-    _compress_bank(session, bank)
+    bank_storage.compress_bank(session, bank)
     # The worn panel starts hidden and the view toggle is entirely
     # client-side, so there is no event telling us it opened — the
     # texts have to be right before it can be shown.
@@ -2730,7 +2211,7 @@ def _on_bank_close(session):
     (BankOpenScript.kt:77-78).  The client drops its cached bank on
     the stop; open_bank's inv_send resends it in full.
 
-    rsmod also queues the compress pass here; _compress_bank runs on
+    rsmod also queues the compress pass here; bank_storage.compress_bank runs on
     open instead, which covers the same ground one tick later.
     """
     inv_send_stop(session, get_inv(session, INV_BANK))
@@ -2894,7 +2375,7 @@ def _on_search_toggle(session, op):
         %bank_currenttab = 0;
 
     It sits ABOVE the open/close branch, so toggling search either way
-    drops the view to "view all".  _bank_place reads the mirrored
+    drops the view to "view all".  bank_storage.bank_place reads the mirrored
     varbit to choose a deposit's tab, so without this the server keeps
     filling a tab the player has stopped looking at.
 
@@ -2933,7 +2414,7 @@ def _on_tab_op(session, server, op, sub):
         # rsmod selectTab routes Op7 for the main icon and the
         # numbered tabs alike, so this sits above the empty-tab guard
         # — the main tab is never "empty" in the guard's sense.
-        if not _remove_tab_placeholders(session, server, bank, tab):
+        if not bank_storage.remove_tab_placeholders(session, server, bank, tab):
             mes(session, "You don't have any placeholders to release.")
             return
         inv_send(session, bank)
@@ -2945,9 +2426,9 @@ def _on_tab_op(session, server, op, sub):
         return
 
     if op == 6:                       # Collapse tab
-        if _tab_size(session, tab) == 0:
+        if bank_storage.tab_size(session, tab) == 0:
             return
-        _collapse_tab(session, bank, tab)
+        bank_storage.collapse_tab(session, bank, tab)
         inv_send(session, bank)
         return
 
@@ -2956,7 +2437,7 @@ def _on_tab_op(session, server, op, sub):
                     f"{op} on tab {tab}")
         return
 
-    if tab != TAB_ALL and _tab_size(session, tab) == 0:
+    if tab != TAB_ALL and bank_storage.tab_size(session, tab) == 0:
         # rsmod's guard.  Not reachable from the rev-239 client: an
         # empty tab is drawn as the "New tab" slot, whose op1 is bound
         # to opsound and never reaches us.
@@ -3034,11 +2515,11 @@ def _move_slot_to_tab(session, bank, sel_sub, into_tab):
 
     False when the move is refused, so the caller can resync.
     """
-    from_tab = _tab_of_slot(session, bank, sel_sub)
+    from_tab = bank_storage.tab_of_slot(session, bank, sel_sub)
     if from_tab == into_tab:
         return False
 
-    start, end = _tab_range(session, bank, into_tab)
+    start, end = bank_storage.tab_range(session, bank, into_tab)
     empty_slot = next((i for i in range(start, end)
                        if bank[i] is None), None)
     into_slot = empty_slot if empty_slot is not None else end - 1
@@ -3059,12 +2540,12 @@ def _move_slot_to_tab(session, bank, sel_sub, into_tab):
     bank[dest] = moved
 
     if from_tab != TAB_ALL:
-        _set_tab_size(session, from_tab, _tab_size(session, from_tab) - 1)
+        bank_storage.set_tab_size(session, from_tab, bank_storage.tab_size(session, from_tab) - 1)
     if empty_slot is None and into_tab != TAB_ALL:
-        _set_tab_size(session, into_tab, _tab_size(session, into_tab) + 1)
+        bank_storage.set_tab_size(session, into_tab, bank_storage.tab_size(session, into_tab) + 1)
 
-    if from_tab != TAB_ALL and _tab_size(session, from_tab) == 0:
-        _compact_empty_tabs(session, from_tab)
+    if from_tab != TAB_ALL and bank_storage.tab_size(session, from_tab) == 0:
+        bank_storage.compact_empty_tabs(session, from_tab)
     return True
 
 
@@ -3087,7 +2568,7 @@ def _on_drag_tab(session, server, sel_sub, tgt_sub):
         }
 
     `testbit(bitmask, n)` is the client's "tab n holds something",
-    which is _tab_size(n) > 0 here.
+    which is bank_storage.tab_size(n) > 0 here.
     """
     from_tab = sel_sub - TAB_MAIN
     into_tab = tgt_sub - TAB_MAIN
@@ -3095,11 +2576,11 @@ def _on_drag_tab(session, server, sel_sub, tgt_sub):
         return                        # main icon, or off the row
     if from_tab == into_tab:
         return
-    if _tab_size(session, from_tab) == 0 or _tab_size(session, into_tab) == 0:
+    if bank_storage.tab_size(session, from_tab) == 0 or bank_storage.tab_size(session, into_tab) == 0:
         return
 
     bank = get_inv(session, INV_BANK)
-    _reorder_tabs(session, bank, from_tab, into_tab)
+    bank_storage.reorder_tabs(session, bank, from_tab, into_tab)
     inv_send(session, bank)
     logger.info(f"[{session.username}] bank: tab {from_tab} moved to "
                 f"position {into_tab}")
@@ -3177,8 +2658,8 @@ def _on_drag_main_grid(session, server, sel_sub, tgt_sub, sel_obj):
         inv_send(session, bank)
         return
 
-    into_tab = _tab_of_slot(session, bank, tgt_sub)
-    from_tab = _tab_of_slot(session, bank, sel_sub)
+    into_tab = bank_storage.tab_of_slot(session, bank, tgt_sub)
+    from_tab = bank_storage.tab_of_slot(session, bank, sel_sub)
     if from_tab != into_tab:
         # [clientscript,bankmain_reorder] refuses this too.
         logger.info(f"[{session.username}] bank drag rejected: "
@@ -3391,11 +2872,11 @@ def _on_incinerate(session, server, op, sub):
     if entry is None:
         inv_send(session, bank)          # rsmod resendSlot
         return
-    if _is_placeholder(server, entry[0]):
+    if bank_item_forms.is_placeholder(server, entry[0]):
         return
 
     bank[slot] = None
-    _bank_slot_freed(session, bank, slot)
+    bank_storage.bank_slot_freed(session, bank, slot)
     inv_send(session, bank)
     logger.info(f"[{session.username}] incinerated {entry[1]} x obj "
                 f"{entry[0]} from bank slot {slot}")
@@ -3466,7 +2947,7 @@ def _select_potionstore(session):
     a stale copy drags the client back out of the potion store the
     next time the note toggle flips.
 
-    Placement is unaffected: _current_tab still folds 15 to TAB_ALL,
+    Placement is unaffected: bank_storage.current_tab still folds 15 to TAB_ALL,
     which is deliberate.  The potion store's CONTENTS are ~120
     potionstore_* varbits driven by if_setonvartransmit on 12:58 and
     are not implemented — this is the tab plumbing only.
@@ -3678,7 +3159,7 @@ def _end_bank_tutorial(session, server):
     open_bank(session, server)
     # handle_resume_pausebutton does NOT flush afterwards the way
     # _handle_if_button does (dialogs.py:111-131), and open_bank's
-    # _compress_bank writes tab sizes.  Flush here or they sit until
+    # bank_storage.compress_bank writes tab sizes.  Flush here or they sit until
     # the next tick and the reopened grid draws pre-compression.
     _flush_varps(session)
 
@@ -3724,7 +3205,7 @@ def _group_send(session, storage, backpack):
 def _group_place(session, server, storage, banked_id, *, separate=False):
     """First slot that can take `banked_id`.  No tabs, no placeholders,
     no fillers — group storage has none of the three, so this is the
-    whole of _bank_place's job here.
+    whole of bank_storage.bank_place's job here.
 
     Merges into an existing stack first because 659 is stack="always",
     exactly like the bank.
@@ -3750,7 +3231,7 @@ def _group_withdraw(session, server, slot, count):
 
     Withdraw-as-note applies — [clientscript,shared_bank_init] wires
     ~bankmain_itemnote to 724:23 against the same bankcert varbit — so
-    the _cert branch is carried over verbatim.
+    the bank_item_forms.cert branch is carried over verbatim.
     """
     storage = get_inv(session, INV_GROUP_STORAGE)
     backpack = _get_inv(session)
@@ -3770,7 +3251,7 @@ def _group_withdraw(session, server, slot, count):
     want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
     give_id = obj_id
     if want_notes and not item_meta(entry):
-        cert_id = _cert(server, obj_id)
+        cert_id = bank_item_forms.cert(server, obj_id)
         if cert_id is not None:
             give_id = cert_id
 
@@ -3843,7 +3324,7 @@ def _group_deposit(session, server, slot, count):
         _group_send(session, storage, backpack)
         return
 
-    banked_id = _uncert(server, obj_id)
+    banked_id = bank_item_forms.uncert(server, obj_id)
     target = _group_place(session, server, storage, banked_id)
     if target is None:
         mes(session, "You don't have enough space in your group "
@@ -3963,7 +3444,7 @@ def _on_group_drag_grid(session, server, sel_sub, tgt_sub, sel_obj):
     condition unconditionally here, where bankmain refuses an insert
     onto empty unless the slot is in the main tab — there are no tabs
     to qualify it with.  Everything tab-shaped in _on_drag_main_grid
-    (EXT_TAB_OFFSET, _move_slot_to_tab, _tab_of_slot, the cross-tab
+    (EXT_TAB_OFFSET, _move_slot_to_tab, bank_storage.tab_of_slot, the cross-tab
     refusal) has no counterpart on 724 at all.
 
     No obj verification, for the same reason _on_drag_main_grid gives:
@@ -4041,7 +3522,7 @@ def _on_group_compress(session, server, op):
     only the pressed/unpressed graphic swap, and no clientscript
     compacts anything.
 
-    NOT a port of _compress_bank — that is _trim_tab over TAB_LAST tabs
+    NOT a port of bank_storage.compress_bank — that is bank_storage.trim_tab over TAB_LAST tabs
     plus TAB_ALL, and there are no tabs here.  A forward-compaction
     preserving order is both the simpler thing and what the op text
     says.

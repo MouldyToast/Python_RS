@@ -237,7 +237,8 @@ class VenatorBowPlugin(PluginScript):
                      lambda wanted: self.configure_charges(session, bank, item, wanted))
 
     def configure_charges(self, session, bank, bow, wanted):
-        from content.interfaces.bank.bank import add_banked_item, is_bank_open, remove_banked_item
+        from api.bank.bank_storage import add_banked_item, remove_banked_item
+        from content.interfaces.bank.bank import is_bank_open
 
         if not is_bank_open(session) or not any(item is bow for item in bank):
             return

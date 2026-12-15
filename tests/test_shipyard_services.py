@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.bank import bank_storage
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
 from api.sailing.dock_definitions import DOCK_BY_NAME, DOCK_BY_SHIPWRIGHT_ID
@@ -18,7 +19,6 @@ from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import RAFT_TYPE, VB_LAST_PERSONAL_BOAT
 from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
-from content.interfaces.bank import bank as bank_content
 from engine.events.event_bus import EventBus
 
 
@@ -396,7 +396,7 @@ class ShipyardServiceTests(unittest.TestCase):
         bank = get_inv(self.session, INV_BANK)
         bank[0] = (shop.OBJ_COINS, 700)
         bank[1] = (1323, 1)
-        bank_content._set_tab_size(self.session, 1, 2)
+        bank_storage.set_tab_size(self.session, 1, 2)
         self.inventory[0] = (shop.OBJ_COINS, 100)
         confirm = self.confirm()
         confirm(1)
@@ -408,7 +408,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 100))
         self.assertEqual(bank[0], (1323, 1))
         self.assertIsNone(bank[1])
-        self.assertEqual(bank_content._tab_size(self.session, 1), 1)
+        self.assertEqual(bank_storage.tab_size(self.session, 1), 1)
         self.assertEqual(self.bits[self.hp], 25)
 
     def test_repair_refuses_untouched_and_zero_hp_boats_and_uses_latest_quote(self):
