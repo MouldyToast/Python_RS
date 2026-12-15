@@ -94,7 +94,8 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_if_drag, on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import bank_fillers, bank_tutorial, deposit_box, group_storage, slot_locks
+from . import (bank_fillers, bank_incinerator, bank_tutorial, deposit_box,
+               group_storage, slot_locks)
 from .bank_controls import (
     CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
     VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
@@ -234,24 +235,6 @@ _UNDEAD_TOOLTIP = (
     "applies only to the primary target. It does not stack with the "
     "Slayer multiplier."
 )
-
-# ── incinerator ───────────────────────────────────────────────────
-# 12:54 incinerator_target carries events=1048576 in bankmain.if3 —
-# bit 20, DragTarget alone.  NOT registered: [clientscript,
-# bankmain_reorder] opens the confirmation itself when the drag lands
-# there, and rsmod registers no onIfModalDrag for it either.  The
-# IF_BUTTOND still arrives, finds no if_drag handler and is dropped.
-#
-# 12:55 incinerator_confirm is type=layer, hide=yes, with no static
-# events, so it DOES need a grant.
-COMP_INCINERATOR_CONFIRM = refs.components.bankmain_incinerator_confirm
-
-# [proc,script1317] pads the confirmation grid with hidden rectangles
-# from sub 1 up to sub `slot`, so the item's own subcomponent lands at
-# slot + 1.  This is the ONE place in the bank where comsub is offset
-# from the slot, and the padding loop is what makes it so.  rsmod's
-# grant starts at 1 for the same reason — sub 0 is the background.
-INCINERATOR_SUB_OFFSET = 1
 
 # rsmod ClientScripts.tooltip:
 #   runClientScript(1495, text, container.packed, tooltip.packed)
@@ -838,20 +821,14 @@ def _grant_bank_events(session, bank, backpack):
                   0, backpack.size - 1,
                   _ops(1, 9, 10) | IfEvent.Depth1 | IfEvent.DragTarget)
 
-    # bankmain:incinerator_confirm — Op1 on subs 1..bank.size.
-    # rsmod: ifSetEvents(incinerator_confirm, 1..bank.size, Op1).
-    # It starts at 1 because [proc,script1317] puts the background at
-    # sub 0 and the item at slot + 1.
-    if_set_events(session, COMP_INCINERATOR_CONFIRM,
-                  INCINERATOR_SUB_OFFSET,
-                  bank.size, _ops(1))
+    bank_incinerator.grant_events(session, bank)
 
     # DELIBERATELY NOT GRANTED (rsmod does, out of scope):
     #   bankmain:items  lastIndex+10..+18 (Op1) — not a drag range,
     #                   and nothing routes it yet.
     #   bankside:wornops        15:4   — worn view
     #   bankside:lootingbag_items 15:11, league inv, prepot device
-    #   bankmain:incinerator_confirm, bankmain:dropdown_content
+    #   bankmain:dropdown_content
 
 
 def _send_transfer_feedback(session, server, result, source):
@@ -1723,41 +1700,6 @@ def _on_drag_side_grid(session, server, sel_sub, tgt_sub, sel_obj):
     _refresh_side_ops(session, server)
 
 
-def _on_incinerate(session, server, op, sub):
-    """[rsmod BankInvScript.incinerate]
-
-    The comsub is the bank slot plus one — [proc,script1317] builds
-    the confirmation with hidden filler rectangles from sub 1 to sub
-    `slot` precisely so the item's own subcomponent lands there.  This
-    is the only component in the bank where comsub is not the slot.
-
-    rsmod also verifies the clicked obj against the slot.  The obj
-    does not reach here — _handle_if_button forwards op and sub only —
-    and the server reads the slot itself, so nothing is taken on
-    trust either way.
-
-    The placeholder guard is rsmod's.  [proc,script1317] refuses to
-    open the confirmation for one, with its own message, so this only
-    matters if a click arrives that the client did not draw.
-    """
-    if op != 1:
-        return
-    bank = get_inv(session, INV_BANK)
-    slot = sub - INCINERATOR_SUB_OFFSET
-    entry = bank[slot] if 0 <= slot < bank.size else None
-    if entry is None:
-        inv_send(session, bank)          # rsmod resendSlot
-        return
-    if bank_item_forms.is_placeholder(server, entry[0]):
-        return
-
-    bank[slot] = None
-    bank_storage.bank_slot_freed(session, bank, slot)
-    inv_send(session, bank)
-    logger.info(f"[{session.username}] incinerated {entry[1]} x obj "
-                f"{entry[0]} from bank slot {slot}")
-
-
 # ── storage popup tab ─────────────────────────────────────────────
 
 def _on_popup_tab_toggle(session, value, op):
@@ -2026,11 +1968,7 @@ class BankOpenScript(PluginScript):
 
         bank_fillers.register_handlers(bus, server)
 
-        # Incinerator confirmation.  Granted in _grant_bank_events;
-        # the target itself (12:54) is client-side only.
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_INCINERATOR_CONFIRM[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_incinerate(session, _s, op, sub))
+        bank_incinerator.register_handlers(bus, server)
 
         deposit_box.register_handlers(bus, server, equip_ctx, _deposit_box_actions())
 
