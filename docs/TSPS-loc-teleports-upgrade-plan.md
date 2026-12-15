@@ -25,16 +25,15 @@ and TSPS's swap records and distinguishes packed planes from the server map's
 logical planes. All catalogued option slots matched either on the source ID
 or a variant. Every referenced sequence, sound, quest, varbit, item and
 dialogue NPC resolved through the revision-243 data used by the audit.
-The 568 entries without a cache finding still need live reach, ownership and
-playback checks. A registered generic skill handler can be a fallback for a
+The runtime rollout starts with the five verified entries listed below.
+A registered generic skill handler can be a fallback for a
 verb. Check the reported skill loc registrations before treating it as the
 owner of a specific placement.
 [TSPS catalog][catalog] · [Python_RS travel tables][python-data]
 
 The initial import is complete. `content/world/loc_teleports.py` loads the
 unmodified upstream JSON and matches the exact placement, slot and object ID.
-The catalog and swap definitions are stored with the TSPS license. The
-loader is ready for the runtime integration in step 2.
+The catalog and swap definitions are stored with the TSPS license.
 
 Run from the Python_RS root. Omit `--check` to refresh the vendored files
 from the pinned commit. `--owners` boots the server offline and adds the
@@ -54,28 +53,17 @@ python -m tools.import_tsps_loc_teleports --tsps ../tsps --cache /path/to/cache2
 | Door or trapdoor | Let an exact captured travel or swap claim the click before generic door mechanics. Ordinary swing, clipping and manual close stay with the door system. |
 | Click without a captured entry | Let the owning generic handler run. During migration, retain the current map and recording fallbacks for uncovered travel. |
 
-The Python_RS dispatcher currently queues a keyed ID handler ahead of a generic
-option-text handler. Some legacy transport handlers own the entire ID and
-option even if their destination lookup fails for the clicked tile. Separate
-those compatibility claims from content-owned claims so captured travel can
-match one placement and yield the others. Reuse the existing reach and
-presence checks and the `loc_route` event for explicit approach tiles.
+The Python_RS dispatcher queues explicitly keyed interactions first. Legacy
+transitions register in a fallback tier, so a capture claims its placement
+before a generic transition can take the same ID and option. The ladder handler
+emits `ladders:climb` before opening a direction prompt or looking up a map
+link. The captured handler uses the same reach and presence checks as the
+usual OPLOC path. When a catalogued multiloc resolves to a visible variant,
+both its physical placement and the player's active variant are checked.
 [Python_RS dispatcher][dispatcher] · [TSPS travel dispatch][runtime] · [TSPS climb order][climbing]
 
 ## Implementation sequence
 
-2. **Ship captured travel and ladder precedence.** Start with the verified
-   fixtures below. Validate the physical `base_id` and live menu variant
-   together before dispatching a multiloc. Port `destinationFor` and
-   `travel`, including `sides`
-   selection, the captured arrival-to-click tick adjustment, animation, sound,
-   messages, fade and minimap restoration. Add `loc-teleports:arrived` after a
-   successful move. Use Python_RS player queues and `telejump` so the normal
-   movement, zone and client update phases run. Guard delayed actions across
-   death, logout, displacement and instance changes. Release movement and
-   clear overlays on cancellation. Verify click- and answer-tick behavior
-   separately. Multiway remains driven by `multiway.json` in the player
-   phase after movement. [TSPS travel playback][playback] · [Python_RS player phase][player-phase]
 3. **Add requirements, prompts and swaps.** Follow TSPS `play` ordering for
    varbits, quests, skill and Slayer requirements, equipment, tied items,
    refusal messages and confirmation or warning screens. Reuse Python_RS
@@ -94,29 +82,40 @@ presence checks and the `loc_route` event for explicit approach tiles.
    TSPS `Levers` reference when working on those rules. TSPS map-editor warps
    are an independent feature. [TSPS levers][levers] · [Python_RS KBD owner][kbd]
 
-## First runtime verification
+## Runtime pilot
 
-The listed clicked locs and destination tiles were checked in cache 2796.
-The packed collision map has a clear destination floor for each. Replay
-each through revision-243 OPLOC and the player tick before enabling it.
+The pilot follows TSPS `destinationFor` and `travel` from the pinned commit.
+The Python_RS player queue plays the captured animation, sound, messages and
+fade with the same offset from the handler tick. `loc-teleports:arrived`
+fires after `telejump` succeeds. The minimap and movement lock clear after
+playback or cancellation. The browser mounts the cache's fade interface 174
+and runs CS2 948 with the same arguments as the native client. At Araxyte
+arrival, the normal player tick reads `multiway.json` and sets varbit 4605
+on the arrival tick. [TSPS travel playback][playback] · [Python_RS player phase][player-phase]
 
-| Fixture | Clicked loc and option | TSPS destination in Python_RS coordinates |
-| --- | --- | --- |
-| Eagles’ Peak cave | `19790` Enter at `(2328, 3494, 0)` | `(1994, 4983, 3)` with the tunnel message |
-| Waterbirth ice cave | `8930` Enter at `(2542, 3740, 0)` | `(2545, 10143, 0)` |
-| Araxyte cave entrance | `42594` Enter at `(3656, 3408, 0)` | `(3679, 9797, 0)` with animation, sound and fade |
-| Mount Karuulm cave exit | `34514` Exit at `(1311, 10185, 0)` | `(1311, 3808, 0)`, an inferred TSPS landing |
+| Fixture | Clicked loc and option | Destination | Ticks after handler |
+| --- | --- | --- | ---: |
+| Eagles’ Peak cave | `19790` Enter at `(2328, 3494, 0)`, visible variant `19926` | `(1994, 4983, 3)`, with the tunnel message | 0 |
+| Waterbirth ice cave | `8930` Enter at `(2542, 3740, 0)` | `(2545, 10143, 0)` | 1 |
+| Araxyte cave entrance | `42594` Enter at `(3656, 3408, 0)` | `(3679, 9797, 0)`, with animation, sound and fade | 4 |
+| Mount Karuulm cave exit | `34514` Exit at `(1311, 10185, 0)` | `(1311, 3808, 0)`, an inferred TSPS landing | 2 |
+| Lithkren staircase | `32113` Climb at `(3549, 10469, 0)` | `(3549, 10468, 0)` ↔ `(3549, 10473, 0)`, selected by approach side | 1 |
 
-Add a captured stair with an exact override and a nearby uncaptured use of
-the same ID. Confirm wrong tile, plane, option and stale variant yield
-correctly. Confirm a refusal or cancelled trip emits no arrival event.
-Regression coverage includes Wilderness multiway changes on arrival,
-Lumbridge multi-floor stairs, Varrock gates and the Al Kharid toll and gate
-crossing, including manual close on closable gates.
+Cache 2796 regression tests replayed the pilot through revision-243 OPLOC
+and the normal player tick. The uncaptured Lithkren placement with ID
+`32113` at `(3549, 10410, 0)` still opens the standard direction prompt.
+The tests also cover stale variants, explicitly keyed content, cancelled
+movement, minimap restoration before logout saves, and answer-tick timing.
+Varrock gates, Al Kharid toll and gate crossing, manual close, Lumbridge
+stairs and Wilderness multiway continue to pass their focused tests.
 [TSPS route data][catalog] · [Python_RS climb tests][climb-tests] · [Python_RS door and gate tests][door-tests]
 
-The import check and all 20 focused catalog, audit, door, gate and climb tests
-passed with cache 2796. [TSPS capture sync][sync] · [TSPS license][license]
+The pinned import check and 29 focused Python tests passed with cache 2796.
+All 15 focused browser widget and frame tests passed. A Chromium probe using
+the packed widget and CS2 confirmed that the overlay filled the viewport,
+faded to black and back, and closed. End-to-end browser traversal still
+needs a live login run.
+[TSPS capture sync][sync] · [TSPS license][license]
 
 [tsps]: https://github.com/RSPSApp/tsps/tree/d0aa2a861628479b101aed64be1f8954cf89e5f0
 [catalog]: https://github.com/RSPSApp/tsps/blob/d0aa2a861628479b101aed64be1f8954cf89e5f0/server/plugins/world/data/loc-teleports.json
@@ -128,7 +127,7 @@ passed with cache 2796. [TSPS capture sync][sync] · [TSPS license][license]
 [behavior]: https://github.com/RSPSApp/tsps/blob/d0aa2a861628479b101aed64be1f8954cf89e5f0/docs/loc-teleports.md
 [levers]: https://github.com/RSPSApp/tsps/blob/d0aa2a861628479b101aed64be1f8954cf89e5f0/server/plugins/objects/Levers.plugin.js
 [python-data]: https://github.com/MouldyToast/Python_RS/tree/93ad3c50ba67d8ba6d9aa646931c7dd1bcf0ee71/data/transports
-[dispatcher]: https://github.com/MouldyToast/Python_RS/blob/93ad3c50ba67d8ba6d9aa646931c7dd1bcf0ee71/engine/interact/interaction_dispatcher.py#L420-L481
+[dispatcher]: ../engine/interact/interaction_dispatcher.py
 [player-phase]: https://github.com/MouldyToast/Python_RS/blob/93ad3c50ba67d8ba6d9aa646931c7dd1bcf0ee71/engine/process/player_main_process.py
 [kbd]: https://github.com/MouldyToast/Python_RS/blob/93ad3c50ba67d8ba6d9aa646931c7dd1bcf0ee71/content/bosses/kbd/instance.py
 [climb-tests]: https://github.com/MouldyToast/Python_RS/blob/93ad3c50ba67d8ba6d9aa646931c7dd1bcf0ee71/tests/test_climb_links.py

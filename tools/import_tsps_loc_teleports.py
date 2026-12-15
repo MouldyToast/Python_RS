@@ -169,6 +169,9 @@ def registered_handlers(bus, op, option, loc_ids):
         handler = bus._keyed.get((f"loc_op{op}", loc_id))
         if handler is not None:
             handlers.append({"id": loc_id, "module": unwrap(handler).__module__})
+        fallback = bus._keyed.get((f"loc_op{op}_fallback", loc_id))
+        if fallback is not None:
+            handlers.append({"id": loc_id, "module": unwrap(fallback).__module__, "fallback": True})
     generic = bus._keyed.get((f"loc_op{op}_text", hash(option.lower())))
     if generic is not None:
         handlers.append({"option": option, "module": unwrap(generic).__module__})

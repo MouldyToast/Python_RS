@@ -62,6 +62,8 @@ class PlayerLogoutProcess:
             # fully-logged-in sessions still save. Service is
             # exception-safe: a failed save logs and the cleanup below
             # runs regardless.
+            if self.bus is not None:
+                self.bus.publish_unbound("session_before_logout_save", session=session)
             # Instance logout (Wave 4) — must run BEFORE the save:
             # handle_logout removes the occupant and moves the session
             # coords to the instance exit tile so the character save

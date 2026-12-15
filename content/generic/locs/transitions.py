@@ -5,7 +5,7 @@ content/generic/locs/transitions.py — cross-area transition handlers.
 Primary source: the Skretzo-derived transport data files —
 loc_transitions.json (caves, boss entrances, Enter/Exit, Cross,
 tunnels, Jump-to, …) and teleportation_levers.json.  Each (loc id,
-menu action) key registers a keyed handler on every op slot whose
+menu action) key registers a fallback handler on every op slot whose
 cache op text matches the action.
 
 Fallback source: the discovered transition pairs from loc_pairs.py
@@ -14,9 +14,8 @@ data handlers with subscribe_if_absent, so they only fill locs the
 data files don't cover.  Delete the fallback block once you trust the
 data coverage; nothing else depends on it.
 
-All registration uses subscribe_if_absent, so boss-specific plugins
-(content/bosses/ loads before content/generic/) keep priority —
-kbd_instance still owns levers 1816/1817 exactly as before.
+Explicit content and exact captured travel are dispatched before these
+fallbacks. KBD's instance script still owns levers 1816/1817.
 
 Requirement fields in the data (skills/items/quests on a few
 entries) are NOT enforced yet — agility_shortcuts.json is not
@@ -80,7 +79,7 @@ class TransitionScript(PluginScript):
                     continue
                 handler = _make_data_handler(oid, action, rule)
                 for n in slots:
-                    if bus.subscribe_if_absent(f"loc_op{n}", oid,
+                    if bus.subscribe_if_absent(f"loc_op{n}_fallback", oid,
                                                handler):
                         registered += 1
 
@@ -91,8 +90,8 @@ class TransitionScript(PluginScript):
 
         # ── 2. discovery fallback (gap coverage only) ────────────
         # Old paired_transitions behavior for locs the data files
-        # don't know.  subscribe_if_absent → data handlers and boss
-        # plugins always win.  Safe to delete this whole block once
+        # don't know. subscribe_if_absent gives the data handlers priority
+        # within the fallback tier. Safe to delete this whole block once
         # data coverage is trusted.
         loc_angles = server.map_loader.loc_angles
         map_loader = server.map_loader
@@ -110,7 +109,7 @@ class TransitionScript(PluginScript):
                 if handler is None:
                     handler = _make_pair_handler(loc_id, partner_id,
                                                  loc_angles, map_loader)
-                if bus.subscribe_if_absent(f"loc_op{op_num}", loc_id,
+                if bus.subscribe_if_absent(f"loc_op{op_num}_fallback", loc_id,
                                            handler):
                     fb += 1
         logger.info(f"TransitionScript: {fb} discovery-fallback "

@@ -385,7 +385,10 @@ class InteractionDispatcher:
                 block_access_flags = placed_loc_type.get("force_approach_flags", 0)
 
         exact_goal = None
+        selected = None
         if kind == "loc":
+            info["op"] = op
+            info["op_text"] = op_text
             from engine.interact.loc_route_goals import LocRoute, route_goal_for
             exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
             if exact_goal is None and self.bus is not None:
@@ -393,6 +396,13 @@ class InteractionDispatcher:
                 self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
+            if self.bus is not None and op != "t" and not self.bus.contains(f"loc_op{op}", info["id"]):
+                selection = {"event": None, "approach": None}
+                self.bus.publish_unbound("loc_op_select", session=session, dispatcher=self,
+                                         info=info, selection=selection)
+                selected = selection["event"]
+                if exact_goal is None:
+                    exact_goal = selection["approach"]
         if exact_goal is not None:
             from engine.game.movement import set_route
             set_route(session, exact_goal[0], exact_goal[1], client_request=True)
@@ -439,6 +449,10 @@ class InteractionDispatcher:
             event = f"{kind}_op{op}"
             if self.bus.contains(event, info["id"]):
                 bus_event, bus_key = event, info["id"]
+            elif selected is not None:
+                bus_event, bus_key = selected
+            elif kind == "loc" and self.bus.contains(f"{event}_fallback", info["id"]):
+                bus_event, bus_key = f"{event}_fallback", info["id"]
             else:
                 text_event = f"{kind}_op{op}_text"
                 text_key = hash(op_text.lower())
