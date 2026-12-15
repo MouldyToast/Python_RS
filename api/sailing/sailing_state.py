@@ -37,6 +37,21 @@ class SailingState:
         self.boats[slot] = OwnedBoat(slot, boat_type, location)
         self.active_boat_slot = slot
 
+    def reconcile_owned_slots(self, session):
+        """Ownership flags are authoritative once character varps are restored.
+
+        Drop obsolete location records, not inventory or ownership data.
+        Return any rejected active record so callers can recover the rider.
+        """
+        active = self.active_boat
+        self.boats = {slot: boat for slot, boat in self.boats.items()
+                      if owns_slot(session, slot)}
+        if not owns_slot(session, self.active_boat_slot):
+            self.active_boat_slot = None
+            self.return_point = None
+            return active
+        return None
+
     @property
     def active_boat(self):
         return self.boats.get(self.active_boat_slot)
@@ -60,7 +75,12 @@ class SailingState:
                         slot, entry["type"], BoatLocation(kind, dock, _read_pose(pose)),
                     )
             point = data.get("return_point")
-            return cls(boats, data.get("active_boat_slot"), tuple(point) if point else None)
+            active = data.get("active_boat_slot")
+            try:
+                active = int(active) if active is not None else None
+            except (ValueError, TypeError):
+                active = None
+            return cls(boats, active, tuple(point) if point else None)
 
         # Older saves kept docked poses per slot and the logout pose separately.
         state = cls(active_boat_slot=_legacy_active_slot(session))

@@ -24,6 +24,8 @@ Wire-up (one-time, three_extension_points patch):
         after the core applier — still BEFORE send_login_packets, so
         segment state (e.g. SocialState) is restored before the login
         packet builders and session_login subscribers read it.
+        AccountLoader.apply_varps calls after_varps following the later
+        varp overlay, so dependent segments can reconcile against it.
 """
 import logging
 
@@ -51,6 +53,9 @@ class PersistenceSegment:
         Return None to skip (nothing to save).
         Return any JSON-serializable value (dict, list, etc.)."""
         raise NotImplementedError
+
+    def after_varps(self, session, data):
+        """Optional reconciliation after restored varps overwrite login defaults."""
 
     def load(self, session, data):
         """Apply loaded data to the session during login.
@@ -107,3 +112,15 @@ class PersistenceRegistry:
                 except Exception:
                     logger.exception(
                         f"Persistence load error for '{seg.key}'")
+
+    def after_varps(self, session, save_dict):
+        """Reconcile feature state against the final restored varp values."""
+        if not save_dict:
+            return
+        for seg in self._segments:
+            if seg.key in save_dict:
+                try:
+                    seg.after_varps(session, save_dict[seg.key])
+                except Exception:
+                    logger.exception(
+                        f"Persistence varp reconciliation error for '{seg.key}'")

@@ -934,6 +934,17 @@ class SailingPersistence(PersistenceSegment):
 
         state = get_sailing_state(session)
         ride = getattr(session, "worldentity_ride", None)
+        recovery_dock = getattr(session, "_login_recovery_dock", None)
+        if recovery_dock is not None and ride is None:
+            # A disconnect before the recovery tick must not save a shore
+            # character at the rejected hull's ocean coordinates.
+            from content.skills.sailing.sailing_defs import DOCK_BY_NAME
+            session.cur_x, session.cur_z, session.cur_level = DOCK_BY_NAME[recovery_dock].return_coords
+            for varbit in (VB_BOARDED_BOAT, VB_BOARDED_BOAT_TYPE, VB_BOARDED_BOAT_WORLD,
+                           VB_PLAYER_IS_ON_PLAYER_BOAT, VB_SIDEPANEL_VISIBLE,
+                           VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_BOAT_FACILITY_LOCKEDIN,
+                           VB_MINIMAP_STATE, VB_BUSY):
+                session.varps.set_varbit(varbit, 0)
         if getattr(session, "sailing_region", None) is not None and ride is not None:
             boat = session.sailing_boat
             dock = session.sailing_dock
@@ -950,13 +961,51 @@ class SailingPersistence(PersistenceSegment):
         return state.to_save()
 
     def load(self, session, data):
+        # The initial packet sequence needs the at-sea record for its fade.
+        # Ownership-dependent migration must wait for persisted varps.
         session.sailing_state = SailingState.from_save(session, data)
+
+    def after_varps(self, session, data):
+        state = SailingState.from_save(session, data)
+        rejected = state.reconcile_owned_slots(session)
+        session.sailing_state = state
+        session._login_recovery_dock = (rejected.location.dock
+            if rejected is not None and rejected.location.kind == "at_sea" else None)
 
 
 def _saved_sea_boat(session):
     boat = get_sailing_state(session).active_boat
     if boat is not None and boat.location.kind == "at_sea":
         return boat
+    return None
+
+
+def _recover_login_boat(session, dock):
+    """Return to the known shore anchor instead of restoring an invalid ride."""
+    session._login_fade_active = False
+    session._login_recovery_dock = None
+    telejump(session, *dock.return_coords)
+    _clear_boat_state(session)
+    _restore_shore_ui(session)
+    _set_varbit(session, VB_MINIMAP_STATE, 0)
+    _set_varbit(session, VB_BUSY, 0)
+    _flush_varps(session)
+    _fade_from_black(session)
+
+
+def _validated_login_boat(session):
+    from content.skills.sailing.sailing_defs import DOCK_BY_NAME
+
+    saved = _saved_sea_boat(session)
+    if saved is not None and owns_slot(session, saved.slot):
+        return saved
+    if saved is not None:
+        get_sailing_state(session).reconcile_owned_slots(session)
+    dock_name = (saved.location.dock if saved is not None else
+                 getattr(session, "_login_recovery_dock", None))
+    if dock_name in DOCK_BY_NAME:
+        _recover_login_boat(session, DOCK_BY_NAME[dock_name])
+        mes(session, "Your saved boat is no longer available.")
     return None
 
 
@@ -972,7 +1021,7 @@ def _login_embark_tick0(session, server):
     screen is already black and the delay was set in _login_restore.
     Re-running _fade_to_black (from_alpha=0 gradual) over the existing
     instant-black overlay would flash the dock."""
-    if _saved_sea_boat(session) is None:
+    if _validated_login_boat(session) is None:
         return
 
     login_fade = getattr(session, "_login_fade_active", False)
@@ -993,7 +1042,7 @@ def _login_embark_tick0(session, server):
 
 def _login_embark_tick1(session, server):
     """Restore the saved hull pose using the normal boarding deck tile."""
-    saved = _saved_sea_boat(session)
+    saved = _validated_login_boat(session)
     if saved is None:
         return
 
@@ -1015,10 +1064,7 @@ def _login_embark_tick1(session, server):
         if str(error) != "Instance working area exhausted":
             raise
         get_sailing_state(session).record(saved.slot, saved.type, BoatLocation("docked", dock.name))
-        telejump(session, *dock.return_coords)
-        _set_varbit(session, VB_MINIMAP_STATE, 0)
-        _flush_varps(session)
-        _fade_from_black(session)
+        _recover_login_boat(session, dock)
         mes(session, "There's no room at sea right now.")
         return
 
