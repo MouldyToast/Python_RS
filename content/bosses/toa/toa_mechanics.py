@@ -20,7 +20,7 @@ Verified against NR rev-239 source on 2026-07-23.
 import random
 
 from api.config import refs
-from content.toa_scaling import (
+from content.bosses.toa.toa_scaling import (
     EncounterStage,
     # Encounter metadata
     CHALLENGE_SPAWNS, CHALLENGE_BOUNDS, ENCOUNTER_MUSIC,
@@ -882,7 +882,7 @@ def push_damage(base, damage_factor, is_scream=True):
 
     Source: Zebak.pushPlayer() damage calc.
     """
-    from content.toa_scaling import get_max_hit
+    from content.bosses.toa.toa_scaling import get_max_hit
     import random as _rand
     scaled = get_max_hit(base, damage_factor)
     return _rand.randint(scaled, scaled + 10)

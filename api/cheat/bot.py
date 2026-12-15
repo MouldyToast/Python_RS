@@ -1,8 +1,7 @@
-"""content/bot.py — fake players that wander, chop, fight and look around.
+"""api/cheat/bot.py — fake players that wander, chop, fight and look around.
 
-Drop this file in and restart. load_plugins("content", bus, server)
-walk_packages the whole tree, so BotScript is discovered and the
-@command decorators register themselves. Zero edits to existing files.
+Registered explicitly by api/plugins.py at startup; the existing
+@command decorators register the developer commands.
 
 Bots participate in NPC combat through the npc_combat_participants event.
 Their own interactions run on player_tick before observers encode them.

@@ -1,5 +1,5 @@
 """
-content/alchemy.py — Low/High Level Alchemy (Phase 5c of magic port).
+content/skills/magic/alchemy.py — Low/High Level Alchemy (Phase 5c of magic port).
 
 Mirrors OpenRune content/skills/magic/alchemy/AlchemyScript.kt: one
 IF_BUTTONT handler per alch spell keyed on

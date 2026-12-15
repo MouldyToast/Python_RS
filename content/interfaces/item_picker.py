@@ -1,5 +1,5 @@
 """
-content/item_picker.py — searchable item spawner (::item).
+content/interfaces/item_picker.py — searchable item spawner (::item).
 
 Hosted in the shop interface so it reads as native: steelborder with a
 title bar, 8-column item grid, working scrollbar, correct stack numbers

@@ -1,4 +1,5 @@
 """Shared API plugin registration must preserve the content-era dispatch."""
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -22,6 +23,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         spell = SimpleNamespace(component=(218 << 16) | 1)
         server = SimpleNamespace(
             bus=bus, combat_system=combat, tick=17, npc_world=object(),
+            dumps_loader=SimpleNamespace(path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
             packet_registry=PacketHandlerRegistry(),
             persistence_registry=PersistenceRegistry(),
@@ -35,7 +37,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
-            self.assertEqual(load_api_plugins(bus, server), 6)
+            self.assertEqual(load_api_plugins(bus, server), 7)
 
             session = SimpleNamespace(username="test")
             npc, info, interaction = object(), {}, object()

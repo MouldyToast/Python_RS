@@ -1,5 +1,5 @@
 """
-content/elemental_spells.py - the 20 standard-book elemental combat
+content/skills/magic/elemental_spells.py - the 20 standard-book elemental combat
 spells (Phase 5a of magic port).
 
 Mirrors OpenRune content/skills/magic/spell-attacks/standard/

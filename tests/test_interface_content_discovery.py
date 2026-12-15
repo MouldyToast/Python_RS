@@ -8,6 +8,11 @@ from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
 from api.plugins import load_api_plugins
+from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
+from api.script import script_dsl
+from content.interfaces import item_picker
+from content.interfaces.bank import bank
+from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
@@ -28,10 +33,13 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: []),
             persistence_registry=PersistenceRegistry(),
         )
+        self.enterContext(patch.object(script_dsl, "_resolver", None))
+        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
+        script_dsl.init_resolver(server.dumps_loader, None)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_api_plugins(bus, server), 6)
-            self.assertEqual(load_plugins("content.interfaces", bus, server), 12)
+            self.assertEqual(load_api_plugins(bus, server), 7)
+            self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (
             components.combat_interface_retaliate,
@@ -45,6 +53,11 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             components.magic_spellbook_filtermenu,
             components.orbs_worldmap,
             components.orbs_xp_drops,
+            bank.COMP_BANK_ITEMS,
+            bank.COMP_SIDE_ITEMS,
+            item_picker.CANVAS,
+            tournament_supplies.LIST_COMP,
+            tournament_supplies.COMP_LOADOUT_APPLY,
         ):
             with self.subTest(component=comp):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))

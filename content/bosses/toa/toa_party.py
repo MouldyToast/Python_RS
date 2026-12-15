@@ -1,7 +1,7 @@
 """
 ToA party / grouping system — server side.
 
-Place at: content/toa_party.py
+Place at: content/bosses/toa/toa_party.py
 
 Simplified server-side party model with the REAL client interfaces:
   772 toa_partylist    — party finder (Grouping Obelisk, loc 46068)

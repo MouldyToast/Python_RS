@@ -1,5 +1,5 @@
 """
-content/tournament_supplies.py — the Tournament Supplies catalogue,
+content/interfaces/tournament_supplies/tournament_supplies.py — the Tournament Supplies catalogue,
 using interface 100 (the native panel whose onload IS cs2 962).
 """
 
@@ -18,7 +18,7 @@ from api.player_output.ui_api import (count_dialog, if_open_main_modal,
                                       run_client_script)
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.script.script_dsl import on_if_button_id
-from content.tournament_loadout_defs import (
+from content.interfaces.tournament_supplies.tournament_loadout_defs import (
     LOADOUTS, WORN_SIZE, INV_SIZE, INV_PREVIEW, CS2_LOADOUT_CATALOGUE)
 
 logger = logging.getLogger("rsprox.content.supplies")

@@ -1,8 +1,8 @@
 """
-content/ancient_spells.py — the 16 Ancient Magicks combat spells +
+content/skills/magic/ancient_spells.py — the 16 Ancient Magicks combat spells +
 the 3 standard-book holding spells (Bind / Snare / Entangle).
 
-Follows the content/elemental_spells.py pattern: SpellAttack
+Follows the content/skills/magic/elemental_spells.py pattern: SpellAttack
 implementations registered into the SpellAttackRegistry at plugin
 startup by obj id (the spells themselves — levels, rune costs,
 components, cast xp — are already loaded from the cache enum chain by

@@ -1,5 +1,5 @@
 """
-content/bank.py — opening the bank.
+content/interfaces/bank/bank.py — opening the bank.
 
 [rsmod: content/interfaces/bank/scripts/BankOpenScript.kt +
  content/generic/locs/banks/BankBooth.kt +

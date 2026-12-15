@@ -11,7 +11,7 @@ from api.combat.combat_commons.types import (
 from api.player_output.output import _play_npc_anim, _play_player_anim
 from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS
 from content.bosses.vorkath.mechanics import _hit as vorkath_impact
-from content.bot import BotScript
+from api.cheat.bot import BotScript
 from api.mechanics.toxins.npc_burns import NpcBurns
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
@@ -194,7 +194,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.bus.subscribe_unbound("npc_combat_participants", script._add_combatants)
         self.bus.subscribe_unbound("player_tick", script._on_tick)
 
-        with patch("content.bot._BOTS", [bot]), patch("content.bot._flavour"):
+        with patch("api.cheat.bot._BOTS", [bot]), patch("api.cheat.bot._flavour"):
             await self.cycle.run_cycle()
 
         self.assertEqual(bot.player_info_state.method_calls[:3],

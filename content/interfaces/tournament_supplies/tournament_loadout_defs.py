@@ -1,5 +1,5 @@
 """
-content/tournament_loadout_defs.py — preset loadout definitions for the
+content/interfaces/tournament_supplies/tournament_loadout_defs.py — preset loadout definitions for the
 Tournament Supplies interface (100) loadout tab.
 
 WORN SLOT LAYOUT (inv 207, slots 0–13)

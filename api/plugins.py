@@ -10,6 +10,7 @@ API_PLUGIN_MODULES = (
     "api.obj_plugin.obj_take",
     "api.player_output.dialogs_plugin",
     "api.social.social",
+    "api.cheat.bot",
 )
 
 

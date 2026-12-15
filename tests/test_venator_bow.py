@@ -9,7 +9,7 @@ from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.weapon_profile import ranged_profile
 from api.parsers.entity_defs import _parse_config_dump
-from content import bank as banking
+from content.interfaces.bank import bank as banking
 from content.items import venator_bow as venator
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, _get_inv, get_inv

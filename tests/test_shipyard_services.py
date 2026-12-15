@@ -18,7 +18,7 @@ from api.stats.stats import xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import RAFT_TYPE, VB_LAST_PERSONAL_BOAT
 from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
-from content import bank as bank_content
+from content.interfaces.bank import bank as bank_content
 from engine.events.event_bus import EventBus
 
 

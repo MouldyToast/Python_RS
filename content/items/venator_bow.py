@@ -162,7 +162,7 @@ class VenatorBow(RangedWeapon):
 
 class VenatorBowPlugin(PluginScript):
     def startup(self, bus, server):
-        from content.bank import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
+        from content.interfaces.bank.bank import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
 
         self.server = server
         method = VenatorBow(server)
@@ -225,7 +225,7 @@ class VenatorBowPlugin(PluginScript):
                        f"You uncharge your venator bow, regaining {amount:,} ancient essence.")
 
     def bank_item_op(self, session, bank, slot, item):
-        from content.bank import is_bank_open
+        from content.interfaces.bank.bank import is_bank_open
 
         if not is_bank_open(session):
             return
@@ -237,7 +237,7 @@ class VenatorBowPlugin(PluginScript):
                      lambda wanted: self.configure_charges(session, bank, item, wanted))
 
     def configure_charges(self, session, bank, bow, wanted):
-        from content.bank import add_banked_item, is_bank_open, remove_banked_item
+        from content.interfaces.bank.bank import add_banked_item, is_bank_open, remove_banked_item
 
         if not is_bank_open(session) or not any(item is bow for item in bank):
             return

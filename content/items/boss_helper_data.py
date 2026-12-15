@@ -1,5 +1,5 @@
 """
-content/boss_helper_data.py — cache-extracted tables for the Boss
+content/items/boss_helper_data.py — cache-extracted tables for the Boss
 helper tool (obj 3667).
 
 GENERATED from osrs-dumps (rev 239). Do not hand-edit; regenerate
