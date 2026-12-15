@@ -10,7 +10,9 @@ from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, WEAPON_STANCES_
 from api.parsers.entity_defs import _parse_config_dump
 
 
-DUMPS = WEAPON_STANCES_PATH.parent / "osrs-dumps"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DUMPS = PROJECT_ROOT / "data" / "osrs-dumps"
+TSPS_CHECKOUT = PROJECT_ROOT.parent / "tsps"
 TSPS_REVISION = "50f1ef12fb128611b8d75fec26337095021cef22"
 TSPS_SOURCE = "server/data/definitions/item-gameplay.json"
 # PlayerAppearance sequence order: idle, stand turn, forward, back, left, right, run.
@@ -72,7 +74,7 @@ def import_stances(rows, objects, sequences):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tsps", type=Path, default=WEAPON_STANCES_PATH.parents[2] / "tsps")
+    parser.add_argument("--tsps", type=Path, default=TSPS_CHECKOUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
 

@@ -8,7 +8,7 @@ import subprocess
 
 from api.npc.combat_npc_defs import NPC_RANGED_DEFENCE_PATH
 from api.parsers.entity_defs import _parse_config_dump
-from tools.import_tsps_weapon_stances import DUMPS, TSPS_REVISION
+from tools.import_tsps_weapon_stances import DUMPS, TSPS_CHECKOUT, TSPS_REVISION
 
 
 SOURCE = "server/data/definitions/monsters-complete.json"
@@ -41,7 +41,7 @@ def import_defence(rows, npcs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tsps", type=Path, default=NPC_RANGED_DEFENCE_PATH.parents[2] / "tsps")
+    parser.add_argument("--tsps", type=Path, default=TSPS_CHECKOUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     source = subprocess.check_output(

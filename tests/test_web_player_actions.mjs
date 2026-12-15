@@ -50,7 +50,7 @@ test("helm sleeve depth tags follow clothing and stop at skin and torso faces", 
 });
 
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {
-    const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
+    const data = JSON.parse(readFileSync(new URL("../data/definitions/tsps_weapon_stances.json", import.meta.url), "utf8"));
     const controller = createPlayerAnimController({
         load: id => ({ frameIds: [id], frameLengths: [5], frameStep: 0, maxLoops: null }),
     });
@@ -67,7 +67,7 @@ test("the Venator bow uses its imported turn and sideways walk sequences", () =>
 });
 
 test("the Obligator keeps its own poses when turning and walking backward", () => {
-    const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
+    const data = JSON.parse(readFileSync(new URL("../data/definitions/tsps_weapon_stances.json", import.meta.url), "utf8"));
     const controller = createPlayerAnimController({
         load: id => ({ frameIds: [id], frameLengths: [5], frameStep: 0, maxLoops: null }),
     });

@@ -4,7 +4,7 @@ from functools import cache
 import json
 from pathlib import Path
 
-NPC_STATUS_IMMUNITIES_PATH = Path(__file__).resolve().parents[2] / "data" / "tsps_npc_status_immunities.json"
+NPC_STATUS_IMMUNITIES_PATH = Path(__file__).resolve().parents[2] / "data" / "definitions" / "tsps_npc_status_immunities.json"
 
 
 @cache

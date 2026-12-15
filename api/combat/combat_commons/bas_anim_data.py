@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 
-WEAPON_STANCES_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_stances.json"
+WEAPON_STANCES_PATH = Path(__file__).resolve().parents[3] / "data" / "definitions" / "tsps_weapon_stances.json"
 
 # Default human BAS — seq IDs for unarmed player
 # (ready, turn, walk_f, walk_b, walk_l, walk_r, run)

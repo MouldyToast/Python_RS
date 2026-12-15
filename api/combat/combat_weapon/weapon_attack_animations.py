@@ -12,7 +12,7 @@ from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
 
 
-WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_attacks.json"
+WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "definitions" / "tsps_weapon_attacks.json"
 
 # Overrides from TSPS WeaponProfile.ts that differ from the shared style.
 _ITEM_PROFILES = {

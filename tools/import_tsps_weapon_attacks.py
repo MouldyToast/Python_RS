@@ -9,7 +9,7 @@ import subprocess
 
 from api.combat.combat_weapon.weapon_attack_animations import WEAPON_ATTACKS_PATH
 from api.parsers.entity_defs import _parse_config_dump
-from tools.import_tsps_weapon_stances import DUMPS, TSPS_REVISION, TSPS_SOURCE
+from tools.import_tsps_weapon_stances import DUMPS, TSPS_CHECKOUT, TSPS_REVISION, TSPS_SOURCE
 
 
 STYLE_SOURCE = "server/data/definitions/item-combat-styles.json"
@@ -99,7 +99,7 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tsps", type=Path, default=WEAPON_ATTACKS_PATH.parents[2] / "tsps")
+    parser.add_argument("--tsps", type=Path, default=TSPS_CHECKOUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
 
