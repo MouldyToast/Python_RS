@@ -2,6 +2,7 @@
 
 from api.config import refs
 from api.combat.combat_manager.ranged_ammo import check_ammo
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin, WeaponHooks
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.player_output.output import _synth_sound
 from engine.game.proj_types import ProjAnimType
@@ -16,7 +17,7 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
     from api.combat.combat_scripts.combat_pvn import swing_ranged
     equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
     return swing_ranged(equipment, npc_combat, session, st, npc, tick,
-                        equip_ctx=equip_ctx, pipe_special=spec, energy_after=energy_after)
+                        equip_ctx=equip_ctx, special=spec, energy_after=energy_after)
 
 
 def dart_shot(session, npc, travel):
@@ -54,3 +55,9 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class ToxicBlowpipeSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
+    hooks = WeaponHooks(projectile=dart_shot, launch_sound=play_sounds_and_drain,
+                        ranged_impact=impact_effect)

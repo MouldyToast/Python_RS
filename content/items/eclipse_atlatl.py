@@ -2,6 +2,7 @@
 
 import random
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.player_output.output import _send_npc_spotanim
 from api.combat.ranged.ranged_data import ATLATL_DARTS
 
@@ -24,3 +25,10 @@ def impact_effect(session, burns):
             burns.apply(attacker, target, tick, severity="strong")
 
     return on_land
+
+
+
+class EclipseAtlatlEffects(WeaponEffectPlugin):
+    items = tuple(ATLATL_DARTS)
+    effects = WeaponEffects(ranged_impact=impact_effect, suppress_autocast=True,
+                            melee_strength=True, recheck_ammo=True)

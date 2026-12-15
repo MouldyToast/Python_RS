@@ -69,7 +69,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from api.player.worn.equipment_checks import (
-    is_elite_void_robe, is_elite_void_top, is_tumekens_shadow,
+    is_elite_void_robe, is_elite_void_top,
     is_void_gloves, is_void_mage_helm,
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES
@@ -84,7 +84,7 @@ from api.combat.ranged.ranged_data import (
     UNREGISTERED_BOW_INTERFACES, UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
 from api.combat.weapon_profile import attack_speed, melee_attack_distance, ranged_attack_distance, ranged_launch_profile
-from content.items.zoryas_tome import TOME_IDS, ATTACK_RANGE as TOME_RANGE
+from api.combat.combat_weapon.special_attack_registry import registry_for, equipped_effects
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -344,9 +344,9 @@ class EquipmentDefs:
             category = "Thrown"
         elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
             category = "Bow"
-        elif obj_id in TOME_IDS:
-            category = "PoweredStaff"
-            attack_range = TOME_RANGE
+        elif (effects := registry_for(self).effects(obj_id)).category:
+            category = effects.category
+            attack_range = effects.staff_range
         elif category in RANGED_CATEGORIES and (
             interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES
             or obj_id in UNREGISTERED_BOW_INTERFACES or obj_id == INACTIVE_BOW_OF_FAERDHINEN
@@ -523,10 +523,10 @@ def offensive_magic_bonus_raw(equipment, session):
 def offensive_magic_bonus(equipment, session):
     """Apply the Shadow's equipment accuracy multiplier inside or outside ToA."""
     total = offensive_magic_bonus_raw(equipment, session)
-    if is_tumekens_shadow(session.worn[WEARPOS_RIGHTHAND]):
+    multiplier = equipped_effects(equipment, session).accuracy_bonus
+    if multiplier:
         from api.combat.combat_formulas.pvn_formulas import _player_in_toa
-        from content.items.tumekens_shadow import bonus_multiplier
-        total *= bonus_multiplier(_player_in_toa(session))
+        total *= multiplier(_player_in_toa(session))
     return total
 
 

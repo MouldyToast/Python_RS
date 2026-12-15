@@ -4,6 +4,7 @@ from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MSG_NO_AMMO
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.method.impl.ranged_combat_method import magic_bow_max_hit, queue_ranged_hits, roll_ranged_hits
 from api.player_output.output import (
@@ -78,3 +79,7 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class MagicShortbowSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL

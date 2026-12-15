@@ -739,6 +739,9 @@ class GameServer:
         # for inventory:items, and the OPNPC "Attack" route.
         from api.combat.combat import CombatSystem
         self.combat_system = CombatSystem(self)
+        from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
+        self.special_attack_registry = SpecialAttackRegistry()
+        self.combat_system.equipment.special_attack_registry = self.special_attack_registry
 
         # NPC content loader (sittings 2+4) — Layer-1 injection from
         # the generated content/npcs files: attributes -> overlay
@@ -976,6 +979,7 @@ class GameServer:
         from api.plugins import load_api_plugins
         load_api_plugins(self.bus, self)
         load_plugins("content", self.bus, self)
+        self.special_attack_registry.validate()
 
         # Verify every declared UI id against osrs-dumps before anything
         # can use one. rsmod does the equivalent in

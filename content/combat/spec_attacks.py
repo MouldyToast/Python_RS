@@ -21,15 +21,7 @@ from api.player_output.output import _msg
 from api.combat.combat_manager.special_attack_manager import (
     _generic_melee_spec, _generic_ranged_spec,
 )
-from api.combat.combat_weapon.special_attack_registry import get_for_weapon_id
-from content.combat.specials import (
-    bandos_godsword, dragon_claws,
-    dragon_dagger, dragon_warhammer,
-    osmumtens_fang, saradomin_godsword, soulreaper_axe,
-    zamorak_godsword,
-)
-from content.combat.specials import tonalztics_of_ralos as division_special
-from content.items.tonalztics_of_ralos import RALOS_IDS
+from api.combat.combat_weapon.special_attack_registry import CombatPlugin, registry_for
 
 logger = logging.getLogger("rsprox.combat.spec")
 
@@ -37,20 +29,6 @@ logger = logging.getLogger("rsprox.combat.spec")
 VARP_SA_ENERGY = refs.varps.sa_energy   # varp sa_energy: 0-1000 (tenths of %)
 VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = armed
 
-# ═══════════════════════════════════════════════════════════════════════
-# Custom handlers — Tier 2 specs with unique mechanics.
-# Individual implementations are owned by content.combat.specials.
-# ═══════════════════════════════════════════════════════════════════════
-
-# dict[spec_name, handler_fn(server, equipment, npc_combat, session,
-#                             st, npc, spec, weapon_id, tick) -> bool]
-# Populated in the original registration order below the dispatcher.
-CUSTOM_HANDLERS: dict[str, object] = {}
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Entry point — called from combat_pvn.py when varp 301 != 0
-# ═══════════════════════════════════════════════════════════════════════
 
 def try_spec_attack(server, equipment, npc_combat, session, st, npc,
                     mode, tick):
@@ -69,15 +47,12 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     if weapon_id is None:
         return None  # unarmed — no spec
 
-    result = get_for_weapon_id(weapon_id)
+    registry = registry_for(server)
+    result = registry.get_for_weapon_id(weapon_id)
     if result is None:
         return None  # weapon has no spec registered
 
     spec, energy, method = result
-    if spec.name == soulreaper_axe.SPECIAL_NAME and (mode != "melee" or st.cast_spell is not None):
-        return None
-    if spec.name == osmumtens_fang.SPECIAL_NAME and st.cast_spell is not None:
-        return None
     if method is not None:
         # CombatFactory selects explicit spells before specials. Permission
         # (including affordability) precedes the method's canAttack check.
@@ -96,7 +71,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return result
 
     # Legacy handlers retain their original activation and payment order.
-    if weapon_id in RALOS_IDS and st.cast_spell is not None:
+    custom, accepts = registry.legacy_handlers.get(spec.name, (None, None))
+    if accepts is not None and not accepts(mode, st):
         return None
 
     session.varps.set_varp(VARP_SA_ATTACK, 0)
@@ -131,7 +107,6 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
                 f"next_swing=tick {st.action_delay}")
 
     # ── Dispatch: custom handler or generic pipeline ──
-    custom = CUSTOM_HANDLERS.get(spec.name)
     if custom is not None:
         return custom(server, equipment, npc_combat, session, st,
                       npc, spec, weapon_id, tick)
@@ -145,13 +120,6 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
                                npc, spec, weapon_id, tick)
 
 
-# Register weapon-specific handlers (original order).
-CUSTOM_HANDLERS[dragon_warhammer.SPECIAL_NAME] = dragon_warhammer.attack
-CUSTOM_HANDLERS[dragon_dagger.SPECIAL_NAME] = dragon_dagger.attack
-CUSTOM_HANDLERS[dragon_claws.SPECIAL_NAME] = dragon_claws.attack
-CUSTOM_HANDLERS[saradomin_godsword.SPECIAL_NAME] = saradomin_godsword.attack
-CUSTOM_HANDLERS[bandos_godsword.SPECIAL_NAME] = bandos_godsword.attack
-CUSTOM_HANDLERS[zamorak_godsword.SPECIAL_NAME] = zamorak_godsword.attack
-CUSTOM_HANDLERS["Division"] = division_special.attack
-CUSTOM_HANDLERS[osmumtens_fang.SPECIAL_NAME] = osmumtens_fang.attack
-CUSTOM_HANDLERS[soulreaper_axe.SPECIAL_NAME] = soulreaper_axe.attack
+class SpecialAttackDispatcher(CombatPlugin):
+    def startup(self, bus, server):
+        server.special_attack_registry.dispatch = try_spec_attack

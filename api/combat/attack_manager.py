@@ -109,8 +109,10 @@ class SpellAttackManager:
             self.stop_combat(session)
             return cast_result
         if target is not None:
-            from content.items.accursed_sceptre import spell_cast
-            spell_cast(session, target, tick)
+            from api.combat.combat_weapon.special_attack_registry import equipped_effects
+            cast = equipped_effects(self.equipment, session).spell_cast
+            if cast:
+                cast(session, target, tick)
         self.give_cast_xp(session, attack)
         return cast_result
 

@@ -5,12 +5,12 @@ import random
 from api.combat.combat_weapon.combat_equipment import INV_WORN, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.ranged.ammo_recovery import avas_recovery
 from api.combat.ranged.blowpipe import PIPES, readiness_message
-from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN, spend_crystal_shot
+from api.combat.ranged.crystal_bow import spend_crystal_shot
 from api.combat.ranged.ranged_data import (
     CHINCHOMPAS, CRYSTAL_BOWS, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
 )
 from api.player_output.output import _msg
-from content.items.bow_of_faerdhinen import BOW
+from api.combat.combat_weapon.special_attack_registry import registry_for
 from engine.game.ground_obj import get_ground_objs
 from engine.game.item import item_meta, item_stack
 
@@ -43,7 +43,8 @@ def check_ammo(equipment, session, weapon_id, ammo):
             _msg(session, message)
             return False
         return True
-    if weapon_id == BOW_OF_FAERDHINEN and not BOW.charges_of(ammo):
+    charges = registry_for(equipment).effects(weapon_id).charges
+    if charges and not charges(ammo):
         return False
     if weapon_id in ETHER_BOWS:
         key = ETHER_BOWS[weapon_id]

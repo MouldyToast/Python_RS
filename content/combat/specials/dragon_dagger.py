@@ -2,6 +2,7 @@
 
 import logging
 
+from content.combat.special_attacks import LegacySpecialPlugin
 from api.combat.combat_manager.special_attack_manager import (
     _finish_melee_hit, _generic_melee_core,
 )
@@ -26,3 +27,8 @@ def attack(server, equipment, npc_combat, session, st, npc,
     _finish_melee_hit(equipment, session, st, npc, weapon_id, d2, delay=1)
     logger.info(f"[{session.username}] DDS: {d1}+{d2}={d1+d2}")
     return True
+
+
+class DragonDaggerSpecialPlugin(LegacySpecialPlugin):
+    name = SPECIAL_NAME
+    attack = staticmethod(attack)

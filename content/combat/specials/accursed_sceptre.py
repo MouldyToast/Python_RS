@@ -1,6 +1,7 @@
 """Condemn from TSPS AccursedSceptre.SpecialAttack.js."""
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin, WeaponHooks
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, AttackStyle, MagicAttackStyle, SYNTH_SPELLFAIL
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
@@ -10,10 +11,6 @@ from api.stats.stats import add_magic_defensive_xp, add_magic_xp
 from content.items.accursed_sceptre import ACCURSED, ACCURSED_A, NO_ETHER
 from engine.game.npc_world import drain_npc_level, npc_effective_level
 from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT
-
-
-def is_armed(session, weapon_id):
-    return weapon_id in SPECIAL.item_ids and bool(session.varps.get_varp(refs.varps.sa_attack))
 
 
 def style_of(session, equipment, weapon_id):
@@ -87,3 +84,8 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class AccursedSceptreSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
+    hooks = WeaponHooks(special_range=attack_distance)

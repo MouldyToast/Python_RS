@@ -2,25 +2,19 @@
 
 import random
 
+from content.combat.special_attacks import LegacySpecialPlugin
 from api.config import refs
 from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_formulas.combat_formulas import hit_chance
-from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.combat.combat_weapon.special_attack_registry import get_spec_item_ids
+from api.combat.combat_weapon.special_attack_registry import WeaponHooks
 from api.player_output.output import _flush_varps, _play_player_anim, _send_player_spotanim
 from engine.events.event_bus import PluginScript
 
 SPECIAL_NAME = "Behead"
-AXE_IDS = get_spec_item_ids(SPECIAL_NAME)
 STACKS_VARP = refs.varps.soulreaper_stacks
 MAX_STACKS = 5
 DECAY_TICKS = 50
-
-
-def wields_axe(session):
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    return weapon is not None and weapon[0] in AXE_IDS
 
 
 def set_stacks(session, count, tick):
@@ -61,7 +55,7 @@ def attack(_server, equipment, npc_combat, session, state, target, _spec, weapon
     stance = session.varps.get_varp(refs.varps.com_mode)
     attack_type, style = equipment.stance_type_style(weapon_id, stance)
     queue_melee_swing(equipment, npc_combat, session, state, target, tick, attack_type, style,
-                      behead_stacks=consumed)
+                      special_state=consumed)
     return True
 
 
@@ -91,3 +85,19 @@ class SoulreaperAxePlugin(PluginScript):
         state = session.combat
         if state.soulreaper_decay_tick and tick >= state.soulreaper_decay_tick:
             set_stacks(session, state.soulreaper_stacks - 1, tick)
+
+
+def melee_damage(equipment, session, tick, attack_type, attack_roll, defence_roll, maximum, special):
+    damage = roll_damage(attack_roll, defence_roll, maximum, special)
+    after_hit_rolled(session, tick, special is not None)
+    return damage
+
+
+class SoulreaperAxeSpecialPlugin(LegacySpecialPlugin):
+    name = SPECIAL_NAME
+    attack = staticmethod(attack)
+    hooks = WeaponHooks(melee_damage=melee_damage, strength_bonus=strength_percent_bonus)
+
+    @staticmethod
+    def accepts(mode, state):
+        return mode == "melee" and state.cast_spell is None

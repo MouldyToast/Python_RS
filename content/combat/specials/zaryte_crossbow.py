@@ -1,5 +1,6 @@
 """Evoke from TSPS ZaryteCrossbow.SpecialAttack.js."""
 
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from content.combat.specials.crossbow import CrossbowSpecial
 from engine.game.proj_types import PROJ_BOLT
@@ -29,3 +30,7 @@ SPECIAL = CombatSpecial(
     can_attack=EVOKE.can_attack,
     attack=EVOKE.attack,
 )
+
+
+class ZaryteCrossbowSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL

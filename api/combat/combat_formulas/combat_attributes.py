@@ -75,7 +75,7 @@ from api.combat.combat_commons import (
 from api.player.worn.equipment_checks import (
     is_ahrim_set, is_crystal_body, is_crystal_bow, is_crystal_helm,
     is_crystal_legs, is_dragon_hunter_crossbow, is_smoke_staff,
-    is_tumekens_shadow, is_twisted_bow,
+    is_twisted_bow,
 )
 
 
@@ -452,9 +452,10 @@ class CombatMagicAttributeCollector:
         if self._has_imbued_black_mask(helm):
             attributes.add(CombatStaffAttributes.BlackMaskI)
 
-        weapon = session.worn[WEARPOS_RIGHTHAND]
-        if is_tumekens_shadow(weapon):
-            attributes.add(CombatStaffAttributes.TumekensShadow)
+        from api.combat.combat_weapon.special_attack_registry import equipped_effects
+        attribute = equipped_effects(self.equipment, session).staff_attribute
+        if attribute is not None:
+            attributes.add(attribute)
 
         return attributes
 

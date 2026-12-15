@@ -1,5 +1,6 @@
 """Item operations and charge ownership from TSPS TonalzticsOfRalos.plugin.js."""
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
 from api.player_output.ui_api import count_dialog
@@ -132,3 +133,16 @@ class TonalzticsOfRalosPlugin(PluginScript):
 
         choice_dialog(session, f"Uncharge your tonalztics? You'll regain {amount:,} sunfire splinter{suffix}.",
                       ["Proceed.", "Cancel."], confirm)
+
+
+
+class ChargedRalosEffects(WeaponEffectPlugin):
+    items = (CHARGED,)
+    effects = WeaponEffects(normalize=normalize_weapon, finish_shot=spend_shot, paired_hits=True,
+                            use_tile_distance=True, cap_to_hp=True, damage_ratio=(3, 4), suppress_autocast=True)
+
+
+
+class UnchargedRalosEffects(WeaponEffectPlugin):
+    items = (UNCHARGED,)
+    effects = WeaponEffects(use_tile_distance=True, cap_to_hp=True, damage_ratio=(3, 4), suppress_autocast=True)

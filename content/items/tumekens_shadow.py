@@ -1,6 +1,9 @@
 """Tumeken's shadow charge operations and built-in spell."""
 
 import logging
+
+from api.combat.combat_formulas.combat_attributes import CombatStaffAttributes
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.combat.attack_registry import MagicWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
 from api.combat.combat_position import edge_distance
@@ -348,3 +351,17 @@ class TumekensShadowWeaponsPlugin(PluginScript):
         server.weapon_repo.register(
             TUMEKENS_SHADOW, TumekensShadow(server.weapon_attack_manager, server.combat_charges),
         )
+
+
+
+class TumekensShadowEffects(WeaponEffectPlugin):
+    items = (TUMEKENS_SHADOW,)
+    effects = WeaponEffects(staff_range=ATTACK_RANGE, accuracy_bonus=bonus_multiplier,
+                            damage_bonus=scaled_damage_bonus,
+                            staff_attribute=CombatStaffAttributes.TumekensShadow)
+
+
+
+class EmptyShadowEffects(WeaponEffectPlugin):
+    items = (TUMEKENS_SHADOW_UNCHARGED,)
+    effects = WeaponEffects(staff_range=ATTACK_RANGE)

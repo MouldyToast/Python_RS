@@ -3,6 +3,7 @@
 import random
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin, WeaponHooks
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, HitType, PendingHit
 from api.player_output.output import _msg, _play_player_anim, _send_npc_spotanim, _send_player_spotanim
@@ -56,3 +57,8 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class EclipseAtlatlSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
+    hooks = WeaponHooks(special_range=lambda session, equipment, item: 1)

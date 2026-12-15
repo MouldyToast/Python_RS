@@ -10,7 +10,7 @@ from unittest.mock import Mock, call, patch
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_manager import special_attack_manager as manager
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
-from api.combat.combat_weapon.special_attack_registry import get_spec
+from api.combat.combat_weapon.special_attack_registry import get_spec, standalone_registry
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import (
     STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_STRENGTH, xp_for_level,
@@ -57,7 +57,7 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
         return self.player.combat.pending_hits
 
     def melee(self, item, damage=20, *, accuracy=0):
-        module = getmodule(dispatcher.CUSTOM_HANDLERS[get_spec(item)[0].name])
+        module = getmodule(standalone_registry().legacy_handlers[get_spec(item)[0].name][0])
         with ExitStack() as stack:
             for owner in (manager, module):
                 for name in ("_play_player_anim", "_play_npc_anim", "_send_player_spotanim",
@@ -77,7 +77,7 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
     def land(self, hit, applied):
         hit.on_land(self.player, self.player.combat, self.npc, applied, 101)
 
-    def test_handlers_are_owned_by_weapon_modules_in_original_dispatch_order(self):
+    def test_handlers_are_discovered_from_weapon_modules(self):
         expected = {
             "Smash": "dragon_warhammer",
             "Puncture": "dragon_dagger",
@@ -89,10 +89,10 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
             "Eviscerate": "osmumtens_fang",
             "Behead": "soulreaper_axe",
         }
-        self.assertEqual(list(dispatcher.CUSTOM_HANDLERS), list(expected))
+        self.assertEqual(set(standalone_registry().legacy_handlers), set(expected))
         for special, module in expected.items():
             self.assertEqual(
-                dispatcher.CUSTOM_HANDLERS[special].__module__,
+                standalone_registry().legacy_handlers[special][0].__module__,
                 "content.combat.specials." + module,
             )
 
@@ -119,7 +119,7 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
 
     def test_saradomin_heals_from_rolled_damage_not_applied_damage(self):
         hit, = self.melee(11806, 40)
-        module = getmodule(dispatcher.CUSTOM_HANDLERS["Healing Blade"])
+        module = getmodule(standalone_registry().legacy_handlers["Healing Blade"][0])
         with patch.object(module, "_send_stat") as send:
             self.land(hit, 2)
         self.assertEqual(self.player.hp, 50)
@@ -229,5 +229,5 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
             self.attack(31583, "ranged")
         swing.assert_called_once_with(
             self.equipment, self.npc_combat, self.player, self.player.combat,
-            self.npc, 100, rapid_burst=get_spec(31583)[0],
+            self.npc, 100, special=get_spec(31583)[0],
         )

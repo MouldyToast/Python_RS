@@ -78,6 +78,7 @@ __all__ = [
     "scale",
 ]
 
+from api.combat.combat_weapon.special_attack_registry import equipped_effects, registry_for
 from api.npc.combat_npc_defs import magic_defence_bonus, ranged_defence_bonus
 from api.stats.stats import STAT_MAGIC, STAT_RANGED, STAT_STRENGTH
 from api.combat.weapon_profile import uses_melee_strength
@@ -495,9 +496,9 @@ class PvNMagicAccuracy:
             base_defence_roll,
             SpellAttr.BrimstonePassive in spell_attributes)
 
-        from content.items.accursed_sceptre import passive_staff
-        if passive_staff(session, target):
-            attack_roll = scale(attack_roll, 3, 2)
+        multiplier = equipped_effects(self.equipment, session).spell_multiplier
+        if multiplier:
+            attack_roll = scale(attack_roll, *multiplier(session, target))
         return calculate_hit_chance(attack_roll, defence_roll)
 
     def compute_spell_attack_roll(self, session, target_weakness_percent,
@@ -711,14 +712,13 @@ class MagicMaxHitOperations:
     @staticmethod
     def modify_staff_base_damage(base_damage, source_base_magic_dmg_bonus,
                                  source_magic_prayer_bonus, staff_attributes,
-                                 npc_attributes, *, in_toa=False):
+                                 npc_attributes, *, in_toa=False, equipment=None):
         modified = base_damage
 
         modified_magic_dmg_bonus = source_base_magic_dmg_bonus
-
-        if StaffAttr.TumekensShadow in staff_attributes:
-            from content.items.tumekens_shadow import scaled_damage_bonus
-            modified_magic_dmg_bonus = scaled_damage_bonus(modified_magic_dmg_bonus, in_toa)
+        for attribute, modifier in registry_for(equipment).staff_modifiers.items():
+            if attribute in staff_attributes:
+                modified_magic_dmg_bonus = modifier(modified_magic_dmg_bonus, in_toa)
 
         apply_black_mask_mod = False
 
@@ -812,9 +812,9 @@ class PvNMagicMaxHit:
             target_weakness_percent=weakness_percent,
             spell_attributes=spell_attributes,
             npc_attributes=npc_attributes)
-        from content.items.accursed_sceptre import passive_staff
-        if passive_staff(session, target):
-            maximum = scale(maximum, 3, 2)
+        multiplier = equipped_effects(self.equipment, session).spell_multiplier
+        if multiplier:
+            maximum = scale(maximum, *multiplier(session, target))
         return minimum, maximum
 
     def compute_spell_modified_damage(self, session, base_damage,
@@ -854,6 +854,7 @@ class PvNMagicMaxHit:
         prayer_dmg_bonus = MagicMaxHitOperations.get_magic_damage_prayer_bonus(
             session)
         return MagicMaxHitOperations.modify_staff_base_damage(
+            equipment=self.equipment,
             base_damage=base_damage,
             source_base_magic_dmg_bonus=magic_dmg_bonus,
             source_magic_prayer_bonus=prayer_dmg_bonus,

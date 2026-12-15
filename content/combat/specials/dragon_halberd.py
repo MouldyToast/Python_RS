@@ -1,5 +1,6 @@
 """Resolve the existing Sweep arc for the tile being attacked."""
 
+from api.combat.combat_weapon.special_attack_registry import CombatPlugin, WeaponHooks
 from api.parsers.special_attack_definitions import load_special_attack_definitions
 
 
@@ -17,3 +18,9 @@ def sweep_spotanim(session, npc, weapon_id):
     else:
         direction = "north" if dz >= 0 else "south"
     return definitions.sweep_arcs[colour][direction]
+
+
+class SweepPlugin(CombatPlugin):
+    def startup(self, bus, server):
+        registry = server.special_attack_registry
+        registry.register_hooks(registry.item_ids("Sweep"), WeaponHooks(target_graphic=sweep_spotanim))

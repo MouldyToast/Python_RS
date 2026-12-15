@@ -13,6 +13,7 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_RANGED, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, worn_bonuses,
 )
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin, WeaponHooks
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.method.impl.ranged_combat_method import start_graphic
 from api.combat.ranged.ranged_data import AMMUNITION, ammunition_base_id
@@ -169,3 +170,8 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class DarkBowSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
+    hooks = WeaponHooks(ranged_start=play_target_doublefire)

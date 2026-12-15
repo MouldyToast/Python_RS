@@ -3,6 +3,7 @@
 import logging
 import random
 
+from content.combat.special_attacks import LegacySpecialPlugin
 from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND
 from api.combat.combat_formulas.combat_formulas import (
@@ -128,3 +129,8 @@ def attack(server, equipment, npc_combat, session, st, npc,
     logger.info(f"[{session.username}] claws: "
                 f"{hits} total={total}")
     return True
+
+
+class DragonClawsSpecialPlugin(LegacySpecialPlugin):
+    name = SPECIAL_NAME
+    attack = staticmethod(attack)

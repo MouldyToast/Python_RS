@@ -10,7 +10,8 @@ from api.combat.combat_formulas.prayer_bonuses import melee_attack_prayer_pct
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACK_CRUSH, WEARPOS_RIGHTHAND, worn_bonuses
 from api.player_output.output import _msg, _play_player_anim, _send_player_spotanim
 from api.stats.stats import STAT_ATTACK, add_combat_xp
-from content.combat.effects.rondache import charges, set_charges, wears_rondache
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
+from content.combat.effects.rondache import RONDACHE_IDS, apply_rondache, charges, set_charges, wears_rondache
 from engine.game.npc_world import npc_effective_level
 from engine.routefinder.reach_strategy import melee_reached
 
@@ -68,3 +69,8 @@ def activate(server, session):
         target_index=target.index, damage=damage, delay=2, source_index=session.player_index,
         target_life=(target, target.spawn_generation),
     ))
+
+
+class RondacheEffects(WeaponEffectPlugin):
+    items = RONDACHE_IDS
+    effects = WeaponEffects(incoming_damage=apply_rondache, offhand_special=activate)

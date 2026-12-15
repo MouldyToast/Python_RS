@@ -7,14 +7,12 @@ from types import SimpleNamespace
 import unittest
 
 from api.combat.combat_weapon.special_attack_registry import (
-    _index_specials, get_for_weapon_id, get_spec_item_ids, get_spec, get_spec_type, get_special_animation_overrides,
+    SpecialAttackRegistry, standalone_registry, get_spec, get_special_animation_overrides,
 )
 from api.parsers.entity_defs import _parse_config_dump
 from api.parsers.special_attack_definitions import SPECIAL_ATTACKS_PATH, load_special_attack_definitions
-from content.combat.special_attacks import REGISTERED_SPECIALS
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.dragon_halberd import sweep_spotanim
-from content.combat.specials.soulreaper_axe import AXE_IDS
 from content.combat.specials.zaryte_crossbow import EVOKE
 
 
@@ -22,6 +20,8 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
+        cls.registry = standalone_registry()
+        cls.methods = tuple(cls.registry.methods.values())
         cls.definitions = load_special_attack_definitions()
         cls.data = json.loads(SPECIAL_ATTACKS_PATH.read_text(encoding="utf-8"))
         cls.objs = _parse_config_dump(root / "data/osrs-dumps/config/dump.obj")
@@ -31,14 +31,14 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
         }
 
     def test_all_item_registrations_match_revision_243_dump(self):
-        self.assertEqual(len(self.definitions.profiles) + len(REGISTERED_SPECIALS), 88)
-        self.assertEqual(len(self.definitions.weapons) + sum(len(m.item_ids) for m in REGISTERED_SPECIALS), 263)
+        self.assertEqual(len(self.definitions.profiles) + len(self.methods), 88)
+        self.assertEqual(len(self.definitions.weapons) + sum(len(m.item_ids) for m in self.methods), 263)
         self.assertEqual(len(self.definitions.animation_overrides), 9)
         for row in self.data["weapons"]:
             with self.subTest(item=row["id"]):
                 self.assertEqual(self.objs[row["id"]].sym_name, row["symbol"])
                 spec, energy = get_spec(row["id"])
-                self.assertIs(spec, get_spec_type(row["special"]))
+                self.assertIs(spec, self.registry.profiles[row["special"]])
                 self.assertEqual(energy, row["energyTenths"])
 
     def test_registered_methods_supply_both_dispatch_and_tab_costs(self):
@@ -56,14 +56,14 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
             "magic_shortbow": ("Snapshot", {861: 550, 12788: 500, 20558: 550}),
             "zaryte_crossbow": ("Evoke", {26374: 750, 27186: 750}),
         }
-        for method in REGISTERED_SPECIALS:
+        for method in self.methods:
             name, items = expected.pop(method.id)
-            self.assertIs(get_spec_type(name), method.profile)
-            self.assertEqual(get_spec_item_ids(name), tuple(items))
+            self.assertIs(self.registry.profiles[name], method.profile)
+            self.assertEqual(self.registry.item_ids(name), tuple(items))
             for item, cost in items.items():
                 with self.subTest(item=item):
                     self.assertIn(item, self.objs)
-                    self.assertIs(get_for_weapon_id(item).method, method)
+                    self.assertIs(self.registry.get_for_weapon_id(item).method, method)
                     self.assertEqual(get_spec(item), (method.profile, cost))
         self.assertFalse(expected)
         for item in (860, 14569, 10285, 16054, 31584):
@@ -75,21 +75,23 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
             self.assertEqual(a.name, b.name)
             for key in ("model", "wearpos", "category"):
                 self.assertEqual(a.raw.get(key), b.raw.get(key))
-            self.assertIs(get_for_weapon_id(copy).method, get_for_weapon_id(original).method)
+            self.assertIs(self.registry.get_for_weapon_id(copy).method, self.registry.get_for_weapon_id(original).method)
 
     def test_registry_rejects_duplicate_ownership_and_invalid_costs(self):
-        first, second = REGISTERED_SPECIALS[:2]
+        first, second = self.methods[:2]
         for other in (replace(second, id=first.id), replace(second, profile=first.profile),
                       replace(second, item_ids=first.item_ids), replace(second, item_ids=(1305,))):
             with self.assertRaises(ValueError):
-                _index_specials(self.definitions, (first, other))
+                registry = SpecialAttackRegistry()
+                registry.register(first)
+                registry.register(other)
         with self.assertRaises(ValueError):
             replace(first, energy_tenths=1001)
         with self.assertRaises(ValueError):
             replace(first, energy_overrides=((1305, 500),))
 
     def test_all_special_and_sweep_asset_ids_exist_in_dump(self):
-        profiles = [asdict(method.profile) for method in REGISTERED_SPECIALS]
+        profiles = [asdict(method.profile) for method in self.methods]
         overrides = [r.get("animationOverrides", {}) for r in self.data["weapons"]]
         for row in [*self.data["profiles"], *profiles, *overrides]:
             for field, value in row.items():
@@ -105,12 +107,13 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
 
     def test_crossbow_handlers_share_profile_visual_values(self):
         for name, handler in (("Armadyl Eye", ARMADYL_EYE), ("Evoke", EVOKE)):
-            spec = get_spec_type(name)
+            spec = self.registry.profiles[name]
             self.assertEqual((handler.sequence, handler.projectile, handler.sound),
                              (spec.seq_id, spec.projectile_spotanim_id, spec.attack_synth_id))
-        self.assertEqual(AXE_IDS, (25484, 28338, 33335))
-        for item in AXE_IDS:
-            self.assertEqual(get_spec(item), (get_spec_type("Behead"), 0))
+        axe_ids = self.registry.item_ids("Behead")
+        self.assertEqual(axe_ids, (25484, 28338, 33335))
+        for item in axe_ids:
+            self.assertEqual(get_spec(item), (self.registry.profiles["Behead"], 0))
 
     def test_directional_sweep_preserves_large_npc_and_variant_resolution(self):
         npc = SimpleNamespace(cur_x=10, cur_z=10, size=3)

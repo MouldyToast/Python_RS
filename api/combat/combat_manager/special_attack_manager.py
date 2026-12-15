@@ -38,8 +38,7 @@ from api.combat.combat_manager.ranged_ammo import (
     ETHER_BOWS, check_ammo, shot_ammo, spend_quiver_shot, spend_weapon_charge,
 )
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
-from api.combat.combat_weapon.special_attack_registry import get_special_animation_overrides
-from content.combat.specials.dragon_halberd import sweep_spotanim
+from api.combat.combat_weapon.special_attack_registry import get_special_animation_overrides, registry_for
 
 logger = logging.getLogger("rsprox.combat.spec")
 
@@ -122,12 +121,10 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
         player_spot = overrides.get("player_spotanim_id", player_spot)
         target_spot = overrides.get("target_spotanim_id", target_spot)
 
-    # 1b. Halberd sweep: the arc graphic is directional and the registry
-    # can only hold one id, so it was pinned to west for every swing.
-    # Resolve it per-attack instead. Runs after the override block so it
-    # wins over the catalogue's old colour-only entry.
-    if spec.name == "Sweep":
-        target_spot = sweep_spotanim(session, npc, weapon_id)
+    # Directional graphics take precedence over static animation overrides.
+    graphic = registry_for(equipment).hooks(weapon_id).target_graphic
+    if graphic is not None:
+        target_spot = graphic(session, npc, weapon_id)
 
     # 2. Player attack anim
     if seq is not None:

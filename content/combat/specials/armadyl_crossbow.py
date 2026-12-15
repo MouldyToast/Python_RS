@@ -1,5 +1,6 @@
 """Armadyl Eye from TSPS ArmadylCrossbow.SpecialAttack.js."""
 
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from content.combat.specials.crossbow import CrossbowSpecial
 from engine.game.proj_types import PROJ_BOLT
@@ -28,3 +29,7 @@ SPECIAL = CombatSpecial(
     can_attack=ARMADYL_EYE.can_attack,
     attack=ARMADYL_EYE.attack,
 )
+
+
+class ArmadylCrossbowSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL

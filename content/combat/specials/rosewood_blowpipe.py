@@ -3,6 +3,7 @@
 from api.config import refs
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 
@@ -14,7 +15,7 @@ def can_attack(server, equipment, session, weapon):
 def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, energy_after):
     from api.combat.combat_scripts.combat_pvn import swing_ranged
     session.varps.set_varp(refs.varps.sa_energy, energy_after)
-    return swing_ranged(equipment, npc_combat, session, st, npc, tick, rapid_burst=spec)
+    return swing_ranged(equipment, npc_combat, session, st, npc, tick, special=spec)
 
 
 SPECIAL = CombatSpecial(
@@ -26,3 +27,7 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class RosewoodBlowpipeSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL

@@ -169,7 +169,7 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
 
 ## Special attacks and bolt effects
 
-- `content/combat/special_attacks.py` collects 11 registrations from the
+- The server discovers 11 special attack registrations from the
   crossbow, ballista, magic bow, Dark Bow, blowpipe, Accursed sceptre,
   Eye of Ayak and Eclipse atlatl handlers. These own 31 equipped item IDs
   including LMS copies 23611, 27186 and 23630.
@@ -184,6 +184,43 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
   The unused older `BOLT_PROC_EFFECTS` table was removed (it even
   disagreed on ruby and onyx graphics); the live configuration is the
   single source for bolt proc effects.
+
+### Adding combat content
+
+The server creates a fresh `SpecialAttackRegistry` before
+`load_plugins("content", bus, server)`. The combat tab and combat system
+share this instance. The event bus starts each plugin once. Combat then
+looks up the registered method by equipped item ID. Standalone tools use
+the same discovery mechanism filtered to combat definitions.
+
+Put a special in `content/combat/specials/` beside its gate and attack
+functions. Define the `CombatSpecial` in that file and expose it through
+a plugin defined in the same module. For example, after defining `SPECIAL`:
+
+```python
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
+
+
+class ExampleSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
+```
+
+Use `WeaponHooks` on that class for additional combat stages. For passive
+equipment behaviour, define a `WeaponEffectPlugin` with `items` and
+`effects = WeaponEffects(...)` beside the item implementation in
+`content/items/`. The existing weapon repository still handles full
+weapon implementations. Keep new subdirectories importable with
+`__init__.py` so the package walk reaches them.
+
+No central import list or dispatcher edit is needed. Duplicate ownership
+raises a startup error. The nine older custom methods use
+`LegacySpecialPlugin` in `content/combat/special_attacks.py` until their
+profiles and payment logic migrate. Remove the corresponding adapter
+and old JSON rows together when converting a method. Keep the original
+behaviour covered in `tests/test_combat_content_discovery.py` and the
+relevant item tests.
+
+### Remaining special attack audit
 
 Phase D comparison against TSPS `d23a56ae564b13b01c608516611040adcc9c2306`
 covered the 94 registrations loaded by `server/plugins/combat/SpecialAttacks.plugin.js`.
@@ -235,6 +272,7 @@ The packed cache check covered all 31 registered items, profile assets,
 Dark Bow ammunition and special effects, and loaded dart graphics.
 All 263 costs and item mappings match the pre-migration catalogue.
 Next, review Division and its charged and uncharged variants against TSPS.
+Convert its existing discovered adapter in place and retain the normal item effects.
 
 Other items retain their dedicated or generic dispatch.
 Armadyl and Zaryte use the same

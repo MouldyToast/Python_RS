@@ -173,8 +173,8 @@ class PluginScript:
 # Plugin discovery + startup
 # ───────────────────────────────────────────────────────────────
 
-def load_plugins(package_name, bus, server):
-    """Discover and start all PluginScript subclasses under a package.
+def load_plugins(package_name, bus, server, *, plugin_type=PluginScript):
+    """Discover and start plugin subclasses, optionally restricted to one plugin family.
 
     Call during server boot:
         load_plugins("content", bus, server)
@@ -198,7 +198,7 @@ def load_plugins(package_name, bus, server):
 
     modules = (modname for _, modname, _ in pkgutil.walk_packages(
         pkg.__path__, prefix=pkg.__name__ + "."))
-    return _start_plugin_modules(modules, bus, server, package_name)
+    return _start_plugin_modules(modules, bus, server, package_name, plugin_type)
 
 
 def load_plugin_modules(module_names, bus, server):
@@ -210,7 +210,7 @@ def load_plugin_modules(module_names, bus, server):
     return _start_plugin_modules(module_names, bus, server, "API")
 
 
-def _start_plugin_modules(module_names, bus, server, group):
+def _start_plugin_modules(module_names, bus, server, group, plugin_type=PluginScript):
     count = 0
     for modname in module_names:
         try:
@@ -221,7 +221,7 @@ def _start_plugin_modules(module_names, bus, server, group):
         for attr_name in dir(mod):
             attr = getattr(mod, attr_name)
             if (isinstance(attr, type)
-                    and issubclass(attr, PluginScript)
+                    and issubclass(attr, plugin_type)
                     and attr is not PluginScript
                     # Only instantiate classes DEFINED in this module —
                     # imported base classes (e.g. InstanceScript) and
@@ -234,6 +234,8 @@ def _start_plugin_modules(module_names, bus, server, group):
                     count += 1
                     logger.info(f"  plugin: {modname}.{attr_name}")
                 except Exception as e:
+                    if getattr(attr, "fail_on_startup_error", False):
+                        raise
                     logger.error(
                         f"Plugin {modname}.{attr_name} startup "
                         f"failed: {e}", exc_info=True)

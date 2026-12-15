@@ -1,21 +1,15 @@
-"""Combat methods registered by TSPS SpecialAttacks.plugin.js, as migrated."""
+"""Compatibility adapter for handlers still using the legacy payment sequence."""
 
-from content.combat.specials import (
-    accursed_sceptre, armadyl_crossbow, ballista, dark_bow, eclipse_atlatl, eye_of_ayak,
-    magic_longbow, magic_shortbow, rosewood_blowpipe, toxic_blowpipe, zaryte_crossbow,
-)
+from api.combat.combat_weapon.special_attack_registry import CombatPlugin
 
 
-REGISTERED_SPECIALS = (
-    accursed_sceptre.SPECIAL,
-    armadyl_crossbow.SPECIAL,
-    ballista.SPECIAL,
-    dark_bow.SPECIAL,
-    eclipse_atlatl.SPECIAL,
-    eye_of_ayak.SPECIAL,
-    magic_longbow.SPECIAL,
-    magic_shortbow.SPECIAL,
-    rosewood_blowpipe.SPECIAL,
-    toxic_blowpipe.SPECIAL,
-    zaryte_crossbow.SPECIAL,
-)
+class LegacySpecialPlugin(CombatPlugin):
+    name = None
+    accepts = None
+    hooks = None
+
+    def startup(self, bus, server):
+        # Only concrete content modules provide a profile.
+        if self.name is not None:
+            server.special_attack_registry.register_legacy(
+                self.name, self.attack, self.accepts, self.hooks)

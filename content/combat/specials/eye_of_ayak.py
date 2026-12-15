@@ -1,6 +1,7 @@
 """Soul Rend from TSPS EyeOfAyak.SpecialAttack.js."""
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
@@ -82,3 +83,7 @@ SPECIAL = CombatSpecial(
     can_attack=can_attack,
     attack=attack,
 )
+
+
+class EyeOfAyakSpecialPlugin(SpecialAttackPlugin):
+    special = SPECIAL
