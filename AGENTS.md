@@ -1,5 +1,19 @@
 # Python_RS agent instructions
 
+## Sailing continuation (rev243_testing)
+
+For sailing cache-reader migration, architecture cleanup and sailing gameplay
+continuation, **read `docs/sailing-cache-reader-progress.md` first** and execute
+its first unfinished item. That file is the authoritative execution plan,
+including the consolidation gate, reference pin, cache, test and push rules.
+For this work fetch and push `rev243_testing`, use revision 243/cache 2796
+and pin TSPS to `62775a1694d0c48baf44417f17206b018c784553`. These sailing-specific
+branch/reference instructions take precedence over the browser-renderer
+defaults below. Do not add readers or modules for already-owned responsibilities,
+skip unresolved implementation work, or treat a loaded reader as a finished
+gameplay feature. Remove completed items from the handover in each verified
+commit. Explicit user instructions take precedence.
+
 ## Browser renderer implementation
 
 Use revision 243 and OpenRS2 cache 2796 as configured in `web/game-cache.json`.
