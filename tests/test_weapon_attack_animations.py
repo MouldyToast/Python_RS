@@ -1,7 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
@@ -557,6 +557,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
                 self.assertEqual(session.worn[WEARPOS_QUIVER], (882, 10))
         session.worn[WEARPOS_RIGHTHAND] = (12926, 1)
+        session.varps.get_varp = lambda key: 1000 if key == 300 else 1
         state = CombatState()
         with patch("api.combat.combat_manager.ranged_ammo._msg"):
             self.assertFalse(try_spec_attack(None, self.equipment, None, session, state,
@@ -890,6 +891,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         path = "content.combat.specials.dark_bow."
         for ammo, effect, travel, launch, impact in (
             (882, 1101, 10, 1104, 1103),
+            (33595, 1099, 1120, 1111, 1100),
+            (21326, 1101, 1384, 1385, 1103),
             (11228, 1099, 1120, 1111, 1100),
             (11229, 1099, 1120, 1111, 1100),
         ):
@@ -914,7 +917,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                     patch(path + "_broadcast_proj_anim") as broadcast,
                     patch(path + "_send_player_spotanim") as graphic,
                     patch(path + "_send_npc_spotanim") as finish,
-                    patch(path + "_synth_sound"),
+                    patch(path + "_synth_sound") as sounds,
+                    patch(path + "_area_sound_at") as area,
                     patch(path + "_play_player_anim"),
                     patch(path + "_play_npc_anim"),
                     patch(path + "add_ranged_xp"),
@@ -933,4 +937,12 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 finish.assert_called_once_with(session, 7, impact, height=96, delay=125)
                 self.assertEqual([hit.delay for hit in state.pending_hits], [3, 5])
                 self.assertIsNone(session.worn[WEARPOS_QUIVER])
-                self.assertEqual(varps[300], 450)
+                self.assertEqual((varps[300], varps[301]), (450, 0))
+                self.assertEqual(state.action_delay, 110)
+                self.assertEqual([h.damage for h in state.pending_hits], [5, 5] if effect == 1101 else [8, 8])
+                self.assertEqual(sounds.call_args_list, [call(session, 3731), call(session, 3736 if effect == 1101 else 3733)])
+                self.assertEqual(area.call_args_list, [
+                    call(session, 3731, 10, target=npc, exclude_actor=True),
+                    call(session, 3737, 10, delay=81, target=npc),
+                    call(session, 3737, 10, delay=125, target=npc),
+                ])

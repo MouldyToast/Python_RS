@@ -14,7 +14,6 @@ from api.player_output.output import _play_npc_anim
 from api.stats.stats import STAT_RANGED, add_ranged_xp
 from engine.game.npc_world import npc_effective_level
 from engine.game.projectile import create_projectile
-from engine.game.proj_types import ProjAnim
 
 
 def start_graphic(ammo_id, launch):
@@ -24,28 +23,14 @@ def start_graphic(ammo_id, launch):
     return launch
 
 
-def ranged_launches(source, target, profiles, travel, distance, hit_distance, *,
-                    pipe_special=False):
+def ranged_launches(source, target, profiles, travel, distance, hit_distance):
     """Yield flight packets and their hit delays, including NPC processing."""
-    if not pipe_special:
-        for profile in profiles:
-            landing_ticks = profile.hit_delay(hit_distance)
-            yield create_projectile(
-                source, target, profile.projectile, spotanim=travel,
-                end_time=profile.projectile_end(distance, landing_ticks),
-            ), landing_ticks + 1
-        return
-
-    profile = profiles[0]
-    cfg = profile.projectile._replace(start_height=160, end_height=140, delay=40)
-    end_time = 60
-    hit_delay = profile.hit_delay(hit_distance) + 1
-    yield ProjAnim.from_type(
-        cfg, spotanim=travel, end_time=end_time, source_index=-(source.player_index + 1),
-        target_index=target.index + 1,
-        start_coord=(target.level, source.cur_x, source.cur_z),
-        end_coord=(target.level, target.cur_x, target.cur_z),
-    ), hit_delay
+    for profile in profiles:
+        landing_ticks = profile.hit_delay(hit_distance)
+        yield create_projectile(
+            source, target, profile.projectile, spotanim=travel,
+            end_time=profile.projectile_end(distance, landing_ticks),
+        ), landing_ticks + 1
 
 
 def magic_bow_max_hit(equipment, session):

@@ -16,20 +16,17 @@ __all__ = [
 import logging
 
 from api.config import refs
-from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.output import _msg
-from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_manager.special_attack_manager import (
     _generic_melee_spec, _generic_ranged_spec,
 )
 from api.combat.combat_weapon.special_attack_registry import get_for_weapon_id
-from api.combat.ranged.blowpipe import PIPES
-from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from content.combat.specials import (
-    bandos_godsword, dark_bow, dragon_claws,
+    bandos_godsword, dragon_claws,
     dragon_dagger, dragon_warhammer,
-    osmumtens_fang, rosewood_blowpipe, saradomin_godsword, soulreaper_axe,
-    toxic_blowpipe, zamorak_godsword,
+    osmumtens_fang, saradomin_godsword, soulreaper_axe,
+    zamorak_godsword,
 )
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.items.tonalztics_of_ralos import RALOS_IDS
@@ -99,13 +96,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return result
 
     # Legacy handlers retain their original activation and payment order.
-    if spec.name == dark_bow.SPECIAL_NAME and not dark_bow.can_attack(equipment, session, weapon_id):
-        return False
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
-    if weapon_id in PIPES or weapon_id == ROSEWOOD_BLOWPIPE:
-        if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
-            return False
 
     session.varps.set_varp(VARP_SA_ATTACK, 0)
 
@@ -160,9 +152,6 @@ CUSTOM_HANDLERS[dragon_claws.SPECIAL_NAME] = dragon_claws.attack
 CUSTOM_HANDLERS[saradomin_godsword.SPECIAL_NAME] = saradomin_godsword.attack
 CUSTOM_HANDLERS[bandos_godsword.SPECIAL_NAME] = bandos_godsword.attack
 CUSTOM_HANDLERS[zamorak_godsword.SPECIAL_NAME] = zamorak_godsword.attack
-CUSTOM_HANDLERS[dark_bow.SPECIAL_NAME] = dark_bow.attack
-CUSTOM_HANDLERS[toxic_blowpipe.SPECIAL_NAME] = toxic_blowpipe.attack
-CUSTOM_HANDLERS[rosewood_blowpipe.SPECIAL_NAME] = rosewood_blowpipe.attack
 CUSTOM_HANDLERS["Division"] = division_special.attack
 CUSTOM_HANDLERS[osmumtens_fang.SPECIAL_NAME] = osmumtens_fang.attack
 CUSTOM_HANDLERS[soulreaper_axe.SPECIAL_NAME] = soulreaper_axe.attack

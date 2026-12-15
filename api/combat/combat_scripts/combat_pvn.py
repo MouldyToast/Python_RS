@@ -66,7 +66,7 @@ from api.combat.combat_manager.ranged_ammo import (
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
-    CRYSTAL_BOWS, DART_AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS,
+    CRYSTAL_BOWS, DARK_BOW_WEAPONS, DART_AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS,
 )
 from api.combat.combat_position import edge_distance
 from api.combat.method.impl.melee_combat_method import melee_rolls
@@ -75,7 +75,7 @@ from api.combat.weapon_profile import bolt_effect_chance_multiplier, ranged_prof
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.combat.effects import osmumtens_fang
-from content.combat.specials import soulreaper_axe
+from content.combat.specials import dark_bow, soulreaper_axe, toxic_blowpipe
 from content.items import blade_of_saeldor, bow_of_faerdhinen
 from content.items import tonalztics_of_ralos as ralos
 from content.items import tumekens_shadow, zoryas_tome
@@ -763,7 +763,8 @@ def _mes(session, text):
 # ------------------------------------------------------------------
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
-                 pipe_special=False, rapid_burst=None, burns=None, division=None, after_hits=None):
+                 pipe_special=None, energy_after=None, rapid_burst=None,
+                 burns=None, division=None, after_hits=None):
     """Validate ammo, launch the ranged attack, queue its hits, and pay for the shots."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     if weapon is not None and weapon[0] == ralos.CHARGED:
@@ -780,8 +781,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     ranged_weapon = RANGED_WEAPONS.get(wid)
     quiver_pipe = ranged_weapon is not None and ranged_weapon.projectile_type == "blowpipe"
     ammo_slot, ammo, ammo_id = shot_ammo(wid, session.worn)
-    # Validate compatibility before looking up projectile graphics.
-    if not check_ammo(equipment, session, wid, ammo):
+    # Registered blowpipe methods already validated the fired stack in can_attack.
+    if pipe_special is None and rapid_burst is None and not check_ammo(equipment, session, wid, ammo):
         return False
     pipe = PIPES.get(wid)
     interface = weapon_interface(wid)
@@ -816,8 +817,10 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         else fx.speed
     st.action_delay = tick + attack_rate
     sequence = equipment.weapon_attack_animation(wid, style.child, "range", against_npc=True)
-    if pipe_special:
-        sequence = 876
+    if wid in DARK_BOW_WEAPONS:
+        dark_bow.play_target_doublefire(session, npc, single=shot_count == 1)
+    if pipe_special is not None:
+        sequence = pipe_special.seq_id
     elif ascension:
         sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
@@ -827,26 +830,24 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     dist = edge_distance(session, npc)
     # Ralos uses tile-to-tile timing for its hits.
     hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z)) if ralos_shot else dist
-    launches = tuple(ranged_launches(
-        session, npc, profiles, travel, dist, hit_distance,
-        pipe_special=pipe_special,
-    ))
+    if pipe_special is not None:
+        launches = ((toxic_blowpipe.dart_shot(session, npc, travel), profile.hit_delay(dist) + 1),)
+    else:
+        launches = tuple(ranged_launches(session, npc, profiles, travel, dist, hit_distance))
     for projectile, _ in launches:
-        if not pipe_special:
-            _broadcast_proj_anim(session, projectile, target=npc)
-        else:
-            _broadcast_proj_anim(session, projectile)
+        _broadcast_proj_anim(session, projectile, target=npc)
     first_projectile, hit_delay = launches[0]
     end_time = first_projectile.end_time
-    sound = weapon_profile.single_fire_sound if shot_count == 1 else None
-    _synth_sound(session, style.launch_sound if sound is None else sound)
+    if pipe_special is not None:
+        toxic_blowpipe.play_sounds_and_drain(session, pipe_special, energy_after)
+    else:
+        sound = weapon_profile.single_fire_sound if shot_count == 1 else None
+        _synth_sound(session, style.launch_sound if sound is None else sound)
     if rapid_burst is not None:
         _play_player_anim(session, st, rapid_burst.seq_id, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, rapid_burst.player_spotanim_id)
     if division is not None:
         division_special.play_special(session, st, charged_throw)
-    if pipe_special:
-        _synth_sound(session, 800)
     defs = npc_combat.get(npc.type_id)
 
     # --- PvN ranged formula services (attribute pipeline) ---
@@ -856,13 +857,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     # bare formula functions (no weapon passives).
     #
     # Each arrow rolls with the ammunition still equipped.
-    accuracy_multiplier = 2.0 if pipe_special else 1.0
-    damage_multiplier = 1.5 if pipe_special else 1.0
-    if rapid_burst is not None:
-        accuracy_multiplier = rapid_burst.accuracy_mult
-        damage_multiplier = rapid_burst.damage_mult
+    special = pipe_special or rapid_burst
+    accuracy_multiplier = special.accuracy_mult if special else 1.0
+    damage_multiplier = special.damage_mult if special else 1.0
     if division is not None:
         accuracy_multiplier = division.accuracy_mult
+
+    def _roll_damage(maximum):
+        damage = random.randint(0, maximum)
+        # CombatFactory.rollHitDamage promotes accurate zeroes before defences.
+        return max(1, damage) if special is not None and maximum > 0 else damage
 
     def _roll_shot(projected_defence=None):
         _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
@@ -876,7 +880,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             if ralos_shot:
                 _max = _max * 3 // 4
             if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle, **accuracy):
-                return _max, random.randint(0, _max), True
+                return _max, _roll_damage(_max), True
             return _max, 0, False
         # INTERIM — bare formulas, no weapon passives
         bonuses = worn_bonuses(equipment, session)
@@ -897,7 +901,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         if ralos_shot:
             _max = _max * 3 // 4
         if random.random() < hit_chance(atk_roll, def_roll):
-            return _max, random.randint(0, _max), True
+            return _max, _roll_damage(_max), True
         return _max, 0, False
 
     max_hit, damage, accurate = _roll_shot()
@@ -911,7 +915,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         accurate = accurate or second_accurate
     on_land = None
     poison_severity = 0
-    bind_hit_to_target = atlatl or ralos_shot or after_hits is not None
+    bind_hit_to_target = atlatl or ralos_shot or after_hits is not None or special is not None
     bolt_chance = bolt_effect_chance_multiplier(wid, interface)
     if bolt_chance and ammo_slot == WEARPOS_QUIVER:
         damage, on_land, poison_severity = roll_bolt_effect(
@@ -920,20 +924,17 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         bind_hit_to_target = on_land is not None or poison_severity > 0
     if atlatl and accurate:
         on_land = atlatl_impact(session, burns)
-    if pipe_special and accurate and damage >= 2:
-        heal = damage // 2
-
-        def on_land(session, _state, _npc, _applied, _tick):
-            from content.consumables.consumables import _heal
-            _heal(session, heal)
+    if pipe_special is not None and accurate:
+        on_land = toxic_blowpipe.impact_effect(damage)
     add_ranged_xp(session, rstyle, min(damage, npc.hp) + sum(extra_splats))
     venom_target = ((npc, getattr(npc, "spawn_generation", 0))
                     if pipe is not None and pipe.venomous and accurate and damage > 0 else None)
+    target_life = (npc, getattr(npc, "spawn_generation", 0)) if bind_hit_to_target else None
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
         venom_target=venom_target,
-        target_life=(npc, npc.spawn_generation) if bind_hit_to_target else None,
+        target_life=target_life,
         poison_severity=poison_severity,
         extra_splats=extra_splats,
         on_splats_land=division_special.impact_effect(npc_combat, accurate) if division else None))
@@ -944,7 +945,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         add_ranged_xp(session, rstyle, next_damage)
         st.pending_hits.append(PendingHit(
             target_index=npc.index, damage=next_damage, delay=hit_delay + 1,
-            hit_type=HitType.RANGED, source_index=session.player_index))
+            hit_type=HitType.RANGED, source_index=session.player_index, target_life=target_life))
     for _, next_delay in launches[1:]:
         _, next_damage, _ = _roll_shot()
         add_ranged_xp(session, rstyle, min(next_damage, npc.hp))

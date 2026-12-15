@@ -169,12 +169,13 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
 
 ## Special attacks and bolt effects
 
-- `content/combat/special_attacks.py` collects eight registrations from the
-  crossbow, ballista, magic bow, Accursed sceptre, Eye of Ayak and Eclipse
-  atlatl handlers. These own 19 equipped item IDs including LMS copies 23611, 27186 and 23630.
+- `content/combat/special_attacks.py` collects 11 registrations from the
+  crossbow, ballista, magic bow, Dark Bow, blowpipe, Accursed sceptre,
+  Eye of Ayak and Eclipse atlatl handlers. These own 31 equipped item IDs
+  including LMS copies 23611, 27186 and 23630.
   Snapshot costs 550 tenths of a percent, or 500 for item 12788.
   Powershot only registers equipped variants 859 and 10284.
-- `special-attacks-legacy.json` retains 80 profiles, 244 registrations,
+- `special-attacks-legacy.json` retains 77 profiles, 232 registrations,
   nine item animation overrides and four Sweep arc colour sets.
   `api/combat/combat_weapon/special_attack_registry.py` combines both
   sources for the combat tab and dispatcher, rejecting duplicate owners.
@@ -191,7 +192,7 @@ and 24 more matched potential LMS aliases by name, model, slot and category.
 The remaining 53 need review against other plugins and item aliases.
 Four energy discrepancies remain for separate handler review (Python to
 TSPS in tenths of a percent) — 22634 (250 to 500), 29577 and 33200
-(300 to 350), and 33255 (5 to 0). None belong to the eight migrated methods.
+(300 to 350), and 33255 (5 to 0). None belong to the 11 migrated methods.
 
 Like TSPS `CombatSpecial.assign` and `CombatFactory.getMethod`, the tab
 and attack path resolve the equipped item through one index. For migrated
@@ -205,10 +206,35 @@ Condemn uses the built-in staff for both charged forms. Soul Rend plays
 10313, 10322, 10319 and 10311 at delays 21, 81, 108 and 122. Its profile
 now records impact sound 3533 and drops the unused attack sound 10329.
 Eclipse checks the full set before consuming burn and never spends ammo.
-The packed cache check covered the 19 registered items and their profile
-assets. All 263 costs and item mappings match the pre-migration catalogue.
-Next, review the remaining dedicated ranged handlers, including Dark Bow
-and the blowpipes, before removing their legacy dispatch entries.
+
+### Dark Bow and blowpipes
+
+Compared with TSPS `f7168ddd02c117c199902964804a7b9fae6e1679`, including
+`DarkBow.SpecialAttack.js`, `RosewoodBlowpipe.SpecialAttack.js`,
+`ToxicBlowpipe.SpecialAttack.js` and the loaded method in
+`items/ToxicBlowpipe.plugin.js`. The shared registry replaces the three
+name-based dispatch entries and their separate ammo gates.
+
+- Dark Bow (nine items) spends 550 tenths and fires two arrows. The
+  ammunition supplies the launch graphic, including 1385 for amethyst.
+  Other listeners hear the release at the target. Both impact sounds
+  follow their own flights. The BH variant 27853 adds two to each
+  minimum and rolls from that minimum. Dragon arrows retain the 48 cap.
+  The TSPS broad-arrow effect is conditional. Its ranged weapon data
+  excludes broad arrows from the Dark Bow ammo list.
+- Toxic Siphon (12926 and 28688) uses animation 876, dart sound 2696
+  and sound 800 delayed 32 cycles. It spends 500 tenths after the sounds
+  and rolls before spending the loaded dart. Venom precedes healing
+  for half the uncapped roll on impact. The old profile's normal attack
+  animation 5061 and unused target graphic 1043 are removed.
+- Rapid Burst (31583) spends 250 tenths before the normal launch, then
+  applies sequence 13145 and graphic 3486. Two rolls share one quiver
+  dart. TSPS also lists 31584, a bank placeholder in revision 243.
+
+The packed cache check covered all 31 registered items, profile assets,
+Dark Bow ammunition and special effects, and loaded dart graphics.
+All 263 costs and item mappings match the pre-migration catalogue.
+Next, review Division and its charged and uncharged variants against TSPS.
 
 Other items retain their dedicated or generic dispatch.
 Armadyl and Zaryte use the same

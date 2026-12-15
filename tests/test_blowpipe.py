@@ -2,15 +2,15 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from api.account.character.character_applier import CharacterApplier
 from api.combat.combat_commons import CombatState
-from api.combat.combat_scripts.combat_pvn import swing_ranged
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, worn_bonuses
 from api.combat.ranged.blowpipe import BlowpipeState, spend_shot
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
+from content.combat.spec_attacks import try_spec_attack
 from content.items.toxic_blowpipe import ToxicBlowpipePlugin
 from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, get_inv
 
@@ -80,14 +80,16 @@ class BlowpipeTests(unittest.TestCase):
         worn = [None] * 14
         worn[3] = item
         worn[13] = (11212, 1)
+        values = {43: 1, 300: 1000, 301: 1}
         session = SimpleNamespace(worn=worn, username="test", cur_x=3200, cur_z=3200,
-                                  player_index=0, varps=Mock(get_varp=lambda _: 1))
+                                  player_index=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__))
         npc = SimpleNamespace(index=2, type_id=1, name="Target", size=1, level=0,
                               cur_x=3202, cur_z=3200, hp=50, last_combat=0, retaliate_queue=[])
         state = CombatState()
         defs = Mock()
 
         def max_hit(*args, special_multiplier):
+            self.assertEqual((values[300], values[301]), (500, 1))
             self.assertIs(session.worn[3], item)
             self.assertEqual(worn_bonuses(self.equipment, session)[12], 48)
             self.assertEqual(special_multiplier, 1.5)
@@ -99,7 +101,7 @@ class BlowpipeTests(unittest.TestCase):
         with (
             patch(path + "_play_player_anim") as animation,
             patch(path + "_play_npc_anim"),
-            patch(path + "_synth_sound"),
+            patch("content.combat.specials.toxic_blowpipe._synth_sound") as sounds,
             patch(path + "_broadcast_proj_anim") as projectile,
             patch(path + "add_ranged_xp"),
             patch(path + "random.randint", return_value=10),
@@ -107,13 +109,52 @@ class BlowpipeTests(unittest.TestCase):
             patch("api.player_output.output._msg"),
             patch("content.consumables.consumables._heal") as heal,
         ):
-            self.assertFalse(swing_ranged(self.equipment, defs, session, state, npc, 100,
-                                          pipe_special=True))
+            self.assertFalse(try_spec_attack(None, self.equipment, defs, session, state, npc, "ranged", 100))
+            self.assertEqual((values[300], values[301]), (500, 0))
+            self.assertEqual(sounds.call_args_list, [call(session, 2696), call(session, 800, delay=32)])
+            self.assertEqual(state.action_delay, 102)
+            self.assertEqual(state.pending_hits[0].venom_target, (npc, 0))
+            self.assertEqual(defs._pvn_ranged_accuracy.roll_ranged_accuracy.call_args.kwargs["special_multiplier"], 2.0)
             self.assertEqual(animation.call_args.args[2], 876)
             shot = projectile.call_args.args[1]
             self.assertEqual((shot.spotanim, shot.start_time, shot.end_time), (1936, 40, 60))
+            self.assertEqual((shot.source_index, shot.angle, shot.progress, shot.start_height, shot.end_height),
+                             (0, 16, 64, 160, 140))
             self.assertEqual(worn[3], (12924, 1))
             self.assertEqual(worn[13], (11212, 1))
             heal.assert_not_called()
             state.pending_hits[0].on_land(session, state, npc, 3, 102)
             heal.assert_called_once_with(session, 5)
+
+    def test_blazing_blowpipe_consumes_one_loaded_dart_and_promotes_an_accurate_zero(self):
+        worn = [None] * 14
+        worn[3] = BlowpipeState(10, 11230, 2).write((28687, 1))
+        values = {43: 0, 300: 500, 301: 1}
+        session = SimpleNamespace(
+            worn=worn, username="test", cur_x=3200, cur_z=3200, cur_level=0,
+            player_index=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__),
+        )
+        npc = SimpleNamespace(index=2, type_id=1, name="Target", size=3, level=0,
+                              cur_x=3196, cur_z=3200, hp=50, last_combat=0,
+                              spawn_generation=4, retaliate_queue=[])
+        state = CombatState()
+        defs = Mock()
+        defs._pvn_ranged_max_hit.get_max_hit.return_value = 10
+        defs._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = True
+        path = "api.combat.combat_scripts.combat_pvn."
+        with (patch(path + "_play_player_anim"), patch(path + "_play_npc_anim"),
+              patch("content.combat.specials.toxic_blowpipe._synth_sound"),
+              patch(path + "_broadcast_proj_anim") as projectile,
+              patch(path + "add_ranged_xp"), patch(path + "random.randint", return_value=0),
+              patch("api.combat.ranged.blowpipe.random.randrange", return_value=1)):
+            self.assertTrue(try_spec_attack(None, self.equipment, defs, session, state, npc, "ranged", 100))
+        self.assertEqual(values, {43: 0, 300: 0, 301: 0})
+        self.assertEqual(state.action_delay, 103)
+        self.assertEqual(projectile.call_args.args[1].end_coord, (0, 3197, 3201))
+        self.assertEqual(worn[3][0], 28688)
+        self.assertEqual(BlowpipeState.read(worn[3]), BlowpipeState(9, 11230, 1))
+        hit, = state.pending_hits
+        self.assertEqual((hit.damage, hit.delay), (1, 2))
+        self.assertEqual(hit.target_life, (npc, 4))
+        self.assertEqual(hit.venom_target, (npc, 4))
+        self.assertIsNone(hit.on_land)

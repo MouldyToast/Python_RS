@@ -5,11 +5,11 @@ from inspect import getmodule
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_manager import special_attack_manager as manager
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.special_attack_registry import get_spec
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import (
@@ -85,9 +85,6 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
             "Healing Blade": "saradomin_godsword",
             "Warstrike": "bandos_godsword",
             "Ice Cleave": "zamorak_godsword",
-            "Descent of Darkness": "dark_bow",
-            "Toxic Siphon": "toxic_blowpipe",
-            "Rapid Burst": "rosewood_blowpipe",
             "Division": "tonalztics_of_ralos",
             "Eviscerate": "osmumtens_fang",
             "Behead": "soulreaper_axe",
@@ -149,19 +146,85 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
         self.assertEqual(hit.damage, 0)
         self.assertIsNone(hit.on_land)
 
-    def test_blowpipe_delegates_to_existing_ranged_swing(self):
-        ctx = object()
-        server = SimpleNamespace(combat_system=SimpleNamespace(equip_ctx=ctx))
-        with (patch.object(dispatcher, "check_ammo", return_value=True),
-              patch("api.combat.combat_scripts.combat_pvn.swing_ranged", return_value=True) as swing):
-            self.attack(12926, "ranged", server)
-        swing.assert_called_once_with(
-            self.equipment, self.npc_combat, self.player, self.player.combat,
-            self.npc, 100, equip_ctx=ctx, pipe_special=True,
-        )
+    def test_manual_cast_and_energy_denial_precede_ranged_special_gates(self):
+        for item in (11235, 28688, 31583):
+            with self.subTest(item=item), patch.object(dispatcher, "_msg") as message:
+                self.player.worn[WEARPOS_RIGHTHAND] = (item, 1)
+                state = self.player.combat
+                args = (None, self.equipment, self.npc_combat, self.player, state, self.npc, "magic", 100)
+                self.varps.update({300: 0, 301: 1})
+                state.cast_spell = 5
+                self.assertIsNone(dispatcher.try_spec_attack(*args))
+                message.assert_not_called()
+                self.assertEqual(self.varps[301], 1)
+                state.cast_spell = None
+                self.assertFalse(dispatcher.try_spec_attack(*args))
+                message.assert_called_once_with(self.player, "You don't have enough power left.")
+                self.assertEqual(self.varps[301], 0)
+                self.assertFalse(state.pending_hits)
+
+    def test_failed_ranged_special_gate_preserves_energy_and_activation(self):
+        for item in (11235, 12926, 28688, 31583):
+            with self.subTest(item=item), patch("api.combat.combat_manager.ranged_ammo._msg"), \
+                    patch("content.combat.specials.dark_bow._msg"):
+                self.player.worn[WEARPOS_RIGHTHAND] = (item, 1)
+                self.player.worn[WEARPOS_QUIVER] = (882, 1)
+                self.assertFalse(dispatcher.try_spec_attack(
+                    None, self.equipment, self.npc_combat, self.player, self.player.combat,
+                    self.npc, "ranged", 100))
+                self.assertEqual((self.varps[300], self.varps[301]), (1000, 1))
+                self.assertEqual(self.player.worn[WEARPOS_QUIVER], (882, 1))
+                self.assertFalse(self.player.combat.pending_hits)
+
+    def test_dark_bow_bh_bounds_and_cross_floor_arrival(self):
+        self.npc.cur_x = 3207
+        self.npc.level = 1
+        self.npc_combat._pvn_ranged_max_hit = Mock(get_max_hit=Mock(return_value=80))
+        self.npc_combat._pvn_ranged_accuracy = Mock()
+        module = "content.combat.specials.dark_bow."
+        for ammo, floor, maximum in ((882, 7, 80), (11212, 10, 48)):
+            with self.subTest(ammo=ammo), ExitStack() as patches:
+                self.varps.update({300: 1000, 301: 1})
+                self.player.combat = CombatState()
+                self.player.worn[WEARPOS_QUIVER] = (ammo, 2)
+                for name in ("_broadcast_proj_anim", "_send_player_spotanim", "_send_npc_spotanim",
+                             "_play_player_anim", "_play_npc_anim", "_area_sound_at", "_synth_sound", "add_ranged_xp"):
+                    patches.enter_context(patch(module + name))
+                patches.enter_context(patch("api.player_output.output._send_inv"))
+                patches.enter_context(patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0))
+                roll = patches.enter_context(patch(module + "random.randint", return_value=80))
+
+                def accuracy(*args):
+                    self.assertEqual((self.varps[300], self.varps[301]), (450, 1))
+                    self.assertIsNone(self.player.worn[WEARPOS_QUIVER])
+                    return next(results)
+
+                results = iter((False, True))
+                self.npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = accuracy
+                hits = self.attack(27853, "ranged")
+                roll.assert_called_once_with(floor, 80)
+                self.assertEqual([(hit.damage, hit.delay) for hit in hits], [(floor, 4), (maximum, 6)])
+
+    def test_dark_bow_release_excludes_archer_but_impacts_include_them(self):
+        from api.player_output.output import _area_sound_at
+        from content.combat.specials.dark_bow import play_target_doublefire
+
+        listener = SimpleNamespace(cur_x=3202, cur_z=3205, cur_level=0)
+        distant = SimpleNamespace(cur_x=3217, cur_z=3205, cur_level=0)
+        with (patch("api.player_output.output._observers_of", return_value=(self.player, listener, distant)),
+              patch("engine.game.loc_world._send_sound_area_to") as sound):
+            play_target_doublefire(self.player, self.npc)
+            play_target_doublefire(self.player, self.npc, single=True)
+            _area_sound_at(self.player, 3737, 10, delay=81, target=self.npc)
+        self.assertEqual(sound.call_args_list, [
+            call(listener, 3731, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),
+            call(listener, 3734, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),
+            call(self.player, 3737, 3201, 3205, 0, range_tiles=10, delay=81, drop_off=0),
+            call(listener, 3737, 3201, 3205, 0, range_tiles=10, delay=81, drop_off=0),
+        ])
 
     def test_rosewood_delegates_with_rapid_burst_spec(self):
-        with (patch.object(dispatcher, "check_ammo", return_value=True),
+        with (patch("content.combat.specials.rosewood_blowpipe.check_ammo", return_value=True),
               patch("api.combat.combat_scripts.combat_pvn.swing_ranged", return_value=True) as swing):
             self.attack(31583, "ranged")
         swing.assert_called_once_with(

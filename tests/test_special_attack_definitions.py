@@ -43,6 +43,10 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
 
     def test_registered_methods_supply_both_dispatch_and_tab_costs(self):
         expected = {
+            "dark_bow": ("Descent of Darkness", dict.fromkeys(
+                (11235, 12765, 12766, 12767, 12768, 20408, 27853, 29599, 29611), 550)),
+            "toxic_blowpipe": ("Toxic Siphon", {12926: 500, 28688: 500}),
+            "rosewood_blowpipe": ("Rapid Burst", {31583: 250}),
             "accursed_sceptre": ("Condemn", {27665: 500, 27679: 500}),
             "eye_of_ayak": ("Soul Rend", {31113: 500}),
             "eclipse_atlatl": ("Eclipse", {29000: 500, 29851: 500}),
@@ -62,7 +66,7 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
                     self.assertIs(get_for_weapon_id(item).method, method)
                     self.assertEqual(get_spec(item), (method.profile, cost))
         self.assertFalse(expected)
-        for item in (860, 14569, 10285, 16054):
+        for item in (860, 14569, 10285, 16054, 31584):
             self.assertIsNone(get_spec(item))
 
     def test_lms_copies_match_equipped_originals(self):
