@@ -1,8 +1,6 @@
 """Door and gate state. Follows TSPS Doors.plugin.js at d0aa2a861628479b101aed64be1f8954cf89e5f0."""
 
-import json
 import re
-from pathlib import Path
 from typing import NamedTuple
 
 from engine.game.loc_world import _send_synth_sound
@@ -10,8 +8,9 @@ from engine.game.movement import force_walk, telejump
 from engine.game.player_queue import is_delayed
 from engine.game.step_validator import can_travel
 
-CATALOG = json.loads(Path(__file__).with_name("door_catalog.json").read_text(encoding="utf-8"))
-DOOR_NAMES = frozenset(CATALOG["names"])
+from .door_catalog import DOOR_DATA, DOOR_NAMES
+from .legacy_door_pairs import DOUBLE_DOOR_PAIRS, OPEN_VARIANTS, PICKET_GATE_PAIRS
+
 DOOR_NAME_PATTERN = re.compile(r"\b(?:doors?|doorway|gates?)\b", re.IGNORECASE)
 OFFSETS = ((-1, 0), (0, 1), (1, 0), (0, -1))
 LEFT_FACES = (3, 0, 1, 0)
@@ -32,76 +31,6 @@ WOODEN_CLOSE_OFFSETS = (
 )
 WOODEN_PARTNER_OFFSETS = ((0, 1), (0, -1), (1, 0), (-1, 0),
                           (-1, -1), (-1, 1), (1, -1), (1, 1))
-
-# Existing Python_RS mappings cover locs outside the TSPS catalog, including
-# non-door Open/Close content that uses this same interaction path.
-DOOR_PAIRS = {
-    2827: 2828,     # shuttanothchest2 → opentanothchest1 (mismatched suffix number)
-    3270: 3271,     # cavewitch_door → witchdoor (different name root)
-    9563: 9564,     # prisonbarsdoor_locked → prisonbarsdoor_open (_locked not standard)
-    11777: 11778,   # fai_varrock_door_taller → fai_varrock_poor_door_open (name mismatch)
-    14752: 14753,   # wild_doubledoor_r → wild_doubledoor_open_l (r→open_l)
-    134: 135,       # haunteddoorl → haunteddoorr (left/right, not open/close)
-    883: 23918,     # rustic_fencegate_l → rustic_openfencegate_l (infix "open")
-    # ── metal gates: closed → open (model_1509 + model_1511) ──
-    # Hardcoded because the consecutive-ID matcher cross-wires L/R:
-    # e.g. 1569 (metalgateclosedr, RIGHT) +2→ 1571 (metalgateopenl, LEFT)
-    # passes the 3-char name-root check ("met"=="met") and poisons
-    # DOOR_PAIRS_REVERSE[1571] with a RIGHT closed_id. The close handler
-    # then fires closeRightDoor instead of closeLeftDoor → wrong position.
-    # All 56 variants share the same open pair (1571 left / 1572 right).
-    89: 1571, 94: 1571, 1568: 1571, 1600: 1571, 1727: 1571, 2039: 1571,
-    2058: 1571, 2115: 1571, 2154: 1571, 2200: 1571, 2255: 1571, 2259: 1571,
-    2391: 1571, 2432: 1571, 2673: 1571, 2814: 1571, 2865: 1571, 3506: 1571,
-    6451: 1571, 9717: 1571, 9719: 1571, 11721: 1571, 23552: 1571, 37948: 1571,
-    37953: 1571, 39657: 1571, 44050: 1571, 44052: 1571,
-    90: 1572, 95: 1572, 1569: 1572, 1601: 1572, 1728: 1572, 2041: 1572,
-    2060: 1572, 2116: 1572, 2155: 1572, 2199: 1572, 2256: 1572, 2260: 1572,
-    2392: 1572, 2433: 1572, 2674: 1572, 2815: 1572, 2866: 1572, 3507: 1572,
-    6452: 1572, 9718: 1572, 9720: 1572, 11722: 1572, 23554: 1572, 37952: 1572,
-    37954: 1572, 39658: 1572, 44051: 1572, 44053: 1572,
-}
-
-DOUBLE_DOOR_LEFT_TO_RIGHT = {
-    # ── metal gates (model_1509 + model_1511) ──
-    # These swing in opposite directions (left +3, right +1) = double door,
-    # NOT picket gate (+3 both). 8 moved from GATE table + 21 new.
-    89: 90, 94: 95, 1568: 1569, 1600: 1601, 1727: 1728,
-    2039: 2041, 2058: 2060, 2115: 2116, 2154: 2155, 2200: 2199,
-    2255: 2256, 2259: 2260, 2391: 2392, 2432: 2433, 2673: 2674,
-    2814: 2815, 2865: 2866, 3506: 3507, 6451: 6452,
-    9717: 9718, 9719: 9720, 11721: 11722, 23552: 23554,
-    26081: 26082,  # kr_camelot_metalgate (model_27467)
-    37948: 37952, 37953: 37954, 39657: 39658,
-    44050: 44051, 44052: 44053,
-    # ── double doors ──
-    777: 553, 1513: 1511, 1521: 1524, 1522: 1525, 1551: 1549, 1586: 1584, 1732: 1733,
-    2011: 2012, 2048: 2049, 2102: 2104, 2416: 5667, 2546: 2548, 2624: 2625,
-    3334: 3333, 3782: 3783, 3785: 3786, 4629: 4633, 4631: 4632, 4963: 4964,
-    5453: 5454, 6238: 6240, 8738: 8739, 9038: 9039, 10262: 10264, 11621: 11620,
-    12349: 12350, 13006: 13007, 13100: 13101, 14751: 14752, 17091: 17093,
-    17911: 17912, 18415: 18414, 20698: 20679, 20838: 20837, 21507: 21505,
-    22435: 22437, 24059: 24064, 24060: 24062, 24306: 24309, 24565: 24567,
-    25526: 25527, 25595: 25594, 25638: 25640, 25708: 25710, 25748: 25750,
-    25788: 25790, 25804: 25806, 25814: 25813, 25825: 25827, 26115: 26114,
-    30387: 30388, 32404: 32405, 32406: 32407, 33572: 33570, 37937: 37938,
-    37963: 37964, 39251: 39253, 42116: 42118, 42124: 42126, 48254: 48255,
-    48258: 48259, 48266: 48267, 48724: 48725, 52594: 52597, 52604: 52607,
-    53101: 53100, 56158: 56159, 56509: 56507, 56632: 56634, 60222: 60221,
-    61336: 61337, 61338: 61339,
-}
-GATE_LEFT_TO_RIGHT = {
-    # ── fence gates (model_966 + model_967 + model_968) ──
-    166: 167, 883: 23917, 1558: 1560, 1730: 1731, 2261: 2262, 2438: 2439,
-    3725: 3726, 4311: 4312, 8810: 8811, 9470: 9708, 30165: 30166, 44920: 44921,
-    # ── rustic gates (model_7371) ──
-    1561: 1562, 12816: 12817, 12986: 12987, 20847: 20848,
-    # ── other gate families (non-metal, kept from original table) ──
-    12045: 12047, 12723: 12725, 15510: 15512, 15514: 15516,
-    20046: 20045, 21403: 21405, 24560: 24561,
-    29487: 29486, 29489: 29488, 31954: 31953,
-    44036: 44038, 44042: 44043,
-}
 
 class Loc(NamedTuple):
     id: int
@@ -128,46 +57,44 @@ def _wall_loc(entry):
     return Loc(loc_id, x, z, level, shape[0] if shape else 0, angle)
 
 
-VARROCK_GATE = CATALOG["varrockGate"]
+VARROCK_GATE = DOOR_DATA["varrockGate"]
 VARROCK_CLOSED = tuple(map(_wall_loc, VARROCK_GATE["closed"]))
 VARROCK_OPEN = tuple(map(_wall_loc, VARROCK_GATE["opened"]))
 
 
 class DoorMechanics:
-    def __init__(self, world, defs, legacy_pairs, bus, *, play_area_sound):
+    def __init__(self, world, defs, catalog, legacy_pairs, bus, *, play_area_sound):
         self.world = world
         self.defs = defs
         self.bus = bus
         self.play_area_sound = play_area_sound
         self.open_doors = {}
-        self.closed_to_open = dict(CATALOG["closedToOpen"])
-        self.open_to_closed = dict(CATALOG["openToClosed"])
-        for pairs in (DOOR_PAIRS, legacy_pairs):
+        self.catalog = catalog
+        self.closed_to_open = catalog.closed_to_open.copy()
+        self.open_to_closed = catalog.open_to_closed.copy()
+        for pairs in (OPEN_VARIANTS, legacy_pairs):
             for closed_id, open_id in pairs.items():
                 if closed_id not in self.closed_to_open and closed_id not in self.open_to_closed:
                     self.closed_to_open[closed_id] = open_id
                     self.open_to_closed.setdefault(open_id, closed_id)
-        self.open_in_place = set(CATALOG["inPlace"])
-        self.open_on_own_tile = set(CATALOG["ownTile"])
-        self.excluded = set(CATALOG["excluded"])
-        self.double_families = dict(CATALOG["doubleFamilies"])
-        self.double_partners = dict(CATALOG["doublePartners"])
-        self.same_wall = set(CATALOG["sameWall"])
-        self.double_open_ids = dict(CATALOG["doubleOpenIds"])
-        self.double_open_roles = dict(CATALOG["doubleOpenRoles"])
+        self.open_in_place = set(DOOR_DATA["inPlace"])
+        self.excluded = set(DOOR_DATA["excluded"])
+        self.double_open_roles = dict(DOOR_DATA["doubleOpenRoles"])
         self.wooden_gates = {}
-        for gate in CATALOG["wooden"]:
+        for gate in DOOR_DATA["wooden"]:
             for leaf in gate:
                 self.wooden_gates.setdefault(leaf, gate)
-        self.composite = dict(CATALOG["composite"])
-        self.sounds = dict(CATALOG["sounds"])
-        self.locked = {loc_id for entry in CATALOG["locked"] for loc_id in entry["ids"]}
+        self.composite = dict(DOOR_DATA["composite"])
+        self.sounds = dict(DOOR_DATA["sounds"])
+        self.locked = {loc_id for entry in DOOR_DATA["locked"] for loc_id in entry["ids"]}
         self.legacy_doubles = {
-            leaf: partner for left, right in DOUBLE_DOOR_LEFT_TO_RIGHT.items()
+            leaf: partner for left, right in DOUBLE_DOOR_PAIRS
             for leaf, partner in ((left, right), (right, left))
+            if leaf not in catalog.double_families
         }
         self.legacy_gates = {
-            leaf: (left, right) for left, right in GATE_LEFT_TO_RIGHT.items() for leaf in (left, right)
+            leaf: (left, right) for left, right in PICKET_GATE_PAIRS for leaf in (left, right)
+            if leaf not in catalog.double_families and leaf not in self.wooden_gates
         }
 
     def _live_loc(self, loc_id, x, z, level):
@@ -320,25 +247,22 @@ class DoorMechanics:
         if partner is None:
             return None
         hinge, extension = (clicked, partner) if from_hinge else (partner, clicked)
+        return (hinge, extension), self._move_gate(hinge, extension, hinge_id, extension_id, opening), opening
+
+    @staticmethod
+    def _move_gate(hinge, extension, hinge_id, extension_id, opening):
         offsets = WOODEN_OFFSETS if opening else WOODEN_CLOSE_OFFSETS
         hinge_offset, extension_offset, face = offsets[hinge.angle]
-        opened_hinge = hinge.moved(hinge_id, hinge_offset, face)
-        opened_extension = hinge.moved(extension_id, extension_offset, face)._replace(shape=extension.shape)
-        return (hinge, extension), (opened_hinge, opened_extension), opening
+        return (hinge.moved(hinge_id, hinge_offset, face),
+                hinge.moved(extension_id, extension_offset, face)._replace(shape=extension.shape))
 
     def _double_door(self, clicked, visible_id):
-        family = self.double_families.get(visible_id)
-        candidates = self.double_partners.get(visible_id)
-        if family and not candidates:
-            dx, dz = LEFT_OFFSETS[clicked.angle]
-            delta = 3 if clicked.angle == 3 else -3
-            partner = self._partner(clicked, (visible_id + delta,), ((dx, dz),))
-            if partner is None:
-                partner = self._partner(clicked, (visible_id - delta,), ((-dx, -dz),))
+        family = self.catalog.double_families.get(visible_id)
+        if family:
+            partner = self._catalog_double_partner(clicked, visible_id, family)
         else:
             legacy = self.legacy_doubles.get(visible_id)
-            partner = self._partner(clicked, candidates or ((legacy,) if legacy else ()),
-                                    OFFSETS, same_wall=visible_id in self.same_wall or not family)
+            partner = self._partner(clicked, (legacy,), OFFSETS, same_wall=True) if legacy else None
         if partner is None:
             return None
         dx, dz = LEFT_OFFSETS[clicked.angle]
@@ -351,18 +275,33 @@ class DoorMechanics:
             if role_ids:
                 open_id = role_ids[0 if leaf == clicked else 1]
             elif family:
-                open_id = self.double_open_ids.get(closed_id, closed_id + 1)
+                open_id = self.catalog.double_open_ids.get(closed_id, closed_id + 1)
             else:
                 open_id = self.closed_to_open.get(closed_id)
                 if open_id is None:
                     return None
-            offset = (0, 0) if closed_id in self.open_on_own_tile else OFFSETS[leaf.angle]
+            offset = (0, 0) if closed_id in self.catalog.own_tile else OFFSETS[leaf.angle]
             opened.append(leaf.moved(open_id, offset, faces[leaf.angle]))
         return (left, right), tuple(opened)
 
+    def _catalog_double_partner(self, clicked, visible_id, family):
+        # TSPS first discovers one adjacent member of the family, then resolves
+        # that pair by the special partner list or the face-specific ID offset.
+        partner = self._partner(clicked, family, OFFSETS, same_wall=visible_id in self.catalog.same_wall)
+        if partner is None:
+            return None
+        if partner.id in self.catalog.double_partners.get(visible_id, ()):
+            return partner
+        dx, dz = LEFT_OFFSETS[clicked.angle]
+        delta = 3 if clicked.angle == 3 else -3
+        relative = (partner.id - clicked.id, partner.x - clicked.x, partner.z - clicked.z)
+        if relative in ((delta, dx, dz), (-delta, -dx, -dz)):
+            return partner
+        return None
+
     def _legacy_picket(self, clicked, visible_id):
         pair = self.legacy_gates.get(visible_id)
-        if pair is None or visible_id in self.wooden_gates:
+        if pair is None:
             return None
         left_id, right_id = pair
         from_left = visible_id == left_id
@@ -372,9 +311,7 @@ class DoorMechanics:
         if partner is None or left_open is None or right_open is None:
             return None
         left, right = (clicked, partner) if from_left else (partner, clicked)
-        hinge_offset, extension_offset, angle = WOODEN_OFFSETS[left.angle]
-        return (left, right), (left.moved(left_open, hinge_offset, angle),
-                               left.moved(right_open, extension_offset, angle))
+        return (left, right), self._move_gate(left, right, left_open, right_open, True)
 
     def _mapped_door(self, session, clicked, visible_id, option, approach):
         opening = option != "close" and visible_id in self.closed_to_open
@@ -384,8 +321,9 @@ class DoorMechanics:
         next_id = self.closed_to_open[closed_id] if opening else closed_id
         in_place = closed_id in self.open_in_place
         definition = self.defs.get(closed_id)
-        own_tile = (in_place or closed_id in self.open_on_own_tile
-                    or (definition is not None and definition.sym_name.endswith("_reverse")))
+        own_tile = (in_place or closed_id in self.catalog.own_tile
+                    or (closed_id not in self.catalog.closed_to_open and definition is not None
+                        and definition.sym_name.endswith("_reverse")))
         offset_angle = (clicked.angle + (clicked.shape == 9) + (not opening)) & 3
         offset = OFFSETS[offset_angle] if clicked.shape in (0, 9) and not own_tile else (0, 0)
         angle = clicked.angle if in_place else (clicked.angle + (1 if opening else -1)) & 3

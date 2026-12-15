@@ -4,7 +4,7 @@ content/generic/locs/loc_pairs.py — loc pair discovery library.
 NOT a plugin — pure discovery + classification, consumed by three
 plugins that each own one concern:
 
-  doors.py        door bucket      → merged into door_mechanics.DOOR_PAIRS
+  doors.py        door bucket      → fallback after the TSPS door catalog
   ladders.py      climb bucket     → runtime cross-area partner check
   transitions.py  transition bucket → keyed Enter/Exit/Pull handlers
 
@@ -336,8 +336,8 @@ def _classify_doors(loc_defs, pairs):
     (closed door has op1=Open; open door has op1=Close/Climb-down).
     Falls back to name conventions.  The raw dict holds both
     directions of each pair, so the dict comprehension dedupes
-    naturally — the hardcoded-entry skip happens at merge time in
-    doors.py (this module doesn't import door_mechanics).
+    naturally. DoorMechanics merges these pairs after its TSPS catalog
+    and explicit compatibility mappings.
     """
     door_pairs = {}
     for loc_id, partner_id in pairs.items():
@@ -390,8 +390,7 @@ _cache = None
 def get_pairs(server):
     """Build (once) and return the classified pair sets.
 
-    door_pairs:       {closed_id: open_id} — doors.py merges into
-                      door_mechanics.DOOR_PAIRS
+    door_pairs:       {closed_id: open_id} — door compatibility fallback
     climb_pairs:      {loc_id: partner_id} for locs with an UP/DOWN op
                       on slots 1-3 — ladders.py consults at handler
                       fire time for cross-area detection

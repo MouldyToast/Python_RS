@@ -27,6 +27,14 @@ class LocationCollisionDecoderTests(unittest.TestCase):
                     "break_route_finding": True, "force_approach_flags": 13,
                 })
 
+    def test_model_groups_follow_tsps_precedence(self):
+        typed = b"\x01\x02\x00\x02\x00\x00\x03\x04"
+        untyped = b"\x05\x02\x00\x03\x00\x04"
+        wide = b"\x07\x02\x00\x01\x00\x03\x00\x00\x00\x04"
+        self.assertEqual(_decode_loc_type(typed + untyped + b"\x00")["models"], ((2,), (3,)))
+        self.assertEqual(_decode_loc_type(untyped + typed + b"\x00")["models"], ((3, 4),))
+        self.assertEqual(_decode_loc_type(typed + wide + b"\x00")["models"], ((65539, 4),))
+
     def test_multiloc_widths_explicit_defaults_and_null_variants(self):
         from api.parsers.multiloc_builder import build_multiloc_table
         from engine.interact.interaction_dispatcher import InteractionDispatcher

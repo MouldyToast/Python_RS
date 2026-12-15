@@ -1,9 +1,11 @@
 """Register the door operation and route hooks."""
 
+from api.parsers.sym_resolve import load_sym_names
 from api.player_output.output import _observers_of
 from api.script.script_dsl import on_op_loc_generic
 from engine.events.event_bus import PluginScript
 
+from .door_catalog import DoorCatalog
 from .door_mechanics import DoorMechanics, handle_door_operation
 from .loc_pairs import get_pairs
 
@@ -14,7 +16,10 @@ class DoorPairScript(PluginScript):
             viewers = _observers_of(loc.x, loc.z, loc.level)
             server.loc_world.play_loc_sound(loc.x, loc.z, loc.level, sound, viewers, radius)
 
-        doors = DoorMechanics(server.loc_world, server.entity_defs.locs,
+        world = server.loc_world
+        symbols = load_sym_names(server.entity_defs.path, "loc.sym")
+        catalog = DoorCatalog(world.loc_types, symbols)
+        doors = DoorMechanics(world, server.entity_defs.locs, catalog,
                               get_pairs(server).door_pairs, bus, play_area_sound=play_area_sound)
         server.interactions.door_mechanics = doors
         bus.subscribe_unbound("loc_route", doors.route)

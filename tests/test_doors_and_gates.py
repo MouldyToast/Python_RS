@@ -1,5 +1,7 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from hashlib import sha256
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -25,7 +27,7 @@ from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
-from tools.browser_test_config import TEST_CACHE
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 from web.cache_transport import validate_cache
 
 
@@ -55,7 +57,14 @@ class DoorAndGateTests(unittest.TestCase):
             self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types())
             self.world.loc_angles = self.map_loader.loc_angles
         else:
-            self.world = LocWorld(CollisionFlagMap(), {})
+            palace_locs = {
+                loc_id: {"name": self.defs.locs[loc_id].name, "models": ((15236,),),
+                         "ops": self.defs.locs[loc_id].ops,
+                         "width": 1, "length": 1, "block_walk": 2, "block_range": True,
+                         "break_route_finding": False}
+                for loc_id in (PALACE_DOOR.id, PALACE_DOOR.id + 1)
+            }
+            self.world = LocWorld(CollisionFlagMap(), palace_locs)
             self.map_loader = SimpleNamespace(collision=self.world.collision, find_path=Mock(return_value=[]))
         self.dispatcher.loc_world = self.world
         if self.cache:
@@ -139,6 +148,35 @@ class DoorAndGateTests(unittest.TestCase):
         for loc in locs:
             self.assertEqual(self.world.live_loc_is(loc.x, loc.z, loc.level, loc.id),
                              (loc.shape, loc.angle), loc)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_catalog_matches_tsps_on_cache_2796(self):
+        catalog = self.doors.catalog
+        mappings = [
+            sorted(catalog.closed_to_open.items()),
+            sorted(catalog.open_to_closed.items()),
+            sorted(catalog.double_families.items()),
+            sorted(catalog.double_partners.items()),
+            sorted(catalog.double_open_ids.items()),
+            sorted(catalog.same_wall),
+            sorted(catalog.own_tile),
+        ]
+        # TSPS d0aa2a86 buildDoorCatalog() over revision 243 cache 2796.
+        digest = sha256(json.dumps(mappings, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(digest, "58a1fa2cf58e11186b3beb66a10f07b604b605216922aa03e5124711f05c5a4c")
+
+    def test_double_pair_uses_the_first_adjacent_family_member(self):
+        left, right = METAL_GATE
+        world = self.world
+        # Geometry from the TSPS family search. A second copy of the clicked
+        # leaf sits west, the first direction probed by Doors.plugin.js.
+        decoy = left._replace(x=left.x - 1)
+        for loc in (left, right, decoy):
+            world.loc_angles[loc.x, loc.z, loc.level, loc.id] = (loc.shape, loc.angle)
+        family = self.doors.catalog.double_families[left.id]
+        self.assertIsNone(self.doors._catalog_double_partner(left, left.id, family))
+        world.loc_angles.pop((decoy.x, decoy.z, decoy.level, decoy.id))
+        self.assertEqual(self.doors._catalog_double_partner(left, left.id, family), right)
 
     def test_metal_gate_restores_its_own_ids_on_manual_and_timed_close(self):
         for gate in (METAL_GATE, REVERSED_METAL_GATE):

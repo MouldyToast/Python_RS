@@ -140,6 +140,7 @@ def _decode_loc_type(data, selectors=None):
     break_route_finding = False
     force_approach_flags = 0
     name = None
+    models = None
     ops = {}
     multiloc = None
 
@@ -150,8 +151,18 @@ def _decode_loc_type(data, selectors=None):
             break
         elif code in (1, 5, 6, 7):
             count = data[pos]; pos += 1
-            model_id_size = 4 if code in (6, 7) else 2
-            pos += count * (model_id_size + (code in (1, 6)))
+            wide = code in (6, 7)
+            model_id_size = 4 if wide else 2
+            typed = code in (1, 6)
+            stride = model_id_size + typed
+            end = pos + count * stride
+            # TSPS LocType keeps the first short model list. Wide opcodes
+            # replace it. Preserve the model grouping for catalog matching.
+            if count and (wide or models is None):
+                ids = tuple(int.from_bytes(data[i:i + model_id_size], "big", signed=wide)
+                            for i in range(pos, end, stride))
+                models = tuple((model_id,) for model_id in ids) if typed else (ids,)
+            pos = end
         elif code == 2:
             end = data.index(0, pos)
             name = data[pos:end].decode("cp1252", errors="replace")
@@ -296,7 +307,7 @@ def _decode_loc_type(data, selectors=None):
         "block_range": block_range,
         "break_route_finding": break_route_finding,
         "force_approach_flags": force_approach_flags,
-        "name": name, "ops": ops, "multiloc": multiloc,
+        "name": name, "models": models, "ops": ops, "multiloc": multiloc,
     }
 
 
