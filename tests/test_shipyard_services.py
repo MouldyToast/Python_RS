@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
+from api.sailing.boat_shop import BoatStock
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import (
     _SLOT_OWNED, boat_slot_varbit, stored_boat_hp_varbit,
@@ -42,7 +43,10 @@ class ShipyardServiceTests(unittest.TestCase):
                 set_varp=self.varps.__setitem__,
             ),
         )
-        self.server = SimpleNamespace(sailing_hull_keel_definitions=object())
+        self.server = SimpleNamespace(
+            sailing_hull_keel_definitions=object(),
+            sailing_boat_stock=(BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),),
+        )
         self.inventory = get_inv(self.session, INV_INVENTORY)
         self.inventory[0] = (shop.OBJ_COINS, 2 * shop.REPAIR_COST)
         stack = self.enterContext(ExitStack())
@@ -56,7 +60,6 @@ class ShipyardServiceTests(unittest.TestCase):
         stack.enter_context(patch("api.player_output.output._synth_sound"))
         self.fitted = stack.enter_context(patch.object(
             shop, "fitted_hull_keel", return_value=SimpleNamespace(hitpoints=25)))
-        stack.enter_context(patch.object(shop, "_BOAT_STOCK", [(1, 0, 2, 10, 100, "Fixture")]))
         stack.enter_context(patch("content.skills.sailing.sailing_defs.resolve_boat_type",
                                   return_value=self.model))
         stack.enter_context(patch.object(shop, "if_open_main_side_pair",
@@ -115,6 +118,20 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 99))
         self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+
+    def test_shop_selection_and_price_follow_loaded_stock_order(self):
+        first = BoatStock(8, 2, 11, 12, 10, 75, "First", 3, 1, 4)
+        second = BoatStock(7, 0, 13, 14, 10, 125, "Second", 2, 0, 1)
+        self.server.sailing_boat_stock = (first, second)
+        self.open_shop()
+        shop._handle_omnishop_list_click(self.session, op=1, sub=12)
+        self.assertIn("Size: Second", shop.run_client_script.call_args.args[-2])
+        self.assertIn("Player capacity: 2", shop.run_client_script.call_args.args[-2])
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 125))
+        self.assertEqual(self.bits[shop._BOAT_TYPE_VBS[0]], 0)
+        shop._handle_omnishop_close(self.session)
+        self.assertEqual(self.session._boat_shop_stock, ())
 
     def test_stale_repair_context_and_invalid_choices_do_not_charge(self):
         confirm = self.confirm()

@@ -93,6 +93,33 @@ class PackedAppearanceTableTests(unittest.TestCase):
         for row_id, widgets in data.sidepanel_widgets.items():
             self.assertEqual(widgets, tuple(value for value, in data.sidepanels.field(row_id, 0).values))
 
+    def test_authored_hotspot_positions_and_facings_match_packed_layout(self):
+        from content.skills.sailing.sailing_defs import BOAT_TYPES
+        from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
+        from api.sailing.facility_definitions import load_sailing_facility_definitions
+
+        boats = load_sailing_boat_definitions(self.db)
+        facilities = load_sailing_facility_definitions(self.db, boats)
+        rows = {row.id: row for row in self.db.get_rows(166)}
+        self.assertEqual(sum(len(boat.hotspots) for boat in BOAT_TYPES.values()), 21)
+        for key, boat in BOAT_TYPES.items():
+            row = rows[boats[BOAT_TYPE_IDS[key]].row_id]
+            packed = self.db.require_column(row, 32, (22, 0, 0, 74))
+            self.assertEqual(len(packed), len(boat.hotspots))
+            for index, (coord, facing, side, row_id) in enumerate(packed):
+                with self.subTest(boat=key, index=index):
+                    hotspot = boat.hotspots[index]
+                    self.assertEqual((hotspot.index, hotspot.x, hotspot.z,
+                                      hotspot.level, hotspot.facing),
+                                     (index, (coord >> 14) & 0x3fff, coord & 0x3fff,
+                                      coord >> 28, facing))
+                    option_row = next(row for row in self.db.get_rows(175) if row.id == row_id)
+                    self.assertEqual(facilities.options_for(key)[index],
+                                     tuple(value for value, in self.db.require_column(option_row, 2, (74,))))
+                    # Both packed side fields are retained in the audit;
+                    # the second is not interpreted as placeholder rotation.
+                    self.assertIn(side, (1, 2, 3))
+
     def test_bad_facility_and_widget_references_are_rejected(self):
         for table, col in ((FACILITY_TABLE, 8), (SIDEPANEL_TABLE, 0)):
             with self.subTest(table=table):

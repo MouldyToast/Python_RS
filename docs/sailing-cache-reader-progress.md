@@ -65,9 +65,8 @@ these changes use the installed packed groups 38/39 and the local
 
 Dock geometry and access checks still require verified supplemental
 information; the existing packed dock reader alone does not establish
-shore positions or authored access behavior. Other outstanding reader
-families in the handover are charting 154 and typed tables, and seas/hazards
-200–201. Runtime consumption of the existing readers is still pending. Do not treat prior gameplay guard
+shore positions or authored access behavior. Charting and seas/hazards readers are now covered below. Runtime
+consumption and the remaining content reader families are still pending. Do not treat prior gameplay guard
 commits as completing these reader items.
 
 Verification: `test_sailing_appearance_tables.py` and
@@ -125,3 +124,46 @@ interaction logic and supplemental data separate.
 Full retrospective audit still needed for scene/shipyard/appearance,
 catalog and runtime consumer acceptance; this initial audit only covers
 the paths listed above.
+
+## Boat shop catalog consumer and further appearance audit
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`.
+Traced `BoatShop.Sailing.js::boatOf/describe/canBuy` through
+`interface/Omnishop.plugin.js::shopOf/costRate/buyOne/clickList/clickBuy`.
+The reference resolves ordered stock and the dynamic description's boat row;
+the shared shop owns price/currency/quantity handling. Verified the
+corresponding rev-243 columns and `omnishop_cost`, `omnishop_buyprice_calc`
+and `omnishop_custom_cost` scripts.
+
+- `api/sailing/boat_shop.py` joins the shared catalog to the loaded boat
+  definitions at startup. The existing Python_RS coin-only transaction
+  supports the configured single-unit, unrestricted, flat positive price
+  rows; unsupported currency, purchase-policy or price fields fail closed
+  rather than being treated as supported general Omnishop behavior.
+- The existing shipwright open handler holds the loaded ordered catalog
+  for its modal lifetime. Select, examine and both purchase paths use
+  that same list; closing clears it. Removed the inline numeric stock
+  tuple and moved display size/capacity/facility-count values to the
+  packed reader. Existing authored description notes remain separate.
+- All three prices and saved type IDs agree with the former values.
+  The legacy raft description disagreed with packed size, player capacity
+  and facility count; the panel now takes these values from table 166.
+  Added tests for reordered synthetic stock, exact debit, and rejection
+  of invalid packed purchase policy/reference/price.
+- This is a source migration of the existing transaction, not a full
+  shared-shop port. Manager supply inventory, repair/retrieval, dock
+  delivery, ownership rules and UI packet parity remain separate.
+- Appearance/deck audit: TSPS `BoatFacilities.Sailing.js::hotspotsOf`
+  reads the table 166 hotspot tuples and projects template coordinates;
+  `Sidepanel.Sailing.js` consumes facility state and part stat values
+  rather than authoring the packed widget layouts. All 21 current
+  Python_RS hotspot positions, plane, facing, indices and option order
+  match the active packed table; regression test added. Placeholder loc
+  models, the second side field and placement rotations still require
+  their own source/consumer verification.
+- Name options: traced TSPS `SailingContent.Sailing.js::boatName` and
+  the cache's `sailing_boat_name_core` script. They use saved word indices,
+  but have distinct handling of empty/default words. Do not assume the
+  TSPS supplemental names file and the packed row defaults are identical.
+  Naming/persistence and customisation/sidepanel widget rendering remain
+  unverified. Table 183 remains schema-only.

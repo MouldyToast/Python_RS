@@ -52,6 +52,7 @@ from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
+from api.sailing.boat_shop import BOAT_SHOP_ROW
 from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
 
 from content.skills.sailing.sailing_defs import (
@@ -234,7 +235,7 @@ SYNTH_REPAIR_2_DELAY        = 15
 # -- Omnishop (boat purchase — OPNPC3 on shipwright) --
 IF_OMNISHOP_MAIN            = refs.interfaces.omnishop_main           # omnishop_main
 IF_OMNISHOP_SIDE            = refs.interfaces.omnishop_side           # omnishop_side
-DBROW_SAILING_BOAT_SHOP     = 8548          # sailing_boat_shop
+DBROW_SAILING_BOAT_SHOP     = BOAT_SHOP_ROW          # sailing_boat_shop
 
 # Rev-239 component IDs (osrs-dumps/symbols/component.sym)
 COMP_OMNISHOP_LIST          = 34            # omnishop_main:list
@@ -262,29 +263,31 @@ VP_OMNISHOP_LASTSHOP        = refs.varps.omnishop_lastshop          # omnishop_l
 _BOAT_OWNED_VBS  = [19258, 19296, 19334, 19372, 19410]
 _BOAT_TYPE_VBS   = [19259, 19297, 19335, 19373, 19411]
 
-# Boat stock data: index → (dbrow, type_id, deed_obj, level_req, cost, description)
-# type_id is the value stored in the _SLOT_TYPE varbit — NOT the dbrow.
-# CS2 sailing_boat_get_type reads this value; gangplank maps {0:raft, 1:skiff, 2:sloop}.
-_BOAT_STOCK = [
-    # index 0: Raft  (type_id=0, 1,000gp)
-    (8549, 0, 31993, 1, 1000,
-     "Sailing level: 1<br>Size: Small (1x1)<br>"
-     "Player capacity: 1<br>Crew capacity: 0<br>"
-     "Facility slots: 3<br><br>"
-     "A basic raft. It's not much, but it floats."),
-    # index 1: Skiff  (type_id=1, 15,000gp)
-    (8550, 1, 31994, 15, 15000,
-     "Sailing level: 15<br>Size: Small (2x5)<br>"
-     "Player capacity: 5<br>Crew capacity: 2<br>"
-     "Facility slots: 7<br><br>"
-     "Comes with a pre-built basic cargo hold."),
-    # index 2: Sloop  (type_id=2, 200,000gp, level 50)
-    (8551, 2, 31995, 50, 200000,
-     "Sailing level: 50<br>Size: Medium (3x10)<br>"
-     "Player capacity: 10<br>Crew capacity: 5<br>"
-     "Facility slots: 13<br><br>"
-     "A sturdy vessel with plenty of room for crew and cargo."),
-]
+# Descriptive notes are authored separately from the packed stock values.
+_BOAT_SHOP_NOTES = {
+    0: "A basic raft. It's not much, but it floats.",
+    1: "Comes with a pre-built basic cargo hold.",
+    2: "A sturdy vessel with plenty of room for crew and cargo.",
+}
+
+
+def _boat_stock_description(entry):
+    fields = [
+        f"Sailing level: {entry.level_required}",
+        f"Size: {entry.size_description}",
+        f"Player capacity: {entry.player_capacity}",
+        f"Crew capacity: {entry.crew_capacity}",
+        f"Facility slots: {entry.facility_count}",
+    ]
+    note = _BOAT_SHOP_NOTES.get(entry.type_id)
+    if note:
+        fields.extend(("", note))
+    return "<br>".join(fields)
+
+
+def _boat_stock(session):
+    return getattr(session, "_boat_shop_stock", ())
+
 
 OBJ_COINS                   = 995
 OBJ_ETERNAL_BRAZIER_SCHEMATIC = 32403
@@ -1623,6 +1626,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     # Open omnishop modal pair (CS2 917 background + both subs)
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
+    session._boat_shop_stock = server.sailing_boat_stock
     session._boat_shop_open = True
 
     # Init scripts
@@ -1631,7 +1635,7 @@ def _handle_shipwright_buy(session, info, server, npc=None):
 
     # IF_SETEVENTS — rev-239 component IDs
     # List: ops 1-6 + 10 (Select, Buy-1/5/10/50, Examine), end=36 (3 items × 12 children)
-    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST, 0, 36,
+    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST, 0, len(_boat_stock(session)) * 12,
                   IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
                   IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
                   IfEvent.Op10)
@@ -1662,9 +1666,9 @@ def _omnishop_send_info(session, stock_index):
     The proc uses stock_count for "N in stock" and button visibility.
     Pass -1 for unlimited stock.
     """
-    if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
+    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
         return
-    _, _, _, _, _, desc = _BOAT_STOCK[stock_index]
+    desc = _boat_stock_description(_boat_stock(session)[stock_index])
     run_client_script(session, CS2_OMNISHOP_INFO_SETUP,
                       DBROW_SAILING_BOAT_SHOP,  # dbrow
                       -1,                        # inv (null)
@@ -1697,7 +1701,7 @@ def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
     if not _boat_shop_is_open(session):
         return
     stock_index = sub // 12 if sub >= 0 else -1
-    if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
+    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
         return
 
     if op == 1:
@@ -1707,7 +1711,7 @@ def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
         _omnishop_send_info(session, stock_index)
     elif op == 10:
         # Examine
-        _, _, _, _, _, desc = _BOAT_STOCK[stock_index]
+        desc = _boat_stock_description(_boat_stock(session)[stock_index])
         plain = desc.replace("<br>", " ").replace("<br><br>", " ")
         mes(session, plain)
     elif 2 <= op <= 5:
@@ -1731,7 +1735,7 @@ def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
     if op != 1 or not _boat_shop_is_open(session):
         return
     stock_index = session.varps.get_varp(VP_OMNISHOP_SELECTED_ID)
-    if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
+    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
         mes(session, "Please select an item first.")
         return
     _omnishop_try_buy(session, stock_index)
@@ -1739,10 +1743,11 @@ def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
 
 def _omnishop_try_buy(session, stock_index):
     """Validate and process a boat purchase."""
-    if not _boat_shop_is_open(session) or not 0 <= stock_index < len(_BOAT_STOCK):
+    if not _boat_shop_is_open(session) or not 0 <= stock_index < len(_boat_stock(session)):
         return
 
-    _, type_id, deed_obj, level_req, cost, _ = _BOAT_STOCK[stock_index]
+    entry = _boat_stock(session)[stock_index]
+    type_id, level_req, cost = entry.type_id, entry.level_required, entry.cost
 
     # Check sailing level
     stats = getattr(session, "stats", None)
@@ -1819,6 +1824,7 @@ def _handle_omnishop_close(session, **kw):
     to be safe.
     """
     session._boat_shop_open = False
+    session._boat_shop_stock = ()
     _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
     _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
     _flush_varps(session)

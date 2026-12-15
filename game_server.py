@@ -520,6 +520,7 @@ class GameServer:
         from api.instances.world_entity_scene import WorldEntityScene
         from api.sailing.appearance_tables import load_sailing_appearance_tables
         from api.sailing.boat_definitions import load_sailing_boat_definitions
+        from api.sailing.boat_shop import load_boat_stock
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
         from api.sailing.charting_tables import load_sailing_charting_tables
@@ -542,6 +543,9 @@ class GameServer:
         self.sailing_crew_tables = load_sailing_crew_tables(sailing_db)
         self.sailing_port_task_tables = load_sailing_port_task_tables(sailing_db)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
+        self.sailing_boat_stock = load_boat_stock(
+            sailing_db, self.omnishop_tables, self.sailing_boat_definitions,
+        )
         self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
         self.sailing_facility_definitions = load_sailing_facility_definitions(
             sailing_db, self.sailing_boat_definitions,

@@ -8,6 +8,7 @@ from api.cache.cache_store import CacheStore
 from api.cache.catalog_tables import read_catalog_tables
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
 from api.sailing.boat_definitions import load_sailing_boat_definitions
+from api.sailing.boat_shop import load_boat_stock
 from content.skills.sailing import sailing_shipyard as shipyard
 
 
@@ -51,17 +52,31 @@ class PackedCatalogReaderTests(unittest.TestCase):
         self.assertEqual((len(catalog.shops.rows), len(catalog.stock.rows),
                           len(catalog.currencies.rows)), (32, 337, 48))
         shop = shipyard.DBROW_SAILING_BOAT_SHOP
-        self.assertEqual(catalog.stock_by_shop[shop], tuple(row[0] for row in shipyard._BOAT_STOCK))
-        boats = {item.row_id: item for item in load_sailing_boat_definitions(db).values()}
-        for row_id, type_id, deed, level, cost, _ in shipyard._BOAT_STOCK:
-            with self.subTest(row=row_id):
-                self.assertEqual(catalog.stock.field(row_id, 0).scalar(), deed)
-                self.assertEqual(catalog.stock.field(row_id, 2).source, "row")
-                boat = boats[catalog.stock.field(row_id, 23).scalar()]
-                self.assertEqual((boat.type_id, boat.level_required), (type_id, level))
-                costs = [amount for currency, amount in catalog.costs_by_stock[row_id]
-                         if (shipyard.OBJ_COINS,) in catalog.currencies.field(currency, 0).values]
-                self.assertEqual(costs, [cost])
+        boats = load_sailing_boat_definitions(db)
+        entries = load_boat_stock(db, catalog, boats)
+        self.assertEqual(catalog.stock_by_shop[shop], tuple(entry.row_id for entry in entries))
+        self.assertEqual([(e.type_id, e.level_required, e.cost) for e in entries],
+                         [(0, 1, 1000), (1, 15, 15000), (2, 50, 200000)])
+        self.assertEqual([e.player_capacity for e in entries], [2, 5, 10])
+        self.assertEqual([e.facility_count for e in entries], [1, 7, 13])
+        for entry in entries:
+            self.assertEqual(catalog.stock.field(entry.row_id, 0).scalar(), entry.deed_id)
+            self.assertEqual(catalog.stock.field(entry.row_id, 2).scalar(), entry.display_id)
+
+        # Unknown pricing/permissions fail closed instead of charging inline
+        # values. Mutate the packed in-memory fixture, never the game cache.
+        for column, value in ((8, 500), (18, 0), (23, 999999)):
+            with self.subTest(column=column):
+                original = db._rows_by_table[40]
+                db._rows_by_table[40] = tuple(
+                    DbRow(row.id, row.table_id, {**row.columns,
+                        column: DbColumn(db.tables[40][column].types, ((value,),))})
+                    if row.id == entries[0].row_id else row for row in original)
+                try:
+                    with self.assertRaisesRegex(ValueError, "boat shop stock row"):
+                        load_boat_stock(db, read_catalog_tables(db, 39, 40, 41), boats)
+                finally:
+                    db._rows_by_table[40] = original
 
 
 if __name__ == "__main__":
