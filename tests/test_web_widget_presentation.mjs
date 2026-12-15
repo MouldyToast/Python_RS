@@ -11,44 +11,6 @@ import { WidgetInputController } from "../web/game/widgets/WidgetInputController
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { minMenuSnapshot } from "../web/rs/cs2/minimenu.js";
 
-test("the atmosphere overlay runs the cache fade script while mounted", async () => {
-    const targetUid = (161 << 16) | 1;
-    const target = {uid: targetUid, groupId: 161};
-    const groups = new Map([[161, {}]]);
-    const interfaceParents = new Map();
-    const calls = [];
-    const client = Object.assign(Object.create(OsrsClient.prototype), {
-        widgetManager: {
-            rootInterface: 161,
-            getWidgetByUid: uid => uid === targetUid ? target : undefined,
-            groups,
-            interfaceParents,
-            isDescendantOf: () => false,
-            async openSubInterface(uid, groupId, mode) {
-                const group = {groupId, widgets: new Map()};
-                groups.set(groupId, group);
-                interfaceParents.set(uid, {group: groupId, type: mode});
-                return group;
-            },
-            async closeSubInterface(uid) { interfaceParents.delete(uid); },
-        },
-        widgetTransmitProcessor: {async triggerInitialVarTransmitForGroup() {}},
-        startClientTickLoop() {},
-        async runClientScript(...args) { calls.push(args); },
-    });
-    const args = [0, 255, 0, 0, 50];
-    const fade = {action: "run_script", scriptId: 948, args};
-    await client.handleWidgetPayload(fade);
-    assert.deepEqual(calls, []);
-    await client.handleWidgetPayload({action: "open_sub", targetUid, groupId: 174, mode: 1});
-    assert.deepEqual(interfaceParents.get(targetUid), {group: 174, type: 1});
-    await client.handleWidgetPayload(fade);
-    assert.deepEqual(calls, [[948, args]]);
-    await client.handleWidgetPayload({action: "close_sub", targetUid});
-    await client.handleWidgetPayload(fade);
-    assert.deepEqual(calls, [[948, args]]);
-});
-
 test("inventory mouseover restores its primary action on Shift release without pointer movement", async () => {
     const stage = new EventTarget();
     const keyboard = new EventTarget();

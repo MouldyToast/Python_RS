@@ -44,14 +44,10 @@ class LadderScript(PluginScript):
                 if ((name in CLIMB_NAMES and action in _CLIMB_OPTIONS)
                         or ((loc_id, action) in legacy and
                             action in _LEGACY_OPTIONS)):
-                    bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(bus, name, action))
+                    bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(name, action))
 
-    def _operation(self, bus, name, action):
+    def _operation(self, name, action):
         def operate(session, dispatcher, info, **_):
-            request = dict(session=session, dispatcher=dispatcher, info=info, handled=False)
-            bus.publish_unbound("ladders:climb", request=request)
-            if request["handled"]:
-                return
             if action == "climb":
                 self._prompt(session, dispatcher, info, name)
                 return

@@ -86,9 +86,6 @@ export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
 const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
-const OVERLAY_ATMOSPHERE_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 1;
-const FADE_OVERLAY_GROUP_ID = 174;
-const FADE_OVERLAY_SCRIPT = 948;
 const CHATDEFAULT_STOPINPUT_SCRIPT = 2157;
 const CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158;
 export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
@@ -922,9 +919,7 @@ export class OsrsClient {
                         vars.setVarcInt(VARC_TOPLEVEL_PANEL, panel < 0 ? INVENTORY_TAB : panel);
                     }
                 }
-            } else if ((payload.scriptId === FADE_OVERLAY_SCRIPT &&
-                    manager.interfaceParents.get(OVERLAY_ATMOSPHERE_UID)?.group === FADE_OVERLAY_GROUP_ID) ||
-                (manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
+            } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
                 (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
                     (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 109 || payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
                         payload.scriptId === CHATDEFAULT_RESTOREINPUT_SCRIPT || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
@@ -1005,10 +1000,9 @@ export class OsrsClient {
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
-        const isFadeOverlay = target.uid === OVERLAY_ATMOSPHERE_UID && payload.groupId === FADE_OVERLAY_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isSailingWidget && !isAllSettings && !isFadeOverlay &&
+            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isSailingWidget && !isAllSettings &&
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
