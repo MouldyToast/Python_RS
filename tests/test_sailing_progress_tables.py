@@ -10,8 +10,8 @@ import unittest
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow, read_db_table
 from api.sailing.crew_tables import load_sailing_crew_tables
-from api.sailing.port_task_tables import load_sailing_port_task_tables
-from content.skills.sailing.sailing_task_defs import TASK_REWARDS
+from api.sailing.port_task_tables import (BountyDescriptor, PortTaskDescriptor, _join_reward_xp,
+                                         load_sailing_port_task_tables)
 
 
 def fixture_db(tables, rows):
@@ -39,6 +39,24 @@ class TypedIndexTests(unittest.TestCase):
         self.assertIsNone(view.scalar(12, 0, optional=True))
         with self.assertRaisesRegex(ValueError, "table 1, row 12, column 0: expected a single scalar"):
             view.integer_index(0)
+
+    def test_reward_join_validates_identity_and_preserves_unknown_bounty_xp(self):
+        courier = PortTaskDescriptor(10, 1, "Courier", 0, 1, 20, 20, 21,
+                                     ((50, 1),), BountyDescriptor(None, None, None, None, None))
+        bounty = PortTaskDescriptor(11, 2, "Bounty", 1, 1, 20, None, 21,
+                                    (), BountyDescriptor(30, 31, 60, 1, 1))
+        tasks = {1: courier, 2: bounty}
+        joined = _join_reward_xp(tasks, {"courier": [[1, 10, 78]], "bounty": []})
+        self.assertEqual(joined[1].reward_xp, 78)
+        self.assertIsNone(joined[2].reward_xp)
+        joined = _join_reward_xp(tasks, {"courier": [[1, 10, 78]], "bounty": [[30, 200]]})
+        self.assertEqual(joined[2].reward_xp, 200)
+        for rows in ([], [[1, 11, 78]], [[1, 10, 78], [1, 10, 78]], [[1, 10, 0]],
+                     [[2, 11, 78]], [[1, 10, True]]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                _join_reward_xp(tasks, {"courier": rows, "bounty": []})
+        with self.assertRaisesRegex(ValueError, "Invalid supplemental bounty reward"):
+            _join_reward_xp(tasks, {"courier": [[1, 10, 78]], "bounty": [[31, 200]]})
 
     def test_missing_port_reference_is_rejected(self):
         schema = {i: DbColumn(types) for i, types in
@@ -93,12 +111,29 @@ class PackedProgressTableTests(unittest.TestCase):
         self.assertEqual(digest(records), "101a997789e23ca9719345c5c6ba4348bfa2d058c54718064b9019df34608bcb")
         self.assertEqual(digest(boards), "97c80c9e471cee4752b73a59c4ed7dca20a83b08c6ae92ff66442dba58a0826f")
         self.assertEqual(len(data.cargo_item_ids), 441)
-        self.assertEqual(len(TASK_REWARDS), 271)
-        self.assertTrue(TASK_REWARDS.keys() <= data.by_row.keys())
         self.assertEqual(sum(obj.task_type == 0 and not obj.cargo for obj in data.by_id.values()), 2)
         self.assertEqual(sum(obj.starting_port is None for obj in data.by_id.values()), 4)
         self.assertEqual(sum(obj.cargo_port is None for obj in data.by_id.values()), 2)
         self.assertTrue({8, 9, 10}.isdisjoint(data.tasks.schema))
+
+    def test_reward_xp_joins_only_supplemental_fields_to_packed_identities(self):
+        data = load_sailing_port_task_tables(self.db)
+        courier = sorted([t.task_id, t.row_id, t.reward_xp] for t in data.by_id.values()
+                         if t.cargo_item_id is not None)
+        bounty = sorted({(t.bounty.target_alive, t.reward_xp) for t in data.by_id.values()
+                         if t.task_type == 1 and t.reward_xp is not None})
+        self.assertEqual(len(courier), 441)
+        self.assertEqual(len(bounty), 19)
+        self.assertEqual(sum(t.task_type == 1 and t.reward_xp is not None
+                             for t in data.by_id.values()), 160)
+        self.assertEqual({t.row_id for t in data.by_id.values() if t.reward_xp is None},
+                         {9264, 9265, 9170, 9233, 9239})
+        digest = hashlib.sha256(json.dumps([courier, bounty], separators=(",", ":")).encode()).hexdigest()
+        # TSPS 62775a1694d0: port-tasks.json XP and sea-combat.json bountyXp,
+        # verified by ID, DB row and packed bounty target before extraction.
+        self.assertEqual(digest, "0d280914449d14a5728330bd7a9b17fa69eb16a73e3b5f1ea27b6782d4ad80c0")
+        self.assertEqual(data.by_row[8667].reward_xp, 158)  # previously missing
+        self.assertEqual(data.by_row[8701].reward_xp, 130)  # previously wrong
 
     def test_packed_npc_and_item_references_exist_in_config_indexes(self):
         crew = load_sailing_crew_tables(self.db)

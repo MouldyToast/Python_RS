@@ -22,16 +22,15 @@ from __future__ import annotations
 from net import interface_output
 import logging
 import random
-from typing import TYPE_CHECKING, Dict, Optional
-
-if TYPE_CHECKING:
-    pass
+from typing import Dict, Optional
 
 logger = logging.getLogger("rsprox.sailing.tasks")
 
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
+from engine.game.inv import INV_INVENTORY, INV_WORN
 from api.mechanics.task_slots import TaskSlot
 from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
 from api.sailing.port_task_tables import PortTaskTables
@@ -49,8 +48,6 @@ from content.skills.sailing.sailing_task_defs import (
     MSG_TASK_ACCEPTED,
     VB_CARRYING_CARGO,
     VB_LAST_CARGO_TAKEN,
-    INV_WORN,
-    CARGO_WORN_SLOT,
     SEQ_PICKUP_TABLE,
     SYNTH_CARGO_PICKUP,
     SYNTH_CARGO_PICKUP_DELAY,
@@ -65,7 +62,6 @@ from content.skills.sailing.sailing_task_defs import (
     VB_TASKS_COMPLETED_TODAY,
     NPC_TASK_MASTER_PORT_SARIM,
     NPC_TASK_MASTER_PANDEMONIUM,
-    task_reward_xp,
 )
 from content.skills.sailing.sailing_defs import (
     DOCK_LIST,
@@ -677,7 +673,6 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         return
     task_name = task.name
     task_level = task.level_required
-    dbrow = task.row_id
     state = TaskSlot.read(session.varps, slot_vbs)
     worn = get_inv(session, INV_WORN)
     if (state.task_id != task_id or state.taken != 1
@@ -687,7 +682,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         return
     # Do not consume the task or cargo if the existing reward cannot fit.
     coins = _task_coin_reward(task_level)
-    backpack = get_inv(session, 93)
+    backpack = get_inv(session, INV_INVENTORY)
     if not inv_has_space(backpack, server, OBJ_COINS, coins):
         mes(session, "You need space in your inventory for the reward.")
         return
@@ -714,7 +709,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         session._pending_task_delivery = None
         current = TaskSlot.read(session.varps, slot_vbs)
         worn = get_inv(session, INV_WORN)
-        backpack = get_inv(session, 93)
+        backpack = get_inv(session, INV_INVENTORY)
         if (current != expected or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
                 or session.varps.get_varbit(VB_CARRYING_CARGO) != 1
                 or not inv_has_space(backpack, server, OBJ_COINS, coins)):
@@ -745,8 +740,8 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         inv_send(session, backpack)
 
         # XP reward
-        xp = task_reward_xp(dbrow)
-        if xp > 0:
+        xp = task.reward_xp
+        if xp is not None and xp > 0:
             stat_advance(session, STAT_SAILING, xp)
 
         # Clear worn slot + appearance

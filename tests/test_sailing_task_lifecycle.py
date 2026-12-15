@@ -1,11 +1,14 @@
 """Synthetic slot, board and delayed-delivery regression tests."""
 
 from contextlib import ExitStack
+import os
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from api.mechanics.task_slots import TaskSlot
+from api.stats.stats import STAT_SAILING
 from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor
 from content.skills.sailing import sailing_tasks as tasks
 from engine.game.inv import INV_INVENTORY, get_inv
@@ -17,7 +20,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.dock = SimpleNamespace(dbrow=30, name="Fixture dock")
         no_bounty = BountyDescriptor(None, None, None, None, None)
         self.task = PortTaskDescriptor(101, 10, "Fixture task", 0, 2, 30, 30, 30,
-                                       ((700, 1),), no_bounty)
+                                       ((700, 1),), no_bounty, reward_xp=17)
         self.other = PortTaskDescriptor(102, 11, "Other fixture", 0, 2, 30, 30, 30,
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
@@ -46,7 +49,6 @@ class TaskLifecycleTests(unittest.TestCase):
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
-        stack.enter_context(patch.object(tasks, "task_reward_xp", return_value=17))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
         stack.enter_context(patch.object(tasks, "_show_objectbox"))
@@ -179,7 +181,30 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
         self.assertEqual(self.backpack[0], (tasks.OBJ_COINS, 200))
         self.assertEqual(self.varps[tasks.VP_TASKS_COMPLETED], 1)
-        self.xp.assert_called_once()
+        self.xp.assert_called_once_with(self.session, STAT_SAILING, 17)
+
+    @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
+    def test_consumes_packed_identity_and_joined_reward_in_live_delivery(self):
+        from api.cache.cache_store import CacheStore
+        from api.cache.db_repository import DbRepository
+        from api.sailing.port_task_tables import load_sailing_port_task_tables
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        try:
+            catalog = load_sailing_port_task_tables(DbRepository(cache))
+        finally:
+            cache.close()
+        task = catalog.by_row[8667]  # prior XP registry omitted this task
+        dock = SimpleNamespace(dbrow=task.ending_port)
+        self.start(task_id=task.task_id, taken=1)
+        self.carry(task.cargo_item_id)
+        with patch.object(tasks, "_task_tables", catalog), patch.object(tasks, "_DOCK_BY_LEDGER", {99: dock}):
+            tasks._on_ledger_click(self.session, None, {"id": 99}, self.server)
+            commit = self.queue.call_args.args[2]
+            commit(self.session)
+            commit(self.session)
+        self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
+        self.xp.assert_called_once_with(self.session, STAT_SAILING, 158)
 
     def test_wrong_cargo_and_stale_delivery_do_not_grant_rewards(self):
         self.start(taken=1)

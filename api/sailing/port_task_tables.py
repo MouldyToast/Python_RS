@@ -1,11 +1,14 @@
 """Read-only packed task identities, referenced ports and board layouts.
 
 Keep the unique task ID separate from its DB-row ID, and preserve omitted
-fields rather than substituting zero, rewards, or gameplay rules.
+fields rather than substituting zero or gameplay rules. XP rewards are
+server-only supplemental data, joined to the validated packed identities.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
+from pathlib import Path
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository, DbTableView, read_db_table
@@ -36,6 +39,7 @@ class PortTaskDescriptor:
     ending_port: int
     cargo: tuple[tuple[int, int], ...]
     bounty: BountyDescriptor
+    reward_xp: int | None = None
 
     @property
     def cargo_item_id(self) -> int | None:
@@ -79,6 +83,37 @@ def load_ledger_loc_ids(docks, loc_types, multiloc_table):
     )
 
 
+def _join_reward_xp(by_id: dict[int, PortTaskDescriptor], supplemental: dict) -> dict[int, PortTaskDescriptor]:
+    """Join courier XP by task ID and row; bounty XP by packed living NPC.
+
+    TSPS Common.PortTasks.js, Ledger.PortTasks.js and Bounty.PortTasks.js
+    (62775a1694d0): the reward columns are not shipped in table 197.
+    Do not load a parallel task catalog or guess XP for a missing bounty.
+    """
+    courier = {}
+    for task_id, row_id, xp in supplemental["courier"]:
+        task = by_id.get(task_id)
+        if (task is None or task.row_id != row_id or task.cargo_item_id is None
+                or task_id in courier or type(xp) is not int or xp <= 0):
+            raise ValueError(f"Invalid supplemental courier reward: task {task_id}, row {row_id}")
+        courier[task_id] = xp
+    expected = {task_id for task_id, task in by_id.items() if task.cargo_item_id is not None}
+    if courier.keys() != expected:
+        raise ValueError(f"Missing supplemental courier rewards: {sorted(expected - courier.keys())}")
+
+    bounty = {}
+    targets = {task.bounty.target_alive for task in by_id.values() if task.task_type == 1}
+    for target, xp in supplemental["bounty"]:
+        if (target is None or target not in targets or target in bounty
+                or type(xp) is not int or xp <= 0):
+            raise ValueError(f"Invalid supplemental bounty reward: NPC {target}")
+        bounty[target] = xp
+
+    return {task_id: replace(task, reward_xp=(
+        bounty.get(task.bounty.target_alive) if task.task_type == 1 else courier.get(task_id)
+    )) for task_id, task in by_id.items()}
+
+
 def load_sailing_port_task_tables(db: DbRepository) -> PortTaskTables:
     tasks = read_db_table(db, TASK_TABLE, {
         0: (0,), 1: (36,), 2: (0,), 3: (0,), 4: (74,), 5: (74,), 6: (74,),
@@ -113,6 +148,10 @@ def load_sailing_port_task_tables(db: DbRepository) -> PortTaskTables:
             row_id, layout_id, layouts.field(row_id, 1).values,
             layouts.scalar(row_id, 2), layouts.scalar(row_id, 3),
         )
+
+    path = Path(__file__).resolve().parents[2] / "data" / "sailing_task_rewards.json"
+    with path.open(encoding="utf-8") as file:
+        by_id = _join_reward_xp(by_id, json.load(file))
 
     return PortTaskTables(
         tasks, layouts, MappingProxyType(by_id),
