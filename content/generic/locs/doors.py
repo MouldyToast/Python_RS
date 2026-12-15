@@ -7,7 +7,7 @@ from engine.events.event_bus import PluginScript
 
 from .door_catalog import DoorCatalog
 from .door_mechanics import DoorMechanics, handle_door_operation
-from .loc_pairs import get_pairs
+from api.locs.loc_pairs import get_pairs
 
 
 class DoorPairScript(PluginScript):

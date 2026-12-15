@@ -41,7 +41,7 @@ class ClimbLink(NamedTuple):
 
 
 def _read_links():
-    path = Path(__file__).resolve().parents[3] / "data/transports/climb_links.json"
+    path = Path(__file__).resolve().parents[2] / "data/transports/climb_links.json"
     data = json.loads(path.read_text(encoding="utf-8"))
 
     def placement(entry):

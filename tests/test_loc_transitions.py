@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from content.generic.locs.transitions import TransitionScript
-from content.generic.locs.transport_connections import destination_for, load_transitions
+from api.locs.transport_connections import destination_for, load_transitions
 from engine.events.event_bus import EventBus
 
 

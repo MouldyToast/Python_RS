@@ -1,5 +1,5 @@
 """
-content/generic/locs/loc_pairs.py — loc pair discovery library.
+api/locs/loc_pairs.py — loc pair discovery library.
 
 Compatibility pair discovery for two loc plugins:
 

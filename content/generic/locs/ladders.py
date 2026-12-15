@@ -6,10 +6,10 @@ from engine.events.event_bus import PluginScript
 from engine.game.movement import clear_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
 
-from .climb_links import (
+from api.locs.climb_links import (
     CLIMB_MESSAGES, CLIMB_NAMES, DOWN, DOWN_OPTIONS, UP, UP_OPTIONS, ClimbLinks,
 )
-from .transport_connections import destination_for, load_transitions
+from api.locs.transport_connections import destination_for, load_transitions
 
 _AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.locs)
 _STANDARD_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}

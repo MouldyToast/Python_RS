@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-_CATALOG_PATH = Path(__file__).resolve().parents[3] / "data/transports/loc_transitions.json"
+_CATALOG_PATH = Path(__file__).resolve().parents[2] / "data/transports/loc_transitions.json"
 
 
 def _distance(first, second):

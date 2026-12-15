@@ -6,9 +6,9 @@ from api.player_output.dialogs import choice_dialog
 
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
-from content.generic.locs import transport_connections as tc
+from api.locs import transport_connections as tc
 from content.generic.locs.ladders import CLIMB_OPTIONS
-from content.generic.locs.loc_pairs import (
+from api.locs.loc_pairs import (
     get_pairs, find_partner_pos, TRANSITION_ONLY_OPS,
 )
 from content.skills.agility.agility import ALL_OBSTACLES

@@ -9,9 +9,9 @@ from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT, update_multiway_indica
 from api.cache.cache_store import CacheStore
 from api.parsers.entity_defs import EntityDefs
 from config import DATA_DIR
-from content.generic.locs.climb_links import DECLARED_LINKS, UP
+from api.locs.climb_links import DECLARED_LINKS, UP
 from content.generic.locs.ladders import LadderScript
-from content.generic.locs.transport_connections import LocTransitions
+from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld, _zone_queue
 from engine.game.multiway_areas import MultiwayAreaIndex
