@@ -32,6 +32,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
+from api.mechanics.task_slots import TaskSlot
 from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
 from content.skills.sailing.sailing_task_registry import (
     TASK_REGISTRY,
@@ -192,7 +193,7 @@ def _slot_holding_task(session, task_id: int) -> Optional[int]:
     return None
 
 
-def _active_task_for_dock(session, dock_dbrow: int, field: str):
+def _active_task_for_dock(session, dock_dbrow: int, field: str, *, cargo_obj_id=None):
     """Find an active task matching a dock for pickup or delivery.
 
     field="cargo":    cargo_port match + TAKEN==0
@@ -208,9 +209,9 @@ def _active_task_for_dock(session, dock_dbrow: int, field: str):
         if task_id == 0:
             continue
         task = TASK_REGISTRY.get(task_id)
-        if task is None:
+        if task is None or task[1] != 0:
             continue
-        if task[port_idx] != dock_dbrow:
+        if task[port_idx] != dock_dbrow or (cargo_obj_id is not None and task[5] != cargo_obj_id):
             continue
         taken = session.varps.get_varbit(vbs["taken"])
         if cargo_mode and taken != 0:
@@ -308,7 +309,7 @@ def _on_chat_left_continue(session, child, sub):
 def open_task_board(session, dock: DockDef):
     """Open the task notice board for a dock."""
     from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, run_client_script, if_set_events,
+        _open_sub, SUB_MODAL, run_client_script, if_set_events, _note_open_modal,
     )
     from api.player_output.interfaces import IfEvent
 
@@ -322,11 +323,14 @@ def open_task_board(session, dock: DockDef):
     while len(board_dbrows) < TASK_BOARD_SLOTS:
         board_dbrows.append(0)
 
+    _forget_task_board(session)
+    session._task_cancel_token = None
     session._task_board_dbrows = board_dbrows
     session._task_board_dock = dock
 
     run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
     _open_sub(session, IF_NOTICEBOARD, 161, 16, SUB_MODAL, "task_board")
+    _note_open_modal(session, IF_NOTICEBOARD)
     run_client_script(session, CS2_TASK_BOARD_INIT, *board_dbrows)
     if_set_events(session, COMP_NOTICEBOARD_LIST,
                   0, TASK_BOARD_EVENTS_END, IfEvent.Op1)
@@ -339,12 +343,25 @@ def open_task_board(session, dock: DockDef):
 # TASK LIST CLICK → INFO POPUP
 # ═══════════════════════════════════════════════════════════════════
 
+def _forget_task_board(session, **_):
+    callback = getattr(session, "_task_board_callback", None)
+    if callback is not None and getattr(session, "pending_count_input", None) is callback:
+        session.pending_count_input = None
+    session._task_board_callback = None
+    session._task_board_dbrows = None
+    session._task_board_dock = None
+
+
+def _task_board_open(session):
+    return IF_NOTICEBOARD in (getattr(session, "open_modal_ifaces", ()) or ())
+
+
 def _on_task_board_click(session, op=1, sub=-1, **_):
     from api.player_output.ui_api import (
         _open_sub, SUB_OVERLAY, run_client_script,
     )
     board = getattr(session, "_task_board_dbrows", None)
-    if board is None:
+    if board is None or op != 1 or not _task_board_open(session):
         return
     task_index = sub // TASK_BOARD_WIDGET_STRIDE
     if task_index < 0 or task_index >= len(board):
@@ -360,10 +377,16 @@ def _on_task_board_click(session, op=1, sub=-1, **_):
     run_client_script(session, CS2_TASK_INFO_DRAW,
                       packed_popup, dbrow, 0, 0)
 
-    session.pending_count_input = (
-        lambda count, _s=session, _d=dbrow:
-            _on_task_accept_decline(_s, count, _d)
-    )
+    def resume(count):
+        if (getattr(session, "_task_board_callback", None) is not resume
+                or getattr(session, "_task_board_dbrows", None) is not board
+                or not _task_board_open(session)):
+            return
+        session._task_board_callback = None
+        _on_task_accept_decline(session, count, dbrow)
+
+    session._task_board_callback = resume
+    session.pending_count_input = resume
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -374,6 +397,9 @@ def _on_task_accept_decline(session, count: int, dbrow: int):
     from api.player_output.ui_api import _close_sub, mes
     from api.player_output.output import _flush_varps
 
+    board = getattr(session, "_task_board_dbrows", None)
+    if not _task_board_open(session) or board is None or dbrow not in board:
+        return
     _close_sub(session, IF_NOTICEBOARD, COMP_TASK_BOARD_POPUP[1],
                "task_info")
 
@@ -401,7 +427,7 @@ def _on_task_accept_decline(session, count: int, dbrow: int):
             return
 
         slot_vbs = TASK_SLOTS[slot_idx]
-        session.varps.set_varbit(slot_vbs["id"], task_id)
+        TaskSlot.reset(session.varps, slot_vbs, task_id)
         _flush_varps(session)
         mes(session, MSG_TASK_ACCEPTED.format(name=task[7]))
         logger.info(f"[{session.username}] Accepted '{task[7]}' "
@@ -428,18 +454,29 @@ def _show_cancel_confirm(session, task_id, task, slot_idx):
     # Close the task board before opening the chatmenu
     run_client_script(session, refs.client_scripts.toplevel_chatbox_resetbackground)  # toplevel_chatbox_resetbackground
     _close_sub(session, 161, 16, "task_board")
+    dock = getattr(session, "_task_board_dock", None)
+    _forget_task_board(session)
+    session.open_modal_ifaces = [iface for iface in session.open_modal_ifaces
+                                 if iface != IF_NOTICEBOARD]
+    token = session._task_cancel_token = object()
+    expected = TaskSlot.read(session.varps, TASK_SLOTS[slot_idx])
 
     task_name = task[7]
     title = f"Cancel port task: {task_name}?"
     options = ["Yes.", "Yes, and don't ask again.", "No."]
 
     def _on_cancel_choice(pick):
-        _handle_cancel_choice(session, pick, task_id, task_name, slot_idx)
+        if getattr(session, "_task_cancel_token", None) is not token:
+            return
+        session._task_cancel_token = None
+        if getattr(session, "open_modal_ifaces", ()):
+            return
+        _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, expected)
 
     choice_dialog(session, title, options, _on_cancel_choice)
 
 
-def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx):
+def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx, dock, expected):
     """Handle the cancel confirmation choice.
 
     pick=1: "Yes." — cancel and reopen board
@@ -449,12 +486,13 @@ def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx):
     from api.player_output.ui_api import mes
     from api.player_output.output import _flush_varps
 
+    if pick not in (1, 2, 3):
+        return
     if pick in (1, 2):
-        # Clear the slot
         slot_vbs = TASK_SLOTS[slot_idx]
-        session.varps.set_varbit(slot_vbs["id"], 0)
-        session.varps.set_varbit(slot_vbs["taken"], 0)
-        session.varps.set_varbit(slot_vbs["delivered"], 0)
+        if TaskSlot.read(session.varps, slot_vbs) != expected or expected.task_id != task_id:
+            return
+        TaskSlot.reset(session.varps, slot_vbs)
         _flush_varps(session)
 
         mes(session, MSG_TASK_CANCELLED.format(name=task_name))
@@ -464,8 +502,7 @@ def _handle_cancel_choice(session, pick, task_id, task_name, slot_idx):
         # pick=2: "don't ask again" — TODO: needs a varbit to
         # suppress future cancel confirms. For now, same as pick=1.
 
-    # Reopen the board (all three choices)
-    dock = getattr(session, "_task_board_dock", None)
+    # Reopen the original board (all three choices)
     if dock is not None:
         open_task_board(session, dock)
 
@@ -482,6 +519,13 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
 
     slot_vbs = TASK_SLOTS[slot_idx]
     cargo_obj_id = task[5]
+    state = TaskSlot.read(session.varps, slot_vbs)
+    worn = get_inv(session, INV_WORN)
+    if state.task_id != task_id or state.taken or state.delivered:
+        return
+    if session.varps.get_varbit(VB_CARRYING_CARGO) or worn[CARGO_WORN_SLOT] is not None:
+        mes(session, "You cannot pick up any cargo as your hands are full.")
+        return
 
     # Tick N+1
     session.varps.set_varbit(slot_vbs["taken"], 1)
@@ -494,7 +538,6 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
     pis = session.player_info_state
     pis.set_sequence(SEQ_PICKUP_TABLE)
 
-    worn = get_inv(session, INV_WORN)
     worn[CARGO_WORN_SLOT] = (cargo_obj_id, 1)
     inv_send(session, worn)
     _refresh_appearance(session, server)
@@ -505,6 +548,11 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
 
     # Tick N+1: objectbox — VB_BUSY cleared on continue (tick N+2)
     def _pickup_tick2(session):
+        if (TaskSlot.read(session.varps, slot_vbs).task_id != task_id
+                or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)):
+            session.varps.set_varbit(VB_BUSY, 0)
+            _flush_varps(session)
+            return
         cargo_name = _obj_display_name(server, cargo_obj_id)
         mes(session, MSG_CARGO_PICKUP.format(cargo=cargo_name))
 
@@ -626,7 +674,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
     """Execute the full cargo delivery + reward sequence."""
     from api.player_output.output import _flush_varps, _synth_sound
     from api.player_output.ui_api import mes
-    from engine.game.inv import get_inv, inv_add, inv_send
+    from engine.game.inv import get_inv, inv_add, inv_has_space, inv_send
     from engine.game.player_queue import queue_action
     from api.stats.stats import STAT_SAILING
     from api.skills.skill_xp import stat_advance
@@ -636,6 +684,20 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
     task_name = task[7]
     task_level = task[2]
     dbrow = task[0]
+    state = TaskSlot.read(session.varps, slot_vbs)
+    worn = get_inv(session, INV_WORN)
+    if (state.task_id != task_id or state.taken != 1
+            or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
+            or session.varps.get_varbit(VB_CARRYING_CARGO) != 1
+            or getattr(session, "_pending_task_delivery", None) is not None):
+        return
+    # Do not consume the task or cargo if the existing reward cannot fit.
+    coins = _task_coin_reward(task_level)
+    backpack = get_inv(session, 93)
+    if not inv_has_space(backpack, server, OBJ_COINS, coins):
+        mes(session, "You need space in your inventory for the reward.")
+        return
+    token = session._pending_task_delivery = object()
 
     # ── Tick N: face + varbits + anim ─────────────────────────────
     session.varps.set_varbit(VB_LAST_CARGO_TAKEN, 0)
@@ -650,7 +712,23 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
                  delay=SYNTH_CARGO_PICKUP_DELAY)
 
     # ── Tick N+1: reward ──────────────────────────────────────────
+    expected = TaskSlot.read(session.varps, slot_vbs)
+
     def _delivery_tick2(session):
+        if getattr(session, "_pending_task_delivery", None) is not token:
+            return
+        session._pending_task_delivery = None
+        current = TaskSlot.read(session.varps, slot_vbs)
+        worn = get_inv(session, INV_WORN)
+        backpack = get_inv(session, 93)
+        if (current != expected or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
+                or session.varps.get_varbit(VB_CARRYING_CARGO) != 1
+                or not inv_has_space(backpack, server, OBJ_COINS, coins)):
+            if current == expected:
+                session.varps.set_varbit(slot_vbs["delivered"], 0)
+            session.varps.set_varbit(VB_BUSY, 0)
+            _flush_varps(session)
+            return
         # Clear carrying state
         session.varps.set_varbit(VB_CARRYING_CARGO, 0)
 
@@ -662,18 +740,13 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
                       vp.get_varbit(VB_TASKS_COMPLETED_TODAY) + 1)
 
         # Clear slot
-        vp.set_varbit(slot_vbs["id"], 0)
-        vp.set_varbit(slot_vbs["taken"], 0)
-        vp.set_varbit(slot_vbs["delivered"], 0)
+        TaskSlot.reset(vp, slot_vbs)
         _flush_varps(session)
 
-        # Coin reward — task_level * 100 is a placeholder;
-        # TODO: capture actual coin amounts from live and replace.
-        coins = _task_coin_reward(task_level)
+        # Coin reward remains the existing placeholder formula.
         mes(session, MSG_TASK_REWARD.format(name=task_name, coins=coins))
 
         # Add coins to backpack
-        backpack = get_inv(session, 93)
         inv_add(backpack, server, OBJ_COINS, coins)
         inv_send(session, backpack)
 
@@ -756,6 +829,7 @@ def _on_ledger_click(session, dispatcher, info, server, **_):
     which maps to the dock in _DOCK_BY_LEDGER.
     """
     from api.player_output.ui_api import mes
+    from engine.game.inv import get_inv
 
     base_id = info.get("base_id", info["id"])
     dock = _DOCK_BY_LEDGER.get(base_id)
@@ -765,7 +839,10 @@ def _on_ledger_click(session, dispatcher, info, server, **_):
     carrying = session.varps.get_varbit(VB_CARRYING_CARGO) == 1
 
     if carrying:
-        result = _active_task_for_dock(session, dock.dbrow, "delivery")
+        entry = get_inv(session, INV_WORN)[CARGO_WORN_SLOT]
+        if entry is None or entry[1] != 1:
+            return
+        result = _active_task_for_dock(session, dock.dbrow, "delivery", cargo_obj_id=entry[0])
         if result is not None:
             task_id, task, slot_idx = result
             _do_cargo_delivery(session, server, task_id, task,
@@ -818,7 +895,7 @@ def _npc_display_name(server, npc_id: int) -> str:
 
 def register_tasks(bus, server):
     """Wire all task handlers onto the event bus."""
-    from api.script.script_dsl import on_if_button_id
+    from api.script.script_dsl import on_if_button_id, on_if_close_id
     from api.player_output.dialogs import register_pausebutton_handler
 
     # Noticeboard loc clicks
@@ -828,6 +905,7 @@ def register_tasks(bus, server):
     # Task list clicks: if_button 941:3
     on_if_button_id(bus, IF_NOTICEBOARD, COMP_NOTICEBOARD_LIST[1],
                     _on_task_board_click)
+    on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
 
     # Ledger loc clicks — all dock ledgers are multilocs that resolve
     # to 60320 (withdraw) or 60321 (deposit).  Register for the two
