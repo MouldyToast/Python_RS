@@ -5,21 +5,44 @@ The Python_RS baseline is `93ad3c5`. The upstream reference is TSPS
 `d0aa2a861628479b101aed64be1f8954cf89e5f0`. Use that commit for the initial
 import and record the upstream commit for each later sync. [TSPS reference][tsps]
 
-## Coverage baseline
+## Cache 2796 import and audit
 
 | Check | Result |
 | --- | ---: |
-| TSPS catalog entries keyed by placement and option slot | 620 |
-| Entries whose exact object ID, tile, plane and option slot match cache 2796 | 553 |
-| Matching entries whose ID and action are absent from all three Python_RS travel tables | 250 |
-| Entries requiring investigation before activation | 67 |
+| Imported TSPS travel entries | 620 |
+| Raw cache placements with the exact object ID and action in the catalogued slot | 553 |
+| Entries with the source ID on the catalogued tile and Python_RS logical plane | 581 |
+| Additional entries whose source ID is explained by a TSPS loc swap | 3 |
+| Entries whose option is verified on a multiloc variant | 40 |
+| Source placements requiring review | 36 |
+| Routes with at least one tile blocked or outside an allocated collision zone | 41 |
+| Entries with a placement or collision finding | 52 |
 
-The comparison checks source placements and option slots in the packed cache.
-The 250 measures the difference from `loc_transitions.json`,
-`climb_connections.json` and `teleportation_levers.json`. It includes clicks
-that Python_RS may already handle through map links or content scripts. The
-553 still need destination, behavior and ownership checks before activation.
+The original comparison found 250 of the 553 directly matched entries whose
+ID and action are absent from `loc_transitions.json`, `climb_connections.json`
+and `teleportation_levers.json`. The audit also follows multiloc variants
+and TSPS's swap records and distinguishes packed planes from the server map's
+logical planes. All catalogued option slots matched either on the source ID
+or a variant. Every referenced sequence, sound, quest, varbit, item and
+dialogue NPC resolved through the revision-243 data used by the audit.
+The 568 entries without a cache finding still need live reach, ownership and
+playback checks. A registered generic skill handler can be a fallback for a
+verb. Check the reported skill loc registrations before treating it as the
+owner of a specific placement.
 [TSPS catalog][catalog] · [Python_RS travel tables][python-data]
+
+The initial import is complete. `content/world/loc_teleports.py` loads the
+unmodified upstream JSON and matches the exact placement, slot and object ID.
+The catalog and swap definitions are stored with the TSPS license. The
+loader is ready for the runtime integration in step 2.
+
+Run from the Python_RS root. Omit `--check` to refresh the vendored files
+from the pinned commit. `--owners` boots the server offline and adds the
+currently registered handler candidates for each row.
+
+```sh
+python -m tools.import_tsps_loc_teleports --tsps ../tsps --cache /path/to/cache2796 --check --owners --report loc-teleports-audit.json
+```
 
 ## Interaction ownership
 
@@ -41,21 +64,10 @@ presence checks and the `loc_route` event for explicit approach tiles.
 
 ## Implementation sequence
 
-1. **Import and audit.** Add `content/world/loc_teleports.py` and its
-   `data/loc-teleports.json`, mirroring the TSPS world plugin layout. Keep
-   upstream row fields and track the source commit and BSD-2-Clause notice.
-   Index by `(x, z, level, op)` in Python_RS, mapping TSPS `(x, y, z)` to
-   world X, world Z and plane, then match the current object ID. Use
-   `base_id` to validate the physical placement of a resolved multiloc.
-   Audit every source placement and menu slot, including resolved variants
-   and locs that appear only after a swap. Verify destinations, start tiles,
-   sequence/sound IDs and any quest or varbit references against revision 243.
-   Make the audit reproducible and record why each row can run, belongs to
-   another script, or needs evidence or runtime support. Keep TSPS's
-   capture-sync provenance so future updates can be reviewed as data changes.
-   [TSPS capture sync][sync] · [TSPS license][license]
 2. **Ship captured travel and ladder precedence.** Start with the verified
-   fixtures below. Port `destinationFor` and `travel`, including `sides`
+   fixtures below. Validate the physical `base_id` and live menu variant
+   together before dispatching a multiloc. Port `destinationFor` and
+   `travel`, including `sides`
    selection, the captured arrival-to-click tick adjustment, animation, sound,
    messages, fade and minimap restoration. Add `loc-teleports:arrived` after a
    successful move. Use Python_RS player queues and `telejump` so the normal
@@ -103,7 +115,8 @@ Lumbridge multi-floor stairs, Varrock gates and the Al Kharid toll and gate
 crossing, including manual close on closable gates.
 [TSPS route data][catalog] · [Python_RS climb tests][climb-tests] · [Python_RS door and gate tests][door-tests]
 
-Baseline verification passed 17 door, gate and climb tests with cache 2796.
+The import check and all 20 focused catalog, audit, door, gate and climb tests
+passed with cache 2796. [TSPS capture sync][sync] · [TSPS license][license]
 
 [tsps]: https://github.com/RSPSApp/tsps/tree/d0aa2a861628479b101aed64be1f8954cf89e5f0
 [catalog]: https://github.com/RSPSApp/tsps/blob/d0aa2a861628479b101aed64be1f8954cf89e5f0/server/plugins/world/data/loc-teleports.json
