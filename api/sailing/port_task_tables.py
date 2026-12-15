@@ -81,14 +81,17 @@ class PortTaskTables:
 def load_ledger_loc_ids(docks, loc_types, multiloc_table):
     """Use the dock's physical parent and packed Ledger table variants.
 
-    TSPS Ledger.PortTasks.js handles Take-cargo and Deposit-cargo on the
-    visible loc. These are the two existing courier paths in Python_RS.
+    TSPS Ledger.PortTasks.js binds all four actions by the visible loc op.
+    Verify the exact packed op numbers before registration.
     """
     from api.sailing.cargo import resolve_carrying_loc_ids
 
     return resolve_carrying_loc_ids(
         (dock.ledger_loc_id for dock in docks if dock.ledger_loc_id > 0),
-        loc_types, multiloc_table, ("Take-cargo", "Deposit-cargo"),
+        loc_types, multiloc_table, (
+            {1: "Take-cargo", 2: "Take-last-cargo", 3: "Take-any-cargo"},
+            {1: "Deposit-cargo"},
+        ),
     )
 
 

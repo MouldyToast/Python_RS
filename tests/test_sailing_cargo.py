@@ -27,6 +27,11 @@ class SailingCargoTests(unittest.TestCase):
         self.legacy[239] = (995, 11)
         self.session.sailing_data_slot = 2
         self.session.sailing_boat = object()
+        self.session.sailing_region = SimpleNamespace(contains=lambda x, z: x == 6401 and z == 20)
+        self.session.cur_x, self.session.cur_z = 6401, 20
+        self.session.open_modal_ifaces = [hold.IF_CARGOHOLD, hold.IF_CARGOHOLD_SIDE]
+        self.session.varps.get_varp.return_value = 964
+        self.loc_info = {"x": 6401, "z": 20}
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
         definitions = SailingFacilityDefinitions({0: (SailingHotspotDefinition(0, 123, 101, 201, 1, 1, 0, 1, 100, (8462, 8463)),)}, {
             8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
@@ -34,6 +39,10 @@ class SailingCargoTests(unittest.TestCase):
         })
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
         self.server = SimpleNamespace(
+            loc_world=SimpleNamespace(loc_types={
+                1234: {"ops": {1: "Open", 2: "Deposit-all"}},
+                1235: {"ops": {1: "Deposit-held", 2: "Deposit-all"}},
+            }),
             sailing_content=SimpleNamespace(
                 cargo_hold_loc_ids=frozenset({1234, 1235}),
                 facilities=definitions,
@@ -46,6 +55,7 @@ class SailingCargoTests(unittest.TestCase):
                        32847: ObjTypeData(32847, category=2296)},
         )
         self.enterContext(patch.object(hold, "_flush_varps"))
+        self.enterContext(patch.object(hold, "_synth_sound"))
 
     def test_open_binds_slot_two_before_sending_its_inventory(self):
         backpack = get_inv(self.session, INV_INVENTORY)
@@ -102,12 +112,15 @@ class SailingCargoTests(unittest.TestCase):
         bus = EventBus()
         hold.register_cargo_hold(bus, self.server)
         with (patch.object(hold, "open_cargo_hold") as opened,
-              patch.object(tasks, "deposit_carried_cargo") as deposit):
+              patch.object(tasks, "deposit_carried_cargo") as deposit,
+              patch.object(hold, "_on_deposit_all_inventory") as bulk):
             for state, loc_id in enumerate(sorted(self.server.sailing_content.cargo_hold_loc_ids)):
                 guest.varps.get_varbit.return_value = state
-                self.assertTrue(bus.publish("loc_op1", loc_id, session=guest, dispatcher=None, info={}))
+                for op in (1, 2):
+                    self.assertTrue(bus.publish(f"loc_op{op}", loc_id, session=guest, dispatcher=None, info=self.loc_info))
         opened.assert_not_called()
         deposit.assert_not_called()
+        bulk.assert_not_called()
 
     def test_deposit_held_refuses_a_stowed_crate_and_a_missing_hold(self):
         crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
@@ -119,14 +132,14 @@ class SailingCargoTests(unittest.TestCase):
         hold.register_cargo_hold(bus, self.server)
         with (patch("api.player_output.ui_api.mes") as message,
               patch("engine.game.player_queue.queue_action") as queue):
-            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info={}))
+            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info=self.loc_info))
             self.assertEqual(backpack[0], (crate_id, 1))
             message.assert_not_called()
 
             backpack[0] = None
             worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
             self.values[hotspot_varbit(2, 0)] = 0
-            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info={}))
+            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info=self.loc_info))
             message.assert_called_once_with(self.session, "Your cargo hold is too full to hold any more cargo.")
         self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
         self.assertTrue(self.hold.is_empty())
@@ -241,3 +254,68 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(backpack[0:4], [(378, 1), None, None, None])
         self.assertEqual(self.hold[0:3], [(32847, 1), (32435, 1), (377, 1)])
         self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, 0)
+
+    def test_deposit_all_loc_uses_backpack_only_even_while_carrying(self):
+        back = get_inv(self.session, INV_INVENTORY)
+        worn = get_inv(self.session, tasks.INV_WORN)
+        worn[tasks.CARGO_WORN_SLOT] = (32435, 1)
+        self.values[tasks.VB_CARRYING_CARGO] = 1
+        self.values[tasks.VB_LAST_CARGO_TAKEN] = 2
+        back[:4] = [(377, 2), (32847, 1), (995, 10), (378, 2)]
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        self.session.open_modal_ifaces = []
+        with (patch.object(hold, "inv_send"), patch("engine.game.inv._stackable_ids", return_value=set()),
+              patch.object(hold, "open_cargo_hold") as opened,
+              patch.object(tasks, "deposit_carried_cargo") as held):
+            self.assertTrue(bus.publish("loc_op2", 1235, session=self.session, dispatcher=None, info=self.loc_info))
+        opened.assert_not_called()
+        held.assert_not_called()
+        self.assertEqual(back[:4], [None, None, (995, 10), (378, 2)])
+        self.assertEqual(self.hold[:3], [(377, 1), (377, 1), (32847, 1)])
+        self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (32435, 1))
+        self.assertEqual(self.values[tasks.VB_LAST_CARGO_TAKEN], 2)
+        hold._synth_sound.assert_called_once_with(self.session, hold.SYNTH_DEPOSIT_ALL)
+
+    def test_deposit_all_distinguishes_full_hold_from_empty_backpack_and_rejects_other_deck(self):
+        back = get_inv(self.session, INV_INVENTORY)
+        back[0] = (377, 1)
+        self.hold[:30] = [(377, 1)] * 30
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with (patch.object(hold, "inv_send"), patch("engine.game.inv._stackable_ids", return_value=set()),
+              patch.object(hold, "mes") as message):
+            bus.publish("loc_op2", 1234, session=self.session, dispatcher=None, info={"x": 6402, "z": 20})
+            message.assert_not_called()
+            bus.publish("loc_op2", 1234, session=self.session, dispatcher=None, info=self.loc_info)
+            message.assert_called_once_with(self.session, "Your cargo hold is full.")
+            self.assertEqual(back[0], (377, 1))
+            message.reset_mock()
+            back[0] = None
+            bus.publish("loc_op2", 1234, session=self.session, dispatcher=None, info=self.loc_info)
+            message.assert_called_once_with(self.session, "You have nothing suitable to deposit.")
+        self.assertEqual(self.hold[30], None)
+        self.assertEqual(hold._synth_sound.call_args_list, [
+            call(self.session, hold.SYNTH_DEPOSIT_ALL), call(self.session, hold.SYNTH_DEPOSIT_FAIL),
+        ])
+
+    def test_stale_button_item_or_boat_binding_cannot_withdraw_or_deposit(self):
+        self.hold[1] = (32435, 2)
+        back = get_inv(self.session, INV_INVENTORY)
+        back[0] = (377, 2)
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with patch.object(hold, "inv_send"):
+            self.assertTrue(bus.publish_claimable("if_buttonx", pack_combined(*hold.COMP_ITEMS),
+                                                 session=self.session, obj=377, sub=1, op=1))
+            self.assertTrue(bus.publish_claimable("if_buttonx", pack_combined(*hold.COMP_SIDE_ITEMS),
+                                                 session=self.session, obj=32435, sub=0, op=1))
+            self.session.sailing_data_slot = 1
+            bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_INVENTORY), session=self.session)
+            self.session.sailing_data_slot = 2
+            self.session.open_modal_ifaces = []
+            bus.publish("if_button", pack_combined(*hold.COMP_ITEMS), session=self.session, op=1, sub=1)
+        self.assertEqual(self.hold[1], (32435, 2))
+        self.assertEqual(back[0], (377, 2))
+        self.assertEqual(self.legacy[239], (995, 11))
+        self.assertIsNone(get_inv(self.session, tasks.INV_WORN)[tasks.CARGO_WORN_SLOT])

@@ -530,6 +530,9 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
     token = session._courier_action = object()
     session.varps.set_varbit(slot_vbs["taken"], state.taken + 1)
     _set_carried_cargo(session, True, slot_idx=slot_idx)
+    # TSPS Ledger.PortTasks.js LAST_SLOT_ATTRIBUTE is session-only pickup
+    # history, independent of the carried marker cleared by putting cargo down.
+    session._last_cargo_slot = slot_idx
     session.varps.set_varbit(VB_BUSY, 1)
     _flush_varps(session)
 
@@ -634,8 +637,10 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
         return
 
     cargo_inv = get_inv(session, cargo_inventory_id(session))
+    if not 0 <= slot < min(cargo_inv.size, active_cargo_capacity(session, server)):
+        return
     entry = cargo_inv[slot]
-    if entry is None or entry[0] != obj_id:
+    if entry is None or entry[0] != obj_id or entry[1] <= 0 or obj_id not in server.sailing_content.port_tasks.cargo_item_ids:
         return
 
     pis = session.player_info_state
@@ -654,6 +659,9 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
 
     _close_sub(session, 161, 74, "cargo_side")
     _close_sub(session, 161, 16, "cargo_main")
+    from content.skills.sailing.sailing_cargo_hold import IF_CARGOHOLD, IF_CARGOHOLD_SIDE
+    session.open_modal_ifaces = [iface for iface in getattr(session, "open_modal_ifaces", ())
+                                 if iface not in (IF_CARGOHOLD, IF_CARGOHOLD_SIDE)]
 
     tables = server.sailing_content.port_tasks
     slot_idx = next(_cargo_task_slots(session, tables, obj_id), None)
@@ -792,47 +800,63 @@ def _task_coin_reward(level: int) -> int:
 # LEDGER CLICK HANDLER
 # ═══════════════════════════════════════════════════════════════════
 
-def _on_ledger_click(session, dispatcher, info, server, **_):
-    """Handle either packed ledger op1; the placed parent identifies the dock."""
+def _on_ledger_click(session, dispatcher, info, server, *, operation, **_):
+    """Dispatch the packed action, with the placed parent identifying the port."""
     from api.player_output.ui_api import mes
     from engine.game.inv import get_inv
 
-    base_id = info.get("base_id", info["id"])
-    dock = _DOCK_BY_LEDGER.get(base_id)
+    dock = _DOCK_BY_LEDGER.get(info.get("base_id", info["id"]))
     if dock is None:
         return
+    if dispatcher is not None:
+        present = dispatcher._loc_presence_check(session, info)
+        if present is None or not present():
+            return
+    else:
+        present = None
 
     tables = server.sailing_content.port_tasks
     carrying = session.varps.get_varbit(VB_CARRYING_CARGO) == 1
-
-    if carrying:
-        entry = get_inv(session, INV_WORN)[CARGO_WORN_SLOT]
-        if entry is None or entry[1] != 1:
-            return
-        result = next(_tasks_for_dock(session, dock.dbrow, "delivery", tables=tables, cargo_obj_id=entry[0]), None)
-        if result is not None:
-            task_id, task, slot_idx = result
-            _do_cargo_delivery(session, server, task_id, task,
-                               slot_idx, dock)
-            return
-        mes(session, "You don't have a delivery for this port.")
-        return
-
-    options = list(_tasks_for_dock(session, dock.dbrow, "cargo", tables=tables))
-    if not options:
-        mes(session, "You don't have a task to pick up cargo here.")
-        return
-    if len(options) == 1:
-        _do_cargo_pickup(session, server, *options[0])
-        return
     worn = get_inv(session, INV_WORN)
-    if worn[CARGO_WORN_SLOT] is not None or worn[WEARPOS_LEFTHAND] is not None:
+
+    if operation == "Deposit-cargo":
+        entry = worn[CARGO_WORN_SLOT]
+        if not carrying or entry is None or entry[1] != 1:
+            return
+        result = next(_tasks_for_dock(session, dock.dbrow, "delivery", tables=tables,
+                                     cargo_obj_id=entry[0]), None)
+        if result is not None:
+            _do_cargo_delivery(session, server, *result, dock)
+        else:
+            mes(session, "You don't have a delivery for this port.")
+        return
+
+    if carrying or worn[CARGO_WORN_SLOT] is not None or worn[WEARPOS_LEFTHAND] is not None:
         mes(session, "You cannot pick up any cargo as your hands are full.")
         return
-    _choose_courier_cargo(session, server, dock, options)
+    if getattr(session, "_courier_action", None) is not None:
+        return
+    options = list(_tasks_for_dock(session, dock.dbrow, "cargo", tables=tables))
+    if not options:
+        mes(session, "There is no cargo available for you to collect here.")
+        return
+
+    # TSPS takeCargo: last remembers the slot index, any chooses uniformly
+    # from collectable slots, and an unavailable last falls back to Take-cargo.
+    chosen = None
+    if operation == "Take-last-cargo":
+        last = getattr(session, "_last_cargo_slot", None)
+        chosen = next((entry for entry in options if entry[2] == last), None)
+    elif operation == "Take-any-cargo":
+        chosen = random.choice(options)
+
+    if chosen is not None or len(options) == 1:
+        _do_cargo_pickup(session, server, *(chosen or options[0]))
+        return
+    _choose_courier_cargo(session, server, dock, options, present=present)
 
 
-def _choose_courier_cargo(session, server, dock, options):
+def _choose_courier_cargo(session, server, dock, options, *, present):
     from api.player_output.dialogs import choice_dialog
 
     tables = server.sailing_content.port_tasks
@@ -844,7 +868,8 @@ def _choose_courier_cargo(session, server, dock, options):
     position = _courier_position(session)
 
     def choose(pick):
-        if not 1 <= pick <= len(options) or _courier_position(session) != position:
+        if (not 1 <= pick <= len(options) or _courier_position(session) != position
+                or (present is not None and not present())):
             return
         selected = options[pick - 1]
         if selected in _tasks_for_dock(session, dock.dbrow, "cargo", tables=tables):
@@ -903,13 +928,12 @@ def register_tasks(bus, server):
                     partial(_on_task_board_click, server=server))
     on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
 
-    # Register the packed variants; the placed parent identifies the dock.
-    _ledger_handler = (
-        lambda session, dispatcher, info, _s=server, **kw:
-            _on_ledger_click(session, dispatcher, info, _s, **kw)
-    )
+    # Register only the operations exposed by each packed visible variant.
     for loc_id in sorted(server.sailing_content.ledger_loc_ids):
-        bus.subscribe("loc_op1", loc_id, _ledger_handler)
+        for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
+            if operation in ("Take-cargo", "Take-last-cargo", "Take-any-cargo", "Deposit-cargo"):
+                bus.subscribe(f"loc_op{op}", loc_id,
+                              partial(_on_ledger_click, server=server, operation=operation))
 
     bus.subscribe_unbound("dialog_close", _close_courier_action)
     bus.subscribe_unbound("session_engine_login", partial(_restore_courier_cargo, tables=tables))

@@ -63,6 +63,7 @@ Install: content/skills/sailing/sailing_cargo_hold.py
 """
 
 import logging
+from functools import partial
 
 from api.config import refs
 from api.player_output.interfaces import IfEvent, pack_combined
@@ -72,7 +73,7 @@ from api.player_output.ui_api import (
     mes, run_client_script, count_dialog,
 )
 from api.sailing.cargo import (
-    COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, active_cargo_capacity, cargo_inventory_id,
+    COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, active_cargo_capacity, cargo_inventory_id, fitted_cargo_hold,
 )
 from api.sailing.charting_tables import ChartToolSlot
 from engine.game.inv import (
@@ -149,6 +150,7 @@ VARP_SIDE_WHITELIST = refs.varps.sailing_boat_cargohold_side_whitelist
 
 # ── Sounds ────────────────────────────────────────────────────────
 SYNTH_OPEN         = 10907         # cargo hold open
+SYNTH_DEPOSIT_ALL  = 10905
 SYNTH_DEPOSIT_FAIL = 2277          # "You have nothing to deposit"
 SYNTH_TOOL_COLLECT = 2582          # tool compartment pickup
 
@@ -307,27 +309,41 @@ def _on_deposit_all_inventory(session, server, *, category=None):
     cargo = get_inv(session, cargo_inventory_id(session))
     cap = active_cargo_capacity(session, server)
 
-    deposited = 0
-    for slot_idx in range(backpack.size):
-        entry = backpack[slot_idx]
-        if entry is None:
-            continue
-        obj_id, count = entry
-        if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types, category=category):
-            continue
-        meta = item_meta(entry)
-        added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
-        if added > 0:
-            backpack[slot_idx] = item_stack(obj_id, count - added, meta) if added < count else None
-            deposited += added
+    # TSPS depositAll visits each distinct eligible item in backpack order.
+    # Preserve individual item metadata using the shared inventory primitives.
+    eligible = {}
+    for slot, entry in enumerate(backpack):
+        if entry is not None and entry[1] > 0:
+            if server.sailing_content.cargo_whitelist.allows(entry[0], server.obj_types, category=category):
+                eligible.setdefault(entry[0], []).append(slot)
 
-    if deposited == 0:
+    if not eligible:
         mes(session, _NOTHING_TO_DEPOSIT[category])
         _synth_sound(session, SYNTH_DEPOSIT_FAIL)
-    else:
-        inv_send(session, backpack)
-        inv_send(session, cargo, other=True)
-        _refresh_side_whitelist(session, server, backpack)
+        _ping_ammo_update(session)
+        return
+
+    deposited = 0
+    for obj_id, slots in eligible.items():
+        stored = wanted = 0
+        for slot in slots:
+            entry = backpack[slot]
+            count, meta = entry[1], item_meta(entry)
+            wanted += count
+            added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
+            if added > 0:
+                backpack[slot] = item_stack(obj_id, count - added, meta) if added < count else None
+                stored += added
+        deposited += stored
+        if stored < wanted:
+            mes(session, "Your cargo hold is full.")
+        if stored == 0:
+            break
+
+    _synth_sound(session, SYNTH_DEPOSIT_ALL)
+    inv_send(session, backpack)
+    inv_send(session, cargo, other=True)
+    _refresh_side_whitelist(session, server, backpack)
     _ping_ammo_update(session)
 
     logger.debug(f"[{session.username}] deposit-all inventory: "
@@ -412,7 +428,7 @@ def _on_tool_op(session, server, sub=-1, **_):
 # SIDE PANEL — deposit from inventory to cargo hold
 # ═══════════════════════════════════════════════════════════════════
 
-def _on_side_deposit(session, server, op=1, sub=-1, **_):
+def _on_side_deposit(session, server, op=1, sub=-1, obj=None, **_):
     """IF_BUTTON on 944:1 (cargohold_side:items) — deposit the item
     at backpack slot ``sub`` into the cargo hold.
 
@@ -427,7 +443,7 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
     if sub < 0 or sub >= backpack.size:
         return
     entry = backpack[sub]
-    if entry is None:
+    if entry is None or (obj is not None and obj >= 0 and entry[0] != obj):
         inv_send(session, backpack)    # resync
         return
 
@@ -446,7 +462,8 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
         boat = getattr(session, "sailing_boat", None)
 
         def _x_callback(amount):
-            if (amount > 0 and cargo_inventory_id(session) == cargo.inv_id
+            if (amount > 0 and _hold_is_open(session)
+                    and cargo_inventory_id(session) == cargo.inv_id
                     and getattr(session, "sailing_boat", None) is boat):
                 _do_deposit(session, server, sub, obj_id, amount)
         count_dialog(session, "How many would you like to deposit?",
@@ -491,7 +508,7 @@ def _do_deposit(session, server, slot, obj_id, count):
 # MAIN GRID — withdraw from cargo hold to inventory
 # ═══════════════════════════════════════════════════════════════════
 
-def _on_main_withdraw(session, server, op=1, sub=-1, **_):
+def _on_main_withdraw(session, server, op=1, sub=-1, obj=None, **_):
     """IF_BUTTON on 943:10 (cargohold:items) — withdraw from cargo
     hold into the backpack."""
     cargo = get_inv(session, cargo_inventory_id(session))
@@ -500,7 +517,7 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     if sub < 0 or sub >= cargo.size:
         return
     entry = cargo[sub]
-    if entry is None:
+    if entry is None or (obj is not None and obj >= 0 and entry[0] != obj):
         inv_send(session, cargo, other=True)       # resync
         return
 
@@ -524,7 +541,8 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
         boat = getattr(session, "sailing_boat", None)
 
         def _x_callback(amount):
-            if (amount > 0 and cargo_inventory_id(session) == cargo.inv_id
+            if (amount > 0 and _hold_is_open(session)
+                    and cargo_inventory_id(session) == cargo.inv_id
                     and getattr(session, "sailing_boat", None) is boat):
                 _do_withdraw(session, server, sub, obj_id, amount)
         count_dialog(session, "How many would you like to withdraw?",
@@ -565,31 +583,55 @@ def _do_withdraw(session, server, slot, obj_id, count):
 # LOC HANDLER — oploc1 "Open" on the cargo hold deck loc
 # ═══════════════════════════════════════════════════════════════════
 
-def handle_cargo_hold_open(session, dispatcher, info, server, **_):
-    """oploc1 on any cargo hold loc (category_2343).
-
-    Registered by loc ID (not op text) to avoid collision with
-    door_mechanics' "Open" handler.  The _no_cargo variant has
-    op1="Open", the _cargo variant has op1="Deposit-held" — both
-    route here; only Open displays the interface.
-
-    Gate: player must be aboard (sailing_boat present). The loc is
-    inside the entity world, so the click only arrives while riding.
-    """
+def _on_hold_loc(session, dispatcher, info, server, *, operation, **_):
+    """Run the clicked packed action on the owner's current deck."""
     boat = getattr(session, "sailing_boat", None)
-    if boat is None:
+    region = getattr(session, "sailing_region", None)
+    if boat is None or region is None or not region.contains(info["x"], info["z"]):
         return
+    if not region.contains(session.cur_x, session.cur_z):
+        return
+    if dispatcher is not None:
+        # Fitted facilities are sent in the deck's zone snapshot, not in
+        # LocWorld's map index. Resolve the actual occupied hotspot instead
+        # of accepting any hold variant anywhere in the owner's instance.
+        from api.sailing.boat_scene import hotspot_loc
 
-    # Task system: if carrying cargo, deposit directly instead of
-    # opening the hold UI (capture-confirmed: cargo hold click while
-    # VB_CARRYING_CARGO == 1 triggers direct deposit, not UI open).
+        boat_type = session.sailing_boat_type
+        fitted = fitted_cargo_hold(server.sailing_content.facilities, session.varps, boat_type.key,
+                                   session.sailing_data_slot)
+        if fitted is None:
+            return
+        loc = hotspot_loc(region, boat_type, *fitted)
+        if ((info["x"], info["z"], session.cur_level) != (loc.x, loc.z, loc.level)
+                or info.get("base_id", info["id"]) != loc.loc_id
+                or dispatcher._resolve_multiloc(session, loc.loc_id) != info["id"]):
+            return
+
     from content.skills.sailing.sailing_task_defs import VB_CARRYING_CARGO
-    if session.varps.get_varbit(VB_CARRYING_CARGO) == 1:
+    carrying = session.varps.get_varbit(VB_CARRYING_CARGO) == 1
+    if operation == "Deposit-all":
+        # TSPS depositAllFromLoc shares the inventory button's path, even
+        # while carrying. It never stows the crate in the player's hands.
+        _on_deposit_all_inventory(session, server)
+    elif operation == "Deposit-held" and carrying:
         from content.skills.sailing.sailing_tasks import deposit_carried_cargo
         deposit_carried_cargo(session, server)
-        return
+    elif operation == "Open" and not carrying:
+        open_cargo_hold(session, server)
 
-    open_cargo_hold(session, server)
+
+def _hold_is_open(session):
+    return (getattr(session, "sailing_boat", None) is not None
+            and IF_CARGOHOLD in getattr(session, "open_modal_ifaces", ())
+            and session.varps.get_varp(VARP_CARGOHOLD_INV) == cargo_inventory_id(session))
+
+
+def _hold_button(session, handler, **kwargs):
+    """Reject stale interface packets after leaving or changing boat slots."""
+    if _hold_is_open(session):
+        handler(session, **kwargs)
+    return True  # consume IF_BUTTONX even on a stale click
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -602,19 +644,14 @@ def register_cargo_hold(bus, server):
     Called once from SailingGangplankScript.startup; keeps the
     gangplank's startup method short.
     """
-    from api.script.script_dsl import on_if_button_id
+    from api.script.script_dsl import on_if_button_id, on_if_buttonx_id
 
-    # Loc op1 on every resolved cargo hold variant.
-    #
-    # Cannot use on_op_loc_generic(bus, 1, "Open", ...) — "Open" is
-    # already keyed by door_mechanics and the event bus is single-handler
-    # per (type, key). The dispatcher checks loc_op{N} keyed on loc ID
-    # BEFORE the text-based fallback (interaction_dispatcher.py ~L546),
-    # so registering by ID takes priority over doors.
-    _loc_handler = (lambda session, dispatcher, info, _s=server, **kw:
-                    handle_cargo_hold_open(session, dispatcher, info, _s))
+    # Bind packed visible loc operations, avoiding the generic door Open.
     for loc_id in sorted(server.sailing_content.cargo_hold_loc_ids):
-        bus.subscribe("loc_op1", loc_id, _loc_handler)
+        for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
+            if operation in ("Open", "Deposit-held", "Deposit-all"):
+                bus.subscribe(f"loc_op{op}", loc_id,
+                              partial(_on_hold_loc, server=server, operation=operation))
 
     # Quantity buttons (943:20-24)
     for child in QUANTITY_BUTTONS:
@@ -626,7 +663,7 @@ def register_cargo_hold(bus, server):
     for child, category in _DEPOSIT_ALL_BUTTONS.items():
         on_if_button_id(bus, IF_CARGOHOLD, child,
             lambda session, _category=category, **kw:
-                _on_deposit_all_inventory(session, server, category=_category))
+                _hold_button(session, partial(_on_deposit_all_inventory, server=server, category=_category)))
 
     # Toggle stacks
     on_if_button_id(bus, IF_CARGOHOLD, COMP_TOGGLE_STACKS[1],
@@ -638,15 +675,11 @@ def register_cargo_hold(bus, server):
         lambda session, sub=-1, _s=server, **kw:
             _on_tool_op(session, _s, sub=sub))
 
-    # Side panel: deposit from inventory to cargo hold
-    on_if_button_id(bus, IF_CARGOHOLD_SIDE, COMP_SIDE_ITEMS[1],
-        lambda session, op=1, sub=-1, _s=server, **kw:
-            _on_side_deposit(session, _s, op=op, sub=sub))
-
-    # Main grid: withdraw from cargo hold to inventory
-    on_if_button_id(bus, IF_CARGOHOLD, COMP_ITEMS[1],
-        lambda session, op=1, sub=-1, _s=server, **kw:
-            _on_main_withdraw(session, _s, op=op, sub=sub))
+    # Keep IF_BUTTONX's clicked-item identity as well as plain slot ops.
+    for component, handler in ((COMP_SIDE_ITEMS, _on_side_deposit), (COMP_ITEMS, _on_main_withdraw)):
+        guarded = partial(_hold_button, handler=partial(handler, server=server))
+        on_if_button_id(bus, *component, guarded)
+        on_if_buttonx_id(bus, *component, guarded)
 
     # Side panel dismiss (first-time warning).
     # [proc,sailing_boat_cargohold_side_setup] (8890) checks
