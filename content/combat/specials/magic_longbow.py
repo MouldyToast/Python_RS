@@ -6,6 +6,7 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_position import edge_distance
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER
 from api.combat.combat_weapon.weapon_attack_animations import weapon_interface
+from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.method.impl.ranged_combat_method import (
     magic_bow_max_hit, queue_ranged_hits, roll_ranged_hits,
 )
@@ -50,3 +51,20 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
                               max_hit_override=magic_bow_max_hit(equipment, session))
     queue_ranged_hits(session, state, npc, defs, style, tick, rolled, (delay,))
     return True
+
+
+SPECIAL = CombatSpecial(
+    id="magic_longbow",
+    item_ids=(859, 10284),
+    profile=SpecType(
+        name=SPECIAL_NAME,
+        accuracy_mult=-1,
+        effects=("guaranteed_hit",),
+        player_spotanim_id=250,
+        projectile_spotanim_id=249,
+        attack_synth_id=2536,
+    ),
+    energy_tenths=350,
+    can_attack=can_attack,
+    attack=attack,
+)

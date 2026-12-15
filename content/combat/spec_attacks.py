@@ -1,13 +1,13 @@
 """Special-attack activation and weapon-specific content dispatch.
 
-Called by combat_pvn when special attack is armed. The static catalog supplies
+Called by combat_pvn when special attack is armed. The shared registry supplies
 the spec and energy cost. Weapon-specific activation gates stay here; individual
 handlers live in content.combat.specials and shared hit execution lives in
 api.combat.combat_manager.
 
 Reference: OpenRune PvNCombat.kt and PlayerCommons.kt;
 TSPS server/plugins/combat/SpecialAttacks.plugin.js and specials/
-(commit 7b4e860766b7f15a7c11542d6cd4631ba12e13fd).
+(commit d23a56ae564b13b01c608516611040adcc9c2306).
 """
 __all__ = [
     "try_spec_attack",
@@ -22,19 +22,17 @@ from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_manager.special_attack_manager import (
     _generic_melee_spec, _generic_ranged_spec,
 )
-from api.combat.combat_weapon.special_attack_registry import get_spec
+from api.combat.combat_weapon.special_attack_registry import get_for_weapon_id
 from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from content.combat.specials import (
-    accursed_sceptre, ballista, bandos_godsword, dark_bow, dragon_claws,
-    dragon_dagger, dragon_warhammer, eye_of_ayak, magic_longbow, magic_shortbow,
+    accursed_sceptre, bandos_godsword, dark_bow, dragon_claws,
+    dragon_dagger, dragon_warhammer, eye_of_ayak,
     osmumtens_fang, rosewood_blowpipe, saradomin_godsword, soulreaper_axe,
     toxic_blowpipe, zamorak_godsword,
 )
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
-from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
-from content.combat.specials.zaryte_crossbow import EVOKE
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
@@ -53,9 +51,7 @@ VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = arme
 #                             st, npc, spec, weapon_id, tick) -> bool]
 # Populated in the original registration order below the dispatcher.
 CUSTOM_HANDLERS: dict[str, object] = {}
-_QUIVER_SPECIALS = {method.SPECIAL_NAME: method for method in (ballista, magic_longbow, magic_shortbow)}
 _POWERED_STAFF_SPECIALS = {accursed_sceptre.SPECIAL_NAME: accursed_sceptre, eye_of_ayak.SPECIAL_NAME: eye_of_ayak}
-_CROSSBOW_SPECIALS = {"Armadyl Eye": ARMADYL_EYE, "Evoke": EVOKE}
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -79,11 +75,11 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     if weapon_id is None:
         return None  # unarmed — no spec
 
-    result = get_spec(weapon_id)
+    result = get_for_weapon_id(weapon_id)
     if result is None:
         return None  # weapon has no spec registered
 
-    spec, energy = result
+    spec, energy, method = result
     if spec.name == soulreaper_axe.SPECIAL_NAME and (mode != "melee" or st.cast_spell is not None):
         return None
     if spec.name == osmumtens_fang.SPECIAL_NAME and st.cast_spell is not None:
@@ -99,21 +95,13 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
             return False
         return powered_staff_special.attack(
             server, equipment, npc_combat, session, st, npc, weapon, tick, current - energy)
-    quiver_special = _QUIVER_SPECIALS.get(spec.name)
-    if quiver_special is not None:
+    if method is not None:
         if st.cast_spell is not None:
             return None
-        if not quiver_special.can_attack(equipment, session, weapon_id):
-            return False
-    crossbow = _CROSSBOW_SPECIALS.get(spec.name)
-    if crossbow is not None:
-        if st.cast_spell is not None:
-            return None
-        if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
+        if not method.can_attack(equipment, session, weapon_id):
             return False
     if spec.name == dark_bow.SPECIAL_NAME and not dark_bow.can_attack(equipment, session, weapon_id):
         return False
-    owns_start = quiver_special or crossbow
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
     if weapon_id in ATLATL_DARTS:
@@ -126,23 +114,23 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
             return False
 
     # Dedicated TSPS methods stay armed through their hit rolls.
-    if owns_start is None:
+    if method is None:
         session.varps.set_varp(VARP_SA_ATTACK, 0)
 
     # ── Energy check ──
     # OpenRune PlayerCommons.kt:143-148
     current = session.varps.get_varp(VARP_SA_ENERGY)
     if current < energy:
-        if owns_start is not None:
+        if method is not None:
             session.varps.set_varp(VARP_SA_ATTACK, 0)
         _msg(session, "You don't have enough power left.")
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
                     f"energy {current}/{energy}")
         return False
 
-    if owns_start is not None:
-        result = owns_start.attack(equipment, npc_combat, session, st, npc, spec,
-                                   weapon_id, tick, current - energy)
+    if method is not None:
+        result = method.attack(equipment, npc_combat, session, st, npc, spec,
+                               weapon_id, tick, current - energy)
         session.varps.set_varp(VARP_SA_ATTACK, 0)
         return result
 

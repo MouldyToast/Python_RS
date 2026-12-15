@@ -169,29 +169,36 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
 
 ## Special attacks and bolt effects
 
-- `special-attacks-legacy.json`: 88 static profiles, 263 weapon-to-special
-  registrations with energy costs in tenths of a percent, nine item
-  animation overrides and four Sweep arc colour sets. The old Python
-  tables are replaced by `api/parsers/special_attack_definitions.py` and
-  `api/combat/combat_weapon/special_attack_registry.py`. Profiles,
-  overrides and registration rows retain the existing Python_RS
-  values; this is **not** a new TSPS import.
+- `content/combat/special_attacks.py` collects five registrations from the
+  Armadyl and Zaryte crossbow, ballista and magic bow handlers. These own
+  14 equipped item IDs including LMS copies 23611, 27186 and 23630.
+  Snapshot costs 550 tenths of a percent, or 500 for item 12788.
+  Powershot only registers equipped variants 859 and 10284.
+- `special-attacks-legacy.json` retains 83 profiles, 249 registrations,
+  nine item animation overrides and four Sweep arc colour sets.
+  `api/combat/combat_weapon/special_attack_registry.py` combines both
+  sources for the combat tab and dispatcher, rejecting duplicate owners.
 - `enchanted-bolts.json`: the existing active TSPS-derived bolt
   configuration, moved without changing its contents.
   The unused older `BOLT_PROC_EFFECTS` table was removed (it even
   disagreed on ruby and onyx graphics); the live configuration is the
   single source for bolt proc effects.
 
-Reference TSPS commit: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
-In TSPS, `server/plugins/combat/SpecialAttacks.plugin.js` registers the
-individual `specials/*.SpecialAttack.js` plugins. They register item IDs,
-costs, traits and corresponding methods through `CombatSpecial.ts`;
-`CombatSpecial.assign` selects the equipped item, and
-`CombatFactory.getMethod` returns the registered method when a special
-is active. This ownership is preserved in Python_RS: `combat_pvn` calls
-`content/combat/spec_attacks.py`, which reads the static registry and
-dispatches to the existing dedicated weapon handler or shared
-`special_attack_manager` pipeline. Armadyl and Zaryte use the same
+Phase D comparison against TSPS `d23a56ae564b13b01c608516611040adcc9c2306`
+covered the 94 registrations loaded by `server/plugins/combat/SpecialAttacks.plugin.js`.
+Of the original 263 Python registrations, 186 matched direct item IDs
+and 24 more matched potential LMS aliases by name, model, slot and category.
+The remaining 53 need review against other plugins and item aliases.
+Four energy discrepancies remain for separate handler review (Python to
+TSPS in tenths of a percent) — 22634 (250 to 500), 29577 and 33200
+(300 to 350), and 33255 (5 to 0). None belong to the five migrated methods.
+
+Like TSPS `CombatSpecial.assign` and `CombatFactory.getMethod`, the tab
+and attack path resolve the equipped item through one index. For migrated
+methods, `content/combat/spec_attacks.py` checks explicit casts and calls
+the registered ammo gate before checking energy. The method starts the
+attack while armed. Other items retain their dedicated or generic dispatch.
+Armadyl and Zaryte use the same
 profile visual IDs as the registry; Soulreaper's registered item IDs
 also come from it. Sweep's positional selection lives in
 `content/combat/specials/dragon_halberd.py` and remains after the item

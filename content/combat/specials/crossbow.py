@@ -9,7 +9,7 @@ from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
 )
 from api.combat.combat_formulas.prayer_bonuses import ranged_attack_prayer_pct, ranged_strength_prayer_pct
-from api.combat.combat_manager.ranged_ammo import spend_quiver_shot
+from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_RANGED, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, worn_bonuses,
 )
@@ -33,6 +33,10 @@ class CrossbowSpecial:
     sound_delay: int = 0
     bolt_chance: float = 1.0
     guaranteed_on_accuracy: bool = False
+
+    @staticmethod
+    def can_attack(equipment, session, weapon_id):
+        return check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER])
 
     def attack(self, equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
         ammo_id = session.worn[WEARPOS_QUIVER][0]

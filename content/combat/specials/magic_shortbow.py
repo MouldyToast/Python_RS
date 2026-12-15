@@ -4,6 +4,7 @@ from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MSG_NO_AMMO
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER
+from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.method.impl.ranged_combat_method import magic_bow_max_hit, queue_ranged_hits, roll_ranged_hits
 from api.player_output.output import (
     _broadcast_proj_anim, _msg, _play_player_anim, _send_player_spotanim, _synth_sound,
@@ -56,3 +57,23 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
     delays = [(end + 29) // 30 for end in ends]
     queue_ranged_hits(session, state, npc, defs, style, tick, rolled, delays)
     return True
+
+
+SPECIAL = CombatSpecial(
+    id="magic_shortbow",
+    item_ids=(861, 12788, 20558),
+    profile=SpecType(
+        name=SPECIAL_NAME,
+        accuracy_mult=10 / 7,
+        hit_count=2,
+        effects=("double_hit",),
+        seq_id=1074,
+        player_spotanim_id=256,
+        projectile_spotanim_id=249,
+        attack_synth_id=2545,
+    ),
+    energy_tenths=550,
+    energy_overrides=((12788, 500),),
+    can_attack=can_attack,
+    attack=attack,
+)

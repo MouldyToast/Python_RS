@@ -4,6 +4,7 @@ from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, worn_bonuses
+from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.combat.method.impl.ranged_combat_method import queue_ranged_hits, ranged_launches, roll_ranged_hits
 from api.combat.weapon_profile import ranged_profile
 from api.player_output.output import _broadcast_proj_anim, _play_player_anim, _send_npc_spotanim, _synth_sound
@@ -42,3 +43,20 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
     rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, 1, bonuses=bonuses)
     queue_ranged_hits(session, state, npc, defs, style, tick, rolled, (delay,))
     return True
+
+
+SPECIAL = CombatSpecial(
+    id="ballista",
+    item_ids=(19478, 19481, 23630, 26712, 27188),
+    profile=SpecType(
+        name=SPECIAL_NAME,
+        accuracy_mult=1.25,
+        damage_mult=1.25,
+        seq_id=7222,
+        target_spotanim_id=344,
+        attack_synth_id=2536,
+    ),
+    energy_tenths=650,
+    can_attack=can_attack,
+    attack=attack,
+)

@@ -1,15 +1,17 @@
 """Validate migrated special attack data and its revision-243 references."""
 
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
 from api.combat.combat_weapon.special_attack_registry import (
-    get_spec, get_spec_type, get_special_animation_overrides,
+    _index_specials, get_for_weapon_id, get_spec_item_ids, get_spec, get_spec_type, get_special_animation_overrides,
 )
 from api.parsers.entity_defs import _parse_config_dump
 from api.parsers.special_attack_definitions import SPECIAL_ATTACKS_PATH, load_special_attack_definitions
+from content.combat.special_attacks import REGISTERED_SPECIALS
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.dragon_halberd import sweep_spotanim
 from content.combat.specials.soulreaper_axe import AXE_IDS
@@ -29,8 +31,8 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
         }
 
     def test_all_item_registrations_match_revision_243_dump(self):
-        self.assertEqual(len(self.definitions.profiles), 88)
-        self.assertEqual(len(self.definitions.weapons), 263)
+        self.assertEqual(len(self.definitions.profiles) + len(REGISTERED_SPECIALS), 88)
+        self.assertEqual(len(self.definitions.weapons) + sum(len(m.item_ids) for m in REGISTERED_SPECIALS), 263)
         self.assertEqual(len(self.definitions.animation_overrides), 9)
         for row in self.data["weapons"]:
             with self.subTest(item=row["id"]):
@@ -39,13 +41,55 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
                 self.assertIs(spec, get_spec_type(row["special"]))
                 self.assertEqual(energy, row["energyTenths"])
 
+    def test_registered_methods_supply_both_dispatch_and_tab_costs(self):
+        expected = {
+            "armadyl_crossbow": ("Armadyl Eye", {11785: 500, 23611: 500}),
+            "ballista": ("Concentrated Shot", dict.fromkeys((19478, 19481, 23630, 26712, 27188), 650)),
+            "magic_longbow": ("Powershot", {859: 350, 10284: 350}),
+            "magic_shortbow": ("Snapshot", {861: 550, 12788: 500, 20558: 550}),
+            "zaryte_crossbow": ("Evoke", {26374: 750, 27186: 750}),
+        }
+        for method in REGISTERED_SPECIALS:
+            name, items = expected.pop(method.id)
+            self.assertIs(get_spec_type(name), method.profile)
+            self.assertEqual(get_spec_item_ids(name), tuple(items))
+            for item, cost in items.items():
+                with self.subTest(item=item):
+                    self.assertIn(item, self.objs)
+                    self.assertIs(get_for_weapon_id(item).method, method)
+                    self.assertEqual(get_spec(item), (method.profile, cost))
+        self.assertFalse(expected)
+        for item in (860, 14569, 10285, 16054):
+            self.assertIsNone(get_spec(item))
+
+    def test_lms_copies_match_equipped_originals(self):
+        for copy, original in ((23611, 11785), (27186, 26374), (23630, 19481)):
+            a, b = self.objs[copy], self.objs[original]
+            self.assertEqual(a.name, b.name)
+            for key in ("model", "wearpos", "category"):
+                self.assertEqual(a.raw.get(key), b.raw.get(key))
+            self.assertIs(get_for_weapon_id(copy).method, get_for_weapon_id(original).method)
+
+    def test_registry_rejects_duplicate_ownership_and_invalid_costs(self):
+        first, second = REGISTERED_SPECIALS[:2]
+        for other in (replace(second, id=first.id), replace(second, profile=first.profile),
+                      replace(second, item_ids=first.item_ids), replace(second, item_ids=(1305,))):
+            with self.assertRaises(ValueError):
+                _index_specials(self.definitions, (first, other))
+        with self.assertRaises(ValueError):
+            replace(first, energy_tenths=1001)
+        with self.assertRaises(ValueError):
+            replace(first, energy_overrides=((1305, 500),))
+
     def test_all_special_and_sweep_asset_ids_exist_in_dump(self):
-        for row in [*self.data["profiles"], *(r.get("animationOverrides", {}) for r in self.data["weapons"])]:
+        profiles = [asdict(method.profile) for method in REGISTERED_SPECIALS]
+        overrides = [r.get("animationOverrides", {}) for r in self.data["weapons"]]
+        for row in [*self.data["profiles"], *profiles, *overrides]:
             for field, value in row.items():
                 kind = ("seq" if field == "seq_id" else
                         "spot" if field.endswith("spotanim_id") else
                         "synth" if field.endswith("synth_id") else None)
-                if kind is not None:
+                if kind is not None and value is not None:
                     with self.subTest(field=field, value=value):
                         self.assertIn(value, self.symbols[kind])
         for arcs in self.definitions.sweep_arcs.values():
