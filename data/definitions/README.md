@@ -90,10 +90,54 @@ also come from it. Sweep's positional selection lives in
 override in the generic melee pipeline. The underlying sweep behavior
 (including the unverified corrupted halberd colour) is unchanged.
 
+## Ranged registrations and weapon profiles
+
+- `ranged-registrations.json`: the existing Python_RS RangedData port,
+  shared by equipment, ranged ammo validation and consumption, projectile
+  graphics, equipment checks, and weapon-specific handlers. Contains
+  104 distinct ammunition rows (91 normal, 9 dart and 5 Ascension
+  registrations; amethyst dart shares both normal and dart views), 60
+  registered weapons in 30 compatibility groups, and 106 ammo aliases.
+  It also records the existing unregistered dart and empty crystal bow
+  exceptions. `api/combat/ranged/ranged_data.py` owns loading and alias
+  resolution. Crystal-bow arrows, Ascension bolt graphics and Eclipse
+  atlatl ammo now use these same records. Dart, normal and Ascension
+  lookup boundaries are intentionally unchanged.
+- `weapon-profiles.json`: 58 existing item profile rows, 14 interface
+  profiles and 10 reusable shot descriptions. The data supplies reach,
+  attack speed, attack-animation overrides, launch sound, defence type,
+  damage source, bolt proc chance multiplier and projectile/timing
+  parameters to `api/combat/weapon_profile.py`. Existing engine
+  projectile presets remain referenced by name, not copied. Dark
+  bow's two shots and single-arrow sound, and King's Barrage's special
+  shot profile, keep their original values. The latter's old data-only
+  item file is no longer needed.
+
+TSPS reference: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
+`game/content/combat/ranged/RangedData.ts` owns
+`Ammunition.getFor` and `RangedWeapon.getFor`;
+`CombatFactory.getMethod` resolves these before selecting the combat
+method. `method/impl/RangedCombatMethod.ts` resolves the weapon/ammunition
+and reads `WeaponProfiles.ranged` for shot count and projectile timing.
+In Python_RS, `combat_pvn.swing_ranged` still selects ammo slot,
+validates ammo, resolves the profile, resolves graphics, starts the
+animation and flight, then rolls hits and pays for ammo in the same
+execution order. The profile resolver still uses item, interface and
+registered projectile type in that order. Reach retains item override,
+cache param, interface default precedence; animation retains item
+profile, imported item override, interface profile, then fight style.
+These files extract the existing port, not a new TSPS import.
+
+The 95 normal-ammo overlaps with the older fallback catalogue are
+intentional: 81 agree on travel/launch values and 14 dragon bolt rows
+differ. Equipment still prefers Ascension and registered ammo, then
+legacy symbols. The raw legacy data and its separate compatibility
+lookup remain intact until removal is independently justified.
+
 ## Remaining consolidation
 
-Audit other scattered combat tables such as ranged registrations,
-weapon-specific static parameters and NPC combat definitions. Check
-each field's active callers and precedence before retiring legacy
-records; keep executable combat behaviour in the corresponding
-modules.
+Audit weapon-specific static parameters (including blowpipe and Ava's
+recovery data), other NPC combat definitions, and the remaining legacy
+fallback tables. Check each field's active callers and precedence
+before retiring records; keep executable combat behaviour in the
+corresponding modules.

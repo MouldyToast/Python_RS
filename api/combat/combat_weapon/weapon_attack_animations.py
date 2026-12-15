@@ -5,34 +5,13 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
-from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
-from api.combat.weapon_profile import VENATOR_BOW_ALIASES, ranged_launch_profile
-from content.items import kings_barrage
-from content.items.eclipse_atlatl import ATLATL_DARTS
-from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
+from api.combat.weapon_profile import (
+    VENATOR_BOW_ALIASES, interface_attack_animations, item_attack_animations,
+    ranged_launch_profile,
+)
 
 
 WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "definitions" / "tsps_weapon_attacks.json"
-
-# Overrides from TSPS WeaponProfile.ts that differ from the shared style.
-_ITEM_PROFILES = {
-    ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618),
-    33716: (7617, 7617), 30374: (11938, 11938),
-    **dict.fromkeys(ATLATL_DARTS, (11057, 11057)),
-    RALOS_UNCHARGED: (10922, 10922), RALOS_CHARGED: (10923, 10923),
-    kings_barrage.KINGS_BARRAGE: kings_barrage.ATTACK_ANIMATIONS,
-}
-_TYPE_PROFILES = {
-    "SHORTBOW": (426, 426),
-    "LONGBOW": (426, 426),
-    "CROSSBOW": (4230, 7552),
-    "BLOWPIPE": (5061, 5061),
-    "KNIFE": (806, 806),
-    "DART": (806, 806),
-    "JAVELIN": (929, 929),
-    "WHIP": (1658, 1658),
-    "DARK_BOW": (426, 426),
-}
 
 class FightStyle(NamedTuple):
     attack_type: str
@@ -109,7 +88,7 @@ def attack_animation(item_id, category, child, attack_type, against_npc):
         return None
     interface, *overrides = _weapon_attacks()[0][item_id]
     target = int(against_npc)
-    profile = _ITEM_PROFILES.get(item_id)
+    profile = item_attack_animations(item_id)
     if profile is not None:
         return profile[target]
     override = overrides[0] if overrides else -1
@@ -117,7 +96,7 @@ def attack_animation(item_id, category, child, attack_type, against_npc):
         override = override.get(attack_type, -1)
     if override > 0:
         return override
-    profile = _TYPE_PROFILES.get(interface)
+    profile = interface_attack_animations(interface)
     if profile is not None:
         return profile[target]
     return style.npc_animation if against_npc else style.animation

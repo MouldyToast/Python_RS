@@ -3,8 +3,7 @@
 import random
 
 from api.player_output.output import _send_npc_spotanim
-
-ATLATL_DARTS = {29000: 28991, 29851: 29852}
+from api.combat.ranged.ranged_data import ATLATL_DARTS
 
 
 def has_full_set(session):

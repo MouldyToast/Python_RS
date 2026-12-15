@@ -1,16 +1,11 @@
-"""Revision-243 Ascension crossbow shot data."""
+"""Revision-243 Ascension crossbow shot behaviour."""
+
+from api.combat.ranged.ranged_data import ASCENSION_BOLT_PROJECTILES
 
 
 ASCENSION_CROSSBOWS = 34681
 DIAMOND_ASCENSION_BOLTS_ENCHANTED = 34696
 ONYX_ASCENSION_BOLTS_ENCHANTED = 34708
-ASCENSION_BOLT_PROJECTILES = {
-    34684: 4437,  # Plain
-    34690: 4439,  # Diamond
-    DIAMOND_ASCENSION_BOLTS_ENCHANTED: 4439,
-    34702: 4438,  # Onyx
-    ONYX_ASCENSION_BOLTS_ENCHANTED: 4438,
-}
 
 
 def shot_animation(combat, left_sequence):
