@@ -5,15 +5,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.boat_definitions import SailingBoatDefinition
-from api.sailing.boat_part_definitions import SailingBoatParts, SailingPartDefinition
+from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
-from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
-from api.sailing.mast_definitions import SailingMastDefinition, fit_sail_model
-from api.sailing.sailing_state import BoatLocation, get_sailing_state
+from api.sailing.sailing_state import (
+    BoatLocation, get_sailing_state, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit,
+    hotspot_varbit,
+)
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
+from api.sailing.dock_definitions import DOCK_BY_NAME
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
-    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
+    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
@@ -56,7 +57,7 @@ class SailingBoardingTests(unittest.TestCase):
         self.guest.cur_level = self.dock.level
         self.owner.logged_in = True
         self.owner.fully_ready = True
-        server = SimpleNamespace(_players={1: self.owner}, sailing_boat_definitions=self.boats)
+        server = SimpleNamespace(_players={1: self.owner}, sailing_content=SimpleNamespace(boats=self.boats))
         for model, capacity in ((RAFT_TYPE, 2), (SKIFF_TYPE, 5), (SLOOP_TYPE, 10)):
             with (
                 self.subTest(boat=model.key),
@@ -91,19 +92,126 @@ class SailingBoardingTests(unittest.TestCase):
         self.assertEqual(payload, b"Owner\x00")
         self.assertEqual(decode_string_dialog(payload), "Owner")
 
+    def test_owned_boarding_refuses_stale_selection_but_allows_moored_boat(self):
+        dock = DOCK_BY_NAME["Catherby"]
+        session = SimpleNamespace(
+            cur_x=dock.ret[0] + 20, cur_z=dock.ret[1], cur_level=dock.level,
+            varps=SimpleNamespace(get_varbit=lambda bit: int(bit == boat_slot_varbit(2, _SLOT_OWNED))),
+        )
+        state = get_sailing_state(session)
+        state.record(2, "raft", BoatLocation("docked", dock.name))
+        server = Mock()
+        with (
+            patch("api.player_output.dialogs.mesbox") as message,
+            patch.object(gangplank, "_fade_to_black"),
+            patch.object(gangplank, "_fade_from_black") as reveal,
+            patch.object(gangplank, "_set_varbit"),
+            patch.object(gangplank, "_flush_varps"),
+            patch.object(gangplank, "delay"),
+            patch.object(gangplank, "queue_action") as queue,
+            patch.object(gangplank, "_board_tick1") as board,
+        ):
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            message.assert_called_once()
+            queue.assert_not_called()
+            session.cur_x = dock.ret[0]
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            session.cur_level += 1
+            queue.call_args.args[2](session)
+            board.assert_not_called()
+            reveal.assert_called_once_with(session)
+            self.assertFalse(hasattr(session, "sailing_dock"))
+            self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
+            session.cur_level = dock.level
+            gangplank._resolve_and_start_board(session, dock, 2, server)
+            queue.call_args.args[2](session)
+            board.assert_called_once_with(session, server)
+            self.assertEqual(session.sailing_data_slot, 2)
+            self.assertIs(session.sailing_dock, dock)
+
     def test_boarding_projects_the_owned_facility_without_resetting_it(self):
         slot = 2
         values = {boat_slot_varbit(slot, _SLOT_OWNED): 1, hotspot_varbit(slot, 0): 16}
-        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
+        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                                       set_varbit=values.__setitem__))
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
-              patch.object(gangplank, "_set_varp")):
+              patch.object(gangplank, "_set_varp") as set_varp):
             gangplank._set_aboard_varbits(
-                session, 387, RAFT_TYPE, self.dock, data_slot=slot, hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+                session, 387, RAFT_TYPE, self.dock, data_slot=slot, name_word_limits=(0, 200, 100),
+                boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
+                facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0, options=tuple(range(16))),)),
+                fitted_parts=SimpleNamespace(
+                    tier=lambda _: 0, stats=lambda: BoatStats(20, 0, 192, 320, 64, 20, 0, 0, 0, 0),
+                ),
             )
 
+        set_varp.assert_any_call(session, gangplank.VP_SIDEPANEL_BOAT_TYPE, 9999)
+        self.assertEqual(values[gangplank.VB_BOARDED_BOAT_TYPE], 0)
         self.assertEqual(values[hotspot_varbit(slot, 0)], 16)
         self.assertEqual(values[VB_SIDEPANEL_HOTSPOT0], 16)
         self.assertNotIn(boat_slot_varbit(slot, _SLOT_FACILITIES_UNALT), values)
+
+    def test_customisation_uses_the_loaded_row_not_the_saved_type_id(self):
+        session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+                                  _shipyard_boat_slot=2)
+        server = SimpleNamespace(
+            sailing_content=SimpleNamespace(
+                boats={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
+                facilities=SimpleNamespace(hotspots_for=lambda key: (
+                    SimpleNamespace(options=(1, 2)), SimpleNamespace(options=(3,)),
+                )),
+            ),
+        )
+        with ExitStack() as stack:
+            for name in ("_set_varbit", "_flush_varps", "if_open_main_modal",
+                         "run_client_script", "_if_setevents", "queue_action"):
+                stack.enter_context(patch.object(shipyard, name))
+            set_varp = stack.enter_context(patch.object(shipyard, "_set_varp"))
+            shipyard._handle_schematics_open(session, {}, server)
+            set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
+            shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
+
+    def test_placeholder_click_requires_the_current_empty_hotspot_and_owner(self):
+        from api.instances.instance_region import InstanceRegion
+        from api.sailing.facility_definitions import SailingFacilityDefinitions, SailingHotspotDefinition
+
+        region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        x, z = SKIFF_TYPE.subscene_base
+        hotspot = SailingHotspotDefinition(0, 123, x + 3, z + 3, 1, 1, 0, 1, 199, ())
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
+        session = SimpleNamespace(username="Fixture", _shipyard_active=True,
+                                  _shipyard_boat_type=SKIFF_TYPE, _shipyard_boat_slot=2,
+                                  _shipyard_region=region, cur_x=6403, cur_z=68, cur_level=1,
+                                  varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
+        server = SimpleNamespace(sailing_content=SimpleNamespace(
+            facilities=SailingFacilityDefinitions({1: (hotspot,)}, {}),
+        ))
+        info = {"id": 123, "x": 6403, "z": 67}
+        with (patch.object(shipyard, "_open_customisation") as open_modal,
+              patch.object(shipyard, "queue_action") as queue,
+              patch.object(shipyard, "_set_varbit") as set_varbit):
+            for bad in ({"id": 123}, {**info, "id": 124}, {**info, "x": 6404},
+                        {**info, "z": 75}):
+                shipyard._handle_placeholder_click(session, bad, server)
+            session.cur_level = 0
+            shipyard._handle_placeholder_click(session, info, server)
+            session.cur_level = 1
+            session.cur_x = 3200
+            shipyard._handle_placeholder_click(session, info, server)
+            session.cur_x = 6403
+            values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
+            shipyard._handle_placeholder_click(session, info, server)
+            open_modal.assert_not_called()
+            queue.assert_not_called()
+
+            values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
+            shipyard._handle_placeholder_click(session, info, server)
+            open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 0, 1, server)
+            queue.assert_called_once()
+            # An old preview must not set busy on a new one.
+            session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 0, 8, 8)
+            queue.call_args.args[2](session)
+            set_varbit.assert_not_called()
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest
@@ -168,6 +276,7 @@ class SailingBoardingTests(unittest.TestCase):
 
     def test_shipyard_uses_recorded_hull_for_boat_moored_here(self):
         session = self.guest
+        session.cur_x, session.cur_z, session.cur_level = self.dock.return_coords
         session.varps = SimpleNamespace(get_varbit={boat_slot_varbit(2, _SLOT_OWNED): 1}.get)
         get_sailing_state(session).record(2, "skiff", BoatLocation("docked", self.dock.name))
         with (patch("api.sailing.sailing_ui_helpers._fade_to_black"),
@@ -202,22 +311,35 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20)
-            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85)
-            owner.varps.get_varbit.return_value = 0
-            hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
-            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
-            hull = SailingPartDefinition(8264, 1, 1, (), 19)
-            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
-            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
-                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
-                                     sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
+            wooden = SailingPartDefinition(
+                8299, 1, 1, (), 20, loc_id=59530, placement=(3843, 6459, 1, 10, 0),
+                cloth_loc_id=29506, boost_ticks=20,
+            )
+            camphor = SailingPartDefinition(
+                8303, 68, 60, (), 85, loc_id=59534, placement=(3843, 6459, 1, 10, 0),
+                cloth_loc_id=29507, extra_acceleration=64, boost_ticks=30, storm_resistance=2,
+            )
+            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554, placement=(3843, 6460, 1, 10, 0))
+            hull = SailingPartDefinition(8264, 1, 1, (), 19, hitpoints=20, base_speed=256, speed_cap=320)
+            pattern = SailingPartDefinition(16257, 1, 1, (), 0, loc_id=29506, placement=(3843, 6461, 1, 10, 0))
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,), "sail_pattern": (pattern,),
+                                      "sails": (wooden,) * 4 + (camphor,), "trim": (), "flag": (), "brazier": ()})
+            server = SimpleNamespace(
+                world_id=387, world_entity_types=object(),
+                sailing_content=SimpleNamespace(
+                    boats=self.boats,
+                    facilities=object(),
+                    boat_parts={0: parts},
+                    appearance=SimpleNamespace(name_word_limits=(0, 200, 100)),
+                ),
+            )
 
             owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
             gangplank._board_tick1(owner, server)
             self.assertEqual(self.record.state.acceleration, 128)
             self.assertEqual(self.record.state.max_speed, 256)
-            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
+            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["fitted_parts"].tier("sails"), 4)
+            self.assertIs(gangplank._set_aboard_varbits.call_args.kwargs["boat_definition"], self.boats[0])
             self.assertIs(owner.sailing_region, self.record.region)
             self.assertEqual(tracker.own_index, 1024)
             alloc.assert_not_called()
@@ -235,12 +357,12 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertIs(live[1024], replacement)
             self.assertIsNone(tracker.own_index)
             self.assertEqual(owner.worldentity_ride[0], 1026)
-            fitted = fit_sail_model(RAFT_TYPE, camphor)
+            fitted = parts.spec_for(RAFT_TYPE, parts.fitted(owner.varps, 1))
             self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
             alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(
-                owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
-                acceleration=128, base_speed=256, pose=None,
+                owner, alloc.return_value, fitted, self.dock, server.sailing_content.facilities,
+                acceleration=128, base_speed=256, pose=None, world_entity_types=server.world_entity_types,
             )
 
             rimmington = DOCK_BY_NAME["Rimmington"]

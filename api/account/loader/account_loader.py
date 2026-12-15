@@ -68,7 +68,10 @@ class AccountLoader:
         return applied
 
     def apply_varps(self, session, save_dict):
-        """Hook 2 — varp segment only, onto the live PlayerVarps."""
+        """Hook 2 — restore live varps, then reconcile dependent segments."""
         if save_dict is None:
             return False
-        return self.applier.apply_varps(session, save_dict)
+        applied = self.applier.apply_varps(session, save_dict)
+        if self.persistence_registry is not None:
+            self.persistence_registry.after_varps(session, save_dict)
+        return applied

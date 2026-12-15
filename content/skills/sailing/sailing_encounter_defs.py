@@ -4,7 +4,6 @@ and sailing side content.
 
 Everything the player runs into while navigating:
   - Random ocean encounters (NPCs that spawn while sailing)
-  - Salvaging wrecks (level-gated harvestable shipwrecks)
   - Rapids (navigation hazards gated by helm tier)
   - Lightning clouds (NPC hazard with charge animation)
   - Crystal extractor (boat-mounted facility)
@@ -13,14 +12,11 @@ Everything the player runs into while navigating:
 
 Extracted from RuneLite sailing plugin v1.8.3 (LlemonDuck):
   features/oceanencounters/*, features/navigation/*,
-  features/salvaging/*, features/barracudatrials/*,
+  features/barracudatrials/*,
   features/facilities/SpeedBoostInfoBox + CrystalExtractorHighlight.
 
-NOTE: This file is the authoritative home for all encounter/hazard
-data.  sailing_upgrade_defs.py should NOT duplicate these constants —
-import from here instead.
-
-Install: content/skills/sailing/sailing_encounter_defs.py
+These are prepared references without registered encounter handlers.
+Fitted part stats and chart hazard references come from the packed cache.
 """
 
 from typing import Dict, FrozenSet, List, Tuple
@@ -95,60 +91,6 @@ def encounter_name(npc_id: int) -> str:
 def is_ocean_encounter(npc_id: int) -> bool:
     """True if this NPC ID is a sailing ocean encounter."""
     return npc_id in ALL_ENCOUNTER_NPCS
-
-
-# ═══════════════════════════════════════════════════════════════════
-# SALVAGING WRECKS
-#
-# Shipwrecks scattered across the ocean.  Harvestable with salvaging
-# hooks (boat facility).  Each wreck has an active (harvestable) and
-# depleted (stump) state, both level-gated.
-# 8 tiers, sailing levels 15–87.
-# ═══════════════════════════════════════════════════════════════════
-
-# loc_id → sailing level required
-SALVAGE_WRECKS: Dict[int, int] = {
-    60464: 15,
-    60466: 26,
-    60468: 35,
-    60470: 53,
-    60472: 64,
-    60474: 73,
-    60476: 80,
-    60478: 87,
-}
-
-# Depleted stumps (same tier structure, same levels)
-SALVAGE_STUMPS: Dict[int, int] = {
-    60465: 15,
-    60467: 26,
-    60469: 35,
-    60471: 53,
-    60473: 64,
-    60475: 73,
-    60477: 80,
-    60479: 87,
-}
-
-# Paired: active_loc → stump_loc
-SALVAGE_WRECK_TO_STUMP: Dict[int, int] = {
-    60464: 60465,
-    60466: 60467,
-    60468: 60469,
-    60470: 60471,
-    60472: 60473,
-    60474: 60475,
-    60476: 60477,
-    60478: 60479,
-}
-
-ALL_SALVAGE_LOCS: FrozenSet[int] = frozenset(
-    SALVAGE_WRECKS.keys() | SALVAGE_STUMPS.keys()
-)
-
-def salvage_level(loc_id: int) -> int:
-    """Return the sailing level needed for a wreck/stump, or 0."""
-    return SALVAGE_WRECKS.get(loc_id, SALVAGE_STUMPS.get(loc_id, 0))
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -274,13 +216,12 @@ def barracuda_by_location(x: int, z: int) -> dict:
 # SPEED BOOST / LUFF SYSTEM
 #
 # Triggered by the sails facility or stored wind motes.
-# Duration depends on the sail mast tier (see sailing_upgrade_defs).
+# Duration depends on the fitted mast (see api/sailing/boat_part_definitions.py).
 # ═══════════════════════════════════════════════════════════════════
 
 LUFF_SPRITE_ID = 7075
 
 # Chat messages that trigger the speed boost timer
-MSG_LUFF_SAIL   = "You trim the sails, catching the wind for a burst of speed!"
 MSG_LUFF_STORED = "You release the wind mote for a burst of speed!"
 
 # Duration formula:

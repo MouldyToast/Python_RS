@@ -87,9 +87,12 @@ class BoatObserverTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
 
+        from api.cache.world_entity_repository import WorldEntityType
         from api.sailing.boat_scene import prepare_worldentity_embark
         from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
-        from content.skills.sailing.sailing_defs import DOCK_BY_NAME, RAFT_TYPE, hotspot_varbit
+        from api.sailing.dock_definitions import DOCK_BY_NAME
+        from api.sailing.sailing_state import hotspot_varbit
+        from content.skills.sailing.sailing_defs import RAFT_TYPE
         from net.zone_codecs import build_loc_add_change
 
         dock = DOCK_BY_NAME["Port Sarim"]
@@ -101,11 +104,22 @@ class BoatObserverTests(unittest.TestCase):
         )
         owner.varps.get_varbit.side_effect = {hotspot_varbit(2, 0): 16}.__getitem__
         definitions = Mock(spec=SailingFacilityDefinitions)
+        # Fixture placement comes from the facility repository, not the base deck.
+        base_x, base_z = RAFT_TYPE.subscene_base
+        definitions.hotspots_for.return_value = (SimpleNamespace(
+            index=0, x=base_x + 3, z=base_z + 1, level=1, facing=0),)
         definitions.get_facility.return_value = SailingFacilityDefinition(
             8463, (60247,), ((8778, 8), (4820, 32)), 11, 18, "Oak cargo hold", 2, 30,
         )
+        from dataclasses import replace
+        from content.skills.sailing.sailing_defs import DeckLoc
+        sail = replace(RAFT_TYPE.sail, wood_tile=(3843, 6459), linen_tile=(3843, 6461), linen_loc_id=29506)
+        boat = replace(RAFT_TYPE, sail=sail, deck_locs=[
+            DeckLoc(29506, 3843, 6461, 1, 10, 0, sail.opflags_down), *RAFT_TYPE.deck_locs,
+        ])
         with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
-            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock, definitions, acceleration=128, base_speed=256)
+            prepare_worldentity_embark(owner, region, boat, dock, definitions, acceleration=128, base_speed=256,
+                                       world_entity_types={boat.we_type_id: WorldEntityType(boat.we_type_id, bounds_width=128, bounds_height=384)})
             definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)
             self.assertEqual(placed.state.acceleration, 128)
@@ -113,8 +127,7 @@ class BoatObserverTests(unittest.TestCase):
             self.assertEqual(placed.deck_snapshot(), owner.player_info_state._we_pending[-1])
             from api.sailing.boat_scene import sail_block
 
-            owner.sailing_boat_type = RAFT_TYPE
-            sail = RAFT_TYPE.sail
+            owner.sailing_boat_type = boat
             with patch("api.sailing.boat_scene._send_now"):
                 sail_block(owner, region, [("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_trim)])
             owner.varps.get_varbit.side_effect = AssertionError("observer read the owner's varbits")
@@ -129,10 +142,10 @@ class BoatObserverTests(unittest.TestCase):
                 sections = observer.player_info_state._we_sections
                 zones = next(zones for _, index, _, zones in sections if index == 43)
                 facilities = [ctx for _, _, ctx in zones if ctx.startswith(("WE_LOC_ADD(60245", "WE_LOC_ADD(60247"))]
-                self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,34,L1)"])
+                self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,33,L1)"])
                 linen = next((prot, payload) for prot, payload, ctx in zones if ctx.startswith("WE_LOC_ADD(29506"))
                 self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=17))
-            place.assert_called_once_with(owner, 60247, 6435, 34, 1, 0)
+            place.assert_called_once_with(owner, DeckLoc(60247, 6435, 33, 1, 10, 0, 15))
 
     def test_movement_removal_and_reentry(self):
         from net.worldentity_codecs import tracked_world_views

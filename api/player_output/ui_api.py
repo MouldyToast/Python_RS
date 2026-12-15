@@ -394,6 +394,7 @@ def if_set_events(session, comp, start, end, mask):
 _PENDING_DIALOG_ATTRS = (
     # dialogs.py
     "pending_choice_input",
+    "pending_head_dialogue",
     "pending_mesbox_callback",
     "pending_item_statement",
     "pending_string_input",

@@ -2,7 +2,7 @@
 content/skills/sailing/sailing_gangplank.py — Board / Disembark handler.
 
 Data-driven refactor v1: boat type and dock location are resolved at
-board time from BoatTypeDef / DockDef structs (sailing_defs.py) and
+board time from the boat profile, the physical dock and
 stashed on session. All downstream functions read from the structs
 instead of module-level constants — adding a new boat type or dock
 requires only a new struct instance.
@@ -42,26 +42,24 @@ from api.script.script_dsl import (
 )
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
-    mes, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
+    mes, run_client_script, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.output import _send
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
-from api.sailing.boat_part_definitions import (
-    clear_cosmetic_sidepanel, fit_boat_part_models, fitted_part, sync_cosmetic_sidepanel,
-)
-from api.sailing.hull_keel_definitions import fitted_hull_keel
-from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
+from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
+from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
+from api.sailing.dock_definitions import DOCK_BY_GANGPLANK_ID, DOCK_BY_NAME, DOCK_LIST
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
-    moor_boat, pose_at_dock, reattach_moored_boat,
+    moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
 )
 from api.sailing.sailing_state import (
-    BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
-    previous_boat_slot,
+    BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
+    previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name, sync_boat_hp,
+    boat_slot_varbit, _SLOT_OWNED, _SLOT_BOTTLE_PREV_PORT,
 )
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
@@ -75,19 +73,18 @@ from api.sailing.boat_scene import (
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
-    resolve_boat_type, DOCK_BY_GANGPLANK_ID,
+    resolve_boat_type,
     # Interfaces / components
-    IF_FADE_OVERLAY, IF_HPBAR_HUD,
+    IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
     SLOT_SIDE0, SLOT_OVERLAY_ATMO,
     # Varbits
     VB_BOARDED_BOAT, VB_BOARDED_BOAT_WORLD,
-    VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VB_PLAYER_IS_ON_PLAYER_BOAT, VB_PRELOADED_ANIMS,
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_SIDEPANEL_PLAYER_ROLE,
     VB_SIDEPANEL_MOVE_MODE, VB_SIDEPANEL_PLAYERS_TOTAL,
     VB_SIDEPANEL_PLAYER_AT_HELM, VB_SIDEPANEL_SAIL_BUTTON,
-    VB_SIDEPANEL_HOTSPOT0, VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
+    VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
     VB_SIDEPANEL_HELM_STATUS, VB_SIDEPANEL_REPAIRKITS,
     VB_SIDEPANEL_AMMO_UPDATE, VB_SIDEPANEL_STATS_UPDATE,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
@@ -97,9 +94,7 @@ from content.skills.sailing.sailing_defs import (
     VP_MUSIC_CURRENT_TRACK, MUSIC_DBROW_SAILING,
     VB_BOAT_SPAWNED, VB_BOAT_SPAWNED_FINEX, VB_BOAT_SPAWNED_FINEZ,
     VB_BOAT_SPAWNED_ANGLE,
-    VB_BOAT_1_OWNED, VB_BOAT_1_NAME_2, VB_BOAT_1_NAME_3,
-    VB_BOAT_1_HOTSPOT_0, VB_BOAT_1_FACILITIES_UNALT,
-    VB_BOAT_1_BOTTLE_PREV_PORT, VB_LAST_PERSONAL_BOAT,
+    VB_LAST_PERSONAL_BOAT,
     VB_PREV_BOAT_DATA_SLOT,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
     VP_SIDEPANEL_STAB_DEF, VP_SIDEPANEL_SLASH_DEF,
@@ -108,8 +103,6 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_LIGHT_RANGE,
     # Sounds / music
     MIDI_SAILING,
-    MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
-    MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     # Clientscripts
     CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
     CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
@@ -119,14 +112,9 @@ from content.skills.sailing.sailing_defs import (
     VB_BOAT_FACILITY_LOCKEDIN,
     # Still used by _clear_boat_state (mid-navigate exit cleanup)
     INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
-    # Per-boat data slot system
-    boat_slot_varbit,
-    _SLOT_OWNED, _SLOT_NAME_2, _SLOT_NAME_3,
-    _SLOT_HOTSPOT_0, _SLOT_FACILITIES_UNALT, hotspot_varbit,
-    _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
-    VP_SIDEPANEL_BOAT_ARMOUR, VB_SIDEPANEL_HOTSPOT6,
+    VP_SIDEPANEL_BOAT_ARMOUR,
     # Sidepanel facility clear set (CS2 script9026 null/range guard)
     VB_SIDEPANEL_HOTSPOTS_ALL, VB_SIDEPANEL_FACILITY_SAIL,
     VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL,
@@ -147,8 +135,7 @@ def _hint_arrow_reset(session):
 from api.sailing.sailing_ui_helpers import (
     _fade_to_black, _fade_from_black,
     _pkt, _set_varbit, _set_varp, _flush_varps,
-    _if_sethide, _if_settext, _minimap_toggle,
-    _play_music, _if_setevents,
+    _play_music, supplemental_defence_varps,
 )
 
 
@@ -164,7 +151,8 @@ from api.sailing.sailing_ui_helpers import (
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, boat_type_id=None, *, hull_keel, sail_tier=0, steering_tier=0, rapid_resistance=0, guest_count=None):
+                        data_slot=1, *, boat_definition, facility_definitions, fitted_parts, name_word_limits,
+                        guest_count=None, source_varps=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -174,24 +162,26 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     data_slot: 1–5, the per-player boat storage slot. Controls which
     per-slot varbit family gets written.
 
-    boat_type_id: 0=raft, 1=skiff, 2=sloop. Derived from boat_type.key
-    when None.
+    boat_definition: packed boat identity (type ID for saved state,
+    DB row ID for the client sidepanel).
 
     pose: optional (fine_x, fine_z, angle) for the spawned_* pose
     family (SL5). None = the dock pose."""
-    if boat_type_id is None:
-        boat_type_id = BOAT_TYPE_IDS.get(boat_type.key, 0)
+    boat_type_id = boat_definition.type_id
+    part_stats = fitted_parts.stats()
     new_boat = guest_count is None and not owns_slot(session, data_slot)
     stats = boat_type.stats
-    name_2, name_3 = boat_type.boat_name
+    if guest_count is not None and source_varps is None:
+        raise ValueError("guest boarding requires the owner's saved varps")
+    name_indices = (boat_type.initial_name if new_boat else
+                    saved_boat_name(source_varps if source_varps is not None else session.varps, data_slot))
     if pose is None:
         pose = _dock_pose(dock, boat_type)
     pose_fx, pose_fz, pose_ang = pose
     _set_varbit(session, VB_BOARDED_BOAT, 1)
     _set_varbit(session, VB_BOARDED_BOAT_TYPE, boat_type_id)
     _set_varbit(session, VB_BOARDED_BOAT_WORLD, world)
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
-    _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
+    sync_boarded_boat_name(session.varps, name_indices, name_word_limits)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 1)
     _set_varbit(session, VB_SIDEPANEL_PLAYER_ROLE, 10 if guest_count is None else 0)
     _set_varbit(session, VB_SIDEPANEL_TABS, 0)           # tick 18: 2→0
@@ -201,31 +191,25 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     # panel into the shipyard branch (invisible hover-only buttons +
     # move-up arrows). Boarding is authoritative: always 0 here.
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 0)
-    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, stats["boat_type"])
+    _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, boat_definition.row_id)
     _set_varbit(session, VB_SIDEPANEL_MOVE_MODE, 4)       # stopped
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, guest_count or 1)
-    # Facility varbits are indexes into THIS boat type's dbrow option
-    # lists (script9026) — zero the whole family first so nothing from
-    # a previously boarded type dangles (raft hotspot0=15 against the
-    # skiff's 9-option hotspot_0 is an out-of-range client lookup).
-    # Change-detected: already-zero varbits cost nothing on the wire.
-    for _vb in VB_SIDEPANEL_HOTSPOTS_ALL:
-        _set_varbit(session, _vb, 0)
-    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
-    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
-    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, rapid_resistance)
-    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
-    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
-    if guest_count is not None or new_boat:
-        _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
-    else:
-        for hotspot in boat_type.hotspots:
-            value = session.varps.get_varbit(hotspot_varbit(data_slot, hotspot.index))
-            _set_varbit(session, VB_SIDEPANEL_HOTSPOTS_ALL[hotspot.index], value)
-    _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
-    _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, fitted_parts.tier("sails"))
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, fitted_parts.tier("steering"))
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, part_stats.rapid_resistance)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, fitted_parts.tier("hull"))
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, fitted_parts.tier("keel"))
+    if new_boat:
+        initialize_facilities(session.varps, boat_type_id, data_slot)
+    sync_facility_sidepanel(facility_definitions, session.varps, boat_type.key, data_slot,
+                            source_varps=source_varps)
+    _set_varbit(session, VB_SIDEPANEL_HP_MAX, part_stats.hitpoints)
+    current_hp = (current_boat_hp(source_varps, data_slot, part_stats.hitpoints)
+                  if guest_count is not None else
+                  sync_boat_hp(session.varps, data_slot, part_stats.hitpoints, new_boat=new_boat))
+    _set_varbit(session, VB_SIDEPANEL_HP, current_hp)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
-    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.get("repairkits", 0))
+    _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.repairkits)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, 1)
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 1)
@@ -240,18 +224,14 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_BOAT_SPAWNED_FINEX, pose_fx & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_FINEZ, pose_fz & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_ANGLE, pose_ang)
-    if new_boat:
-        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_HOTSPOT_0),
-                    stats.get("slot_hotspot0", 15))
-        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_FACILITIES_UNALT), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_2), name_2)
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_3), name_3)
+    if new_boat:
+        set_saved_boat_name(session.varps, data_slot, name_indices)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_BOTTLE_PREV_PORT), 255)
     _set_varbit(session, VB_LAST_PERSONAL_BOAT, data_slot)
     _set_varbit(session, VB_PREV_BOAT_DATA_SLOT, data_slot)
     _set_varbit(session, VB_PREV_BOAT_TYPE_ID, boat_type_id)
-    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
+    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
 
 
 _GUEST_REFUSALS = {
@@ -266,7 +246,6 @@ def _clicked_dock(info):
     for loc_id in (info.get("base_id"), info.get("id")):
         if dock := DOCK_BY_GANGPLANK_ID.get(loc_id):
             return dock
-    from content.skills.sailing.sailing_defs import DOCK_LIST
     return next((dock for dock in DOCK_LIST
                  if info.get("level", dock.level) == dock.level
                  and max(abs(info["x"] - dock.loc[0]), abs(info["z"] - dock.loc[1])) <= 2), None)
@@ -303,13 +282,13 @@ def _board_boat_of(session, dock, server, name):
     if owner is None or owner is session or not is_visible_to(owner, session):
         mes(session, "That player is offline, or has privacy mode enabled.")
         return
-    reason, _ = guest_refusal(session, owner, dock, server.sailing_boat_definitions)
+    reason, _ = guest_refusal(session, owner, dock, server.sailing_content.boats)
     if reason:
         mesbox(session, _GUEST_REFUSALS[reason], None)
         return
 
     def board(guest):
-        reason, record = guest_refusal(guest, owner, dock, server.sailing_boat_definitions)
+        reason, record = guest_refusal(guest, owner, dock, server.sailing_content.boats)
         if not getattr(owner, "logged_in", False):
             reason = "not-aboard"
         if not _near_dock(guest, dock):
@@ -348,16 +327,18 @@ def _enter_guest_deck(session, owner, record, dock, server):
         if getattr(guest, "sailing_guest_boat", None) is not record:
             return
         slot = getattr(owner, "sailing_data_slot", 1)
-        sail_tier, mast = fitted_mast(server.sailing_mast_definitions, owner.varps, boat_type.key, slot)
-        hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, owner.varps, boat_type.key, slot)
-        parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-        steering_tier, steering = fitted_part(parts, owner.varps, slot, "steering")
-        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock, hull_keel=hull_keel,
-                            sail_tier=sail_tier, steering_tier=steering_tier,
-                            rapid_resistance=steering.rapid_resistance, guest_count=1 + len(record.guests))
-        sync_cosmetic_sidepanel(guest.varps, parts, slot, source_varps=owner.varps)
-        _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
-        _set_boat_speed_stats(guest, mast, hull_keel)
+        parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+        fitted_parts = parts.fitted(owner.varps, slot)
+        part_stats = fitted_parts.stats()
+        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
+                            data_slot=slot, source_varps=owner.varps,
+                            boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                            name_word_limits=server.sailing_content.appearance.name_word_limits,
+                            facility_definitions=server.sailing_content.facilities,
+                            fitted_parts=fitted_parts, guest_count=1 + len(record.guests))
+        sync_cosmetic_sidepanel(guest.varps, fitted_parts)
+        _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
+        _set_boat_speed_stats(guest, part_stats)
         _set_varbit(guest, VB_BUSY, 0)
         _flush_varps(guest)
         open_sidepanel(guest, owner)
@@ -385,24 +366,28 @@ def _return_guests(record, dock=None):
 
 def _disembark_guest(session, record, dock, server):
     from api.player_output.dialogs import mesbox
-    if (not dock or record.rider_session is None
-            or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
-        mesbox(session, "You can't disembark here.", None)
-        return
 
-    if dock.is_mooring_point:
-        from api.stats.stats import STAT_SAILING, xp_for_level
-        requirement = server.sailing_dock_definitions[dock.dbrow].level_required
-        _, xp = session.stats.get(STAT_SAILING, (1, 0))
-        if xp < xp_for_level(requirement) * 100:
-            mesbox(session, f"You need a Sailing level of {requirement} to disembark here.", None)
-            return
+    def refusal(guest):
+        if (not dock or record.rider_session is None
+                or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
+            return "You can't disembark here."
+        if dock.is_mooring_point:
+            requirement = unmet_dock_level(guest, dock, server.sailing_content.docks)
+            if requirement is not None:
+                return f"You need a Sailing level of {requirement} to disembark here."
+        return None
+
+    if message := refusal(session):
+        mesbox(session, message, None)
+        return
 
     def leave(guest):
         if getattr(guest, "sailing_guest_boat", None) is not record:
             return
-        if record.rider_session is None or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock):
-            mes(guest, "You can't disembark here.")
+        if message := refusal(guest):
+            _set_varbit(guest, VB_MINIMAP_STATE, 0)
+            _flush_varps(guest)
+            mes(guest, message)
         else:
             _leave_guest(guest)
             telejump(guest, *dock.return_coords)
@@ -469,6 +454,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     def refusal(s):
         if getattr(s, "worldentity_ride", None) is not None:
             return "You're already on a boat."
+        if not _near_dock(s, dock):
+            return "There isn't a boat here for you to board."
         previous = get_sailing_state(s).boats.get(data_slot)
         if previous is not None:
             location = previous.location
@@ -489,6 +476,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     def board(s):
         message = refusal(s)
         if message:
+            _set_varbit(s, VB_MINIMAP_STATE, 0)
+            _flush_varps(s)
             _fade_from_black(s)
             mesbox(s, message, None)
             return
@@ -511,11 +500,10 @@ def _board_tick1(session, server):
     dest_x, dest_z, dest_level = boat_type.board_dest
 
     data_slot = getattr(session, "sailing_data_slot", 1)
-    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, data_slot)
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    steering_tier, steering = fitted_part(parts, session.varps, data_slot, "steering")
-    boat_type = fit_configured_sails(boat_type, mast, parts, session.varps, data_slot)
-    boat_type = fit_boat_part_models(boat_type, parts, session.varps, data_slot)
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    fitted_parts = parts.fitted(session.varps, data_slot)
+    part_stats = fitted_parts.stats()
+    boat_type = parts.spec_for(boat_type, fitted_parts)
     session.sailing_boat_type = boat_type
     saved = get_sailing_state(session).boats.get(data_slot)
     pose = None
@@ -554,17 +542,20 @@ def _board_tick1(session, server):
         session.build_center_z = pose_fz >> 7
         session.pending_root_rebuild = (pose_fx >> 7, pose_fz >> 7)
     mes(session, "You board your boat.")
-    hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, data_slot)
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
-                        pose=pose, data_slot=data_slot, hull_keel=hull_keel, sail_tier=sail_tier,
-                        steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
-    sync_cosmetic_sidepanel(session.varps, parts, data_slot)
+                        pose=pose, data_slot=data_slot,
+                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_content.appearance.name_word_limits,
+                        facility_definitions=server.sailing_content.facilities,
+                        fitted_parts=fitted_parts)
+    sync_cosmetic_sidepanel(session.varps, fitted_parts)
     if reused is None:
-        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
-                                    acceleration=mast.acceleration, base_speed=hull_keel.base_speed, pose=pose)
+        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
+                                    acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=pose,
+                                    world_entity_types=server.world_entity_types)
     else:
-        reused.state.acceleration = mast.acceleration
-        reused.state.max_speed = hull_keel.base_speed
+        reused.state.acceleration = part_stats.acceleration
+        reused.state.max_speed = part_stats.base_speed
     _flush_varps(session)
     _remember_dock(session, dock)
     session.sailing_return_coords = dock.return_coords
@@ -604,7 +595,7 @@ def _board_tick1(session, server):
         run_client_script(session, CS2_PRELOAD_ANIM, seq_id)
 
     # Schedule post-board for next tick
-    queue_action(session, 1, lambda s: _board_tick2(s, mast, hull_keel))
+    queue_action(session, 1, lambda s: _board_tick2(s, part_stats))
 
     logger.info(f"[{session.username}] BOARD: instance base=("
                 f"{region.base_x},{region.base_z}), teleported to "
@@ -612,14 +603,14 @@ def _board_tick1(session, server):
                 f"sidepanel opened, deck locs deferred to tick 2")
 
 
-def _set_boat_speed_stats(session, mast, hull_keel):
-    _set_varbit(session, VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
-    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
-    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
-    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+def _set_boat_speed_stats(session, part_stats):
+    _set_varbit(session, VB_SIDEPANEL_BASESPEED, part_stats.base_speed)
+    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, part_stats.speed_cap)
+    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, part_stats.boost_ticks)
+    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, part_stats.acceleration)
 
 
-def _board_stats_block(session, mast, hull_keel):
+def _board_stats_block(session, part_stats):
     """Boat stat varps + busy-close + sail-down anims — the
     tick-after-entry work shared by _board_tick2 and the login-aboard
     restore's tick+1 (capture: boarding tick 19 == login-aboard
@@ -634,18 +625,13 @@ def _board_stats_block(session, mast, hull_keel):
     # Boat defence stats
     stats = session.sailing_boat_type.stats
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 1)
-    _set_varp(session, VP_SIDEPANEL_STAB_DEF, stats["stab_def"])
-    _set_varp(session, VP_SIDEPANEL_SLASH_DEF, stats["slash_def"])
-    _set_varp(session, VP_SIDEPANEL_CRUSH_DEF, stats["crush_def"])
-    _set_varp(session, VP_SIDEPANEL_HEAVY_RANGE, stats["heavy_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_STD_RANGE, stats["std_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_LIGHT_RANGE, stats["light_ranged_def"])
-    _set_varp(session, VP_SIDEPANEL_MAGIC_DEF, stats["magic_def"])
-    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
-    if "defence" in stats:
-        _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, stats["defence"])
+    for varp, value in supplemental_defence_varps(stats):
+        _set_varp(session, varp, value)
+    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
+    if stats.defence is not None:
+        _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, stats.defence)
 
-    _set_boat_speed_stats(session, mast, hull_keel)
+    _set_boat_speed_stats(session, part_stats)
 
     _flush_varps(session)
 
@@ -656,7 +642,7 @@ def _board_stats_block(session, mast, hull_keel):
         _play_sail_anims(session, region, session.sailing_boat_type)
 
 
-def _board_tick2(session, mast, hull_keel):
+def _board_tick2(session, part_stats):
     """Tick 2: post-board cleanup. Restore minimap, set boat stats,
     play sail-down anims, fade back from black."""
     # 1. Restore minimap
@@ -664,7 +650,7 @@ def _board_tick2(session, mast, hull_keel):
 
     # 2. Stats + busy-close + sail anims (shared with login restore;
     #    minimap varbit rides the same flush)
-    _board_stats_block(session, mast, hull_keel)
+    _board_stats_block(session, part_stats)
 
     # 3. Fade back from black
     _fade_from_black(session)
@@ -697,8 +683,21 @@ def _disembark(session, info, server):
 
     boat = getattr(session, "sailing_boat", None)
     record = get_live_boat(boat.we_index) if boat is not None else None
-    if not clicked_dock or not record or not boat_at_dock(record, clicked_dock):
-        mesbox(session, "The boat isn't close enough for you to be able to disembark here.", None)
+
+    def refusal(s):
+        if (not clicked_dock or not record or record.rider_session is not s
+                or getattr(s, "sailing_boat", None) is not boat
+                or not boat_at_dock(record, clicked_dock)):
+            return "The boat isn't close enough for you to be able to disembark here."
+        # Returning to the boat's existing dock does not require unlocking it again.
+        if getattr(s, "sailing_dock", None) != clicked_dock:
+            requirement = unmet_dock_level(s, clicked_dock, server.sailing_content.docks)
+            if requirement is not None:
+                return f"You need a Sailing level of {requirement} to disembark here."
+        return None
+
+    if message := refusal(session):
+        mesbox(session, message, None)
         return
 
     # busy opens the transition bracket (capture tick 32: 0→1 on the
@@ -709,9 +708,12 @@ def _disembark(session, info, server):
     delay(session, 3)
 
     def _do_disembark(s):
-        if not boat_at_dock(record, clicked_dock) or record.rider_session is not s:
+        if message := refusal(s):
+            _set_varbit(s, VB_BUSY, 0)
+            _set_varbit(s, VB_MINIMAP_STATE, 0)
+            _flush_varps(s)
             _fade_from_black(s)
-            mesbox(s, "The boat isn't close enough for you to be able to disembark here.", None)
+            mesbox(s, message, None)
             return
         s.sailing_dock = clicked_dock
         _remember_dock(s, clicked_dock)
@@ -925,14 +927,33 @@ class SailingPersistence(PersistenceSegment):
 
     def save(self, session):
         from api.sailing.static_ships import leave
+        from content.skills.sailing.sailing_charting import cancel_charting_for_save
+        from content.skills.sailing.sailing_spyglass import cancel_spyglass_for_save
+
+        cancel_charting_for_save(session)
+        cancel_spyglass_for_save(session)
         leave(session, saving=True)
         if getattr(session, "sailing_guest_boat", None) is not None:
             destination = session.sailing_return_coords
             _leave_guest(session)
             session.cur_x, session.cur_z, session.cur_level = destination
 
+        if getattr(session, "_shipyard_return_coords", None) is not None:
+            from content.skills.sailing.sailing_shipyard import normalize_shipyard_save
+            normalize_shipyard_save(session)
+
         state = get_sailing_state(session)
         ride = getattr(session, "worldentity_ride", None)
+        recovery_dock = getattr(session, "_login_recovery_dock", None)
+        if recovery_dock is not None and ride is None:
+            # A disconnect before the recovery tick must not save a shore
+            # character at the rejected hull's ocean coordinates.
+            session.cur_x, session.cur_z, session.cur_level = DOCK_BY_NAME[recovery_dock].return_coords
+            for varbit in (VB_BOARDED_BOAT, VB_BOARDED_BOAT_TYPE, VB_BOARDED_BOAT_WORLD,
+                           VB_PLAYER_IS_ON_PLAYER_BOAT, VB_SIDEPANEL_VISIBLE,
+                           VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_BOAT_FACILITY_LOCKEDIN,
+                           VB_MINIMAP_STATE, VB_BUSY):
+                session.varps.set_varbit(varbit, 0)
         if getattr(session, "sailing_region", None) is not None and ride is not None:
             boat = session.sailing_boat
             dock = session.sailing_dock
@@ -949,13 +970,49 @@ class SailingPersistence(PersistenceSegment):
         return state.to_save()
 
     def load(self, session, data):
+        # The initial packet sequence needs the at-sea record for its fade.
+        # Ownership-dependent migration must wait for persisted varps.
         session.sailing_state = SailingState.from_save(session, data)
+
+    def after_varps(self, session, data):
+        state = SailingState.from_save(session, data)
+        rejected = state.reconcile_owned_slots(session)
+        session.sailing_state = state
+        session._login_recovery_dock = (rejected.location.dock
+            if rejected is not None and rejected.location.kind == "at_sea" else None)
 
 
 def _saved_sea_boat(session):
     boat = get_sailing_state(session).active_boat
     if boat is not None and boat.location.kind == "at_sea":
         return boat
+    return None
+
+
+def _recover_login_boat(session, dock):
+    """Return to the known shore anchor instead of restoring an invalid ride."""
+    session._login_fade_active = False
+    session._login_recovery_dock = None
+    telejump(session, *dock.return_coords)
+    _clear_boat_state(session)
+    _restore_shore_ui(session)
+    _set_varbit(session, VB_MINIMAP_STATE, 0)
+    _set_varbit(session, VB_BUSY, 0)
+    _flush_varps(session)
+    _fade_from_black(session)
+
+
+def _validated_login_boat(session):
+    saved = _saved_sea_boat(session)
+    if saved is not None and owns_slot(session, saved.slot):
+        return saved
+    if saved is not None:
+        get_sailing_state(session).reconcile_owned_slots(session)
+    dock_name = (saved.location.dock if saved is not None else
+                 getattr(session, "_login_recovery_dock", None))
+    if dock_name in DOCK_BY_NAME:
+        _recover_login_boat(session, DOCK_BY_NAME[dock_name])
+        mes(session, "Your saved boat is no longer available.")
     return None
 
 
@@ -971,7 +1028,7 @@ def _login_embark_tick0(session, server):
     screen is already black and the delay was set in _login_restore.
     Re-running _fade_to_black (from_alpha=0 gradual) over the existing
     instant-black overlay would flash the dock."""
-    if _saved_sea_boat(session) is None:
+    if _validated_login_boat(session) is None:
         return
 
     login_fade = getattr(session, "_login_fade_active", False)
@@ -992,18 +1049,15 @@ def _login_embark_tick0(session, server):
 
 def _login_embark_tick1(session, server):
     """Restore the saved hull pose using the normal boarding deck tile."""
-    saved = _saved_sea_boat(session)
+    saved = _validated_login_boat(session)
     if saved is None:
         return
 
-    from content.skills.sailing.sailing_defs import DOCK_BY_NAME
-
     boat_type = resolve_boat_type(saved.type)
-    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, saved.slot)
-    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    steering_tier, steering = fitted_part(parts, session.varps, saved.slot, "steering")
-    boat_type = fit_configured_sails(boat_type, mast, parts, session.varps, saved.slot)
-    boat_type = fit_boat_part_models(boat_type, parts, session.varps, saved.slot)
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    fitted_parts = parts.fitted(session.varps, saved.slot)
+    part_stats = fitted_parts.stats()
+    boat_type = parts.spec_for(boat_type, fitted_parts)
     dock = DOCK_BY_NAME[saved.location.dock]
     dest_x, dest_z, dest_level = boat_type.board_dest
     pose_fx, pose_fz, pose_ang = saved.location.pose
@@ -1014,10 +1068,7 @@ def _login_embark_tick1(session, server):
         if str(error) != "Instance working area exhausted":
             raise
         get_sailing_state(session).record(saved.slot, saved.type, BoatLocation("docked", dock.name))
-        telejump(session, *dock.return_coords)
-        _set_varbit(session, VB_MINIMAP_STATE, 0)
-        _flush_varps(session)
-        _fade_from_black(session)
+        _recover_login_boat(session, dock)
         mes(session, "There's no room at sea right now.")
         return
 
@@ -1025,13 +1076,15 @@ def _login_embark_tick1(session, server):
     session.sailing_boat_type = boat_type
     session.sailing_dock = dock
     session.sailing_data_slot = saved.slot
-    hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, saved.slot)
 
     world = getattr(server, "world_id", 387)
     _set_aboard_varbits(session, world, boat_type, dock,
-                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot, hull_keel=hull_keel, sail_tier=sail_tier,
-                        steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
-    sync_cosmetic_sidepanel(session.varps, parts, saved.slot)
+                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
+                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_content.appearance.name_word_limits,
+                        facility_definitions=server.sailing_content.facilities,
+                        fitted_parts=fitted_parts)
+    sync_cosmetic_sidepanel(session.varps, fitted_parts)
     _flush_varps(session)
 
     session.sailing_region = region
@@ -1044,8 +1097,9 @@ def _login_embark_tick1(session, server):
                                 pose_fx >> 7,
                                 pose_fz >> 7,
                                 dock.level)
-    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
-                                acceleration=mast.acceleration, base_speed=hull_keel.base_speed, pose=(pose_fx, pose_fz, pose_ang))
+    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
+                                acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=(pose_fx, pose_fz, pose_ang),
+                                world_entity_types=server.world_entity_types)
     # Real game always restores to board_dest, not the saved deck
     # position — same tile as a fresh gangplank board.
     bx, bz = _instance_coord(boat_type, region, dest_x, dest_z)
@@ -1062,7 +1116,7 @@ def _login_embark_tick1(session, server):
     for seq_id in boat_type.preload_anims:
         run_client_script(session, CS2_PRELOAD_ANIM, seq_id)
 
-    queue_action(session, 1, lambda s: _board_tick2(s, mast, hull_keel))
+    queue_action(session, 1, lambda s: _board_tick2(s, part_stats))
     logger.info(f"[{session.username}] LOGIN-ABOARD v3: boarded at "
                 f"({bx},{bz},{dest_level}), instance base=("
                 f"{region.base_x},{region.base_z})")
@@ -1317,7 +1371,7 @@ class SailingGangplankScript(PluginScript):
         from content.skills.sailing.sailing_charting import (
             register_ocean_charting_locs,
         )
-        register_ocean_charting_locs(server.loc_world,
+        register_ocean_charting_locs(server.loc_world, server.sailing_content.charting,
                                      xtea_store=server.xtea_store)
 
         # S2: persistence + login-aboard restore + logout region free

@@ -1,12 +1,9 @@
 """
 content/skills/sailing/sailing_defs.py — Sailing data (capture-confirmed).
 
-All IDs, varbits, coordinates, and sequences confirmed from live OSRS
-packet captures (rev-239, August 2026). Nothing is invented.
-
-v1 refactor: BoatTypeDef + DockDef structs added. Existing module-level
-constants are preserved (widely imported); the struct instances reference
-them — single source of truth, no duplication.
+Supplemental boat geometry, animations and protocol settings retained
+from packet captures. Packed revision-243 definitions are loaded by
+api.sailing and fitted to these descriptors at runtime.
 
 Install: content/skills/sailing/sailing_defs.py
 """
@@ -15,18 +12,12 @@ from dataclasses import dataclass
 from typing import Dict, Tuple
 
 from api.config import refs
-from api.sailing.boat_collision import BoatHull
-from api.sailing.dock_definitions import DOCK_LIST, DockDef
-
-# ── stat ──────────────────────────────────────────────────────────
-STAT_SAILING = 23
 
 # ═══════════════════════════════════════════════════════════════════
 # INTERFACES (from capture if_opensub / component.sym)
 # ═══════════════════════════════════════════════════════════════════
 IF_SIDEPANEL          = refs.interfaces.sailing_sidepanel
 IF_FADE_OVERLAY       = refs.interfaces.fade_overlay
-IF_HPBAR_HUD          = refs.interfaces.hpbar_hud
 IF_COMBAT_INTERFACE   = refs.interfaces.combat_interface
 
 # Sidepanel components (937:child)
@@ -57,6 +48,7 @@ SLOT_OVERLAY_ATMO     = (161,  1)
 # — Board / presence state —
 VB_BOARDED_BOAT             = refs.varbits.sailing_boarded_boat
 VB_BOARDED_BOAT_WORLD       = refs.varbits.sailing_boarded_boat_world
+VB_BOARDED_BOAT_NAME_1      = refs.varbits.sailing_boarded_boat_name_1
 VB_BOARDED_BOAT_NAME_2      = refs.varbits.sailing_boarded_boat_name_2
 VB_BOARDED_BOAT_NAME_3      = refs.varbits.sailing_boarded_boat_name_3
 VB_PLAYER_IS_ON_PLAYER_BOAT = refs.varbits.sailing_player_is_on_player_boat
@@ -98,9 +90,6 @@ VB_BOAT_SPAWNED             = refs.varbits.sailing_boat_spawned
 VB_BOAT_SPAWNED_ANGLE       = refs.varbits.sailing_boat_spawned_angle
 VB_BOAT_SPAWNED_FINEX       = refs.varbits.sailing_boat_spawned_finex
 VB_BOAT_SPAWNED_FINEZ       = refs.varbits.sailing_boat_spawned_finez
-VB_BOAT_1_OWNED             = refs.varbits.sailing_boat_1_owned
-VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp
-VB_SAILING_INTRO            = refs.varbits.sailing_intro
 
 # — Helm / facility state —
 VB_BOAT_FACILITY_LOCKEDIN   = refs.varbits.sailing_boat_facility_lockedin
@@ -152,35 +141,8 @@ class DeckLoc:
     rotation: int
     op_flags: int    # bitmask, 0 = no right-click ops
 
-@dataclass(frozen=True)
-class HotspotDef:
-    """A facility hotspot on the boat deck (shipyard placeholder).
-    Positions from sailing_boat DB table (dump.dbrow), rev-239.
-
-    rotation — placeholder loc rendering rotation. Always 1 — each
-               placeholder loc is a distinct model built to render
-               correctly at rotation=1.
-    facing   — outboard facing direction (int1 from dump.dbrow).
-               Used only by _facility_rotation to compute the built
-               facility's loc rotation:
-                 outboard subtypes → facing
-                 inboard  subtypes → (4 - facing) % 4
-    """
-    index: int          # hotspot number (0-based)
-    loc_id: int         # placeholder loc ID
-    x: int              # template tile x
-    z: int              # template tile z
-    level: int          # always 1
-    rotation: int       # placeholder loc rotation (always 1)
-    facing: int         # outboard direction (int1 from dump.dbrow)
-
 # Raft deck layout — coords from capture (boarding at Port Sarim)
 RAFT_DECK_LOCS = [
-    # Functional locs (shape=10 centrepiece, with ops)
-    DeckLoc(59554, 3843, 6460, 1, 10, 0, 0b1111),   # steering (helm)
-    DeckLoc(59530, 3843, 6459, 1, 10, 0, 0b0010),   # sail_wood
-    DeckLoc(29506, 3843, 6461, 1, 10, 0, 0b0010),   # sail_linen
-    DeckLoc(60245, 3843, 6458, 1, 10, 0, 0b1111),   # cargo_hold
     # Invisible/sound locs (shape=22 grounddecor, no ops)
     DeckLoc(32545, 3842, 6459, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3844, 6459, 1, 22, 0, 0),         # randomsound_gulls
@@ -195,20 +157,9 @@ RAFT_DECK_LOCS = [
 # ═══════════════════════════════════════════════════════════════════
 # BOARDING COORDINATES
 # ═══════════════════════════════════════════════════════════════════
-SUBSCENE_BASE_X   = 3840
-SUBSCENE_BASE_Z   = 6456
-SUBSCENE_SIZE_X   = 1
-SUBSCENE_SIZE_Z   = 1
-
-BOARD_DEST_X      = SUBSCENE_BASE_X + 3     # 3843
-BOARD_DEST_Z      = SUBSCENE_BASE_Z + 4     # 6460
-BOARD_DEST_LEVEL  = 1
-
 BOAT_WE_TYPE_ID   = 1
 BOAT_WE_INDEX     = 1024
 
-SOURCE_ZONE_X         = 480
-SOURCE_ZONE_Z         = 807
 SEQ_HELM_LOC_INACTIVE = 13334
 SEQ_HELM_LOC_ACTIVE   = 13335
 
@@ -235,14 +186,9 @@ VB_KEEP_SAILING_WHEN_LEAVING_HELM = refs.varbits.keep_sailing_boat_when_leaving_
 VB_START_BOAT_WHEN_SETTING_HEADING = refs.varbits.sailing_start_boat_when_setting_heading
 VB_SIDEPANEL_SAIL_BUTTON    = refs.varbits.sailing_sidepanel_sail_button_toggled
 
-LOC_SAIL_LINEN        = 29506
-TILE_SAIL_LINEN       = (3843, 6461)
-TILE_SAIL_WOOD        = (3843, 6459)
 SAIL_OPFLAGS_DOWN     = 0b10
 SAIL_OPFLAGS_UP       = 0b10000
 SAIL_OPFLAGS_TRIM     = 0b10001     # op1="Trim" + op5="Un-set"
-
-TILE_HELM             = (3843, 6460)  # helm loc tile (template coords)
 
 # ── Trim sail constants ──────────────────────────────────────────
 TRIM_COOLDOWN_TICKS   = 50           # ~30 seconds between gusts
@@ -270,14 +216,7 @@ VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB = refs.varbits.sailing_sidepanel_visible_fr
 VP_MUSIC_CURRENT_TRACK = refs.varps.music_current_track
 MUSIC_DBROW_SAILING    = 7073
 
-# ── S2: boat ownership/spawn family ─────────────────────────────
-# (duplicated from the ownership block above for import convenience;
-#  identical values — kept so existing imports don't break)
-VB_BOAT_1_NAME_2             = refs.varbits.sailing_boat_1_name_2
-VB_BOAT_1_NAME_3             = refs.varbits.sailing_boat_1_name_3
-VB_BOAT_1_HOTSPOT_0          = refs.varbits.sailing_boat_1_hotspot_0
-VB_BOAT_1_FACILITIES_UNALT   = refs.varbits.sailing_boat_1_facilities_unaltered
-VB_BOAT_1_BOTTLE_PREV_PORT   = refs.varbits.sailing_boat_1_bottle_previous_port
+# ── Previously boarded boat selection ───────────────────────────
 VB_LAST_PERSONAL_BOAT        = refs.varbits.sailing_last_personal_boat_boarded
 VB_PREV_BOAT_DATA_SLOT       = refs.varbits.sailing_previous_boat_data_slot
 
@@ -327,100 +266,8 @@ SLOT_MAINMODAL              = (161, 16)
 
 INV_BANK_ID = 95
 
-# ═══════════════════════════════════════════════════════════════════
-# PER-BOAT DATA SLOT VARBITS (slots 1–5, stride 38)
-#
-# Each boat data slot has 19 named varbits at a fixed stride of 38.
-# Slot 1 base = 19258, slot 2 = 19296, slot 3 = 19334, etc.
-# ═══════════════════════════════════════════════════════════════════
-BOAT_SLOT_BASE   = 19258
-BOAT_SLOT_STRIDE = 38
-
-# Offsets within a slot (add to base + (slot-1)*stride)
-_SLOT_OWNED              = 0
-_SLOT_TYPE               = 1
-_SLOT_PORT               = 2
-_SLOT_BOTTLE_PREV_PORT   = 3
-_SLOT_FACILITIES_UNALT   = 4
-_SLOT_NAME_1             = 5
-_SLOT_NAME_2             = 6
-_SLOT_NAME_3             = 7
-_SLOT_KEEL               = 8
-_SLOT_HULL               = 9
-_SLOT_SAIL               = 10
-_SLOT_STEERING           = 11
-_SLOT_FLAG               = 13
-_SLOT_BRAZIER            = 14
-_SLOT_TRIM               = 26
-_SLOT_HOTSPOT_0          = 15
-
-
-def sail_pattern_varbit(slot: int) -> int:
-    """The five saved sail patterns use their own contiguous varbit family."""
-    assert 1 <= slot <= 5
-    return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
-
-
-def stored_boat_hp_varbit(slot: int) -> int:
-    """Stored current HP for a player boat slot, in the separate HP varbit family."""
-    return VB_BOAT_1_STORED_HP + slot - 1
-
-
-def boat_slot_varbit(slot: int, offset: int) -> int:
-    """Return the varbit ID for a given boat data slot (1–5) and offset."""
-    assert 1 <= slot <= 5, f"boat slot {slot} out of range"
-    return BOAT_SLOT_BASE + (slot - 1) * BOAT_SLOT_STRIDE + offset
-
-
-_SLOT_HOTSPOT_11_BASE    = 20207
-_SLOT_HOTSPOT_11_STRIDE  = 4
-
-
-def hotspot_varbit(slot: int, hotspot: int) -> int:
-    """Return the varbit ID for a facility hotspot (0–12) in a boat slot (1–5).
-    Hotspots 0–10 sit at offset 15–25 within the slot stride.
-    Hotspots 11–12 use a separate block (base 20207, stride 4)."""
-    assert 1 <= slot <= 5
-    assert 0 <= hotspot <= 12
-    if hotspot <= 10:
-        return boat_slot_varbit(slot, _SLOT_HOTSPOT_0 + hotspot)
-    return _SLOT_HOTSPOT_11_BASE + (slot - 1) * _SLOT_HOTSPOT_11_STRIDE + (hotspot - 11)
-
-
-RAFT_HOTSPOTS = (
-    HotspotDef(0, 59663, 3843, 6458, 1,  1,  0),
-)
-
-SKIFF_HOTSPOTS = (
-    #                                      rot  facing
-    HotspotDef(0, 59664, 3843, 6453, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(1, 59665, 3843, 6452, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(2, 59666, 3843, 6451, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(3, 59667, 3844, 6451, 1,  1,  3),  # STAR   int1=3 int2=1
-    HotspotDef(4, 59668, 3843, 6450, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(5, 59669, 3843, 6449, 1,  1,  0),  # BOW-P  int1=0 int2=2
-    HotspotDef(6, 59670, 3844, 6449, 1,  1,  0),  # BOW-S  int1=0 int2=1
-)
-
-SLOOP_HOTSPOTS = (
-    #                                       rot  facing
-    HotspotDef( 0, 59671, 3842, 6442, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 1, 59672, 3842, 6441, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 2, 59673, 3844, 6441, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs1
-    HotspotDef( 3, 59674, 3842, 6439, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 4, 59675, 3844, 6439, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs3
-    HotspotDef( 5, 59676, 3842, 6438, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 6, 59677, 3844, 6438, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs5
-    HotspotDef( 7, 59678, 3842, 6437, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef( 8, 59679, 3844, 6437, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs7
-    HotspotDef( 9, 59680, 3842, 6436, 1,  1,  0),  # BOW-P  int1=0 int2=2
-    HotspotDef(10, 59681, 3844, 6436, 1,  1,  0),  # BOW-S  int1=0 int2=1
-    HotspotDef(11, 60720, 3842, 6440, 1,  1,  1),  # PORT   int1=1 int2=2
-    HotspotDef(12, 60721, 3844, 6440, 1,  1,  3),  # STAR   int1=3 int2=1  ← pair hs11
-)
-
 # Animations to preload (from capture — 20 sea creature anims)
-PRELOAD_ANIMS = [
+PRELOAD_ANIMS = (
     13199, 13200,
     13202, 13203, 13205,
     13217, 13219,
@@ -430,27 +277,40 @@ PRELOAD_ANIMS = [
     13260, 13261,
     13265, 13266,
     13270, 13271,
-]
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # RAFT STATS
 # ═══════════════════════════════════════════════════════════════════
-RAFT_STATS = {
-    "boat_type": 8110,
-    "stab_def": 24,
-    "slash_def": 11,
-    "crush_def": 6,
-    "magic_def": 9,
-    "heavy_ranged_def": 4,
-    "std_ranged_def": 13,
-    "light_ranged_def": 26,
-    "repairkits": 10,
-    "hotspot_vb": 19156,       # VB_SIDEPANEL_HOTSPOT0
-    "hotspot_val": 15,
-    "slot_hotspot0": 15,       # per-slot hotspot_0 value
-    "sidepanel_events_end": 16,  # capture: 937:25/26/20 end=16
-    "shipyard_fine_dz": 0,       # capture-confirmed baseline (handoff 2d)
-}
+@dataclass(frozen=True)
+class BoatSupplementalStats:
+    """Authored presentation stats, separate from the packed fitted-part stats.
+
+    TSPS 62775a1694d0: BoatParts.Sailing.js owns fitted stats;
+    Sidepanel.Sailing.js merges those with the type's supplemental stats.
+    Do not infer these defences or initial repair-kit display from packed
+    hull/keel columns.
+    """
+    stab_def: int
+    slash_def: int
+    crush_def: int
+    magic_def: int
+    heavy_ranged_def: int
+    std_ranged_def: int
+    light_ranged_def: int
+    defence: int | None = None
+    repairkits: int = 10
+
+
+RAFT_STATS = BoatSupplementalStats(
+    stab_def=24,
+    slash_def=11,
+    crush_def=6,
+    magic_def=9,
+    heavy_ranged_def=4,
+    std_ranged_def=13,
+    light_ranged_def=26,
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # SPEED SYSTEM
@@ -497,9 +357,6 @@ class SailConfig:
     """Sail animation and loc config for one boat type. Each anim
     field is a (offset_seq, plain_seq) pair — the offset sail (linen)
     and plain sail (wood) always animate as a pair."""
-    linen_tile: Tuple[int, int]         # template coords of offset sail
-    wood_tile: Tuple[int, int]          # template coords of plain sail
-    linen_loc_id: int                   # loc re-added with changing opflags
     opflags_down: int                   # docked / sails-down bitmask
     opflags_up: int                     # sailing / sails-up bitmask
     # (offset_seq, plain_seq) for every transition
@@ -532,6 +389,10 @@ class SailConfig:
     synth_gust: int                     # gust announce sound
     synth_trim_1: int                   # trim click sound 1
     synth_trim_2: int                   # trim click sound 2
+    # Populated from the fitted mast and cloth option placement.
+    linen_tile: Tuple[int, int] | None = None
+    wood_tile: Tuple[int, int] | None = None
+    linen_loc_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -556,30 +417,46 @@ class BoatTypeDef:
     Stored on session as session.sailing_boat_type after boarding.
     Persisted by key so the login-aboard restore can reconstruct."""
     key: str                            # lookup key ("raft", "sloop", …)
-    stats: dict                         # hp, speed, defences
-    hull: BoatHull                      # cache worldentity bounds in fine units
+    stats: BoatSupplementalStats        # authored defences and repair-kit display
     deck_locs: list                     # List[DeckLoc]
-    template_zone: Tuple[int, int]      # (zone_x, zone_z) for instance copy
-    subscene_base: Tuple[int, int]      # (base_x, base_z) template origin
+    base_template_zone: Tuple[int, int] # tier-zero source zone
     subscene_size: Tuple[int, int]      # (zones_x, zones_z)
-    board_dest: Tuple[int, int, int]    # (x, z, level) in template coords
+    boarding_tile: Tuple[int, int, int] # local (x, z, level) relative to tier zero
     hp_npc_id: int                      # npc type ID for the HP bar
     hp_npc_pos: Tuple[int, int, int]    # (x, z, level) entity-local
     hp_npc_index: int                   # client npc slot
     we_type_id: int                     # cache worldentity type
-    boat_name: Tuple[int, int]          # (name_2, name_3) varbit values
-    preload_anims: list                 # List[int] — sea creature seqs
-    synth_board: int                    # boarding / disembarking synth
+    initial_name: Tuple[int, int, int]  # existing starter word indices, only on acquisition
     sail: SailConfig
     helm: HelmConfig
+    preload_anims: tuple[int, ...] = PRELOAD_ANIMS
+    synth_board: int = SYNTH_BOARD
+    dock_fine_offset: Tuple[int, int] = (0, 0)
+    shipyard_fine_offset: Tuple[int, int] = (0, 0)
     # Template tile of the helm LOC. The raft boards ON its helm tile
     # (board_dest == helm) and the helm code inherited that
     # coincidence; the skiff boards at (3844,6452) while its helm loc
     # sits at (3844,6454) — animating board_dest there hits the MAST
     # loc and restarts its sail anim on every helm keepalive,
     # desyncing the rigged sail pair.
-    helm_tile: Tuple[int, int] = None
-    hotspots: tuple = ()            # Tuple[HotspotDef, ...] — per-type hotspot positions
+    helm_tile: Tuple[int, int] | None = None
+    hull_tier: int = 0
+
+    @property
+    def template_zone(self) -> Tuple[int, int]:
+        x, z = self.base_template_zone
+        return x + self.hull_tier, z
+
+    @property
+    def subscene_base(self) -> Tuple[int, int]:
+        x, z = self.base_template_zone
+        return x * 8, z * 8
+
+    @property
+    def board_dest(self) -> Tuple[int, int, int]:
+        x, z = self.subscene_base
+        dx, dz, level = self.boarding_tile
+        return x + dx, z + dz, level
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -587,9 +464,6 @@ class BoatTypeDef:
 # ═══════════════════════════════════════════════════════════════════
 
 RAFT_SAIL = SailConfig(
-    linen_tile=TILE_SAIL_LINEN,                                # (3843, 6461)
-    wood_tile=TILE_SAIL_WOOD,                                  # (3843, 6459)
-    linen_loc_id=LOC_SAIL_LINEN,                               # 29506
     opflags_down=SAIL_OPFLAGS_DOWN,                            # 0b10
     opflags_up=SAIL_OPFLAGS_UP,                                # 0b10000
     anim_down_idle=(ANIM_SAIL_DOWN_OFFSET, ANIM_SAIL_DOWN),   # (13875, 13367)
@@ -641,25 +515,18 @@ RAFT_HELM = HelmConfig(
 RAFT_TYPE = BoatTypeDef(
     key="raft",
     stats=RAFT_STATS,
-    hull=BoatHull(128, 384),
     deck_locs=RAFT_DECK_LOCS,
-    template_zone=(SOURCE_ZONE_X, SOURCE_ZONE_Z),       # (480, 807)
-    subscene_base=(SUBSCENE_BASE_X, SUBSCENE_BASE_Z),    # (3840, 6456)
-    subscene_size=(SUBSCENE_SIZE_X, SUBSCENE_SIZE_Z),    # (1, 1)
-    board_dest=(BOARD_DEST_X, BOARD_DEST_Z,
-                BOARD_DEST_LEVEL),                       # (3843, 6460, 1)
+    base_template_zone=(480, 807),
+    subscene_size=(1, 1),
+    boarding_tile=(3, 4, 1),
     hp_npc_id=BOAT_HP_NPC_ID,                            # 15186
     hp_npc_pos=(BOAT_HP_NPC_X, BOAT_HP_NPC_Z,
                 BOAT_HP_NPC_LVL),                        # (3, 3, 1)
     hp_npc_index=BOAT_HP_NPC_INDEX,                      # 42480
     we_type_id=BOAT_WE_TYPE_ID,                          # 1
-    boat_name=(55, 6),
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=SYNTH_BOARD,                              # 10754
+    initial_name=(0, 55, 6),
     sail=RAFT_SAIL,
     helm=RAFT_HELM,
-    helm_tile=(3843, 6460),     # == board_dest (raft boards on the helm)
-    hotspots=RAFT_HOTSPOTS,
 )
 
 
@@ -668,14 +535,7 @@ RAFT_TYPE = BoatTypeDef(
 # ═══════════════════════════════════════════════════════════════════
 
 SKIFF_DECK_LOCS = [
-    # Level 0 — keel + trim (shape=10 centrepiece)
-    DeckLoc(59516, 3842, 6449, 0, 10, 0, 0b1111),   # keel_kandarin_2x5_bronze
-    DeckLoc(59624, 3841, 6449, 0, 10, 0, 0b1111),   # skiff_trim_wooden
-    # Level 1 — functional locs
-    DeckLoc(59576, 3844, 6454, 1, 10, 0, 0b1111),   # steering (helm)
-    DeckLoc(59537, 3844, 6452, 1, 10, 0, 0b0010),   # sail_wood
-    DeckLoc(29516, 3844, 6453, 1, 10, 0, 0b0010),   # sail_linen
-    DeckLoc(60259, 3844, 6449, 1, 10, 0, 0b1111),   # cargo_hold_regular_2x5
+    # Core parts are fitted from their packed placement tuples.
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6451, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3845, 6451, 1, 22, 0, 0),         # randomsound_gulls
@@ -687,30 +547,18 @@ SKIFF_DECK_LOCS = [
     DeckLoc(32545, 3845, 6453, 1, 22, 0, 0),         # invisible_nonblocking
 ]
 
-SKIFF_STATS = {
-    "boat_type": 8111,          # dbrow sailing_boat_skiff
-    "defence": 10,
-    "stab_def": 26,
-    "slash_def": 19,
-    "crush_def": 13,
-    "magic_def": 16,
-    "heavy_ranged_def": 8,
-    "std_ranged_def": 17,
-    "light_ranged_def": 28,
-    "repairkits": 10,
-    "hotspot_vb": 19162,       # VB_SIDEPANEL_HOTSPOT6
-    "hotspot_val": 1,
-    "slot_hotspot0": 0,
-    "sidepanel_events_end": 40,  # capture: 937:25/26/20 end=40
-    "dock_fine_dx": 128,         # capture: skiff moors +1 tile out
-    "shipyard_fine_dx": 128,       # east/west fine offset — tune in-game (128 = 1 tile)
-    "shipyard_fine_dz": 0,    # estimate, handoff 2d range -256..-384 — tune in-game
-}
+SKIFF_STATS = BoatSupplementalStats(
+    defence=10,
+    stab_def=26,
+    slash_def=19,
+    crush_def=13,
+    magic_def=16,
+    heavy_ranged_def=8,
+    std_ranged_def=17,
+    light_ranged_def=28,
+)
 
 SKIFF_SAIL = SailConfig(
-    linen_tile=(3844, 6453),
-    wood_tile=(3844, 6452),
-    linen_loc_id=29516,                                  # sail_kandarin_2x5_linen
     opflags_down=0b10,
     opflags_up=0b10000,
     anim_down_idle=(13884, 13376),                       # down_offset, down
@@ -756,23 +604,19 @@ SKIFF_HELM = HelmConfig(
 SKIFF_TYPE = BoatTypeDef(
     key="skiff",
     stats=SKIFF_STATS,
-    hull=BoatHull(256, 640),
     deck_locs=SKIFF_DECK_LOCS,
-    template_zone=(480, 806),                            # zone (3840, 6448)
-    subscene_base=(3840, 6448),
+    base_template_zone=(480, 806),
     subscene_size=(1, 1),
-    board_dest=(3844, 6452, 1),
+    boarding_tile=(4, 4, 1),
     hp_npc_id=15187,                                     # boat_hp_npc_small
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=35302,
     we_type_id=2,                                        # worldentity_2
-    boat_name=(122, 19),
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=10754,
+    initial_name=(0, 122, 19),
+    dock_fine_offset=(128, 0),       # existing capture-backed dock offset
+    shipyard_fine_offset=(128, 0),   # existing estimate; check in-game
     sail=SKIFF_SAIL,
     helm=SKIFF_HELM,
-    helm_tile=(3844, 6454),     # helm loc — board_dest is the MAST tile
-    hotspots=SKIFF_HOTSPOTS,
 )
 
 
@@ -789,15 +633,7 @@ SKIFF_TYPE = BoatTypeDef(
 SLOOP_DECK_LOCS = [
     # Hull 59508 at (3842, 6435, L0) comes from zone copy — NOT listed here.
     # X, Z
-    # Level 0 — keel + trim (shape=10 centrepiece, same z as hull)
-    DeckLoc(59523, 3841, 6435, 0, 10, 0, 0b1111),   # keel_kandarin_3x8_bronze
-    DeckLoc(59642, 3841, 6434, 0, 10, 0, 0b1111),   # sloop_trim_wooden
-
-    # Level 1 — functional locs (center column x=3843)
-    DeckLoc(59598, 3843, 6443, 1, 10, 0, 0b1111),   # steering_3x8_wood (helm)
-    DeckLoc(59544, 3844, 6442, 1, 10, 0, 0b0010),   # sail_3x8_wood (mast)
-    DeckLoc(29526, 3844, 6443, 1, 10, 0, 0b0010),   # sail_3x8_linen (sails)
-    DeckLoc(60273, 3844, 6436, 1, 10, 0, 0b1111),   # cargo_hold_regular_large
+    # Core parts are fitted from their packed placement tuples.
 
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6437, 1, 22, 0, 0),         # invisible_nonblocking
@@ -813,30 +649,18 @@ SLOOP_DECK_LOCS = [
     DeckLoc(58568, 3844, 6441, 1, 22, 0, 0),         # randomsound_waves
 ]
 
-SLOOP_STATS = {
-    "boat_type": 8112,          # dbrow sailing_boat_sloop
-    "defence": 15,
-    "stab_def": 28,
-    "slash_def": 27,
-    "crush_def": 20,
-    "magic_def": 23,
-    "heavy_ranged_def": 12,
-    "std_ranged_def": 21,
-    "light_ranged_def": 30,
-    "repairkits": 10,
-    "hotspot_vb": 19166,        # VB_SIDEPANEL_HOTSPOT10 (cargo hold)
-    "hotspot_val": 1,           # option 0 = regular cargo hold
-    "slot_hotspot0": 0,
-    "sidepanel_events_end": 52,
-    "dock_fine_dx": 192,
-    "shipyard_fine_dx": 256,       # east/west fine offset — tune in-game (128 = 1 tile)
-    "shipyard_fine_dz": 0,    # was -640 (dock terrain); matches skiff — tune in-game
-}
+SLOOP_STATS = BoatSupplementalStats(
+    defence=15,
+    stab_def=28,
+    slash_def=27,
+    crush_def=20,
+    magic_def=23,
+    heavy_ranged_def=12,
+    std_ranged_def=21,
+    light_ranged_def=30,
+)
 
 SLOOP_SAIL = SailConfig(
-    linen_tile=(3844, 6443),
-    wood_tile=(3844, 6442),
-    linen_loc_id=29526,                                  # sail_kandarin_3x8_linen
     opflags_down=SAIL_OPFLAGS_DOWN,                      # 0b10
     opflags_up=SAIL_OPFLAGS_UP,                          # 0b10000
     # (offset_seq, plain_seq) — seq.sym: sailing_boat_sail_kandarin_3x8_*
@@ -885,28 +709,24 @@ SLOOP_HELM = HelmConfig(
 SLOOP_TYPE = BoatTypeDef(
     key="sloop",
     stats=SLOOP_STATS,
-    hull=BoatHull(384, 1280, offset_z=-256),
     deck_locs=SLOOP_DECK_LOCS,
-    template_zone=(480, 804),                            # zone (3840, 6432)
-    subscene_base=(3840, 6432),
+    base_template_zone=(480, 804),
     subscene_size=(1, 2),                                # TWO zones tall
-    board_dest=(3844, 6442, 1),
+    boarding_tile=(4, 10, 1),                            # capture, not TSPS's (3, 8)
     hp_npc_id=15188,                                     # boat_hp_npc_medium
     hp_npc_pos=(3, 3, 1),
     hp_npc_index=28124,
     we_type_id=3,                                        # worldentity_3
-    boat_name=(55, 6),                                   # placeholder (CS2 uses displayname)
-    preload_anims=PRELOAD_ANIMS,
-    synth_board=10754,
+    initial_name=(0, 55, 6),                                   # placeholder (CS2 uses displayname)
+    dock_fine_offset=(192, 0),
+    shipyard_fine_offset=(256, 0),   # existing estimate; check in-game
     sail=SLOOP_SAIL,
     helm=SLOOP_HELM,
-    helm_tile=(3843, 6443),     # capture-confirmed: 59610 at (3883,6443,1)
-    hotspots=SLOOP_HOTSPOTS,
 )
 
 
 # ═══════════════════════════════════════════════════════════════════
-# REGISTRIES — auto-built from DOCK_LIST + BOAT_TYPES
+# SUPPLEMENTAL BOAT PROFILES
 # ═══════════════════════════════════════════════════════════════════
 
 BOAT_TYPES: Dict[str, BoatTypeDef] = {
@@ -914,51 +734,6 @@ BOAT_TYPES: Dict[str, BoatTypeDef] = {
     SKIFF_TYPE.key: SKIFF_TYPE,
     SLOOP_TYPE.key: SLOOP_TYPE,
 }
-
-# Gangplank loc tile → DockDef (fast Board handler lookup).
-DOCK_BY_LOC: Dict[Tuple[int, int], DockDef] = {
-    d.loc: d for d in DOCK_LIST
-}
-
-# Name → DockDef (persistence restore lookup).
-DOCK_BY_NAME: Dict[str, DockDef] = {
-    d.name: d for d in DOCK_LIST
-}
-
-# dbrow → DockDef (task system port resolution).
-DOCK_BY_DBROW: Dict[int, DockDef] = {
-    d.dbrow: d for d in DOCK_LIST if d.dbrow
-}
-
-# Gangplank loc ID → DockDef (alternative to tile-based lookup).
-DOCK_BY_GANGPLANK_ID: Dict[int, DockDef] = {
-    d.gangplank_loc_id: d for d in DOCK_LIST if d.gangplank_loc_id
-}
-
-
-def resolve_dock(loc_x: int, loc_z: int) -> DockDef:
-    """Look up the dock nearest to a gangplank click at (loc_x, loc_z).
-
-    Gangplanks are multi-tile objects, so the click coordinate varies.
-    The client also sends the resolved multiloc variant (not the
-    dock-specific base), so we can't use loc ID for boarding.
-    Instead, find the closest dock by Manhattan distance across all
-    three coordinate tuples (ret, loc, boat).  Threshold=10 tiles.
-    Falls back to DOCK_LIST[0] if nothing is close enough.
-    """
-    best, best_dist = DOCK_LIST[0], 999
-    for d in DOCK_LIST:
-        for cx, cz in (d.ret, d.loc, d.boat):
-            dist = abs(cx - loc_x) + abs(cz - loc_z)
-            if dist < best_dist:
-                best, best_dist = d, dist
-    if best_dist > 10:
-        import logging
-        logging.getLogger("rsprox.sailing").warning(
-            f"resolve_dock({loc_x},{loc_z}): nearest dock "
-            f"'{best.name}' is {best_dist} tiles away — using fallback")
-    return best
-
 
 def resolve_boat_type(key: str) -> BoatTypeDef:
     """Look up a boat type by key. Raises KeyError on unknown —

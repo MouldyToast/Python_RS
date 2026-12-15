@@ -17,6 +17,17 @@ Returning None falls back to the standard reach approach for that
 click (used e.g. while a deny rule applies).
 """
 
+from dataclasses import dataclass
+
+
+@dataclass
+class LocRoute:
+    shape: int
+    angle: int
+    block_access_flags: int
+    destination: tuple[int, int] | None
+
+
 LOC_ROUTE_GOALS = {}
 
 

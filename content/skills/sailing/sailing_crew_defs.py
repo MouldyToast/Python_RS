@@ -1,49 +1,16 @@
 """
 content/skills/sailing/sailing_crew_defs.py — Crewmate system data.
 
-Covers the full crew management system: hiring, assigning to facilities,
-and stat-based effectiveness.  Crewmate definitions live in cache DB
-table 173; the server reads them at hire time and tracks active crew
-via 5 slot varbits + 5 assignment varbits.
+Prepared evidence for crew slot and assignment protocol. It has no
+hiring or assignment consumer. Packed identities and stats live in
+api/sailing/crew_tables.py (table 173).
 
 Extracted from RuneLite sailing plugin v1.8.3 (LlemonDuck):
   CrewmateIndex, CrewmateTracker, CrewmateAssignment, Crewmate model.
 
-NOTE: This file is the authoritative home for all crew data.
-sailing_task_defs.py should NOT duplicate these constants — import
-from here instead.
-
-Install: content/skills/sailing/sailing_crew_defs.py
 """
 
 from typing import Dict, List, Optional, Tuple
-
-# ═══════════════════════════════════════════════════════════════════
-# DB TABLE 173 — CREWMATE DEFINITIONS (from cache)
-#
-# Each crewmate is a row in DB table 173 keyed by a unique integer ID.
-# The plugin looks up a crewmate via:
-#   client.getDBRowsByValue(173, column=0, tupleIndex=0, value=uniqueId)
-# Then reads fields from the matched row.
-# ═══════════════════════════════════════════════════════════════════
-
-CREW_DB_TABLE = 173
-
-# Column layout — client.getDBTableField(rowId, column, tupleIndex)
-#
-#   col  tuple  type     field
-#   ───  ─────  ────     ─────
-#     0    0    int      unique crewmate ID (the slot varbit value)
-#     3    0    int      NPC type ID (for name lookup + model)
-#    22    0    int      helmsmanship stat
-#    23    0    int      privateering stat
-#    24    0    int      deckhandiness stat
-CREW_COL_UNIQUE_ID     = (0,  0)
-CREW_COL_NPC_ID        = (3,  0)
-CREW_COL_HELMSMANSHIP  = (22, 0)
-CREW_COL_PRIVATEERING  = (23, 0)
-CREW_COL_DECKHANDINESS = (24, 0)
-
 
 # ═══════════════════════════════════════════════════════════════════
 # CREW SLOT VARBITS
@@ -125,20 +92,3 @@ def assignment_name(value: int) -> str:
 def is_hook_assignment(value: int) -> bool:
     """True if this assignment places the crewmate at a salvaging hook."""
     return value in CREW_HOOK_ASSIGNMENTS
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CREWMATE STATS
-#
-# Each crewmate has three stats read from DB table 173.  These affect
-# the effectiveness of the facility they're assigned to.
-#
-# The stats are integer values (observed range roughly 1–10 in the
-# plugin's display, but the actual caps are defined by cache data).
-# ═══════════════════════════════════════════════════════════════════
-
-STAT_HELMSMANSHIP  = "helmsmanship"    # col 22 — steering/navigation
-STAT_PRIVATEERING  = "privateering"    # col 23 — combat/boarding
-STAT_DECKHANDINESS = "deckhandiness"   # col 24 — general crew tasks
-
-CREW_STAT_NAMES = [STAT_HELMSMANSHIP, STAT_PRIVATEERING, STAT_DECKHANDINESS]

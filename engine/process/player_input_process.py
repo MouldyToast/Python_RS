@@ -184,7 +184,7 @@ class PlayerInputProcess:
                 f"sub={info['sub']} obj={info['obj']} op={info['op']}"
             )
             self._handle_if_button(
-                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
+                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'], obj=info['obj'],
             )
             # All button handling (including music, dropdowns, and
             # auto-generated toggles) routes through the event bus.
@@ -279,7 +279,7 @@ class PlayerInputProcess:
             f" cur=({session.cur_x},{session.cur_z})"
         )
 
-    def _handle_if_button(self, session, interface_id, component_id, op, sub=-1):
+    def _handle_if_button(self, session, interface_id, component_id, op, sub=-1, obj=None):
         """Route interface button clicks via the event bus."""
         from content.interfaces import welcome_screen
 
@@ -289,8 +289,10 @@ class PlayerInputProcess:
             component_id = welcome_screen.PLAY
             self.bus.publish_unbound("gameframe_ready", session=session)
         packed = (interface_id << 16) | component_id
-        self.bus.publish("if_button", packed,
-                         session=session, op=op, sub=sub)
+        if obj is None or not self.bus.publish_claimable(
+                "if_buttonx", packed, session=session, op=op, sub=sub, obj=obj):
+            self.bus.publish("if_button", packed,
+                             session=session, op=op, sub=sub)
         # Flush any varp changes back to the client.
         _flush_varps(session)
 

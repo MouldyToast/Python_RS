@@ -423,6 +423,11 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
+def on_if_buttonx_id(bus, iface, child, handler):
+    """Opt-in item-aware button routing; False leaves the ordinary button handler."""
+    bus.subscribe("if_buttonx", (iface << 16) | child, handler)
+
+
 def on_if_button_id_if_absent(bus, iface, child, handler):
     """Register only if no handler exists (setdefault semantics).
     Used by auto-generated handlers — manual entries win.

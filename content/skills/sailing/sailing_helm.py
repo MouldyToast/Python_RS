@@ -138,8 +138,7 @@ def _navigate(session, info):
     boat.target_angle = boat.angle
     boat.helm_ticks = -1   # first keepalive exactly at grab+10
     # Init trim state — use -1 cooldown sentinel so trim_tick's
-    # first-gust randomizer kicks in (not _clear_trim_state which
-    # sets cooldown=0 and fires a gust immediately).
+    # first-gust randomizer kicks in instead of firing a gust immediately.
     session._trim_gust_active = False
     session._trim_gust_ticks = 0
     session._trim_boosting = False

@@ -129,9 +129,8 @@ def decode_locs(data):
 
 def _decode_loc_type(data, selectors=None):
     """
-    Decode a single loc type definition. Returns a dict with
-    collision-relevant fields only:
-      width, length, blockWalk, blockRange, breakRouteFinding
+    Decode collision fields, standard operations and multiloc transforms
+    from the configured revision-243 loc definition.
     """
     # Defaults from rsmod LocTypeBuilder.kt
     width = 1
@@ -140,6 +139,10 @@ def _decode_loc_type(data, selectors=None):
     block_range = True   # DEFAULT_BLOCK_RANGE
     break_route_finding = False
     force_approach_flags = 0
+    name = None
+    models = None
+    ops = {}
+    multiloc = None
 
     pos = 0
     while pos < len(data):
@@ -148,13 +151,22 @@ def _decode_loc_type(data, selectors=None):
             break
         elif code in (1, 5, 6, 7):
             count = data[pos]; pos += 1
-            model_id_size = 4 if code in (6, 7) else 2
-            pos += count * (model_id_size + (code in (1, 6)))
+            wide = code in (6, 7)
+            model_id_size = 4 if wide else 2
+            typed = code in (1, 6)
+            stride = model_id_size + typed
+            end = pos + count * stride
+            # TSPS LocType keeps the first short model list. Wide opcodes
+            # replace it. Preserve the model grouping for catalog matching.
+            if count and (wide or models is None):
+                ids = tuple(int.from_bytes(data[i:i + model_id_size], "big", signed=wide)
+                            for i in range(pos, end, stride))
+                models = tuple((model_id,) for model_id in ids) if typed else (ids,)
+            pos = end
         elif code == 2:
-            # name: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1  # skip null
+            end = data.index(0, pos)
+            name = data[pos:end].decode("cp1252", errors="replace")
+            pos = end + 1
         elif code == 3:
             # desc: null-terminated string
             while pos < len(data) and data[pos] != 0:
@@ -182,10 +194,11 @@ def _decode_loc_type(data, selectors=None):
         elif code == 29:
             pos += 1  # ambient (signed byte)
         elif 30 <= code < 35:
-            # op[code-30]: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1
+            end = data.index(0, pos)
+            op = data[pos:end].decode("cp1252", errors="replace")
+            if op and op.casefold() != "hidden":
+                ops[code - 29] = op
+            pos = end + 1
         elif code == 39:
             pos += 1  # contrast
         elif code in (40, 41):
@@ -223,18 +236,31 @@ def _decode_loc_type(data, selectors=None):
         elif code == 75:
             pos += 1  # raiseObject
         elif code in (77, 92, 97, 98):
+            # TSPS LocType (62775a1694d0): 97/98 use signed 24-bit
+            # loc IDs; 92/98 have an explicit out-of-range fallback.
+            varbit, varp = struct.unpack_from(">HH", data, pos)
+            pos += 4
+            varbit = None if varbit == 65535 else varbit
+            varp = None if varp == 65535 else varp
             if selectors is not None:
-                varbit, varp = struct.unpack_from(">HH", data, pos)
-                if varbit != 65535:
+                if varbit is not None:
                     selectors[0].add(varbit)
-                elif varp != 65535:
+                elif varp is not None:
                     selectors[1].add(varp)
-            pos += 4  # transformVarbit and transformVarp
             loc_id_size = 3 if code in (97, 98) else 2
-            if code in (92, 98):
-                pos += loc_id_size  # fallback transform
+
+            def transform_id():
+                nonlocal pos
+                value = int.from_bytes(data[pos:pos + loc_id_size], "big",
+                                       signed=loc_id_size == 3)
+                pos += loc_id_size
+                return None if value == (-1 if loc_id_size == 3 else 65535) else value
+
+            fallback = transform_id() if code in (92, 98) else None
             count = data[pos]; pos += 1
-            pos += (count + 1) * loc_id_size
+            variants = tuple(transform_id() for _ in range(count + 1))
+            multiloc = {"varbit": varbit, "varp": varp,
+                        "variants": variants, "fallback": fallback}
         elif code == 78:
             pos += 2 + 1 + 1  # bgsoundSound + range + size
         elif code == 79:
@@ -281,13 +307,14 @@ def _decode_loc_type(data, selectors=None):
         "block_range": block_range,
         "break_route_finding": break_route_finding,
         "force_approach_flags": force_approach_flags,
+        "name": name, "models": models, "ops": ops, "multiloc": multiloc,
     }
 
 
 def load_loc_types(cache, selectors=None):
     """
     Load all LocType configs from cache archive 2, group 6.
-    Returns {loc_id: {width, length, block_walk, block_range, break_route_finding}}.
+    Returns {loc_id: decoded loc fields}.
     """
     ARCHIVE_CONFIG = 2
     GROUP_LOC = 6
@@ -347,6 +374,7 @@ class GameMapLoader:
         # Broader than static_locs (all shapes, not just walls).  Used by
         # transition handlers (staircases) that need the placed rotation.
         self.loc_angles = {}
+        self._loc_keys_by_square = {}
         # NPC spawns decoded from mapsquare FILE 2, consumed by
         # NpcWorld.sync_spawns(): [(square_key, npc_id, x, z, level)]
         self.npc_spawns = []
@@ -472,6 +500,7 @@ class GameMapLoader:
 
     def _apply_locs(self, base_x, base_z, tiles, locs):
         """Apply loc collision flags. Matches rsmod putLocs()."""
+        keys = self._loc_keys_by_square.setdefault((base_x >> 6, base_z >> 6), [])
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
             loc_type = self._get_loc_type(loc_id)
@@ -519,7 +548,10 @@ class GameMapLoader:
                 }
             # Broad placement index for non-wall lookups (transitions,
             # trapdoor shape resolution, etc.).  Stores (shape, angle).
-            self.loc_angles[(abs_x, abs_z, visual_level, loc_id)] = (shape, angle)
+            key = (abs_x, abs_z, visual_level, loc_id)
+            if key not in self.loc_angles:
+                keys.append(key)
+            self.loc_angles[key] = (shape, angle)
             count += 1
         return count
 
@@ -536,6 +568,16 @@ class GameMapLoader:
                 f"Loaded {loaded} mapsquares around ({center_x},{center_z}), "
                 f"{self.collision.zone_count} zones allocated"
             )
+
+    def nearby_loc_keys(self, x, z, level, radius):
+        """Static placement keys from the overlapping world squares."""
+        min_x, max_x, min_z, max_z = x - radius, x + radius, z - radius, z + radius
+        for mx in range(min_x >> 6, (max_x >> 6) + 1):
+            for mz in range(min_z >> 6, (max_z >> 6) + 1):
+                for key in self._loc_keys_by_square.get((mx, mz), ()):
+                    px, pz, plane, _ = key
+                    if plane == level and min_x <= px <= max_x and min_z <= pz <= max_z:
+                        yield key
 
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
         """Check if a size-1 entity can step from (x,z) by (dx,dz)."""

@@ -1,5 +1,6 @@
 """Helm inputs, one-tick sail animation settles and revision-243 settings."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 from api.sailing.boat_movement import tick_boat
 from content.skills.sailing import sailing_helm as helm
 from api.sailing.boat import BoatState
+from api.sailing.boat_collision import BoatHull
 from content.skills.sailing.sailing_boat import handle_set_heading
 from content.skills.sailing.sailing_defs import (
     FACILITY_LOCKEDIN_NAVIGATING, MOVE_MODE_FULL, MOVE_MODE_HALF,
@@ -25,12 +27,14 @@ class SailingHelmTests(TestCase):
             VB_BOAT_FACILITY_LOCKEDIN: FACILITY_LOCKEDIN_NAVIGATING,
             VB_SIDEPANEL_MOVE_MODE: MOVE_MODE_HELM_IDLE,
         }
-        self.sail = SLOOP_TYPE.sail
-        self.boat = BoatState(1, 390000, 408000, 0, 0, 192, 64, SLOOP_TYPE.hull)
+        # Supply fitted anchors explicitly in this cache-independent fixture.
+        self.sail = replace(SLOOP_TYPE.sail, wood_tile=(3844, 6442), linen_tile=(3844, 6443), linen_loc_id=29526)
+        fitted = replace(SLOOP_TYPE, sail=self.sail, helm_tile=(3843, 6443))
+        self.boat = BoatState(1, 390000, 408000, 0, 0, 192, 64, BoatHull(384, 1280, offset_z=-256))
         self.boat.at_helm = True
         self.session = SimpleNamespace(
             username="Skipper", cur_x=6435, cur_z=43,
-            sailing_boat_type=SLOOP_TYPE, sailing_boat=self.boat,
+            sailing_boat_type=fitted, sailing_boat=self.boat,
             sailing_region=SimpleNamespace(base_x=6432, base_z=32),
             worldentity_ride=(1, 3046, 3187, 0), player_info_state=Mock(),
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),

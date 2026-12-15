@@ -92,6 +92,58 @@ def choice_dialog(session, title, options, callback):
                 f"({len(options)} options)")
 
 
+def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
+    """Show a line with an NPC chathead and a continuation."""
+    head = components.chat_left_head
+    _head_dialogue(session, interfaces.chat_left, head, components.chat_left_name,
+                   components.chat_left_text, components.chat_left_continue,
+                   interface_output.set_npc_head(*head, npc_id), name, text, callback, expression)
+
+
+def player_dialogue(session, text, callback=None, *, expression=567):
+    """Show the player's side of a dialogue."""
+    head = components.chat_right_head
+    _head_dialogue(session, interfaces.chat_right, head, components.chat_right_name,
+                   components.chat_right_text, components.chat_right_continue,
+                   interface_output.set_player_head(*head), session.username, text, callback, expression)
+
+
+def _head_dialogue(session, iface, head, name_component, text_component, continue_component,
+                   head_packet, name, text, callback, expression):
+    from api.player_output.output import _send
+    from api.player_output.ui_api import _open_sub, SUB_MODAL, if_set_events, if_set_text, run_client_script
+
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
+    _flush_varps(session)
+    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
+    _open_sub(session, iface, *CHAT_MODAL, SUB_MODAL, "head_dialogue")
+    _send(session, *head_packet, "dialogue_head")
+    _send(session, *interface_output.set_anim(*head, expression), "dialogue_expression")
+    if_set_text(session, name_component, name)
+    if_set_text(session, text_component, text)
+    run_client_script(session, CS2_IF_SETTEXTALIGN,
+                      1, 1, 16, (text_component[0] << 16) | text_component[1])
+    if_set_events(session, continue_component, -1, -1, EV_PAUSEBUTTON)
+    if_set_text(session, continue_component, "Click here to continue")
+    session.pending_head_dialogue = (continue_component, callback)
+
+
+def _head_dialogue_continue(session, iface, child):
+    from api.player_output.ui_api import _close_sub
+
+    pending = getattr(session, "pending_head_dialogue", None)
+    if pending is None or pending[0] != (iface, child):
+        return
+    session.pending_head_dialogue = None
+    _close_sub(session, *CHAT_MODAL, "head_dialogue")
+    _, callback = pending
+    if callback is not None:
+        try:
+            callback()
+        except Exception:
+            logger.exception("[%s] head dialogue callback failed", session.username)
+
+
 # Messagebox (229) — text + "Click here to continue" button.
 # The continue click arrives as RESUME_PAUSEBUTTON for interface 229;
 # the handler below fires the per-session callback stored by mesbox().
@@ -191,6 +243,10 @@ def string_dialog(session, title, callback):
 PAUSEBUTTON_HANDLERS = {}
 PAUSEBUTTON_HANDLERS[MESSAGEBOX_INTERFACE] = _mesbox_continue
 PAUSEBUTTON_HANDLERS[OBJECTBOX_INTERFACE] = _item_statement_continue
+PAUSEBUTTON_HANDLERS[interfaces.chat_left] = lambda session, child, sub: _head_dialogue_continue(
+    session, interfaces.chat_left, child)
+PAUSEBUTTON_HANDLERS[interfaces.chat_right] = lambda session, child, sub: _head_dialogue_continue(
+    session, interfaces.chat_right, child)
 
 
 def register_pausebutton_handler(iface_id, handler):

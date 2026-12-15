@@ -12,8 +12,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output
 from content.interfaces import welcome_screen
-from api.sailing.cargo import INV_CARGO_HOLD
-from api.sailing.cargo_whitelist import SailingCargoWhitelist
+from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets
@@ -182,7 +181,10 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, set_varp=Mock())
         self.session.username = "rider"
         whitelist = SailingCargoWhitelist(frozenset(), frozenset())
-        server = SimpleNamespace(sailing_cargo_whitelist=whitelist, obj_types={})
+        server = SimpleNamespace(obj_types={}, sailing_content=SimpleNamespace(
+            cargo_whitelist=whitelist,
+            port_tasks=SimpleNamespace(cargo_item_ids=frozenset()),
+        ))
         with patch("content.skills.sailing.sailing_cargo_hold._flush_varps"):
             _on_main_withdraw(self.session, server, op=3, sub=1)
         self.assertEqual(legacy[1], (995, 90))

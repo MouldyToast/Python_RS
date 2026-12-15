@@ -34,7 +34,7 @@ class InventoryInputTests(TestCase):
         dispatcher._handle_if_button = Mock()
         payload = struct.pack(">IHHB", 149 << 16, 0, 1323, 3)
         dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)
-        dispatcher._handle_if_button.assert_called_once_with(session, 149, 0, 3, sub=0)
+        dispatcher._handle_if_button.assert_called_once_with(session, 149, 0, 3, sub=0, obj=1323)
         dispatcher._handle_if_button.reset_mock()
         inventory[0] = (995, 1)
         dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)

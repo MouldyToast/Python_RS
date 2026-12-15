@@ -1,0 +1,467 @@
+"""Synthetic purchases and repair confirmations through the service handlers."""
+
+from contextlib import ExitStack
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
+from api.sailing.boat_shop import BoatStock
+from api.sailing.dock_definitions import DOCK_BY_NAME, DOCK_BY_SHIPWRIGHT_ID
+from api.sailing.sailing_state import (
+    BoatLocation, boat_hp_varbits, get_sailing_state, saved_boat_name, set_saved_boat_name, store_boat_hp,
+    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit, hotspot_varbit,
+)
+from api.stats.stats import xp_for_level
+from content.skills.sailing import sailing_shipyard as shop
+from content.skills.sailing.sailing_defs import RAFT_TYPE, VB_LAST_PERSONAL_BOAT
+from engine.game.inv import INV_BANK, INV_INVENTORY, get_inv
+from content import bank as bank_content
+from engine.events.event_bus import EventBus
+
+
+class OwnedSlotTests(unittest.TestCase):
+    def test_sparse_ownership_counts_all_occupied_slots(self):
+        self.assertIs(plan_owned_slot([1, 0, 1], 2), SlotRefusal.LIMIT)
+        self.assertEqual(plan_owned_slot([1, 0, 1], 3), 1)
+        self.assertEqual(plan_owned_slot([0, 1, 0], 2), 0)
+        self.assertIs(plan_owned_slot([1, 1], 3), SlotRefusal.FULL)
+        self.assertIs(plan_owned_slot([], 3), SlotRefusal.FULL)
+
+
+class ShipyardServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.model = SimpleNamespace(key="raft", stats={})
+        self.owned = boat_slot_varbit(2, _SLOT_OWNED)
+        self.first_hp, _ = boat_hp_varbits(1)
+        self.hp, self.max_hp = boat_hp_varbits(2)
+        self.bits = {self.owned: 1, self.hp: 10, self.first_hp: 5}
+        self.varps = {}
+        self.region = object()
+        self.session = SimpleNamespace(
+            username="Fixture", invs={}, _shipyard_active=True,
+            _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
+            _shipyard_region=self.region, open_modal_ifaces=[],
+            stats={shop.STAT_SAILING: (15, xp_for_level(15) * 100)},
+            varps=SimpleNamespace(
+                get_varbit=lambda key: self.bits.get(key, 0),
+                set_varbit=self.bits.__setitem__,
+                get_varp=lambda key: self.varps.get(key, 0),
+                set_varp=self.varps.__setitem__,
+            ),
+        )
+        self.part_stats = SimpleNamespace(hitpoints=25)
+        parts = Mock()
+        self.fitted = parts.fitted
+        self.fitted.return_value.stats.return_value = self.part_stats
+        self.server = SimpleNamespace(
+            sailing_content=SimpleNamespace(
+                boat_parts={0: parts},
+                shops=SimpleNamespace(boat_stock=(
+                    BoatStock(1, 0, 2, 3, 10, 100, "Fixture", 2, 0, 1),
+                )),
+            ),
+        )
+        self.inventory = get_inv(self.session, INV_INVENTORY)
+        self.inventory[0] = (shop.OBJ_COINS, 1000)
+        stack = self.enterContext(ExitStack())
+        for name in ("_flush_varps", "_if_settext", "_if_sethide", "_if_setevents",
+                     "inv_send", "mes", "run_client_script"):
+            stack.enter_context(patch.object(shop, name))
+        self.queue = stack.enter_context(patch.object(shop, "queue_action"))
+        self.dialog = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        stack.enter_context(patch("api.player_output.ui_api.mes"))
+        self.overlay = stack.enter_context(patch("api.player_output.ui_api._open_sub"))
+        stack.enter_context(patch("api.player_output.output._synth_sound"))
+        stack.enter_context(patch.object(shop, "if_open_main_side_pair",
+            side_effect=lambda session, main, side, **kw:
+                setattr(session, "open_modal_ifaces", [main, side])))
+
+    def open_shop(self):
+        shop._handle_shipwright_buy(self.session, {}, self.server,
+                                    npc=SimpleNamespace(type_id=DOCK_BY_NAME["Port Sarim"].shipwright_npc_id))
+
+    def select(self):
+        shop._handle_omnishop_list_click(self.session, op=1, sub=0)
+
+    def buy(self, op=1):
+        shop._handle_omnishop_buy_button(self.session, shop.COMP_OMNISHOP_BUTTON_1, op=op)
+
+    def confirm(self):
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_called_once()
+        return self.dialog.call_args.args[3]
+
+    def test_sparse_purchase_refuses_at_cap_then_fills_gap(self):
+        self.open_shop()
+        self.select()
+        self.bits[boat_slot_varbit(4, _SLOT_OWNED)] = 1
+        set_saved_boat_name(self.session.varps, 4, (0, 3, 2))
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertFalse(self.bits.get(boat_slot_varbit(1, _SLOT_OWNED)))
+        self.session.stats[shop.STAT_SAILING] = (50, xp_for_level(50) * 100)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_OWNED)], 1)
+        self.assertEqual(self.bits[hotspot_varbit(1, 0)], 15)
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_FACILITIES_UNALT)], 1)
+        self.assertEqual(self.bits[boat_slot_varbit(4, _SLOT_OWNED)], 1)
+        self.assertEqual(saved_boat_name(self.session.varps, 1), RAFT_TYPE.initial_name)
+        self.assertEqual(saved_boat_name(self.session.varps, 4), (0, 3, 2))
+        self.assertEqual(get_sailing_state(self.session).boats[1].location,
+                         BoatLocation("docked", "Port Sarim"))
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
+
+    def test_purchase_requires_open_modal_valid_selection_op_level_and_funds(self):
+        self.select()
+        self.buy()
+        self.open_shop()
+        self.buy()  # no selection
+        self.select()
+        self.buy(op=2)
+        # A visible boost cannot bypass the packed purchase requirement.
+        self.session.stats[shop.STAT_SAILING] = (99, xp_for_level(10) * 100 - 1)
+        self.buy()
+        self.session.stats[shop.STAT_SAILING] = (15, xp_for_level(15) * 100)
+        self.session.open_modal_ifaces = []
+        self.buy()
+        self.open_shop()
+        self.select()
+        shop._handle_omnishop_close(self.session)
+        shop._handle_omnishop_list_click(self.session, op=2, sub=0)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.open_shop()
+        self.select()
+        self.inventory[0] = (shop.OBJ_COINS, 99)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 99))
+        self.assertFalse(self.bits.get(boat_slot_varbit(1, _SLOT_OWNED)))
+
+    def test_purchase_binds_delivery_context_and_preserves_existing_boat(self):
+        state = get_sailing_state(self.session)
+        other = DOCK_BY_NAME["Catherby"]
+        original = BoatLocation("docked", other.name, (1000, 2000, 4))
+        state.record(2, "skiff", original)
+        state.return_point = other.return_coords
+        # No shop opens from an unregistered NPC (including a forged dock in info).
+        shop._handle_shipwright_buy(self.session, {"dock": other}, self.server,
+                                    npc=SimpleNamespace(type_id=-1))
+        self.assertFalse(shop._boat_shop_is_open(self.session))
+        self.open_shop()
+        self.select()
+        # A drained current level is not a refusal when the base level is sufficient.
+        self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(15) * 100)
+        self.buy()
+        self.assertEqual(state.active_boat_slot, 2)
+        self.assertEqual(state.return_point, other.return_coords)
+        self.assertEqual(state.boats[2].location, original)
+        self.assertEqual(state.boats[1].location, BoatLocation("docked", "Port Sarim"))
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
+        # The delivery is part of the existing save segment; no new format needed.
+        from api.sailing.sailing_state import SailingState
+        restored = SailingState.from_save(self.session, state.to_save())
+        restored.reconcile_owned_slots(self.session)
+        self.assertEqual(restored, state)
+        shop._handle_omnishop_close(self.session)
+        self.assertIsNone(self.session._boat_shop_dock)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
+
+    def test_purchase_keeps_legacy_active_slot(self):
+        self.bits[VB_LAST_PERSONAL_BOAT] = 2
+        self.open_shop()
+        self.select()
+        self.buy()
+        self.assertEqual(get_sailing_state(self.session).active_boat_slot, 2)
+        self.assertEqual(get_sailing_state(self.session).boats[1].location,
+                         BoatLocation("docked", "Port Sarim"))
+
+    def test_purchase_limits_use_base_xp_thresholds(self):
+        for level, limit in ((15, 2), (50, 3), (78, 4), (91, 5)):
+            with self.subTest(level=level):
+                xp = xp_for_level(level) * 100
+                self.assertEqual(shop._max_boats(xp - 1), limit - 1)
+                self.assertEqual(shop._max_boats(xp), limit)
+
+    def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
+        self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})
+        self.server.packet_registry = Mock()
+        self.session._shipyard_active = False
+        bus = EventBus()
+        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
+            shop.SailingShipyardScript().startup(bus, self.server)
+        for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
+            with self.subTest(dock=dock.name), patch("api.sailing.boat_lifecycle.open_boat_selection") as select:
+                npc = SimpleNamespace(type_id=npc_id)
+                self.assertTrue(bus.publish("npc_op3", npc_id, session=self.session, npc=npc, info={}))
+                self.assertIs(self.session._boat_shop_dock, dock)
+                shop._handle_omnishop_close(self.session)
+                self.assertTrue(bus.publish("npc_op4", npc_id, session=self.session, npc=npc, info={}))
+                select.assert_called_once_with(self.session, dock, self.server, purpose="shipyard")
+        self.assertFalse(bus.publish("npc_op3", -1, session=self.session, npc=SimpleNamespace(type_id=-1)))
+
+    def test_shipyard_exit_returns_to_the_visit_entry_and_releases_preview(self):
+        self.session._shipyard_active = False
+        dock = DOCK_BY_NAME["Aldarin"]
+        origin = (dock.ret[0] + 1, dock.ret[1], dock.level)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = origin
+        state = get_sailing_state(self.session)
+        state.record(2, "raft", BoatLocation("docked", dock.name))
+        with (
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch.object(shop, "delay"),
+            patch.object(shop, "telejump") as move,
+            patch.object(shop, "set_sidepanel_events"),
+            patch.object(shop, "get_region_manager") as manager,
+        ):
+            shop._shipyard_boat_selected(self.session, dock, 2, self.server)
+            self.assertEqual(self.session._shipyard_return_coords, origin)
+            self.session._shipyard_active = True
+            self.session.cur_x, self.session.cur_z = 100, 200
+            shop._exit_shipyard_tick1(self.session, self.server)
+            move.assert_called_once_with(self.session, *origin)
+            manager.return_value.free.assert_called_once_with(self.region)
+            self.assertFalse(self.session._shipyard_active)
+            self.assertIsNone(self.session._shipyard_return_coords)
+            self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
+
+    def test_shipyard_logout_saves_at_entry_and_releases_preview(self):
+        from content.skills.sailing.sailing_gangplank import SailingPersistence
+        dock = DOCK_BY_NAME["Port Roberts"]
+        origin = (dock.ret[0] + 1, dock.ret[1], dock.level)
+        self.session._shipyard_return_coords = origin
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = (
+            shop.SHIPYARD_PLAYER_X, shop.SHIPYARD_PLAYER_Z, shop.SHIPYARD_PLAYER_LEVEL)
+        self.session.worldentity_ride = (123, 100, 200, 0)
+        state = get_sailing_state(self.session)
+        location = BoatLocation("docked", dock.name)
+        state.record(2, "raft", location)
+        saved = SailingPersistence().save(self.session)
+        self.assertEqual((self.session.cur_x, self.session.cur_z, self.session.cur_level), origin)
+        self.assertIsNone(self.session.worldentity_ride)
+        self.assertEqual(saved, state.to_save())
+        self.assertEqual(state.boats[2].location, location)
+        self.assertEqual(self.bits[shop.VB_BUSY], 0)
+        self.assertEqual(self.bits[shop.VB_MINIMAP_STATE], 0)
+        with patch.object(shop, "get_region_manager") as manager:
+            shop._logout_shipyard(self.session)
+            shop._logout_shipyard(self.session)
+            manager.return_value.free.assert_called_once_with(self.region)
+        self.assertFalse(self.session._shipyard_active)
+        self.assertIsNone(self.session._shipyard_return_coords)
+
+    def test_shipyard_save_does_not_replace_an_unrelated_teleport_destination(self):
+        from content.skills.sailing.sailing_gangplank import SailingPersistence
+        self.session._shipyard_return_coords = DOCK_BY_NAME["Port Sarim"].return_coords
+        self.session._shipyard_region = Mock()
+        self.session._shipyard_region.contains.return_value = False
+        elsewhere = (100, 200, 0)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = elsewhere
+        SailingPersistence().save(self.session)
+        self.assertEqual((self.session.cur_x, self.session.cur_z, self.session.cur_level), elsewhere)
+
+    def test_shipyard_return_uses_reachable_neighbour_only_if_origin_blocked(self):
+        from engine.routefinder.collision_flags import LOC
+        origin = (10, 20, 0)
+        loader = SimpleNamespace(collision=Mock(), can_travel=Mock())
+        loader.collision.get.return_value = 0
+        server = SimpleNamespace(map_loader=loader)
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), origin)
+        loader.collision.get.side_effect = lambda x, z, level: LOC if (x, z) == origin[:2] else 0
+        loader.can_travel.side_effect = lambda level, x, z, dx, dz, **kw: (dx, dz) == (1, 0)
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), (11, 20, 0))
+        loader.can_travel.return_value = False
+        loader.can_travel.side_effect = None
+        self.assertEqual(shop._shipyard_exit_tile(server, origin), origin)
+
+    @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
+    def test_packed_purchase_delivers_selected_boat_at_registered_dock(self):
+        from api.cache.cache_store import CacheStore
+        from api.cache.catalog_tables import read_catalog_tables
+        from api.cache.db_repository import DbRepository
+        from api.sailing.boat_definitions import load_sailing_boat_definitions
+        from api.sailing.boat_part_definitions import load_sailing_boat_parts
+        from api.sailing.boat_shop import load_boat_stock
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        stock = load_boat_stock(db, read_catalog_tables(db, 39, 40, 41), boats)
+        self.server.sailing_content.shops.boat_stock = stock
+        self.server.sailing_content.boat_parts = load_sailing_boat_parts(db, boats)
+        index = next(i for i, entry in enumerate(stock) if entry.type_id == 1)
+        entry = stock[index]
+        self.inventory[0] = (shop.OBJ_COINS, entry.cost)
+        self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(entry.level_required) * 100)
+        dock = DOCK_BY_NAME["Civitas illa Fortis"]
+        shop._handle_shipwright_buy(self.session, {}, self.server,
+                                    npc=SimpleNamespace(type_id=dock.shipwright_npc_id))
+        shop._handle_omnishop_list_click(self.session, op=1, sub=index * 12)
+        self.buy()
+        self.assertIsNone(self.inventory[0])
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], entry.type_id)
+        self.assertEqual(self.bits[self.first_hp], 80)
+        boat = get_sailing_state(self.session).boats[1]
+        self.assertEqual((boat.type, boat.location), ("skiff", BoatLocation("docked", dock.name)))
+
+    def test_shop_selection_and_price_follow_loaded_stock_order(self):
+        first = BoatStock(8, 2, 11, 12, 10, 75, "First", 3, 1, 4)
+        second = BoatStock(7, 0, 13, 14, 10, 125, "Second", 2, 0, 1)
+        self.server.sailing_content.shops.boat_stock = (first, second)
+        self.open_shop()
+        shop._handle_omnishop_list_click(self.session, op=1, sub=12)
+        self.assertIn("Size: Second", shop.run_client_script.call_args.args[-2])
+        self.assertIn("Player capacity: 2", shop.run_client_script.call_args.args[-2])
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 125))
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], 0)
+        shop._handle_omnishop_close(self.session)
+        self.assertEqual(self.session._boat_shop_stock, ())
+
+    def test_stale_repair_context_and_invalid_choices_do_not_charge(self):
+        for choice in (0, 3, 4):
+            self.dialog.reset_mock()
+            confirm = self.confirm()
+            confirm(choice)
+            confirm(1)  # declined or malformed quote is consumed
+        for field, replacement in (
+            ("_shipyard_active", False), ("_shipyard_region", object()),
+            ("_shipyard_boat_type", SimpleNamespace(**vars(self.model))),
+            ("_shipyard_boat_slot", 1),
+        ):
+            with self.subTest(field=field):
+                self.dialog.reset_mock()
+                confirm = self.confirm()
+                old = getattr(self.session, field)
+                setattr(self.session, field, replacement)
+                confirm(1)
+                setattr(self.session, field, old)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
+        self.bits[self.owned] = 0
+        confirm(2)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.queue.assert_not_called()
+
+    def test_repair_requotes_changed_damage_and_prices_per_missing_hp(self):
+        confirm = self.confirm()
+        self.assertIn("750 coins", self.dialog.call_args.args[1])
+        self.inventory[0] = (shop.OBJ_COINS, 749)
+        confirm(1)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 749))
+        self.inventory[0] = (shop.OBJ_COINS, 2000)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
+        self.part_stats.hitpoints = 30
+        confirm(2)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2000))
+        self.assertEqual(self.bits.get(shop.VB_REPAIR_WARNING_DISMISSED, 0), 0)
+        self.dialog.reset_mock()
+        confirm = self.confirm()
+        self.assertIn("1,000 coins", self.dialog.call_args.args[1])
+        confirm(2)
+        confirm(2)
+        self.assertEqual(self.bits[self.hp], 30)
+        self.assertEqual(self.bits[self.max_hp], 30)
+        self.assertEqual(self.bits[self.first_hp], 5)
+        self.assertEqual(self.bits[shop.VB_SIDEPANEL_HP], 30)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], 1000)
+        self.assertEqual(self.bits[shop.VB_REPAIR_WARNING_DISMISSED], 1)
+        self.queue.assert_called_once()
+        reveal = self.queue.call_args.args[2]
+        self.overlay.reset_mock()
+        self.session._shipyard_region = object()
+        reveal(self.session)
+        self.overlay.assert_not_called()
+        self.session._shipyard_region = self.region
+        reveal(self.session)
+        self.overlay.assert_called_once()
+        # Saved "don't ask again" skips only the quote, not the fee/checks.
+        self.bits[self.hp] = 29
+        self.dialog.reset_mock()
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
+
+    def test_repair_bank_fallback_preserves_tab_invariants_and_does_not_split_payment(self):
+        bank = get_inv(self.session, INV_BANK)
+        bank[0] = (shop.OBJ_COINS, 700)
+        bank[1] = (1323, 1)
+        bank_content._set_tab_size(self.session, 1, 2)
+        self.inventory[0] = (shop.OBJ_COINS, 100)
+        confirm = self.confirm()
+        confirm(1)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(bank[0], (shop.OBJ_COINS, 700))
+        bank[0] = (shop.OBJ_COINS, 750)
+        self.dialog.reset_mock()
+        self.confirm()(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 100))
+        self.assertEqual(bank[0], (1323, 1))
+        self.assertIsNone(bank[1])
+        self.assertEqual(bank_content._tab_size(self.session, 1), 1)
+        self.assertEqual(self.bits[self.hp], 25)
+
+    def test_repair_refuses_untouched_and_zero_hp_boats_and_uses_latest_quote(self):
+        self.bits[self.hp] = 0  # legacy uninitialized, not a damaged boat
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        store_boat_hp(self.session.varps, 2, 0, 25)
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        store_boat_hp(self.session.varps, 2, 24, 25)
+        stale = self.confirm()
+        self.dialog.reset_mock()
+        current = self.confirm()
+        stale(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        current(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
+
+    def test_repair_rechecks_live_npc_and_changed_health(self):
+        npc = SimpleNamespace(index=25, dead=False, level=0, cur_x=10, cur_z=20)
+        self.server.npc_world = SimpleNamespace(get=lambda index: npc if index == 25 else None)
+        self.session.cur_x, self.session.cur_z, self.session.cur_level = (10, 20, 0)
+        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
+        confirm = self.dialog.call_args.args[3]
+        self.session.cur_x = 16
+        confirm(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.session.cur_x = 10
+        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
+        confirm = self.dialog.call_args.args[3]
+        self.bits[self.hp] = 11
+        confirm(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertEqual(self.bits[self.hp], 11)
+
+    def test_repair_prefers_inventory_and_keeps_coin_metadata(self):
+        from engine.game.item import item_stack
+        self.inventory[0] = item_stack(shop.OBJ_COINS, 1000, {"fixture": 1})
+        bank = get_inv(self.session, INV_BANK)
+        bank[0] = (shop.OBJ_COINS, 1000)
+        self.confirm()(1)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 250))
+        self.assertEqual(self.inventory[0].meta, {"fixture": 1})
+        self.assertEqual(bank[0], (shop.OBJ_COINS, 1000))
+
+    def test_repair_requires_active_owned_selection_before_dialog(self):
+        self.bits[self.owned] = 0
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.bits[self.owned] = 1
+        self.session._shipyard_active = False
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        self.fitted.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

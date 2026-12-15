@@ -3,11 +3,14 @@ from types import SimpleNamespace
 from unittest.mock import DEFAULT, Mock, call, patch
 
 from api.account.character.character_data import parse_invs
-from api.sailing.cargo import cargo_inventory_id
-from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist
-from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
+from api.sailing.boarding import attach_deck
+from api.sailing.cargo import (
+    COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist, cargo_inventory_id,
+)
+from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions, SailingHotspotDefinition
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
-from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit
+from api.sailing.sailing_state import hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
+from content.skills.sailing.sailing_defs import RAFT_TYPE
 from api.player_output.interfaces import pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
@@ -25,20 +28,29 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_data_slot = 2
         self.session.sailing_boat = object()
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
-        definitions = SailingFacilityDefinitions({0: ((8462, 8463),)}, {
+        definitions = SailingFacilityDefinitions({0: (SailingHotspotDefinition(0, 123, 101, 201, 1, 1, 0, 1, 100, (8462, 8463)),)}, {
             8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
             8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
         })
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
-        self.server = SimpleNamespace(sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
-                                      obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
-                                                 995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
-                                                 32847: ObjTypeData(32847, category=2296)})
+        self.server = SimpleNamespace(
+            sailing_content=SimpleNamespace(
+                cargo_hold_loc_ids=frozenset({1234, 1235}),
+                facilities=definitions,
+                cargo_whitelist=whitelist,
+                port_tasks=SimpleNamespace(cargo_item_ids=frozenset({32435})),
+            ),
+            obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
+                       378: ObjTypeData(378, category=1176, certtemplate=799),
+                       995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
+                       32847: ObjTypeData(32847, category=2296)},
+        )
         self.enterContext(patch.object(hold, "_flush_varps"))
 
     def test_open_binds_slot_two_before_sending_its_inventory(self):
         backpack = get_inv(self.session, INV_INVENTORY)
-        backpack[0], backpack[2], backpack[27] = (377, 1), (995, 20), (32847, 1)
+        backpack[0:4] = [(377, 1), (378, 1), (995, 20), (2, 0)]
+        backpack[27] = (32847, 1)
         with patch.multiple(hold, inv_send=DEFAULT, _synth_sound=DEFAULT,
                            if_open_main_side_pair=DEFAULT, if_set_events=DEFAULT,
                             if_set_text=DEFAULT, run_client_script=DEFAULT) as mocks:
@@ -67,7 +79,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
 
     def test_carried_crate_is_stored_before_its_delayed_message(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         with (
@@ -82,8 +94,46 @@ class SailingCargoTests(unittest.TestCase):
         self.assertIsNone(worn[tasks.CARGO_WORN_SLOT])
         self.assertEqual(self.legacy[239], (995, 11))
 
+    def test_hold_loc_refuses_guest_access_in_both_carrying_states(self):
+        guest = Mock(varps=Mock())
+        record = SimpleNamespace(we_index=1024, region=object(), guests=set(),
+                                 state=SimpleNamespace(fine_x=0, fine_z=0, level=0))
+        attach_deck(guest, record, guest=True)
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with (patch.object(hold, "open_cargo_hold") as opened,
+              patch.object(tasks, "deposit_carried_cargo") as deposit):
+            for state, loc_id in enumerate(sorted(self.server.sailing_content.cargo_hold_loc_ids)):
+                guest.varps.get_varbit.return_value = state
+                self.assertTrue(bus.publish("loc_op1", loc_id, session=guest, dispatcher=None, info={}))
+        opened.assert_not_called()
+        deposit.assert_not_called()
+
+    def test_deposit_held_refuses_a_stowed_crate_and_a_missing_hold(self):
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0] = (crate_id, 1)
+        worn = get_inv(self.session, tasks.INV_WORN)
+        self.values[tasks.VB_CARRYING_CARGO] = 1
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with (patch("api.player_output.ui_api.mes") as message,
+              patch("engine.game.player_queue.queue_action") as queue):
+            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info={}))
+            self.assertEqual(backpack[0], (crate_id, 1))
+            message.assert_not_called()
+
+            backpack[0] = None
+            worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
+            self.values[hotspot_varbit(2, 0)] = 0
+            self.assertTrue(bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info={}))
+            message.assert_called_once_with(self.session, "Your cargo hold is too full to hold any more cargo.")
+        self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
+        self.assertTrue(self.hold.is_empty())
+        queue.assert_not_called()
+
     def test_courier_crate_withdraw_uses_the_clicked_slot_on_the_active_boat(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         self.legacy[1] = (crate_id, 1)
         self.hold[0], self.hold[1] = (crate_id, 1), (crate_id, 1)
         with (
@@ -120,7 +170,7 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(backpack[1], (377, 1))
 
     def test_deposit_held_keeps_the_crate_in_hand_when_fitted_hold_is_full(self):
-        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        crate_id = min(self.server.sailing_content.port_tasks.cargo_item_ids)
         worn = get_inv(self.session, tasks.INV_WORN)
         worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
         self.values[hotspot_varbit(2, 0)] = 1
@@ -137,13 +187,18 @@ class SailingCargoTests(unittest.TestCase):
 
     def test_shipyard_refuses_to_remove_a_loaded_hold_and_repacks_on_downgrade(self):
         self.session._shipyard_region = object()
+        self.session._shipyard_active = True
+        self.session._shipyard_boat_type = RAFT_TYPE
+        self.session._shipyard_boat_slot = 2
+        self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
+        edit = shipyard._capture_facility_edit(self.session, RAFT_TYPE, 2, 0, self.server)
         self.hold[29] = (995, 40)
         with (
             patch.object(shipyard, "mes") as message,
             patch.object(shipyard, "_set_varbit"),
             patch.object(shipyard, "_flush_varps"),
         ):
-            shipyard._facility_remove_commit(self.session, RAFT_TYPE, 2, 0, self.server)
+            shipyard._facility_remove_commit(self.session, edit, self.server)
         message.assert_called_once_with(self.session, "You'll need to empty your cargo hold first.")
         self.assertEqual(self.hold[29], (995, 40))
         self.assertTrue(shipyard._fit_cargo_after_facility_change(self.session, self.server, RAFT_TYPE, 2, 0, 1))
@@ -170,7 +225,7 @@ class SailingCargoTests(unittest.TestCase):
 
     def test_deposit_all_buttons_filter_by_cache_category(self):
         backpack = get_inv(self.session, INV_INVENTORY)
-        backpack[0:4] = [(995, 50), (32847, 1), (32435, 1), (377, 1)]
+        backpack[0:4] = [(378, 1), (32847, 1), (32435, 1), (377, 1)]
         bus = EventBus()
         hold.register_cargo_hold(bus, self.server)
         with (
@@ -178,11 +233,11 @@ class SailingCargoTests(unittest.TestCase):
             patch("engine.game.inv._stackable_ids", return_value=set()),
         ):
             self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_SALVAGE), session=self.session))
-            self.assertEqual(backpack[0:4], [(995, 50), None, (32435, 1), (377, 1)])
+            self.assertEqual(backpack[0:4], [(378, 1), None, (32435, 1), (377, 1)])
             self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, (1 << 2) | (1 << 3))
             self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_CARGO), session=self.session))
-            self.assertEqual(backpack[0:4], [(995, 50), None, None, (377, 1)])
+            self.assertEqual(backpack[0:4], [(378, 1), None, None, (377, 1)])
             self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_INVENTORY), session=self.session))
-        self.assertEqual(backpack[0:4], [(995, 50), None, None, None])
+        self.assertEqual(backpack[0:4], [(378, 1), None, None, None])
         self.assertEqual(self.hold[0:3], [(32847, 1), (32435, 1), (377, 1)])
         self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, 0)

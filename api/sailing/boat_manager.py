@@ -1,10 +1,12 @@
 """Live boat and deck registry, following TSPS BoatManager.ts (affd3aa)."""
 
+from dataclasses import dataclass
 from functools import partial
 import logging
 
 from api.config import refs
 from api.instances.instance_region import get_region_manager, in_instance_area
+from api.instances.world_entity_scene import WorldEntityScene
 from api.player_output.output import _flush_varps
 from api.sailing.boat_movement import tick_boat
 from engine.routefinder.collision_flags import BLOCK_WALK, LOC
@@ -23,22 +25,21 @@ class BoatRecord:
     New observers receive the current deck snapshot instead of those events.
     """
     __slots__ = ("we_index", "state", "rider_session", "region",
-                 "type_id", "size_x", "size_z", "sail_op_flags",
+                 "scene", "sail_op_flags",
                  "rebuild_payload", "npc_payload", "_encode_deck_locs",
                  "events_pending", "events_ready", "allocation", "visibility_owner", "guests")
 
     def __init__(self, we_index, state, rider_session, region,
                  type_id, size_x, size_z,
-                 rebuild_payload, npc_payload, encode_deck_locs, *, visibility_owner=None):
+                 rebuild_payload, npc_payload, encode_deck_locs, *, visibility_owner=None, scene=None):
         self.allocation = object()
         self.we_index = we_index
         self.state = state
         self.rider_session = rider_session
         self.visibility_owner = visibility_owner
         self.region = region              # InstanceRegion (contains())
-        self.type_id = type_id
-        self.size_x = size_x              # zones
-        self.size_z = size_z
+        self.scene = scene if scene is not None else WorldEntityScene(type_id, size_x, size_z)
+        self.scene.require_layout(type_id, (size_x, size_z))
         self.sail_op_flags = None         # Use the deck loc default until the first change.
         self.rebuild_payload = rebuild_payload    # static per region
         self.npc_payload = npc_payload            # boat HP NPC add
@@ -46,6 +47,18 @@ class BoatRecord:
         self.events_pending = []
         self.events_ready = []
         self.guests = set()
+
+    @property
+    def type_id(self):
+        return self.scene.type_id
+
+    @property
+    def size_x(self):
+        return self.scene.size_x
+
+    @property
+    def size_z(self):
+        return self.scene.size_z
 
     def deck_snapshot(self):
         return self._encode_deck_locs(self.sail_op_flags)
@@ -93,6 +106,32 @@ def dispose_boat(record):
 def get_live_boat(we_index):
     """BoatRecord for a live boat index, or None."""
     return _live_boats.get(we_index)
+
+
+@dataclass(frozen=True)
+class RideContext:
+    """The live allocation and deck level captured by a delayed rider action."""
+
+    index: int
+    allocation: object
+    level: int
+
+    @classmethod
+    def capture(cls, session):
+        ride = getattr(session, "worldentity_ride", None)
+        if ride is None:
+            return None
+        record = get_live_boat(ride[0])
+        if record is None:
+            return None
+        return cls(ride[0], record.allocation, ride[3])
+
+    def matches(self, session):
+        ride = getattr(session, "worldentity_ride", None)
+        if ride is None or ride[0] != self.index or ride[3] != self.level:
+            return False
+        record = get_live_boat(self.index)
+        return record is not None and record.allocation is self.allocation
 
 
 def can_see_boat(session, record):

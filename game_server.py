@@ -515,26 +515,13 @@ class GameServer:
         require_current_revision(revision)
         self.cache = cache
         from api.cache.db_repository import DbRepository
-        from api.sailing.boat_definitions import load_sailing_boat_definitions
-        from api.sailing.boat_part_definitions import load_sailing_boat_parts
-        from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
-        from api.sailing.dock_definitions import load_sailing_dock_definitions
-        from api.sailing.facility_definitions import load_sailing_facility_definitions
-        from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
-        from api.sailing.mast_definitions import load_sailing_mast_definitions
-        sailing_db = DbRepository(cache)
-        self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
-        self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
-        self.sailing_facility_definitions = load_sailing_facility_definitions(
-            sailing_db, self.sailing_boat_definitions,
-        )
-        self.sailing_cargo_whitelist = load_sailing_cargo_whitelist(sailing_db)
-        self.sailing_mast_definitions = load_sailing_mast_definitions(sailing_db, self.sailing_boat_definitions)
-        self.sailing_hull_keel_definitions = load_sailing_hull_keel_definitions(
-            sailing_db, self.sailing_boat_definitions,
-        )
-        self.sailing_boat_parts = load_sailing_boat_parts(sailing_db, self.sailing_boat_definitions)
-        del sailing_db
+        from api.cache.catalog_tables import read_catalog_tables
+        from api.cache.world_entity_repository import WorldEntityRepository
+        from api.sailing.sailing_content import load_sailing_content, validate_sailing_boat_scenes
+        self.world_entity_types = WorldEntityRepository(cache)
+        validate_sailing_boat_scenes(self.world_entity_types)
+        db = DbRepository(cache)
+        self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
         self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
@@ -837,8 +824,13 @@ class GameServer:
         # Multiloc resolution table — resolves multiloc base locs to
         # their current variant using player varbit/varp values.
         from api.parsers.multiloc_builder import build_multiloc_table
-        self.interactions._multiloc_table = build_multiloc_table(
-            self.entity_defs, self.varbit_store, dumps_path)
+        self.interactions._multiloc_table = build_multiloc_table(self.loc_world.loc_types)
+        self.sailing_content = load_sailing_content(
+            self.cache, db, self.omnishop_tables, npc_types=npc_types,
+            obj_types=self.obj_types, dumps_path=dumps_path,
+            loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
+        )
+        del db
 
         # Reinit resolver now that entity_defs exists (for npc/obj/loc syms)
         if self.dumps_loader is not None:

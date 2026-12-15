@@ -51,14 +51,6 @@ Record the IDs or symbols, the relevant caller and consumer, and the
 expected result in the test or change notes. Verify the feature
 through its normal entry point when the change crosses modules.
 
-## Continuing planned work
-
-Fetch the latest `rev243_WebGL` and preserve newer work. Read the plan named in
-the request. For the WebGL actor upgrade, use `docs/TSPS-NPC-upgrade-plan.md`.
-When asked to continue, take the next open item from the current branch.
-If the implementation already matches TSPS, record the evidence, close that
-item and proceed to the next verified difference.
-
 ## Verification and delivery
 
 Run the smallest test that proves the change. Use focused tests for packet
@@ -72,5 +64,5 @@ verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
 Update the affected plan item and remove completed tasks from the active list.
-Push verified changes to `rev243_WebGL`. Report the pushed commit, what was
+Push verified changes to `main`. Report the pushed commit, what was
 verified and what remains open.

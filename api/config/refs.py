@@ -131,6 +131,7 @@ class interfaces:
     bankmain = 12
     bankside = 15
     chat_left = 231
+    chat_right = 217
     crafting_gold = 446
     fade_overlay = 174
     fairyrings = 398
@@ -593,6 +594,11 @@ class components:
     chat_left_continue = Comp(interfaces.chat_left, 5, "chat_left:continue")
     chat_left_text = Comp(interfaces.chat_left, 6, "chat_left:text")
 
+    chat_right_head = Comp(interfaces.chat_right, 2, "chat_right:head")
+    chat_right_name = Comp(interfaces.chat_right, 4, "chat_right:name")
+    chat_right_continue = Comp(interfaces.chat_right, 5, "chat_right:continue")
+    chat_right_text = Comp(interfaces.chat_right, 6, "chat_right:text")
+
     # Fairy ring control and travel log
     fairyrings_confirm = Comp(interfaces.fairyrings, 26, "fairyrings:confirm")
     fairyrings_log_fave_1 = Comp(interfaces.fairyrings_log, 141, "fairyrings_log:fave_1")
@@ -764,6 +770,11 @@ class components:
     farming_tools_depositinv = Comp(interfaces.farming_tools, 21, "farming_tools:depositinv")
 
     # shopmain
+    shopmain_value = Comp(interfaces.shopmain, 5, "shopmain:value")
+    shopmain_quantity1 = Comp(interfaces.shopmain, 8, "shopmain:quantity1")
+    shopmain_quantity5 = Comp(interfaces.shopmain, 10, "shopmain:quantity5")
+    shopmain_quantity10 = Comp(interfaces.shopmain, 12, "shopmain:quantity10")
+    shopmain_quantity50 = Comp(interfaces.shopmain, 14, "shopmain:quantity50")
     shopmain_quantityx = Comp(interfaces.shopmain, 2, "shopmain:quantityx")
     shopmain_note_button = Comp(interfaces.shopmain, 17, "shopmain:note_button")
 
@@ -1128,6 +1139,7 @@ class varps:
 
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
+    shop_quantity                 = 6348
     # settings
     settings_category             = 9656
     settings_selected_setting     = 9657
@@ -1306,6 +1318,7 @@ class varbits:
     sailing_boarded_boat = 19136
     sailing_boarded_boat_last_dock = 19145
     sailing_boarded_boat_last_standard_dock = 19146
+    sailing_boarded_boat_name_1 = 19148
     sailing_boarded_boat_name_2 = 19149
     sailing_boarded_boat_name_3 = 19150
     sailing_boarded_boat_type = 19137
@@ -1319,6 +1332,8 @@ class varbits:
     sailing_boat_1_port = 19260
     sailing_boat_1_sail_pattern = 13313
     sailing_boat_1_stored_hp = 19458
+    sailing_boat_1_stored_maxhp = 19463
+    boat_repair_cost_warning_dismissed = 19616
     sailing_boat_cargohold_warning_dismissed = 19123
     sailing_boat_customisation_boat_slot = 19525
     sailing_boat_customisation_hotspot_id = 19524

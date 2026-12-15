@@ -71,8 +71,10 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, if_set_events, if_set_text,
     mes, run_client_script, count_dialog,
 )
-from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
-from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY
+from api.sailing.cargo import (
+    COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, active_cargo_capacity, cargo_inventory_id,
+)
+from api.sailing.charting_tables import ChartToolSlot
 from engine.game.inv import (
     get_inv, _get_inv, inv_add,
     inv_send,
@@ -161,77 +163,13 @@ _MODE_COUNTS = {0: 1, 1: 5, 4: 10}
 MODE_X   = 3
 MODE_ALL = 2
 
-# ── Cargo hold loc IDs (resolved multiloc variants) ───────────────
-#   The base locs (60245, 60247, ...) use multivar=sailing_carrying_cargo
-#   which resolves to _no_cargo (op1="Open") or _cargo (op1="Deposit-held").
-#   The dispatcher checks loc_op{N} keyed on loc ID BEFORE falling back
-#   to loc_op{N}_text keyed on op text hash, so registering by ID
-#   ensures we fire instead of door_mechanics (which owns "Open").
-#
-#   All verified from loc.sym; all share category=category_2343.
-CARGO_HOLD_LOC_IDS = [
-    # raft (1x3)
-    60577,  # sailing_boat_cargo_hold_regular_raft_no_cargo
-    60581,  # sailing_boat_cargo_hold_regular_raft_cargo
-    60582,  # sailing_boat_cargo_hold_oak_raft_no_cargo
-    60583,  # sailing_boat_cargo_hold_oak_raft_cargo
-    60584,  # sailing_boat_cargo_hold_teak_raft_no_cargo
-    60586,  # sailing_boat_cargo_hold_teak_raft_cargo
-    60588,  # sailing_boat_cargo_hold_mahogany_raft_no_cargo
-    60590,  # sailing_boat_cargo_hold_mahogany_raft_cargo
-    60592,  # sailing_boat_cargo_hold_camphor_raft_no_cargo
-    60594,  # sailing_boat_cargo_hold_camphor_raft_cargo
-    60596,  # sailing_boat_cargo_hold_ironwood_raft_no_cargo
-    60598,  # sailing_boat_cargo_hold_ironwood_raft_cargo
-    60601,  # sailing_boat_cargo_hold_rosewood_raft_no_cargo
-    60602,  # sailing_boat_cargo_hold_rosewood_raft_cargo
-    # 2x5
-    60603,  # sailing_boat_cargo_hold_regular_2x5_no_cargo
-    60604,  # sailing_boat_cargo_hold_regular_2x5_cargo
-    60605,  # sailing_boat_cargo_hold_oak_2x5_no_cargo
-    60606,  # sailing_boat_cargo_hold_oak_2x5_cargo
-    60607,  # sailing_boat_cargo_hold_teak_2x5_no_cargo
-    60620,  # sailing_boat_cargo_hold_teak_2x5_cargo
-    60621,  # sailing_boat_cargo_hold_mahogany_2x5_no_cargo
-    60622,  # sailing_boat_cargo_hold_mahogany_2x5_cargo
-    60623,  # sailing_boat_cargo_hold_camphor_2x5_no_cargo
-    60624,  # sailing_boat_cargo_hold_camphor_2x5_cargo
-    60625,  # sailing_boat_cargo_hold_ironwood_2x5_no_cargo
-    60626,  # sailing_boat_cargo_hold_ironwood_2x5_cargo
-    60627,  # sailing_boat_cargo_hold_rosewood_2x5_no_cargo
-    60628,  # sailing_boat_cargo_hold_rosewood_2x5_cargo
-    # large
-    60629,  # sailing_boat_cargo_hold_regular_large_no_cargo
-    60630,  # sailing_boat_cargo_hold_regular_large_cargo
-    60631,  # sailing_boat_cargo_hold_oak_large_no_cargo
-    60632,  # sailing_boat_cargo_hold_oak_large_cargo
-    60633,  # sailing_boat_cargo_hold_teak_large_no_cargo
-    60634,  # sailing_boat_cargo_hold_teak_large_cargo
-    60635,  # sailing_boat_cargo_hold_mahogany_large_no_cargo
-    60636,  # sailing_boat_cargo_hold_mahogany_large_cargo
-    60637,  # sailing_boat_cargo_hold_camphor_large_no_cargo
-    60638,  # sailing_boat_cargo_hold_camphor_large_cargo
-    60639,  # sailing_boat_cargo_hold_ironwood_large_no_cargo
-    60640,  # sailing_boat_cargo_hold_ironwood_large_cargo
-    60641,  # sailing_boat_cargo_hold_rosewood_large_no_cargo
-    60642,  # sailing_boat_cargo_hold_rosewood_large_cargo
-]
-
-# ── Tools compartment definitions ─────────────────────────────────
-#   sub → (obj_id, message, extra_objs)
-#   extra_objs: additional items given alongside the primary.
-#   Capture:
-#     sub 0: sailing_log (31986) — "captain's log"
-#     sub 1: sailing_charting_spyglass (31803) — "a spyglass"
-#     sub 4: hundred_pirate_diving_helmet (7534) — "some diving gear"
-#            + hundred_pirate_diving_backpack (7535)
-TOOL_DEFS = {
-    0: (31986, "You collect your captain's log from the tools compartment.",
-        []),
-    1: (31803, "You collect a spyglass from the tools compartment.",
-        []),
-    4: (7534,  "You collect some diving gear from the tools compartment.",
-        [7535]),
+# Existing reclaim paths only; table 161 owns all item IDs/quantities.
+# TSPS CargoHold.Sailing.js#toolText supplies the presentation grammar.
+# Unlock/ownership and persistent storage need a separate gameplay migration.
+_TOOL_TEXT = {
+    ChartToolSlot.LOG: "your captain's log",
+    ChartToolSlot.SPYGLASS: "a spyglass",
+    ChartToolSlot.DIVING_GEAR: "some diving gear",
 }
 
 
@@ -267,7 +205,7 @@ def _resolve_count(session, op, available):
 # ═══════════════════════════════════════════════════════════════════
 
 def _refresh_side_whitelist(session, server, backpack):
-    mask = server.sailing_cargo_whitelist.side_mask(backpack, server.obj_types)
+    mask = server.sailing_content.cargo_whitelist.side_mask(backpack, server.obj_types)
     session.varps.set_varp(VARP_SIDE_WHITELIST, mask)
     _flush_varps(session)
 
@@ -375,7 +313,7 @@ def _on_deposit_all_inventory(session, server, *, category=None):
         if entry is None:
             continue
         obj_id, count = entry
-        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types, category=category):
+        if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types, category=category):
             continue
         meta = item_meta(entry)
         added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
@@ -448,29 +386,26 @@ def _on_tool_op(session, server, sub=-1, **_):
       sub 1 → spyglass (31803)
       sub 4 → diving helmet (7534) + diving backpack (7535)
     """
-    defn = TOOL_DEFS.get(sub)
-    if defn is None:
+    text = _TOOL_TEXT.get(sub)
+    if text is None:
         return
-    obj_id, message, extra_objs = defn
+    tool = server.sailing_content.charting.tools_by_slot[sub]
     backpack = _get_inv(session)
 
-    # Check space for primary + extras
-    needed = 1 + len(extra_objs)
-    if backpack.free_space() < needed:
+    if backpack.free_space() < len(tool.items):
         mes(session, "You don't have enough inventory space.")
         return
 
-    inv_add(backpack, server, obj_id, 1)
-    for extra in extra_objs:
-        inv_add(backpack, server, extra, 1)
+    for obj_id in tool.items:
+        inv_add(backpack, server, obj_id, 1)
 
-    mes(session, message)
+    mes(session, f"You collect {text} from the tools compartment.")
     inv_send(session, backpack)
     _refresh_side_whitelist(session, server, backpack)
     _synth_sound(session, SYNTH_TOOL_COLLECT)
 
     logger.debug(f"[{session.username}] tool collected: sub={sub} "
-                 f"obj={obj_id}")
+                 f"items={tool.items}")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -505,7 +440,7 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
     count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
-        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+        if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types):
             mes(session, "The cargo hold cannot store that item.")
             return
         boat = getattr(session, "sailing_boat", None)
@@ -533,7 +468,7 @@ def _do_deposit(session, server, slot, obj_id, count):
     if entry is None or entry[0] != obj_id:
         inv_send(session, backpack)
         return
-    if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+    if not server.sailing_content.cargo_whitelist.allows(obj_id, server.obj_types):
         mes(session, "The cargo hold cannot store that item.")
         return
     available = entry[1]
@@ -578,10 +513,8 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     # Task system: cargo crate items go to worn slot 3, not backpack.
     # This mirrors the live behavior where clicking a cargo crate in
     # the hold equips it and closes the UI immediately.
-    from content.skills.sailing.sailing_tasks import (
-        ALL_CARGO_OBJ_IDS, withdraw_cargo_to_worn,
-    )
-    if obj_id in ALL_CARGO_OBJ_IDS:
+    from content.skills.sailing.sailing_tasks import withdraw_cargo_to_worn
+    if obj_id in server.sailing_content.port_tasks.cargo_item_ids:
         withdraw_cargo_to_worn(session, server, sub, obj_id)
         return
 
@@ -638,7 +571,7 @@ def handle_cargo_hold_open(session, dispatcher, info, server, **_):
     Registered by loc ID (not op text) to avoid collision with
     door_mechanics' "Open" handler.  The _no_cargo variant has
     op1="Open", the _cargo variant has op1="Deposit-held" — both
-    route here and open the same interface.
+    route here; only Open displays the interface.
 
     Gate: player must be aboard (sailing_boat present). The loc is
     inside the entity world, so the click only arrives while riding.
@@ -680,7 +613,7 @@ def register_cargo_hold(bus, server):
     # so registering by ID takes priority over doors.
     _loc_handler = (lambda session, dispatcher, info, _s=server, **kw:
                     handle_cargo_hold_open(session, dispatcher, info, _s))
-    for loc_id in CARGO_HOLD_LOC_IDS:
+    for loc_id in sorted(server.sailing_content.cargo_hold_loc_ids):
         bus.subscribe("loc_op1", loc_id, _loc_handler)
 
     # Quantity buttons (943:20-24)
@@ -723,6 +656,6 @@ def register_cargo_hold(bus, server):
     on_if_button_id(bus, IF_CARGOHOLD_SIDE, COMP_SIDE_DISMISS[1],
         lambda session, **kw: _on_dismiss_warning(session))
 
-    logger.info(f"Sailing cargo hold: {len(CARGO_HOLD_LOC_IDS)} loc IDs / "
+    logger.info(f"Sailing cargo hold: {len(server.sailing_content.cargo_hold_loc_ids)} loc IDs / "
                 f"quantity / deposit-all / toggle / tools / deposit / "
                 f"withdraw registered")

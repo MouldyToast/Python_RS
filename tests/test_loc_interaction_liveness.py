@@ -96,6 +96,33 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.process()
         self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_op1", 43))
 
+    def test_shared_variant_uses_placed_parent_not_last_mapping(self):
+        self.dispatcher._multiloc_table.update({
+            42: ("varbit", 1, {0: 43, 1: 44}, None),
+            45: ("varbit", 1, {0: 43, 1: 44}, None),
+        })
+        self.session.varps.get_varbit.return_value = 0
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.queue_loc(43)
+        self.process()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.kwargs["info"]["base_id"], 42)
+
+    def test_shared_variant_without_matching_placement_is_refused(self):
+        self.dispatcher._multiloc_table.update({
+            42: ("varbit", 1, {0: 43, 1: 44}, None),
+            45: ("varbit", 1, {0: 43, 1: 44}, None),
+        })
+        self.session.interaction = None
+        self.session.varps.get_varbit.return_value = 1
+        for placed in (None, 42):
+            with self.subTest(placed=placed):
+                if placed is not None:
+                    self.world.loc_angles[self.x, self.z, self.level, placed] = (10, 0)
+                self.dispatcher._handle_locobj(
+                    self.session, "loc", 1, {"id": 43, "x": self.x, "z": self.z, "subop": 0})
+                self.assertIsNone(self.session.interaction)
+                self.dispatcher.bus.publish.assert_not_called()
+
     def test_unindexed_client_loc_keeps_its_handler(self):
         self.queue_loc(42)
 

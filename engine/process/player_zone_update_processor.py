@@ -125,7 +125,7 @@ class PlayerZoneUpdateProcessor:
     def _send_zone_persistent(self, session, zk):
         """Replay LocWorld._changes filtered to one zone. Follows the
         zone reset, restoring the zone's current dynamic state."""
-        for (x, z, level, layer), entry in self.loc_world._changes.items():
+        for (x, z, level, layer), entry in self.loc_world.visual_changes():
             if entry is None:
                 continue
             if zone_key(x, z, level) != zk:

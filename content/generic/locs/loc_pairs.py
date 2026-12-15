@@ -1,11 +1,9 @@
 """
 content/generic/locs/loc_pairs.py — loc pair discovery library.
 
-NOT a plugin — pure discovery + classification, consumed by three
-plugins that each own one concern:
+Compatibility pair discovery for two loc plugins:
 
-  doors.py        door bucket      → merged into door_mechanics.DOOR_PAIRS
-  ladders.py      climb bucket     → runtime cross-area partner check
+  doors.py        door bucket      → fallback after the TSPS door catalog
   transitions.py  transition bucket → keyed Enter/Exit/Pull handlers
 
 get_pairs(server) is memoized, so consumer plugin load order is
@@ -15,20 +13,6 @@ Discovery methods (ported unchanged from paired_transitions.py):
   1. Internal name matching — suffix pairs like foo_bottom ↔ foo_top.
   2. Consecutive ID matching — adjacent loc IDs with complementary ops.
   3. Model fingerprint matching — gates sharing model sets.
-  4. Trapdoor→ladder linking — open trapdoors (Climb-down + Close) to
-     their underground ladder at id+1/id+2.  The reverse pair
-     (ladder→trapdoor) points at the multiloc BASE id when the open
-     trapdoor is a multiloc-resolved variant (e.g. 5492
-     ham_multi_trapdoor, 18120) — resolved variants aren't physically
-     placed, so find_partner_pos can only locate the base in
-     loc_angles.  The resolved→base map is inverted from
-     server.interactions._multiloc_table, which game_server populates
-     before plugin startup.
-
-OpenRune discovers nothing at runtime — door pairs come from the
-next_loc_stage param and ladders/transitions are individual content
-scripts.  Auto-discovery is this module's value-add; the buckets keep
-it from leaking across concern boundaries again.
 """
 
 import logging
@@ -277,55 +261,6 @@ def _build_model_pairs(loc_defs, pairs):
     logger.info(f"  model-matched pairs: {count} entries")
 
 
-def _build_trapdoor_ladder_pairs(loc_defs, pairs, resolved_to_base=None):
-    """Connect open trapdoors to their underground ladders.
-
-    Fixes a gap in consecutive-ID pairing: when the cache has
-    closed(Open) → open(Climb-down+Close) → ladder(Climb-up) at
-    consecutive IDs, the Open↔Close pair claims the open trapdoor
-    first.  Its Climb-down never gets connected to the ladder.
-
-    This pass overwrites the open→closed reverse entry with
-    open→ladder.  The door pair is preserved through the
-    closed→open direction (that's the side the door bucket needs).
-
-    For the reverse pair (ladder→trapdoor), if the open trapdoor is
-    a multiloc-resolved variant (not physically placed), the pair
-    points to the multiloc base instead so find_partner_pos can
-    locate it in loc_angles.
-    """
-    if resolved_to_base is None:
-        resolved_to_base = {}
-    count = 0
-    for lid, defn in loc_defs.items():
-        ops = defn.ops
-        # Must have a climb-down type op on some slot...
-        has_down = any(ops.get(n, "") in DOWN_OPS for n in (1, 2, 3))
-        if not has_down:
-            continue
-        # ...AND a Close op (marks it as a togglable trapdoor)
-        has_close = any(ops.get(n, "") == "Close" for n in (1, 2, 3))
-        if not has_close:
-            continue
-        # Look for a climb-up partner at id+1 or id+2
-        for offset in (1, 2):
-            below = loc_defs.get(lid + offset)
-            if below is None:
-                continue
-            if any(below.ops.get(n, "") in UP_OPS for n in (1, 2, 3)):
-                # Forward: trapdoor → ladder (for Climb-down handler)
-                pairs[lid] = lid + offset
-                # Reverse: ladder → trapdoor surface position.
-                # If the trapdoor is a multiloc variant, use the base
-                # (that's what's physically placed in loc_angles).
-                reverse_target = resolved_to_base.get(lid, lid)
-                pairs[lid + offset] = reverse_target
-                count += 1
-                break
-
-    logger.info(f"  trapdoor→ladder pairs: {count} entries")
-
-
 # ── Classification ───────────────────────────────────────────────
 
 def _classify_doors(loc_defs, pairs):
@@ -336,8 +271,8 @@ def _classify_doors(loc_defs, pairs):
     (closed door has op1=Open; open door has op1=Close/Climb-down).
     Falls back to name conventions.  The raw dict holds both
     directions of each pair, so the dict comprehension dedupes
-    naturally — the hardcoded-entry skip happens at merge time in
-    doors.py (this module doesn't import door_mechanics).
+    naturally. DoorMechanics merges these pairs after its TSPS catalog
+    and explicit compatibility mappings.
     """
     door_pairs = {}
     for loc_id, partner_id in pairs.items():
@@ -382,7 +317,7 @@ def _classify_doors(loc_defs, pairs):
 # ── Public entry point ───────────────────────────────────────────
 
 PairSets = namedtuple("PairSets",
-                      ["door_pairs", "climb_pairs", "transition_pairs"])
+                      ["door_pairs", "transition_pairs"])
 
 _cache = None
 
@@ -390,19 +325,12 @@ _cache = None
 def get_pairs(server):
     """Build (once) and return the classified pair sets.
 
-    door_pairs:       {closed_id: open_id} — doors.py merges into
-                      door_mechanics.DOOR_PAIRS
-    climb_pairs:      {loc_id: partner_id} for locs with an UP/DOWN op
-                      on slots 1-3 — ladders.py consults at handler
-                      fire time for cross-area detection
+    door_pairs:       {closed_id: open_id} — door compatibility fallback
     transition_pairs: {loc_id: partner_id} for locs with a
                       TRANSITION_ONLY_OPS op — transitions.py registers
                       keyed handlers
 
-    A loc can appear in more than one bucket (e.g. an open trapdoor
-    is in the climb bucket via Climb-down while its closed partner is
-    a door-bucket key) — buckets serve different op slots, so overlap
-    is correct, not a conflict.
+    Generic climbs resolve live map placements through ClimbLinks.
     """
     global _cache
     if _cache is None:
@@ -418,26 +346,8 @@ def _build(server):
     _build_consecutive_pairs(loc_defs, raw)
     _build_model_pairs(loc_defs, raw)
 
-    # Invert the multiloc table (base → variants) into resolved → base
-    # for the trapdoor reverse-pair fix.  game_server populates
-    # server.interactions._multiloc_table before plugin startup.
-    multiloc_table = getattr(server.interactions, "_multiloc_table", {})
-    if not multiloc_table:
-        logger.warning(
-            "loc_pairs: multiloc table empty at build time — "
-            "trapdoor reverse pairs will target resolved variants "
-            "(multiloc trapdoor climb-ups may fail partner lookup)")
-    resolved_to_base = {}
-    for base_id, (_vk, _vi, locs, _def) in multiloc_table.items():
-        for _idx, rid in locs.items():
-            resolved_to_base[rid] = base_id
-        if _def is not None:
-            resolved_to_base[_def] = base_id
-    _build_trapdoor_ladder_pairs(loc_defs, raw, resolved_to_base)
-
     # Classify into buckets.
     door_pairs = _classify_doors(loc_defs, raw)
-    climb_pairs = {}
     transition_pairs = {}
     for loc_id, partner_id in raw.items():
         defn = loc_defs.get(loc_id)
@@ -445,16 +355,15 @@ def _build(server):
             continue
         for n in (1, 2, 3):
             op_text = defn.ops.get(n, "")
-            if op_text in UP_OPS or op_text in DOWN_OPS:
-                climb_pairs[loc_id] = partner_id
-            elif op_text in TRANSITION_ONLY_OPS:
+            if op_text in TRANSITION_ONLY_OPS:
                 transition_pairs[loc_id] = partner_id
+                break
 
     logger.info(
         f"LocPairs: {len(raw)} raw entries → "
-        f"{len(door_pairs)} door, {len(climb_pairs)} climb, "
+        f"{len(door_pairs)} door, "
         f"{len(transition_pairs)} transition")
-    return PairSets(door_pairs, climb_pairs, transition_pairs)
+    return PairSets(door_pairs, transition_pairs)
 
 
 # ── Partner world-position lookup ────────────────────────────────

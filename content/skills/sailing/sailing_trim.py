@@ -25,30 +25,15 @@ from engine.game.player_queue import queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
 from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block as _we_sail_block
-from api.sailing.mast_definitions import fitted_mast
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from content.skills.sailing.sailing_helm import sail_loop
 
+from api.stats.stats import STAT_SAILING
 from content.skills.sailing.sailing_defs import (
-    TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW,
-    TILE_HELM, STAT_SAILING,
-    MOVE_MODE_FULL, MOVE_MODE_HALF,
-    VB_SIDEPANEL_MOVE_MODE,
+    TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW, MOVE_MODE_FULL, MOVE_MODE_HALF, VB_SIDEPANEL_MOVE_MODE,
 )
 
 logger = logging.getLogger("rsprox.sailing.trim")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# TRIM STATE — per-session, lives on the session object
-# ═══════════════════════════════════════════════════════════════════
-
-def _clear_trim_state(session):
-    """Reset all trim state on session."""
-    session._trim_gust_active = False
-    session._trim_gust_ticks = 0
-    session._trim_boosting = False
-    session._trim_boost_ticks = 0
-    session._trim_cooldown = 0
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -153,8 +138,8 @@ def handle_trim(session, info, server):
     if not getattr(session, "_trim_gust_active", False):
         return  # no gust active — op shouldn't be available
 
-    _, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key,
-                          getattr(session, "sailing_data_slot", 1))
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    _, mast = parts.fitted_part(session.varps, getattr(session, "sailing_data_slot", 1), "sails")
     sail = boat_type.sail
     cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = False
