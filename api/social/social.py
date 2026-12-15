@@ -1,4 +1,4 @@
-"""content/social/social.py — Friends, ignores, and private messaging.
+"""api/social/social.py — Friends, ignores, and private messaging.
 
 Mirrors OpenRune's social subsystem:
   - CentralSocialClientPackets.kt  (login snapshot packets)

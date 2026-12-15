@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from content.obj_take import ObjTakePlugin
+from api.obj_plugin.obj_take import ObjTakePlugin
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -40,11 +40,11 @@ class GroundObjInteractionTest(unittest.TestCase):
         with (
             patch("engine.interact.interaction_processor.process_movement",
                   side_effect=movement),
-            patch("content.obj_take._get_inv", return_value=Mock()),
-            patch("content.obj_take.inv_has_space", return_value=True),
-            patch("content.obj_take.inv_add") as add,
-            patch("content.obj_take.inv_send"),
-            patch("content.obj_take._synth_sound"),
+            patch("api.obj_plugin.obj_take._get_inv", return_value=Mock()),
+            patch("api.obj_plugin.obj_take.inv_has_space", return_value=True),
+            patch("api.obj_plugin.obj_take.inv_add") as add,
+            patch("api.obj_plugin.obj_take.inv_send"),
+            patch("api.obj_plugin.obj_take._synth_sound"),
             patch.object(self.registry, "send_obj_del"),
         ):
             process_interaction(self.session, None, self.dispatcher.bus, 1)
@@ -84,7 +84,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.assertIsNone(self.queue_take())
         late_stack = self.drop()
 
-        with patch("content.obj_take._msg") as message:
+        with patch("api.obj_plugin.obj_take._msg") as message:
             self.process().assert_not_called()
 
         message.assert_called_once_with(self.session, "Too late - it's gone!")

@@ -34,7 +34,7 @@ from engine.process.player_input_process import PlayerInputProcess, send_message
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_post_tick_process import PlayerPostTickProcess
-from content.interfaces.music_plugin import MusicSystem
+from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
@@ -719,7 +719,7 @@ class GameServer:
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
-        # OBJ_DEL wire. Before load_plugins so content/obj_take.py
+        # OBJ_DEL wire. Before load_plugins so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
@@ -973,7 +973,10 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        # Load content plugins — self-registering scripts under content/
+        # Shared interaction and service plugins are explicitly registered
+        # before discovering gameplay content.
+        from api.plugins import load_api_plugins
+        load_api_plugins(self.bus, self)
         load_plugins("content", self.bus, self)
 
         # Verify every declared UI id against osrs-dumps before anything
@@ -1014,7 +1017,7 @@ class GameServer:
             logger.warning("music_regions.json not found — area music disabled")
 
         # Music system (Phase 4) — the seven _music* methods now live on
-        # MusicSystem in content/interfaces/music_plugin.py; the plugin's buttons
+        # MusicSystem in api/music/music_system.py; the plugin's buttons
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
@@ -1090,7 +1093,7 @@ class GameServer:
     # Client read loop + packet handlers moved to
     # engine/process/player_input_process.py; _send_message_game is
     # module-level send_message_game there. The seven _music* methods
-    # moved to MusicSystem in content/interfaces/music_plugin.py. (Phase 4)
+    # moved to MusicSystem in api/music/music_system.py. (Phase 4)
 
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""

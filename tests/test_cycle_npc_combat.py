@@ -12,7 +12,7 @@ from api.player_output.output import _play_npc_anim, _play_player_anim
 from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS
 from content.bosses.vorkath.mechanics import _hit as vorkath_impact
 from content.bot import BotScript
-from content.combat.burns import NpcBurns
+from api.mechanics.toxins.npc_burns import NpcBurns
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
 from engine.game.proj_types import PROJ_ARROW, proj_end_time, proj_hit_delay

@@ -3,8 +3,7 @@ obj_take.py — default "Take" handler for ground items.
 
 [OR: api/obj-plugin/ObjTakePlugin.kt]
 
-Lives at: content/obj_take.py  (top-level content/, scanned by
-load_plugins at startup like combat_plugin / music_plugin).
+Registered explicitly as an API plugin at server startup.
 
 Default-handler mechanism: rsmod uses onDefaultOpObj3.  Our
 interaction_dispatcher already checks a specific `obj_op{n}` handler

@@ -179,7 +179,7 @@ class EquipmentTabPlugin(PluginScript):
         #   onIfModalButton(equipment_stats_side_inv)
         #       { opHeldSide(it.comsub, it.op) }
         # These are DISTINCT from the wornitems (387) registrations in
-        # content/combat_plugin.py — different components, same ops.
+        # api/inv_plugin/worn_op_script.py — different components, same ops.
         equip_ctx = getattr(combat_system, "equip_ctx", None)
         slot_comps = getattr(combat_system, "equipment_slot_comps", None)
         if equip_ctx is None:

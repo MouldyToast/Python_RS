@@ -4166,7 +4166,7 @@ class BankOpenScript(PluginScript):
         # (session, npc, info) plus interaction/tick.  `**_` absorbs
         # both, so one shape serves.
         # EquipCtx first — several handlers below capture it.  Read the
-        # same way content/combat_plugin.py:68 does; combat_system is
+        # same way the API inventory scripts do; combat_system is
         # built at game_server.py:711, before load_plugins at :945.
         combat = getattr(server, "combat_system", None)
         equip_ctx = getattr(combat, "equip_ctx", None) if combat else None

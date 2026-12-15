@@ -1,10 +1,9 @@
 """
-content/interfaces/dialogs_plugin.py — registers the chatbox dialog RESUME
+api/player_output/dialogs_plugin.py — registers the chatbox dialog RESUME
 packet handlers at startup (Wave 5).
 
 The dialog subsystem itself lives in api/player_output/dialogs.py;
-this shim exists because content/ is where PluginScript subclasses are
-scanned from (engine/events/event_bus.py load_plugins).
+this plugin registers its existing packet handlers during API startup.
 """
 from engine.events.event_bus import PluginScript
 from api.player_output.dialogs import register_dialog_packets

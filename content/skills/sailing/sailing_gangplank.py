@@ -274,7 +274,7 @@ def _ask_whose_boat(session, dock, server):
 
 def _board_boat_of(session, dock, server, name):
     from api.player_output.dialogs import mesbox
-    from content.social.social import _find_session_by_name, is_visible_to
+    from api.social.social import _find_session_by_name, is_visible_to
 
     if not name or not _near_dock(session, dock):
         return

@@ -4,8 +4,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
+from api.plugins import load_api_plugins
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
@@ -17,12 +19,19 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         server = SimpleNamespace(
             dumps_loader=DumpsLoader(dumps_path).load(),
             packet_registry=PacketHandlerRegistry(),
-            combat_system=SimpleNamespace(equipment=object(), equip_ctx=object()),
+            combat_system=SimpleNamespace(
+                equipment=object(), equip_ctx=object(), npc_combat=object(),
+                inv_comp=components.inventory_items[:2], worn_slot_comps={},
+                autocast_slot_to_child={}, seq_durations=object(),
+            ),
             gameframe=object(),
+            magic_spell_registry=SimpleNamespace(combat_spells=lambda: []),
+            persistence_registry=PersistenceRegistry(),
         )
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("content.interfaces", bus, server), 13)
+            self.assertEqual(load_api_plugins(bus, server), 6)
+            self.assertEqual(load_plugins("content.interfaces", bus, server), 12)
 
         for comp in (
             components.combat_interface_retaliate,
