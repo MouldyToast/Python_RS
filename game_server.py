@@ -515,8 +515,10 @@ class GameServer:
         require_current_revision(revision)
         self.cache = cache
         from api.cache.db_repository import DbRepository
+        from api.cache.catalog_tables import read_catalog_tables
         from api.cache.world_entity_repository import WorldEntityRepository
         from api.instances.world_entity_scene import WorldEntityScene
+        from api.sailing.appearance_tables import load_sailing_appearance_tables
         from api.sailing.boat_definitions import load_sailing_boat_definitions
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
@@ -531,6 +533,8 @@ class GameServer:
         for boat_type in BOAT_TYPES.values():
             WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, self.world_entity_types)
         sailing_db = DbRepository(cache)
+        self.sailing_appearance_tables = load_sailing_appearance_tables(sailing_db)
+        self.omnishop_tables = read_catalog_tables(sailing_db, 39, 40, 41)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
         self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
         self.sailing_facility_definitions = load_sailing_facility_definitions(

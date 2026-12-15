@@ -174,3 +174,67 @@ class DbRepository:
     def _column_error(self, row: DbRow, column_id: int, message: str) -> ValueError:
         return ValueError(f"Cache {self.cache_dir}: table {row.table_id}, row {row.id}, "
                           f"column {column_id}: {message}")
+
+
+@dataclass(frozen=True)
+class DbField:
+    """A field with its schema and origin preserved, even when it has no value."""
+
+    types: tuple[int, ...]
+    values: tuple[tuple[DbValue, ...], ...]
+    source: str  # row, default, or absent
+
+    def scalar(self):
+        if len(self.types) != 1 or len(self.values) != 1:
+            raise ValueError("expected a single scalar value")
+        return self.values[0][0]
+
+
+@dataclass(frozen=True)
+class DbTableView:
+    """Validated read-only view of a packed table, including schema-only tables."""
+
+    cache_dir: object
+    id: int
+    schema: Mapping[int, DbColumn]
+    rows: Mapping[int, DbRow]
+
+    def field(self, row_id: int, column_id: int) -> DbField:
+        row = self.rows.get(row_id)
+        if row is None:
+            raise ValueError(f"Cache {self.cache_dir}: missing table {self.id} row {row_id}")
+        schema = self.schema.get(column_id)
+        if schema is None:
+            raise ValueError(f"Cache {self.cache_dir}: table {self.id}, row {row_id}, "
+                             f"column {column_id}: not present in packed schema")
+        column = row.columns.get(column_id)
+        if column is not None:
+            return DbField(column.types, column.values, "row")
+        if schema.values:
+            return DbField(schema.types, schema.values, "default")
+        return DbField(schema.types, (), "absent")
+
+
+def read_db_table(db: DbRepository, table_id: int,
+                  expected: Mapping[int, tuple[int, ...]] | None = None) -> DbTableView:
+    """Validate a selected table against its packed schema and optional type contract.
+
+    Unlike require_column, this reader permits absent values and empty row
+    lists; consumers must decide which fields are required.
+    """
+    schema = db.tables.get(table_id)
+    if schema is None:
+        raise ValueError(f"Cache {db.cache_dir}: missing table {table_id}")
+    for column_id, types in (expected or {}).items():
+        if column_id not in schema or schema[column_id].types != types:
+            raise ValueError(f"Cache {db.cache_dir}: table {table_id}, column {column_id}: "
+                             f"expected column types {types}")
+    rows = {}
+    for row in db.get_rows(table_id):
+        if row.table_id != table_id or row.id in rows:
+            raise ValueError(f"Cache {db.cache_dir}: table {table_id}, row {row.id}: invalid row identity")
+        for column_id, column in row.columns.items():
+            if column_id not in schema or schema[column_id].types != column.types:
+                raise db._column_error(row, column_id, "row column does not match packed schema")
+        rows[row.id] = row
+    return DbTableView(db.cache_dir, table_id, MappingProxyType(dict(schema)), MappingProxyType(rows))
