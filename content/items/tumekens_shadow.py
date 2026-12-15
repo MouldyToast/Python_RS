@@ -4,6 +4,7 @@ import logging
 from api.combat.attack_registry import MagicWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
 from api.combat.combat_position import edge_distance
+from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
 from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
@@ -20,7 +21,6 @@ from api.player_output.ui_api import count_dialog, mes
 
 logger = logging.getLogger("rsprox.magic")
 
-TUMEKENS_SHADOW = 27275
 TUMEKENS_SHADOW_UNCHARGED = 27277
 WEAPON_IDS = frozenset({TUMEKENS_SHADOW, TUMEKENS_SHADOW_UNCHARGED})
 ATTACK_RANGE = 8

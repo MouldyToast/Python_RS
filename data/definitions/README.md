@@ -169,10 +169,51 @@ registrations, recovery roll order, scale roll, and ground drop timing
 are unchanged. This is data extraction, not a port of newer TSPS cape
 perks, special rules, or additional blowpipe behaviour.
 
+## Equipment predicate groups
+
+`equipment-groups.json` owns the existing 22 groups used by equipment
+checks (83 explicit revision-243 item IDs and 11 crystal-weapon IDs
+inherited from the shared ranged registrations). It covers Smoke
+staves, charged Shadow, dragon hunter crossbows, twisted bow,
+charged crystal bows and armour, Void, Ahrim's and Virtus. The
+immutable groups are loaded once by
+`api/parsers/equipment_group_definitions.py`; the charged Shadow item
+handler reads the same definition. The predicates in
+`api/player/worn/equipment_checks.py` still take the same worn-slot
+values, and the ranged/magic attribute collectors, formula operations,
+equipment bonus display and training dummy remain their consumers.
+
+TSPS reference: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
+`formula/AccuracyFormulasDpsCalc.ts` and `formula/DamageFormulas.ts`
+in `game/content/combat/` call the modifier dispatchers in
+`EquipmentEffects.ts`. The plugins in `server/plugins/items/`
+register the crystal armour and Void modifiers
+(`CrystalArmour.plugin.js:wornPieces/bonus`,
+`VoidEquipment.plugin.js:voidSetForStyle/effectiveLevel/magicDamageBonus`).
+`server/plugins/combat/EquipmentEffects.plugin.js` registers the
+SmokeStaves, DragonHunter and VirtusRobes equipment effect modules;
+these resolve the weapon or armour through their shared GearChecks
+helpers. `AccuracyFormulasDpsCalc.ts` and `CombatFactory.ts` also
+call PluginManager's ranged roll/max-hit modifiers, including
+`TwistedBow.plugin.js`. `CombatFactory.ts` emits the player-dealt-damage
+event consumed by `BarrowsEquipment.plugin.js`, which checks
+`Barrows.ts:hasDamnedSet/hasFullSet` for Ahrim's.
+`game/model/equipment/BonusManager.ts` calls PluginManager's bonus
+providers, including `TumekensShadow.plugin.js:shadowBonuses`.
+
+This is a data-only extraction of the existing Python_RS implementation.
+TSPS uses broader name/variant checks in some effects. In particular,
+its mixed regular/elite Void damage handling, pristine Barrows set
+recognition, and Virtus spell-only display semantics differ from the
+current Python_RS behavior. These differences are intentionally not
+corrected during this move. The before/after snapshot matched for all
+35,080 item/empty/unknown IDs, 701,600 single-item predicate evaluations,
+and the combined Ahrim/Void checks, collectors and equipment bonus
+paths (41,413 snapshot records).
+
 ## Remaining consolidation
 
-Audit shared weapon and armour predicate groups in equipment checks,
-other weapon-specific static parameters, NPC combat definitions, and
+Audit other weapon-specific static parameters, NPC combat definitions, and
 the remaining legacy fallback tables. Check each field's active callers
 and precedence before retiring records; keep executable combat behaviour
 in the corresponding modules.
