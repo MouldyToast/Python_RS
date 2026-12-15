@@ -5,6 +5,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_
 from api.combat.combat_position import edge_distance
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
+from api.parsers.powered_staff_definitions import cast_profile
 from api.player_output.output import (
     _broadcast_proj_anim, _observers_of, _play_player_anim,
     _send_npc_spotanim, _send_player_spotanim, _synth_sound,
@@ -14,14 +15,12 @@ from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
 from engine.game.inv import inv_add
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
-from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
+from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile, tile_distance
 
 PRESET_TEXT = "Preset items cannot be used for this."
-PROJECTILE = ProjAnimType(
-    start_height=92, end_height=60, delay=51, angle=16, progress=64,
-    length_adjustment=-5, step_multiplier=10,
-)
+_CAST = cast_profile()
+PROJECTILE = _CAST["projectile"]
 
 
 def restricted(item):
@@ -66,20 +65,20 @@ def refund_resources(inv, server, refunds):
 
 class PoweredStaff(MagicWeapon):
     owns_attack_delay = True
-    attack_range = 7
-    attack_speed = 4
+    attack_range = _CAST["attack_range"]
+    attack_speed = _CAST["attack_speed"]
     projectile = PROJECTILE
-    cast_sound = 178
-    cast_graphic = None
-    cast_height = 92
-    impact_sound = 1460
-    impact_at_landing = False
-    land_sound = None
-    defend_on_impact = False
-    impact_height = 92
+    cast_sound = _CAST["cast_sound"]
+    cast_graphic = _CAST["cast_graphic"]
+    cast_height = _CAST["cast_height"]
+    impact_sound = _CAST["impact_sound"]
+    impact_at_landing = _CAST["impact_at_landing"]
+    land_sound = _CAST["land_sound"]
+    defend_on_impact = _CAST["defend_on_impact"]
+    impact_height = _CAST["impact_height"]
     full_ids = ()
-    warning_interval = 0
-    swap_when_empty = True
+    warning_interval = _CAST["warning_interval"]
+    swap_when_empty = _CAST["swap_when_empty"]
     ran_out_message = None
 
     def __init__(self, server):

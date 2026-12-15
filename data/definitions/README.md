@@ -211,9 +211,56 @@ corrected during this move. The before/after snapshot matched for all
 and the combined Ahrim/Void checks, collectors and equipment bonus
 paths (41,413 snapshot records).
 
+## Powered staff definitions
+
+`powered-staves.json` owns the existing built-in casting configuration
+for the five families that use `content/items/powered_staff.py`:
+Tridents (four ordered recipes), Sanguinesti staff, Warped sceptre, Eye of
+Ayak and the Accursed/Thammaron's sceptres. It contains 34 distinct weapon
+IDs (30 registered built-in variants and four autocasting sceptre forms)
+and 10 resource IDs, charge limits and costs, full-trident variants,
+charge storage keys, cast animations, graphics, sounds, projectile
+parameters and simple profile overrides. It references the existing
+engine magic projectile preset rather than duplicating it.
+`api/parsers/powered_staff_definitions.py` loads the definitions once.
+The built-in staff profiles stay distinct from the generic item combat
+interface/appearance profiles.
+
+TSPS reference: `189997cfebbc4fb77bbbb58ede30253942d258b1`.
+`server/plugins/items/Trident.plugin.js`, `SanguinestiStaff.plugin.js`,
+`WarpedSceptre.plugin.js`, `EyeOfAyak.plugin.js` and
+`AccursedSceptre.plugin.js` call `PoweredStaff.js:definePoweredStaff`
+and register their resolvers with PluginManager.
+`game/content/combat/CombatFactory.ts:getMethod` consults the registered
+resolvers after an explicit spell click; `PoweredStaff.js:resolve`
+selects the staff's built-in method. Its `canAttack/start/hits` consume
+the charge and spell profile, `spellFor` supplies the cast visuals, and
+`attackSpeed/attackDistance` use the configured speed and range.
+Weapon-specific callbacks retain ownership of the landed-hit effects
+and item operations.
+
+Python_RS still registers the same handlers through each item plugin
+and WeaponRepository. `combat_pvn._player_attack_mode` reads the
+registered staff's range before autocast; `attack_magic_staff` dispatches
+to the registered MagicWeapon. `PoweredStaff.attack` validates and
+consumes the charge, sets delay, sends the cast, rolls accuracy and
+damage and queues the landed hit in the original order. Derived full
+trident/refillable mapping order, autocasting sceptre exclusion, last
+charge retain/swap, metadata, resource restriction, refunds, special
+dispatch, and weapon-specific formulas/callbacks are unchanged.
+
+The catalogue is an extraction of the current Python_RS port, not an
+import of newer TSPS behavior. The 5,794-record before/after snapshot
+matched all 30 built-in weapon handlers, 210 keyed and eight unbound
+event registrations, profile values, damage bases, projectile timing
+and charge/metadata conversions. All item, sequence, spot-animation
+and synth references resolve in the revision-243 dump and packed cache
+2796 indexes.
+
 ## Remaining consolidation
 
-Audit other weapon-specific static parameters, NPC combat definitions, and
-the remaining legacy fallback tables. Check each field's active callers
+Audit the separate Tumeken's shadow and Zorya's tome casts and other
+weapon-specific static parameters, NPC combat definitions, and the
+remaining legacy fallback tables. Check each field's active callers
 and precedence before retiring records; keep executable combat behaviour
 in the corresponding modules.
