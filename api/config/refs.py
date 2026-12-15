@@ -764,6 +764,11 @@ class components:
     farming_tools_depositinv = Comp(interfaces.farming_tools, 21, "farming_tools:depositinv")
 
     # shopmain
+    shopmain_value = Comp(interfaces.shopmain, 5, "shopmain:value")
+    shopmain_quantity1 = Comp(interfaces.shopmain, 8, "shopmain:quantity1")
+    shopmain_quantity5 = Comp(interfaces.shopmain, 10, "shopmain:quantity5")
+    shopmain_quantity10 = Comp(interfaces.shopmain, 12, "shopmain:quantity10")
+    shopmain_quantity50 = Comp(interfaces.shopmain, 14, "shopmain:quantity50")
     shopmain_quantityx = Comp(interfaces.shopmain, 2, "shopmain:quantityx")
     shopmain_note_button = Comp(interfaces.shopmain, 17, "shopmain:note_button")
 
@@ -1128,6 +1133,7 @@ class varps:
 
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
+    shop_quantity                 = 6348
     # settings
     settings_category             = 9656
     settings_selected_setting     = 9657

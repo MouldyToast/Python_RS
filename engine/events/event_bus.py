@@ -106,6 +106,11 @@ class EventBus:
         handler(**kwargs)
         return True
 
+    def publish_claimable(self, event_type, key, **kwargs):
+        """Dispatch an opt-in handler that explicitly claims this input."""
+        handler = self._keyed.get((event_type, int(key)))
+        return bool(handler(**kwargs)) if handler is not None else False
+
     def contains(self, event_type, key):
         """Check if a handler is registered for (event_type, key).
         OpenRune: eventBus.contains(T::class.java, key)"""

@@ -38,7 +38,9 @@ import logging
 from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_op_npc, on_op_held, on_if_button_id, on_if_close_id, on_player_logout
+from api.script.script_dsl import (
+    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
+)
 from api.player_output.ui_api import (
     run_client_script, _send_now, if_open_main_modal,
     if_open_main_side_pair, mes,
@@ -53,6 +55,7 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW
+from api.sailing.shipyard_shop import INV_SHIPYARD_SHOP, SHOP_NAME
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
     BoatLocation, boat_type_for_slot, get_sailing_state, owns_slot, previous_boat_slot, saved_boat_name,
@@ -196,22 +199,20 @@ NPC_SHIPYARD_MANAGER        = 15351
 NPC_SHIPYARD_MANAGER_VIS    = 15352        # multinpc variant
 
 # Shop
-INV_SHIPYARD_SHOP           = 969          # shipyard_shop
-IF_SHOPMAIN                 = refs.interfaces.shopmain
-IF_SHOPSIDE                 = refs.interfaces.shopside
-COMP_SHOP_ITEMS             = refs.components.shopmain_items    # shopmain:items
-COMP_SHOPSIDE_ITEMS         = refs.components.shopside_items     # shopside:items
-CS2_MAINMODAL_BG            = refs.client_scripts.toplevel_mainmodal_background          # toplevel_mainmodal_background
-CS2_SHOP_MAIN_INIT          = refs.client_scripts.shop_main_init         # shop_main_init
-CS2_INV_INIT                = refs.client_scripts.interface_inv_init          # interface_inv_init
-SHOP_NAME                   = "Seb's Shipyard Supplies"
-SHOP_STOCK = [
-    (4819,  1000),   # nails_bronze
-    (4820,  1000),   # nails_iron
-    (1941,  2500),   # swamppaste
-    (31964,  500),   # boat_repair_kit
-    (33074,  100),   # sailing_facility_bottle_empty
-]
+IF_SHOPMAIN = refs.interfaces.shopmain
+IF_SHOPSIDE = refs.interfaces.shopside
+COMP_SHOP_ITEMS = refs.components.shopmain_items
+COMP_SHOPSIDE_ITEMS = refs.components.shopside_items
+CS2_SHOP_MAIN_INIT = refs.client_scripts.shop_main_init
+CS2_INV_INIT = refs.client_scripts.interface_inv_init
+# TSPS ShopManager quantity mode; component/varbit names verified in rev243 symbols.
+VB_SHOP_QUANTITY = refs.varbits.shop_quantity
+SHOP_QUANTITY_BUTTONS = (
+    refs.components.shopmain_value, refs.components.shopmain_quantity1,
+    refs.components.shopmain_quantity5, refs.components.shopmain_quantity10,
+    refs.components.shopmain_quantity50,
+)
+SHOP_QUANTITIES = (0, 1, 5, 10, 50)
 
 # Repair
 REPAIR_COST                 = 500
@@ -1639,33 +1640,23 @@ def _handle_manager_shop(session, info, server):
     Capture (repair_boat.txt tick 336): standard shop interface
     (IF 300 main + IF 301 side) with shipyard_shop (inv 969).
     """
-    # Send shop inventory (create/populate if needed)
-    shop_inv = get_inv(session, INV_SHIPYARD_SHOP)
-    if not any(slot is not None for slot in shop_inv.slots):
-        for i, (obj_id, count) in enumerate(SHOP_STOCK):
-            shop_inv.slots[i] = (obj_id, count)
-            shop_inv.modified.add(i)
-    inv_send(session, shop_inv, force_full=True)
+    stock = server.shipyard_supply_shop
+    stock.restock(server.tick)
+    _send_supply_stock(session, stock)
+    # Send backpack, using the existing player-owned inventory.
+    inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
+    if_open_main_side_pair(session, IF_SHOPMAIN, IF_SHOPSIDE)
+    _set_varbit(session, VB_SHOP_QUANTITY, 0)
+    _flush_varps(session)
 
-    # Send backpack
-    backpack = get_inv(session, INV_INVENTORY)
-    inv_send(session, backpack, force_full=True)
-
-    # Open shop interfaces (main + side)
-    run_client_script(session, CS2_MAINMODAL_BG, -1, -1)
-    if_open_main_modal(session, IF_SHOPMAIN)
-    from api.player_output.ui_api import if_open_side
-    if_open_side(session, IF_SHOPSIDE)
-
-    # Shop init: shop_main_init(inv, name, obj, tab, ironman)
+    # Shop init: shop_main_init(inv, name, obj, tab, offers_buy_fifty)
     run_client_script(session, CS2_SHOP_MAIN_INIT,
                       INV_SHIPYARD_SHOP, SHOP_NAME, -1, 0, 1)
 
-    # Shop item events: start=1, end=5, OP1-OP6 + OP10
-    _if_setevents(session, *COMP_SHOP_ITEMS, 1, 5,
+    # The first child is reserved by the existing shop-main script.
+    _if_setevents(session, *COMP_SHOP_ITEMS, 1, stock.capacity,
                   IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
-                  IfEvent.Op10)
+                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
 
     # Shopside (player inventory) init
     # interface_inv_init(comp, inv, cols, rows, pad, dragTarget,
@@ -1687,6 +1678,104 @@ def _handle_manager_shop(session, info, server):
                   IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
 
     logger.info(f"[{session.username}] SHIPYARD: shop opened")
+
+
+def _supply_shop_open(session):
+    return getattr(session, "open_modal_ifaces", None) == [IF_SHOPMAIN, IF_SHOPSIDE]
+
+
+def _send_supply_stock(session, stock):
+    inv_send(session, stock.display(), force_full=True)
+    session._supply_stock_view = tuple(stock.counts.items())
+
+
+def _refresh_supply_shop(session, server):
+    if not _supply_shop_open(session):
+        return
+    stock = server.shipyard_supply_shop
+    stock.restock(server.tick)
+    if getattr(session, "_supply_stock_view", None) != tuple(stock.counts.items()):
+        _send_supply_stock(session, stock)
+
+
+def _supply_quantity(session, mode):
+    if _supply_shop_open(session):
+        _set_varbit(session, VB_SHOP_QUANTITY, mode)
+
+
+def _supply_slot_op(session, server, *, buying, op, sub, obj):
+    # This modal pair owns the item-aware event only while actually open.
+    # Otherwise 300:16 belongs to the pre-existing item picker.
+    if not _supply_shop_open(session):
+        return False
+    stock = server.shipyard_supply_shop
+    stock.restock(server.tick)
+    backpack = get_inv(session, INV_INVENTORY)
+    if buying:
+        slot = sub - 1
+        ids = tuple(stock.original)
+        current = ids[slot] if 0 <= slot < len(ids) else None
+    else:
+        slot = sub
+        held = backpack[slot] if 0 <= slot < len(backpack) else None
+        current = held[0] if held else None
+    if current is None or obj != current:
+        _refresh_supply_shop(session, server)
+        return True
+    typ = server.obj_types.get(obj)
+    if typ is None:
+        return True
+    if op == 10:
+        entity = server.entity_defs.objs.get(obj)
+        mes(session, (entity.raw.get("desc") if entity else None)
+            or typ.desc or typ.name)
+        return True
+    amount = {2: 1, 3: 5, 4: 10, 5: 50}.get(op, 0)
+    if buying and op == 1:
+        mode = session.varps.get_varbit(VB_SHOP_QUANTITY)
+        if 0 <= mode < len(SHOP_QUANTITIES):
+            amount = SHOP_QUANTITIES[mode]
+    stock_id = obj if buying else stock.sale_stock_id(server.obj_types, obj)
+    price = stock.price(server.obj_types, stock_id, buying=buying)
+    if price is None:
+        mes(session, "This shop does not trade that item.")
+        return True
+    if op == 1 and not amount:
+        mes(session, f"{typ.name}: {price:,} coins each.")
+        return True
+    if not amount:
+        return True
+    moved = (stock.buy(backpack, server, obj, amount) if buying
+             else stock.sell(backpack, server, slot, obj, amount))
+    if moved:
+        inv_send(session, backpack)
+        _send_supply_stock(session, stock)
+        # Broadcast the same shared stock to other currently open viewers.
+        for viewer in server._players.values():
+            if viewer is not session and _supply_shop_open(viewer):
+                _refresh_supply_shop(viewer, server)
+    else:
+        mes(session, "The transaction could not be completed.")
+        _refresh_supply_shop(session, server)
+    return True
+
+
+def _register_supply_shop(bus, server):
+    # The placed NPC is the visible variant, while both packed types
+    # expose the same service options.
+    for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
+        on_op_npc(bus, 3, npc_id,
+            lambda session, info=None, **kw:
+                _handle_manager_shop(session, info or kw, server))
+    for buying, component in ((True, COMP_SHOP_ITEMS), (False, COMP_SHOPSIDE_ITEMS)):
+        on_if_buttonx_id(bus, *component,
+            lambda session, op, sub, obj, _buy=buying:
+                _supply_slot_op(session, server, buying=_buy, op=op, sub=sub, obj=obj))
+    for mode, component in enumerate(SHOP_QUANTITY_BUTTONS):
+        on_if_button_id(bus, *component,
+            lambda session, _mode=mode, **_: _supply_quantity(session, _mode))
+    bus.subscribe_unbound("player_tick",
+        lambda session, **_: _refresh_supply_shop(session, server))
 
 
 def _repair_selection_current(session, region, boat_type, boat_slot):
@@ -2258,14 +2347,12 @@ class SailingShipyardScript(PluginScript):
         )
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
-        on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,
-            lambda session, dispatcher=None, info=None,
-                   npc=None, _s=server, **kw:
-                _handle_manager_shop(session, info or kw, _s))
-        on_op_npc(bus, 4, NPC_SHIPYARD_MANAGER,
-            lambda session, dispatcher=None, info=None,
-                   npc=None, _s=server, **kw:
-                _handle_manager_repair(session, info or kw, _s))
+        _register_supply_shop(bus, server)
+        for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
+            on_op_npc(bus, 4, npc_id,
+                lambda session, dispatcher=None, info=None,
+                       npc=None, _s=server, **kw:
+                    _handle_manager_repair(session, info or kw, _s))
 
         # ── Omnishop (boat purchase — OPNPC3 on shipwright) ──
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:

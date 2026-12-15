@@ -682,6 +682,8 @@ class GameServer:
         # Marry sym names from entity_defs, then load special attack
         # energy costs from enum 906.
         self.obj_types = decode_all_objs(self.cache)
+        from api.sailing.shipyard_shop import load_shipyard_shop
+        self.shipyard_supply_shop = load_shipyard_shop(self.cache, self.obj_types)
         for obj_id, obj_type in self.obj_types.items():
             entity = self.entity_defs.objs.get(obj_id)
             if entity is not None and entity.sym_name:

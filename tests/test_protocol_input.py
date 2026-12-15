@@ -22,7 +22,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.registry = PacketHandlerRegistry()
         self.world = InteractionDispatcher(Mock(), Mock())
-        self.bus = Mock()
+        self.bus = Mock(publish_claimable=Mock(return_value=False))
         self.player = SimpleNamespace(username="test", invs={93: [(1323, 1)]})
         self.inputs = PlayerInputProcess(Mock(), self.world, self.bus, None, None,
                                          packet_registry=self.registry)
