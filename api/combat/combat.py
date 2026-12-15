@@ -126,7 +126,7 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NpcToxins
-from content.combat.burns import NpcBurns
+from api.mechanics.toxins.npc_burns import NpcBurns
 from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.stats.player_regen import player_regen
 
@@ -327,9 +327,9 @@ class CombatSystem:
         self.worn_slot_comps = self._resolve_slot_comps(
             WORN_ENUM_ID, 387, WORN_SLOT_COMPONENTS_FALLBACK)
         # The equipment-stats screen (84) draws its OWN worn slots,
-        # mapped by the parallel enum 2776. content/equipment_tab.py
+        # mapped by the parallel enum 2776. content/interfaces/equipment_tab.py
         # registers the Remove/Examine handlers against these — the 387
-        # registrations in content/combat_plugin.py never covered them,
+        # default inventory/worn registrations never covered them,
         # which is why clicking a slot on that screen did nothing.
         self.equipment_slot_comps = self._resolve_slot_comps(
             EQUIPMENT_STATS_ENUM_ID, 84,
@@ -373,9 +373,8 @@ class CombatSystem:
     def _install_data(self):
         """COMPONENT_EVENTS + shared combat data builds ONLY. All
         click/op handler registrations moved to
-        content/combat_plugin.py (Phase 3 of the event-bus
-        migration) — the plugin reads self.equip_ctx, self.inv_comp,
-        self.worn_slot_comps and self.npc_combat at startup."""
+        the API inventory and PvN combat plugins, which read self.equip_ctx,
+        self.inv_comp, self.worn_slot_comps and self.npc_combat at startup."""
         from api.parsers.component_names import COMPONENT_EVENTS
         from api.player_output.interfaces import IfEvent
 
@@ -383,14 +382,14 @@ class CombatSystem:
         # IF_SETEVENTS for subs 0..27 (rsmod InvOpenScript, exact mask).
         # IF_SETEVENTS data is orthogonal to click dispatch — it stays.
         inv_comp = components.inventory_items
-        self.inv_comp = inv_comp        # read by content/combat_plugin.py
+        self.inv_comp = inv_comp        # read by HeldOpScript
         COMPONENT_EVENTS[inv_comp] = (
             0, 27, inventory_events_mask(IfEvent))
 
         # Build the EquipCtx shared by all equipment-ops handlers.
         # The namedtuple stays: it is the first-positional-arg
         # convention of every combat_equipment_ops function.
-        # content/combat_plugin.py captures it at plugin startup.
+        # HeldOpScript and WornOpScript capture it at startup.
         self.equip_ctx = EquipCtx(
             equipment=self.equipment,
             server=self.server,
@@ -425,7 +424,7 @@ class CombatSystem:
 
         logger.info(f"combat: data installed (inv={inv_comp}, "
                     f"{len(self.worn_slot_comps)} worn slots — click "
-                    f"handlers live in content/combat_plugin.py)")
+                    f"handlers live in the API plugins)")
 
     # ------------------------------------------------------------------
     # per-session init (call BEFORE send_login_packets — the stat loop
@@ -449,7 +448,7 @@ class CombatSystem:
         session.player_info_state.combat_level = combat_level(session.stats)
 
     # ------------------------------------------------------------------
-    # equipment stats — thin wrapper for content/equipment_tab.py
+    # equipment stats — thin wrapper for content/interfaces/equipment_tab.py
     # ------------------------------------------------------------------
     def equipment_bonus_texts(self, session):
         """{component_name: text} for the equipment-stats interface (84)

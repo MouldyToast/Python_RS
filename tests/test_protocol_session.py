@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.sailing.boat_scene import send_we_zone_block
-from content.logout_tab import LogoutTabPlugin
+from content.interfaces.logout_tab import LogoutTabPlugin
 from net.player_info import build_tick_packets
 from net.protocol_defs_r243 import ServerProt
 
@@ -38,7 +38,7 @@ class SessionPackets(unittest.TestCase):
         for key in (182 << 16 | 8, 69 << 16 | 25):
             handler = handlers[key]
             server.tick = 25
-            with patch("content.logout_tab.mes") as blocked:
+            with patch("content.interfaces.logout_tab.mes") as blocked:
                 handler(self.session, 1)
                 blocked.assert_called_once()
             server.tick = 26

@@ -5,7 +5,7 @@ from engine.events.event_bus import PluginScript
 from engine.game.loc_world import _send_synth_sound
 from engine.game.player_queue import queue_action
 
-from .door_catalog import DOOR_DATA
+from .door_data import DOOR_DATA
 
 
 class LockedDoors(PluginScript):

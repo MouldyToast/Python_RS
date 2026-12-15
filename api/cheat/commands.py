@@ -70,7 +70,7 @@ def command(name, usage="", help="", aliases=()):
 # Send helpers - canonical bodies live in api/player_output/output.py
 # (batch 1, moves #2/#3/#3b). _msg is deliberately RE-EXPORTED here:
 # five modules import it from commands (stats, npc_content_loader,
-# tournament_supplies, player_poison, content/bot).
+# tournament_supplies, player_poison, api/cheat/bot.py).
 # ---------------------------------------------------------------------------
 
 from net.protocol import encode_if_set_events
@@ -538,7 +538,7 @@ from engine.game.inv import INV_INVENTORY, _get_inv
 from api.player_output.output import _send_inv
 
 
-# cmd_item removed - ::item now routes to content/item_picker.py
+# cmd_item removed - ::item now routes to content/interfaces/item_picker.py
 # (the visual item spawner). Direct numeric spawning is no longer
 # available; use the picker's Spawn-X op for bulk quantities.
 

@@ -16,7 +16,7 @@ from api.sailing.dock_definitions import DOCK_BY_NAME
 from content.skills.sailing.sailing_defs import (
     RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
 )
-from content.social.social import get_social, is_visible_to
+from api.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt

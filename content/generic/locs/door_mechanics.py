@@ -1,14 +1,14 @@
-"""Door and gate state. Follows TSPS Doors.plugin.js at d0aa2a861628479b101aed64be1f8954cf89e5f0."""
+"""Content door and gate policies. Follows TSPS Doors.plugin.js at d0aa2a861628479b101aed64be1f8954cf89e5f0."""
 
 import re
-from typing import NamedTuple
 
+from api.locs.door_state import DoorState, Loc
 from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, telejump
 from engine.game.player_queue import is_delayed
 from engine.game.step_validator import can_travel
 
-from .door_catalog import DOOR_DATA, DOOR_NAMES
+from .door_data import DOOR_DATA, DOOR_NAMES
 from .legacy_door_pairs import DOUBLE_DOOR_PAIRS, OPEN_VARIANTS, PICKET_GATE_PAIRS
 
 DOOR_NAME_PATTERN = re.compile(r"\b(?:doors?|doorway|gates?)\b", re.IGNORECASE)
@@ -32,25 +32,6 @@ WOODEN_CLOSE_OFFSETS = (
 WOODEN_PARTNER_OFFSETS = ((0, 1), (0, -1), (1, 0), (-1, 0),
                           (-1, -1), (-1, 1), (1, -1), (1, 1))
 
-class Loc(NamedTuple):
-    id: int
-    x: int
-    z: int
-    level: int
-    shape: int
-    angle: int
-
-    def moved(self, loc_id, offset, angle):
-        dx, dz = offset
-        return Loc(loc_id, self.x + dx, self.z + dz, self.level, self.shape, angle)
-
-
-class OpenDoor(NamedTuple):
-    closed: tuple[Loc, ...]
-    opened: tuple[Loc, ...]
-    closed_id: int
-    wooden: bool
-
 
 def _wall_loc(entry):
     loc_id, x, z, level, angle, *shape = entry
@@ -62,13 +43,12 @@ VARROCK_CLOSED = tuple(map(_wall_loc, VARROCK_GATE["closed"]))
 VARROCK_OPEN = tuple(map(_wall_loc, VARROCK_GATE["opened"]))
 
 
-class DoorMechanics:
+class DoorMechanics(DoorState):
     def __init__(self, world, defs, catalog, legacy_pairs, bus, *, play_area_sound):
-        self.world = world
+        super().__init__(world)
         self.defs = defs
         self.bus = bus
         self.play_area_sound = play_area_sound
-        self.open_doors = {}
         self.catalog = catalog
         self.closed_to_open = catalog.closed_to_open.copy()
         self.open_to_closed = catalog.open_to_closed.copy()
@@ -96,39 +76,6 @@ class DoorMechanics:
             leaf: (left, right) for left, right in PICKET_GATE_PAIRS for leaf in (left, right)
             if leaf not in catalog.double_families and leaf not in self.wooden_gates
         }
-
-    def _live_loc(self, loc_id, x, z, level):
-        shape, angle = self.world.live_loc_is(x, z, level, loc_id)
-        return Loc(loc_id, x, z, level, shape, angle) if shape is not None else None
-
-    def _swap(self, outgoing, incoming):
-        for loc in outgoing:
-            self.world.remove_loc(loc.x, loc.z, loc.level, loc.id, loc.shape, loc.angle)
-        for loc in incoming:
-            self.world.place_loc(loc.x, loc.z, loc.level, loc.id, loc.shape, loc.angle)
-
-    def _remember(self, closed, opened, closed_id, *, ticks=None, pass_through=False, wooden=False):
-        state = OpenDoor(tuple(closed), tuple(opened), closed_id, wooden)
-        for loc in state.opened:
-            self.open_doors[loc] = state
-
-        def revert(viewers):
-            if self._restore(state) and not pass_through:
-                sample = state.closed[0]
-                sound = self._default_sound(closed_id, False)
-                self.world.play_loc_sound(sample.x, sample.z, sample.level, sound, viewers)
-
-        self.world.schedule_revert(state.closed, revert, ticks)
-
-    def _restore(self, state):
-        self.world.cancel_revert(state.closed)
-        for loc in state.opened:
-            if self.open_doors.get(loc) is state:
-                self.open_doors.pop(loc)
-        if any(self._live_loc(loc.id, loc.x, loc.z, loc.level) != loc for loc in state.opened):
-            return False
-        self._swap(state.opened, state.closed)
-        return True
 
     def _default_sound(self, loc_id, opening):
         name = self.defs[loc_id].name if loc_id in self.defs else ""
@@ -225,15 +172,6 @@ class DoorMechanics:
         line = VARROCK_GATE["crossX"]
         force_walk(session, line if session.cur_x < line else line - 1, clicked.z)
         return True
-
-    def _partner(self, clicked, candidates, offsets, *, same_wall=False):
-        for dx, dz in offsets:
-            for loc_id in candidates:
-                partner = self._live_loc(loc_id, clicked.x + dx, clicked.z + dz, clicked.level)
-                if partner is not None and (not same_wall or
-                        (partner.shape, partner.angle) == (clicked.shape, clicked.angle)):
-                    return partner
-        return None
 
     def _wooden_gate(self, clicked, visible_id):
         gate = self.wooden_gates.get(visible_id)
@@ -354,19 +292,3 @@ class DoorMechanics:
                 telejump(session, x, z)
                 return True
         return False
-
-
-def handle_door_open(session, dispatcher, target):
-    handle_door_operation(session, dispatcher, target, "open")
-
-
-def handle_door_close(session, dispatcher, target):
-    handle_door_operation(session, dispatcher, target, "close")
-
-
-def handle_door_operation(session, dispatcher, target, option):
-    doors = getattr(dispatcher, "door_mechanics", None)
-    if doors is None:
-        dispatcher.send_message(session, "Nothing interesting happens.")
-    elif not doors.operate(session, dispatcher, target, option):
-        dispatcher.send_message(session, "The door doesn't budge.")

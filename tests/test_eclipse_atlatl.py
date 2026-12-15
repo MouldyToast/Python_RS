@@ -10,7 +10,7 @@ from api.combat.combat_scripts.combat_pvn import _player_attack_mode
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED, STAT_STRENGTH
-from content.combat.burns import NpcBurns
+from api.mechanics.toxins.npc_burns import NpcBurns
 from content.combat.spec_attacks import try_spec_attack
 from content.items.eclipse_atlatl import impact_effect
 
@@ -58,7 +58,7 @@ class EclipseAtlatlTest(unittest.TestCase):
         server = SimpleNamespace(npc_world=Mock(get=lambda _: self.npc))
         with (patch("content.items.eclipse_atlatl._send_npc_spotanim") as spot,
               patch("content.items.eclipse_atlatl.random.random", return_value=0),
-              patch("content.combat.burns.land_hit", return_value=5) as land):
+              patch("api.mechanics.toxins.npc_burns.land_hit", return_value=5) as land):
             for _ in range(6):
                 impact(self.session, self.session.combat, self.npc, 0, 100)
             spot.assert_called_with(self.session, 2, 2796)

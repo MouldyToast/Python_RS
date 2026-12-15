@@ -79,8 +79,7 @@ from api.combat.combat_weapon.weapon_attack_animations import (
     RangedFightStyle, attack_animation, block_animation, ranged_fight_style,
     weapon_category, weapon_fight_style, weapon_interface,
 )
-from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
-from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
+from api.parsers.item_gameplay_definitions import load_legacy_item_gameplay
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
 from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
@@ -279,10 +278,9 @@ class EquipmentDefs:
       dump.obj (via EntityDefs, patched to keep `param=` lines):
         wearpos / wearpos2 / wearpos3 (names), params 0-12 (bonuses),
         param 14 (attackrate), iop1..iop5
-      weapon_attack_data.py (by obj sym_name): anims, sounds,
-        block_anim, speed, category, proj_anim, range (969 weapons)
-      ammo_projectile_data.py (by obj sym_name): travel/launch
-        spotanims (175 ammo items)
+      data/definitions/item-gameplay-legacy.json (by obj sym_name):
+        fallback weapon FX and ammo travel/launch spotanims
+      TSPS item gameplay imports: weapon profiles, attacks, blocks and ammunition
     Speed priority: cache param 14 -> data-file speed -> 4.
     """
 
@@ -348,7 +346,7 @@ class EquipmentDefs:
             self._fx_cache[obj_id] = fx
             return fx
         d = self.defs.objs.get(obj_id)
-        row = WEAPON_ATTACK_DATA.get(d.sym_name) if d is not None else None
+        row = load_legacy_item_gameplay().weapon_fx(d.sym_name) if d is not None else None
         if row is not None:
             raw_anims, raw_sounds, raw_block, raw_speed, category, proj, rng = row
             anims = tuple(a if a != -1 else UNARMED_ANIMS[i]
@@ -435,14 +433,15 @@ class EquipmentDefs:
 
     def ammo_fx(self, obj_id):
         """(travel_spot, launch_spot) for a quiver item — from
-        ammo_projectile_data.py.  -1 in the data -> None here."""
+        TSPS ammunition or the legacy item gameplay catalogue.
+        -1 in the legacy data -> None here."""
         if obj_id in ASCENSION_BOLT_PROJECTILES:
             return ASCENSION_BOLT_PROJECTILES[obj_id], None
         ammunition = AMMUNITION.get(ammunition_base_id(obj_id))
         if ammunition is not None:
             return ammunition.projectile_id, ammunition.launch_graphic
         d = self.defs.objs.get(obj_id)
-        row = AMMO_PROJECTILE_DATA.get(d.sym_name) if d is not None else None
+        row = load_legacy_item_gameplay().ammo_fx(d.sym_name) if d is not None else None
         if row is None:
             return (None, None)
         travel, launch = row

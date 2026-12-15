@@ -1,5 +1,6 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -11,7 +12,10 @@ from api.cache.cache_store import CacheStore
 from api.parsers.entity_defs import EntityDefs
 from api.parsers.multiloc_builder import build_multiloc_table
 from content.generic.locs.al_kharid_gate import AlKharidGate, CLOSED as AL_KHARID
-from content.generic.locs.door_mechanics import Loc, VARROCK_CLOSED, VARROCK_OPEN
+from api.locs.door_catalog import DoorCatalog
+from api.locs.door_state import Loc
+from content.generic.locs.door_data import DOOR_DATA, DOOR_NAMES
+from content.generic.locs.door_mechanics import VARROCK_CLOSED, VARROCK_OPEN
 from content.generic.locs.doors import DoorPairScript
 from content.generic.locs.locked_doors import LockedDoors
 from engine.events.event_bus import EventBus
@@ -164,6 +168,60 @@ class DoorAndGateTests(unittest.TestCase):
         # TSPS d0aa2a86 buildDoorCatalog() over revision 243 cache 2796.
         digest = sha256(json.dumps(mappings, separators=(",", ":")).encode()).hexdigest()
         self.assertEqual(digest, "58a1fa2cf58e11186b3beb66a10f07b604b605216922aa03e5124711f05c5a4c")
+
+    def test_catalog_named_pair_and_explicit_override_precedence(self):
+        closed, opened, override = 900001, 900002, 900003
+        loc_types = {
+            closed: {"name": "Door", "models": ((100,),), "ops": {1: "Open"}},
+            opened: {"name": "Door", "models": ((100,),), "ops": {1: "Close"}},
+            override: {"name": "Door", "models": ((200,),), "ops": {1: "Close"}},
+        }
+        symbols = {"test_closed": closed, "test_open": opened}
+        data = deepcopy(DOOR_DATA)
+        # Partial custom rule data must still use the content's original door names.
+        data["names"] = ["Not a door name"]
+        catalog = DoorCatalog(loc_types, symbols, data, DOOR_NAMES)
+        self.assertEqual(catalog.closed_to_open[closed], opened)
+        self.assertEqual(catalog.open_to_closed[opened], closed)
+        data["singleOpen"].append([closed, override])
+        catalog = DoorCatalog(loc_types, symbols, data, DOOR_NAMES)
+        self.assertEqual(catalog.closed_to_open[closed], override)
+        self.assertEqual(catalog.open_to_closed[override], closed)
+        self.assertEqual(catalog.open_to_closed[opened], closed)
+
+    def test_stale_open_state_cannot_restore_removed_leaf(self):
+        self.place_cached(*METAL_GATE)
+        clicked = METAL_GATE[0]
+        self.click(self.player(clicked.x, clicked.z), clicked)
+        removed, survivor = self.doors.open_doors
+        self.world.remove_loc(removed.x, removed.z, removed.level,
+                              removed.id, removed.shape, removed.angle)
+        with patch.object(self.world, "play_loc_sound") as sound:
+            self.world.process_reverts(510, [])
+        sound.assert_not_called()
+        self.assertFalse(self.doors.open_doors)
+        self.assertFalse(self.world._revert_queue)
+        self.assert_live(survivor)
+        self.assertEqual(self.world.live_loc_is(removed.x, removed.z, removed.level, removed.id),
+                         (None, None))
+        for original in METAL_GATE:
+            self.assertEqual(self.world.live_loc_is(
+                original.x, original.z, original.level, original.id), (None, None))
+
+    def test_successful_auto_close_plays_one_sound_and_clears_state(self):
+        self.place_cached(*METAL_GATE)
+        clicked = METAL_GATE[0]
+        self.click(self.player(clicked.x, clicked.z), clicked)
+        state = next(iter(self.doors.open_doors.values()))
+        sample = state.closed[0]
+        expected_sound = self.doors._default_sound(state.closed_id, False)
+        with patch.object(self.world, "play_loc_sound") as sound:
+            self.world.process_reverts(510, [])
+            self.world.process_reverts(511, [])
+        sound.assert_called_once_with(sample.x, sample.z, sample.level, expected_sound, [])
+        self.assert_live(*METAL_GATE)
+        self.assertFalse(self.doors.open_doors)
+        self.assertFalse(self.world._revert_queue)
 
     def test_double_pair_uses_the_first_adjacent_family_member(self):
         left, right = METAL_GATE

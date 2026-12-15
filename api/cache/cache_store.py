@@ -6,7 +6,7 @@ ArchiveIndex, _split_group_files).
 
 Components:
   - CacheStore: reads main_file_cache.dat2 + .idx files
-  - decompress / decompress_xtea: cache entry decompression
+  - decompress: cache entry decompression
   - ArchiveIndex: JS5 reference table parser
   - split_group_files: OpenRS2 multi-file group unpacker
 """
@@ -301,41 +301,6 @@ def decompress(data):
     except Exception as e:
         logger.debug(f"Decompress failed: {e}")
     return None
-
-
-def decompress_xtea(data, key):
-    """
-    Decrypt (XTEA) then decompress a cache entry.
-    The XTEA encryption covers everything after the 5-byte header.
-    """
-    from net.crypto import xtea_decrypt
-
-    if not data or len(data) < 5:
-        return None
-    compression = data[0]
-    compressed_size = struct.unpack_from(">I", data, 1)[0]
-
-    # Determine how many bytes are encrypted
-    if compression == 0:
-        encrypt_len = compressed_size
-    else:
-        encrypt_len = compressed_size + 4  # includes uncompressed_size field
-
-    # XTEA works on 8-byte blocks — pad length for decryption
-    padded = (encrypt_len + 7) & ~7
-    available = len(data) - 5
-    if available < padded:
-        padded = available  # use what we have
-
-    encrypted = data[5:5 + padded]
-    if len(encrypted) < 8:
-        return None  # too short for XTEA
-
-    decrypted = xtea_decrypt(bytes(encrypted), list(key))
-
-    # Reconstruct the full entry with decrypted payload
-    rebuilt = bytearray(data[:5]) + bytearray(decrypted)
-    return decompress(bytes(rebuilt))
 
 
 # ---------------------------------------------------------------------------

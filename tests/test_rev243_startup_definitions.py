@@ -11,10 +11,12 @@ from api.account.character.character_applier import CharacterApplier
 from api.account.character.character_repository import CharacterRepository
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.config.refs import components
+from api.grand_exchange import ge_repository as repository
+from api.grand_exchange.ge_offer import COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
 from config import DATA_DIR
-from content import equipment_tab
+from content.interfaces import equipment_tab
 from content.consumables.consumables import ConsumablesPlugin
 from content.grand_exchange import grand_exchange as ge
 from engine.events.event_bus import EventBus
@@ -32,17 +34,17 @@ class StartupDefinitionTests(unittest.TestCase):
     def test_collection_capacities_match_the_dump(self):
         self.assertEqual(verify_inv_sizes(SimpleNamespace(entity_defs=self.defs)), [])
         player = Player()
-        for offer_slot, inv_id in ge.COLLECTION_INVS.items():
+        for offer_slot, inv_id in COLLECTION_INVS.items():
             with self.subTest(inv_id=inv_id):
-                inv = ge._get_collection_inv(player, offer_slot)
+                inv = repository.get_collection_inv(player, offer_slot)
                 self.assertEqual((inv.inv_id, inv.size, inv.stack, inv.scope),
                                  (inv_id, 3, "always", "temp"))
-        self.assertEqual(ge.COLLECTION_PAYOUT_SLOTS, 2)
+        self.assertEqual(COLLECTION_PAYOUT_SLOTS, 2)
 
     def test_character_rows_keep_slot_order_and_validate_bounds(self):
         with TemporaryDirectory() as directory:
             repo = CharacterRepository(directory)
-            for inv_id in ge.COLLECTION_INVS.values():
+            for inv_id in COLLECTION_INVS.values():
                 with self.subTest(inv_id=inv_id):
                     rows = [{"slot": 1, "obj": 995, "count": 20},
                             {"slot": 0, "obj": 385, "count": 1}]
@@ -69,21 +71,21 @@ class StartupDefinitionTests(unittest.TestCase):
             path.write_text(json.dumps({"collections": {
                 "fixture": {"0": [[385, 1], [995, 20]]},
             }}), encoding="utf-8")
-            with patch.multiple(ge, GE_DATA_DIR=directory, GE_DATA_FILE=path,
-                                _offer_book={}, _collection_data={}, _history_data={}):
+            with patch.multiple(repository, GE_DATA_DIR=directory, GE_DATA_FILE=path,
+                                offer_book={}, collection_data={}, history_data={}):
                 player = Player(username="fixture")
-                ge._load_ge_data()
+                repository.load_ge_data()
                 ge._on_player_login(player)
-                inv = ge._get_collection_inv(player, 0)
+                inv = repository.get_collection_inv(player, 0)
                 self.assertEqual(list(inv), [(385, 1), (995, 20), None])
                 inv[2] = (379, 3)
-                ge._save_collection_state(player)
-                ge._save_ge_data()
-                ge._load_ge_data()
+                repository.save_collection_state(player)
+                repository.save_ge_data()
+                repository.load_ge_data()
 
                 restored = Player(username="fixture")
                 ge._on_player_login(restored)
-                self.assertEqual(list(ge._get_collection_inv(restored, 0)), list(inv))
+                self.assertEqual(list(repository.get_collection_inv(restored, 0)), list(inv))
 
     def test_equipment_speed_text_targets(self):
         self.assertEqual(components.equipment_tooltip[:2], (84, 51))
@@ -118,7 +120,7 @@ class StartupDefinitionTests(unittest.TestCase):
 
         configs = ArchiveIndex.parse(cache, 2)
         inv_types = read_group_files(cache, 2, configs, 5)
-        for inv_id in ge.COLLECTION_INVS.values():
+        for inv_id in COLLECTION_INVS.values():
             with self.subTest(inv_id=inv_id):
                 self.assertEqual(inv_types[inv_id], bytes.fromhex("02 00 03 00"))
 

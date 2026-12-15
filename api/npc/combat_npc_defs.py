@@ -60,7 +60,7 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 PARAM_RETREAT = 65422           # param.retreat — HP threshold below which
                                 # NPCs retreat instead of retaliating
-NPC_RANGED_DEFENCE_PATH = Path(__file__).resolve().parents[2] / "data" / "tsps_npc_ranged_defence.json"
+NPC_RANGED_DEFENCE_PATH = Path(__file__).resolve().parents[2] / "data" / "definitions" / "tsps_npc_ranged_defence.json"
 
 
 @cache

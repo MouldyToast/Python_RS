@@ -25,7 +25,7 @@ class BoltHit(NamedTuple):
 
 @cache
 def _bolts_by_name():
-    path = Path(__file__).with_name("data") / "enchanted-bolts.json"
+    path = Path(__file__).resolve().parents[2] / "data" / "definitions" / "enchanted-bolts.json"
     with path.open(encoding="utf-8") as source:
         return {name: bolt for bolt in json.load(source)["bolts"] for name in bolt["names"]}
 

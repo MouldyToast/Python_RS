@@ -22,7 +22,6 @@ from net.crypto import (
 from net.protocol import game_streams
 from net.rebuild import rebuild_login
 from net.player_info import PlayerInfoState
-from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
@@ -34,7 +33,7 @@ from engine.process.player_input_process import PlayerInputProcess, send_message
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_post_tick_process import PlayerPostTickProcess
-from content.music_plugin import MusicSystem
+from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
@@ -121,8 +120,8 @@ async def handle_js5(
         writer.close()
         return
 
-    # Read encryption keys (4 x int32 = 16 bytes) — part of the init packet
-    # These are XTEA encryption keys for JS5 responses (usually 0 = no encryption)
+    # Read four int32 initialization fields (16 bytes) in the revision-243 JS5 handshake.
+    # Response XOR is negotiated separately by the JS5 control packet.
     key_data = await reader.readexactly(16)
     js5_keys = struct.unpack(">iiii", key_data)
     js5_logger.debug(f"JS5: encryption keys = {js5_keys}")
@@ -431,7 +430,7 @@ async def handle_game_login(
     # staff mod level. rsmod constants.mod_clientcode_jmod = 2 — the
     # client unlocks its J-Mod features at this value, which is what
     # makes the world map's ctrl+shift+click send the TELEPORT packet
-    # (opcode 50) that content/worldmap.py handles. Also enables
+    # (opcode 50) that content/interfaces/worldmap.py handles. Also enables
     # ctrl+shift+scroll plane change and ctrl+shift+minimap-click.
     # Set back to 0 to disable all of them at the source.
     # 0 = normal, 1 = player mod (silver crown), 2 = jmod (gold crown).
@@ -511,7 +510,7 @@ class GameServer:
     where it processes client packets and sends world state updates.
     """
 
-    def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION, xtea_store=None):
+    def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
         self.cache = cache
         from api.cache.db_repository import DbRepository
@@ -523,7 +522,6 @@ class GameServer:
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
-        self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
         # World-visible FX (projectiles/spotanims): output.py filters
         # broadcast recipients from the live session dict. Module
@@ -541,7 +539,7 @@ class GameServer:
         self.game_cycle: Optional[GameCycle] = None
 
         # Collision map — loads terrain + locs from cache
-        self.map_loader = GameMapLoader(cache, xtea_store)
+        self.map_loader = GameMapLoader(cache)
         # Preload around default spawn (Lumbridge)
         self.map_loader.load_area(3222, 3218, radius=80)
 
@@ -615,7 +613,7 @@ class GameServer:
         # content plugins now — registered on the bus by load_plugins
         # below (Phase 4 of the event-bus migration). The shared UI
         # primitives live in api/player_output/ui_api.py; gameframe
-        # switching in content/gameframe.py (batch 1).
+        # switching in content/interfaces/gameframe.py (batch 1).
 
         # Initialize the script DSL name resolver — must happen after
         # dumps_loader and entity_defs are built, before content plugins.
@@ -719,7 +717,7 @@ class GameServer:
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
-        # OBJ_DEL wire. Before load_plugins so content/obj_take.py
+        # OBJ_DEL wire. Before load_plugins so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
@@ -973,7 +971,10 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        # Load content plugins — self-registering scripts under content/
+        # Shared interaction and service plugins are explicitly registered
+        # before discovering gameplay content.
+        from api.plugins import load_api_plugins
+        load_api_plugins(self.bus, self)
         load_plugins("content", self.bus, self)
 
         # Verify every declared UI id against osrs-dumps before anything
@@ -1014,7 +1015,7 @@ class GameServer:
             logger.warning("music_regions.json not found — area music disabled")
 
         # Music system (Phase 4) — the seven _music* methods now live on
-        # MusicSystem in content/music_plugin.py; the plugin's buttons
+        # MusicSystem in api/music/music_system.py; the plugin's buttons
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
@@ -1090,7 +1091,7 @@ class GameServer:
     # Client read loop + packet handlers moved to
     # engine/process/player_input_process.py; _send_message_game is
     # module-level send_message_game there. The seven _music* methods
-    # moved to MusicSystem in content/music_plugin.py. (Phase 4)
+    # moved to MusicSystem in api/music/music_system.py. (Phase 4)
 
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""
@@ -1155,23 +1156,7 @@ class OsrsServer:
         self.port = port
         self.revision = revision
         self.cache = CacheStore(cache_dir)
-        # Load XTEA keys for map region decryption
-        # Look in cache dir first, then RuneLite's cache directory
-        from config import DATA_DIR
-        xtea_candidates = [
-            cache_dir / "xtea.json",
-            DATA_DIR / "xtea.json",
-            RUNELITE_HOME / "cache" / "xtea.json",
-        ]
-        self.xtea_store = None
-        for xtea_path in xtea_candidates:
-            if xtea_path.exists():
-                self.xtea_store = XteaKeyStore.from_file(xtea_path)
-                logger.info(f"Loaded {self.xtea_store.key_count} XTEA keys from {xtea_path}")
-                break
-        if self.xtea_store is None:
-            logger.warning(f"No xtea.json found in {[str(p) for p in xtea_candidates]}")
-        self.game = GameServer(self.cache, revision, xtea_store=self.xtea_store)
+        self.game = GameServer(self.cache, revision)
         self._server: Optional[asyncio.AbstractServer] = None
 
         # Load RSA key

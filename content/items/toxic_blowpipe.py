@@ -3,7 +3,9 @@
 from dataclasses import replace
 
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.combat.ranged.blowpipe import BlowpipeState, DARTS, LIMIT, PIPES, SCALES
+from api.combat.ranged.blowpipe import (
+    BlowpipeState, DARTS, LIMIT, PIPES, REJECTED_POISONED_DARTS, SCALES,
+)
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
@@ -14,18 +16,13 @@ from engine.game.inv import _get_inv, inv_add, inv_send
 class ToxicBlowpipePlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
-        poisoned_darts = (
-            812, 813, 814, 815, 816, 817, 3094, 5628, 5629, 5630, 5631,
-            5632, 5633, 5634, 5635, 5636, 5637, 5638, 5639, 5640, 5641,
-            11231, 11233, 11234, 25851, 25855, 25857,
-        )
         for obj_id, pipe in PIPES.items():
             for material in DARTS:
                 on_op_held_u(bus, obj_id, material, self._load)
             if pipe.uses_scales:
                 on_op_held_u(bus, obj_id, SCALES, self._load)
             else:
-                for material in poisoned_darts:
+                for material in REJECTED_POISONED_DARTS:
                     on_op_held_u(bus, obj_id, material, self._reject_dart)
             if obj_id == pipe.charged:
                 on_op_held(bus, 3, obj_id, self._check_held)

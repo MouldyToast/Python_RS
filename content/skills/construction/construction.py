@@ -853,7 +853,7 @@ class ConstructionPlugin(PluginScript):
         active = getattr(session, "poh_active", None)
         if active is None:
             # Not in a POH — fall back to generic door system.
-            from content.generic.locs.door_mechanics import (
+            from api.locs.door_state import (
                 handle_door_open, handle_door_close)
             defn = self.server.entity_defs.locs.get(info["id"])
             op1 = (defn.ops.get(1, "") if defn else "").lower()

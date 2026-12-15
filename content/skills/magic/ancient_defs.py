@@ -1,7 +1,7 @@
 """
 content/skills/magic/ancient_defs.py — Ancient Magicks spellbook data
 (Sitting M1: teleports; the 16 combat spells stay in
-content/ancient_spells.py per the do-not-port ledger).
+content/skills/magic/ancient_spells.py per the do-not-port ledger).
 
 PURE DATA. Spell obj syms from rev-239 osrs-dumps (enum_1983 walk).
 

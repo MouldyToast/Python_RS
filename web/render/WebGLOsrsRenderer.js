@@ -23,6 +23,15 @@ import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
 export class WebGLOsrsRenderer extends GameRenderer {
     playerPosUni = new Float32Array(2);
+    followCamFocalXSub = 0;
+    followCamFocalZSub = 0;
+    followCamFocalLastClientCycle = -1;
+    followCamFocalInitialized = false;
+
+    resetFollowFocal() {
+        this.followCamFocalInitialized = false;
+        this.followCamFocalLastClientCycle = -1;
+    }
     addedLocs = new Map();
     locOverrides = new Map();
     locAnimationOverrides = new Map();

@@ -35,7 +35,7 @@ import pkgutil
 
 logger = logging.getLogger("rsprox.events")
 
-__all__ = ["EventBus", "PluginScript", "load_plugins"]
+__all__ = ["EventBus", "PluginScript", "load_plugins", "load_plugin_modules"]
 
 
 class EventBus:
@@ -142,11 +142,10 @@ class EventBus:
 # ───────────────────────────────────────────────────────────────
 
 class PluginScript:
-    """Base class for self-registering content scripts.
+    """Base class for self-registering API and content scripts.
 
-    Subclass, implement startup(bus, server), done.  The server
-    auto-discovers subclasses under the content/ package and calls
-    startup() during boot.
+    Subclass, implement startup(bus, server). The server starts explicitly
+    selected API modules and auto-discovers subclasses under content/.
 
     OpenRune source: engine/plugin/.../PluginScript.kt
     OpenRune lifecycle: GameServer.loadScripts → PluginScriptLoader.load
@@ -197,9 +196,23 @@ def load_plugins(package_name, bus, server):
                        f"no content scripts loaded")
         return 0
 
+    modules = (modname for _, modname, _ in pkgutil.walk_packages(
+        pkg.__path__, prefix=pkg.__name__ + "."))
+    return _start_plugin_modules(modules, bus, server, package_name)
+
+
+def load_plugin_modules(module_names, bus, server):
+    """Start plugins defined in the explicitly named API modules.
+
+    Uses the same import and startup failure handling as content discovery,
+    without scanning unrelated API modules or instantiating their base classes.
+    """
+    return _start_plugin_modules(module_names, bus, server, "API")
+
+
+def _start_plugin_modules(module_names, bus, server, group):
     count = 0
-    for _importer, modname, _ispkg in pkgutil.walk_packages(
-            pkg.__path__, prefix=pkg.__name__ + "."):
+    for modname in module_names:
         try:
             mod = importlib.import_module(modname)
         except Exception as e:
@@ -227,5 +240,5 @@ def load_plugins(package_name, bus, server):
 
     ub, kd = bus.stats()
     logger.info(f"Loaded {count} plugin script(s) from "
-                f"{package_name!r} — bus: {ub} unbound, {kd} keyed")
+                f"{group!r} — bus: {ub} unbound, {kd} keyed")
     return count

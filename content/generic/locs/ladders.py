@@ -6,16 +6,16 @@ from engine.events.event_bus import PluginScript
 from engine.game.movement import clear_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
 
-from .climb_links import (
+from api.locs.climb_links import (
     CLIMB_MESSAGES, CLIMB_NAMES, DOWN, DOWN_OPTIONS, UP, UP_OPTIONS, ClimbLinks,
 )
-from .transport_connections import climb_dest, load
+from api.locs.transport_connections import destination_for, load_transitions
 
 _AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.locs)
-_CLIMB_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}
+_STANDARD_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}
 _LEGACY_UP = frozenset(("go-up", "crawl-up"))
 _LEGACY_DOWN = frozenset(("go-down", "crawl-down", "jump-down"))
-_LEGACY_OPTIONS = _CLIMB_OPTIONS | _LEGACY_UP | _LEGACY_DOWN
+CLIMB_OPTIONS = _STANDARD_OPTIONS | _LEGACY_UP | _LEGACY_DOWN
 _CLIMB_UP_ANIM = 828
 _CLIMB_DOWN_ANIM = 827
 
@@ -33,7 +33,7 @@ def _can_climb(session):
 class LadderScript(PluginScript):
     def startup(self, bus, server):
         self.links = ClimbLinks(server.loc_world, server.map_loader)
-        legacy = load("climb_connections.json")
+        self.transitions = load_transitions()
 
         for loc_id, definition in server.loc_world.loc_types.items():
             if loc_id in _AGILITY_LOCS:
@@ -41,36 +41,42 @@ class LadderScript(PluginScript):
             name = definition.get("name")
             for slot, action in definition.get("ops", {}).items():
                 action = action.lower()
-                if ((name in CLIMB_NAMES and action in _CLIMB_OPTIONS)
-                        or ((loc_id, action) in legacy and
-                            action in _LEGACY_OPTIONS)):
-                    bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(name, action))
+                if action not in CLIMB_OPTIONS:
+                    continue
+                if ((name in CLIMB_NAMES and action in _STANDARD_OPTIONS)
+                        or (slot, action) in self.transitions.placed_options.get(loc_id, ())
+                        or (loc_id, action) in self.transitions.recorded):
+                    bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(name, slot, action))
 
-    def _operation(self, name, action):
+    def _operation(self, name, slot, action):
         def operate(session, dispatcher, info, **_):
             if action == "climb":
-                self._prompt(session, dispatcher, info, name)
+                self._prompt(session, dispatcher, info, name, slot)
                 return
             direction = UP if action in UP_OPTIONS or action in _LEGACY_UP else DOWN
-            self._climb(session, dispatcher, info, name, direction, action)
+            self._climb(session, dispatcher, info, name, direction, action, slot)
         return operate
 
-    def _prompt(self, session, dispatcher, info, name):
+    def _prompt(self, session, dispatcher, info, name, slot):
         if not _can_climb(session):
             return
         start = _position(session)
+
+        entry = self.transitions.entry_for(info, slot, start[2])
+        prompt = entry.get("ask") if entry else None
 
         def choose(index):
             if _position(session) != start:
                 return
             direction = UP if index == 1 else DOWN
             action = "climb-up" if direction == UP else "climb-down"
-            self._climb(session, dispatcher, info, name, direction, action)
+            captured = entry if prompt and prompt["options"][index - 1].get("go") else None
+            self._climb(session, dispatcher, info, name, direction, action, slot, captured)
 
         choice_dialog(session, "Which way would you like to climb?",
                       ("Climb up", "Climb down"), choose)
 
-    def _climb(self, session, dispatcher, info, name, direction, action):
+    def _climb(self, session, dispatcher, info, name, direction, action, slot, captured=None):
         if not _can_climb(session):
             return
         start = _position(session)
@@ -81,11 +87,17 @@ class LadderScript(PluginScript):
                            and dispatcher._resolve_multiloc(session, physical_id) != visible_id):
             return
 
-        dest = self.links.destination(loc, direction, start, to_end=action in ("top-floor", "bottom-floor"))
+        entry = self.transitions.entry_for(info, slot, start[2])
+        if entry is not None and entry["option"].lower() != action:
+            entry = None
+        entry = captured or entry
+        dest = destination_for(entry, start) if entry else None
+        if dest is None:
+            dest = self.links.destination(loc, direction, start, to_end=action in ("top-floor", "bottom-floor"))
         if dest is None:
             dest = self.links.adjacent_floor(loc, direction, name, start)
         if dest is None:
-            dest = climb_dest(info, action, session)
+            dest = self.transitions.recorded_destination(info, action, start, climb=True)
         if dest is None or dest == start:
             return
 

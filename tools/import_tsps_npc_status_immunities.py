@@ -8,14 +8,14 @@ import subprocess
 from api.npc.status_immunities import NPC_STATUS_IMMUNITIES_PATH
 from api.parsers.entity_defs import _parse_config_dump
 from tools.import_tsps_npc_ranged_defence import normalize_name
-from tools.import_tsps_weapon_stances import DUMPS, TSPS_REVISION
+from tools.import_tsps_weapon_stances import DUMPS, TSPS_CHECKOUT, TSPS_REVISION
 
 SOURCE = "server/data/definitions/npc-status-immunities.json"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tsps", type=Path, default=NPC_STATUS_IMMUNITIES_PATH.parents[2] / "tsps")
+    parser.add_argument("--tsps", type=Path, default=TSPS_CHECKOUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     data = json.loads(subprocess.check_output(

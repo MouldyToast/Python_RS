@@ -19,9 +19,9 @@ import logging
 from api.config import refs
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from content import toa_party
-from content import toa_scaling
-from content import toa_mechanics
+from content.bosses.toa import toa_party
+from content.bosses.toa import toa_scaling
+from content.bosses.toa import toa_mechanics
 
 logger = logging.getLogger("rsprox.content.bosses.toa")
 

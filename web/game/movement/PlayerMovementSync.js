@@ -56,12 +56,12 @@ export function receiveUpdate(previous, snapshot, now, renderState, getCollision
     }
     if (reset) return actor;
     if (distance) {
-        const corner = snapshot.runCorner;
-        const hasCorner = corner?.[0] === previous.x && corner[1] === previous.z;
-        const traversal = snapshot.traversal ?? (hasCorner || distance === 2 ? 2 : 1);
-        const runPath = traversal === 2 && getCollisionFlagAt
-            ? buildRunTargetPath(previous, snapshot, clampPlane(snapshot.level), getCollisionFlagAt) : undefined;
-        const steps = runPath ?? (hasCorner && traversal === 2 ? [{x: corner[2], z: corner[3]}, snapshot] : [snapshot]);
+        const traversal = snapshot.traversal ?? (distance === 2 ? 2 : 1);
+        // TSPS PlayerMovementSync.receiveUpdate reconstructs every compact RUN
+        // from the local collision map. WALK appends the confirmed endpoint.
+        const steps = traversal === 2 && typeof getCollisionFlagAt === "function"
+            ? buildRunTargetPath(previous, snapshot, clampPlane(snapshot.level), getCollisionFlagAt)
+            : [snapshot];
         actor.started = now;
         applyPath(path, previous, steps, traversal, now);
     }
@@ -69,21 +69,21 @@ export function receiveUpdate(previous, snapshot, now, renderState, getCollision
 }
 
 function buildRunTargetPath(from, destination, plane, getCollisionFlagAt) {
+    // TSPS supplies open floor on a boat deck, and blocked flags for any
+    // missing square. Do not bypass the route finder during map reloads.
     const flags = (level, x, y) => destination.onWorldEntity ?
-        0 : getCollisionFlagAt(level, x, y);
-    // A pending collision generation cannot explain an adjacent confirmed step.
-    for (let x = Math.min(from.x, destination.x); x <= Math.max(from.x, destination.x); x++) {
-        for (let z = Math.min(from.z, destination.z); z <= Math.max(from.z, destination.z); z++) {
-            if (flags(plane, x, z) === undefined) return;
-        }
-    }
+        0 : (getCollisionFlagAt(level, x, y) ?? CollisionFlag.OBJECT_ROUTE_BLOCKER);
     const count = routeFinder.findRouteSize1(from.x, from.z, destination.x, destination.z, plane,
-        (level, x, y) => flags(level, x, y) ?? CollisionFlag.OBJECT_ROUTE_BLOCKER, true);
+        flags, true);
     const steps = [];
+    let current = from;
     for (let step = 0; step < count - 1; step++) {
-        steps.push({x: routeFinder.outX[step], z: routeFinder.outY[step]});
+        const next = {x: routeFinder.outX[step], z: routeFinder.outY[step]};
+        if (sameTile(current, next)) continue;
+        steps.push(next);
+        current = next;
     }
-    if (!steps.length || !sameTile(steps.at(-1), destination)) steps.push(destination);
+    if (!sameTile(current, destination)) steps.push(destination);
     return steps;
 }
 

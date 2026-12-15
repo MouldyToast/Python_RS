@@ -20,7 +20,7 @@ REF  Zenyte InitialStock.java
 import logging
 import time
 
-from content.grand_exchange.ge_defs import (
+from api.grand_exchange.ge_offer import (
     GEOffer, TYPE_SELL, STATUS_SELL_ACTIVE,
 )
 
@@ -83,7 +83,7 @@ INITIAL_STOCK = (
 def seed_initial_stock(offer_book, obj_types):
     """Create system sell offers for each item in INITIAL_STOCK.
 
-    offer_book: the global _offer_book dict {(owner, slot): GEOffer}
+    offer_book: the shared offer_book dict {(owner, slot): GEOffer}
     obj_types:  server.obj_types for price lookup
 
     Each item gets one slot, using SYSTEM_OWNER with sequential slot

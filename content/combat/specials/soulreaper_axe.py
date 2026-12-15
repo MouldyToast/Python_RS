@@ -7,11 +7,12 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_formulas.combat_formulas import hit_chance
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.special_attack_registry import get_spec_item_ids
 from api.player_output.output import _flush_varps, _play_player_anim, _send_player_spotanim
 from engine.events.event_bus import PluginScript
 
-AXE_IDS = (25484, 28338, 33335)
 SPECIAL_NAME = "Behead"
+AXE_IDS = get_spec_item_ids(SPECIAL_NAME)
 STACKS_VARP = refs.varps.soulreaper_stacks
 MAX_STACKS = 5
 DECAY_TICKS = 50

@@ -253,7 +253,8 @@ class PackedChartingTests(unittest.TestCase):
         bus = EventBus()
         noticeboard = Mock()
         bus.subscribe("loc_op1", 60287, noticeboard)
-        server = SimpleNamespace(sailing_content=SimpleNamespace(charting=self.data))
+        loc_world = Mock()
+        server = SimpleNamespace(sailing_content=SimpleNamespace(charting=self.data), loc_world=loc_world)
         charting.register_charting(bus, server)
         self.assertFalse(bus.contains("loc_op1", 59281))  # spyglass item owns this
         for loc, ids in self.data.charts_by_loc.items():
@@ -263,9 +264,12 @@ class PackedChartingTests(unittest.TestCase):
             self.assertTrue(bus.contains("npc_op1", npc))
         self.assertTrue(bus.publish("loc_op1", 60287))
         noticeboard.assert_called_once()
-        loc_world = Mock()
-        charting.register_ocean_charting_locs(loc_world, self.data)
-        self.assertEqual(loc_world.loc_add.call_count, 270)
+        self.assertEqual(loc_world.loc_add.call_count, 175)
+        self.assertEqual(Counter(call.args[3] for call in loc_world.loc_add.call_args_list),
+                         {59281: 56, 59282: 54, 59283: 65})
+        self.assertFalse(self.data.by_id[231].interaction.marker)
+        self.assertTrue(all(call.args[2] == 0 and call.args[4:] == (10, 0)
+                            for call in loc_world.loc_add.call_args_list))
 
     def test_tool_item_refs(self):
         items = set(self.config_index.group_file_ids[10])

@@ -1,0 +1,29 @@
+{
+  "revision": 243,
+  "cache": 2796,
+  "source": {"pythonRsCommit":"11c798d9cd754c536b71c5a64baf0571d7b1bda3","tspsReference":"189997cfebbc4fb77bbbb58ede30253942d258b1","note":"Existing Python_RS equipment predicate groups extracted as-is; not a new TSPS import."},
+  "groups": [
+    {"name":"smoke_staves","items":[{"id":11998,"symbol":"smoke_battlestaff"},{"id":12000,"symbol":"mystic_smoke_battlestaff"},{"id":30634,"symbol":"twinflame_staff"}]},
+    {"name":"tumekens_shadow","items":[{"id":27275,"symbol":"tumekens_shadow"}]},
+    {"name":"dragon_hunter_crossbows","items":[{"id":21012,"symbol":"dragonhunter_xbow"},{"id":25916,"symbol":"dragonhunter_xbow_vorkath"},{"id":25918,"symbol":"dragonhunter_xbow_kbd"}]},
+    {"name":"twisted_bows","items":[{"id":20997,"symbol":"twisted_bow"}]},
+    {"name":"crystal_bows","items":[{"id":23983,"symbol":"crystal_bow"}],"includeRangedRegistration":"crystal"},
+    {"name":"crystal_helms","items":[{"id":23971,"symbol":"crystal_helmet"},{"id":27705,"symbol":"crystal_helmet_hefin"},{"id":27717,"symbol":"crystal_helmet_ithell"},{"id":27729,"symbol":"crystal_helmet_iorwerth"},{"id":27741,"symbol":"crystal_helmet_trahaearn"},{"id":27753,"symbol":"crystal_helmet_cadarn"},{"id":27765,"symbol":"crystal_helmet_crwys"},{"id":27777,"symbol":"crystal_helmet_amlodd"}]},
+    {"name":"crystal_bodies","items":[{"id":23975,"symbol":"crystal_chestplate"},{"id":27697,"symbol":"crystal_chestplate_hefin"},{"id":27709,"symbol":"crystal_chestplate_ithell"},{"id":27721,"symbol":"crystal_chestplate_iorwerth"},{"id":27733,"symbol":"crystal_chestplate_trahaearn"},{"id":27745,"symbol":"crystal_chestplate_cadarn"},{"id":27757,"symbol":"crystal_chestplate_crwys"},{"id":27769,"symbol":"crystal_chestplate_amlodd"}]},
+    {"name":"crystal_legs","items":[{"id":23979,"symbol":"crystal_platelegs"},{"id":27701,"symbol":"crystal_platelegs_hefin"},{"id":27713,"symbol":"crystal_platelegs_ithell"},{"id":27725,"symbol":"crystal_platelegs_iorwerth"},{"id":27737,"symbol":"crystal_platelegs_trahaearn"},{"id":27749,"symbol":"crystal_platelegs_cadarn"},{"id":27761,"symbol":"crystal_platelegs_crwys"},{"id":27773,"symbol":"crystal_platelegs_amlodd"}]},
+    {"name":"void_ranger_helms","items":[{"id":11664,"symbol":"game_pest_archer_helm"},{"id":24184,"symbol":"game_pest_archer_helm_trouver"},{"id":26475,"symbol":"league_3_void_range_helm"},{"id":27006,"symbol":"league_3_void_range_helm_trouver"}]},
+    {"name":"void_mage_helms","items":[{"id":11663,"symbol":"game_pest_mage_helm"},{"id":24183,"symbol":"game_pest_mage_helm_trouver"},{"id":26473,"symbol":"league_3_void_mage_helm"},{"id":27005,"symbol":"league_3_void_mage_helm_trouver"}]},
+    {"name":"regular_void_tops","items":[{"id":8839,"symbol":"pest_void_knight_top"},{"id":24177,"symbol":"pest_void_knight_top_trouver"},{"id":26463,"symbol":"league_3_void_knight_top"},{"id":27000,"symbol":"league_3_void_knight_top_trouver"}]},
+    {"name":"elite_void_tops","items":[{"id":13072,"symbol":"elite_void_knight_top"},{"id":24178,"symbol":"elite_void_knight_top_trouver"},{"id":26469,"symbol":"league_3_void_knight_top_elite"},{"id":27003,"symbol":"league_3_void_knight_top_elite_trouver"}]},
+    {"name":"regular_void_robes","items":[{"id":8840,"symbol":"pest_void_knight_robes"},{"id":24179,"symbol":"pest_void_knight_robes_trouver"},{"id":26465,"symbol":"league_3_void_knight_robes"},{"id":27001,"symbol":"league_3_void_knight_robes_trouver"}]},
+    {"name":"elite_void_robes","items":[{"id":13073,"symbol":"elite_void_knight_robes"},{"id":24180,"symbol":"elite_void_knight_robes_trouver"},{"id":26471,"symbol":"league_3_void_knight_robes_elite"},{"id":27004,"symbol":"league_3_void_knight_robes_elite_trouver"}]},
+    {"name":"void_gloves","items":[{"id":8842,"symbol":"pest_void_knight_gloves"},{"id":24182,"symbol":"pest_void_knight_gloves_trouver"},{"id":26467,"symbol":"league_3_void_knight_gloves"},{"id":27002,"symbol":"league_3_void_knight_gloves_trouver"}]},
+    {"name":"ahrim_helms","items":[{"id":4856,"symbol":"barrows_ahrim_head_100"},{"id":4857,"symbol":"barrows_ahrim_head_75"},{"id":4858,"symbol":"barrows_ahrim_head_50"},{"id":4859,"symbol":"barrows_ahrim_head_25"}]},
+    {"name":"ahrim_tops","items":[{"id":4868,"symbol":"barrows_ahrim_body_100"},{"id":4869,"symbol":"barrows_ahrim_body_75"},{"id":4870,"symbol":"barrows_ahrim_body_50"},{"id":4871,"symbol":"barrows_ahrim_body_25"}]},
+    {"name":"ahrim_legs","items":[{"id":4874,"symbol":"barrows_ahrim_legs_100"},{"id":4875,"symbol":"barrows_ahrim_legs_75"},{"id":4876,"symbol":"barrows_ahrim_legs_50"},{"id":4877,"symbol":"barrows_ahrim_legs_25"}]},
+    {"name":"ahrim_staffs","items":[{"id":4862,"symbol":"barrows_ahrim_weapon_100"},{"id":4863,"symbol":"barrows_ahrim_weapon_75"},{"id":4864,"symbol":"barrows_ahrim_weapon_50"},{"id":4865,"symbol":"barrows_ahrim_weapon_25"}]},
+    {"name":"virtus_masks","items":[{"id":26241,"symbol":"virtus_mask"},{"id":30437,"symbol":"virtus_mask_ornament"}]},
+    {"name":"virtus_tops","items":[{"id":26243,"symbol":"virtus_top"},{"id":30439,"symbol":"virtus_top_ornament"}]},
+    {"name":"virtus_legs","items":[{"id":26245,"symbol":"virtus_legs"},{"id":30441,"symbol":"virtus_legs_ornament"}]}
+  ]
+}

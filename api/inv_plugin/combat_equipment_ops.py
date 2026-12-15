@@ -614,7 +614,7 @@ def equipment_bonus_texts(ctx, session):
         components.equipment_slashdef: f"Slash: {fmt(b[PARAM_DEFENCE_SLASH])}",
         components.equipment_crushdef: f"Crush: {fmt(b[PARAM_DEFENCE_CRUSH])}",
         # rsmod maps def_range -> magicdef component and vice versa
-        # (see _EQUIP_BONUS_TEXTS comments in content/equipment_tab.py):
+        # (see _EQUIP_BONUS_TEXTS comments in content/interfaces/equipment_tab.py):
         components.equipment_magicdef: f"Range: {fmt(b[PARAM_DEFENCE_RANGED])}",
         components.equipment_rangedef: f"Magic: {fmt(b[PARAM_DEFENCE_MAGIC])}",
         components.equipment_meleestrength:

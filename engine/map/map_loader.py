@@ -10,7 +10,7 @@ import logging
 
 from api.cache.cache_store import (
     ArchiveIndex, decompress, split_group_files,
-    read_short_smart, read_incr_short_smart, decompress_xtea,
+    read_short_smart, read_incr_short_smart,
 )
 from engine.map.terrain_water import is_water_overlay_id
 from engine.routefinder.collision_flags import (
@@ -92,7 +92,7 @@ def _tile_at(tiles, x, z, level):
 
 def decode_locs(data):
     """
-    Decode an l{rx}_{rz} loc file (after XTEA decryption + decompression).
+    Decode the plain loc file after group decompression and splitting.
     Returns list of (loc_id, local_x, local_z, level, shape, angle).
     """
     locs = []
@@ -357,9 +357,8 @@ class GameMapLoader:
     Follows rsmod GameMapDecoder.decodeAll() pattern.
     """
 
-    def __init__(self, cache, xtea_store=None):
+    def __init__(self, cache):
         self._cache = cache
-        self._xtea_store = xtea_store
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
         self._loc_types = None  # lazy load
         self._scenery_selectors = set(), set()
@@ -403,7 +402,7 @@ class GameMapLoader:
         Load a single mapsquare (mx, mz) — terrain + locs.
         mx/mz are mapsquare coordinates (region_x, region_z).
 
-        Archive 5 layout (rev 239, has_names=False):
+        Archive 5 layout (revision 243, cache 2796, unnamed groups):
           Group ID = (mx << 8) | mz
           File 0 = terrain, File 1 = locs
           (File 2 exists but is NOT NPC spawns — the Jagex cache carries
@@ -424,12 +423,6 @@ class GameMapLoader:
             return
 
         data = decompress(raw)
-        if data is None and self._xtea_store is not None:
-            xtea_key = self._xtea_store.get(mx, mz)
-            if xtea_key != (0, 0, 0, 0):
-                data = decompress_xtea(raw, xtea_key)
-                if data is not None:
-                    logger.info(f"XTEA decrypt OK for mapsquare ({mx},{mz}) group={ms_id}")
         if data is None:
             logger.info(f"Failed to load mapsquare ({mx},{mz}) group={ms_id} raw={'NONE' if raw is None else f'{len(raw)}B'}")
             return
@@ -441,7 +434,10 @@ class GameMapLoader:
         # --- File 0: Terrain ---
         tiles = None
         terrain_data = files.get(0)
-        if terrain_data and len(terrain_data) > 0:
+        if terrain_data is not None and len(terrain_data) < LEVEL_COUNT * MAP_SQUARE_SIZE ** 2 * 2:
+            logger.debug("Ignoring non-terrain archive 5 group %s", ms_id)
+            return
+        if terrain_data:
             water_tiles = bytearray(MAP_SQUARE_SIZE * MAP_SQUARE_SIZE // 8)
             tiles = decode_terrain(terrain_data, water_tiles=water_tiles)
             if any(water_tiles):

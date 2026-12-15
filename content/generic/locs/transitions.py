@@ -1,160 +1,109 @@
-"""
-content/generic/locs/transitions.py — cross-area transition handlers.
-                                       (v3 — full data)
-
-Primary source: the Skretzo-derived transport data files —
-loc_transitions.json (caves, boss entrances, Enter/Exit, Cross,
-tunnels, Jump-to, …) and teleportation_levers.json.  Each (loc id,
-menu action) key registers a keyed handler on every op slot whose
-cache op text matches the action.
-
-Fallback source: the discovered transition pairs from loc_pairs.py
-(the old paired_transitions Enter/Exit set) — registered AFTER the
-data handlers with subscribe_if_absent, so they only fill locs the
-data files don't cover.  Delete the fallback block once you trust the
-data coverage; nothing else depends on it.
-
-All registration uses subscribe_if_absent, so boss-specific plugins
-(content/bosses/ loads before content/generic/) keep priority —
-kbd_instance still owns levers 1816/1817 exactly as before.
-
-Requirement fields in the data (skills/items/quests on a few
-entries) are NOT enforced yet — agility_shortcuts.json is not
-registered at all until requirement gating exists.
-
-Other concerns live elsewhere:
-  Open/Close toggling → doors.py (TSPS catalog and loc-pair fallback)
-  Climb-up/down ops   → ladders.py and the ClimbLinks placement resolver
-"""
+"""Cross-area loc travel from the revision 243 transition catalog."""
 
 import logging
 
-from content.skills.agility.agility import ALL_OBSTACLES as _AG_OBS
-
-# Loc ids owned by the agility plugin.  Its obstacles register through
-# the skill registry's verb tier, so an id-keyed claim here would
-# shadow them (the ladders A2-fix failure mode) — and this file's data
-# covers Cross / Enter / Jump-to, which ARE agility shortcut verbs.
-_AGILITY_LOCS = frozenset(l for _ob in _AG_OBS for l in _ob.locs)
+from api.player_output.dialogs import choice_dialog
 
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
-from content.generic.locs import transport_connections as tc
-from content.generic.locs.loc_pairs import (
-    get_pairs, find_partner_pos, TRANSITION_ONLY_OPS)
+from api.locs import transport_connections as tc
+from content.generic.locs.ladders import CLIMB_OPTIONS
+from api.locs.loc_pairs import (
+    get_pairs, find_partner_pos, TRANSITION_ONLY_OPS,
+)
+from content.skills.agility.agility import ALL_OBSTACLES
 
 logger = logging.getLogger("rsprox.content.transitions")
-
-# Climb ops are ladders.py territory even if a data file contains
-# them; Open/Close are the door system's.
-_SKIP_ACTIONS = {
-    "climb-up", "climb-down", "climb", "go-up", "go-down",
-    "crawl-up", "crawl-down", "descend", "ascend", "jump-down",
-    "top-floor", "bottom-floor", "open", "close",
-}
-
-_DATA_FILES = ("loc_transitions.json", "teleportation_levers.json")
+_AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.locs)
 
 
 class TransitionScript(PluginScript):
     def startup(self, bus, server):
+        catalog = tc.load_transitions()
         loc_defs = server.entity_defs.locs
-
-        # ── 1. data-driven handlers ──────────────────────────────
-        registered = skipped_unknown = skipped_no_op = 0
-        for filename in _DATA_FILES:
-            table = tc.load(filename)
-            for (oid, action), rule in table.items():
-                if action in _SKIP_ACTIONS:
-                    continue
-                if oid in _AGILITY_LOCS:
-                    continue        # agility obstacle — see header
-                defn = loc_defs.get(oid)
-                if defn is None:
-                    skipped_unknown += 1
-                    continue
-                slots = [n for n in (1, 2, 3, 4, 5)
-                         if (defn.ops.get(n, "") or "").lower() == action]
-                if not slots:
-                    skipped_no_op += 1
-                    continue
-                handler = _make_data_handler(oid, action, rule)
-                for n in slots:
-                    if bus.subscribe_if_absent(f"loc_op{n}", oid,
-                                               handler):
-                        registered += 1
-
-        logger.info(
-            f"TransitionScript: {registered} data handlers registered "
-            f"({skipped_unknown} unknown loc ids, "
-            f"{skipped_no_op} op-text mismatches skipped)")
-
-        # ── 2. discovery fallback (gap coverage only) ────────────
-        # Old paired_transitions behavior for locs the data files
-        # don't know.  subscribe_if_absent → data handlers and boss
-        # plugins always win.  Safe to delete this whole block once
-        # data coverage is trusted.
-        loc_angles = server.map_loader.loc_angles
         map_loader = server.map_loader
-        fb = 0
-        for loc_id, partner_id in get_pairs(server).transition_pairs.items():
-            defn = loc_defs.get(loc_id)
-            if defn is None:
+        pairs = get_pairs(server).transition_pairs
+
+        candidates = set(catalog.placed_options) | set(pairs)
+        candidates.update(loc_id for loc_id, _ in catalog.recorded)
+        registered = set()
+        for loc_id in sorted(candidates - _AGILITY_LOCS):
+            definition = loc_defs.get(loc_id)
+            if definition is None:
                 continue
-            handler = None  # lazy
-            if loc_id in _AGILITY_LOCS:
-                continue            # agility obstacle — see header
-            for op_num in (1, 2, 3):
-                if defn.ops.get(op_num, "") not in TRANSITION_ONLY_OPS:
+            placed_slots = {slot for slot, _ in catalog.placed_options.get(loc_id, ())}
+            for slot in sorted(placed_slots | definition.ops.keys()):
+                option = definition.ops.get(slot) or f"op{slot}"
+                action = option.lower()
+                placed = slot in placed_slots
+                recorded = (loc_id, action) in catalog.recorded and action not in CLIMB_OPTIONS
+                partner = pairs.get(loc_id) if slot <= 3 and option in TRANSITION_ONLY_OPS else None
+                if not (placed or recorded or partner is not None):
                     continue
-                if handler is None:
-                    handler = _make_pair_handler(loc_id, partner_id,
-                                                 loc_angles, map_loader)
-                if bus.subscribe_if_absent(f"loc_op{op_num}", loc_id,
-                                           handler):
-                    fb += 1
-        logger.info(f"TransitionScript: {fb} discovery-fallback "
-                    f"handlers registered")
+                if bus.subscribe_if_absent(f"loc_transition_op{slot}", loc_id, self._handler(
+                    bus, catalog, slot, action, partner, map_loader, server,
+                )):
+                    registered.add((loc_id, slot))
+
+        def route(session, target, route):
+            slot = target["op"]
+            if ((target["id"], slot) not in registered
+                    or bus.contains(f"loc_op{slot}", target["id"])):
+                return
+            entry = catalog.entry_for(target, slot, session.cur_level)
+            if entry is not None and "approach" in entry:
+                x, z, plane = entry["approach"]
+                if plane == session.cur_level and route.destination is None:
+                    route.destination = x, z
+
+        bus.subscribe_unbound("loc_route", route)
+        logger.info("TransitionScript: %d loc options registered", len(registered))
+
+    @staticmethod
+    def _handler(bus, catalog, slot, action, partner, map_loader, server):
+        def operate(session, dispatcher, info, **kwargs):
+            position = session.cur_x, session.cur_z, session.cur_level
+            entry = catalog.entry_for(info, slot, position[2])
+            if entry is not None and "toggle" in entry:
+                _toggle_warning(session, entry["toggle"], server)
+                return
+            destination = tc.destination_for(entry, position) if entry else None
+            if destination is not None and "ask" in entry:
+                _ask(session, entry["ask"], position, destination)
+                return
+            if destination is None:
+                destination = catalog.recorded_destination(info, action, position)
+            if destination is None and partner is not None:
+                destination = find_partner_pos(
+                    map_loader.loc_angles, partner, info["x"], info["z"], map_loader,
+                )
+            if destination is not None:
+                telejump(session, *destination)
+            else:
+                bus.publish(f"loc_op{slot}_text", hash(action), session=session,
+                            dispatcher=dispatcher, info=info, **kwargs)
+
+        return operate
 
 
-# ── Handler factories ────────────────────────────────────────────
+def _ask(session, prompt, start, destination):
+    def choose(index):
+        if (session.cur_x, session.cur_z, session.cur_level) == start:
+            if prompt["options"][index - 1].get("go"):
+                telejump(session, *destination)
 
-def _make_data_handler(oid, action, rule):
-    """Telejump to the data-file destination for this (loc, action)."""
-    def handler(session, info, **_):
-        dest = tc.resolve(rule, session.cur_x, session.cur_z,
-                          session.cur_level, info.get("x"),
-                          info.get("z"))
-        if dest is None:
-            logger.warning(
-                f"[{session.username}] Transition data: no origin row "
-                f"matches player at ({session.cur_x},{session.cur_z},"
-                f"{session.cur_level}) for loc {oid} '{action}'")
-            return
-        dx, dz, dlevel = dest
-        telejump(session, dx, dz, dlevel)
-        logger.info(
-            f"[{session.username}] Transition [{rule.get('kind')}]: "
-            f"loc {oid} '{action}' → ({dx},{dz}) level {dlevel}")
-    return handler
+    choice_dialog(session, prompt["prompt"], [row["text"] for row in prompt["options"]], choose)
 
 
-def _make_pair_handler(loc_id, partner_id, loc_angles, map_loader):
-    """Fallback: telejump to the discovered partner's world position
-    (verbatim old paired_transitions behavior)."""
-    def handler(session, info, **_):
-        pos = find_partner_pos(loc_angles, partner_id,
-                               info["x"], info["z"], map_loader)
-        if pos is None:
-            logger.warning(
-                f"[{session.username}] Transition fallback: partner "
-                f"loc {partner_id} not found in loaded map data "
-                f"(source loc {loc_id} at ({info['x']},{info['z']}))")
-            return
-        dest_x, dest_z, dest_level = pos
-        telejump(session, dest_x, dest_z, dest_level)
-        logger.info(
-            f"[{session.username}] Transition fallback: "
-            f"loc {loc_id} → loc {partner_id} "
-            f"({dest_x},{dest_z}) level {dest_level}")
-    return handler
+def _toggle_warning(session, toggle, server):
+    varbit = server.dumps_loader.varbit_names.get(toggle["varbit"])
+    if varbit is None:
+        return
+    disabled = session.varps.get_varbit(varbit)
+
+    def choose(index):
+        if index == 1:
+            session.varps.set_varbit(varbit, int(not disabled))
+
+    choice_dialog(session, toggle["enable"] if disabled else toggle["disable"],
+                  ("Yes.", "No."), choose)

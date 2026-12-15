@@ -274,7 +274,7 @@ def _ask_whose_boat(session, dock, server):
 
 def _board_boat_of(session, dock, server, name):
     from api.player_output.dialogs import mesbox
-    from content.social.social import _find_session_by_name, is_visible_to
+    from api.social.social import _find_session_by_name, is_visible_to
 
     if not name or not _near_dock(session, dock):
         return
@@ -1364,18 +1364,6 @@ class SailingGangplankScript(PluginScript):
         # ── Spyglass charting cutscene ────────────────────────────
         from content.skills.sailing.sailing_spyglass import register_spyglass
         register_spyglass(bus, server)
-
-        # ── Ocean loc registration ────────────────────────────────
-        # Charting marker locs are static cache locs in ocean
-        # mapsquares that the client can't decrypt. Register them
-        # in LocWorld._changes so the zone replay processor
-        # includes them in UPDATE_ZONE_FULL_FOLLOWS_V2 on every
-        # zone rebuild.
-        from content.skills.sailing.sailing_charting import (
-            register_ocean_charting_locs,
-        )
-        register_ocean_charting_locs(server.loc_world, server.sailing_content.charting,
-                                     xtea_store=server.xtea_store)
 
         # S2: persistence + login-aboard restore + logout region free
         server.persistence_registry.register(SailingPersistence())

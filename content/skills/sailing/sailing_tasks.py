@@ -92,7 +92,7 @@ _DOCK_BY_LEDGER: Dict[int, DockDef] = {
     if d.ledger_loc_id > 0
 }
 
-# BAS set 24 (dttd_carrying_crate_ready) from bas_anim_data.py:
+# Legacy carrying-crate BAS (dttd_carrying_crate_ready):
 # (ready=4193, turn=4194, walk_f=4194, walk_b=4194,
 #  walk_l=4194, walk_r=4194, run=7274)
 _CARGO_BAS_OVERRIDE = {0: 4193, 1: 4194, 2: 4194, 3: 4194,

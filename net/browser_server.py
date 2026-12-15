@@ -27,7 +27,7 @@ from api.config.refs import components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
 from config import CURRENT_REVISION, RSPROX_HOME
-from content import worldmap
+from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
@@ -390,6 +390,8 @@ ASSETS = {
     "/game/roof/RoofVisibility.js": ("game/roof/RoofVisibility.js", "text/javascript; charset=utf-8"),
     "/render/RoofCutaway.js": ("render/RoofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/SceneryVisibility.js": ("render/SceneryVisibility.js", "text/javascript; charset=utf-8"),
+    "/render/FollowFocal.js": ("render/FollowFocal.js", "text/javascript; charset=utf-8"),
+    "/render/render/camera2.js": ("render/render/camera2.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roof.js": ("render/render/camera/roof.js", "text/javascript; charset=utf-8"),
     "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
     "/render/render/tick2.js": ("render/render/tick2.js", "text/javascript; charset=utf-8"),
@@ -595,11 +597,6 @@ def browser_player_position(session, now, game=None, observer=None):
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and in_instance_area(session.cur_x):
         position["onWorldEntity"] = True
-    corner = getattr(info, "render_run_corner", None)
-    if corner is not None:
-        origin, waypoint, destination, plane = corner
-        if (destination, plane) == ((session.cur_x, session.cur_z), session.cur_level):
-            position["runCorner"] = [*origin, *waypoint]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity

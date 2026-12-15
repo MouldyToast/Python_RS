@@ -3,7 +3,7 @@ ui_api.py — shared UI primitives + OpenRune-shaped helpers for content
 plugins. THE one module content code imports for client-UI operations
 (§6a / batch 1 move #20 — tab_content's primitives and gameframe
 translation merged in here; gameframe SWITCHING went to
-content/gameframe.py, move #9).
+content/interfaces/gameframe.py, move #9).
 
 Purpose: make porting OpenRune content scripts mechanical. Every
 function below is the snake_case twin of an OpenRune Player extension

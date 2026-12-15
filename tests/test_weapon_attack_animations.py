@@ -13,7 +13,8 @@ from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, PARAM_ATTACK_SLASH, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER,
     WEARPOS_RIGHTHAND, worn_bonuses,
 )
-from content.combat.spec_attacks import _ranged_setup, try_spec_attack
+from api.combat.combat_manager.special_attack_manager import _ranged_setup
+from content.combat.spec_attacks import try_spec_attack
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.worn.equipment_checks import is_crystal_bow

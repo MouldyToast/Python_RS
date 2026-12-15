@@ -10,7 +10,7 @@ import os
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.inv_type import decode_inv_capacity
 from api.sailing.boat_shop import INV_SHIPYARD_SHOP, SHOP_STOCK, load_shipyard_shop
-from content import item_picker
+from content.interfaces import item_picker
 from content.skills.sailing import sailing_shipyard as shop
 from engine.events.event_bus import EventBus
 from engine.game.inv import Inv, INV_INVENTORY, get_inv, inv_count

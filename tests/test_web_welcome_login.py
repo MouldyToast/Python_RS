@@ -24,7 +24,7 @@ class WelcomeLoginTests(unittest.TestCase):
         from playwright.async_api import async_playwright
 
         import config
-        from content.grand_exchange import ge_price_manager
+        from api.grand_exchange import ge_price_manager
         from engine.game.inv import INV_INVENTORY, get_inv
         from game_server import OsrsServer
         from net.browser_server import serve_browser

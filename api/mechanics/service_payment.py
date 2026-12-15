@@ -20,7 +20,7 @@ def pay_service_fee(session, fee, *, bank_first=False):
         if inv_count(inv, COINS) < fee:
             continue
         if inv_id == INV_BANK:
-            from content.bank import remove_banked_item
+            from api.bank.bank_storage import remove_banked_item
             remove_banked_item(session, inv, COINS, fee)
         else:
             inv_remove(inv, COINS, fee)
