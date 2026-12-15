@@ -336,9 +336,11 @@ class SailingPackedCacheTests(unittest.TestCase):
         definitions = load_sailing_hull_keel_definitions(db, load_sailing_boat_definitions(db))
         server = SimpleNamespace(sailing_hull_keel_definitions=definitions)
         values = {stored_boat_hp_varbit(1): 20, stored_boat_hp_varbit(2): 45,
+                  boat_slot_varbit(2, _SLOT_OWNED): 1,
                   boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_boat_type=SLOOP_TYPE, _shipyard_boat_slot=2,
+            _shipyard_active=True, _shipyard_region=object(),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__, get_varp=lambda _: 0, set_varp=Mock()),
         )

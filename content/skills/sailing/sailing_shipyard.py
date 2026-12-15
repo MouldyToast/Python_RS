@@ -49,6 +49,7 @@ from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import get_region_manager
 from api.instances.placement_edit import PlacementEdit
+from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
@@ -1615,9 +1616,14 @@ def _handle_shipwright_buy(session, info, server, npc=None):
     """
     db = DBROW_SAILING_BOAT_SHOP
 
+    # Reset the previous selection before the client runs the init scripts.
+    _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
+    _flush_varps(session)
+
     # Open omnishop modal pair (CS2 917 background + both subs)
     if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
                            colour=-1, transparency=-3)
+    session._boat_shop_open = True
 
     # Init scripts
     run_client_script(session, CS2_OMNISHOP_MAIN_INIT, db, -1, db)
@@ -1668,6 +1674,12 @@ def _omnishop_send_info(session, stock_index):
                       0)                         # boolean (don't reset scroll)
 
 
+def _boat_shop_is_open(session):
+    interfaces = getattr(session, "open_modal_ifaces", ()) or ()
+    return (getattr(session, "_boat_shop_open", False)
+            and IF_OMNISHOP_MAIN in interfaces and IF_OMNISHOP_SIDE in interfaces)
+
+
 def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
     """IF_BUTTONX on omnishop_main:list (819:34).
 
@@ -1682,6 +1694,8 @@ def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
       5 = Buy-50   → attempt purchase of 50
       10 = Examine → game message with description
     """
+    if not _boat_shop_is_open(session):
+        return
     stock_index = sub // 12 if sub >= 0 else -1
     if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
         return
@@ -1714,6 +1728,8 @@ def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
     Boats are single-purchase items, so quantity doesn't matter —
     we just process one purchase.
     """
+    if op != 1 or not _boat_shop_is_open(session):
+        return
     stock_index = session.varps.get_varp(VP_OMNISHOP_SELECTED_ID)
     if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
         mes(session, "Please select an item first.")
@@ -1723,7 +1739,7 @@ def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
 
 def _omnishop_try_buy(session, stock_index):
     """Validate and process a boat purchase."""
-    if stock_index < 0 or stock_index >= len(_BOAT_STOCK):
+    if not _boat_shop_is_open(session) or not 0 <= stock_index < len(_BOAT_STOCK):
         return
 
     _, type_id, deed_obj, level_req, cost, _ = _BOAT_STOCK[stock_index]
@@ -1735,29 +1751,19 @@ def _omnishop_try_buy(session, stock_index):
         mes(session, f"You need a Sailing level of {level_req} to purchase this boat.")
         return
 
-    # Count owned boats and find first free CONTIGUOUS slot.
-    # sailing_boat_number_owned (CS2 9011) returns the highest owned
-    # slot index, so the selector loops 1..N.  New boats must go into
-    # the next slot after the last owned one for contiguous numbering.
-    owned_count = 0
-    for vb in _BOAT_OWNED_VBS:
-        if session.varps.get_varbit(vb):
-            owned_count += 1
-        else:
-            break  # first gap = contiguous end
-
+    # Count every occupied slot, including sparse/restored ownership, then
+    # fill the first gap without overwriting an existing boat.
     max_allowed = _max_boats(sailing_level)
-    if owned_count >= max_allowed:
+    free_slot = plan_owned_slot(
+        (session.varps.get_varbit(vb) for vb in _BOAT_OWNED_VBS), max_allowed)
+    if free_slot is SlotRefusal.LIMIT:
         mes(session,
             f"You can only have a maximum of {_num_word(max_allowed)} "
             f"boat{'s' if max_allowed != 1 else ''} at your Sailing level.")
         return
-
-    if owned_count >= 5:
+    if free_slot is SlotRefusal.FULL:
         mes(session, "You have no free boat slots available.")
         return
-
-    free_slot = owned_count  # 0-indexed into _BOAT_OWNED_VBS
     data_slot = free_slot + 1  # 1-indexed for boat_slot_varbit
 
     # Check cost (coins)
@@ -1812,6 +1818,7 @@ def _handle_omnishop_close(session, **kw):
     to decide whether to reset selection — but we clean up anyway
     to be safe.
     """
+    session._boat_shop_open = False
     _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
     _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
     _flush_varps(session)
@@ -1883,6 +1890,15 @@ def _handle_manager_shop(session, info, server):
     logger.info(f"[{session.username}] SHIPYARD: shop opened")
 
 
+def _repair_selection_current(session, region, boat_type, boat_slot):
+    return (region is not None and boat_type is not None
+            and getattr(session, "_shipyard_active", False)
+            and getattr(session, "_shipyard_region", None) is region
+            and getattr(session, "_shipyard_boat_type", None) is boat_type
+            and getattr(session, "_shipyard_boat_slot", None) == boat_slot
+            and owns_slot(session, boat_slot))
+
+
 def _handle_manager_repair(session, info, server):
     """OPNPC4 on shipyard_manager — repair boat dialog.
 
@@ -1891,12 +1907,11 @@ def _handle_manager_repair(session, info, server):
     On Yes: deduct coins, restore HP, fade, message.
     """
     boat_type = getattr(session, "_shipyard_boat_type", None)
-    if boat_type is None:
+    boat_slot = getattr(session, "_shipyard_boat_slot", None)
+    region = getattr(session, "_shipyard_region", None)
+    if not _repair_selection_current(session, region, boat_type, boat_slot):
         return
 
-    from api.player_output.ui_api import mes
-
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
     current_hp = session.varps.get_varbit(stored_boat_hp_varbit(boat_slot))
     max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
                               boat_type.key, boat_slot).hitpoints
@@ -1911,19 +1926,18 @@ def _handle_manager_repair(session, info, server):
     choice_dialog(session,
                   "Have your boat repaired for 500 coins?",
                   ["Yes.", "Yes, and don't ask again.", "No."],
-                  lambda choice: _repair_callback(session, choice, boat_type, boat_slot, server))
+                  lambda choice: _repair_callback(session, choice, region, boat_type, boat_slot, server))
 
 
-def _repair_callback(session, choice, boat_type, boat_slot, server):
+def _repair_callback(session, choice, region, boat_type, boat_slot, server):
     """Dialog callback for the repair choice."""
-    if choice == 3:  # No
+    if choice not in (1, 2):
         return
 
     from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
 
-    if (getattr(session, "_shipyard_boat_type", None) is not boat_type
-            or getattr(session, "_shipyard_boat_slot", 1) != boat_slot):
+    if not _repair_selection_current(session, region, boat_type, boat_slot):
         return
 
     hp_varbit = stored_boat_hp_varbit(boat_slot)
@@ -1935,12 +1949,12 @@ def _repair_callback(session, choice, boat_type, boat_slot, server):
 
     # Check coins
     backpack = get_inv(session, INV_INVENTORY)
-    if inv_count(backpack, 995) < REPAIR_COST:
+    if inv_count(backpack, OBJ_COINS) < REPAIR_COST:
         mes(session, "You don't have enough coins.")
         return
 
     # Deduct coins
-    inv_remove(backpack, 995, REPAIR_COST)
+    inv_remove(backpack, OBJ_COINS, REPAIR_COST)
     inv_send(session, backpack)
 
     # Track coins lost
@@ -1969,6 +1983,8 @@ def _repair_callback(session, choice, boat_type, boat_slot, server):
 
     # Fade back + second message after 3 ticks
     def _repair_reveal(s):
+        if not _repair_selection_current(s, region, boat_type, boat_slot):
+            return
         from api.player_output.ui_api import mes as _mes, _open_sub as _os
         _if_settext(s, *COMP_FADE_MESSAGE, "")
         _os(s, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,

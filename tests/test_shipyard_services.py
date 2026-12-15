@@ -1,0 +1,175 @@
+"""Synthetic purchases and repair confirmations through the service handlers."""
+
+from contextlib import ExitStack
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
+from content.skills.sailing import sailing_shipyard as shop
+from content.skills.sailing.sailing_defs import (
+    _SLOT_OWNED, boat_slot_varbit, stored_boat_hp_varbit,
+)
+from engine.game.inv import INV_INVENTORY, get_inv
+
+
+class OwnedSlotTests(unittest.TestCase):
+    def test_sparse_ownership_counts_all_occupied_slots(self):
+        self.assertIs(plan_owned_slot([1, 0, 1], 2), SlotRefusal.LIMIT)
+        self.assertEqual(plan_owned_slot([1, 0, 1], 3), 1)
+        self.assertEqual(plan_owned_slot([0, 1, 0], 2), 0)
+        self.assertIs(plan_owned_slot([1, 1], 3), SlotRefusal.FULL)
+        self.assertIs(plan_owned_slot([], 3), SlotRefusal.FULL)
+
+
+class ShipyardServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.model = SimpleNamespace(key="fixture", stats={})
+        self.owned = boat_slot_varbit(2, _SLOT_OWNED)
+        self.hp = stored_boat_hp_varbit(2)
+        self.bits = {self.owned: 1, self.hp: 10, stored_boat_hp_varbit(1): 5}
+        self.varps = {}
+        self.region = object()
+        self.session = SimpleNamespace(
+            username="Fixture", invs={}, _shipyard_active=True,
+            _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
+            _shipyard_region=self.region, open_modal_ifaces=[],
+            stats={shop.STAT_SAILING: (15, 0)},
+            varps=SimpleNamespace(
+                get_varbit=lambda key: self.bits.get(key, 0),
+                set_varbit=self.bits.__setitem__,
+                get_varp=lambda key: self.varps.get(key, 0),
+                set_varp=self.varps.__setitem__,
+            ),
+        )
+        self.server = SimpleNamespace(sailing_hull_keel_definitions=object())
+        self.inventory = get_inv(self.session, INV_INVENTORY)
+        self.inventory[0] = (shop.OBJ_COINS, 2 * shop.REPAIR_COST)
+        stack = self.enterContext(ExitStack())
+        for name in ("_flush_varps", "_if_settext", "_if_sethide", "_if_setevents",
+                     "inv_send", "mes", "run_client_script"):
+            stack.enter_context(patch.object(shop, name))
+        self.queue = stack.enter_context(patch.object(shop, "queue_action"))
+        self.dialog = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        stack.enter_context(patch("api.player_output.ui_api.mes"))
+        self.overlay = stack.enter_context(patch("api.player_output.ui_api._open_sub"))
+        stack.enter_context(patch("api.player_output.output._synth_sound"))
+        self.fitted = stack.enter_context(patch.object(
+            shop, "fitted_hull_keel", return_value=SimpleNamespace(hitpoints=25)))
+        stack.enter_context(patch.object(shop, "_BOAT_STOCK", [(1, 0, 2, 10, 100, "Fixture")]))
+        stack.enter_context(patch("content.skills.sailing.sailing_defs.resolve_boat_type",
+                                  return_value=self.model))
+        stack.enter_context(patch.object(shop, "if_open_main_side_pair",
+            side_effect=lambda session, main, side, **kw:
+                setattr(session, "open_modal_ifaces", [main, side])))
+
+    def open_shop(self):
+        shop._handle_shipwright_buy(self.session, {}, self.server)
+
+    def select(self):
+        shop._handle_omnishop_list_click(self.session, op=1, sub=0)
+
+    def buy(self, op=1):
+        shop._handle_omnishop_buy_button(self.session, shop.COMP_OMNISHOP_BUTTON_1, op=op)
+
+    def confirm(self):
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_called_once()
+        return self.dialog.call_args.args[3]
+
+    def test_sparse_purchase_refuses_at_cap_then_fills_gap(self):
+        self.open_shop()
+        self.select()
+        self.bits[shop._BOAT_OWNED_VBS[3]] = 1
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+        self.session.stats[shop.STAT_SAILING] = (30, 0)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+        self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[0]], 1)
+        self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[3]], 1)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
+
+    def test_purchase_requires_open_modal_valid_selection_op_level_and_funds(self):
+        self.select()
+        self.buy()
+        self.open_shop()
+        self.buy()  # no selection
+        self.select()
+        self.buy(op=2)
+        self.session.stats[shop.STAT_SAILING] = (1, 0)
+        self.buy()
+        self.session.stats[shop.STAT_SAILING] = (15, 0)
+        self.session.open_modal_ifaces = []
+        self.buy()
+        self.open_shop()
+        self.select()
+        shop._handle_omnishop_close(self.session)
+        shop._handle_omnishop_list_click(self.session, op=2, sub=0)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.open_shop()
+        self.select()
+        self.inventory[0] = (shop.OBJ_COINS, 99)
+        self.buy()
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 99))
+        self.assertFalse(self.bits.get(shop._BOAT_OWNED_VBS[0]))
+
+    def test_stale_repair_context_and_invalid_choices_do_not_charge(self):
+        confirm = self.confirm()
+        for choice in (0, 3, 4):
+            confirm(choice)
+        for field, replacement in (
+            ("_shipyard_active", False), ("_shipyard_region", object()),
+            ("_shipyard_boat_type", SimpleNamespace(**vars(self.model))),
+            ("_shipyard_boat_slot", 1),
+        ):
+            with self.subTest(field=field):
+                old = getattr(self.session, field)
+                setattr(self.session, field, replacement)
+                confirm(1)
+                setattr(self.session, field, old)
+        self.bits[self.owned] = 0
+        confirm(2)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST))
+        self.queue.assert_not_called()
+
+    def test_repair_checks_funds_and_current_max_then_charges_once(self):
+        confirm = self.confirm()
+        self.inventory[0] = (shop.OBJ_COINS, shop.REPAIR_COST - 1)
+        confirm(1)
+        self.assertEqual(self.bits[self.hp], 10)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, shop.REPAIR_COST - 1))
+        self.inventory[0] = (shop.OBJ_COINS, 2 * shop.REPAIR_COST)
+        self.fitted.return_value.hitpoints = 30
+        confirm(2)
+        confirm(2)
+        self.assertEqual(self.bits[self.hp], 30)
+        self.assertEqual(self.bits[stored_boat_hp_varbit(1)], 5)
+        self.assertEqual(self.bits[shop.VB_SIDEPANEL_HP], 30)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, shop.REPAIR_COST))
+        self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], shop.REPAIR_COST)
+        self.queue.assert_called_once()
+        reveal = self.queue.call_args.args[2]
+        self.overlay.reset_mock()
+        self.session._shipyard_region = object()
+        reveal(self.session)
+        self.overlay.assert_not_called()
+        self.session._shipyard_region = self.region
+        reveal(self.session)
+        self.overlay.assert_called_once()
+
+    def test_repair_requires_active_owned_selection_before_dialog(self):
+        self.bits[self.owned] = 0
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.bits[self.owned] = 1
+        self.session._shipyard_active = False
+        shop._handle_manager_repair(self.session, {}, self.server)
+        self.dialog.assert_not_called()
+        self.fitted.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
