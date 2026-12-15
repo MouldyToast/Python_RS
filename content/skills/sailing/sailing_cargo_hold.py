@@ -162,62 +162,6 @@ _MODE_COUNTS = {0: 1, 1: 5, 4: 10}
 MODE_X   = 3
 MODE_ALL = 2
 
-# ── Cargo hold loc IDs (resolved multiloc variants) ───────────────
-#   The base locs (60245, 60247, ...) use multivar=sailing_carrying_cargo
-#   which resolves to _no_cargo (op1="Open") or _cargo (op1="Deposit-held").
-#   The dispatcher checks loc_op{N} keyed on loc ID BEFORE falling back
-#   to loc_op{N}_text keyed on op text hash, so registering by ID
-#   ensures we fire instead of door_mechanics (which owns "Open").
-#
-#   All verified from loc.sym; all share category=category_2343.
-CARGO_HOLD_LOC_IDS = [
-    # raft (1x3)
-    60577,  # sailing_boat_cargo_hold_regular_raft_no_cargo
-    60581,  # sailing_boat_cargo_hold_regular_raft_cargo
-    60582,  # sailing_boat_cargo_hold_oak_raft_no_cargo
-    60583,  # sailing_boat_cargo_hold_oak_raft_cargo
-    60584,  # sailing_boat_cargo_hold_teak_raft_no_cargo
-    60586,  # sailing_boat_cargo_hold_teak_raft_cargo
-    60588,  # sailing_boat_cargo_hold_mahogany_raft_no_cargo
-    60590,  # sailing_boat_cargo_hold_mahogany_raft_cargo
-    60592,  # sailing_boat_cargo_hold_camphor_raft_no_cargo
-    60594,  # sailing_boat_cargo_hold_camphor_raft_cargo
-    60596,  # sailing_boat_cargo_hold_ironwood_raft_no_cargo
-    60598,  # sailing_boat_cargo_hold_ironwood_raft_cargo
-    60601,  # sailing_boat_cargo_hold_rosewood_raft_no_cargo
-    60602,  # sailing_boat_cargo_hold_rosewood_raft_cargo
-    # 2x5
-    60603,  # sailing_boat_cargo_hold_regular_2x5_no_cargo
-    60604,  # sailing_boat_cargo_hold_regular_2x5_cargo
-    60605,  # sailing_boat_cargo_hold_oak_2x5_no_cargo
-    60606,  # sailing_boat_cargo_hold_oak_2x5_cargo
-    60607,  # sailing_boat_cargo_hold_teak_2x5_no_cargo
-    60620,  # sailing_boat_cargo_hold_teak_2x5_cargo
-    60621,  # sailing_boat_cargo_hold_mahogany_2x5_no_cargo
-    60622,  # sailing_boat_cargo_hold_mahogany_2x5_cargo
-    60623,  # sailing_boat_cargo_hold_camphor_2x5_no_cargo
-    60624,  # sailing_boat_cargo_hold_camphor_2x5_cargo
-    60625,  # sailing_boat_cargo_hold_ironwood_2x5_no_cargo
-    60626,  # sailing_boat_cargo_hold_ironwood_2x5_cargo
-    60627,  # sailing_boat_cargo_hold_rosewood_2x5_no_cargo
-    60628,  # sailing_boat_cargo_hold_rosewood_2x5_cargo
-    # large
-    60629,  # sailing_boat_cargo_hold_regular_large_no_cargo
-    60630,  # sailing_boat_cargo_hold_regular_large_cargo
-    60631,  # sailing_boat_cargo_hold_oak_large_no_cargo
-    60632,  # sailing_boat_cargo_hold_oak_large_cargo
-    60633,  # sailing_boat_cargo_hold_teak_large_no_cargo
-    60634,  # sailing_boat_cargo_hold_teak_large_cargo
-    60635,  # sailing_boat_cargo_hold_mahogany_large_no_cargo
-    60636,  # sailing_boat_cargo_hold_mahogany_large_cargo
-    60637,  # sailing_boat_cargo_hold_camphor_large_no_cargo
-    60638,  # sailing_boat_cargo_hold_camphor_large_cargo
-    60639,  # sailing_boat_cargo_hold_ironwood_large_no_cargo
-    60640,  # sailing_boat_cargo_hold_ironwood_large_cargo
-    60641,  # sailing_boat_cargo_hold_rosewood_large_no_cargo
-    60642,  # sailing_boat_cargo_hold_rosewood_large_cargo
-]
-
 # Existing reclaim paths only; table 161 owns all item IDs/quantities.
 # TSPS CargoHold.Sailing.js#toolText supplies the presentation grammar.
 # Unlock/ownership and persistent storage need a separate gameplay migration.
@@ -626,7 +570,7 @@ def handle_cargo_hold_open(session, dispatcher, info, server, **_):
     Registered by loc ID (not op text) to avoid collision with
     door_mechanics' "Open" handler.  The _no_cargo variant has
     op1="Open", the _cargo variant has op1="Deposit-held" — both
-    route here and open the same interface.
+    route here; only Open displays the interface.
 
     Gate: player must be aboard (sailing_boat present). The loc is
     inside the entity world, so the click only arrives while riding.
@@ -668,7 +612,7 @@ def register_cargo_hold(bus, server):
     # so registering by ID takes priority over doors.
     _loc_handler = (lambda session, dispatcher, info, _s=server, **kw:
                     handle_cargo_hold_open(session, dispatcher, info, _s))
-    for loc_id in CARGO_HOLD_LOC_IDS:
+    for loc_id in sorted(server.sailing_cargo_hold_loc_ids):
         bus.subscribe("loc_op1", loc_id, _loc_handler)
 
     # Quantity buttons (943:20-24)
@@ -711,6 +655,6 @@ def register_cargo_hold(bus, server):
     on_if_button_id(bus, IF_CARGOHOLD_SIDE, COMP_SIDE_DISMISS[1],
         lambda session, **kw: _on_dismiss_warning(session))
 
-    logger.info(f"Sailing cargo hold: {len(CARGO_HOLD_LOC_IDS)} loc IDs / "
+    logger.info(f"Sailing cargo hold: {len(server.sailing_cargo_hold_loc_ids)} loc IDs / "
                 f"quantity / deposit-all / toggle / tools / deposit / "
                 f"withdraw registered")

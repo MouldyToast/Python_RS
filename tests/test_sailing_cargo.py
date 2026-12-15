@@ -30,7 +30,8 @@ class SailingCargoTests(unittest.TestCase):
             8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
         })
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
-        self.server = SimpleNamespace(sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
+        self.server = SimpleNamespace(sailing_cargo_hold_loc_ids=frozenset({1234, 1235}),
+                                      sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
                                       sailing_port_task_tables=SimpleNamespace(cargo_item_ids=frozenset({32435})),
                                       obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
                                                  995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),

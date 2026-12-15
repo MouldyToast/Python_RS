@@ -6,6 +6,38 @@ from types import MappingProxyType
 INV_CARGO_HOLD = MappingProxyType({slot: 962 + slot for slot in range(1, 6)})
 
 
+def load_cargo_hold_loc_ids(definitions, loc_types, multiloc_table):
+    """Resolve each fitted cargo facility's two packed interaction variants.
+
+    Table 176 provides the placed loc, the shared multiloc index provides
+    the visible loc for each carrying state, and the packed operations
+    distinguish Open and Deposit-held (TSPS CargoHold.Sailing.js).
+    """
+    from api.config import refs
+
+    result = set()
+    for facility in definitions.facilities.values():
+        if facility.cargo_capacity is None:
+            continue
+        for base_id in facility.loc_ids:
+            transform = multiloc_table.get(base_id)
+            if transform is None:
+                raise ValueError(f"Cargo hold {base_id} has no packed multiloc")
+            kind, selector, variants, fallback = transform
+            if (kind != "varbit" or selector != refs.varbits.sailing_carrying_cargo
+                    or set(variants) != {0, 1} or fallback is not None):
+                raise ValueError(f"Cargo hold {base_id} has unexpected carrying-state transforms")
+            for state, op in ((0, "Open"), (1, "Deposit-held")):
+                loc_id = variants[state]
+                definition = loc_types.get(loc_id)
+                if definition is None or definition["ops"].get(1) != op:
+                    raise ValueError(f"Cargo hold {base_id}: loc {loc_id} missing {op} operation")
+                result.add(loc_id)
+    if not result:
+        raise ValueError("No packed cargo hold loc variants")
+    return frozenset(result)
+
+
 def cargo_inventory_id(session):
     return INV_CARGO_HOLD[getattr(session, "sailing_data_slot", 1)]
 

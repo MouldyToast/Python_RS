@@ -871,8 +871,11 @@ class GameServer:
         # Multiloc resolution table — resolves multiloc base locs to
         # their current variant using player varbit/varp values.
         from api.parsers.multiloc_builder import build_multiloc_table
-        self.interactions._multiloc_table = build_multiloc_table(
-            self.entity_defs, self.varbit_store, dumps_path)
+        self.interactions._multiloc_table = build_multiloc_table(self.loc_world.loc_types)
+        from api.sailing.cargo import load_cargo_hold_loc_ids
+        self.sailing_cargo_hold_loc_ids = load_cargo_hold_loc_ids(
+            self.sailing_facility_definitions, self.loc_world.loc_types,
+            self.interactions._multiloc_table)
 
         # Reinit resolver now that entity_defs exists (for npc/obj/loc syms)
         if self.dumps_loader is not None:

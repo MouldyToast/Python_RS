@@ -129,9 +129,8 @@ def decode_locs(data):
 
 def _decode_loc_type(data, selectors=None):
     """
-    Decode a single loc type definition. Returns a dict with
-    collision-relevant fields only:
-      width, length, blockWalk, blockRange, breakRouteFinding
+    Decode collision fields, standard operations and multiloc transforms
+    from the configured revision-243 loc definition.
     """
     # Defaults from rsmod LocTypeBuilder.kt
     width = 1
@@ -140,6 +139,9 @@ def _decode_loc_type(data, selectors=None):
     block_range = True   # DEFAULT_BLOCK_RANGE
     break_route_finding = False
     force_approach_flags = 0
+    name = None
+    ops = {}
+    multiloc = None
 
     pos = 0
     while pos < len(data):
@@ -151,10 +153,9 @@ def _decode_loc_type(data, selectors=None):
             model_id_size = 4 if code in (6, 7) else 2
             pos += count * (model_id_size + (code in (1, 6)))
         elif code == 2:
-            # name: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1  # skip null
+            end = data.index(0, pos)
+            name = data[pos:end].decode("cp1252", errors="replace")
+            pos = end + 1
         elif code == 3:
             # desc: null-terminated string
             while pos < len(data) and data[pos] != 0:
@@ -182,10 +183,11 @@ def _decode_loc_type(data, selectors=None):
         elif code == 29:
             pos += 1  # ambient (signed byte)
         elif 30 <= code < 35:
-            # op[code-30]: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1
+            end = data.index(0, pos)
+            op = data[pos:end].decode("cp1252", errors="replace")
+            if op and op.casefold() != "hidden":
+                ops[code - 29] = op
+            pos = end + 1
         elif code == 39:
             pos += 1  # contrast
         elif code in (40, 41):
@@ -223,18 +225,31 @@ def _decode_loc_type(data, selectors=None):
         elif code == 75:
             pos += 1  # raiseObject
         elif code in (77, 92, 97, 98):
+            # TSPS LocType (62775a1694d0): 97/98 use signed 24-bit
+            # loc IDs; 92/98 have an explicit out-of-range fallback.
+            varbit, varp = struct.unpack_from(">HH", data, pos)
+            pos += 4
+            varbit = None if varbit == 65535 else varbit
+            varp = None if varp == 65535 else varp
             if selectors is not None:
-                varbit, varp = struct.unpack_from(">HH", data, pos)
-                if varbit != 65535:
+                if varbit is not None:
                     selectors[0].add(varbit)
-                elif varp != 65535:
+                elif varp is not None:
                     selectors[1].add(varp)
-            pos += 4  # transformVarbit and transformVarp
             loc_id_size = 3 if code in (97, 98) else 2
-            if code in (92, 98):
-                pos += loc_id_size  # fallback transform
+
+            def transform_id():
+                nonlocal pos
+                value = int.from_bytes(data[pos:pos + loc_id_size], "big",
+                                       signed=loc_id_size == 3)
+                pos += loc_id_size
+                return None if value == (-1 if loc_id_size == 3 else 65535) else value
+
+            fallback = transform_id() if code in (92, 98) else None
             count = data[pos]; pos += 1
-            pos += (count + 1) * loc_id_size
+            variants = tuple(transform_id() for _ in range(count + 1))
+            multiloc = {"varbit": varbit, "varp": varp,
+                        "variants": variants, "fallback": fallback}
         elif code == 78:
             pos += 2 + 1 + 1  # bgsoundSound + range + size
         elif code == 79:
@@ -281,13 +296,14 @@ def _decode_loc_type(data, selectors=None):
         "block_range": block_range,
         "break_route_finding": break_route_finding,
         "force_approach_flags": force_approach_flags,
+        "name": name, "ops": ops, "multiloc": multiloc,
     }
 
 
 def load_loc_types(cache, selectors=None):
     """
     Load all LocType configs from cache archive 2, group 6.
-    Returns {loc_id: {width, length, block_walk, block_range, break_route_finding}}.
+    Returns {loc_id: decoded loc fields}.
     """
     ARCHIVE_CONFIG = 2
     GROUP_LOC = 6
