@@ -66,11 +66,11 @@ COMP_GROUP_SAVE = refs.components.shared_bank_save_button.child                #
 COMP_GROUP_POPUP = refs.components.shared_bank_popup        # shared_bank:popup — overlay anchor
 
 # [clientscript,shared_bank_init] reads all four at onload.  THESE ARE
-# VARPS 261-264 — the same four _refresh_side_ops writes as the
+# VARPS 261-264 — the same four bank_side_ops.refresh_side_ops writes as the
 # bankside extra-op bit masks (VARP_IF1_SPECIAL and friends), reused
 # here with completely different meanings.  Safe only because 724/725
 # replace 12/15 in the modal slots and open_bank re-runs
-# _refresh_side_ops on the way back.  Deliverable 10 must not assume
+# bank_side_ops.refresh_side_ops on the way back.  Deliverable 10 must not assume
 # it owns these.
 VARP_GROUP_COUNT = refs.varps.if1      # %if1 — occupied count in the header
 VARP_GROUP_ACCESS = refs.varps.if2     # %if2 — 0 view / 1 deposit / 2 full

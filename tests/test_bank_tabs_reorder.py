@@ -13,7 +13,7 @@ from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, deposit_box
+from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_send
 from engine.game.item import item_meta, item_stack
@@ -285,16 +285,16 @@ class BankTabsReorderTests(unittest.TestCase):
                     deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
                 self.backpack[0], self.backpack[2] = SWORD, SHARK
                 inv_send(self.player, self.backpack)
-                bank._refresh_side_ops(self.player, self.server)
+                bank_side_ops.refresh_side_ops(self.player, self.server)
                 self.flush()
                 self.drag(comp, comp, 0, 2, obj=1323)
                 self.assertEqual((self.backpack[0], self.backpack[2]), (SHARK, SWORD))
-                self.assertEqual(self.player.varps.get_varp(bank.VARP_IF2_WEAR), 4)
-                self.assertEqual(self.player.varps.get_varp(bank.VARP_IF3_CONSUMABLE), 1)
+                self.assertEqual(self.player.varps.get_varp(bank_side_ops.VARP_IF2_WEAR), 4)
+                self.assertEqual(self.player.varps.get_varp(bank_side_ops.VARP_IF3_CONSUMABLE), 1)
                 self.assertEqual(self.output, [
                     encode_inv_partial(INV_INVENTORY, self.backpack, [0, 2])[:2],
-                    encode_varp(bank.VARP_IF2_WEAR, 4, "")[:2],
-                    encode_varp(bank.VARP_IF3_CONSUMABLE, 1, "")[:2],
+                    encode_varp(bank_side_ops.VARP_IF2_WEAR, 4, "")[:2],
+                    encode_varp(bank_side_ops.VARP_IF3_CONSUMABLE, 1, "")[:2],
                 ])
                 self.output.clear()
                 self.drag(comp, comp, 1, 2)

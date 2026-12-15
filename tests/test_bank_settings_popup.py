@@ -12,7 +12,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
-from content.interfaces.bank import bank, deposit_box, group_storage
+from content.interfaces.bank import bank, bank_side_ops, deposit_box, group_storage
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -131,22 +131,22 @@ class BankSettingsPopupTests(unittest.TestCase):
     def test_sideops_toggle_refreshes_masks_after_setting_write(self):
         self.backpack[0] = (1323, 1)  # wearable
         self.backpack[1] = SHARK     # consumable
-        self.player.varps.set_varp(bank.VARP_IF1_SPECIAL, 16)
-        self.player.varps.set_varp(bank.VARP_IF4_FILL, 32)
+        self.player.varps.set_varp(bank_side_ops.VARP_IF1_SPECIAL, 16)
+        self.player.varps.set_varp(bank_side_ops.VARP_IF4_FILL, 32)
         self.flush()
         parent = self.store.defs[SETTINGS[132]][0]
         # An unrelated toggle must not refresh the stale masks.
         self.click((12, 131))
         self.assert_varp_packets(self.store.defs[SETTINGS[131]][0])
-        self.assertEqual(self.player.varps.get_varp(bank.VARP_IF1_SPECIAL), 16)
+        self.assertEqual(self.player.varps.get_varp(bank_side_ops.VARP_IF1_SPECIAL), 16)
         self.click((12, 132))
-        for varp, value in ((bank.VARP_IF2_WEAR, 1),
-                            (bank.VARP_IF3_CONSUMABLE, 2),
-                            (bank.VARP_IF1_SPECIAL, 0),
-                            (bank.VARP_IF4_FILL, 0)):
+        for varp, value in ((bank_side_ops.VARP_IF2_WEAR, 1),
+                            (bank_side_ops.VARP_IF3_CONSUMABLE, 2),
+                            (bank_side_ops.VARP_IF1_SPECIAL, 0),
+                            (bank_side_ops.VARP_IF4_FILL, 0)):
             self.assertEqual(self.player.varps.get_varp(varp), value)
-        self.assert_varp_packets(parent, bank.VARP_IF2_WEAR, bank.VARP_IF3_CONSUMABLE,
-                                 bank.VARP_IF1_SPECIAL, bank.VARP_IF4_FILL)
+        self.assert_varp_packets(parent, bank_side_ops.VARP_IF2_WEAR, bank_side_ops.VARP_IF3_CONSUMABLE,
+                                 bank_side_ops.VARP_IF1_SPECIAL, bank_side_ops.VARP_IF4_FILL)
         self.click((12, 132))
         self.assert_varp_packets(parent)  # no redundant mask packets
 

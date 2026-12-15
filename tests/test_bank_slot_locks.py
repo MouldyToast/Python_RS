@@ -11,7 +11,7 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, deposit_box, slot_locks
+from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -51,7 +51,9 @@ class BankSlotLocksTests(unittest.TestCase):
         self.enterContext(patch.multiple(
             bank,
             inv_send=self.effects.send, mes=self.effects.message,
-            _refresh_side_ops=self.effects.refresh,
+        ))
+        self.enterContext(patch.multiple(
+            bank_side_ops, refresh_side_ops=self.effects.refresh, inv_send=self.effects.send,
         ))
         self.enterContext(patch.multiple(
             slot_locks, if_open_overlay=self.effects.overlay, run_client_script=self.effects.script,

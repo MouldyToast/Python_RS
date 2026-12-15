@@ -11,7 +11,7 @@ from api.plugins import load_api_plugins
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
-from content.interfaces.bank import (bank, bank_fillers, bank_incinerator,
+from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_looting_bag,
                                     bank_placeholders, bank_settings, bank_storage_popup,
                                     bank_tabs, bank_tutorial, bank_worn, deposit_box,
                                     group_storage, slot_locks)
@@ -70,6 +70,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POTIONSTORE_BUTTON),
             (deposit_box.IFACE_DEPOSITBOX, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE),
             bank.COMP_SIDE_ITEMS,
+            bank_looting_bag.COMP_LOOTINGBAG_ITEMS,
+            (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_BANKALL),
+            (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_DISMISS),
             bank_worn.COMP_SIDE_WORNOPS,
             *((bank.IFACE_BANKMAIN, child) for child in bank_worn.COMP_WORN_SLOTS),
             (bank.IFACE_BANKMAIN, bank_worn.COMP_EXTRA_QUIVER_AMMO),

@@ -203,7 +203,7 @@ def open_deposit_box(session, server, actions):
 
     The extra op on the grid is [proc,bankside_extraop], the same one
     the bankside uses, reading varps 261-264 — which is why
-    _refresh_side_ops runs here too.  bank_depositbox_init's
+    bank_side_ops.refresh_side_ops runs here too.  bank_depositbox_init's
     vartransmit list names if1..if4, so a mask change rebuilds the
     panel on its own.
     """

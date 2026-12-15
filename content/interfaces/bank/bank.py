@@ -79,9 +79,8 @@ from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
 )
 from engine.events.event_bus import EventBus, PluginScript
-from engine.game.inv import (INV_BANK, INV_INVENTORY, INV_LOOTING_BAG,
-                             INV_WORN, _get_inv, get_inv, inv_send,
-                             inv_send_stop)
+from engine.game.inv import (INV_BANK, INV_WORN, _get_inv, get_inv,
+                             inv_send, inv_send_stop)
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (count_dialog,
@@ -92,8 +91,9 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import (bank_fillers, bank_incinerator, bank_placeholders, bank_reorder,
-               bank_settings, bank_storage_popup, bank_tabs, bank_tutorial, bank_worn,
+from . import (bank_fillers, bank_incinerator, bank_looting_bag,
+               bank_placeholders, bank_reorder, bank_settings, bank_side_ops,
+               bank_side_view, bank_storage_popup, bank_tabs, bank_tutorial, bank_worn,
                deposit_box, group_storage, slot_locks)
 from .bank_controls import (
     CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH,
@@ -177,297 +177,6 @@ COMP_QUANTITY = {
 }
 COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
 
-# ── bankside extra ops ────────────────────────────────────────────
-# [proc,bankside_extraop] reads four generic scratch varps.  We drive
-# the wear and consumable masks; the other two are written as 0 so a
-# stale value left by another interface can't surface a phantom op.
-# [proc,bankside_extraop].  if1 is keyed by OBJ TYPE, in a switch_obj;
-# if2/if3/if4 are keyed by SLOT, via testbit(%ifN, $int).  That is why
-# only if1 needs the containers themselves to exist:
-#   if1 bit 0-4  rcu_pouch_small..colossal  -> "Empty"   (10B)
-#   if1 bit 5    coal_bag                   -> "Fill"    (10C)
-# The looting bag is NOT in that switch — it falls to the default
-# branch and takes its op from if3, because obj 11941 has iop1=Open
-# and no param_148, so oc_iop($obj, 1) resolves to "Open".
-VARP_IF1_SPECIAL = refs.varps.if1      # rune pouch / coal bag — lands with 10B/10C
-VARP_IF2_WEAR = refs.varps.if2         # per-slot: oc_iop(obj, param_148)
-VARP_IF3_CONSUMABLE = refs.varps.if3   # per-slot: oc_iop(obj, 1) — eat/drink,
-                            # and "Open" on a container like 11941
-VARP_IF4_FILL = refs.varps.if4         # per-slot: "Fill" — no rsmod equivalent
-
-# ── looting bag (15:5-11) ─────────────────────────────────────────
-# symbols/component.sym.  Only 15:11 needs a grant; 15:6 and 15:8
-# carry events=2 in bankside.if3.
-COMP_LOOTINGBAG_CONTAINER = refs.components.bankside_lootingbag_container.child    # type=layer, hide=yes
-COMP_LOOTINGBAG_BANKALL = refs.components.bankside_lootingbag_bankall.child      # events=2, op1="Deposit loot"
-COMP_LOOTINGBAG_DISMISS = refs.components.bankside_lootingbag_dismiss.child      # events=2, op1="Dismiss"
-COMP_LOOTINGBAG_ITEMS = refs.components.bankside_lootingbag_items # bare layer — no static events
-
-# symbols/varbit.sym; basevar bankcert, bits 1-3.
-#
-# SHARES varp 115 WITH bank_currenttab (bits 4-7) AND
-# bank_withdrawnotes.  flush_changed sends the whole varp, and
-# bankside_init wires if_setonvartransmit("bankside_switchview(...)
-# {bankcert, bank_viewcontainer_obj}", $universe) — so every tab click
-# and note toggle re-runs the view switch against whatever the server
-# holds.  Mirroring is what stops the first tab click after opening the
-# bag from collapsing the panel.  Same clobber as bank_extratab.
-VARBIT_VIEW_CONTAINER = refs.varbits.bank_viewcontainer
-
-# [proc,bankside_switchview]'s branches.
-VIEW_ITEMS = 0
-VIEW_LOOTING_BAG = 1
-VIEW_LEAGUE_SECONDINV = 2       # 10C
-VIEW_RUNE_POUCH = 3             # 10B — 3 and 4 both select it
-VIEW_PREPOT_DEVICE = 5          # 10C
-
-# symbols/varp.sym, type `obj`.  Only read by switchview's prepot and
-# league branches, but it is in the vartransmit list, so it is left at
-# the obj that opened the view for fidelity.
-VARP_VIEW_CONTAINER_OBJ = refs.varps.bank_viewcontainer_obj
-
-# symbols/obj.sym.  iop1=Open, iop2=Check, iop3=Deposit.
-OBJ_LOOTING_BAG = 11941
-
-# ── essence pouches (%if1 bits 0-4) ───────────────────────────────
-# NOT the rune pouch.  These are the Runecrafting essence pouches —
-# dump.obj gives 5509 name="Small pouch", desc="...for storing
-# essence".  The rune pouch is bh_rune_pouch 12791 /
-# divine_rune_pouch 27281 and lives in magic_rune_manager.py.
-#
-# [proc,bankside_extraop] uses %if1 only to swap the op STRING:
-#   $string = oc_param($obj, param_595)     -> "Fill"
-#   if (testbit(%if1, N)) { $string = "Empty"; }
-# Obj 5509 carries param=param_595,Fill, so the bit does not enable
-# the op — it flips Fill to Empty.
-#
-# Bit order is [proc,bankside_extraop]'s case order, and the degraded
-# variants share their parent's bit (its switch lists them in the same
-# case).  dump.varbit for the count varbits; all five are server-owned,
-# so unlike bankcert there is no client write to mirror.
-#                      obj      count varbit  base varp / bits
-_ESSENCE_POUCH_BITS = (
-    (5509,  603),      # rcu_pouch_small      abyssal_pouches1  0-2
-    (5510,  604),      # rcu_pouch_medium     abyssal_pouches1  3-8
-    (5512,  605),      # rcu_pouch_large      abyssal_pouches1  9-17
-    (5514,  606),      # rcu_pouch_giant      abyssal_pouches1  18-29
-    (26784, 13682),    # rcu_pouch_colossal   abyssal_pouches3  0-5
-)
-
-# Degraded variants, mapped to the same bit as their parent —
-# [proc,bankside_extraop] lists each alongside its parent in one case,
-# e.g. `case rcu_pouch_medium, rcu_pouch_medium_degrade`.  Small has no
-# degraded form.
-_ESSENCE_POUCH_DEGRADE = {5511: 5510, 5513: 5512,
-                          5515: 5514, 26786: 26784}
-
-_ESSENCE_POUCH_OBJS = (frozenset(o for o, _ in _ESSENCE_POUCH_BITS)
-                       | frozenset(_ESSENCE_POUCH_DEGRADE))
-
-PARAM_WEAR_OP_INDEX = 148   # dump.param: type=int, default=2
-PARAM_STATIC_EXTRAOP = "param_595"   # type=string, default empty
-
-# rsmod uses content.food || content.potion.  Rev 239 exposes no such
-# content group — categories are fine-grained (category_58 is cooked
-# fish, 51 members; potions are category_69) — so this is derived from
-# the COMPLETE set of distinct iop1 verbs in dump.obj instead.  The
-# client renders oc_iop($obj, 1) regardless, so whatever the bit
-# surfaces is the item's own label.
-#
-# Eat 341, Drink 809, Heal 4 (bandages: Castle Wars / Soul Wars / ToB /
-# VMQ3), Consume 2 (Saradomin's light, Scarred scraps), Chew 1 (rotten
-# onion), Chomp 1 (rotten turnip).  It is a RULE, not a derivation.
-_CONSUME_OPS = frozenset(("eat", "drink", "heal", "consume",
-                          "chew", "chomp"))
-
-
-def _has_wear_op(server, obj_id):
-    """[rsmod setBanksideExtraOps]
-
-        val wearBit = type.wearpos1 != -1
-        if (wearBit) {
-            val i = type.param(params.wear_op_index)
-            if (type.hasInvOp(i)) wearBits = wearBits or (1 shl slot)
-        }
-
-    The wearpos gate is load-bearing.  param_148 defaults to 2, and
-    iop2 is Wear/Wield/Equip on 5278 objs but also "Check steps" on 884
-    clue scrolls, plus Check, Remove-one, Open, Empty.  Without the
-    gate every clue scroll would offer "Check steps" in the bank.
-    """
-    defn = bank_item_forms.objdef(server, obj_id)
-    if defn is None or not defn.raw.get("wearpos"):
-        return False
-    idx = defn.param_int(PARAM_WEAR_OP_INDEX, 2)
-    if idx < 1:
-        return False
-    return bool(defn.raw.get(f"iop{idx}"))
-
-
-def _is_consumable(server, obj_id):
-    """iop1 is a consumption verb.  See _CONSUME_OPS."""
-    defn = bank_item_forms.objdef(server, obj_id)
-    if defn is None:
-        return False
-    return (defn.raw.get("iop1", "").strip().lower() in _CONSUME_OPS)
-
-
-def _has_static_extra_op(server, obj_id):
-    """param_595 — a fixed extra-op string on the obj.  The CS2 keeps
-    it in preference to any computed op, so those slots are skipped.
-    [rsmod: extraOpText.isNotBlank() -> continue]"""
-    defn = bank_item_forms.objdef(server, obj_id)
-    if defn is None:
-        return False
-    return bool(defn.params.get(PARAM_STATIC_EXTRAOP, "").strip())
-
-
-def _refresh_side_ops(session, server):
-    """[rsmod Player.setBanksideExtraOps]
-
-    Recompute the per-slot masks for bankside:items.  Cheap to call —
-    set_varp only marks dirty on an actual change.
-
-    No ordering constraint against inv_send: bankside_init wires
-    if_setonvartransmit over {..., if1, if2, if3, if4, ...}, so any
-    change to these rebuilds the panel by itself.
-    """
-    backpack = _get_inv(session)
-    wear_bits = 0
-    consume_bits = 0
-    for slot in range(backpack.size):
-        entry = backpack[slot]
-        if entry is None:
-            continue
-        obj_id = entry[0]
-        if _has_static_extra_op(server, obj_id):
-            continue
-        if _has_wear_op(server, obj_id):       # wear wins, per rsmod
-            wear_bits |= 1 << slot
-        elif obj_id == OBJ_LOOTING_BAG or _is_consumable(server,
-                                                         obj_id):
-            # if3 renders oc_iop(obj, 1) — "Eat"/"Drink" on a
-            # consumable, "Open" on obj 11941.  One mask, because
-            # [proc,bankside_extraop] makes no distinction: the
-            # looting bag is absent from its switch_obj and takes the
-            # default branch.
-            consume_bits |= 1 << slot
-
-    # if1 is keyed by OBJ TYPE, not by slot — [proc,bankside_extraop]
-    # switches on the obj — so it is computed from the pouch count
-    # varbits rather than from the backpack scan above, and is set
-    # whether or not the pouch is currently held.
-    #
-    # DIVERGENCE: [proc,inventory_op_override] decides the INVENTORY op
-    # with ~script3197(count, capacity, type), which also returns false
-    # when the pouch is full or holds essence the backpack has none of.
-    # The bank's rule is not in the cache.  count > 0 is script3197's
-    # own `count = 0 -> Fill` branch and is the reading that makes the
-    # op useful here: "Empty" whenever there is something to empty.
-    special_bits = 0
-    for bit, (_obj, count_varbit) in enumerate(_ESSENCE_POUCH_BITS):
-        if session.varps.get_varbit(count_varbit) > 0:
-            special_bits |= 1 << bit
-
-    session.varps.set_varp(VARP_IF2_WEAR, wear_bits)
-    session.varps.set_varp(VARP_IF3_CONSUMABLE, consume_bits)
-    session.varps.set_varp(VARP_IF1_SPECIAL, special_bits)
-    # Bit 5 is the coal bag (obj 12019).  Still zero, and not an
-    # oversight: there is NO coal bag container or count anywhere in the
-    # cache — inv.sym, varbit.sym and varp.sym are all empty for it — so
-    # its storage has to be chosen rather than derived.
-    #
-    # if4 stays zeroed too; it is a per-slot "Fill" mask with no rsmod
-    # equivalent and nothing populates it yet.
-    session.varps.set_varp(VARP_IF4_FILL, 0)
-
-def _set_view(session, view, obj_id=0):
-    """Select which bankside container panel is showing.
-    [proc,bankside_switchview]
-
-    Nothing to run — bankside_init wires the switch over
-    {bankcert, bank_viewcontainer_obj}, so writing the varbit IS the
-    switch.  No flush either: unlike shared_bank_init this is a
-    vartransmit hook, not an onload, so it fires whenever the varp
-    lands rather than at a fixed moment.
-    """
-    session.varps.set_varbit(VARBIT_VIEW_CONTAINER, view)
-    session.varps.set_varp(VARP_VIEW_CONTAINER_OBJ, obj_id)
-
-
-def _open_lootingbag_view(session, server, obj_id):
-    """"Open" on a looting bag in the bankside panel.
-
-    The op reaches here because _refresh_side_ops sets the slot's if3
-    bit — [proc,bankside_extraop]'s default branch then renders
-    oc_iop($obj, 1), which for obj 11941 is "Open".  It is the same
-    mask the eat/drink op uses; if3 is not consumable-specific, that is
-    just what it has been used for so far.
-
-    The grant on 15:11 is here rather than in _grant_bank_events
-    because the panel is hidden until now, and re-granting on each open
-    costs one packet against carrying a range for a panel that is
-    usually not visible.
-    """
-    bag = get_inv(session, INV_LOOTING_BAG)
-    _set_view(session, VIEW_LOOTING_BAG, obj_id)
-    if_set_events(session, COMP_LOOTINGBAG_ITEMS, 0, bag.size - 1,
-                  _MASK_LOOTINGBAG_ITEMS)
-    inv_send(session, bag)
-
-
-def _on_lootingbag_dismiss(session, op):
-    """15:8 Dismiss.
-
-    bankside_init binds this client-side —
-    if_setonop("bankside_switchview(event_op, null, ..., 0)",
-    $lootingbag_dismiss) — so the client has already returned to view
-    0.  The component still carries events=2 and the click arrives
-    here; this mirrors it.  Without the mirror the server's bankcert
-    copy keeps bits 1-3 at 1, and the next tab click resends the varp
-    and puts the player back in the bag.
-    """
-    if op != 1:
-        return
-    _set_view(session, VIEW_ITEMS)
-
-
-def _on_lootingbag_deposit(session, server, op):
-    """15:6 "Deposit loot" — the whole bag into the bank.
-
-    Its onop is opsound(event_op, -1), the click sound and nothing
-    else, so the transfer is entirely ours.
-
-    deposit_all() takes a source container and is already the
-    every-occupied-slot path used by "Deposit inventory", so the bag
-    needs no special case — it is a 28-slot container like any other.
-    """
-    if op != 1:
-        return
-    bag = get_inv(session, INV_LOOTING_BAG)
-    deposit_all(session, server, bag)
-    inv_send(session, bag)
-
-
-def _on_lootingbag_op(session, server, op, sub):
-    """Op on 15:11 lootingbag_items — withdraw from the bag.
-
-    [proc,bankside_bag_draw] governs the table.  Registered so the
-    grant added in _open_lootingbag_view has something to answer;
-    unrecognised ops are logged with their number so the table can be
-    corrected from a real click rather than guessed.
-    """
-    bag = get_inv(session, INV_LOOTING_BAG)
-    if not 0 <= sub < bag.size:
-        return
-    if op == _OP_EXAMINE_SIDE:
-        _examine(session, server, bag, sub)
-        return
-    logger.info(f"[{session.username}] looting bag: op {op} sub={sub} "
-                f"— table not yet confirmed against "
-                f"[proc,bankside_bag_draw]")
-
-
 def _grant_bank_events(session, bank, backpack):
     """[rsmod BankOpenScript.setBankIfEvents]
 
@@ -512,7 +221,7 @@ def _send_transfer_feedback(session, server, result, source):
     elif result.refresh_both:
         inv_send(session, result.backpack)
         inv_send(session, result.bank)
-        _refresh_side_ops(session, server)
+        bank_side_ops.refresh_side_ops(session, server)
 
 
 def deposit(session, server, slot, count):
@@ -536,7 +245,7 @@ def _on_deposit_inventory(session, server):
         return
     inv_send(session, backpack)
     inv_send(session, get_inv(session, INV_BANK))
-    _refresh_side_ops(session, server)
+    bank_side_ops.refresh_side_ops(session, server)
 
 
 # Op -> deposit quantity.  [proc,bankside_drawitem], confirmed by the
@@ -570,73 +279,6 @@ def _prompted_withdraw(session, server, slot, amount):
         withdraw(session, server, slot, amount)
 
 
-def _on_side_extra_op(session, server, equip_ctx, slot):
-    """[rsmod BankInvScript.clickBanksideExtraOp]
-
-    rsmod: wearable -> opHeld2(slot), consumable -> opHeld1(slot).
-
-    equip_from_inv is the same entry point the normal inventory "Wear"
-    click uses (combat_plugin -> handle_inventory_click ->
-    equip_from_inv) and calls after_equipment_change itself
-    (combat_equipment_ops.py:210), so appearance, bonuses, combat tab
-    and autocast are all handled.
-
-    The consumable branch is INTENTIONALLY INERT: the op is shown so
-    the menu matches live, but there is no eating system to route to.
-    When one exists, this is the only place that changes — the mask is
-    already correct.  No chat message; a message would imply the game
-    had an opinion.
-    """
-    backpack = _get_inv(session)
-    entry = backpack[slot] if 0 <= slot < backpack.size else None
-    if entry is None:
-        inv_send(session, backpack)      # resync
-        return
-    obj_id = entry[0]
-
-    if _has_wear_op(server, obj_id):
-        if equip_ctx is None:
-            logger.warning(f"[{session.username}] bank extra op: no "
-                           f"EquipCtx — cannot equip")
-            return
-        from api.inv_plugin.combat_equipment_ops import equip_from_inv
-        equip_from_inv(equip_ctx, session, slot)
-        # rsmod re-runs setBanksideExtraOps after a successful equip.
-        _refresh_side_ops(session, server)
-        return
-
-    if obj_id == OBJ_LOOTING_BAG:
-        _open_lootingbag_view(session, server, obj_id)
-        return
-
-    if obj_id in _ESSENCE_POUCH_OBJS:
-        # INTENTIONALLY INERT, on the same grounds as the consumable
-        # branch below.  Filling and emptying an essence pouch is a
-        # Runecrafting feature — its own degradation curve, essence
-        # types and level-gated capacity, reachable from the inventory
-        # via iop1/iop3 with no bank involved.  rsmod models the
-        # bankside extra op as a shortcut to the item's own held op
-        # (clickBanksideExtraOp -> opHeld1/opHeld2), so when a pouch
-        # system exists this becomes a call into it and nothing else
-        # here changes.
-        #
-        # The bit set in _refresh_side_ops is what makes the menu
-        # correct in the meantime: "Empty" on a pouch with contents,
-        # "Fill" on an empty one.  No chat message — a message would
-        # imply the game had an opinion.
-        base = _ESSENCE_POUCH_DEGRADE.get(obj_id, obj_id)
-        logger.info(f"[{session.username}] bank extra op: essence "
-                    f"pouch obj {obj_id} (base {base}) slot {slot} — "
-                    f"no pouch system, op shown for parity only")
-        return
-
-    if _is_consumable(server, obj_id):
-        logger.info(f"[{session.username}] bank extra op: consume "
-                    f"obj {obj_id} slot {slot} — no eating system, "
-                    f"op shown for parity only")
-        return
-
-
 def _on_side_op(session, server, equip_ctx, op, sub):
     """[rsmod BankInvScript.sideInvOp]"""
     if op == _OP_EXAMINE_SIDE:
@@ -661,7 +303,7 @@ def _on_side_op(session, server, equip_ctx, op, sub):
                          _prompted_deposit(_s, _sv, _slot, n))
         return
     if op == 9:                       # the extra op — Wear / Eat / Drink
-        _on_side_extra_op(session, server, equip_ctx, sub)
+        bank_side_ops.on_side_extra_op(session, server, equip_ctx, sub)
         return
     count = _DEPOSIT_FIXED.get(op)
     if count is None:
@@ -835,14 +477,14 @@ def open_bank(session, server):
     # Same trap as CS2 3413 in bank_tutorial._tutorial_show_page and %if1..%if4 in
     # open_group_storage.  Any varp an onload hook reads has to be on
     # the wire before IF_OPENSUB.
-    _set_view(session, VIEW_ITEMS)
+    bank_side_view.set_view(session, bank_side_view.VIEW_ITEMS)
     _flush_varps(session)
     # transparency -2, NOT the -1 default — see the module docstring.
     if_open_main_side_pair(session, IFACE_BANKMAIN, IFACE_BANKSIDE,
                            colour=-1, transparency=-2)
     _grant_bank_events(session, bank, backpack)
     _send_capacity(session)
-    _refresh_side_ops(session, server)
+    bank_side_ops.refresh_side_ops(session, server)
     # rsmod queues this a tick after opening (BankOpenScript.kt:82,
     # queue(bank_compress, 1)) to escape the interface-open protected
     # access; nothing here needs that, so it runs inline — before the
@@ -880,13 +522,6 @@ def _on_bank_close(session):
     bank_tutorial.on_bank_closed(session)
 
 
-# Ops 1-8 plus Examine, matching the other side grids.  The exact
-# table is [proc,bankside_bag_draw]'s and is not yet confirmed against
-# a live click — _on_lootingbag_op logs anything it does not know, so
-# the first real right-click settles it.
-_MASK_LOOTINGBAG_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 10)
-                          | IfEvent.Depth1)
-
 def _deposit_box_actions():
     """Bind the existing shared operations without a reverse interface import."""
     return deposit_box.DepositBoxActions(
@@ -894,13 +529,13 @@ def _deposit_box_actions():
         deposit_inventory=_on_deposit_inventory,
         deposit_worn=partial(bank_worn.on_deposit_worn, deposit_all=deposit_all),
         worn_slot_op=partial(bank_worn.on_worn_slot_op,
-                             refresh_side_ops=_refresh_side_ops),
-        side_extra_op=_on_side_extra_op,
-        refresh_side_ops=_refresh_side_ops,
+                             refresh_side_ops=bank_side_ops.refresh_side_ops),
+        side_extra_op=bank_side_ops.on_side_extra_op,
+        refresh_side_ops=bank_side_ops.refresh_side_ops,
         drag_side_grid=partial(bank_reorder.on_drag_side_grid,
-                               refresh_side_ops=_refresh_side_ops),
+                               refresh_side_ops=bank_side_ops.refresh_side_ops),
         setting_toggle=partial(bank_settings.on_setting_toggle,
-                               refresh_side_ops=_refresh_side_ops),
+                               refresh_side_ops=bank_side_ops.refresh_side_ops),
     )
 
 
@@ -955,14 +590,14 @@ class BankOpenScript(PluginScript):
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_NOTE,
                         lambda session, **_: _on_note_toggle(session))
 
-        bank_settings.register_handlers(bus, server, _refresh_side_ops)
+        bank_settings.register_handlers(bus, server, bank_side_ops.refresh_side_ops)
 
         bank_placeholders.register_handlers(bus, server)
         slot_locks.register_handlers(bus, COMP_POPUP)
 
         bank_tabs.register_handlers(bus, server)
 
-        bank_reorder.register_handlers(bus, server, _refresh_side_ops)
+        bank_reorder.register_handlers(bus, server, bank_side_ops.refresh_side_ops)
 
         # Swap/insert toggle.  events=2 in bankmain.if3 — no grant.
         on_if_button_id(bus, IFACE_BANKMAIN, COMP_SWAP_INSERT,
@@ -970,8 +605,8 @@ class BankOpenScript(PluginScript):
                             _on_swap_insert_toggle(session, op))
 
         bank_worn.register_handlers(bus, server, equip_ctx, deposit=deposit,
-                                    refresh_side_ops=_refresh_side_ops)
-        bank_reorder.register_worn_handler(bus, server, _refresh_side_ops)
+                                    refresh_side_ops=bank_side_ops.refresh_side_ops)
+        bank_reorder.register_worn_handler(bus, server, bank_side_ops.refresh_side_ops)
 
         bank_fillers.register_handlers(bus, server)
 
@@ -992,18 +627,7 @@ class BankOpenScript(PluginScript):
         bank_worn.register_deposit_handler(bus, server, equip_ctx,
                                            deposit_all=deposit_all)
 
-        # ── looting bag (15:5-11) ────────────────────────────────
-        # 15:6 and 15:8 carry events=2 in bankside.if3; 15:11 is
-        # granted in _open_lootingbag_view, when the panel is shown.
-        on_if_button_id(bus, IFACE_BANKSIDE, COMP_LOOTINGBAG_BANKALL,
-                        lambda session, op=1, _s=server, **_:
-                            _on_lootingbag_deposit(session, _s, op))
-        on_if_button_id(bus, IFACE_BANKSIDE, COMP_LOOTINGBAG_DISMISS,
-                        lambda session, op=1, **_:
-                            _on_lootingbag_dismiss(session, op))
-        on_if_button_id(bus, IFACE_BANKSIDE, COMP_LOOTINGBAG_ITEMS[1],
-                        lambda session, op=1, sub=-1, _s=server, **_:
-                            _on_lootingbag_op(session, _s, op, sub))
+        bank_looting_bag.register_handlers(bus, server, deposit_all=deposit_all)
 
         # ── storage popup tab + tutorial ─────────────────────────
         # Preserve the original order; the tutorial owns its button
@@ -1020,4 +644,4 @@ class BankOpenScript(PluginScript):
                     "deposit on 15:3, withdraw on 12:12 "
                     f"(examine op {OP_EXAMINE_BANK}, confirmed by "
                     f"click); side-op masks on varps "
-                    f"{VARP_IF2_WEAR}/{VARP_IF3_CONSUMABLE}")
+                    f"{bank_side_ops.VARP_IF2_WEAR}/{bank_side_ops.VARP_IF3_CONSUMABLE}")

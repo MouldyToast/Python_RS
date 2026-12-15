@@ -12,7 +12,7 @@ from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, bank_reorder, bank_worn, deposit_box, slot_locks
+from content.interfaces.bank import bank, bank_side_ops, bank_controls, bank_reorder, bank_worn, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
@@ -54,7 +54,9 @@ class DepositBoxInterfaceTests(unittest.TestCase):
         self.effects = Mock()
         self.enterContext(patch.multiple(
             bank, inv_send=self.effects.send, mes=self.effects.message,
-            _refresh_side_ops=self.effects.refresh,
+        ))
+        self.enterContext(patch.multiple(
+            bank_side_ops, refresh_side_ops=self.effects.refresh, inv_send=self.effects.send,
         ))
         self.enterContext(patch.multiple(
             bank_worn, inv_send=self.effects.send, mes=self.effects.message,

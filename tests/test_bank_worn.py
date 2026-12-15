@@ -34,7 +34,8 @@ QUIVER = (12, 119)
 BULK = (12, 49)
 
 
-class BankWornTests(unittest.TestCase):
+class BankEquipmentFixture:
+    """Revision-243 real input/output fixture shared with bankside tests."""
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
@@ -86,6 +87,8 @@ class BankWornTests(unittest.TestCase):
         self.assertTrue(self.bus.contains("if_button", (component[0] << 16) | component[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *component, op, sub)
 
+
+class BankWornTests(BankEquipmentFixture, unittest.TestCase):
     def bonus_packet(self):
         # Retain the existing source-to-destination mapping, including
         # the equipment interface's historical range/magic defence mapping.
