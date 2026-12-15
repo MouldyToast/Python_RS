@@ -35,6 +35,7 @@ logger = logging.getLogger("rsprox.sailing.charting")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
+from api.sailing.ride_context import RideContext
 from content.skills.sailing.sailing_charting_defs import (
     SEA_CHART_TASKS,
     CHART_TYPE_NAMES,
@@ -546,37 +547,51 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, **_):
         mes(session, "You have already charted this.")
         return
 
-    # Check if aboard — helm release + 1-tick delay before completion
-    aboard = getattr(session, "worldentity_ride", None) is not None
-    if aboard:
-        from content.skills.sailing.sailing_spyglass import (
-            release_helm_for_charting,
-        )
-        from content.skills.sailing.sailing_defs import (
-            VB_BOAT_FACILITY_LOCKEDIN,
-        )
-        from engine.game.player_queue import queue_action
+    _start_chart_completion(session, task_id, px, pz)
 
-        # Only do full helm release if actually navigating
-        if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0:
-            release_helm_for_charting(session)
-        else:
-            # Not navigating but aboard — still set busy
-            from api.player_output.output import _flush_varps
-            session.varps.set_varbit(refs.varbits.busy, 1)  # VB_BUSY
-            _flush_varps(session)
 
-        # Completion fires next tick when aboard
-        _tid = task_id
-        _px, _pz = px, pz
-        def _deferred_complete(s):
-            _complete_chart_task(s, _tid, loc_x=_px, loc_z=_pz)
-            s.varps.set_varbit(refs.varbits.busy, 0)  # VB_BUSY = 0
-            from api.player_output.output import _flush_varps
-            _flush_varps(s)
-        queue_action(session, 1, _deferred_complete)
-    else:
+def _start_chart_completion(session, task_id, px, pz):
+    from api.player_output.output import _flush_varps
+    from content.skills.sailing.sailing_defs import VB_BOAT_FACILITY_LOCKEDIN
+    from content.skills.sailing.sailing_spyglass import release_helm_for_charting
+    from engine.game.player_queue import queue_action
+
+    if session.varps.get_varbit(refs.varbits.busy):
+        return
+    if getattr(session, "worldentity_ride", None) is None:
         _complete_chart_task(session, task_id, loc_x=px, loc_z=pz)
+        return
+
+    context = RideContext.capture(session)
+    if context is None or getattr(session, "_chart_completion", None) is not None:
+        return
+    session._chart_completion = token = object()
+
+    if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN):
+        release_helm_for_charting(session)
+    else:
+        session.varps.set_varbit(refs.varbits.busy, 1)
+        _flush_varps(session)
+
+    def complete(s):
+        if getattr(s, "_chart_completion", None) is not token:
+            return
+        s._chart_completion = None
+        try:
+            if context.matches(s):
+                _complete_chart_task(s, task_id, loc_x=px, loc_z=pz)
+        finally:
+            s.varps.set_varbit(refs.varbits.busy, 0)
+            _flush_varps(s)
+
+    queue_action(session, 1, complete)
+
+
+def cancel_charting_for_save(session):
+    """Discard an uncommitted one-tick action without persisting its busy flag."""
+    if getattr(session, "_chart_completion", None) is not None:
+        session._chart_completion = None
+        session.varps.set_varbit(refs.varbits.busy, 0)
 
 
 # ── NPC interaction handlers ─────────────────────────────────────
@@ -608,33 +623,7 @@ def _on_chart_npc_click(session, dispatcher=None, info=None, **_):
         mes(session, "You have already charted this.")
         return
 
-    aboard = getattr(session, "worldentity_ride", None) is not None
-    if aboard:
-        from content.skills.sailing.sailing_spyglass import (
-            release_helm_for_charting,
-        )
-        from content.skills.sailing.sailing_defs import (
-            VB_BOAT_FACILITY_LOCKEDIN,
-        )
-        from engine.game.player_queue import queue_action
-
-        if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0:
-            release_helm_for_charting(session)
-        else:
-            from api.player_output.output import _flush_varps
-            session.varps.set_varbit(refs.varbits.busy, 1)
-            _flush_varps(session)
-
-        _tid = task_id
-        _px, _pz = px, pz
-        def _deferred_complete(s):
-            _complete_chart_task(s, _tid, loc_x=_px, loc_z=_pz)
-            s.varps.set_varbit(refs.varbits.busy, 0)
-            from api.player_output.output import _flush_varps
-            _flush_varps(s)
-        queue_action(session, 1, _deferred_complete)
-    else:
-        _complete_chart_task(session, task_id, loc_x=px, loc_z=pz)
+    _start_chart_completion(session, task_id, px, pz)
 
 
 # ═══════════════════════════════════════════════════════════════════

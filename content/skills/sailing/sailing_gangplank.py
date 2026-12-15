@@ -926,6 +926,11 @@ class SailingPersistence(PersistenceSegment):
 
     def save(self, session):
         from api.sailing.static_ships import leave
+        from content.skills.sailing.sailing_charting import cancel_charting_for_save
+        from content.skills.sailing.sailing_spyglass import cancel_spyglass_for_save
+
+        cancel_charting_for_save(session)
+        cancel_spyglass_for_save(session)
         leave(session, saving=True)
         if getattr(session, "sailing_guest_boat", None) is not None:
             destination = session.sailing_return_coords

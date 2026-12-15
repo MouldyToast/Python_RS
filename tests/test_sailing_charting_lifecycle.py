@@ -1,0 +1,166 @@
+"""Synthetic charting actions and cutscene lifecycle regression coverage."""
+
+import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from api.sailing.ride_context import RideContext
+from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
+from content.skills.sailing.sailing_gangplank import SailingPersistence
+
+
+class ChartingLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.record = SimpleNamespace(allocation=object())
+        self.records = {9: self.record}
+        self.bits = {spy.VB_FOV_CLAMP: 2, spy.VB_ROOFTOP_OVERRIDE: 1}
+        self.varps = {spy.VP_OPT_AREASOUNDS_OVERRIDE: 42}
+        self.session = SimpleNamespace(
+            username="Fixture", worldentity_ride=(9, 100, 200, 0),
+            player_info_state=Mock(), stats={spy.STAT_SAILING: (30, 0)},
+            varps=SimpleNamespace(get_varbit=lambda key: self.bits.get(key, 0),
+                                  set_varbit=self.bits.__setitem__,
+                                  get_varp=lambda key: self.varps.get(key, 0),
+                                  set_varp=self.varps.__setitem__))
+        self.task = (1000, "G", 1, 1, (100, 200), 1, 10)
+        self.stack = self.enterContext(ExitStack())
+        self.stack.enter_context(patch("api.sailing.boat_manager._live_boats", self.records))
+        self.stack.enter_context(patch("api.player_output.output._flush_varps"))
+        self.complete = self.stack.enter_context(patch.object(chart, "_complete_chart_task"))
+        self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
+        self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
+        self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
+        self.stack.enter_context(patch.object(spy, "get_spyglass_camera", return_value=(1, 2, 3, 4, 5, 6)))
+        for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "_if_set_hide",
+                     "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
+                     "_cam_shake_reset", "_cam_reset", "_cam_unlock",
+                     "_close_cutscene_tabs", "_minimap_toggle", "mes"):
+            self.stack.enter_context(patch.object(spy, name))
+        self.restore_tabs = self.stack.enter_context(patch.object(spy, "_reopen_all_tabs"))
+        self.hide = self.stack.enter_context(patch.object(spy, "_hide_ops"))
+        self.close = self.stack.enter_context(patch.object(spy, "_if_close"))
+
+    def chart_start(self):
+        chart._start_chart_completion(self.session, 10, 100, 200)
+        return self.chart_queue.call_args.args[2]
+
+    def spy_start(self):
+        spy._on_spyglass_use(self.session)
+        self.assertIsNotNone(self.session._spyglass_sequence)
+        return self.spy_queue.call_args.args[2]
+
+    def advance(self):
+        callback = self.spy_queue.call_args.args[2]
+        callback(self.session)
+
+    def enter_cutscene(self):
+        self.spy_start()
+        for _ in range(3):
+            self.advance()
+        self.assertTrue(self.session._spyglass_sequence.entered)
+
+    def test_ride_context_rejects_recycled_index_and_changed_level(self):
+        context = RideContext.capture(self.session)
+        self.assertTrue(context.matches(self.session))
+        self.session.worldentity_ride = (9, 101, 200, 1)
+        self.assertFalse(context.matches(self.session))
+        self.session.worldentity_ride = (9, 101, 200, 0)
+        self.records[9] = SimpleNamespace(allocation=object())
+        self.assertFalse(context.matches(self.session))
+
+    def test_loc_and_npc_handlers_use_the_same_guard(self):
+        with (patch.object(chart, "tasks_by_loc", return_value=[10]),
+              patch.object(chart, "tasks_by_npc", return_value=[10]),
+              patch.object(chart, "get_task", return_value=self.task)):
+            chart._on_chart_loc_click(self.session, info={"id": 1, "x": 100, "z": 200})
+            callback = self.chart_queue.call_args.args[2]
+            chart._on_chart_npc_click(self.session, info={"id": 2, "x": 100, "z": 200})
+            self.chart_queue.assert_called_once()
+            callback(self.session)
+            self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
+            chart._on_chart_npc_click(self.session, info={"id": 2, "x": 100, "z": 200})
+            self.assertEqual(self.chart_queue.call_count, 2)
+            self.session.worldentity_ride = None
+            self.chart_queue.call_args.args[2](self.session)
+            self.complete.assert_called_once()
+
+    def test_deferred_charting_is_consume_once(self):
+        callback = self.chart_start()
+        callback(self.session)
+        callback(self.session)
+        self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+
+    def test_deferred_charting_rejects_deck_transfer(self):
+        callback = self.chart_start()
+        self.records[9] = SimpleNamespace(allocation=object())
+        callback(self.session)
+        self.complete.assert_not_called()
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+
+    def test_cancelled_charting_does_not_consume_a_new_action(self):
+        old = self.chart_start()
+        chart.cancel_charting_for_save(self.session)
+        current = self.chart_start()
+        old(self.session)
+        self.complete.assert_not_called()
+        self.assertEqual(self.bits[spy.VB_BUSY], 1)
+        current(self.session)
+        self.complete.assert_called_once()
+
+    def test_spyglass_full_sequence_restores_original_settings_and_commits_once(self):
+        self.spy_start()
+        for _ in range(9):
+            self.advance()
+        # Tick 27 has restored settings; tick 29 commits.
+        last = self.spy_queue.call_args.args[2]
+        last(self.session)
+        last(self.session)
+        self.complete.assert_called_once_with(self.session, 10, loc_x=100, loc_z=200)
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_FOV_CLAMP], 2)
+        self.assertEqual(self.bits[spy.VB_ROOFTOP_OVERRIDE], 1)
+        self.assertEqual(self.varps[spy.VP_OPT_AREASOUNDS_OVERRIDE], 42)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_called_once()
+        self.close.assert_called_once()
+
+    def test_spyglass_aborts_after_ride_changes_mid_cutscene(self):
+        self.enter_cutscene()
+        self.session.worldentity_ride = None
+        self.advance()
+        self.complete.assert_not_called()
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_CUTSCENE_STATUS], 0)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_called_once()
+        self.hide.assert_called_with(self.session, False)
+        self.close.assert_called_once()
+
+    def test_spyglass_aborts_if_hull_moves_out_of_original_range(self):
+        self.spy_start()
+        self.session.worldentity_ride = (9, 121, 200, 0)
+        self.advance()
+        self.complete.assert_not_called()
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_not_called()
+
+    def test_spyglass_save_restores_cutscene_flags_without_packets(self):
+        self.enter_cutscene()
+        self.assertEqual(self.bits[spy.VB_CUTSCENE_STATUS], 1)
+        pending = self.spy_queue.call_args.args[2]
+        SailingPersistence().save(self.session)
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_CUTSCENE_STATUS], 0)
+        self.assertEqual(self.bits[spy.VB_FOV_CLAMP], 2)
+        self.assertEqual(self.varps[spy.VP_OPT_AREASOUNDS_OVERRIDE], 42)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_not_called()
+        pending(self.session)
+        self.complete.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
