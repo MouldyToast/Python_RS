@@ -16,21 +16,7 @@ Capture source: boat_customise_teleport.txt (rev-239, Port Sarim)
 
 Install: content/skills/sailing/sailing_shipyard.py
 
-Set these varbits to 1 to unlock everything:
-
-Varbit	Unlocks
-19544	Salvaging station
-19545	Gale catcher
-19546	Eternal brazier
-19547	Dragon salvaging hook
-19548	Rosewood cargo hold
-19549	Dragon cannon
-19550	Rosewood hull
-19551	Rosewood sail
-19552	Dragon tiller
-19553	Dragon keel
-20227	Ballistic attractor
-13318	Bosun's workbench
+Schematic unlock gates are the packed CS2 9078 rows; learned through Read.
 """
 
 import logging
@@ -56,6 +42,7 @@ from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
+from api.sailing.workbench_definitions import has_build_tools
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
 from api.sailing.sailing_state import (
     BOAT_SLOT_COUNT, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE,
@@ -270,7 +257,6 @@ def _boat_stock(session):
 
 
 OBJ_COINS                   = 995
-OBJ_ETERNAL_BRAZIER_SCHEMATIC = 32403
 SYNTH_READ_SCHEMATIC         = 2655
 
 SYNTH_BUILD                 = 938
@@ -632,6 +618,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     """
     from api.player_output.interfaces import IfEvent
 
+    session._shipyard_pending_build = None
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
     _set_varp(session, VP_CUST_BOAT,
               server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]].row_id)
@@ -704,7 +691,10 @@ def _handle_placeholder_click(session, info, server):
     _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
 
     def _set_busy(s):
-        if _facility_edit_current(s, edit, server):
+        if (_facility_edit_current(s, edit, server)
+                and IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
+                and s.varps.get_varbit(VB_CUST_TYPE) == 1
+                and s.varps.get_varbit(VB_CUST_HOTSPOT_ID) == edit.index):
             _set_varbit(s, VB_BUSY, 1)
             _flush_varps(s)
     queue_action(session, 1, _set_busy)
@@ -721,29 +711,33 @@ def _handle_schematics_open(session, info, server):
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None:
+    if boat_type is None or not owns_slot(session, boat_slot):
         return
 
     _open_customisation(session, boat_type, boat_slot, 0, 0, server)
 
     def _set_busy(s):
-        _set_varbit(s, VB_BUSY, 1)
-        _flush_varps(s)
+        if (IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
+                and s.varps.get_varbit(VB_CUST_TYPE) == 0
+                and s.varps.get_varbit(VB_CUST_BOAT_SLOT) == boat_slot):
+            _set_varbit(s, VB_BUSY, 1)
+            _flush_varps(s)
     queue_action(session, 1, _set_busy)
 
     logger.info(f"[{session.username}] SHIPYARD: customisation "
                 f"interface opened (boat slot {boat_slot})")
 
 
-def _read_brazier_schematic(session, slot, **_):
+def _read_schematic(session, slot, *, schematic, **_):
     from api.player_output.dialogs import item_statement
     from api.player_output.output import _synth_sound
 
-    if session.varps.get_varbit(VB_BUSY):
+    if (session.varps.get_varbit(VB_BUSY) or getattr(session, "open_modal_ifaces", ())
+            or any(getattr(session, attr, None) is not None for attr in
+                   ("pending_head_dialogue", "pending_item_statement", "pending_choice_input", "pending_mesbox_callback"))):
         return
     backpack = get_inv(session, INV_INVENTORY)
-    learned = refs.varbits.lost_schematic_eternal_brazier
-    result = learn_from_item(backpack, slot, OBJ_ETERNAL_BRAZIER_SCHEMATIC, learned,
+    result = learn_from_item(backpack, slot, schematic.item_id, schematic.learned_varbit,
                              session.varps.get_varbit, session.varps.set_varbit)
     if result is LearnResult.INVALID_ITEM:
         return
@@ -754,8 +748,8 @@ def _read_brazier_schematic(session, slot, **_):
     _flush_varps(session)
     inv_send(session, backpack)
     _synth_sound(session, SYNTH_READ_SCHEMATIC)
-    item_statement(session, OBJ_ETERNAL_BRAZIER_SCHEMATIC, "You read the schematic. It details how to build "
-                   "<col=000080>eternal braziers<col=000000> on boats. You take in everything "
+    item_statement(session, schematic.item_id, "You read the schematic. It details how to build "
+                   f"<col=000080>{schematic.part}<col=000000> on boats. You take in everything "
                    "the schematic covers and then discard it.", announce=False)
 
 
@@ -796,15 +790,21 @@ def _facility_edit_current(session, edit, server):
                                                 current.original_value)
 
 
-def _build_requirement_refusal(session, requirements, inventory, material_message):
-    # Follow the existing current-level convention while checking explicit
-    # unlock keys and aggregated material requirements in one place.
-    stats = getattr(session, "stats", {})
-    refusal = requirements.refusal(lambda skill: stats.get(skill, (0,))[0],
+def _build_requirement_refusal(session, requirements, inventory, material_message, *, already_fitted=False):
+    # TSPS Shipyard.refusal uses getMaxLevel, not temporary boosts/drains.
+    stats = getattr(session, "stats", {}) or {}
+
+    def base_level(skill):
+        xp = stats.get(skill, (0, 0))[1] // 100
+        return next((level for level in range(99, 0, -1) if xp >= xp_for_level(level)), 0)
+
+    refusal = requirements.refusal(base_level,
                                   session.varps.get_varbit,
                                   lambda item_id: inv_count(inventory, item_id))
     if refusal is BuildRefusal.LOCKED:
         return "You need to find and read the relevant schematic before you can build that."
+    if already_fitted:
+        return "Your boat already has that."
     if refusal is BuildRefusal.LEVEL:
         sailing, construction = (minimum for _, minimum in requirements.levels)
         return f"You need a Sailing level of {sailing} and a Construction level of {construction} to build that."
@@ -813,70 +813,108 @@ def _build_requirement_refusal(session, requirements, inventory, material_messag
     return None
 
 
+def _cancel_pending_facility_build(session, **_):
+    if getattr(session, "_shipyard_pending_build", None) is not None:
+        session._shipyard_pending_build = None
+        _set_varbit(session, VB_BUSY, 0)
+        _flush_varps(session)
+
+
+def _facility_refusal(session, edit, option_index, facility, server):
+    if not has_build_tools(session, server.sailing_content.workbench):
+        return "tools"
+    refusal = _build_requirement_refusal(
+        session, facility.build_requirements, get_inv(session, INV_INVENTORY),
+        "You don't have the materials needed to build that.",
+        already_fitted=edit.original_value == option_index + 1)
+    if refusal:
+        return refusal
+    return server.sailing_content.facilities.build_limit_refusal(
+        session.varps, edit.model.key, edit.slot, edit.index, facility)
+
+
+def _facility_tools_box(session, edit, server):
+    from api.player_output.dialogs import double_item_statement
+    from api.player_output.ui_api import close_modals
+
+    close_modals(session)
+    session.open_modal_ifaces = []
+    _handle_customisation_close(session)
+
+    def reopen():
+        position = (session.cur_x, session.cur_z, session.cur_level)
+
+        def next_tick(s):
+            if (_facility_edit_current(s, edit, server)
+                    and edit.region.contains(s.cur_x, s.cur_z)
+                    and (s.cur_x, s.cur_z, s.cur_level) == position
+                    and not getattr(s, "open_modal_ifaces", ())):
+                _open_customisation(s, edit.model, edit.slot, edit.index, 1, server)
+        queue_action(session, 1, next_tick)
+
+    # These tool IDs are members of the packed workbench tool sets.
+    double_item_statement(session, 8794, 2347,
+                          "You need a saw and a hammer in order to build a<br>facility.", reopen)
+
+
 def _handle_facility_build_trigger(session, info, server):
-    """Revision 243 IF_SCRIPT_TRIGGER packet handler.
-    Routes 939:17 triggers to the facility build flow.
-    Trigger args are (dbrow_id, flag) encoded as gVarInt2s."""
-    iface, comp = info["interface_id"], info["component_id"]
-
-    if iface != 939 or comp != 17:
+    """Route revision-243 939:17 Build only for the currently open selection."""
+    if (info["interface_id"], info["component_id"]) != (IF_CUSTOMISATION, 17):
         return
-
-    if not getattr(session, "_shipyard_active", False):
+    if (not getattr(session, "_shipyard_active", False)
+            or IF_CUSTOMISATION not in getattr(session, "open_modal_ifaces", ())
+            or getattr(session, "_shipyard_pending_build", None) is not None):
         return
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None:
+    boat_slot = getattr(session, "_shipyard_boat_slot", None)
+    if (boat_type is None or not owns_slot(session, boat_slot)
+            or session.varps.get_varbit(VB_CUST_BOAT_SLOT) != boat_slot):
+        return
+    trigger_args = info.get("trigger_args", [])
+    if not trigger_args:
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
+        return
+    row = trigger_args[0]
+    mode = session.varps.get_varbit(VB_CUST_TYPE)
+    if mode == 0:
+        if not _try_build_part(session, boat_type, boat_slot, row, server):
+            run_client_script(session, CS2_CUSTOMISATION_INIT)
+        return
+    if mode != 1:
         return
 
     hotspot = session.varps.get_varbit(VB_CUST_HOTSPOT_ID)
-    if hotspot < 0 or hotspot > 12:
-        return
-
-    trigger_args = info.get("trigger_args", [])
-    if not trigger_args:
-        logger.warning(f"[{session.username}] SHIPYARD: build trigger "
-                       f"with no trigger args")
-        return
-    dbrow_id = trigger_args[0]
-    if (session.varps.get_varbit(VB_CUST_TYPE) == 0
-            and IF_CUSTOMISATION in getattr(session, "open_modal_ifaces", ())
-            and _try_build_part(session, boat_type, boat_slot, dbrow_id, server)):
-        return
-
     edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot, server)
-    if edit is None:
+    if edit is None or not edit.region.contains(session.cur_x, session.cur_z):
         return
-
     facility, option_index = server.sailing_content.facilities.get_facility_by_dbrow(
-        boat_type.key, hotspot, dbrow_id)
+        boat_type.key, hotspot, row)
     if facility is None:
-        logger.warning(f"[{session.username}] SHIPYARD: build trigger "
-                       f"unknown dbrow={dbrow_id} boat={boat_type.key} "
-                       f"hotspot={hotspot}")
-        _facility_build_close(session)
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
-
-    inv = get_inv(session, INV_INVENTORY)
-    refusal = ("That facility is already fitted." if edit.original_value == option_index + 1
-               else _build_requirement_refusal(session, facility.build_requirements, inv,
-                                               "You don't have the required materials."))
+    refusal = _facility_refusal(session, edit, option_index, facility, server)
+    if refusal == "tools":
+        _facility_tools_box(session, edit, server)
+        return
     if refusal:
         mes(session, refusal)
-        _facility_build_close(session)
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
 
-    logger.debug(f"[{session.username}] SHIPYARD: building "
-                 f"{facility.name} at hotspot {hotspot} "
-                 f"(dbrow={dbrow_id}, loc={facility.loc_id}, "
-                 f"option={option_index}, slot={boat_slot})")
-
     _facility_build_close(session)
+    token = session._shipyard_pending_build = object()
 
-    queue_action(session, 1,
-                 lambda s: _facility_build_commit(
-                     s, edit, option_index, facility, server))
+    def commit(s):
+        if getattr(s, "_shipyard_pending_build", None) is not token:
+            return
+        s._shipyard_pending_build = None
+        if edit.region.contains(s.cur_x, s.cur_z) and _facility_edit_current(s, edit, server):
+            _facility_build_commit(s, edit, option_index, facility, server)
+        else:
+            _set_varbit(s, VB_BUSY, 0)
+            _flush_varps(s)
+    queue_action(session, 1, commit)
 
 
 _PART_NAMES = {
@@ -915,9 +953,9 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     current = (parts.fitted_part(session.varps, boat_slot, "trim")[0]
                if part == "trim" else session.varps.get_varbit(tier_varbit))
     requirements = option.build_requirements
-    refusal = ("Your boat already has that." if current == tier else
-               _build_requirement_refusal(session, requirements, backpack,
-                                          "You don't have the materials needed to build that."))
+    refusal = _build_requirement_refusal(session, requirements, backpack,
+                                          "You don't have the materials needed to build that.",
+                                          already_fitted=current == tier)
     if refusal:
         mes(session, refusal)
         run_client_script(session, CS2_CUSTOMISATION_INIT)
@@ -1102,6 +1140,7 @@ def _facility_build_close(session):
 
     session.player_info_state.set_sequence(SEQ_BUILD)
     close_modals(session)
+    session.open_modal_ifaces = []
     _synth_sound(session, SYNTH_BUILD)
 
 
@@ -1143,7 +1182,9 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     inv = get_inv(session, INV_INVENTORY)
     facility_value = option_index + 1
     requirements = facility.build_requirements
-    refusal = _build_requirement_refusal(session, requirements, inv, "You don't have the required materials.")
+    refusal = _facility_refusal(session, edit, option_index, facility, server)
+    if refusal == "tools":
+        refusal = "You need a saw and a hammer in order to build a facility."
     if refusal:
         mes(session, refusal)
         _set_varbit(session, VB_BUSY, 0)
@@ -1152,7 +1193,8 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
         return
     for obj_id, count in requirements.material_totals():
-        inv_remove(inv, obj_id, count)
+        if obj_id not in facility.kept_materials:
+            inv_remove(inv, obj_id, count)
     inv_send(session, inv)
 
     # Clear the old projection, including any solid empty hotspot.
@@ -1208,6 +1250,11 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     run_client_script(session, CS2_SCRIPT8776)
 
     set_sidepanel_events(session, boat_type)
+
+    if facility.construction_xp:
+        from api.skills.skill_xp import stat_advance
+        from api.stats.stats import STAT_CONSTRUCTION
+        stat_advance(session, STAT_CONSTRUCTION, facility.construction_xp)
 
     logger.info(f"[{session.username}] SHIPYARD: built {facility.name} "
                 f"(loc={facility.loc_id}) at hotspot {hotspot} "
@@ -2141,6 +2188,7 @@ def _release_shipyard_region(session):
 
 
 def _forget_shipyard_visit(session):
+    session._shipyard_pending_build = None
     session._shipyard_active = False
     session._shipyard_dock = None
     session._shipyard_return_coords = None
@@ -2282,7 +2330,11 @@ class SailingShipyardScript(PluginScript):
     def startup(self, bus, server):
         self.server = server
         on_player_logout(bus, _logout_shipyard)
-        on_op_held(bus, 1, OBJ_ETERNAL_BRAZIER_SCHEMATIC, _read_brazier_schematic)
+        bus.subscribe_unbound("dialog_close", _cancel_pending_facility_build)
+        for schematic in server.sailing_content.schematics.by_item.values():
+            on_op_held(bus, 1, schematic.item_id,
+                       lambda session, slot, _schematic=schematic, **kw:
+                       _read_schematic(session, slot, schematic=_schematic, **kw))
 
         # Register OPNPC4 for each known shipwright NPC
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:

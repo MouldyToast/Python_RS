@@ -929,9 +929,11 @@ class SailingPersistence(PersistenceSegment):
         from api.sailing.static_ships import leave
         from content.skills.sailing.sailing_charting import cancel_charting_for_save
         from content.skills.sailing.sailing_spyglass import cancel_spyglass_for_save
+        from content.skills.sailing.sailing_tasks import cancel_courier_action
 
         cancel_charting_for_save(session)
         cancel_spyglass_for_save(session)
+        cancel_courier_action(session)
         leave(session, saving=True)
         if getattr(session, "sailing_guest_boat", None) is not None:
             destination = session.sailing_return_coords
@@ -1351,8 +1353,9 @@ class SailingGangplankScript(PluginScript):
         register_cargo_hold(bus, server)
 
         # ── Task system ──────────────────────────────────────────────
-        from content.skills.sailing.sailing_tasks import register_tasks
+        from content.skills.sailing.sailing_tasks import register_tasks, register_task_rewards
         register_tasks(bus, server)
+        register_task_rewards(bus, server)
 
         # ── Captain's log + sea chart charting ────────────────────
         from content.skills.sailing.sailing_charting import register_charting

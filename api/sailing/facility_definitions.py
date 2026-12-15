@@ -3,11 +3,15 @@
 The row chain follows TSPS BoatFacilities.Sailing.js at 62775a1694d0.
 """
 
+import json
+import re
+from pathlib import Path
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from api.cache.db_repository import DbRepository
+from api.parsers.sym_resolve import load_sym_names
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS, SailingBoatDefinition
 from api.skills.build_requirements import BuildRequirements
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
@@ -23,6 +27,8 @@ FACILITY_LOCS = 6
 FACILITY_SAILING = 12
 FACILITY_CONSTRUCTION = 13
 FACILITY_MATERIALS = 17
+FACILITY_BUILD_MAX = 18
+FACILITY_VARIANTS = 19
 FACILITY_STATS = 20
 CARGO_HOLD_SIZE = 28
 
@@ -30,6 +36,64 @@ CARGO_HOLD_SIZE = 28
 def sailing_requirements(sailing, construction, materials, required_unlocks=()):
     return BuildRequirements(((STAT_SAILING, sailing), (STAT_CONSTRUCTION, construction)),
                              materials, required_unlocks)
+
+
+# Item/read text is authored in TSPS data/lost-schematics.json. The
+# unlock-to-build-row association is shipped in CS2 9078, not the DB
+# columns. Read its revision-243 disassembly using the shared symbols.
+_PART_DATA = Path(__file__).resolve().parents[2] / "data" / "sailing_parts_data.json"
+_DUMPS = _PART_DATA.parent / "osrs-dumps"
+
+
+@dataclass(frozen=True)
+class SailingSchematicDefinition:
+    item_id: int
+    learned_varbit: int
+    part: str
+    build_rows: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class SailingSchematics:
+    by_item: Mapping[int, SailingSchematicDefinition]
+    by_row: Mapping[int, SailingSchematicDefinition]
+
+    def required_unlocks(self, row_id):
+        schematic = self.by_row.get(row_id)
+        return (schematic.learned_varbit,) if schematic else ()
+
+
+def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None):
+    symbols = {kind: load_sym_names(dumps_path, kind + ".sym")
+               for kind in ("obj", "varbit", "dbrow")}
+    source = Path(dumps_path) / "script" / "[proc,sailing_customisation_return_unlocked].cs2"
+    gates = {}
+    for row_names, learned in re.findall(
+            r"case ([\w, ]+) :\s*return\(~int_to_bool\(%(\w+)\)\);",
+            source.read_text(encoding="utf-8")):
+        if learned in gates:
+            raise ValueError(f"Duplicate sailing schematic gate {learned}")
+        gates[learned] = tuple(symbols["dbrow"][name.strip()] for name in row_names.split(","))
+
+    by_item, by_row = {}, {}
+    rows = {row.id for table in (176, 177, 178, 179, 181, 184, 185, 186, 230)
+            for row in db.get_rows(table)}
+    for entry in json.loads(_PART_DATA.read_text(encoding="utf-8"))["schematic_items"]:
+        item_id = symbols["obj"][entry["gameval"]]
+        learned = symbols["varbit"][entry["learned"]]
+        build_rows = gates.pop(entry["learned"])
+        if not build_rows or any(row not in rows or row in by_row for row in build_rows):
+            raise ValueError(f"Invalid schematic build rows for {entry['gameval']}")
+        if obj_types is not None:
+            item = obj_types[item_id]
+            if item.name.casefold() != entry["name"].casefold() or item.iop.get(0) != "Read":
+                raise ValueError(f"Invalid packed schematic item {item_id}: {item.name}, {item.iop}")
+        schematic = SailingSchematicDefinition(item_id, learned, entry["part"], build_rows)
+        by_item[item_id] = schematic
+        by_row.update((row, schematic) for row in build_rows)
+    if gates:
+        raise ValueError(f"Unresolved packed schematic gates: {sorted(gates)}")
+    return SailingSchematics(MappingProxyType(by_item), MappingProxyType(by_row))
 
 
 @dataclass(frozen=True)
@@ -43,6 +107,10 @@ class SailingFacilityDefinition:
     subtype: int
     cargo_capacity: int | None = None
     required_unlocks: tuple[int, ...] = ()
+    build_max: int = -1
+    variants: tuple[int, ...] = ()
+    construction_xp: int = 0
+    kept_materials: frozenset[int] = frozenset()
 
     @property
     def build_requirements(self):
@@ -159,6 +227,25 @@ class SailingFacilityDefinitions:
             return self.facilities[definition.options[option]]
         return None
 
+    def build_limit_refusal(self, varps, boat_key, slot, hotspot, facility):
+        """Packed CS2 8808: limit rows and variants, excluding the edited hotspot."""
+        from api.sailing.sailing_state import hotspot_varbit
+
+        maximum = facility.build_max
+        if maximum < 0:
+            return None
+        if maximum == 0:
+            return "You cannot currently build that on your boat."
+        related = {facility.dbrow_id, *facility.variants}
+        fitted = sum(
+            0 < (value := varps.get_varbit(hotspot_varbit(slot, hs.index))) <= len(hs.options)
+            and hs.options[value - 1] in related
+            for hs in self.hotspots_for(boat_key) if hs.index != hotspot
+        )
+        if fitted >= maximum:
+            return f"You can only build a maximum of {maximum} {facility.name.lower()} or related facility on your boat."
+        return None
+
     def get_facility_by_dbrow(self, boat_key: str, hotspot: int, row_id: int):
         definition = self.get_hotspot(boat_key, hotspot)
         if definition is not None and row_id in definition.options:
@@ -167,8 +254,12 @@ class SailingFacilityDefinitions:
 
 
 def load_sailing_facility_definitions(
-    db: DbRepository, boats: Mapping[int, SailingBoatDefinition],
+    db: DbRepository, boats: Mapping[int, SailingBoatDefinition], *, schematics=None,
 ) -> SailingFacilityDefinitions:
+    if schematics is None:
+        schematics = load_sailing_schematics(db)
+    xp = json.loads(_PART_DATA.read_text(encoding="utf-8"))["facility_construction_xp"]
+    wind_mote = load_sym_names(_DUMPS, "obj.sym")["captured_wind_mote"]
     boat_rows = {row.id: row for row in db.get_rows(BOAT_TABLE)}
     hotspot_rows = {row.id: row for row in db.get_rows(HOTSPOT_TABLE)}
     facility_rows = {row.id: row for row in db.get_rows(FACILITY_TABLE)}
@@ -225,6 +316,12 @@ def load_sailing_facility_definitions(
             name=name,
             subtype=db.require_scalar(row, FACILITY_SUBTYPE, 0),
             cargo_capacity=capacity,
+            required_unlocks=schematics.required_unlocks(facility_id),
+            build_max=db.require_scalar(row, FACILITY_BUILD_MAX, 0),
+            variants=tuple(variant for variant, in db.require_column(row, FACILITY_VARIANTS, (74,)))
+                     if db.get_column(row, FACILITY_VARIANTS) is not None else (),
+            construction_xp=xp[name],
+            kept_materials=frozenset({wind_mote}),
         )
     definitions = SailingFacilityDefinitions(MappingProxyType(hotspots_by_type), MappingProxyType(facilities))
     for key, type_id in BOAT_TYPE_IDS.items():

@@ -475,5 +475,21 @@
     [15228, 3465],
     [15230, 3465],
     [15576, 47080]
+  ],
+  "quest_deliveries": [
+    {
+      "task_id": 599,
+      "row_id": 9262,
+      "no_reward": true,
+      "quest_delivery": true,
+      "cancellable": false
+    },
+    {
+      "task_id": 600,
+      "row_id": 9263,
+      "no_reward": true,
+      "quest_delivery": false,
+      "cancellable": true
+    }
   ]
 }

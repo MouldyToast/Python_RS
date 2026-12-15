@@ -22,8 +22,10 @@ from api.sailing.crew_tables import CrewTables, load_sailing_crew_tables
 from api.sailing.dock_definitions import (
     DOCK_LIST, SailingDockDefinition, load_sailing_dock_definitions, validate_shipwright_npcs,
 )
-from api.sailing.facility_definitions import SailingFacilityDefinitions, load_sailing_facility_definitions
-from api.sailing.port_task_tables import PortTaskTables, load_ledger_loc_ids, load_sailing_port_task_tables
+from api.sailing.facility_definitions import SailingFacilityDefinitions, SailingSchematics, load_sailing_facility_definitions, load_sailing_schematics
+from api.sailing.port_task_tables import (
+    PortTaskTables, PortTaskRewards, load_ledger_loc_ids, load_sailing_port_task_tables, load_port_task_rewards,
+)
 from api.sailing.workbench_definitions import WorkbenchDefinitions, load_workbench_definitions
 
 
@@ -33,8 +35,10 @@ class SailingContent:
     charting: ChartingTables
     crew: CrewTables
     port_tasks: PortTaskTables
+    port_task_rewards: PortTaskRewards
     boats: Mapping[int, SailingBoatDefinition]
     docks: Mapping[int, SailingDockDefinition]
+    schematics: SailingSchematics
     facilities: SailingFacilityDefinitions
     cargo_whitelist: SailingCargoWhitelist
     boat_parts: Mapping[int, SailingBoatParts]
@@ -62,19 +66,24 @@ def load_sailing_content(
     validate_shipwright_npcs(npc_types)
 
     boats = load_sailing_boat_definitions(db)
-    facilities = load_sailing_facility_definitions(db, boats)
+    schematics = load_sailing_schematics(db, dumps_path, obj_types=obj_types)
+    facilities = load_sailing_facility_definitions(db, boats, schematics=schematics)
+    ports = load_sailing_dock_definitions(db)
+    port_tasks = load_sailing_port_task_tables(db)
     return SailingContent(
         appearance=load_sailing_appearance_tables(db),
         charting=load_sailing_charting_tables(
             db, interactions=CHART_INTERACTIONS, spyglass_views=load_spyglass_views(),
         ),
         crew=load_sailing_crew_tables(db),
-        port_tasks=load_sailing_port_task_tables(db),
+        port_tasks=port_tasks,
+        port_task_rewards=load_port_task_rewards(port_tasks, ports, obj_types, dumps_path),
         boats=boats,
-        docks=load_sailing_dock_definitions(db),
+        docks=ports,
+        schematics=schematics,
         facilities=facilities,
         cargo_whitelist=load_sailing_cargo_whitelist(db),
-        boat_parts=load_sailing_boat_parts(db, boats),
+        boat_parts=load_sailing_boat_parts(db, boats, schematics=schematics),
         shops=load_sailing_shop_catalogs(cache, db, omnishop, boats, obj_types),
         workbench=load_workbench_definitions(cache, obj_types, dumps_path),
         cargo_hold_loc_ids=load_cargo_hold_loc_ids(facilities, loc_types, multiloc_table),

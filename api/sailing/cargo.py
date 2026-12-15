@@ -59,11 +59,12 @@ def resolve_carrying_loc_ids(base_ids, loc_types, multiloc_table, operations):
         if (kind != "varbit" or selector != refs.varbits.sailing_carrying_cargo
                 or set(variants) != {0, 1} or fallback is not None):
             raise ValueError(f"Cargo loc {base_id} has unexpected carrying-state transforms")
-        for state, op in enumerate(operations):
+        for state, ops in enumerate(operations):
             loc_id = variants[state]
             definition = loc_types.get(loc_id)
-            if definition is None or definition["ops"].get(1) != op:
-                raise ValueError(f"Cargo loc {base_id}: loc {loc_id} missing {op} operation")
+            for index, op in ops.items():
+                if definition is None or definition["ops"].get(index) != op:
+                    raise ValueError(f"Cargo loc {base_id}: loc {loc_id} missing {op} operation")
             result.add(loc_id)
     if not result:
         raise ValueError("No packed carrying-state loc variants")
@@ -75,7 +76,7 @@ def load_cargo_hold_loc_ids(definitions, loc_types, multiloc_table):
     return resolve_carrying_loc_ids(
         (loc_id for facility in definitions.facilities.values()
          if facility.cargo_capacity is not None for loc_id in facility.loc_ids),
-        loc_types, multiloc_table, ("Open", "Deposit-held"),
+        loc_types, multiloc_table, ({1: "Open", 2: "Deposit-all"}, {1: "Deposit-held", 2: "Deposit-all"}),
     )
 
 
@@ -83,7 +84,8 @@ def cargo_inventory_id(session):
     return INV_CARGO_HOLD[getattr(session, "sailing_data_slot", 1)]
 
 
-def cargo_capacity_of(definitions, varps, boat_key, boat_slot, *, replacement=None):
+def fitted_cargo_hold(definitions, varps, boat_key, boat_slot, *, replacement=None):
+    """Resolve the fitted hotspot and hold from the active saved slot."""
     from api.sailing.sailing_state import hotspot_varbit
 
     for definition in definitions.hotspots_for(boat_key):
@@ -95,8 +97,13 @@ def cargo_capacity_of(definitions, varps, boat_key, boat_slot, *, replacement=No
         if 0 < value <= len(options):
             facility = definitions.facilities[options[value - 1]]
             if facility.cargo_capacity is not None:
-                return facility.cargo_capacity
-    return 0
+                return definition, facility
+    return None
+
+
+def cargo_capacity_of(definitions, varps, boat_key, boat_slot, *, replacement=None):
+    fitted = fitted_cargo_hold(definitions, varps, boat_key, boat_slot, replacement=replacement)
+    return fitted[1].cargo_capacity if fitted is not None else 0
 
 
 def active_cargo_capacity(session, server):

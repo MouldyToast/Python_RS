@@ -1,18 +1,23 @@
 """Synthetic slot, board and delayed-delivery regression tests."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.loader.account_loader import AccountLoader
 from api.mechanics.task_slots import TaskSlot
+from api.player.player import Player
+from api.sailing.cargo import INV_CARGO_HOLD
 from api.stats.stats import STAT_SAILING
-from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor
+from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor, PortTaskRewards
 from content.skills.sailing import sailing_tasks as tasks
 from engine.game.inv import INV_INVENTORY, get_inv
 from engine.events.event_bus import EventBus
+from engine.game.varbits import PlayerVarps, VarbitStore
 
 
 class TaskLifecycleTests(unittest.TestCase):
@@ -34,23 +39,30 @@ class TaskLifecycleTests(unittest.TestCase):
                                        by_row={101: self.task, 102: self.other},
                                        rows_by_starting_port={30: (101, 102)},
                                        cargo_item_ids=frozenset({700, 701}))
-        self.server = SimpleNamespace(sailing_content=SimpleNamespace(
-            port_tasks=self.catalog, ledger_loc_ids=frozenset({1234, 1235}),
+        self.reward_catalog = PortTaskRewards((34377, 34379, 34381, 34383, 34385), {}, {},
+                                               {34377: 1}, 995, 32090)
+        self.server = SimpleNamespace(loc_world=SimpleNamespace(loc_types={
+            1234: {"ops": {1: "Take-cargo", 2: "Take-last-cargo", 3: "Take-any-cargo"}},
+            1235: {"ops": {1: "Deposit-cargo"}},
+        }), sailing_content=SimpleNamespace(
+            port_tasks=self.catalog, port_task_rewards=self.reward_catalog, ledger_loc_ids=frozenset({1234, 1235}), docks={30: self.dock},
         ))
         self.worn = get_inv(self.session, tasks.INV_WORN)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
         stack = self.enterContext(ExitStack())
-        for name in ("_open_sub", "_close_sub", "run_client_script", "if_set_events", "mes"):
+        for name in ("_open_sub", "_close_sub", "run_client_script", "if_set_events", "if_set_text", "mes"):
             stack.enter_context(patch("api.player_output.ui_api." + name))
         for name in ("_flush_varps", "_synth_sound"):
             stack.enter_context(patch("api.player_output.output." + name))
         stack.enter_context(patch("engine.game.inv.inv_send"))
-        stack.enter_context(patch("engine.game.inv._STACKABLE", {tasks.OBJ_COINS}))
+        stack.enter_context(patch("engine.game.inv._STACKABLE", {995, *self.reward_catalog.coin_bags}))
+        stack.enter_context(patch.object(tasks.random, "random", return_value=0.9))
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
+        stack.enter_context(patch.object(tasks, "active_cargo_capacity", return_value=20))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
         stack.enter_context(patch.object(tasks, "_show_objectbox"))
         stack.enter_context(patch.object(tasks, "_DOCK_BY_LEDGER", {99: self.dock}))
@@ -58,10 +70,11 @@ class TaskLifecycleTests(unittest.TestCase):
     def slot(self, index=0):
         return TaskSlot.read(self.session.varps, tasks.TASK_SLOTS[index])
 
-    def start(self, index=0, task_id=10, taken=0):
+    def start(self, index=0, task_id=10, taken=0, delivered=0):
         fields = tasks.TASK_SLOTS[index]
         TaskSlot.reset(self.session.varps, fields, task_id)
         self.bits[fields["taken"]] = taken
+        self.bits[fields["delivered"]] = delivered
 
     def board(self):
         tasks.open_task_board(self.session, self.dock, self.catalog)
@@ -70,7 +83,7 @@ class TaskLifecycleTests(unittest.TestCase):
     def select(self, dbrow=101):
         index = self.session._task_board_dbrows.index(dbrow)
         tasks._on_task_board_click(
-            self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE, tables=self.catalog,
+            self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE, server=self.server,
         )
         return self.session.pending_count_input
 
@@ -108,7 +121,7 @@ class TaskLifecycleTests(unittest.TestCase):
         ):
             self.catalog.by_id[task.task_id] = task
             self.start(task_id=task.task_id)
-            self.assertIsNone(tasks._active_task_for_dock(self.session, 30, "cargo", tables=self.catalog))
+            self.assertEqual(list(tasks._tasks_for_dock(self.session, 30, "cargo", tables=self.catalog)), [])
             tasks._do_cargo_pickup(self.session, self.server, task.task_id, task, 0)
             self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
             self.assertEqual(self.slot().taken, 0)
@@ -171,7 +184,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start(index=1, task_id=11, taken=1)
         self.carry(701)
         with patch.object(tasks, "_do_cargo_delivery") as delivery:
-            tasks._on_ledger_click(self.session, None, {"id": 99}, self.server)
+            tasks._on_ledger_click(self.session, None, {"id": 99}, self.server, operation="Deposit-cargo")
         delivery.assert_called_once_with(self.session, self.server, 11, self.other, 1, self.dock)
 
     def test_delivery_is_single_commit_and_clears_progress(self):
@@ -186,7 +199,7 @@ class TaskLifecycleTests(unittest.TestCase):
         commit(self.session)
         self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
         self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
-        self.assertEqual(self.backpack[0], (tasks.OBJ_COINS, 200))
+        self.assertEqual(self.backpack[0], (34377, 1))
         self.assertEqual(self.varps[tasks.VP_TASKS_COMPLETED], 1)
         self.xp.assert_called_once_with(self.session, STAT_SAILING, 17)
 
@@ -207,7 +220,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.carry(task.cargo_item_id)
         self.server.sailing_content.port_tasks = catalog
         with patch.object(tasks, "_DOCK_BY_LEDGER", {99: dock}):
-            tasks._on_ledger_click(self.session, None, {"id": 99}, self.server)
+            tasks._on_ledger_click(self.session, None, {"id": 99}, self.server, operation="Deposit-cargo")
             commit = self.queue.call_args.args[2]
             commit(self.session)
             commit(self.session)
@@ -231,12 +244,21 @@ class TaskLifecycleTests(unittest.TestCase):
 
     def test_interrupted_delivery_can_retry_from_saved_progress(self):
         self.start(taken=1)
-        self.bits[self.fields["delivered"]] = 1
         self.carry()
+        self.deliver()
+        old = self.queue.call_args.args[2]
+        from content.skills.sailing.sailing_gangplank import SailingPersistence
+
+        SailingPersistence().save(self.session)
+        old(self.session)
+        self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
+        self.assertEqual(self.bits[tasks.VB_BUSY], 0)
+        self.xp.assert_not_called()
         self.deliver()
         self.queue.call_args.args[2](self.session)
         self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
-        self.assertEqual(self.backpack[0], (tasks.OBJ_COINS, 200))
+        self.assertEqual(self.backpack[0], (34377, 1))
 
     def test_delivery_revalidates_carried_item_at_commit(self):
         self.start(taken=1)
@@ -250,7 +272,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertTrue(self.backpack.is_empty())
         self.xp.assert_not_called()
 
-    def test_reward_space_revalidated_before_delivery_commit(self):
+    def test_full_backpack_at_delivery_commit_queues_reward_exactly_once(self):
         self.start(taken=1)
         self.carry()
         self.deliver()
@@ -258,12 +280,265 @@ class TaskLifecycleTests(unittest.TestCase):
         for i in range(self.backpack.size):
             self.backpack[i] = (800, 1)
         commit(self.session)
+        commit(self.session)
+        self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
+        self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
+        self.assertEqual(tasks._reward_state(self.session).unclaimed, [34377])
+        self.xp.assert_called_once_with(self.session, STAT_SAILING, 17)
+        self.assertEqual(self.varps[tasks.VP_TASKS_COMPLETED], 1)
+
+    def test_collect_stow_and_deliver_three_crates_through_the_registered_ledger(self):
+        self.task = replace(self.task, cargo=((700, 3),), ending_port=31)
+        self.catalog.by_id[10] = self.task
+        destination = SimpleNamespace(dbrow=31, name="Destination")
+        self.start()
+        self.start(index=1, task_id=11, taken=1)
+        with patch.dict(tasks._DOCK_BY_LEDGER, {100: destination}), patch.object(tasks, "active_cargo_capacity", return_value=20):
+            bus = EventBus()
+            tasks.register_tasks(bus, self.server)
+
+            def ledger(parent):
+                self.assertTrue(bus.publish("loc_op1", 1234 if parent == 99 else 1235,
+                                            session=self.session, dispatcher=None,
+                                            info={"id": 1234 if parent == 99 else 1235, "base_id": parent}))
+
+            cargo = get_inv(self.session, INV_CARGO_HOLD[1])
+            for taken in range(1, 4):
+                ledger(99)
+                self.assertEqual(self.slot(), TaskSlot(10, taken, 0, 0))
+                self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
+                self.queue.call_args.args[2](self.session)
+                tasks._show_objectbox.call_args.kwargs["callback"]()
+                if taken < 3:
+                    tasks.deposit_carried_cargo(self.session, self.server)
+                    self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 0)
+            for i in range(self.backpack.size):
+                self.backpack[i] = (800, 1)
+            for delivered in (1, 2):
+                ledger(100)
+                commit = self.queue.call_args.args[2]
+                commit(self.session)
+                commit(self.session)
+                self.assertEqual(self.slot(), TaskSlot(10, 3, delivered, 0))
+                self.assertEqual(self.slot(1), TaskSlot(11, 1, 0, 0))
+                self.assertNotIn(tasks.VP_TASKS_COMPLETED, self.varps)
+                self.assertFalse(self.bits.get(tasks.VB_TASKS_COMPLETED_TODAY))
+                self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
+                self.assertEqual(self.bits[tasks.VB_CARRYING_CARGO], 0)
+                self.assertIn("more crate", tasks._show_objectbox.call_args.args[2])
+                self.xp.assert_not_called()
+                tasks._show_objectbox.call_args.kwargs["callback"]()
+                self.queue.reset_mock()
+                ledger(99)
+                self.queue.assert_not_called()
+                tasks.withdraw_cargo_to_worn(self.session, self.server, delivered - 1, 700)
+
+            self.assertTrue(cargo.is_empty())
+            self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
+            # Final completion now proceeds even when the pack is full.
+            ledger(100)
+            commit = self.queue.call_args.args[2]
+            commit(self.session)
+            commit(self.session)
+        self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
+        self.assertEqual(self.slot(1), TaskSlot(11, 1, 0, 0))
+        self.assertEqual(self.varps[tasks.VP_TASKS_COMPLETED], 1)
+        self.assertEqual(self.bits[tasks.VB_TASKS_COMPLETED_TODAY], 1)
+        self.assertEqual(self.backpack[0], (800, 1))
+        self.assertEqual(tasks._reward_state(self.session).unclaimed, [34377])
+        self.xp.assert_called_once_with(self.session, STAT_SAILING, 17)
+
+    def test_take_cargo_choice_revalidates_task_and_position(self):
+        self.start()
+        self.start(index=1, task_id=11)
+        self.session.cur_x = 50
+        tasks._on_ledger_click(self.session, None, {"id": 99}, self.server, operation="Take-cargo")
+        choose = self.choice.call_args.args[3]
+        self.session.cur_x = 51
+        choose(2)
+        self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
+        tasks._on_ledger_click(self.session, None, {"id": 99}, self.server, operation="Take-cargo")
+        self.choice.call_args.args[3](2)
+        self.assertEqual(self.slot(), TaskSlot(10, 0, 0, 0))
+        self.assertEqual(self.slot(1), TaskSlot(11, 1, 0, 0))
+        self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 2)
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (701, 1))
+
+    def test_last_and_any_pickup_follow_collectable_slots_and_leave_history_after_stowing(self):
+        self.catalog.by_id[11] = replace(self.other, cargo=((701, 3),))
+        self.start()
+        self.start(index=1, task_id=11)
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+
+        def ledger(op):
+            self.assertTrue(bus.publish(f"loc_op{op}", 1234, session=self.session,
+                                        dispatcher=None, info={"id": 1234, "base_id": 99}))
+
+        def stow():
+            self.queue.call_args.args[2](self.session)
+            tasks._show_objectbox.call_args.kwargs["callback"]()
+            tasks.deposit_carried_cargo(self.session, self.server)
+
+        ledger(2)  # no previous pickup -> regular menu
+        self.choice.call_args.args[3](2)
+        self.assertEqual(self.slot(1).taken, 1)
+        stow()
+        self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 0)
+        self.choice.reset_mock()
+        ledger(2)
+        self.assertEqual(self.slot(1).taken, 2)
+        self.assertEqual(self.slot().taken, 0)
+        self.choice.assert_not_called()
+        stow()
+        with patch.object(tasks.random, "choice", side_effect=lambda options: options[-1]) as pick:
+            ledger(3)
+        pick.assert_called_once()
+        self.assertEqual([entry[2] for entry in pick.call_args.args[0]], [0, 1])
+        self.assertEqual(self.slot(1).taken, 3)
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (701, 1))
+        stow()
+        ledger(2)  # exhausted last -> only remaining collectable
+        self.assertEqual(self.slot().taken, 1)
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
+        self.choice.assert_not_called()
+        self.assertFalse(bus.contains("loc_op2", 1235))
+        self.assertFalse(bus.contains("loc_op3", 1235))
+
+    def test_invalid_last_falls_back_to_choice_and_any_excludes_wrong_port_and_exhausted(self):
+        third = replace(self.other, task_id=12, cargo_port=31)
+        fourth = replace(self.other, task_id=13, cargo=((701, 2),))
+        self.catalog.by_id.update({12: third, 13: fourth})
+        self.start()
+        self.start(index=1, task_id=11, taken=1)
+        self.start(index=2, task_id=12)
+        self.start(index=3, task_id=13)
+        self.session._last_cargo_slot = 2
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        args = dict(session=self.session, dispatcher=None, info={"id": 1234, "base_id": 99})
+        bus.publish("loc_op2", 1234, **args)
+        self.assertEqual(len(self.choice.call_args.args[2]), 2)
+        self.choice.reset_mock()
+        with patch.object(tasks.random, "choice", side_effect=lambda options: options[-1]) as pick:
+            bus.publish("loc_op3", 1234, **args)
+        self.assertEqual([entry[2] for entry in pick.call_args.args[0]], [0, 3])
+        self.assertEqual(self.slot(3).taken, 1)
+        self.choice.assert_not_called()
+
+    def test_last_and_any_reject_full_hands_and_stale_operations(self):
+        self.start()
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        args = dict(session=self.session, dispatcher=None, info={"id": 1234, "base_id": 99})
+        self.worn[tasks.WEARPOS_LEFTHAND] = (800, 1)
+        for op in (1, 2, 3):
+            self.assertTrue(bus.publish(f"loc_op{op}", 1234, **args))
+        self.assertEqual(self.slot().taken, 0)
+        self.worn[tasks.WEARPOS_LEFTHAND] = None
+        self.carry()
+        for op in (1, 2, 3):
+            bus.publish(f"loc_op{op}", 1234, **args)
+        self.assertEqual(self.slot().taken, 0)
+        self.queue.assert_not_called()
+        self.worn[tasks.CARGO_WORN_SLOT] = None
+        self.bits[tasks.VB_CARRYING_CARGO] = 0
+        bus.publish("loc_op1", 1235, session=self.session, dispatcher=None, info={"id": 1235, "base_id": 99})
+        self.queue.assert_not_called()
+
+    def test_cancel_removes_only_outstanding_cargo_without_touching_other_tasks(self):
+        self.task = replace(self.task, cargo=((700, 3),))
+        self.catalog.by_id[10] = self.catalog.by_row[101] = self.task
+        self.start(taken=3, delivered=1)
+        self.start(index=1, task_id=11, taken=1)
+        self.carry()
+        hold = get_inv(self.session, INV_CARGO_HOLD[2])
+        hold[7], hold[8] = (700, 1), (701, 1)
+        self.board()
+        self.select()(1)
+        self.choice.call_args.args[3](1)
+        self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
+        self.assertEqual(self.slot(1), TaskSlot(11, 1, 0, 0))
+        self.assertIsNone(hold[7])
+        self.assertEqual(hold[8], (701, 1))
+        self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
+        self.xp.assert_not_called()
+
+    def test_cancel_preserves_crates_shared_by_outstanding_tasks(self):
+        self.catalog.by_id[11] = replace(self.other, cargo=((700, 1),), ending_port=31)
+        self.start(taken=1)
+        self.start(index=1, task_id=11, taken=1)
+        self.carry()
+        self.board()
+        self.select()(1)
+        self.choice.call_args.args[3](1)
+        self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
+        self.assertEqual(self.slot(1), TaskSlot(11, 1, 0, 0))
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
+
+    def test_dialog_close_discards_uncommitted_delivery(self):
+        self.start(taken=1)
+        self.carry()
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        self.deliver()
+        old = self.queue.call_args.args[2]
+        bus.publish_unbound("dialog_close", session=self.session)
+        old(self.session)
         self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.xp.assert_not_called()
-        self.queue.reset_mock()
-        self.deliver()
-        self.queue.assert_not_called()
+
+    def test_login_recovers_old_staged_delivery_without_awarding_a_crate(self):
+        self.start(taken=1, delivered=1)
+        self.carry()
+        self.bits[tasks.VB_BUSY] = 1
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        bus.publish_unbound("session_engine_login", session=self.session)
+        self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
+        self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
+        self.assertEqual(self.bits[tasks.VB_BUSY], 0)
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
+        self.xp.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
+    def test_saved_multi_crate_progress_and_hold_survive_both_login_stages(self):
+        from api.cache.cache_store import CacheStore
+        from api.cache.db_repository import DbRepository
+        from api.sailing.port_task_tables import load_sailing_port_task_tables
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        catalog = load_sailing_port_task_tables(DbRepository(cache))
+        task = next(task for task in catalog.by_id.values() if task.cargo_amount == 2 and task.reward_xp)
+        self.server.sailing_content.port_tasks = catalog
+        store = VarbitStore(cache)
+        player = Player(username="Courier", varps=PlayerVarps(store))
+        TaskSlot.reset(player.varps, self.fields, task.task_id)
+        player.varps.set_varbit(self.fields["taken"], 2)
+        player.varps.set_varbit(self.fields["delivered"], 1)
+        get_inv(player, INV_CARGO_HOLD[1])[0] = (task.cargo_item_id, 1)
+        snapshot = player.to_save_dict()
+        session = SimpleNamespace(username="Courier", player_info_state=Mock(), invs={}, varps=PlayerVarps(store))
+        loader = AccountLoader(None)
+        loader.apply_entity(session, snapshot)
+        loader.apply_varps(session, snapshot)
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        bus.publish_unbound("session_engine_login", session=session)
+        self.assertEqual(TaskSlot.read(session.varps, self.fields), TaskSlot(task.task_id, 2, 1, 0))
+        cargo = get_inv(session, INV_CARGO_HOLD[1])
+        self.assertEqual(cargo[0], (task.cargo_item_id, 1))
+        tasks.withdraw_cargo_to_worn(session, self.server, 0, task.cargo_item_id)
+        dock = SimpleNamespace(dbrow=task.ending_port)
+        with patch.dict(tasks._DOCK_BY_LEDGER, {100: dock}):
+            self.assertTrue(bus.publish("loc_op1", 1235, session=session, dispatcher=None,
+                                        info={"id": 1235, "base_id": 100}))
+            self.queue.call_args.args[2](session)
+        self.assertTrue(cargo.is_empty())
+        self.assertEqual(TaskSlot.read(session.varps, self.fields), TaskSlot(0, 0, 0, 0))
+        self.xp.assert_called_once_with(session, STAT_SAILING, task.reward_xp)
 
 
 if __name__ == "__main__":

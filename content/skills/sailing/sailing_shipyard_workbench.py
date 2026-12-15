@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 
 from api.config import refs
-from api.sailing.workbench_definitions import WorkbenchRecipe
+from api.sailing.workbench_definitions import WorkbenchRecipe, has_build_tools
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
     _close_sub, _open_sub, SUB_MODAL,
@@ -30,7 +30,7 @@ from api.skills.production_task import (
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (
-    INV_WORN, Inv, _get_inv, get_inv, inv_add, inv_count, inv_remove, inv_send,
+    Inv, _get_inv, inv_add, inv_count, inv_remove, inv_send,
 )
 
 logger = logging.getLogger("rsprox.sailing.workbench")
@@ -43,14 +43,6 @@ MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 MENU_MODES = {"hull": 36, "kits": 2}
 MAX_QUANTITY = 28
 TASK_ATTR = "workbench_task"
-
-
-def _has_tools(session, definitions):
-    inv = _get_inv(session)
-    worn = get_inv(session, INV_WORN)
-    held = {item[0] for item in inv if item is not None}
-    held.update(worn[slot][0] for slot in (3, 5) if worn[slot] is not None)
-    return bool(held & definitions.hammers) and bool(held & definitions.saws)
 
 
 def _makeable(inv, recipe):
@@ -76,7 +68,7 @@ def _plan_craft(inv, server, recipe):
 
 def _prepare_craft(session, plugin, recipe):
     """Return a refusal or a complete staged inventory exchange."""
-    if not _has_tools(session, plugin.server.sailing_content.workbench):
+    if not has_build_tools(session, plugin.server.sailing_content.workbench):
         return "tools", None
     if session.stats[STAT_CONSTRUCTION][0] < recipe.level:
         return "level", None
@@ -236,7 +228,7 @@ def _on_skillmulti_select(session, child, sub):
 def _ready(plugin, session):
     # Reopening or changing workbench categories stops the previous craft.
     setattr(session, TASK_ATTR, None)
-    if _has_tools(session, plugin.server.sailing_content.workbench):
+    if has_build_tools(session, plugin.server.sailing_content.workbench):
         return True
     mesbox(session, "You need a hammer and a saw to use this workbench.", None)
     return False

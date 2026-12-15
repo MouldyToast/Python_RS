@@ -189,6 +189,7 @@ class ShipyardServiceTests(unittest.TestCase):
 
     def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
         self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})
+        self.server.sailing_content.schematics = SimpleNamespace(by_item={})
         self.server.packet_registry = Mock()
         self.session._shipyard_active = False
         bus = EventBus()
