@@ -9,7 +9,9 @@ import subprocess
 
 from api.combat.combat_weapon.weapon_attack_animations import WEAPON_ATTACKS_PATH
 from api.parsers.entity_defs import _parse_config_dump
-from tools.import_tsps_weapon_stances import DUMPS, TSPS_CHECKOUT, TSPS_REVISION, TSPS_SOURCE
+from tools.import_tsps_weapon_stances import (
+    DUMPS, TSPS_CHECKOUT, TSPS_REVISION, TSPS_SOURCE, check_animation_coverage,
+)
 
 
 STYLE_SOURCE = "server/data/definitions/item-combat-styles.json"
@@ -139,6 +141,7 @@ def main():
         if not WEAPON_ATTACKS_PATH.exists() or WEAPON_ATTACKS_PATH.read_text(encoding="utf-8") != output:
             parser.exit(1, "Weapon attack data is out of date. Run the importer without --check.\n")
     else:
+        check_animation_coverage(WEAPON_ATTACKS_PATH, blocks=blocks)
         WEAPON_ATTACKS_PATH.write_text(output, encoding="utf-8")
 
 

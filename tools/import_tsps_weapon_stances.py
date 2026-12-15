@@ -72,6 +72,17 @@ def import_stances(rows, objects, sequences):
     return stances, female_stances, skipped
 
 
+def check_animation_coverage(path, **sections):
+    """Stop a refresh from silently dropping previously imported animation IDs."""
+    if not path.exists():
+        return
+    previous = json.loads(path.read_text(encoding="utf-8"))
+    for name, rows in sections.items():
+        missing = set(map(int, previous[name])) - rows.keys()
+        if missing:
+            raise ValueError(f"Review lost {name} coverage before replacing {path.name}: {sorted(missing)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tsps", type=Path, default=TSPS_CHECKOUT)
@@ -106,6 +117,7 @@ def main():
         if not WEAPON_STANCES_PATH.exists() or WEAPON_STANCES_PATH.read_text(encoding="utf-8") != output:
             parser.exit(1, "Weapon stance data is out of date. Run the importer without --check.\n")
     else:
+        check_animation_coverage(WEAPON_STANCES_PATH, stances=stances, femaleStances=female_stances)
         WEAPON_STANCES_PATH.write_text(output, encoding="utf-8")
 
 

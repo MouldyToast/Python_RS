@@ -12,17 +12,16 @@ the relevant combat modules, not in the definition files.
 - `item-gameplay-legacy.json`: existing Python_RS equipment fallback data,
   **not** another TSPS import. It consolidates the former
   `weapon_attack_data.py`, `ammo_projectile_data.py`, `bas_anim_data.py`
-  and `defend_anim_data.py` tables into 1,525 item records, indexed by ID
+  and `defend_anim_data.py` tables into 1,108 item records, indexed by ID
   and dump symbol through `api/parsers/item_gameplay_definitions.py`.
   All 175 duplicated legacy special-ammo records now use these same rows;
   33 rows carry the former special table's `doubleLaunchGraphic` field.
 
-The catalogue retains all raw values including -1 sentinels. A record's
+Remaining raw values retain their -1 sentinels. A record's
 `weaponFx.blockAnim` is distinct from its top-level `blockAnim`: the old
 weapon FX and equipped-item defence resolvers used independent inputs.
 `baseAnimations` is ordered ready, turn, forward, backward, left, right,
-run. The resolver determines when to fill gaps from defaults. Missing
-fields mean there was no corresponding legacy entry.
+run. The resolver determines when to fill gaps from defaults. Imported stances and blocks have no duplicate fallback fields.
 
 TSPS reference: `80200dc6603bd6290ab834d4b818394429abaaea` (main at the time of this change).
 `server/data/definitions/item-gameplay.json` is consumed by
@@ -46,9 +45,38 @@ Python_RS maintains the existing runtime order:
 - `resolve_defend_anim` checks offhand then main hand, TSPS block then
   legacy block for each item, finally the unarmed default.
 
-The original legacy records are preserved intentionally, including those
-currently superseded by TSPS imports. Coverage and field-by-field
-precedence must be checked before removing any of them.
+### Appearance and defence coverage
+
+Compared Python_RS `97ebbbd1f8b89f1ea87c27355fc0aeeb83ec3172` with TSPS main
+`a29c01a769cea3029e05a7c20fdcfd1481c3f291`. The generated imports remain
+pinned to `50f1ef12fb128611b8d75fec26337095021cef22`. TSPS loads gameplay
+through `ItemDefinitionLoader.plugin.js` into `ItemDefinition`.
+`PlayerSession.createPlayerView` encodes appearance and `Combat` calls
+`Player.getBlockAnim`. TSPS selects any equipped shield before the weapon.
+Python_RS still falls through to the weapon for an unknown shield.
+
+Removed 509 superseded standard stance fields and 1,143 top-level block
+fields, leaving 984 raw weapon FX and 175 ammunition definitions intact.
+Importers check existing stance, female stance and block IDs before writing.
+Review any coverage loss before updating the imports. Cache 2796 config
+groups 10 and 12 contain the referenced items and sequences. Before and
+after, 382,032 equipment lookups, 70,160 `render_animations` results and
+913,836 `_player_block_anim` combinations matched.
+
+The remaining four stances and 30 blocks have one historical source each.
+Keep these until a separately tested replacement is established.
+
+- Right hand 10010 and 11259 retain insect net stances and block 430.
+  TSPS main now matches their names but supplies default movement and
+  block 424. Review that change separately from the import refresh.
+- Left hand 9898, 10826, 16890, 16891, 27550, 27551, 27553, 28807,
+  29433 and 29435 retain block 1156. Names differ or rows are absent
+  in TSPS, including unnamed and placeholder variants.
+- No equipment slot exists for 1410, 10888, 20473, 20483, 21865, 24619,
+  25625, 25633, 25987, 25989, 27902, 27906, 27910, 27922, 28238,
+  28240, 28242 and 28244. Preserve direct block lookups for now. Heka
+  IDs 25987 and 25989 are named `Null` in the packed cache. Their historical
+  stance remains available to direct callers and does not imply wearability.
 
 ## NPC gameplay
 
