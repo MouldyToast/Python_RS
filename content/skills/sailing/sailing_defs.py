@@ -158,7 +158,6 @@ RAFT_DECK_LOCS = [
     DeckLoc(59554, 3843, 6460, 1, 10, 0, 0b1111),   # steering (helm)
     DeckLoc(59530, 3843, 6459, 1, 10, 0, 0b0010),   # sail_wood
     DeckLoc(29506, 3843, 6461, 1, 10, 0, 0b0010),   # sail_linen
-    DeckLoc(60245, 3843, 6458, 1, 10, 0, 0b1111),   # cargo_hold
     # Invisible/sound locs (shape=22 grounddecor, no ops)
     DeckLoc(32545, 3842, 6459, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3844, 6459, 1, 22, 0, 0),         # randomsound_gulls
@@ -390,9 +389,6 @@ RAFT_STATS = {
     "std_ranged_def": 13,
     "light_ranged_def": 26,
     "repairkits": 10,
-    "hotspot_vb": 19156,       # VB_SIDEPANEL_HOTSPOT0
-    "hotspot_val": 15,
-    "slot_hotspot0": 15,       # per-slot hotspot_0 value
     "shipyard_fine_dz": 0,       # capture-confirmed baseline (handoff 2d)
 }
 
@@ -615,7 +611,6 @@ SKIFF_DECK_LOCS = [
     DeckLoc(59576, 3844, 6454, 1, 10, 0, 0b1111),   # steering (helm)
     DeckLoc(59537, 3844, 6452, 1, 10, 0, 0b0010),   # sail_wood
     DeckLoc(29516, 3844, 6453, 1, 10, 0, 0b0010),   # sail_linen
-    DeckLoc(60259, 3844, 6449, 1, 10, 0, 0b1111),   # cargo_hold_regular_2x5
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6451, 1, 22, 0, 0),         # invisible_nonblocking
     DeckLoc(58569, 3845, 6451, 1, 22, 0, 0),         # randomsound_gulls
@@ -637,9 +632,6 @@ SKIFF_STATS = {
     "std_ranged_def": 17,
     "light_ranged_def": 28,
     "repairkits": 10,
-    "hotspot_vb": 19162,       # VB_SIDEPANEL_HOTSPOT6
-    "hotspot_val": 1,
-    "slot_hotspot0": 0,
     "dock_fine_dx": 128,         # capture: skiff moors +1 tile out
     "shipyard_fine_dx": 128,       # east/west fine offset — tune in-game (128 = 1 tile)
     "shipyard_fine_dz": 0,    # estimate, handoff 2d range -256..-384 — tune in-game
@@ -731,7 +723,6 @@ SLOOP_DECK_LOCS = [
     DeckLoc(59598, 3843, 6443, 1, 10, 0, 0b1111),   # steering_3x8_wood (helm)
     DeckLoc(59544, 3844, 6442, 1, 10, 0, 0b0010),   # sail_3x8_wood (mast)
     DeckLoc(29526, 3844, 6443, 1, 10, 0, 0b0010),   # sail_3x8_linen (sails)
-    DeckLoc(60273, 3844, 6436, 1, 10, 0, 0b1111),   # cargo_hold_regular_large
 
     # Level 1 — invisible/sound locs (shape=22 grounddecor)
     DeckLoc(32545, 3842, 6437, 1, 22, 0, 0),         # invisible_nonblocking
@@ -757,9 +748,6 @@ SLOOP_STATS = {
     "std_ranged_def": 21,
     "light_ranged_def": 30,
     "repairkits": 10,
-    "hotspot_vb": 19166,        # VB_SIDEPANEL_HOTSPOT10 (cargo hold)
-    "hotspot_val": 1,           # option 0 = regular cargo hold
-    "slot_hotspot0": 0,
     "dock_fine_dx": 192,
     "shipyard_fine_dx": 256,       # east/west fine offset — tune in-game (128 = 1 tile)
     "shipyard_fine_dz": 0,    # was -640 (dock terrain); matches skiff — tune in-game

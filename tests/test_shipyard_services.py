@@ -9,7 +9,7 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
 from content.skills.sailing import sailing_shipyard as shop
 from content.skills.sailing.sailing_defs import (
-    _SLOT_OWNED, boat_slot_varbit, stored_boat_hp_varbit,
+    _SLOT_OWNED, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from engine.game.inv import INV_INVENTORY, get_inv
 
@@ -60,8 +60,6 @@ class ShipyardServiceTests(unittest.TestCase):
         stack.enter_context(patch("api.player_output.output._synth_sound"))
         self.fitted = stack.enter_context(patch.object(
             shop, "fitted_hull_keel", return_value=SimpleNamespace(hitpoints=25)))
-        stack.enter_context(patch("content.skills.sailing.sailing_defs.resolve_boat_type",
-                                  return_value=self.model))
         stack.enter_context(patch.object(shop, "if_open_main_side_pair",
             side_effect=lambda session, main, side, **kw:
                 setattr(session, "open_modal_ifaces", [main, side])))
@@ -91,6 +89,8 @@ class ShipyardServiceTests(unittest.TestCase):
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[0]], 1)
+        self.assertEqual(self.bits[hotspot_varbit(1, 0)], 15)
+        self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_FACILITIES_UNALT)], 1)
         self.assertEqual(self.bits[shop._BOAT_OWNED_VBS[3]], 1)
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 2 * shop.REPAIR_COST - 100))

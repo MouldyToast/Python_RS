@@ -67,8 +67,8 @@ from content.skills.sailing.sailing_defs import (
     SLOT_SIDE0, SLOT_STONE0, SLOT_OVERLAY_ATMO,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
-    VB_SIDEPANEL_HOTSPOT0, VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
-    VB_SIDEPANEL_HOTSPOT6,
+    VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
+    VB_SIDEPANEL_HOTSPOT6, VB_SIDEPANEL_HOTSPOTS_ALL,
     VB_SIDEPANEL_HELM_STATUS, VB_SIDEPANEL_REPAIRKITS,
     VB_SIDEPANEL_STATS_UPDATE, VB_SIDEPANEL_AMMO_UPDATE,
     VB_SIDEPANEL_PLAYERS_TOTAL,
@@ -107,6 +107,7 @@ from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_part_definitions import (
     clear_cosmetic_sidepanel, fit_boat_part_models, fitted_part, sync_cosmetic_sidepanel,
 )
+from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
@@ -161,7 +162,6 @@ LOC_OCEAN_BG                = 58526
 
 # -- Shipyard deck opflags --
 OPFLAGS_SHIPYARD_HELM       = 0b10000      # op5 only
-OPFLAGS_SHIPYARD_CARGO      = 0b10000      # op5 only
 OPFLAGS_SHIPYARD_SAIL       = 0b0          # no ops
 
 SYNTH_PART_SWAP = 2104
@@ -179,10 +179,6 @@ SHIPYARD_BOAT_ANGLE         = 1536               # East
 
 # -- Shipwright NPC IDs --
 NPC_SHIPWRIGHT_PORT_SARIM   = 15363
-
-# Loc IDs for helm/sail/cargo — used to identify which opflag override
-# to apply.  These are the functional deck locs (shape=10).
-LOC_CARGO_HOLD              = 60245
 
 # -- Schematics table (customisation interface trigger) --
 LOC_SHIPYARD_SCHEMATICS     = 59718
@@ -419,23 +415,8 @@ def _shipyard_teleport(session, server):
               server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]].row_id)
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 1)
 
-    # Pre-built facility (e.g. cargo hold): set the correct sidepanel
-    # varbit from stats, not hardcoded hotspot0=15 (raft-only).
-    if stats.get("hotspot_val", 0) > 0:
-        _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
-
-    # Restore ALL per-slot hotspot varbits → sidepanel varbits.
-    # After a relog, per-slot varbits persist but sidepanel varbits
-    # don't — the sidepanel (and deck builder) need them.
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    from content.skills.sailing.sailing_defs import hotspot_varbit
-    for hs in server.sailing_facility_definitions.hotspots_for(boat_type.key):
-        vb_slot = hotspot_varbit(boat_slot, hs.index)
-        fv = session.varps.get_varbit(vb_slot)
-        if fv > 0:
-            sp_vb = _sidepanel_hotspot_varbit(hs.index)
-            if sp_vb is not None:
-                _set_varbit(session, sp_vb, fv)
+    sync_facility_sidepanel(server.sailing_facility_definitions, session.varps, boat_type.key, boat_slot)
 
     _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
     _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
@@ -635,8 +616,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
             flags = OPFLAGS_SHIPYARD_HELM
         elif (dl.x, dl.z) in (boat_type.sail.wood_tile, boat_type.sail.linen_tile) and dl.shape == 10:
             flags = OPFLAGS_SHIPYARD_SAIL
-        elif loc_id == LOC_CARGO_HOLD:
-            flags = OPFLAGS_SHIPYARD_CARGO
         if loc_id == LOC_OCEAN_GULLS:
             loc_id = LOC_SHIPYARD_WATER_DROPS
         elif loc_id == LOC_OCEAN_BG:
@@ -1331,15 +1310,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
 
 
 def _sidepanel_hotspot_varbit(hotspot):
-    """Map hotspot index (0–12) to VB_SIDEPANEL_HOTSPOT varbits.
-    19156–19166 = hotspots 0–10, 20185/20186 = hotspots 11–12."""
-    if 0 <= hotspot <= 10:
-        return 19156 + hotspot
-    if hotspot == 11:
-        return 20185
-    if hotspot == 12:
-        return 20186
-    return None
+    return VB_SIDEPANEL_HOTSPOTS_ALL[hotspot] if 0 <= hotspot < len(VB_SIDEPANEL_HOTSPOTS_ALL) else None
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1444,7 +1415,7 @@ def _do_remove(session, edit, server):
 def _facility_remove_commit(session, edit, server):
     """T+1: clear varbit, zone update to restore placeholder, sidepanel
     refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
-    from content.skills.sailing.sailing_defs import hotspot_varbit
+    from content.skills.sailing.sailing_defs import hotspot_varbit, boat_slot_varbit, _SLOT_FACILITIES_UNALT
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         instance_coord as _instance_coord,
@@ -1476,6 +1447,7 @@ def _facility_remove_commit(session, edit, server):
 
     # Clear facility state varbit
     _set_varbit(session, vb_state, 0)
+    _set_varbit(session, boat_slot_varbit(boat_slot, _SLOT_FACILITIES_UNALT), 0)
 
     # Clear sidepanel hotspot varbit
     sp_vb = _sidepanel_hotspot_varbit(hotspot)
@@ -1711,23 +1683,7 @@ def _omnishop_try_buy(session, stock_index):
     _set_varbit(session, _BOAT_OWNED_VBS[free_slot], 1)
     _set_varbit(session, _BOAT_TYPE_VBS[free_slot], type_id)
 
-    # Pre-built facilities (e.g. skiff's cargo hold at hotspot 6).
-    # Set the per-slot hotspot varbit so it persists across sessions.
-    from content.skills.sailing.sailing_defs import (
-        resolve_boat_type, hotspot_varbit, VB_SIDEPANEL_HOTSPOT0,
-    )
-    _type_key = {0: "raft", 1: "skiff", 2: "sloop"}.get(type_id)
-    bt = resolve_boat_type(_type_key) if _type_key else None
-    if bt is not None:
-        bt_stats = bt.stats
-        prebuilt_val = bt_stats.get("hotspot_val", 0)
-        if prebuilt_val > 0:
-            prebuilt_vb = bt_stats["hotspot_vb"]
-            # Compute hotspot index from sidepanel varbit ID
-            hs_index = prebuilt_vb - VB_SIDEPANEL_HOTSPOT0
-            if 0 <= hs_index <= 10:
-                vb_slot = hotspot_varbit(data_slot, hs_index)
-                _set_varbit(session, vb_slot, prebuilt_val)
+    initialize_facilities(session.varps, type_id, data_slot)
 
     _flush_varps(session)
 

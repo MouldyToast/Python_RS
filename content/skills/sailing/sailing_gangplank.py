@@ -53,6 +53,7 @@ from api.sailing.boat_part_definitions import (
     clear_cosmetic_sidepanel, fit_boat_part_models, fitted_part, sync_cosmetic_sidepanel,
 )
 from api.sailing.hull_keel_definitions import fitted_hull_keel
+from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
@@ -87,7 +88,7 @@ from content.skills.sailing.sailing_defs import (
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_SIDEPANEL_PLAYER_ROLE,
     VB_SIDEPANEL_MOVE_MODE, VB_SIDEPANEL_PLAYERS_TOTAL,
     VB_SIDEPANEL_PLAYER_AT_HELM, VB_SIDEPANEL_SAIL_BUTTON,
-    VB_SIDEPANEL_HOTSPOT0, VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
+    VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
     VB_SIDEPANEL_HELM_STATUS, VB_SIDEPANEL_REPAIRKITS,
     VB_SIDEPANEL_AMMO_UPDATE, VB_SIDEPANEL_STATS_UPDATE,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
@@ -122,7 +123,6 @@ from content.skills.sailing.sailing_defs import (
     # Per-boat data slot system
     boat_slot_varbit,
     _SLOT_OWNED, _SLOT_NAME_2, _SLOT_NAME_3,
-    _SLOT_HOTSPOT_0, _SLOT_FACILITIES_UNALT, hotspot_varbit,
     _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
@@ -165,7 +165,7 @@ from api.sailing.sailing_ui_helpers import (
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
                         data_slot=1, *, boat_definition, facility_definitions, hull_keel, sail_tier=0,
-                        steering_tier=0, rapid_resistance=0, guest_count=None):
+                        steering_tier=0, rapid_resistance=0, guest_count=None, facility_source_varps=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -204,24 +204,15 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, boat_definition.row_id)
     _set_varbit(session, VB_SIDEPANEL_MOVE_MODE, 4)       # stopped
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, guest_count or 1)
-    # Facility varbits are indexes into THIS boat type's dbrow option
-    # lists (script9026) — zero the whole family first so nothing from
-    # a previously boarded type dangles (raft hotspot0=15 against the
-    # skiff's 9-option hotspot_0 is an out-of-range client lookup).
-    # Change-detected: already-zero varbits cost nothing on the wire.
-    for _vb in VB_SIDEPANEL_HOTSPOTS_ALL:
-        _set_varbit(session, _vb, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
     _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, rapid_resistance)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
-    if guest_count is not None or new_boat:
-        _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
-    else:
-        for hotspot in facility_definitions.hotspots_for(boat_type.key):
-            value = session.varps.get_varbit(hotspot_varbit(data_slot, hotspot.index))
-            _set_varbit(session, VB_SIDEPANEL_HOTSPOTS_ALL[hotspot.index], value)
+    if new_boat:
+        initialize_facilities(session.varps, boat_type_id, data_slot)
+    sync_facility_sidepanel(facility_definitions, session.varps, boat_type.key, data_slot,
+                            source_varps=facility_source_varps)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
@@ -240,10 +231,6 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_BOAT_SPAWNED_FINEX, pose_fx & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_FINEZ, pose_fz & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_ANGLE, pose_ang)
-    if new_boat:
-        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_HOTSPOT_0),
-                    stats.get("slot_hotspot0", 15))
-        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_FACILITIES_UNALT), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_2), name_2)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_3), name_3)
@@ -353,6 +340,7 @@ def _enter_guest_deck(session, owner, record, dock, server):
         parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
         steering_tier, steering = fitted_part(parts, owner.varps, slot, "steering")
         _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
+                            data_slot=slot, facility_source_varps=owner.varps,
                             boat_definition=server.sailing_boat_definitions[BOAT_TYPE_IDS[boat_type.key]],
                             facility_definitions=server.sailing_facility_definitions,
                             hull_keel=hull_keel,

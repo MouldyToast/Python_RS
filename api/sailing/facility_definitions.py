@@ -57,6 +57,36 @@ _PLACEHOLDER_LOCS = {
 }
 
 
+# Starter facility choices are supplemental (the 1-based positions
+# previously stored in BoatTypeDef.stats). Validate them against the
+# loaded option lists, rather than duplicate facility locs or coordinates.
+_STARTER_FACILITY = {0: (0, 15), 1: (6, 1), 2: (10, 1)}
+
+
+def initialize_facilities(varps, type_id, slot):
+    """Set facility state only for a newly acquired slot, never a restore."""
+    from content.skills.sailing.sailing_defs import (
+        VB_SIDEPANEL_HOTSPOTS_ALL, _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit,
+    )
+    starter, value = _STARTER_FACILITY[type_id]
+    for index in range(len(VB_SIDEPANEL_HOTSPOTS_ALL)):
+        varps.set_varbit(hotspot_varbit(slot, index), value if index == starter else 0)
+    varps.set_varbit(boat_slot_varbit(slot, _SLOT_FACILITIES_UNALT), 1)
+
+
+def sync_facility_sidepanel(definitions, varps, boat_key, slot, *, source_varps=None):
+    """Project fitted options, including empty slots, into the sidepanel."""
+    from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL, hotspot_varbit
+
+    source_varps = varps if source_varps is None else source_varps
+    hotspots = definitions.hotspots_for(boat_key)
+    for index, varbit in enumerate(VB_SIDEPANEL_HOTSPOTS_ALL):
+        value = source_varps.get_varbit(hotspot_varbit(slot, index)) if index < len(hotspots) else 0
+        if index < len(hotspots) and not 0 <= value <= len(hotspots[index].options):
+            value = 0  # Don't expose an invalid client option; leave saved state alone.
+        varps.set_varbit(varbit, value)
+
+
 @dataclass(frozen=True)
 class SailingHotspotDefinition:
     index: int
@@ -156,4 +186,11 @@ def load_sailing_facility_definitions(
             subtype=db.require_scalar(row, FACILITY_SUBTYPE, 0),
             cargo_capacity=capacity,
         )
-    return SailingFacilityDefinitions(MappingProxyType(hotspots_by_type), MappingProxyType(facilities))
+    definitions = SailingFacilityDefinitions(MappingProxyType(hotspots_by_type), MappingProxyType(facilities))
+    for key, type_id in BOAT_TYPE_IDS.items():
+        index, value = _STARTER_FACILITY[type_id]
+        facility = definitions.get_facility(key, index, value - 1)
+        if facility is None or facility.name != "Cargo hold" or facility.cargo_capacity is None:
+            raise ValueError(f"Cache {db.cache_dir}: table {BOAT_TABLE}, row {boats[type_id].row_id}, "
+                             f"column {BOAT_HOTSPOTS}: invalid starter facility")
+    return definitions

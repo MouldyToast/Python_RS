@@ -101,9 +101,10 @@ class BoatObserverTests(unittest.TestCase):
         )
         owner.varps.get_varbit.side_effect = {hotspot_varbit(2, 0): 16}.__getitem__
         definitions = Mock(spec=SailingFacilityDefinitions)
-        base_hold = next(loc for loc in RAFT_TYPE.deck_locs if loc.loc_id == 60245)
+        # Fixture placement comes from the facility repository, not the base deck.
+        base_x, base_z = RAFT_TYPE.subscene_base
         definitions.hotspots_for.return_value = (SimpleNamespace(
-            index=0, x=base_hold.x, z=base_hold.z, level=base_hold.level, facing=0),)
+            index=0, x=base_x + 3, z=base_z + 1, level=1, facing=0),)
         definitions.get_facility.return_value = SailingFacilityDefinition(
             8463, (60247,), ((8778, 8), (4820, 32)), 11, 18, "Oak cargo hold", 2, 30,
         )
@@ -132,10 +133,10 @@ class BoatObserverTests(unittest.TestCase):
                 sections = observer.player_info_state._we_sections
                 zones = next(zones for _, index, _, zones in sections if index == 43)
                 facilities = [ctx for _, _, ctx in zones if ctx.startswith(("WE_LOC_ADD(60245", "WE_LOC_ADD(60247"))]
-                self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,34,L1)"])
+                self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,33,L1)"])
                 linen = next((prot, payload) for prot, payload, ctx in zones if ctx.startswith("WE_LOC_ADD(29506"))
                 self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=17))
-            place.assert_called_once_with(owner, 60247, 6435, 34, 1, 0)
+            place.assert_called_once_with(owner, 60247, 6435, 33, 1, 0)
 
     def test_movement_removal_and_reentry(self):
         from net.worldentity_codecs import tracked_world_views

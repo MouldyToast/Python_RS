@@ -376,3 +376,30 @@ revision-243 packed option rows also contain complete placement tuples.
 - 246 focused tests passed against cache 2796 (including part
   construction, restoration and protocol snapshots). No in-game
   acceptance run.
+
+## Facility placement: starter cargo hold and saved slots
+
+Reference: TSPS `62775a1694d0c48baf44417f17206b018c784553`,
+`BoatFacilities.Sailing.js::facilitiesOf/facilitiesUnaltered` and
+`Sidepanel.Sailing.js::describeBoat`, with supplemental boat defaults.
+
+- Cache 2796 confirms the three existing starter option selections
+  resolve to the same cargo hold locations as the captured base deck
+  entries. Removed those three base entries and nine duplicate stats
+  keys. Both deck builders now use the loaded hotspot/option placement.
+- Centralized the existing supplemental starter choices in the facility
+  definitions module and validate them against the packed cargo rows.
+  Initialize all facility slots only on acquisition, including purchase.
+  An already-owned boat with a zero facility value stays empty; no
+  retroactive default or old hardcoded loc fallback. Removal clears the
+  unaltered flag, as construction already does.
+- Boarding, guest view and initial shipyard preview project the active
+  saved slot through the same helper. Guest projection uses owner state
+  without changing either player's saved facilities. Invalid option
+  indices are cleared for display only; saved state is not rewritten.
+- Tests exercise all three hulls, new-slot state, empty saved slots on
+  reboard, preview placeholder, no phantom cargo collision, guest state,
+  and slot isolation using the real cache. The non-facility deck
+  fingerprint remains unchanged. In-game verification still outstanding.
+- Next placement audit: mast, helm and cloth; retain supplemental
+  sequence/anchor data where packed columns do not supply it.

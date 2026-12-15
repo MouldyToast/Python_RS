@@ -21,7 +21,7 @@ from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hul
 from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
-    _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
+    _SLOT_BRAZIER, _SLOT_FACILITIES_UNALT, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
     boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
 )
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
@@ -248,11 +248,13 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertEqual(collision.call_args.args[1], 60483)
             self.assertIn("WE_LOC_ADD(60483", zones.call_args.args[1][-1][2])
 
+            values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)] = 1
             shipyard._handle_facility_op5(session, {"id": 60483}, server)
             choice.call_args.args[3](1)
             choice.call_args.args[3](1)
             queue.call_args.args[2](session)
             self.assertEqual(values[hotspot_varbit(2, 0)], 0)
+            self.assertEqual(values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)], 0)
             self.assertEqual(values[hotspot_varbit(1, 0)], 15)
             self.assertEqual(collision.call_args.args[1], 60483)
             self.assertFalse(collision.call_args.kwargs["add"])
@@ -432,6 +434,78 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertTrue({option.mast_loc_id, option.cloth_loc_id} <= ids)
                 self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
 
+    def test_starter_cargo_uses_saved_facility_once_and_stays_removed_on_restore(self):
+        from api.sailing.boat_scene import _place_deck_locs
+        from api.sailing.hull_keel_definitions import FittedHullKeel
+        from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        definitions = load_sailing_facility_definitions(db, boats)
+        dock = DOCK_BY_NAME["Port Sarim"]
+        region = SimpleNamespace(base_x=6432, base_z=32)
+        slot = 2
+
+        def varps(values):
+            return SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                   set_varbit=values.__setitem__, set_varp=Mock())
+
+        for type_id, boat_type, index, value in (
+            (0, RAFT_TYPE, 0, 15), (1, SKIFF_TYPE, 6, 1), (2, SLOOP_TYPE, 10, 1),
+        ):
+            with self.subTest(boat=boat_type.key):
+                # A newly acquired slot is initialized once; other slots stay isolated.
+                values = {hotspot_varbit(1, index): 7}
+                owner = SimpleNamespace(varps=varps(values))
+                args = dict(data_slot=slot, boat_definition=boats[type_id],
+                            facility_definitions=definitions,
+                            hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320))
+                gangplank._set_aboard_varbits(owner, 387, boat_type, dock, **args)
+                self.assertEqual(values[hotspot_varbit(slot, index)], value)
+                self.assertEqual(values[hotspot_varbit(1, index)], 7)
+                self.assertEqual(values[VB_SIDEPANEL_HOTSPOTS_ALL[index]], value)
+                facility = definitions.get_facility(boat_type.key, index, value - 1)
+                self.assertEqual(facility.name, "Cargo hold")
+                self.assertTrue(cargo_capacity_of(definitions, owner.varps, boat_type.key, slot))
+
+                with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
+                    live = _place_deck_locs(owner, region, boat_type, slot, definitions)
+                    preview = shipyard._build_shipyard_deck_locs(region, boat_type, owner, slot, definitions)
+                    self.assertEqual(sum(loc.loc_id == facility.loc_id for loc in live), 1)
+                    prefix = f"WE_LOC_ADD({facility.loc_id}@"
+                    self.assertEqual(sum(ctx.startswith(prefix) for _, _, ctx in preview), 1)
+                    self.assertEqual(collision.call_count, 2)
+
+                # Removing the facility then reconnecting must not recreate it.
+                values[hotspot_varbit(slot, index)] = 0
+                gangplank._set_aboard_varbits(owner, 387, boat_type, dock, **args)
+                self.assertEqual(values[hotspot_varbit(slot, index)], 0)
+                self.assertEqual(values[VB_SIDEPANEL_HOTSPOTS_ALL[index]], 0)
+                self.assertEqual(cargo_capacity_of(definitions, owner.varps, boat_type.key, slot), 0)
+                with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
+                    live = _place_deck_locs(owner, region, boat_type, slot, definitions)
+                    preview = shipyard._build_shipyard_deck_locs(region, boat_type, owner, slot, definitions)
+                    self.assertFalse(any(loc.loc_id == facility.loc_id for loc in live))
+                    self.assertFalse(any(ctx.startswith(prefix) for _, _, ctx in preview))
+                    placeholder = definitions.get_hotspot(boat_type.key, index).loc_id
+                    self.assertTrue(any(ctx.startswith(f"WE_LOC_ADD({placeholder}@") for _, _, ctx in preview))
+                    collision.assert_not_called()
+
+                # Guests see the owner's empty or fitted slot, not their own saved cargo.
+                guest_values = {hotspot_varbit(slot, index): value}
+                guest = SimpleNamespace(varps=varps(guest_values))
+                for saved_value in (0, value):
+                    values[hotspot_varbit(slot, index)] = saved_value
+                    gangplank._set_aboard_varbits(
+                        guest, 387, boat_type, dock, **args,
+                        facility_source_varps=owner.varps, guest_count=2,
+                    )
+                    self.assertEqual(guest_values[VB_SIDEPANEL_HOTSPOTS_ALL[index]], saved_value)
+                    self.assertEqual(guest_values[hotspot_varbit(slot, index)], value)
+                    self.assertNotIn(boat_slot_varbit(slot, _SLOT_OWNED), guest_values)
+
     def test_fitted_underside_parts_use_packed_placement_and_preserve_deck_order(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
@@ -468,7 +542,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                         self.assertEqual(matches[0].op_flags, 15)
                         self.assertEqual(len(updated.deck_locs), len(fitted.deck_locs))
         self.assertEqual(sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-                         "6aed6b5a9bdc58f5f6049305e9dd69cb4a03a593191e651498156bc07f8a1f49")
+                         "2413414ac363b43cbfbe9bbaaf8bf7bb4699f5b514c59c5eabed904bf58202b2")
 
     def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

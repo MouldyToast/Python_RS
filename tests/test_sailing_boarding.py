@@ -94,13 +94,14 @@ class SailingBoardingTests(unittest.TestCase):
     def test_boarding_projects_the_owned_facility_without_resetting_it(self):
         slot = 2
         values = {boat_slot_varbit(slot, _SLOT_OWNED): 1, hotspot_varbit(slot, 0): 16}
-        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
+        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                                       set_varbit=values.__setitem__))
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
               patch.object(gangplank, "_set_varp") as set_varp):
             gangplank._set_aboard_varbits(
                 session, 387, RAFT_TYPE, self.dock, data_slot=slot,
                 boat_definition=SailingBoatDefinition(9999, 0, "Fixture", 1, 2, 250),
-                facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0),)),
+                facility_definitions=SimpleNamespace(hotspots_for=lambda key: (SimpleNamespace(index=0, options=tuple(range(16))),)),
                 hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
             )
 
