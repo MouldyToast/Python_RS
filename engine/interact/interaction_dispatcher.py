@@ -386,6 +386,7 @@ class InteractionDispatcher:
 
         exact_goal = None
         if kind == "loc":
+            info["op"] = op
             from engine.interact.loc_route_goals import LocRoute, route_goal_for
             exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
             if exact_goal is None and self.bus is not None:
@@ -439,6 +440,8 @@ class InteractionDispatcher:
             event = f"{kind}_op{op}"
             if self.bus.contains(event, info["id"]):
                 bus_event, bus_key = event, info["id"]
+            elif kind == "loc" and self.bus.contains(f"loc_transition_op{op}", info["id"]):
+                bus_event, bus_key = f"loc_transition_op{op}", info["id"]
             else:
                 text_event = f"{kind}_op{op}_text"
                 text_key = hash(op_text.lower())

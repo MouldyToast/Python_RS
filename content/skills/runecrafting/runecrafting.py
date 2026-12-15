@@ -19,18 +19,9 @@ bonus XP on multiplied runes.
 ════════════════════════════════════════════════════════════════════
 v3 — COEXISTENCE WITH THE TRANSITION DATA
 ════════════════════════════════════════════════════════════════════
-content/generic/locs/transitions.py loads first (generic < skills in
-the package walk) and registers loc_op handlers for every loc its
-Skretzo-derived data (loc_transitions.json) or discovery-fallback
-pairs cover — which INCLUDES some runecrafting portals and possibly
-some ruins, per-loc unpredictably (the v2 boot crash: loc_op1 34751,
-earthtemple_exit_portal, was in the data while air/mind/water were
-not). Both systems teleport to verified coordinates, so ownership is
-a non-issue; the ruins-Enter and portal-Use registrations here now
-use subscribe_if_absent, following transitions.py's own stated
-precedent ("later registrants fill gaps, never fight" — its
-discovery-fallback block does exactly this). A deferred loc is
-logged at DEBUG.
+Ruins Enter and portal Use register specific loc handlers. The
+interaction dispatcher checks those handlers before the shared
+transition catalog.
 
 The ALTARS stay loud: Craft-rune/Bind go through the skill registry
 (the verbs are 100% runecrafting-owned in the cache), and the loc_u
@@ -201,11 +192,7 @@ class RunecraftingPlugin(SkillPlugin):
         for entry in self._nodes.values():
             node = entry.node
 
-            # Ruins Enter / portal Use: specific loc ids ("Enter" is
-            # on 797 locs, "Use" on 252 — never bind_verb), deferred
-            # to any earlier claimant via _op1_if_absent (see the v3
-            # docstring section: the transition data covers some of
-            # these locs, per-loc unpredictably).
+            # Ruins Enter and portal Use are specific to these loc IDs.
             if node.ruins_enter is not None:
                 self._op1_if_absent(bus, server, node.ruins_enter,
                                     self._make_enter(node))
@@ -251,20 +238,11 @@ class RunecraftingPlugin(SkillPlugin):
         on_wearpos_change(bus, self._sync_tiara_varbits)
 
     def _op1_if_absent(self, bus, server, loc_sym, handler):
-        """Register op1 on a ruins/portal loc UNLESS someone earlier
-        already owns it. The earlier owner in practice is
-        transitions.py's Skretzo data or discovery pairs, whose
-        captured destinations are as trustworthy as ours — deferring
-        loses nothing, and transitions.py's own fallback block sets
-        the precedent (later registrants fill gaps, never fight).
-        This replaces the v2 boot crash: loc_op1 34751
-        (earthtemple_exit_portal) was in the transition data while
-        the air/mind/water portals were not."""
+        """Register op1 unless another specific loc handler already owns it."""
         loc_id = self.resolve(server, loc_sym, "loc")
         if not bus.subscribe_if_absent("loc_op1", loc_id, handler):
             logger.debug(f"RunecraftingPlugin: loc_op1 {loc_sym} "
-                         f"({loc_id}) already owned (transition "
-                         f"data) — deferring")
+                         f"({loc_id}) already owned")
 
     # ── routing entry points ────────────────────────────────────
 

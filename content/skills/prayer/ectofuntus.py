@@ -78,7 +78,7 @@ class EctofuntusScript(PluginScript):
 
         # ── trapdoor open (loc 16113 has op1=Open, not a climb) ─────
         # Climb-down on 16114 and stairs 16108/16109 are handled by
-        # the generic ladders system via climb_connections.json.
+        # the generic ladders system via loc_transitions.json.
         # Only the Open action (swapping closed→open model) and
         # Close (open→closed) need custom handlers here.
         on_op_loc(bus, 1, LOC_TRAPDOOR_CLOSED, self._trapdoor_open)

@@ -11,7 +11,7 @@ from api.parsers.entity_defs import EntityDefs
 from config import DATA_DIR
 from content.generic.locs.climb_links import DECLARED_LINKS, UP
 from content.generic.locs.ladders import LadderScript
-from content.generic.locs.transport_connections import resolve
+from content.generic.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld, _zone_queue
 from engine.game.multiway_areas import MultiwayAreaIndex
@@ -174,8 +174,19 @@ class PackedClimbTests(unittest.TestCase):
 
 class RecordedClimbTests(unittest.TestCase):
     def test_a_fixed_recording_requires_a_local_origin_for_ladder_compatibility(self):
-        rule = {"kind": "fixed", "dest": [3104, 9576, 0],
-                "entries": [{"origin": [3105, 3162, 0], "dest": [3104, 9576, 0]}]}
-        self.assertEqual(resolve(rule, 3105, 3162, 0, 3104, 3162, require_origin=True), (3104, 9576, 0))
-        self.assertIsNone(resolve(rule, 3200, 3200, 0, 3201, 3200, require_origin=True))
-        self.assertIsNone(resolve(rule, 3105, 3162, 1, 3104, 3162, require_origin=True))
+        catalog = LocTransitions([{
+            "id": 2147, "option": "Climb-down", "climb": True, "to": [3104, 9576, 0],
+            "sides": [{"from": [3105, 3162, 0], "to": [3104, 9576, 0]}],
+        }])
+        loc = {"id": 2147, "x": 3104, "z": 3162}
+        self.assertEqual(
+            catalog.recorded_destination(loc, "climb-down", (3105, 3162, 0), climb=True),
+            (3104, 9576, 0),
+        )
+        other_placement = {"id": 2147, "x": 3201, "z": 3200}
+        self.assertIsNone(
+            catalog.recorded_destination(other_placement, "climb-down", (3200, 3200, 0), climb=True)
+        )
+        self.assertIsNone(
+            catalog.recorded_destination(loc, "climb-down", (3105, 3162, 1), climb=True)
+        )
