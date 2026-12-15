@@ -72,7 +72,11 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 import logging
 
 from api.config import refs
-from api.bank import bank_item_forms, bank_storage
+from api.bank import bank_item_forms, bank_storage, bank_transactions
+from api.bank.bank_transactions import (
+    BANK_LOCK_SLOTS, VARBIT_LEAVE_PLACEHOLDERS, VARBIT_LOCKS_IGNORE,
+    VARBIT_WITHDRAW_NOTES, VARP_BANK_LOCKED_SLOTS,
+)
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY, MAX_STACK_SIZE,
     TAB_ALL, TAB_LAST, TAB_POTIONSTORE, VARBIT_CURRENT_TAB,
@@ -145,12 +149,9 @@ COMP_LOCKS_EXTRAOPTIONS = refs.components.bank_side_locks_extraoptions
 # no static events — needs a grant, like 12:12 and 15:3.
 COMP_LOCKS_SLOTS = refs.components.bank_side_locks_slots
 
-# symbols/varp.sym:4612.  bits 0-27 bank_side_slot_overview, one per
-# backpack slot; bit 30 ignoreinvlocks; bit 31 showop.
-VARP_BANK_LOCKED_SLOTS = refs.varps.bank_locked_slots
-VARBIT_LOCKS_IGNORE = refs.varbits.bank_side_slot_ignoreinvlocks       # bank_side_slot_ignoreinvlocks
+# bank_locked_slots varp: bits 0-27 per backpack slot, bit 30 ignore
+# locks, bit 31 showop. The shared lock state is defined in the bank API.
 VARBIT_LOCKS_SHOWOP = refs.varbits.bank_side_slot_showop      # bank_side_slot_showop
-BANK_LOCK_SLOTS = 28             # bits 0-27 only — see _toggle_slot_lock
 
 # bankmain:search — events=2, op1=Search in bankmain.if3, so no grant.
 # The search itself is entirely client-side: the filter lives in varcs
@@ -692,10 +693,6 @@ _MASK_TAB_OTHER = _ops(1, 6, 7) | IfEvent.Depth1 | IfEvent.DragTarget
 # server must read the same values to interpret the click.
 VARBIT_QUANTITY_TYPE = refs.varbits.bank_quantity_type        # left-click quantity mode
 VARBIT_REQUESTED_QUANTITY = refs.varbits.bank_requestedquantity   # last X entered
-# basevar `bankcert`, single bit.  Also in bankmain_init's
-# if_setonvartransmit list, so echoing it rebuilds the grid — harmless
-# and matches what a real toggle does.
-VARBIT_WITHDRAW_NOTES = refs.varbits.bank_withdrawnotes       # withdraw as bank notes
 
 # ── settings toggles ──────────────────────────────────────────────
 # 12:130 .. 12:139.  [clientscript,script1428] wires all ten at
@@ -1319,144 +1316,30 @@ def _grant_bank_events(session, bank, backpack):
     #   bankmain:incinerator_confirm, bankmain:dropdown_content
 
 
-def deposit(session, server, slot, count):
-    """Move up to `count` of the obj in backpack `slot` into the bank.
-    [rsmod BankInvScript.invDeposit]
-
-    `count` is a REQUEST, capped by how many of that obj the backpack
-    holds in total — not by the clicked slot
-    (objtx Transaction.kt:434, `min(from.totalCount(obj.id), count)`).
-    Deposit-5 on a non-stackable therefore takes five, spread across
-    slots.
-    """
-    backpack = _get_inv(session)
-    bank = get_inv(session, INV_BANK)
-
-    if not 0 <= slot < backpack.size:
-        return
-    entry = backpack[slot]
-    if entry is None:
-        inv_send(session, backpack)      # rsmod resendSlot — resync
-        return
-
-    obj_id = entry[0]
-    total = sum(s[1] for s in backpack if s is not None and s[0] == obj_id)
-    count = min(count, total)
-    if count < 1:
-        return
-
-    if any(s is not None and s[0] == obj_id and item_meta(s) for s in backpack):
-        order = [slot] + [i for i in range(backpack.size) if i != slot]
-        for i in order:
-            if count <= 0:
-                break
-            entry = backpack[i]
-            if entry is not None and entry[0] == obj_id:
-                if not _deposit_one(session, server, backpack, i):
-                    break
-                count -= entry[1]
-        inv_send(session, backpack)
-        inv_send(session, bank)
+def _send_transfer_feedback(session, server, result, source):
+    """Publish transaction messages and inventory refreshes in their original order."""
+    for message in result.messages:
+        mes(session, message)
+    if result.resync_source:
+        inv_send(session, source)
+    elif result.refresh_both:
+        inv_send(session, result.backpack)
+        inv_send(session, result.bank)
         _refresh_side_ops(session, server)
-        return
 
-    banked_id = bank_item_forms.uncert(server, obj_id)
-    capacity = bank_storage.bank_capacity(session)
-    target = bank_storage.bank_place(session, server, bank, banked_id, capacity)
-    if target is None:
-        mes(session, "You don't have enough space in your bank account.")
-        return
 
-    existing = bank[target]
-    have = existing[1] if existing is not None else 0
-    if have + count > _ALL:
-        mes(session, "You already have a full stack of that item "
-                     "in the bank.")
-        return
-
-    # Drain the clicked slot first, then ascending.  ASSUMPTION: rsmod
-    # passes preferredSlot=fromSlot into simpleTransfer but the order
-    # of the remainder was not traced.  Only observable on
-    # non-stackables.
-    left = count
-    order = [slot] + [i for i in range(backpack.size) if i != slot]
-    for i in order:
-        if left <= 0:
-            break
-        s = backpack[i]
-        if s is None or s[0] != obj_id:
-            continue
-        take = min(s[1], left)
-        rest = s[1] - take
-        backpack[i] = (obj_id, rest) if rest > 0 else None
-        left -= take
-
-    moved = count - left
-    if moved < 1:
-        return
-    bank[target] = (banked_id, have + moved)
-
-    inv_send(session, backpack)
-    inv_send(session, bank)
-    _refresh_side_ops(session, server)
+def deposit(session, server, slot, count):
+    """Deposit from a clicked backpack slot, then send its usual feedback."""
+    result = bank_transactions.deposit(session, server, slot, count)
+    _send_transfer_feedback(session, server, result, result.backpack)
 
 
 def deposit_all(session, server, from_inv):
-    """Every occupied slot of `from_inv` into the bank.
-    [rsmod BankInvScript.depositInventory]
-
-    Moves each slot's exact contents rather than looping deposit(),
-    whose count is capped by the source TOTAL of that obj — correct
-    for a single click, but it would rescan the container per slot
-    here and imply the per-slot counts matter.  rsmod uses a
-    whole-container invMoveInv for the same reason.
-
-    Stops at the first item that won't fit, leaving the rest in place.
-    Returns True if anything moved.
-    """
-    bank = get_inv(session, INV_BANK)
-    if from_inv.is_empty():
-        mes(session, "You have nothing to deposit.")
-        return False
-
-    capacity = bank_storage.bank_capacity(session)
-    moved_any = False
-    no_space = False
-
-    # "the bank's standard Deposit options will avoid depositing items
-    # from the locked slots" — [clientscript,bank_side_locks_init].
-    # Every bulk-deposit entry point routes through here, the deposit
-    # box included, so the rule lands once.
-    if all(from_inv[s] is None or _slot_locked(session, from_inv, s)
-           for s in range(from_inv.size)):
-        mes(session, "You have nothing to deposit.")
-        return False
-
-    for slot in range(from_inv.size):
-        entry = from_inv[slot]
-        if entry is None:
-            continue
-        if _slot_locked(session, from_inv, slot):
-            continue
-        obj_id, count = entry
-        banked_id = bank_item_forms.uncert(server, obj_id)
-        target = bank_storage.bank_place(session, server, bank, banked_id, capacity,
-                             separate=bool(item_meta(entry)))
-        if target is None:
-            no_space = True
-            break
-        existing = bank[target]
-        have = existing[1] if existing is not None else 0
-        if have + count > _ALL:
-            no_space = True
-            break
-        bank[target] = entry if item_meta(entry) else (banked_id, have + count)
-        from_inv[slot] = None
-        moved_any = True
-
-    if no_space:
-        mes(session, "You don't have enough space in your bank account.")
-    return moved_any
+    """Bulk deposit from the supplied inventory; callers handle inventory sends."""
+    moved, error = bank_transactions.deposit_all(session, server, from_inv)
+    if error is not None:
+        mes(session, error)
+    return moved
 
 
 def _on_deposit_inventory(session, server):
@@ -1642,100 +1525,9 @@ def _on_side_op(session, server, equip_ctx, op, sub):
 
 
 def withdraw(session, server, slot, count, placehold=False):
-    """Move up to `count` out of bank `slot` into the backpack.
-    [rsmod BankInvScript.mainInvWithdraw]
-
-    `count` is capped by the CLICKED SLOT's count, not a bank-wide
-    total — rsmod uses `obj.count`.  The bank always-stacks, so an obj
-    occupies exactly one slot and the two are the same number; the
-    asymmetry with deposit (which caps by the backpack total) is real
-    and comes from the backpack NOT always-stacking.
-
-    `placehold` is rsmod's transaction flag
-    (BankInvScript.kt:163, `alwaysPlacehold || op == Op9`).  Op 9 there
-    is op 10 here — rev 239 inserted Configure-Charges at 9.  The
-    varbit half is read below rather than by the caller, so every
-    entry point honours "Always set placeholders" without repeating
-    the check.
-
-    Neither the isPlaceholder nor the bank-filler branch is here:
-    rsmod tests both before the op switch, so they live in
-    _on_main_op where a click is intercepted for every op.
-    """
-    bank = get_inv(session, INV_BANK)
-    backpack = _get_inv(session)
-
-    if not 0 <= slot < bank.size:
-        return
-    entry = bank[slot]
-    if entry is None:
-        inv_send(session, bank)          # rsmod resendSlot — resync
-        return
-
-    obj_id, held = entry
-    count = min(count, held)
-    if count < 1:
-        return
-
-    # Withdraw-as-note.  The BANK always stores unnoted, so only what
-    # lands in the backpack changes — the slot below is decremented by
-    # obj_id either way, keeping this symmetric with deposit's
-    # bank_item_forms.uncert.  Notes are stackable, so a noted withdrawal either
-    # fits whole or not at all.
-    want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
-    give_id = obj_id
-    if want_notes and not item_meta(entry):
-        cert_id = bank_item_forms.cert(server, obj_id)
-        if cert_id is not None:
-            give_id = cert_id
-
-    # Backpack stack overflow — rsmod's transfer guards this; inv_add
-    # would silently wrap.
-    existing = sum(s[1] for s in backpack
-                   if s is not None and s[0] == give_id)
-    if existing + count > _ALL:
-        mes(session, "You don't have enough inventory space.")
-        return
-
-    # inv_add already implements "take what fits": stackables merge or
-    # claim one free slot, non-stackables fill one slot each and stop.
-    moved = inv_add(backpack, server, give_id, count, meta=item_meta(entry))
-
-    if moved < 1:
-        mes(session, "You don't have enough inventory space.")
-        return
-
-    rest = held - moved
-    if rest > 0:
-        bank[slot] = (obj_id, rest)
-    else:
-        # Only an emptied slot can take a placeholder, and only if the
-        # obj has one — dump.obj gives placeholderlink to 19304 objs,
-        # so plenty do not.  A partial withdrawal (moved < count for
-        # want of backpack space) leaves rest > 0 and no placeholder,
-        # which is right: the stack is still there.
-        leave = placehold or bool(
-            session.varps.get_varbit(VARBIT_LEAVE_PLACEHOLDERS))
-        ph_id = bank_item_forms.placeholder_for(server, obj_id) if leave else None
-        if ph_id is not None:
-            bank[slot] = (ph_id, 0)     # slot stays occupied
-        else:
-            bank[slot] = None
-            bank_storage.bank_slot_freed(session, bank, slot)
-
-    # rsmod messages AFTER a successful transfer — the item still
-    # comes out, unnoted, and the player is told why.
-    if want_notes and give_id == obj_id:
-        mes(session, "This item cannot be withdrawn as a note.")
-
-    if moved < count:
-        mes(session, "You don't have enough inventory space to "
-                     "withdraw that many.")
-
-    inv_send(session, backpack)
-    inv_send(session, bank)
-    # rsmod calls setBanksideExtraOps at the end of every withdraw.
-    _refresh_side_ops(session, server)
+    """Withdraw from a clicked bank slot, then send its usual feedback."""
+    result = bank_transactions.withdraw(session, server, slot, count, placehold)
+    _send_transfer_feedback(session, server, result, result.bank)
 
 
 # Op -> withdraw quantity.  [proc,script669], ops 1-8 identical in
@@ -1753,9 +1545,6 @@ _WITHDRAW_FIXED = {2: 1, 3: 5, 4: 10}
 # (BankInvScript.kt:163) — the same one-op offset that moved Examine
 # from 10 to 11.
 OP_PLACEHOLDER_BANK = 10
-
-# symbols/varbit.sym; basevar prayer26 (1053), bit 29 — single-bit.
-VARBIT_LEAVE_PLACEHOLDERS = refs.varbits.bank_leaveplaceholders
 
 # Rev-239 [proc,bankmain_drawitem] puts Examine at 11, one further out
 # than rsmod's Op10, because rev 239 inserted Configure-Charges at 9,
@@ -2028,35 +1817,11 @@ def _send_worn_bonuses(session, equip_ctx):
 
 
 def _deposit_one(session, server, from_inv, slot):
-    """Move one slot of an arbitrary container into the bank.
-
-    deposit() reads the backpack by name and caps by the backpack's
-    total of that obj, neither of which suits a worn slot.  This is
-    deposit_all's inner body for a single slot, so it goes through
-    bank_storage.bank_place and lands in the selected tab like everything else.
-
-    Returns False and messages on failure, matching deposit().
-    """
-    entry = from_inv[slot] if 0 <= slot < from_inv.size else None
-    if entry is None:
-        return False
-    obj_id, count = entry
-    banked_id = bank_item_forms.uncert(server, obj_id)
-    bank = get_inv(session, INV_BANK)
-    target = bank_storage.bank_place(session, server, bank, banked_id,
-                         bank_storage.bank_capacity(session), separate=bool(item_meta(entry)))
-    if target is None:
-        mes(session, "You don't have enough space in your bank account.")
-        return False
-    existing = bank[target]
-    have = existing[1] if existing is not None else 0
-    if have + count > _ALL:
-        mes(session, "You already have a full stack of that item "
-                     "in the bank.")
-        return False
-    bank[target] = entry if item_meta(entry) else (banked_id, have + count)
-    from_inv[slot] = None
-    return True
+    """Deposit an entire worn/container slot, retaining the caller's feedback."""
+    moved, error = bank_transactions.deposit_one(session, server, from_inv, slot)
+    if error is not None:
+        mes(session, error)
+    return moved
 
 
 def _on_worn_slot_op(session, server, equip_ctx, wearpos, op):
@@ -2345,23 +2110,6 @@ def _on_locks_grid_click(session, op, sub):
     if session.varps.get_varbit(VARBIT_LOCKS_IGNORE) != 0:
         return
     _toggle_slot_lock(session, sub)
-
-
-def _slot_locked(session, inv, slot):
-    """Whether bulk deposit should skip this slot.
-    [proc,bank_side_locked_slot] + [proc,script7794]
-
-    script7794 returns false for any inv but 93, so locking is a
-    backpack-only rule — the worn deposit and the bank grid are
-    untouched by it.
-    """
-    if inv.inv_id != INV_INVENTORY:
-        return False
-    if session.varps.get_varbit(VARBIT_LOCKS_IGNORE) != 0:
-        return False
-    locked = session.varps.get_varp(VARP_BANK_LOCKED_SLOTS)
-    return bool(locked & (1 << slot)) if 0 <= slot < BANK_LOCK_SLOTS \
-        else False
 
 
 def _on_search_toggle(session, op):
@@ -3283,7 +3031,7 @@ def _group_deposit(session, server, slot, count):
 
     Same count semantics as deposit(): the request is capped by the
     backpack TOTAL of that obj, not by the clicked slot, and the
-    clicked slot drains first.  See deposit()'s docstring for the
+    clicked slot drains first.  See bank_transactions.deposit for the
     source on both.
     """
     storage = get_inv(session, INV_GROUP_STORAGE)

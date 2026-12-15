@@ -1,1 +1,1 @@
-"""Shared bank storage and item-form services."""
+"""Shared bank storage, item-form and transaction services."""
