@@ -94,7 +94,7 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
                                    on_if_drag, on_op_loc_generic,
                                    on_op_npc_generic)
 
-from . import bank_tutorial, deposit_box, group_storage, slot_locks
+from . import bank_fillers, bank_tutorial, deposit_box, group_storage, slot_locks
 from .bank_controls import (
     CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
     VARBIT_QUANTITY_TYPE, VARBIT_REQUESTED_QUANTITY,
@@ -234,45 +234,6 @@ _UNDEAD_TOOLTIP = (
     "applies only to the primary target. It does not stack with the "
     "Slayer multiplier."
 )
-
-# ── bank fillers ──────────────────────────────────────────────────
-# symbols/obj.sym.  dump.obj: stackable=never, cost=0, weight=0g,
-# desc="Fills your bank." — one slot each, which is the whole point.
-# No certlink and no placeholderlink, so bank_item_forms.cert and bank_item_forms.placeholder_for
-# already return None for it.
-OBJ_BANK_FILLER = 20594
-
-# symbols/varbit.sym; basevar lotr_region, bits 28-31.
-# [clientscript,script2210] writes it client-side from
-# enum_1907(component -> int), so the server mirrors the value the
-# clicked component names rather than flipping.
-VARBIT_FILLER_MODE = refs.varbits.bank_fillermode
-
-# enum_1907, verbatim — and identical to rsmod's BankFillerMode
-# varValues.  bank_filler_all is absent from the enum and takes its
-# default of 0.  All six carry events=2 in bankmain.if3; the _text
-# twins carry none, so no click can land on those.
-COMP_FILLER_MODES = {
-    refs.components.bankmain_bank_filler_1.child: 1,    # bank_filler_1
-    refs.components.bankmain_bank_filler_10.child: 2,    # bank_filler_10
-    refs.components.bankmain_bank_filler_50.child: 3,    # bank_filler_50
-    refs.components.bankmain_bank_filler_x.child: 4,    # bank_filler_x
-    refs.components.bankmain_bank_filler_all.child: 0,    # bank_filler_all  (enum default)
-}
-COMP_FILLER_CONFIRM = refs.components.bankmain_bank_filler_confirm.child      # bankmain:bank_filler_confirm, "Fill"
-
-FILLER_MODE_X = 4
-# [rsmod BankFillerMode.toCount] — X prompts instead, and mode 0
-# ("All") is deliberately absent: _on_filler_confirm reads this with
-# `.get(mode, _ALL)`, so All takes the default and _add_fillers clamps
-# it to free space.  Keeping _ALL out of a module-level literal also
-# keeps this block ahead of where _ALL is declared.
-_FILLER_COUNTS = {1: 1, 2: 10, 3: 50}
-
-# The two withdraw ops the filler branch answers to.  Not intuitive,
-# but they are the entries the menu already offers on any bank item.
-OP_FILLER_REMOVE_ONE = 7       # "Withdraw-All"
-OP_FILLER_REMOVE_ALL = 8       # "Withdraw-All-but-1"
 
 # ── incinerator ───────────────────────────────────────────────────
 # 12:54 incinerator_target carries events=1048576 in bankmain.if3 —
@@ -1156,13 +1117,8 @@ def _on_main_op(session, server, op, sub):
     # op switch (BankInvScript.kt:127-136), so every op other than
     # these two is a no-op on a filler.  Examine is unaffected — it is
     # handled before we get here.
-    if _is_filler(entry[0]):
-        if op == OP_FILLER_REMOVE_ONE:          # "Withdraw-All"
-            bank[sub] = None
-            bank_storage.bank_slot_freed(session, bank, sub)
-            inv_send(session, bank)
-        elif op == OP_FILLER_REMOVE_ALL:        # "Withdraw-All-but-1"
-            _on_remove_fillers(session, server)
+    if bank_fillers._is_filler(entry[0]):
+        bank_fillers.on_item_op(session, server, bank, op, sub)
         return
 
     bus = getattr(server, "bus", None)
@@ -1226,121 +1182,6 @@ def _send_capacity(session):
         f"{BANK_PURCHASABLE_CAPACITY} more.",
         pack_combined(*COMP_CAPACITY_LAYER),
         pack_combined(*COMP_TOOLTIP))
-
-
-def _is_filler(obj_id):
-    """[rsmod ObjType.isType(bank_objs.filler)] — an id compare."""
-    return obj_id == OBJ_BANK_FILLER
-
-
-def _add_fillers(session, server, count):
-    """[rsmod BankInvScript.addBankFillers]
-
-    Fillers always go to the MAIN tab, never the selected one —
-    rsmod hardcodes `targetTab = BankTab.Main`.  They fill empty slots
-    from the main tab's start up to the capacity, so on a densely
-    packed bank that is the run immediately after the last item.
-
-    rsmod builds them as InvObj(filler, vars = 1) so later
-    transactions cannot merge them.  Nothing here merges a slot it did
-    not place — the bank's always-stack rule only applies through
-    bank_storage.bank_place, which fillers never reach — so they are stored as an
-    ordinary (obj, 1).
-    """
-    bank = get_inv(session, INV_BANK)
-    capacity = bank_storage.bank_capacity(session)
-    free = capacity - bank.occupied_space()
-    if free <= 0:
-        mes(session, "Your bank is already full, so there is no "
-                     "reason to add any bank fillers.")
-        return
-
-    count = min(free, max(0, int(count)))
-    if count == 0:
-        return
-
-    start, _end = bank_storage.tab_range(session, bank, TAB_ALL)
-    added = 0
-    for slot in range(start, min(capacity, bank.size)):
-        if added >= count:
-            break
-        if bank[slot] is None:
-            bank[slot] = (OBJ_BANK_FILLER, 1)
-            added += 1
-
-    if added == 0:
-        mes(session, "Your bank is already full, so there is no "
-                     "reason to add any bank fillers.")
-        return
-    mes(session, f"You add {added} bank "
-                 f"{'filler' if added == 1 else 'fillers'} to your bank.")
-    inv_send(session, bank)
-
-
-def _clear_fillers(session, server, confirmed):
-    """[rsmod BankInvScript.removeFillers, past the confirmation]"""
-    if not confirmed:
-        return
-    bank = get_inv(session, INV_BANK)
-    tabs = set()
-    for slot in range(bank.size):
-        entry = bank[slot]
-        if entry is not None and _is_filler(entry[0]):
-            tabs.add(bank_storage.tab_of_slot(session, bank, slot))
-            bank[slot] = None
-    if not tabs:
-        return
-    # rsmod notifies each affected tab; bank_storage.trim_tab is that per tab, and
-    # closing a lower tab's gaps shifts the higher ones, so they go in
-    # ascending order with the main tab last.
-    for tab in sorted(tabs, key=lambda t: (t == TAB_ALL, t)):
-        bank_storage.trim_tab(session, bank, tab)
-    inv_send(session, bank)
-
-
-def _on_remove_fillers(session, server):
-    """[rsmod BankInvScript.removeFillers] — the confirmation half."""
-    confirm_overlay(
-        session, COMP_POPUP,
-        "Clear all fillers?",
-        "This option will clear <col=ffb83f>all</col> the bank "
-        "fillers throughout your <col=ffb83f>whole bank</col>."
-        "<br><br>Are you sure?",
-        "<col=ff0000>Cancel</col>",
-        "<col=0dc10d>Clear them all</col>",
-        lambda ok, _s=session, _sv=server: _clear_fillers(_s, _sv, ok))
-
-
-def _on_filler_mode(session, mode, op):
-    """[rsmod BankSettingsScript bank_fillers_1 .. _all]
-
-    [clientscript,script2210] has already written %bank_fillermode
-    from enum_1907 and redrawn the five buttons.  The mode is decided
-    by WHICH component was clicked, so the server writes the same
-    absolute value rather than flipping — no drift, unlike the note
-    toggle.
-    """
-    if op != 1:
-        return
-    session.varps.set_varbit(VARBIT_FILLER_MODE, mode)
-
-
-def _on_filler_confirm(session, server, op):
-    """[rsmod BankSettingsScript.selectBankFillerFill]
-
-    [clientscript,script2212] plays a sound and nothing else, so every
-    part of this is ours.  X prompts; the other four are fixed, with
-    "All" as _ALL for _add_fillers to clamp against free space.
-    """
-    if op != 1:
-        return
-    mode = session.varps.get_varbit(VARBIT_FILLER_MODE)
-    if mode == FILLER_MODE_X:
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda n, _s=session, _sv=server:
-                         _add_fillers(_s, _sv, n))
-        return
-    _add_fillers(session, server, _FILLER_COUNTS.get(mode, _ALL))
 
 
 def _send_worn_bonuses(session, equip_ctx):
@@ -2183,16 +2024,7 @@ class BankOpenScript(PluginScript):
                        _on_drag_side_grid(session, _s, sel_sub,
                                           tgt_sub, sel_obj))
 
-        # Bank fillers.  All six carry events=2 in bankmain.if3 — no
-        # grants.  The mode is bound per component, matching
-        # enum_1907, so no comsub is involved.
-        for _child, _mode in COMP_FILLER_MODES.items():
-            on_if_button_id(bus, IFACE_BANKMAIN, _child,
-                            lambda session, op=1, _m=_mode, **_:
-                                _on_filler_mode(session, _m, op))
-        on_if_button_id(bus, IFACE_BANKMAIN, COMP_FILLER_CONFIRM,
-                        lambda session, op=1, _s=server, **_:
-                            _on_filler_confirm(session, _s, op))
+        bank_fillers.register_handlers(bus, server)
 
         # Incinerator confirmation.  Granted in _grant_bank_events;
         # the target itself (12:54) is client-side only.
