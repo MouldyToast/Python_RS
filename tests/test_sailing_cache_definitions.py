@@ -213,10 +213,11 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         server = SimpleNamespace(sailing_facility_definitions=definitions)
-        values = {shipyard.VB_CUST_HOTSPOT_ID: 0, hotspot_varbit(1, 0): 15}
+        values = {shipyard.VB_CUST_HOTSPOT_ID: 0, hotspot_varbit(1, 0): 15, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
             username="Owner", invs={}, player_info_state=Mock(), _shipyard_active=True,
             _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
+            stats={STAT_SAILING: (99, 0), STAT_CONSTRUCTION: (99, 0)},
             _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),

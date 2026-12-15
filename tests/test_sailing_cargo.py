@@ -7,7 +7,7 @@ from api.sailing.cargo import cargo_inventory_id
 from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
-from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit
+from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
 from api.player_output.interfaces import pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
@@ -137,13 +137,18 @@ class SailingCargoTests(unittest.TestCase):
 
     def test_shipyard_refuses_to_remove_a_loaded_hold_and_repacks_on_downgrade(self):
         self.session._shipyard_region = object()
+        self.session._shipyard_active = True
+        self.session._shipyard_boat_type = RAFT_TYPE
+        self.session._shipyard_boat_slot = 2
+        self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
+        edit = shipyard._capture_facility_edit(self.session, RAFT_TYPE, 2, 0)
         self.hold[29] = (995, 40)
         with (
             patch.object(shipyard, "mes") as message,
             patch.object(shipyard, "_set_varbit"),
             patch.object(shipyard, "_flush_varps"),
         ):
-            shipyard._facility_remove_commit(self.session, RAFT_TYPE, 2, 0, self.server)
+            shipyard._facility_remove_commit(self.session, edit, self.server)
         message.assert_called_once_with(self.session, "You'll need to empty your cargo hold first.")
         self.assertEqual(self.hold[29], (995, 40))
         self.assertTrue(shipyard._fit_cargo_after_facility_change(self.session, self.server, RAFT_TYPE, 2, 0, 1))

@@ -48,6 +48,7 @@ from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import get_region_manager
+from api.instances.placement_edit import PlacementEdit
 from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
 
 from content.skills.sailing.sailing_defs import (
@@ -849,6 +850,39 @@ def _handle_customisation_close(session):
 # FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
 # ═══════════════════════════════════════════════════════════════════
 
+def _capture_facility_edit(session, boat_type, boat_slot, hotspot):
+    from content.skills.sailing.sailing_defs import hotspot_varbit
+
+    region = getattr(session, "_shipyard_region", None)
+    if (not getattr(session, "_shipyard_active", False) or region is None
+            or getattr(session, "_shipyard_boat_type", None) is not boat_type
+            or getattr(session, "_shipyard_boat_slot", None) != boat_slot
+            or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12
+            or not any(h.index == hotspot for h in boat_type.hotspots)):
+        return None
+    return PlacementEdit(region, boat_type, boat_slot, hotspot,
+                         session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot)))
+
+
+def _facility_edit_current(session, edit):
+    current = _capture_facility_edit(session, edit.model, edit.slot, edit.index)
+    return current is not None and edit.matches(current.region, current.model, current.slot,
+                                                current.original_value)
+
+
+def _facility_requirements_met(session, facility):
+    from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING
+
+    # Follow the existing part-build policy of checking current skill levels.
+    stats = getattr(session, "stats", {})
+    if (stats.get(STAT_SAILING, (0,))[0] >= facility.sail_req
+            and stats.get(STAT_CONSTRUCTION, (0,))[0] >= facility.con_req):
+        return True
+    mes(session, f"You need a Sailing level of {facility.sail_req} and a "
+        f"Construction level of {facility.con_req} to build that.")
+    return False
+
+
 def _handle_facility_build_trigger(session, info, server):
     """Revision 243 IF_SCRIPT_TRIGGER packet handler.
     Routes 939:17 triggers to the facility build flow.
@@ -881,12 +915,26 @@ def _handle_facility_build_trigger(session, info, server):
             and _try_build_part(session, boat_type, boat_slot, dbrow_id, server)):
         return
 
+    edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot)
+    if edit is None:
+        return
+
     facility, option_index = server.sailing_facility_definitions.get_facility_by_dbrow(
         boat_type.key, hotspot, dbrow_id)
     if facility is None:
         logger.warning(f"[{session.username}] SHIPYARD: build trigger "
                        f"unknown dbrow={dbrow_id} boat={boat_type.key} "
                        f"hotspot={hotspot}")
+        _facility_build_close(session)
+        return
+
+    if edit.original_value == option_index + 1:
+        # No state change means a repeated queued edit could charge twice.
+        from api.player_output.ui_api import mes
+        mes(session, "That facility is already fitted.")
+        _facility_build_close(session)
+        return
+    if not _facility_requirements_met(session, facility):
         _facility_build_close(session)
         return
 
@@ -907,8 +955,7 @@ def _handle_facility_build_trigger(session, info, server):
 
     queue_action(session, 1,
                  lambda s: _facility_build_commit(
-                     s, boat_type, boat_slot, hotspot,
-                     option_index, facility, server))
+                     s, edit, option_index, facility, server))
 
 
 _PART_SLOTS = {
@@ -1205,8 +1252,7 @@ def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hots
     return False
 
 
-def _facility_build_commit(session, boat_type, boat_slot, hotspot,
-                           option_index, facility, server):
+def _facility_build_commit(session, edit, option_index, facility, server):
     """T+1: consume materials, set facility state, WE zone update,
     sidepanel refresh, clear busy.
     Capture: build_hook_location.txt tick 491."""
@@ -1219,8 +1265,14 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
-    region = getattr(session, "_shipyard_region", None)
-    if region is None:
+    if not _facility_edit_current(session, edit):
+        return
+    boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
+    if (edit.original_value == option_index + 1
+            or server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, option_index) != facility
+            or not _facility_requirements_met(session, facility)):
+        _set_varbit(session, VB_BUSY, 0)
+        _flush_varps(session)
         return
 
     inv = get_inv(session, INV_INVENTORY)
@@ -1359,7 +1411,7 @@ def _handle_facility_op5(session, info, server):
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None:
+    if boat_type is None or not owns_slot(session, boat_slot):
         return
 
     # Identify which hotspot was clicked by matching the loc_id against
@@ -1380,14 +1432,18 @@ def _handle_facility_op5(session, info, server):
 
     if clicked_hotspot is None:
         return
+    edit = _capture_facility_edit(session, boat_type, boat_slot, clicked_hotspot)
+    if edit is None:
+        return
 
     from api.player_output.dialogs import choice_dialog
 
     def _on_modify_choice(pick):
+        if not _facility_edit_current(session, edit):
+            return
         if pick == 1:
             # "Completely remove it" — confirmation dialog
-            _confirm_remove(session, boat_type, boat_slot, clicked_hotspot,
-                            server)
+            _confirm_remove(session, edit, server)
         elif pick == 2:
             # "Replace it" — open IF 939 focused on this hotspot
             _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1,
@@ -1400,12 +1456,13 @@ def _handle_facility_op5(session, info, server):
                   _on_modify_choice)
 
     def _set_busy(s):
-        _set_varbit(s, VB_BUSY, 1)
-        _flush_varps(s)
+        if _facility_edit_current(s, edit):
+            _set_varbit(s, VB_BUSY, 1)
+            _flush_varps(s)
     queue_action(session, 1, _set_busy)
 
 
-def _confirm_remove(session, boat_type, boat_slot, hotspot, server):
+def _confirm_remove(session, edit, server):
     """'Completely remove it' — second confirmation dialog.
     Capture: options_remove_it.txt tick 695."""
     from api.player_output.dialogs import choice_dialog
@@ -1413,7 +1470,7 @@ def _confirm_remove(session, boat_type, boat_slot, hotspot, server):
     def _on_confirm(pick):
         if pick == 1:
             # "Yes" — perform removal
-            _do_remove(session, boat_type, boat_slot, hotspot, server)
+            _do_remove(session, edit, server)
         # pick == 2 "No" — dismiss
 
     choice_dialog(session,
@@ -1422,10 +1479,13 @@ def _confirm_remove(session, boat_type, boat_slot, hotspot, server):
                   _on_confirm)
 
 
-def _do_remove(session, boat_type, boat_slot, hotspot, server):
+def _do_remove(session, edit, server):
     """Execute facility removal.  Capture: options_remove_it.txt ticks 698–699.
     T+0: anim + synth + close chat.  T+1: varbits + zone update."""
     from api.player_output.output import _synth_sound
+
+    if not _facility_edit_current(session, edit):
+        return
 
     # T+0: anim + sound (chatmenu already closed by dialog system's
     # handle_resume_pausebutton before this callback fires)
@@ -1435,10 +1495,10 @@ def _do_remove(session, boat_type, boat_slot, hotspot, server):
     # T+1: commit the removal
     queue_action(session, 1,
                  lambda s: _facility_remove_commit(
-                     s, boat_type, boat_slot, hotspot, server))
+                     s, edit, server))
 
 
-def _facility_remove_commit(session, boat_type, boat_slot, hotspot, server):
+def _facility_remove_commit(session, edit, server):
     """T+1: clear varbit, zone update to restore placeholder, sidepanel
     refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
     from content.skills.sailing.sailing_defs import hotspot_varbit
@@ -1448,9 +1508,9 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot, server):
     )
     from net.zone_codecs import partial_header, build_loc_add_change
 
-    region = getattr(session, "_shipyard_region", None)
-    if region is None:
+    if not _facility_edit_current(session, edit):
         return
+    boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
 
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, 0):
         return
