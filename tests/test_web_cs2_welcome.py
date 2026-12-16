@@ -1,5 +1,5 @@
 """Run the revision-243 welcome scripts in Chromium against a local cache 2796."""
-from config import GAME_CACHE
+from api.server_config.server_config import GAME_CACHE
 
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 

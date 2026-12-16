@@ -6,7 +6,7 @@ import json
 import os
 import re
 
-from config import CURRENT_REVISION as REVISION, GAME_CACHE
+from api.server_config.server_config import CURRENT_REVISION as REVISION, GAME_CACHE
 
 CACHE_ID = GAME_CACHE["cache"]
 SCHEMA = 5

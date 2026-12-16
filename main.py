@@ -10,7 +10,8 @@ import argparse
 from pathlib import Path
 
 from config import DATA_DIR
-from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
+from config import RUNELITE_HOME
+from api.server_config.server_config import CURRENT_REVISION, require_current_revision
 
 from config import (
     RSPROX_HOME, create_directories, RSA_KEY_FILE, JavConfig,
@@ -48,7 +49,6 @@ async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
     modulus_file.write_text(modulus)
 
     # 2. Start the game server (JS5 + login + tick loop)
-    game_port = 43594
     cache_path = Path(cache_dir)
     if not cache_path.exists():
         logger.error(f"Cache directory not found: {cache_path}")
@@ -58,10 +58,10 @@ async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
     game_server = OsrsServer(
         cache_dir=cache_path,
         host="0.0.0.0",
-        port=game_port,
         revision=revision,
     )
     await game_server.start()
+    game_port = game_server.port
 
     logger.info("=" * 50)
     logger.info("RSProx-Py SERVER")

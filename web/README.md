@@ -9,7 +9,7 @@ Run the browser launcher from the Python_RS repository root, alongside `main.py`
 Use the same Python environment you normally run Python_RS with. Stop any previous Python_RS process using port 43594 and any older browser service using port 8080 before starting browser mode.
 
 ```powershell
-python -m pip install "websockets>=15,<17"
+python -m pip install "websockets>=15,<17" "PyYAML>=6,<7"
 python -m web --cache "C:\path\to\cache-2796" --browser-port 8080
 ```
 
@@ -42,7 +42,7 @@ python -m unittest discover -s tests -v
 Python serves browser asset requests on two threads by default. With free-threaded Python 3.15 on Windows, install the dependencies for that interpreter and launch with:
 
 ```powershell
-py -V:3.15t -m pip install cryptography "websockets>=15,<17"
+py -V:3.15t -m pip install cryptography "websockets>=15,<17" "PyYAML>=6,<7"
 py -V:3.15t -m web --cache ".runelite-offline/cache"
 ```
 

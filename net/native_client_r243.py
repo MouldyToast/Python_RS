@@ -4,7 +4,7 @@ import asyncio
 import secrets
 import struct
 
-from config import CURRENT_REVISION
+from api.server_config.server_config import CURRENT_REVISION
 from net import client_encoders
 from net.crypto import PUBLIC_EXPONENT, IsaacRandom, XTEA_DELTA, XTEA_MASK, XTEA_ROUNDS
 from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE, VAR_SHORT

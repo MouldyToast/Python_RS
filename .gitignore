@@ -39,3 +39,6 @@ data/osrs-dumps/.dumps_cache.pkl
 /saves
 data/ge_prices.json
 /saves/players
+
+# Local server configuration may contain database and world-link secrets.
+/game.yml

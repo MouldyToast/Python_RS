@@ -17,7 +17,8 @@ import time
 from pathlib import Path
 
 from config import DATA_DIR
-from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
+from config import RUNELITE_HOME
+from api.server_config.server_config import CURRENT_REVISION, require_current_revision
 
 from config import (
     RSPROX_HOME, create_directories, RSA_KEY_FILE,
@@ -173,7 +174,6 @@ async def start_offline_services(cache_dir: str, revision: int = CURRENT_REVISIO
     # 2. Local jav_config — check for cached file or build a minimal one
     http_host = "127.0.0.1"
     http_port = HTTP_SERVER_PORT
-    game_port = 43594
 
     # Try cached jav_config, then bundled fallback, then fetch from Jagex
     jav_config_cache = RSPROX_HOME / "cache" / f"jav_config_{revision}.ws"
@@ -261,10 +261,10 @@ async def start_offline_services(cache_dir: str, revision: int = CURRENT_REVISIO
     game_server = OsrsServer(
         cache_dir=cache_path,
         host="0.0.0.0",
-        port=game_port,
         revision=revision,
     )
     await game_server.start()
+    game_port = game_server.port
 
     # 6b. Also listen on 43701 in case a previous run patched the port.
     #     The JAR patcher defaults proxy_port=43701, so any client launched

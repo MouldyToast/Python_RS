@@ -26,7 +26,8 @@ from api.combat.combat_commons.bas_anim_data import resolve_bas
 from api.config.refs import components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
-from config import CURRENT_REVISION, RSPROX_HOME
+from config import RSPROX_HOME
+from api.server_config.server_config import CURRENT_REVISION
 from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
