@@ -24,6 +24,7 @@ from net.protocol import game_streams
 from net.rebuild import rebuild_login
 from net.player_info import PlayerInfoState
 from api.cache.cache_store import CacheStore, container_size
+from engine.game.area.area_index import AreaIndex
 from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
 from engine.game.map_clock import MapClock
@@ -564,6 +565,11 @@ class GameServer:
         # Preload around default spawn (Lumbridge)
         self.map_loader.load_area(3222, 3218, radius=80)
 
+        # Cache 2796 has no server area file. Use the existing JSON polygon source.
+        from engine.game.multiway_areas import init_multiway_areas
+        self.multiway_areas = init_multiway_areas()
+        self.map_loader.put_areas(injector.get(AreaIndex), self.multiway_areas.map_area_definitions())
+
         # Gameframe — overlay table from refs + the declared
         # sub-interface tables (cache-free since move #1e)
         self.gameframe = GameframeLoader()
@@ -691,13 +697,6 @@ class GameServer:
         # OBJ_DEL wire. Initialise before resolving ObjRepository.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
-
-        # World multiway (multi-combat) areas — polygon index from
-        # rsmod's multiway.json (DATA_DIR/multiway.json). Missing file
-        # is a warning: the world stays single-combat, instances keep
-        # their own flag. ~0.2s fill, ~600 KiB of masks.
-        from engine.game.multiway_areas import init_multiway_areas
-        self.multiway_areas = init_multiway_areas()
 
         self.interactions = InteractionDispatcher(
             self.entity_defs, self.npc_world,

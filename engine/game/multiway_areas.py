@@ -1,60 +1,19 @@
+"""Read Python_RS multiway polygons into row-major 64 by 64 tile masks.
+
+The map loader promotes coverage to map squares, zones and individual tiles
+for AreaIndex. Legacy combat callers still query the source masks directly.
 """
-World multiway (multi-combat) area index — engine/game/multiway_areas.py
-
-Static-map multi-combat zones for the OVERWORLD, ported from rsmod's
-polygon area system.  This is the world layer only — instanced regions
-(x >= 6400) keep their own per-spec multiway flag and are deliberately
-NOT covered here.  The unified check that consults both layers lives in
-api/areas/multiway.py.
-
-rsmod source chain this mirrors:
-    multiway.json          api/cache-enricher/.../map/area/multiway.json
-                           (131 named entries, 147 polygons, absolute
-                           world coords, explicit level lists)
-    PolygonMapSquareBuilder engine/game/.../area/polygon/ — Bresenham
-                           edge rasterisation + non-zero-winding
-                           scanline interior fill
-    AreaIndex / AreaChecker runtime coord -> area lookup
-
-Divergences (deliberate simplifications):
-  * rsmod clips polygons per map square at pack time, then promotes
-    full zones / full map squares to coarser index tiers.  We fill the
-    whole polygon directly in world coords at boot (same union) and
-    store a flat per-(mapsquare, level) bitmask — the tiering is a pure
-    lookup optimisation we don't need at our player counts.
-  * No cache packing — the JSON is read directly at boot (~1 s fill).
-
-Fill semantics (matches rsmod exactly where it matters):
-  * Every edge is rasterised with Bresenham, endpoints inclusive, so
-    boundary tiles are always in the area even when the tile-centre
-    winding test would exclude them.
-  * Interior uses a scanline at z + 0.5 (never intersects an integer
-    vertex) with the NON-ZERO winding rule, filling tiles whose centre
-    x + 0.5 lies inside.
-
-Storage:
-    _index : {(msx, msz, level): int}   4096-bit mask per 64x64 square
-             bit = (z & 63) * 64 + (x & 63)   (row-major — horizontal
-             spans are contiguous bit runs, so scanline insert is a
-             single shift/or per span)
-
-Usage:
-    from engine.game.multiway_areas import (
-        init_multiway_areas, get_multiway_areas)
-
-    idx = init_multiway_areas()          # boot (game_server.__init__)
-    idx.in_multiway_area(x, z, level)    # runtime point test
-
-Data file resolution order:
-    $MULTIWAY_JSON_PATH  ->  DATA_DIR/multiway.json
-"""
-
 import json
 import logging
 import math
 import os
 import time
 from pathlib import Path
+
+from engine.game.area.polygon.polygon_map_square_builder import PolygonMapSquareBuilder
+from engine.map.area.area_symbols import area_id
+from engine.map.area.map_area_definition import MapAreaDefinition
+from engine.map.square.map_square_key import MapSquareKey
 
 logger = logging.getLogger("rsprox.multiway")
 
@@ -115,6 +74,17 @@ class MultiwayAreaIndex:
             f"in {len(self._index)} mapsquare-levels "
             f"({time.time() - t0:.2f}s)")
         return self
+
+    def map_area_definitions(self):
+        multiway = area_id("area.multiway")
+        squares = {}
+        for (mx, mz, level), mask in self._index.items():
+            key = MapSquareKey.from_coords(mx, mz)
+            if key not in squares:
+                squares[key] = PolygonMapSquareBuilder()
+            squares[key].add_plane(multiway, level, mask)
+        for key, builder in squares.items():
+            yield key, MapAreaDefinition.from_polygon(builder.build(), {}, {})
 
     # -- rasterisation -------------------------------------------------
 

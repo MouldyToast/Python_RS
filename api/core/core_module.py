@@ -1,4 +1,5 @@
 from api.account.account_module import AccountModule
+from api.area_checker.area_checker_module import AreaCheckerModule
 from api.core.module.entity_hit_module import EntityHitModule
 from api.core.module.game_map_module import GameMapModule
 from api.core.module.player_module import PlayerModule
@@ -10,6 +11,7 @@ class CoreModule:
     @staticmethod
     def bind(bindings):
         AccountModule.bind(bindings)
+        AreaCheckerModule.bind(bindings)
         EntityHitModule.bind(bindings)
         GameMapModule.bind(bindings)
         PlayerModule.bind(bindings)

@@ -12,8 +12,10 @@ from api.cache.cache_store import (
     ArchiveIndex, decompress, split_group_files,
     read_short_smart, read_incr_short_smart,
 )
+from engine.game.area.area_index import AreaIndex
 from engine.game.loc.loc_info import LocInfo
 from engine.game.map.loc_zone_storage import LocZoneStorage
+from engine.map.area.map_area_definitions import MapAreaDefinitions
 from engine.map.square.map_square_grid import MapSquareGrid
 from engine.map.square.map_square_key import MapSquareKey
 from engine.map.terrain_water import is_water_overlay_id
@@ -383,6 +385,11 @@ class GameMapLoader:
             f"Maps index: {len(self._maps_index.group_file_ids)} groups, "
             f"has_names={'yes' if self._maps_index.name_to_group else 'no'}"
         )
+
+    @staticmethod
+    def put_areas(index: AreaIndex, definitions) -> None:
+        for square, areas in definitions:
+            MapAreaDefinitions.put_areas(index, square, areas)
 
     def _ensure_loc_types(self):
         if self._loc_types is None:
