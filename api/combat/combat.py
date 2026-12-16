@@ -412,7 +412,7 @@ class CombatSystem:
     # there reads session.stats)
     # ------------------------------------------------------------------
     def init_session(self, session):
-        session.stats = init_stats()
+        init_stats(session.stats)
         # [rsmod InvMapInit.cacheCommons] — the container lives in
         # session.invs; session.worn is a cached reference to it.
         session.worn = get_inv(session, INV_WORN)

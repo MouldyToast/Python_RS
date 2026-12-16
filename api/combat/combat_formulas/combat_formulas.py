@@ -217,14 +217,14 @@ def hit_chance(attack_roll, defence_roll):
 # ===========================================================================
 
 def combat_level(stats):
-    """OSRS combat level (wiki formula). stats = {stat_id: [level, xp]}."""
-    att = stats[STAT_ATTACK][0]
-    dfc = stats[STAT_DEFENCE][0]
-    stg = stats[STAT_STRENGTH][0]
-    hp = stats[STAT_HITPOINTS][0]
-    pray = stats[STAT_PRAYER][0]
-    rng = stats[STAT_RANGED][0]
-    mag = stats[STAT_MAGIC][0]
+    """Combat level depends on base stats, independent of boosts and drains."""
+    att = stats.get_base_level(STAT_ATTACK)
+    dfc = stats.get_base_level(STAT_DEFENCE)
+    stg = stats.get_base_level(STAT_STRENGTH)
+    hp = stats.get_base_level(STAT_HITPOINTS)
+    pray = stats.get_base_level(STAT_PRAYER)
+    rng = stats.get_base_level(STAT_RANGED)
+    mag = stats.get_base_level(STAT_MAGIC)
     base = 0.25 * (dfc + hp + pray // 2)
     melee = 0.325 * (att + stg)
     ranged = 0.325 * (rng // 2 + rng)

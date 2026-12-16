@@ -84,7 +84,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         player.cur_x, player.cur_z, player.cur_level = 3201, 3200, 0
         player.combat = CombatState()
         player.hp = player.max_hp = 30
-        player.stats = {STAT_HITPOINTS: (30, 0), STAT_DEFENCE: (30, 0)}
+        player.stats.update({STAT_HITPOINTS: (30, 0), STAT_DEFENCE: (30, 0)})
         player.worn = [None] * 12
         player.music_mode = 1
         player.multiway_active = False

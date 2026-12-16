@@ -23,6 +23,7 @@ wired in Sitting S-C) stand.
 
 from engine.game.inv import get_inv
 from engine.game.item import item_stack
+from api.account.character.stats.character_stat_applier import CharacterStatApplier
 from api.account.character.character_data import (
     CharacterAutocastData,
     CharacterCoreData,
@@ -40,6 +41,9 @@ _CORE_FIELDS = ("spawn_x", "spawn_z", "spawn_level",
 
 class CharacterApplier:
     """Applies a save dict's segments to a live session. Stateless."""
+
+    def __init__(self, stat_applier: CharacterStatApplier):
+        self.stat_applier = stat_applier
 
     def apply(self, session, save_dict, varps=True):
         """Apply every segment present in save_dict to session.
@@ -93,25 +97,8 @@ class CharacterApplier:
                 setattr(session, f, val)
 
     def _apply_stats(self, session, seg):
-        """Restore {stat_id: [level, centi_xp]} — the loader restores
-        vis (== base until boosts exist; CharacterStatApplier.kt sets
-        current from vis the same way). max_hp is NOT derived here:
-        it's the persisted base-hp slot in the core segment.
-
-        Behavior note (justified addition): player_info_state.combat_level
-        is only written at init_session and on stat change — without a
-        recompute here, a restored player shows the default combat
-        level to other clients until a stat changes. Guarded on the
-        protocol state existing so offline tests need no protocol
-        objects; live sessions always carry player_info_state."""
-        session.stats = {row.stat: [row.vis_level, row.fine_xp]
-                         for row in seg.rows}
-        # Backfill any new stats not in the saved data (e.g. stat 24
-        # "unreleased" added when NUM_STATS went 24→25).
-        from api.stats.stats import NUM_STATS
-        for _sid in range(NUM_STATS):
-            if _sid not in session.stats:
-                session.stats[_sid] = [1, 0]
+        self.stat_applier.apply(getattr(session, "player", session), seg)
+        # Other clients see the restored combat level on the first update.
         pis = getattr(session, "player_info_state", None)
         if pis is not None:
             from api.combat.combat_formulas.combat_formulas import combat_level

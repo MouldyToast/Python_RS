@@ -105,7 +105,9 @@ def _init_combat(server, bot, level):
     server.combat_system.init_session(bot)
 
     for stat_id in bot.stats:
-        bot.stats[stat_id] = [level, xp_for_level(level) * 100]
+        bot.stat_map.set_base_level(stat_id, level)
+        bot.stat_map.set_current_level(stat_id, level)
+        bot.stat_map.set_xp(stat_id, xp_for_level(level))
     bot.max_hp = bot.stats[STAT_HITPOINTS][0]
     bot.hp = bot.max_hp
     bot.player_info_state.combat_level = combat_level(bot.stats)

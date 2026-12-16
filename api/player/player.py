@@ -18,31 +18,9 @@ Deliberately NOT here (tagged for later moves — see HANDOFF):
     the inv-93 backpack, player-owned item state like worn; the ui
     classification dated from its cheat-command display origin.)
 
-── Persistence contract (Group P) ─────────────────────────────────────
-Target (recorded 2026-07-17, built in the api/account arc, NOT here):
-rsmod/OpenRune persist to SQLite — characters(x, z, level, varps,
-run_energy, timestamps), stats rows (stat_id, vis_level, base_level,
-fine_xp), inventory_objs rows (slot, obj, count, vars); the varps
-column is a JSON TEXT map of persistent-lifetime varps.
-
-to_save_dict() mirrors the CharacterDataStage segment data classes
-(reference/CharacterDataStage.kt, CharacterStatData.kt), not any file
-format. Loading is the applier's job, not this entity's:
-CharacterApplier + character_data.parse_save_dict own the dict→session
-direction, so there is exactly one restore path. The backend —
-per-player JSON file offline vs
-sqlite3 exact mirror — is a persistence-arc decision; this
-segment-shaped, plain-JSON-serializable dict serves either. Notes:
-
-  - stats rows carry vis_level, base_level, fine_xp as DISTINCT values
-    (CharacterStatData.Stat(type, vis, base, fineXp)). Today our stat
-    model is {stat_id: [level, centi_xp]} with no boost split, so
-    vis == base on save and the loader restores vis. When boosts land,
-    stats[id][0] becomes the vis/current level and max_hp is already
-    the persisted base-hitpoints slot.
-  - fine_xp UNIT: carries our centi-xp (xp × 100). rsmod's fineXp is
-    xp × 10 — if the sqlite mirror is ever shared with rsmod tooling,
-    the applier owns the conversion.
+Persistence
+  - CharacterApplier applies JSON segments to the entity. PlayerStatMap
+    keeps current and base levels separate. fine_xp uses centi-XP.
   - every "perm"-scoped container in `invs` saves as one entry in the
     "invs" list: {"type": inv_id, "objs": [{slot, obj, count}]}.
     [rsmod CharacterInventoryData]  Adding a container adds no code
@@ -67,6 +45,7 @@ from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.entity.player.player_uid import PlayerUid
 from engine.game.queue.engine_queue_list import EngineQueueList
 from engine.game.queue.engine_queue_type import EngineQueueType
+from engine.game.stat.player_stat_map import PlayerStatMap
 from engine.game.stat.stat_advance import StatAdvance
 from engine.map.coord_grid import CoordGrid
 from engine.map.square.map_square_key import MapSquareKey
@@ -131,7 +110,7 @@ class Player(PathingEntity, _PlayerIdentity):
     invs: dict = field(default_factory=dict)   # {inv_id: Inv}
     # Combat (combat.py) — all set by CombatSystem.init_session()
     worn: object = None          # inv 94 Inv — cached ref into invs
-    stats: object = None         # {stat_id: [level, centi_xp]}
+    stat_map: PlayerStatMap = field(default_factory=PlayerStatMap, init=False, repr=False, compare=False)
     hp: int = 10                 # current hitpoints (≠ the stat level)
     max_hp: int = 10             # base hitpoints level (kept as a field —
                                  # manifest max_hp note, decided P6)
@@ -159,6 +138,10 @@ class Player(PathingEntity, _PlayerIdentity):
                                      # (lazily created by inv._get_inv; name is
                                      # legacy — persistence arc contract change)
     saved_autocast: object = None    # {StaffVarBits.key: (autocast_id, defensive)}
+
+    @property
+    def stats(self) -> PlayerStatMap:
+        return self.stat_map
 
     @property
     def coords(self) -> CoordGrid:
@@ -216,11 +199,11 @@ class Player(PathingEntity, _PlayerIdentity):
         from engine.game.item import save_item
 
         stats_rows = None
-        if self.stats is not None:
+        if self.stat_map:
             stats_rows = [
-                {"stat": sid, "vis_level": lvl, "base_level": lvl,
+                {"stat": sid, "vis_level": lvl, "base_level": self.stat_map.get_base_level(sid),
                  "fine_xp": centi}
-                for sid, (lvl, centi) in sorted(self.stats.items())
+                for sid, (lvl, centi) in sorted(self.stat_map.items())
             ]
         # [rsmod CharacterInventoryPipeline:90] — every container in the
         # map whose scope is "perm". Sorted by inv id so save files diff

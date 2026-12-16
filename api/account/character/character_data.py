@@ -5,10 +5,7 @@ gameplay applier uses parse_save_dict for partial and legacy saves, leaving
 defaults intact for any missing fields.
 
 Units/caveats carried from the entity contract (do not re-derive):
-  - stat rows: vis_level == base_level until stat boosts exist;
-    fine_xp is OUR centi-xp (xp × 100), NOT rsmod's deci-xp — any
-    conversion for shared rsmod tooling belongs in an applier, never
-    in the stored rows.
+  - stat rows preserve distinct visible and base levels and centi-XP.
   - worn rows restore into the fixed 14-slot inv-94 container.
   - varps stays a raw {varp_id: int} map here; the applier pushes it
     into the live PlayerVarps (never constructed from data classes).

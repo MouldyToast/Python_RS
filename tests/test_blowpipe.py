@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.stats.character_stat_applier import CharacterStatApplier
 from api.combat.combat_commons import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, worn_bonuses
 from api.combat.ranged.blowpipe import BlowpipeState, spend_shot
@@ -30,7 +31,7 @@ class BlowpipeTests(unittest.TestCase):
         get_inv(player, INV_BANK)[0] = another.write((12924, 1))
         get_inv(player, INV_WORN)[3] = (12924, 1)
         restored = Player()
-        CharacterApplier().apply(restored, json.loads(json.dumps(player.to_save_dict())))
+        CharacterApplier(CharacterStatApplier()).apply(restored, json.loads(json.dumps(player.to_save_dict())))
         self.assertEqual(BlowpipeState.read(get_inv(restored, INV_INVENTORY)[0]), state)
         self.assertEqual(BlowpipeState.read(get_inv(restored, INV_BANK)[0]), another)
         self.assertEqual(BlowpipeState.read(get_inv(restored, INV_WORN)[3]), BlowpipeState())

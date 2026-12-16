@@ -42,10 +42,12 @@ class WorkbenchTests(TestCase):
         self.plugin = wb.SailingWorkbenchPlugin(ProtectedAccessLauncher())
         self.plugin.startup(script_context(self.bus), self.server)
         self.session = Player(
-            username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
+            username="fixture", invs={},
             slot_id=1,
             varps=Mock(flush_changed=lambda: ()), cur_x=100, cur_z=200, combat=Mock(),
         )
+        self.session.stat_map.set_base_level(STAT_CONSTRUCTION, 99)
+        self.session.stat_map.set_current_level(STAT_CONSTRUCTION, 99)
         self.session.ui = InterfaceState()
         self.session.logged_in = True
         self.inv = get_inv(self.session, INV_INVENTORY)

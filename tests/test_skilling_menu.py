@@ -4,6 +4,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.stats.character_stat_applier import CharacterStatApplier
 from api.config import refs
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS, choice_dialog
 from api.player_output.ui_api import if_close, if_open_main_modal
@@ -183,7 +184,7 @@ class SkillingMenuTests(TestCase):
             self.world.reply(self.p, 0, 3)
             saved = self.p.to_save_dict()
             player = self.world.login(1)
-            CharacterApplier().apply_varps(player, saved)
+            CharacterApplier(CharacterStatApplier()).apply_varps(player, saved)
             self.assertEqual(player.varps.get_varp(COOK_QUANTITY_VARP), 3)
             self.assertNotIn(COOK_QUANTITY_VARP, player.varps.dirty)
             get_inv(player, INV_INVENTORY)[0] = (1, 4)

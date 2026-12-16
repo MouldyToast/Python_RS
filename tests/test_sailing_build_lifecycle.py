@@ -44,9 +44,11 @@ class PackedBuildLifecycle(unittest.TestCase):
         cls.workbench = load_workbench_definitions(cls.cache, cls.objs, Path("data/osrs-dumps"))
 
     def setUp(self):
-        self.session = Player(username="Builder", varps=PlayerVarps(self.store),
-                              stats={STAT_SAILING: [99, xp_for_level(99)*100],
-                                     STAT_CONSTRUCTION: [99, xp_for_level(99)*100]})
+        self.session = Player(username="Builder", varps=PlayerVarps(self.store))
+        for stat in (STAT_SAILING, STAT_CONSTRUCTION):
+            self.session.stat_map.set_base_level(stat, 99)
+            self.session.stat_map.set_current_level(stat, 99)
+            self.session.stat_map.set_xp(stat, xp_for_level(99))
         s = self.session
         s.player_info_state = Mock()
         s._shipyard_active = True

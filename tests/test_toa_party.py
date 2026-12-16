@@ -36,7 +36,10 @@ class World:
         self.manager = injector.get(ToaPartyManager)
 
     def login(self, index, name):
-        player = Player(username=name, slot_id=index, varps=Mock(), stats=[(90, 0)] * 24)
+        player = Player(username=name, slot_id=index, varps=Mock())
+        for stat in range(24):
+            player.stat_map.set_base_level(stat, 90)
+            player.stat_map.set_current_level(stat, 90)
         player.ui = InterfaceState()
         player.logged_in = True
         player.open_modal_ifaces = []

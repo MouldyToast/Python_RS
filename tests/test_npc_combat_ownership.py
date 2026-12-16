@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from api.combat.combat import CombatSystem
 from api.combat.combat_commons.types import CombatState, FACE_RESET
 from api.combat.combat_scripts import combat_nvp
+from api.player.player import Player
 from engine.game.npc_world import Npc
 
 
@@ -105,7 +106,8 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.npc.aggressive_player = self.first.slot_id
         self.npc.retaliate_queue = [(1, 101), (2, 103)]
 
-        newcomer = SimpleNamespace(invs={}, player_info_state=Mock())
+        newcomer = Player()
+        newcomer.player_info_state = Mock()
         CombatSystem.init_session(SimpleNamespace(server=self.server), newcomer)
         self.assertEqual(self.npc.target_index, self.second.slot_id)
 

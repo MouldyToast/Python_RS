@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.stats.character_stat_applier import CharacterStatApplier
 from api.account.character.character_repository import CharacterRepository
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.config.refs import components
@@ -52,19 +53,19 @@ class StartupDefinitionTests(unittest.TestCase):
                     save = {"invs": [{"type": inv_id, "objs": rows}]}
                     repo.save("fixture", save)
                     player = Player()
-                    CharacterApplier().apply(player, repo.load("fixture"))
+                    CharacterApplier(CharacterStatApplier()).apply(player, repo.load("fixture"))
                     self.assertEqual(list(player.invs[inv_id]), [(385, 1), (995, 20), None])
                     self.assertEqual(player.to_save_dict()["invs"], [])
 
                     rows.append({"slot": 2, "obj": 379, "count": 3})
                     repo.save("fixture", save)
-                    CharacterApplier().apply(player, repo.load("fixture"))
+                    CharacterApplier(CharacterStatApplier()).apply(player, repo.load("fixture"))
                     self.assertEqual(list(player.invs[inv_id]), [(385, 1), (995, 20), (379, 3)])
 
                     for invalid in (-1, 3):
                         rows[-1]["slot"] = invalid
                         with self.assertRaisesRegex(ValueError, "outside container"):
-                            CharacterApplier().apply(player, save)
+                            CharacterApplier(CharacterStatApplier()).apply(player, save)
 
     def test_exchange_storage_round_trips_all_three_slots(self):
         with TemporaryDirectory() as directory:

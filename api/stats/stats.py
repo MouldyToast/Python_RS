@@ -15,6 +15,9 @@ symbols/stat.sym and rsmod .data/symbols/stat.sym — attack=0 ..
 sailing=23, exact order match, so the move carries no renumbering risk.
 """
 
+from engine.game.stat.player_stat_map import PlayerStatMap
+
+
 __all__ = [
     "NUM_STATS",
     "STAT_AGILITY",
@@ -118,15 +121,14 @@ def xp_for_level(level):
     return total // 4
 
 
-def init_stats():
-    """Fresh account stats: everything 1/0xp, hitpoints 10/1154xp."""
-    stats = {}
+def init_stats(stats: PlayerStatMap) -> None:
+    """Initialize the existing player map before applying saved segments."""
+    stats.clear()
     for stat_id in range(NUM_STATS):
-        if stat_id == STAT_HITPOINTS:
-            stats[stat_id] = [10, xp_for_level(10) * 100]
-        else:
-            stats[stat_id] = [1, 0]
-    return stats
+        level = 10 if stat_id == STAT_HITPOINTS else 1
+        stats.set_base_level(stat_id, level)
+        stats.set_current_level(stat_id, level)
+        stats.set_xp(stat_id, xp_for_level(level))
 
 
 def _send_stat(session, stat_id, level, xp=None):
@@ -143,7 +145,9 @@ def _send_stat(session, stat_id, level, xp=None):
     # combat's centi-xp precision (1.33x hp xp accrual).
     stats = getattr(session, "stats", None)
     if debug_level_set and stats is not None and stat_id in stats:
-        stats[stat_id] = [level, xp * 100]
+        stats.set_base_level(stat_id, level)
+        stats.set_current_level(stat_id, level)
+        stats.set_xp(stat_id, xp)
         if stat_id == STAT_HITPOINTS:
             session.max_hp = level
             session.hp = level
@@ -166,21 +170,29 @@ def _add_xp(session, stat_id, centi):
     """
     from api.player_output.output import _msg
     from api.combat.combat_formulas.combat_formulas import combat_level
-    level, cx = session.stats[stat_id]
-    cx += centi
-    leveled = False
-    while level < 99 and cx // 100 >= xp_for_level(level + 1):
+    stats = session.stats
+    base = stats.get_base_level(stat_id)
+    level = base
+    previous_xp = stats.get_fine_xp(stat_id)
+    cx = min(stats.MAX_FINE_XP, previous_xp + centi)
+    if cx > previous_xp:
+        stats.set_fine_xp(stat_id, cx)
+    xp = stats.get_xp(stat_id)
+    while cx > previous_xp and level < 99 and xp >= xp_for_level(level + 1):
         level += 1
-        leveled = True
-    session.stats[stat_id] = [level, cx]
+    leveled = level > base
+    if leveled:
+        stats.set_base_level(stat_id, level)
+        if stats.get_current_level(stat_id) == base:
+            stats.set_current_level(stat_id, level)
     if stat_id == STAT_HITPOINTS:
         if leveled:
             gained = level - session.max_hp
             session.max_hp = level
             session.hp = min(level, session.hp + max(0, gained))
-        _send_stat(session, stat_id, session.hp, cx // 100)
+        _send_stat(session, stat_id, session.hp, xp)
     else:
-        _send_stat(session, stat_id, level, cx // 100)
+        _send_stat(session, stat_id, stats.get_current_level(stat_id), xp)
     if leveled:
         name = STAT_NAMES[stat_id].capitalize()
         _msg(session, f"Congratulations, you've just advanced "

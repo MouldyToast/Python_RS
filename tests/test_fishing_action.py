@@ -108,7 +108,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         player.cur_x, player.cur_z, player.cur_level = 3200, 3200, 0
         player.incoming_packets = deque()
         player.combat = CombatState()
-        player.stats = {FishingPlugin.STAT: (1, 0)}
+        player.stats.update({FishingPlugin.STAT: (1, 0)})
         player.varps = Mock(flush_changed=lambda: ())
         # Fully ready players have interface state initialized during login.
         player.ui = InterfaceState()

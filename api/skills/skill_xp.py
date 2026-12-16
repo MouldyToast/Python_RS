@@ -148,9 +148,9 @@ def stat_advance(session, stat_id, xp, mult=1.0):
             * mult
             * (modifiers.multiplier(session, stat_id) if modifiers is not None else 1.0))
     awarded = xp * rate
-    before = session.stats[stat_id][0]
+    before = session.stats.get_base_level(stat_id)
     _add_xp(session, stat_id, int(round(awarded * 100)))   # -> centi-xp
-    after = session.stats[stat_id][0]
+    after = session.stats.get_base_level(stat_id)
     if after > before:
         _levelup_present(session, stat_id, after)
     return awarded
