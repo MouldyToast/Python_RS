@@ -15,7 +15,7 @@
 
 **Scope boundary.** Keep the native server runnable with Python and cryptography. Browser mode also uses websockets. Preserve existing TOML content and readers. Exclude YAML configuration, new TOML or Jackson-style parser infrastructure, PostgreSQL, database migrations, Central accounts, cross-world services, JVM dependencies, JPype and deployment frameworks. Do not add optional or bundled versions to satisfy upstream wiring. These are deliberate Python_RS choices and never count as open parity gaps.
 
-For each dependency, identify the observable API or gameplay contract. Reproduce the contract and ordering in Python. When the upstream implementation crosses into deployment, use the existing Python owner at that boundary. For example, verify when a character is loaded, applied and saved using the JSON repository. Preserve the existing file format. Two-world tests verify isolated in-process state. They require no shared account service. Any expansion into deployment needs a separate explicit request.
+For each dependency, identify the observable API or gameplay contract. Reproduce the contract and ordering in Python. When the upstream implementation crosses into deployment, use the existing Python owner at that boundary. For example, verify when a character is loaded, applied and saved using the JSON repository. Preserve the existing file format. Two-world tests verify isolated in-process state. They require no shared account service. Obtain explicit user authorization before expanding the restoration scope or changing any protected Python_RS architectural boundary.
 
 ## Standing Instructions
 
@@ -44,7 +44,7 @@ Do not add an automated traceability checker, manifest or other tracking tools.
 
 ## Mandatory API and engine parity
 
-Trace the pinned source, tests, modules, constructors, bindings, callers and consumers. Match structure, names, lifetimes and execution at each in-scope boundary. Move misplaced logic to its corresponding module, separate combined responsibilities, switch all affected callers and remove replaced paths. Passing tests alone cannot establish parity. Keep every unresolved in-scope difference open.
+Trace the pinned source, tests, modules, constructors, bindings, callers and consumers. Match structure, names, lifetimes and execution at each in-scope boundary. Move misplaced logic to its corresponding module, separate combined responsibilities, switch all affected callers and remove replaced paths. Passing tests alone cannot establish parity. Keep every unresolved in-scope difference open. Existing Python_RS conventions, working legacy code, implementation difficulty and convenience never justify shortcuts or departures from the pinned OpenRune architecture.
 
 Use idiomatic Python for interfaces, annotations, generics, coroutines, reflection and DI. Preserve specialised extension points and API, engine, networking and content boundaries. Avoid global mutable state, duplicate implementations, permanent compatibility layers and manual registration. New content should be discoverable through its own implementation and required definitions. Require explicit upstream evidence for exceptions. Preserve the existing launchers while correcting game initialization, tick ownership and cleanup inside them.
 
