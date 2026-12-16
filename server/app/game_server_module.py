@@ -61,6 +61,7 @@ class GameServerModule:
                                lambda inv, item: inv_add(inv, server, item, 1))
         for module in PluginModuleLoader.load(scan):
             module.bind(bindings)
+        bindings.validate()
         return bindings
 
     @staticmethod

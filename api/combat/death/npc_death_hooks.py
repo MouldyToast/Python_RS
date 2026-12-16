@@ -1,5 +1,6 @@
 """OpenRune NpcDeathKillHook and NpcDeathDropHook, scoped to one world."""
 
+from collections.abc import Set
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -38,7 +39,7 @@ class NpcKillExtraDrops(Protocol):
 
 
 class NpcDeathHooks:
-    def __init__(self, hooks: list[NpcDeathKillHook]):
+    def __init__(self, hooks: Set[NpcDeathKillHook]):
         self._kill_hooks = sorted(hooks, key=lambda hook: hook.priority, reverse=True)
 
     def on_kill(self, context):

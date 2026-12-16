@@ -92,7 +92,7 @@ def finish_death(server, session, st):
     if _bus is not None:
         _bus.publish_unbound("player_death_finish", session=session)
     for hook in getattr(server, "player_death_cleanup_hooks", ()):
-        hook.on_death(session)
+        hook.cleanup(session)
     # combatClearQueue + engaged sweep (the placeholder's disengage
     # logic, now at its rsmod-correct point in the timeline)
     for idx in list(st.engaged_npcs):

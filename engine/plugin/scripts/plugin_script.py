@@ -1,8 +1,10 @@
 from abc import ABC, abstractmethod
 
+from engine.module.injector import inject
 from engine.plugin.scripts.script_context import ScriptContext
 
 
+@inject
 class PluginScript(ABC):
     world_types = ()
     world_type_deny_message = None

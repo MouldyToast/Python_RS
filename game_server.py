@@ -1,6 +1,7 @@
 """
 Game server for revision 243 and OpenRS2 cache 2796.
 """
+from collections.abc import Set
 from net.session_output import send as send_packet
 import asyncio
 import struct
@@ -520,6 +521,8 @@ class GameServer:
 
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
+        plugins = PluginClasspathScan()
+        injector = GameServerModule.create_injector(self, plugins)
         self.cache = cache
         from api.cache.db_repository import DbRepository
         from api.cache.catalog_tables import read_catalog_tables
@@ -557,8 +560,6 @@ class GameServer:
         # Varbit store — load varbit→varp mappings from cache
         self.varbit_store = VarbitStore(cache)
 
-        plugins = PluginClasspathScan()
-        injector = GameServerModule.create_injector(self, plugins)
         self.bus = injector.get(EventBus)
         self.map_clock = injector.get(MapClock)
         from api.repo.region.region_repository import RegionRepository
@@ -739,8 +740,8 @@ class GameServer:
         from api.npc.hit.npc_damage_contributor import NpcDamageContributor
         self.instance_manager = injector.get(InstanceManager)
         self.npc_death_hooks = injector.get(NpcDeathHooks)
-        self.player_death_cleanup_hooks = injector.get(list[PlayerDeathCleanupHook])
-        self.combat_system.npc_combat.damage_contributors = injector.get(list[NpcDamageContributor])
+        self.player_death_cleanup_hooks = injector.get(Set[PlayerDeathCleanupHook])
+        self.combat_system.npc_combat.damage_contributors = injector.get(Set[NpcDamageContributor])
         # Zone processor — per-player zone delivery (transient flush,
         # visibility-tracked resets + persistent replay). Owns what
         # used to be LocWorld.flush_zone_updates /

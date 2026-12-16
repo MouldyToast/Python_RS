@@ -11,7 +11,7 @@ from engine.plugin.scripts.script_context import ScriptContext, script_context
 class PluginScriptLoader:
     @staticmethod
     def load(scan, injector, plugin_type):
-        return [injector.construct(cls) for cls in scan.implementations(plugin_type)]
+        return [injector.get(cls) for cls in scan.implementations(plugin_type)]
 
     @classmethod
     def start(cls, scan, injector, server, plugin_type=PluginScript):

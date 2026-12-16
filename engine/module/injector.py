@@ -1,7 +1,9 @@
 """One application graph per world. Resolve constructors only after all modules bind."""
+from collections.abc import Set
 from dataclasses import dataclass
 from functools import partial
 from inspect import Parameter, signature
+from threading import RLock
 from typing import Annotated, Callable, Generic, Protocol, TypeVar, get_args, get_origin, get_type_hints
 
 
@@ -30,6 +32,12 @@ def inject(cls):
     return cls
 
 
+def singleton(cls):
+    """Scope an injectable implementation itself, including direct resolution."""
+    cls.__singleton__ = True
+    return inject(cls)
+
+
 def _provider_target(key):
     qualifiers = ()
     if get_origin(key) is Annotated:
@@ -41,13 +49,20 @@ def _provider_target(key):
 
 
 def _dependencies(factory):
-    required = [p.name for p in signature(factory).parameters.values()
-                if p.default is Parameter.empty and p.kind in
-                (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)]
+    required = []
+    for param in signature(factory).parameters.values():
+        if param.default is not Parameter.empty or param.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+            continue
+        if param.kind is Parameter.POSITIONAL_ONLY:
+            raise TypeError(f"Cannot inject positional-only parameter {factory}.{param.name}")
+        required.append(param.name)
     if not required:
         return {}
     constructor = factory.__init__ if isinstance(factory, type) else factory
     hints = get_type_hints(constructor, include_extras=True)
+    for name in required:
+        if name not in hints:
+            raise TypeError(f"Missing dependency annotation for {factory}.{name}")
     return {name: hints[name] for name in required}
 
 
@@ -57,6 +72,9 @@ class Injector:
         self._bindings = {}
         self._instances = {}
         self._sets = {}
+        self._set_instances = {}
+        self._contributions = set()
+        self._resolution_lock = RLock()
         self._resolving = []
 
     def _check(self, key):
@@ -84,21 +102,21 @@ class Injector:
         self._links[base] = implementation
 
     def new_set_binding(self, key):
-        if list[key] not in self._sets:
-            self._check(list[key])
-            self._sets[list[key]] = []
+        if Set[key] not in self._sets:
+            self._check(Set[key])
+            self._sets[Set[key]] = {}
 
-    def add_set_binding(self, key, implementation):
+    def add_set_binding(self, key, implementation, *, singleton=True):
         self.new_set_binding(key)
-        if list[key] in self._instances:
+        if Set[key] in self._set_instances:
             raise ValueError(f"Already resolved contributions for {key}")
-        members = self._sets[list[key]]
+        members = self._sets[Set[key]]
         if implementation in members:
             raise ValueError(f"Duplicate contribution to {key}: {implementation}")
-        if (implementation not in self._bindings and implementation not in self._instances
-                and implementation not in self._links):
-            self.bind(implementation, implementation)
-        members.append(implementation)
+        # A contribution scopes one link in one set. Direct requests keep
+        # the implementation's own scope, even when another set also uses it.
+        self._contributions.add(implementation)
+        members[implementation] = singleton
 
     def construct(self, factory):
         return factory(**{name: self.get(dep) for name, dep in _dependencies(factory).items()})
@@ -106,56 +124,85 @@ class Injector:
     def _binding(self, key):
         if key in self._bindings:
             return self._bindings[key]
-        if isinstance(key, type) and vars(key).get("__inject__"):
-            return _Binding(key, singleton=False)
+        if isinstance(key, type) and (getattr(key, "__inject__", False) or key in self._contributions):
+            return _Binding(key, singleton=bool(vars(key).get("__singleton__")))
         raise LookupError(f"Missing binding for {key}")
 
-    def _validate(self, key, seen, path=()):
-        """Check lazy constructor dependencies without constructing the target."""
-        key = self._links.get(key, key)
-        if key in path:
-            raise ValueError(f"Circular binding: {path} -> {key}")
-        if key in self._instances or key in seen:
-            return
-        seen.add(key)
-        path = (*path, key)
-        target = _provider_target(key)
-        if target is not None:
-            self._validate(target, seen)
-        elif key in self._sets:
-            for member in self._sets[key]:
-                self._validate(member, seen, path)
-        else:
-            binding = self._binding(key)
-            if binding.provider:
-                self._validate(binding.factory, seen, path)
+    def validate(self):
+        """Check all declared bindings after module installation, before startup."""
+        self._validate_graph([*self._bindings, *self._sets])
+
+    def _validate_graph(self, roots):
+        # A provider starts a separate construction path. Check it after the
+        # current path so it cannot hide an eager cycle through the same key.
+        checked = set()
+
+        def visit(key, path):
+            key = self._links.get(key, key)
+            if key in checked or key in self._instances:
+                return
+            if key in path:
+                raise ValueError(f"Circular binding: {path} -> {key}")
+            target = _provider_target(key)
+            if target is not None:
+                roots.append(target)
+            elif key in self._sets:
+                for member in self._sets[key]:
+                    visit(member, (*path, key))
             else:
-                for dep in _dependencies(binding.factory).values():
-                    self._validate(dep, seen, path)
+                binding = self._binding(key)
+                if binding.provider:
+                    visit(binding.factory, (*path, key))
+                else:
+                    for dep in _dependencies(binding.factory).values():
+                        visit(dep, (*path, key))
+            checked.add(key)
+
+        while roots:
+            visit(roots.pop(), ())
 
     def get(self, key):
+        # Lazy providers can be called by different scheduled service threads.
+        # Construction is recursive, so the lock belongs to this injector.
+        with self._resolution_lock:
+            return self._resolve(key)
+
+    def _resolve(self, key):
         key = self._links.get(key, key)
         if key in self._instances:
             return self._instances[key]
         target = _provider_target(key)
         if target is not None:
-            self._validate(target, set())
+            self._validate_graph([target])
             return _BoundProvider(partial(self.get, target))
         if key in self._resolving:
             raise ValueError(f"Circular binding: {self._resolving} -> {key}")
         self._resolving.append(key)
         try:
             if key in self._sets:
-                value = [self.get(cls) for cls in self._sets[key]]
+                return self._resolve_set(key)
+            binding = self._binding(key)
+            if binding.provider:
+                value = self.get(binding.factory).get()
             else:
-                binding = self._binding(key)
-                if binding.provider:
-                    value = self.get(binding.factory).get()
-                else:
-                    value = self.construct(binding.factory)
-                if not binding.singleton:
-                    return value
-            self._instances[key] = value
+                value = self.construct(binding.factory)
+            if binding.singleton:
+                self._instances[key] = value
             return value
         finally:
             self._resolving.pop()
+
+    def _resolve_set(self, key):
+        scoped = self._set_instances.setdefault(key, {})
+        members = {}
+        for cls, singleton in self._sets[key].items():
+            if cls in scoped:
+                member = scoped[cls]
+            else:
+                member = self.get(cls)
+                if singleton:
+                    scoped[cls] = member
+            if member is None or member in members:
+                raise ValueError(f"Null or duplicate contribution to {key} from {cls}")
+            members[member] = None
+        return members.keys()

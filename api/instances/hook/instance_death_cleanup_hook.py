@@ -7,5 +7,5 @@ class InstanceDeathCleanupHook:
         self.manager = manager
         self.world_clock = world_clock
 
-    def on_death(self, player):
+    def cleanup(self, player):
         self.manager.handle_death(player, self.world_clock.cycle)

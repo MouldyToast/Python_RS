@@ -13,10 +13,10 @@ from content.raids.toa.party import toa_party_list_script as ui
 from engine.events.event_bus import EventBus
 from engine.module.injector import Injector
 from engine.packet_handler_registry import PacketHandlerRegistry
-from engine.plugin.module.plugin_module import PluginModule
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from net.client_encoders import resume_pause_button
-from server.shared.loader.plugin_script_loader import PluginScriptLoader, load_plugins
+from server.shared.loader.plugin_module_loader import PluginModuleLoader
+from server.shared.loader.plugin_script_loader import load_plugins
 
 
 class World:
@@ -30,7 +30,7 @@ class World:
         injector.bind_instance(Callable[[], int], lambda: 3)
         injector.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)
         package = "content.raids.toa.party"
-        for module in PluginScriptLoader.load(PluginClasspathScan(package), injector, PluginModule):
+        for module in PluginModuleLoader.load(PluginClasspathScan(package)):
             module.bind(injector)
         self.scripts = load_plugins(package, self.bus, None, injector=injector)
         self.manager = injector.get(ToaPartyManager)

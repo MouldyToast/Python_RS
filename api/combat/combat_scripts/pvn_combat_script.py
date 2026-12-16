@@ -1,4 +1,5 @@
 """Default NPC combat triggers and spell approach handlers."""
+from collections.abc import Set
 from functools import partial
 
 from api.areas.multiway import in_multiway
@@ -16,7 +17,7 @@ from engine.plugin.scripts.plugin_script import PluginScript
 
 class PvNCombatScript(PluginScript):
     def __init__(self, combat: PvNCombat, spells: MagicSpellRegistry, runes: MagicRuneManager,
-                 attack_validate_hooks: list[NpcAttackValidateHook]):
+                 attack_validate_hooks: Set[NpcAttackValidateHook]):
         self.combat = combat
         self.spells = spells
         self.runes = runes

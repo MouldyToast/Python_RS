@@ -1,4 +1,5 @@
 """Dispatch combat through packet and programmatic paths in separate worlds."""
+from collections.abc import Set
 from types import SimpleNamespace as NS
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -51,7 +52,7 @@ class PvNCombatScriptTest(TestCase):
         graph = self.world()
         self.bus = graph.get(EventBus)
         self.combat = graph.get(PvNCombat)
-        self.hook = graph.get(Hook)
+        self.hook = next(iter(graph.get(Set[NpcAttackValidateHook])))
         self.npc = self.combat.npc_world.get(3)
         self.dispatcher = InteractionDispatcher(None, self.combat.npc_world)
         self.dispatcher.bus = self.bus
@@ -179,7 +180,7 @@ class PvNCombatScriptTest(TestCase):
         self.bus.publish_unbound("session_logout", session=self.player, players={})
         self.assertEqual(self.npc.aggressive_player, -1)
         self.assertEqual(foreign.aggressive_player, 1)
-        self.assertIsNot(other.get(Hook), self.hook)
+        self.assertIsNot(next(iter(other.get(Set[NpcAttackValidateHook]))), self.hook)
 
     def test_component_override_waits_for_line_of_sight(self):
         handler = Mock()
