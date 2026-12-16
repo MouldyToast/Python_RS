@@ -56,7 +56,7 @@ import logging
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim)
 from api.player_output.ui_api import mes
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.player_queue import queue_action
 
 logger = logging.getLogger("rsprox.teleport")

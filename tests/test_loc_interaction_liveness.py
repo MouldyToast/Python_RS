@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import unittest
+from tests.movement_fixture import session_player
 from unittest.mock import Mock, patch
 
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
@@ -16,7 +17,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         self.dispatcher.loc_world = self.world
         self.dispatcher.bus = Mock()
-        self.session = SimpleNamespace(
+        self.session = session_player(
             username="observer", cur_x=3200, cur_z=3200, cur_level=0,
             prev_x=3200, prev_z=3200, player_info_state=Mock(_known_face_entity=None),
             varps=Mock(),
@@ -35,9 +36,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.dispatcher.bus.publish.reset_mock()
 
     def process(self, movement=None):
-        with patch("engine.interact.interaction_processor.process_movement",
-                   side_effect=movement):
-            process_interaction(self.session, None, self.dispatcher.bus, 1)
+        process_interaction(self.session, Mock(process=Mock(side_effect=movement)), self.dispatcher.bus, 1)
         self.assertIsNone(self.session.interaction)
 
     def test_replaced_static_loc_cancels_before_dispatch(self):
@@ -45,7 +44,9 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.queue_loc(42)
         self.world.loc_add(self.x, self.z, self.level, 43, 10, 0)
 
-        self.process()
+        self.session.walk(self.session.coords.translate_x(2))
+        self.process(lambda _: self.fail("a stale target must abort before movement"))
+        self.assertTrue(self.session.route_destination.is_empty())
         self.dispatcher.bus.publish.assert_not_called()
 
     def test_inventory_item_moved_during_walk_cancels_item_on_loc(self):
@@ -71,7 +72,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.world.loc_add(self.x, self.z, self.level, 42, 10, 0)
         self.queue_loc(42)
 
-        self.process(lambda session, loader: self.world.loc_del(self.x, self.z, self.level, 42, 10, 0))
+        self.process(lambda session: self.world.loc_del(self.x, self.z, self.level, 42, 10, 0))
         self.dispatcher.bus.publish.assert_not_called()
 
     def test_multiloc_dispatch_uses_the_visible_variant_of_the_live_base(self):

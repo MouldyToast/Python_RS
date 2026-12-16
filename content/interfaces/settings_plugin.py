@@ -308,11 +308,11 @@ class SettingsPlugin(PluginScript):
         #           BUTTON_HANDLERS[(116,30)] = _toggle_run
 
         def toggle_run(session, op, sub=-1, **_):
-            from engine.game.movement import _sync_run_varp
+            from api.player.vars.player_common_var_extensions import sync_run_varp, var_move_speed
             session.running = not session.running
-            _sync_run_varp(session)
-            session.player_info_state.set_move_speed(
-                2 if session.running else 1)
+            sync_run_varp(session)
+            session.move_speed = session.temp_move_speed = var_move_speed(session)
+            session.player_info_state.set_move_speed(session.move_speed.steps)
             run_logger.info(
                 f"[{session.username}] Run toggled → "
                 f"{'RUN' if session.running else 'WALK'}")

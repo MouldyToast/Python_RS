@@ -107,7 +107,11 @@ from engine.game.inv import (
     inv_has_space, inv_remove,
 )
 from engine.game.ground_obj import get_ground_objs
-from engine.game.movement import clear_route, set_route, telejump
+from api.player.player_extensions import clear_route
+from engine.interact.interaction_state import request_route
+from engine.game.movement.route_request import RouteRequestCoord
+from engine.map.coord_grid import CoordGrid
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.player_queue import queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
@@ -1136,7 +1140,7 @@ class MagicPlugin(PluginScript):
         else:
             p["stuck"] = 0
         p["last"] = pos
-        set_route(session, tx, tz)
+        request_route(session, RouteRequestCoord(CoordGrid.from_coords(tx, tz, session.cur_level)))
 
     # ════════════════════════════════════════════════════════════════
     # Sitting M3 — Telekinetic Grab
@@ -2420,7 +2424,7 @@ class MagicPlugin(PluginScript):
     # ── Monster Examine (npc_t) ───────────────────────────────────
 
     def _cast_monster_examine(self, session, npc, spell):
-        from engine.game.movement import clear_route
+        from api.player.player_extensions import clear_route
         clear_route(session)
         if npc is None or getattr(npc, "dead", False):
             return

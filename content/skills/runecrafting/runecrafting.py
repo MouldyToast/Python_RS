@@ -105,7 +105,7 @@ from content.skills.runecrafting.runecrafting_defs import (ALTARS,
                                                            RC_CAPES)
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 
 logger = logging.getLogger("rsprox.skills")
 

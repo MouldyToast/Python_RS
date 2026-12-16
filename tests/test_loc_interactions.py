@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
+from unittest.mock import Mock
 
 from api.cache.cache_store import CacheStore
 from api.parsers.entity_defs import _parse_config_dump
@@ -122,6 +123,30 @@ class LocInteractionTests(TestCase):
         self.player.coords = self.loc.coords
         self.assertTrue(processor.is_within_op_range(self.player, self.intent))
         self.assertIs(self.intent.target, self.loc)
+
+    def test_interact_retains_base_and_checks_one_visual_transform_before_walking(self):
+        service = self.graph.get(LocInteractions)
+        self.bus.subscribe_suspend(LocEvents.Op1, 102, self.fail)
+        self.bus.subscribe_suspend(LocEvents.Ap1, 101, self.fail)
+        validator = service.bound_validator
+        calls = []
+        validator.collides = Mock(side_effect=lambda src, loc: calls.append(("overlap", src, loc.id)) or False)
+        validator.touches = Mock(side_effect=lambda src, loc: calls.append(("touch", src, loc.id)) or False)
+        service.interact(self.player, self.loc, InteractionOp.Op1)
+        interaction = self.player.interaction
+        self.assertIs(interaction.target, self.loc)
+        self.assertTrue(interaction.has_op_trigger)
+        self.assertTrue(interaction.has_ap_trigger)
+        self.assertEqual(calls, [("overlap", self.player.avatar, 101), ("touch", self.player.avatar, 101)])
+        self.assertEqual(self.player.route_destination.to_list(), [self.loc.coords])
+        self.player.abort_route()
+        validator.collides.side_effect = None
+        validator.collides.return_value = True
+        service.interact(self.player, self.loc, InteractionOp.Op2, self.base)
+        validator.touches.assert_called_once()
+        self.assertFalse(self.player.interaction.has_op_trigger)
+        self.assertFalse(self.player.interaction.has_ap_trigger)
+        self.assertTrue(self.player.route_destination.is_empty())
 
     def test_deepest_first_and_each_fallback_for_all_slots(self):
         service = self.graph.get(LocInteractions)

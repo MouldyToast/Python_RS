@@ -1,4 +1,5 @@
 import asyncio
+from tests.movement_fixture import session_player
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
@@ -13,9 +14,9 @@ from net.player_registry import PlayerRegistry
 class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
     async def test_admission_follows_logout_and_precedes_first_periodic_output(self):
         events = []
-        leaving = SimpleNamespace(username="leaving", slot_id=1,
+        leaving = session_player(username="leaving", slot_id=1,
                                   logged_in=True, fully_ready=True, writer=Mock())
-        arriving = SimpleNamespace(
+        arriving = session_player(
             username="arriving", slot_id=2, logged_in=True, fully_ready=False,
             writer=Mock(is_closing=lambda: False), reader=Mock(at_eof=lambda: False),
             player_info_state=object(),

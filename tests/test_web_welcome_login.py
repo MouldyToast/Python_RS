@@ -594,7 +594,7 @@ class WelcomeLoginTests(unittest.TestCase):
             # The previous use may still be walking to the flower. A moving camera
             # invalidates the projected fireplace pixel before the click is consumed.
             async with asyncio.timeout(15):
-                while session.target_x >= 0:
+                while session.route_request is not None or session.route_destination.is_not_empty():
                     await asyncio.sleep(0.1)
             await page.wait_for_function("""([x, z]) => window.testCurrentScene()?.testCameraAt(x, z)""",
                                          arg=[session.cur_x, session.cur_z], timeout=20000)

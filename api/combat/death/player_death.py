@@ -56,7 +56,7 @@ def player_death(session, st):
     # NOT clear session.interaction (types.py), so the explicit clear
     # is load-bearing: it kills any live loc/obj/attack interaction.
     cancel(session)
-    from engine.game.movement import clear_route
+    from api.player.player_extensions import clear_route
     clear_route(session)
     session.interaction = None
     st.pending_hits = []            # own swings in flight fizzle too
@@ -83,7 +83,7 @@ def finish_death(server, session, st):
     """The rsmod finish stage, in deathSequence order: clear combat
     queues + engaged sweep, death jingle, 'Oh dear, you are dead!',
     telejump to Lumbridge, reset anim, statRestoreAll."""
-    from engine.game.movement import telejump
+    from engine.game.entity.util.pathing_entity_common import telejump
     from api.stats.stats import _send_stat
     from net.effect_codecs import midi_jingle
     # Pet dismiss — must fire before the telejump/respawn so the

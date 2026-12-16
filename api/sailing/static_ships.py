@@ -8,7 +8,7 @@ from api.sailing.boat_manager import (
     BoatRecord, can_see_boat, dispose_boat, get_live_boat, register_live_boat,
 )
 from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup, next_we_index
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from api.instances.world_entity_scene import WorldEntityScene
 from net.worldentity_info import adopt_tracked_boat, release_tracked_boat
 

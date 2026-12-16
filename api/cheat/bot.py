@@ -24,7 +24,7 @@ Plus purposeful movement — walk somewhere, arrive, idle — instead of a
 drunk walk, and a run/walk mix.
 
 Bots never set facing explicitly. OSRS derives a player's angle from the
-movement bitcodes and from interaction face-locks, so process_movement
+movement bitcodes and from interaction face-locks, so PlayerMovementProcessor
 and the combat handler already produce correct facing; anything added on
 top only fights them for the single FACE extended-info slot.
 
@@ -47,6 +47,8 @@ from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
 from engine.game.varbits import PlayerVarps
 from engine.interact.interaction_ops import start_npc_attack
 from engine.interact.interaction_processor import process_interaction
+from engine.game.movement.route_request import RouteRequestCoord
+from engine.map.coord_grid import CoordGrid
 from net.player_info import PlayerInfoState
 
 logger = logging.getLogger("rsprox.bot")
@@ -229,11 +231,8 @@ def _nearest_player(b, server, dist=PLAYER_NOTICE_RANGE):
 
 
 def _busy(b):
-    """True when the bot is doing something. target_x alone is NOT enough:
-    a bot in melee is adjacent, so _clear_target has already set it to -1
-    while the fight is still going. engaged_npcs covers being attacked
-    without having chosen an interaction (retaliation, aggro)."""
-    if b.interaction is not None or b.target_x >= 0:
+    """A stationary bot can still be fighting or engaged by another NPC."""
+    if b.is_busy2 or b.route_request is not None:
         return True
     st = getattr(b, "combat", None)
     return bool(st is not None and st.engaged_npcs)
@@ -263,8 +262,8 @@ def _try_loc(b, server):
 
 def _wander(b):
     r = b.wander_radius
-    b.target_x = b.spawn_x + random.randint(-r, r)
-    b.target_z = b.spawn_z + random.randint(-r, r)
+    dest = CoordGrid.from_coords(b.spawn_x + random.randint(-r, r), b.spawn_z + random.randint(-r, r), b.cur_level)
+    b.route_request = RouteRequestCoord(dest)
     b.running = random.random() < 0.6
     b.player_info_state.set_move_speed(2 if b.running else 1)
 
@@ -285,7 +284,7 @@ def _flavour(b, server):
     angle from their movement bitcodes and from interaction face-locks,
     and nothing turns you toward a nearby player. Bots get the same
     facing a real player gets, from set_walk/set_run in
-    process_movement."""
+    PlayerMovementProcessor."""
     pis = b.player_info_state
     busy = _busy(b)
     near = _nearest_player(b, server)
@@ -314,7 +313,7 @@ def _tick_bot(b, server, bus, tick):
 
     # Range checks, re-routing onto a moving NPC, handler dispatch, then
     # movement. Falls back to plain movement when interaction is None.
-    process_interaction(b, server.map_loader, bus, tick)
+    process_interaction(b, server.main_process.movement, bus, tick)
 
     server.combat_system.process_tick(b, tick)   # regen, poison, dying
 

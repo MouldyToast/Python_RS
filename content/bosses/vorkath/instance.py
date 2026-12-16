@@ -12,7 +12,7 @@ from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings
 from .mechanics import ZOMBIFIED_SPAWN
-from engine.game.movement import exact_move
+from engine.game.entity.util.pathing_entity_common import exact_move
 from engine.game.entity.pathing_entity import delay
 from engine.game.player_queue import queue_action
 

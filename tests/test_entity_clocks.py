@@ -1,4 +1,5 @@
 """Clock boundaries exercised through the revision-243 player and NPC phases."""
+from tests.movement_fixture import movement_processor
 from collections import deque
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -30,7 +31,7 @@ def world(cycle):
     bus = EventBus()
     logout = Mock()
     inputs = PlayerInputProcess(clock, None, Mock(handles=lambda _: False), bus, None, logout)
-    main = PlayerMainProcess(clock, bus, Mock(), None, Mock())
+    main = PlayerMainProcess(clock, bus, Mock(), movement_processor(), Mock())
     npcs = NpcWorld()
     npcs._spawn(42, 3200, 3200, 0, stationary=True)
     game = GameCycle(clock, npcs, Mock(), logout, inputs, main, Mock(process=AsyncMock()),

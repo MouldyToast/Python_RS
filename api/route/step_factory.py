@@ -1,12 +1,36 @@
-"""
-Step factory — ported from rsmod StepFactory.kt (+ api/route
-StepFactory.kt: Session C adds the size parameter and the `avoid`
-rectangle).
+# OpenRune-Server: api/route/src/main/kotlin/org/rsmod/api/route/StepFactory.kt
+from engine.map.coord_grid import CoordGrid
+from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.step_validator import can_travel
 
-Provides validated_step(): given a source and destination, returns the next
-collision-checked single-tile step with diagonal→horizontal→vertical fallback.
-"""
-from engine.game.step_validator import can_travel
+
+class StepFactory:
+    def __init__(self, flags: CollisionFlagMap):
+        self._flags = flags
+
+    @staticmethod
+    def unvalidated(source: CoordGrid, destination: CoordGrid) -> CoordGrid:
+        if source == destination:
+            raise ValueError("Source and destination must differ")
+        return source.translate(_sign(destination.x - source.x), _sign(destination.z - source.z))
+
+    def validated(self, source: CoordGrid, dest: CoordGrid, size: int = 1, extra_flag: int = 0) -> CoordGrid:
+        if source == dest:
+            raise ValueError("Source and destination must differ")
+        step = validated_step(self._flags, source.level, source.x, source.z, dest.x, dest.z,
+                              extra_flag=extra_flag, size=size)
+        return CoordGrid.NULL if step is None else CoordGrid.from_coords(*step, source.level)
+
+    def create_path(self, source: CoordGrid, destination: CoordGrid,
+                    size: int = 1, extra_flag: int = 0) -> list[CoordGrid]:
+        coords = []
+        current = source
+        while current != destination and len(coords) < 128 * 128:
+            current = self.validated(current, destination, size, extra_flag)
+            if current == CoordGrid.NULL:
+                break
+            coords.append(current)
+        return coords
 
 
 def validated_step(collision, level, src_x, src_z, dest_x, dest_z,

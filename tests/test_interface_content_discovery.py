@@ -136,8 +136,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             self.assertIsNotNone(server.packet_registry.get(packet[0]))
 
         # Both original run-toggle entry points must still execute once.
-        session = SimpleNamespace(username="test", running=False, player_info_state=Mock())
-        with patch("engine.game.movement._sync_run_varp") as sync:
+        session = SimpleNamespace(username="test", running=False, varps=Mock(), player_info_state=Mock())
+        with patch("api.player.vars.player_common_var_extensions.sync_run_varp") as sync:
             for comp, running, speed in (
                 (components.orbs_runbutton, True, 2),
                 (components.settings_side_runmode, False, 1),

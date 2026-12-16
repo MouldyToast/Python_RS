@@ -3,6 +3,7 @@
 from functools import partial
 from struct import pack
 from types import SimpleNamespace
+from tests.movement_fixture import session_player
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -140,14 +141,15 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         boat.speed = boat.target_speed = 0
         boat.at_helm = True
         boat.helm_ticks = 9
-        rider = SimpleNamespace(
+        rider = session_player(
             username="rider", logged_in=True, fully_ready=True, sailing_boat=boat,
             worldentity_ride=(1, 3039, 3200, 0), build_center_x=3008,
             build_center_z=3200, varps=Mock(),
         )
         guest = Mock(spec=["username", "logged_in", "fully_ready", "worldentity_ride",
                            "build_center_x", "build_center_z"])
-        guest.configure_mock(username="guest", logged_in=True, fully_ready=True,
+        guest.configure_mock(coords=rider.coords, last_processed_coord=rider.last_processed_coord,
+                             route_request=None, username="guest", logged_in=True, fully_ready=True,
                              worldentity_ride=rider.worldentity_ride,
                              build_center_x=3008, build_center_z=3200)
         record = BoatRecord(1, boat, rider, None, 0, 1, 1, b"", b"", Mock())

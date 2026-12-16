@@ -1,3 +1,4 @@
+# OpenRune-Server: engine/game/src/main/kotlin/org/rsmod/game/entity/Player.kt
 """api/player/player.py — Player entity state (Phase 6 extraction).
 
 OpenRune/rsmod equivalent: Player.kt + PathingEntity.kt.
@@ -44,6 +45,8 @@ from dataclasses import dataclass, field
 from engine.game.entity.pathing_entity import AvatarCoordinate, PathingEntity
 from engine.game.entity.player_avatar import PlayerAvatar
 from engine.game.entity.player.player_uid import PlayerUid
+from engine.game.movement.move_speed import MoveSpeed
+from engine.map.coord_grid import CoordGrid
 from engine.game.queue.engine_queue_list import EngineQueueList
 from engine.game.queue.engine_queue_type import EngineQueueType
 from engine.game.stat.player_stat_map import PlayerStatMap
@@ -87,10 +90,8 @@ class Player(PathingEntity, _PlayerIdentity):
     cur_z: int = AvatarCoordinate("z", 3218)
     prev_x: int = AvatarCoordinate("x", 0, previous=True)
     prev_z: int = AvatarCoordinate("z", 0, previous=True)
-    target_x: int = -1        # click destination (-1 = none)
-    target_z: int = -1
+    follow_coord: CoordGrid = field(default=CoordGrid.NULL, init=False, compare=False)
     running: bool = False     # persistent run mode (orb toggle)
-    ctrl_run: object = None   # one-shot ctrl-click override (True/False/None)
     build_center_x: int = 3222  # last REBUILD center (rsmod Player.buildArea)
     build_center_z: int = 3218
     # Zone visibility tracking (PlayerZoneUpdateProcessor, Phase 2).
@@ -117,8 +118,6 @@ class Player(PathingEntity, _PlayerIdentity):
     # all read via getattr(session, X, None), so None defaults preserve
     # exact behavior) ──
     _autocast_defensive: object = None  # varbit-backed autocast mode (combat_tab)
-    _path: object = None             # movement route (BFS output)
-    _route: object = None            # deque of waypoints (movement.py)
     alchemy_pending: object = None   # alchemy.py cast-in-progress
     pending_count_input: object = None  # dialog resume callback
     _uid: PlayerUid = field(default=PlayerUid.NULL, init=False, repr=False, compare=False)
@@ -127,15 +126,23 @@ class Player(PathingEntity, _PlayerIdentity):
     )
     pending_shutdown: bool = field(default=False, init=False, compare=False)
     regen_clock: object = None       # combat_nvp health-regen countdown
-    interaction: object = None       # InteractionState or None — unified
-                                     # interaction intent (engine/interact/
-                                     # interaction_processor.py); per-tick
-                                     # runtime, never saved
+    interaction: object = None       # Typed intent or live InteractionState, never saved
     obj_charges: object = None       # {varobj name: charges} — persists
     debug_inv: object = None         # inv 93 backpack: [(obj_id, count)|None]*28
                                      # (lazily created by inv._get_inv; name is
                                      # legacy — persistence arc contract change)
     saved_autocast: object = None    # {StaffVarBits.key: (autocast_id, defensive)}
+
+    def walk(self, dest: CoordGrid) -> None:
+        self.move_speed = MoveSpeed.Walk
+        self.temp_move_speed = None
+        self.route_destination.clear()
+        if dest != self.coords:
+            self.route_destination.add(dest)
+
+    @property
+    def is_busy2(self) -> bool:
+        return self.interaction is not None or self.route_destination.is_not_empty()
 
     @property
     def stats(self) -> PlayerStatMap:

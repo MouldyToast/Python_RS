@@ -1,5 +1,6 @@
 """Packed rev243 cargo hold registration and interaction dispatch regressions."""
 
+from tests.movement_fixture import session_player
 from dataclasses import replace
 import hashlib
 import json
@@ -73,7 +74,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
         region = deck(6432, 32, 2)
-        session = SimpleNamespace(
+        session = session_player(
             username="Fixture", player_info_state=Mock(_known_face_entity=None),
             sailing_boat=object(), sailing_region=region, sailing_data_slot=2, varps=Mock(),
         )
@@ -111,10 +112,9 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                                     self.assertEqual(info["base_id"], parent)
 
                                 queue(1)
-                                with (patch("engine.interact.interaction_processor.process_movement"),
-                                      patch.object(hold, "open_cargo_hold") as opened,
+                                with (patch.object(hold, "open_cargo_hold") as opened,
                                       patch.object(tasks, "deposit_carried_cargo") as deposited):
-                                    process_interaction(session, None, bus, 1)
+                                    process_interaction(session, Mock(), bus, 1)
                                     if state == 0:
                                         opened.assert_called_once_with(session, server)
                                         deposited.assert_not_called()
@@ -122,20 +122,19 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                                         deposited.assert_called_once_with(session, server)
                                         opened.assert_not_called()
                                 queue(2)
-                                with (patch("engine.interact.interaction_processor.process_movement"),
-                                      patch.object(hold, "_on_deposit_all_inventory") as bulk):
-                                    process_interaction(session, None, bus, 1)
+                                with (patch.object(hold, "_on_deposit_all_inventory") as bulk):
+                                    process_interaction(session, Mock(), bus, 1)
                                     bulk.assert_called_once_with(session, server)
                                     # Change the active slot's fitted hold after the click.
                                     queue(2)
                                     bits[hotspot_varbit(2, hotspot.index)] = 0
-                                    process_interaction(session, None, bus, 1)
+                                    process_interaction(session, Mock(), bus, 1)
                                     bulk.assert_called_once_with(session, server)
                                     bits[hotspot_varbit(2, hotspot.index)] = option
                                     # A queued variant is stale if carrying state changed.
                                     queue(2)
                                     bits[refs.varbits.sailing_carrying_cargo] = 1 - state
-                                    process_interaction(session, None, bus, 1)
+                                    process_interaction(session, Mock(), bus, 1)
                                     bulk.assert_called_once_with(session, server)
         self.assertEqual(seen, parents)
 
@@ -167,7 +166,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
         x, z = 3201, 3200
-        session = SimpleNamespace(username="Fixture", cur_x=3200, cur_z=3200,
+        session = session_player(username="Fixture", cur_x=3200, cur_z=3200,
                                   cur_level=0, prev_x=3200, prev_z=3200,
                                   player_info_state=Mock(_known_face_entity=None),
                                   varps=Mock(), invs={})
@@ -194,10 +193,9 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                                 dispatcher._handle_locobj(session, "loc", op, info)
                             self.assertEqual(info["base_id"], parent)
                             self.assertEqual(info["id"], visible)
-                            with (patch("engine.interact.interaction_processor.process_movement"),
-                                  patch("api.player_output.ui_api.mes"),
+                            with (patch("api.player_output.ui_api.mes"),
                                   patch.object(tasks, "_tasks_for_dock", return_value=iter(())) as active):
-                                process_interaction(session, None, bus, 1)
+                                process_interaction(session, Mock(), bus, 1)
                             if state == 0:
                                 active.assert_called_once_with(session, dock.dbrow, "cargo", tables=self.task_tables)
                             else:
@@ -238,7 +236,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
-        session = SimpleNamespace(username="Fixture", cur_x=3200, cur_z=3200, cur_level=0,
+        session = session_player(username="Fixture", cur_x=3200, cur_z=3200, cur_level=0,
                                   prev_x=3200, prev_z=3200, interaction=None, invs={},
                                   player_info_state=Mock(_known_face_entity=None), varps=Mock())
         x, z = 3201, 3200
@@ -250,14 +248,13 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                   patch("api.player_output.ui_api.clear_pending_action")):
                 dispatcher._handle_locobj(session, "loc", 2, {"id": loc, "x": x, "z": z, "subop": 0})
 
-        with (patch("engine.interact.interaction_processor.process_movement"),
-              patch.object(tasks, "_tasks_for_dock") as active):
+        with (patch.object(tasks, "_tasks_for_dock") as active):
             click(parent)  # fabricated location
-            process_interaction(session, None, bus, 1)
+            process_interaction(session, Mock(), bus, 1)
             world.loc_angles[x, z, 0, parent] = (10, 0)
             click(visible)
             state = 1
-            process_interaction(session, None, bus, 2)  # queued while empty
+            process_interaction(session, Mock(), bus, 2)  # queued while empty
             click(visible)  # already stale on arrival
-            process_interaction(session, None, bus, 3)
+            process_interaction(session, Mock(), bus, 3)
             active.assert_not_called()

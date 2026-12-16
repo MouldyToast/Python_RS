@@ -1,5 +1,6 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from tests.movement_fixture import movement_processor
 from or_cache.types.object_server_type import ObjectServerType
 from engine.plugin.scripts.script_context import script_context
 from copy import deepcopy
@@ -26,7 +27,7 @@ from engine.game.inv import INV_INVENTORY, get_inv, inv_count
 from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.game.player_queue import process_queues
-from engine.game.step_validator import can_travel
+from engine.routefinder.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
@@ -73,7 +74,7 @@ class DoorAndGateTests(unittest.TestCase):
                 for loc_id in (PALACE_DOOR.id, PALACE_DOOR.id + 1)
             }
             self.world = LocWorld(CollisionFlagMap(), palace_locs, updates=ZoneUpdateMap())
-            self.map_loader = SimpleNamespace(collision=self.world.collision, find_path=Mock(return_value=[]))
+            self.map_loader = SimpleNamespace(collision=self.world.collision)
         self.dispatcher.loc_world = self.world
         if self.cache:
             self.dispatcher._multiloc_table = build_multiloc_table(self.world.loc_types)
@@ -83,7 +84,8 @@ class DoorAndGateTests(unittest.TestCase):
                 for index, loc in enumerate(AL_KHARID)
             }
         server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
-                                 interactions=self.dispatcher, map_loader=self.map_loader)
+                                 interactions=self.dispatcher, map_loader=self.map_loader,
+                                 main_process=SimpleNamespace(movement=movement_processor(self.map_loader.collision)))
         for plugin in (AlKharidGate(), DoorPairScript(), LockedDoors()):
             plugin.startup(script_context(self.bus), server)
         self.doors = self.dispatcher.door_mechanics
@@ -159,7 +161,7 @@ class DoorAndGateTests(unittest.TestCase):
         self.assertTrue(self.dispatcher.handle(session, prot[0], buf.to_bytes()))
         self.assertIsNotNone(session.interaction)
         if operate:
-            process_interaction(session, self.map_loader, self.bus, 9)
+            process_interaction(session, movement_processor(self.map_loader.collision), self.bus, 9)
 
     def assert_live(self, *locs):
         for loc in locs:
@@ -307,7 +309,7 @@ class DoorAndGateTests(unittest.TestCase):
         self.assertFalse(can_travel(self.world.collision, 0, clicked.x, clicked.z, -1, 0))
         self.assertEqual(player.cur_x, clicked.x)
         self.world.process_reverts(11, [])
-        process_interaction(player, self.map_loader, self.bus, 10)
+        process_interaction(player, movement_processor(self.map_loader.collision), self.bus, 10)
         self.assertEqual((player.cur_x, player.cur_z), (clicked.x - 1, clicked.z))
         player.player_info_state.set_walk.assert_called_once_with(-1, 0)
         self.assert_live(*VARROCK_OPEN)
@@ -367,7 +369,7 @@ class DoorAndGateTests(unittest.TestCase):
         self.assertEqual(inv_count(bag, 995), 4)
         player.current_map_clock = player.processed_map_clock = 10
         process_queues(player)
-        process_interaction(player, self.map_loader, self.bus, 10)
+        process_interaction(player, movement_processor(self.map_loader.collision), self.bus, 10)
         self.assertEqual(player.cur_x, south.x)
         player.player_info_state.set_walk.assert_called_once_with(1, 0)
 
@@ -399,7 +401,7 @@ class DoorAndGateTests(unittest.TestCase):
         player = self.player(loc.x, loc.z)
         self.click(player, loc, operate=False)
         self.assertEqual(player.interaction.block_access_flags, 5)
-        process_interaction(player, self.map_loader, self.bus, 9)
+        process_interaction(player, movement_processor(self.map_loader.collision), self.bus, 9)
         opened = next(loc for loc in self.doors.open_doors if loc.id == 1571)
         player = self.player(opened.x, opened.z)
         self.click(player, opened, operate=False)

@@ -3,11 +3,13 @@
 import logging
 
 from engine.game.inv import INV_INVENTORY
+from engine.game.movement.route_request import RouteRequestCoord, RouteRequestLoc, RouteRequestPathingEntity
+from engine.map.coord_grid import CoordGrid
+from engine.interact.interaction_state import request_route
+from api.player.vars.player_common_var_extensions import ctrl_move_speed
 from net.protocol import interaction_binding
 
 logger = logging.getLogger("rsprox.interact")
-
-_NPC_REACH_SHAPE = -2
 _INVENTORY_COMPONENT = 149 << 16
 
 
@@ -185,7 +187,7 @@ class InteractionDispatcher:
             clear_pending_action(session, self.bus)
             cancel(session)
             session.follow_target = target
-            self._walk_adjacent(session, target.cur_x, target.cur_z)
+            self._walk_adjacent(session, target, info)
         elif op == 4:
             self.send_message(session, "Trading is currently unavailable.")
         elif op == 8:
@@ -194,7 +196,6 @@ class InteractionDispatcher:
     def _approach_npc_component(self, session, npc, info):
         from api.combat.combat_commons import cancel
         from api.player_output.ui_api import clear_pending_action
-        from engine.game.movement import set_route
         from engine.interact.interaction_state import InteractionState
 
         clear_pending_action(session, self.bus)
@@ -209,8 +210,7 @@ class InteractionDispatcher:
             has_op_trigger=False, has_ap_trigger=True,
             target_is_present=lambda: self.npc_world.get(npc.slot_id) is npc,
         )
-        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=_NPC_REACH_SHAPE, client_request=True)
+        self._walk_adjacent(session, npc, info)
         session.player_info_state.set_face_entity(npc.slot_id)
 
     def _handle_npc(self, session, op, info):
@@ -242,7 +242,7 @@ class InteractionDispatcher:
             self.bus, npc.type_id, op, op_text)
 
         if bus_event is None:
-            self._walk_adjacent(session, npc.cur_x, npc.cur_z)
+            self._walk_adjacent(session, npc, info)
             logger.info(f"[{session.username}]   ↳ unhandled "
                         f"(walk-to only): npc {npc.type_id} '{op_text}'")
             return
@@ -268,9 +268,7 @@ class InteractionDispatcher:
         )
         session.interaction = interaction
 
-        from engine.game.movement import set_route
-        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=_NPC_REACH_SHAPE, client_request=True)
+        self._walk_adjacent(session, npc, info)
 
         session.player_info_state.set_face_entity(npc.slot_id)
         logger.info(f"[{session.username}]   ↳ interaction stored "
@@ -421,13 +419,16 @@ class InteractionDispatcher:
                     self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
-        if exact_goal is not None:
-            from engine.game.movement import set_route
-            set_route(session, exact_goal[0], exact_goal[1], client_request=True)
+        if exact_goal is not None or kind == "obj":
+            tx, tz = exact_goal if exact_goal is not None else (info["x"], info["z"])
+            dest = CoordGrid.from_coords(tx, tz, session.cur_level)
+            request_route(session, RouteRequestCoord(dest, client_request=True))
         else:
             self._walk_to_loc(
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
+        if info.get("ctrl") and session.route_request is not None:
+            session.temp_move_speed = ctrl_move_speed(session)
 
         from api.player_output.ui_api import clear_pending_action
         clear_pending_action(session, self.bus)
@@ -533,7 +534,7 @@ class InteractionDispatcher:
                      loc_shape=10, loc_angle=0, block_access=0):
         """Route to a valid approach tile and return True if already in reach."""
         from engine.routefinder.reach_strategy import reached
-        from engine.game.movement import clear_route, set_route
+        from api.player.player_extensions import clear_route
         collision = getattr(session, '_collision_ref', None)
         if collision is not None:
             if reached(collision, session.cur_level,
@@ -553,13 +554,14 @@ class InteractionDispatcher:
                 clear_route(session)
                 return True
 
-        set_route(session, tx, tz, tw, tl, shape=loc_shape,
-                  angle=loc_angle, access=block_access, client_request=True)
+        dest = CoordGrid.from_coords(tx, tz, session.cur_level)
+        request_route(session, RouteRequestLoc(
+            dest, tw, tl, loc_shape, loc_angle, block_access, client_request=True,
+        ))
         return False
 
     @staticmethod
-    def _walk_adjacent(session, tx, tz, tw=1, tl=1):
-        """Route to the edge of an NPC's footprint."""
-        return InteractionDispatcher._walk_to_loc(
-            session, tx, tz, tw, tl,
-            loc_shape=_NPC_REACH_SHAPE, loc_angle=0, block_access=0)
+    def _walk_adjacent(session, target, info):
+        request_route(session, RouteRequestPathingEntity(target.avatar, client_request=True))
+        if info.get("ctrl"):
+            session.temp_move_speed = ctrl_move_speed(session)

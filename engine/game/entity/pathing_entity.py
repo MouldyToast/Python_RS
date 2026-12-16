@@ -1,8 +1,12 @@
+# OpenRune-Server: engine/game/src/main/kotlin/org/rsmod/game/entity/PathingEntity.kt
 """Transient pathing state and the single active script on each entity."""
 from dataclasses import dataclass, field
 
 from engine.coroutine.game_coroutine import GameCoroutine
 from engine.game.entity.pathing_entity_avatar import PathingEntityAvatar
+from engine.game.movement.move_speed import MoveSpeed
+from engine.game.movement.route_destination import RouteDestination
+from engine.game.movement.route_request import RouteRequest
 from engine.map.coord_grid import CoordGrid
 from engine.map.util.bounds import Bounds
 from engine.map.zone.zone_key import ZoneKey
@@ -46,6 +50,16 @@ class PathingEntity:
     current_map_clock: int = field(default=-1, init=False, compare=False)
     processed_map_clock: int = field(default=-1, init=False, compare=False)
     delay: int = field(default=-(1 << 31), init=False, compare=False)
+    last_movement: int = field(default=-(1 << 31), init=False, compare=False)
+    route_destination: RouteDestination = field(default_factory=RouteDestination, init=False,
+                                                repr=False, compare=False)
+    route_request: RouteRequest | None = field(default=None, init=False, repr=False, compare=False)
+    forced_route: bool = field(default=False, init=False, compare=False)
+    temp_move_speed: MoveSpeed | None = field(default=None, init=False, compare=False)
+    move_speed: MoveSpeed = field(default=MoveSpeed.Stationary, init=False, compare=False)
+    cached_move_speed: MoveSpeed = field(default=MoveSpeed.Stationary, init=False, compare=False)
+    last_processed_coord: CoordGrid = field(default=CoordGrid.NULL, init=False, compare=False)
+    pending_step_count: int = field(default=0, init=False, compare=False)
     last_processed_zone: ZoneKey = field(default=ZoneKey.NULL, init=False, compare=False)
     hidden: bool = field(default=False, init=False, compare=False)
     active_coroutine: GameCoroutine | None = field(default=None, init=False, repr=False, compare=False)
@@ -104,6 +118,24 @@ class PathingEntity:
     @property
     def is_not_delayed(self) -> bool:
         return not self.is_delayed
+
+    @property
+    def has_moved_this_cycle(self) -> bool:
+        return self.last_movement >= self.processed_map_clock
+
+    @property
+    def has_moved_previous_cycle(self) -> bool:
+        return self.last_movement == int32(self.processed_map_clock - 1)
+
+    @property
+    def cycles_without_movement(self) -> int:
+        return int32(self.processed_map_clock - self.last_movement)
+
+    def abort_route(self) -> None:
+        self.route_request = None
+        self.temp_move_speed = None
+        self.route_destination.clear()
+        self.forced_route = False
 
     def add_block_walk_collision(self, collision: CollisionFlagMap, base: CoordGrid) -> None:
         self._change_block_walk_collision(collision.add, base)

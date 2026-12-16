@@ -2,6 +2,7 @@ from engine.plugin.scripts.script_context import script_context
 import json
 import os
 import unittest
+from tests.movement_fixture import session_player
 from dataclasses import fields, replace
 from hashlib import sha256
 from pathlib import Path
@@ -647,8 +648,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                   second_key: second.options.index(common) + 1,
                   hotspot_varbit(1, second.index): second.options.index(common) + 1}
         original = values.copy()
-        session = SimpleNamespace(
-            username="Owner", is_delayed=False, invs={}, _shipyard_active=True, _shipyard_boat_type=SLOOP_TYPE,
+        session = session_player(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SLOOP_TYPE,
             _shipyard_boat_slot=slot, _shipyard_region=region,
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),
@@ -669,12 +670,11 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertTrue(dispatcher.handle(session, packet[0], payload))
             self.assertEqual((session.interaction.target_x, session.interaction.target_z),
                              (target_x, target_z))
-            process_interaction(session, None, dispatcher.bus, 1)
+            process_interaction(session, Mock(), dispatcher.bus, 1)
 
         with (
             patch.object(dispatcher, "_walk_to_loc"),
             patch("api.player_output.ui_api.clear_pending_action"),
-            patch("engine.interact.interaction_processor.process_movement"),
             patch.object(shipyard, "_open_customisation") as open_modal,
             patch.object(shipyard, "queue_action") as queue,
             patch.object(shipyard, "_flush_varps"),

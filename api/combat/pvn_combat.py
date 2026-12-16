@@ -11,9 +11,12 @@ from api.mechanics.toxins.npc_burns import NpcBurns
 from api.npc.combat_npc_defs import NpcCombatDefs, _ensure_npc_hp
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from api.spells_autocast.autocast_weapons import AutocastWeapons
-from engine.game.movement import clear_route, set_route
+from api.player.player_extensions import clear_route
+from engine.interact.interaction_state import request_route
+from engine.game.movement.route_request import RouteRequestCoord
+from engine.map.coord_grid import CoordGrid
 from engine.game.npc_world import NpcWorld
-from engine.game.step_validator import can_travel
+from engine.routefinder.step_validator import can_travel
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import melee_reached
 from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
@@ -60,7 +63,7 @@ class PvNCombat:
         if not self.in_range(session, npc, mode, attack_range):
             interaction.set_ap_range(distance)
             return
-        if session.target_x >= 0:
+        if session.route_request is not None or session.route_destination.is_not_empty():
             clear_route(session)
         if st.action_delay > tick:
             interaction.keep_alive(distance)
@@ -79,7 +82,7 @@ class PvNCombat:
         if bounds_collide(px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size):
             for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 if collision is None or can_travel(collision, session.cur_level, px, pz, dx, dz):
-                    set_route(session, px + dx, pz + dz)
+                    request_route(session, RouteRequestCoord(CoordGrid.from_coords(px + dx, pz + dz, session.cur_level)))
                     break
             return False
         if mode == "melee" and attack_range == 1:

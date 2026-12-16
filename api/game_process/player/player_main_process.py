@@ -1,9 +1,11 @@
+# OpenRune-Server: api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerMainProcess.kt
 """Per-player gameplay simulation before protocol preparation."""
 import logging
 
 from engine.game.entity.player_persistence_hints import PlayerPersistenceHints
 
 from api.player_output.output import _flush_varps
+from api.player.vars.player_common_var_extensions import var_move_speed
 from engine.game.entity.pathing_entity import advance_active_coroutine
 from engine.game.map_clock import MapClock
 from engine.game.player_queue import process_queues
@@ -12,11 +14,11 @@ logger = logging.getLogger("rsprox.playermain")
 
 
 class PlayerMainProcess:
-    def __init__(self, map_clock: MapClock, bus, combat_system, map_loader, music):
+    def __init__(self, map_clock: MapClock, bus, combat_system, movement, music):
         self.map_clock = map_clock
         self.bus = bus
         self.combat_system = combat_system
-        self.map_loader = map_loader
+        self.movement = movement
         self.music = music
 
     async def process(self, session):  # session: game_server.PlayerSession
@@ -59,14 +61,15 @@ class PlayerMainProcess:
         if target is not None:
             if (not target.logged_in or target.cur_level != session.cur_level
                     or target.slot_id not in session.player_info_state._high_res_set):
-                from engine.game.movement import clear_route
+                from api.player.player_extensions import clear_route
                 session.follow_target = None
                 clear_route(session)
-            elif (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
-                from engine.interact.interaction_dispatcher import InteractionDispatcher
-                if session.is_not_delayed:
-                    InteractionDispatcher._walk_adjacent(session, target.cur_x, target.cur_z)
-        process_interaction(session, self.map_loader, self.bus, tick)
+            elif session.is_not_delayed and session.route_destination.size <= 1:
+                session.route_destination.clear()
+                if session.coords != target.follow_coord:
+                    session.move_speed = var_move_speed(session)
+                    session.route_destination.add(target.follow_coord)
+        process_interaction(session, self.movement, self.bus, tick)
 
         # --- Player death countdown, regeneration, and poison ---
         self.combat_system.process_tick(session, tick)

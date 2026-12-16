@@ -1,4 +1,5 @@
 from collections import defaultdict
+from tests.movement_fixture import movement_processor
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -55,7 +56,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.cycle = GameCycle(
             clock,
             self.npc_world, Mock(), Mock(), Mock(),
-            PlayerMainProcess(clock, self.bus, self.combat, None, Mock()),
+            PlayerMainProcess(clock, self.bus, self.combat, movement_processor(), Mock()),
             Mock(process=AsyncMock()), self.players, bus=self.bus, combat_system=self.combat,
         )
         self.cycle.map_clock.cycle = 100
@@ -190,7 +191,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.npc.target_index = bot.slot_id
         script = BotScript()
         script.server = SimpleNamespace(
-            combat_system=self.combat, player_registry=Mock(), map_loader=None,
+            combat_system=self.combat, player_registry=Mock(), main_process=Mock(),
         )
         script.bus = self.bus
         script._last_tick = -1

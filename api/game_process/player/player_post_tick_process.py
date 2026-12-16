@@ -1,3 +1,4 @@
+# OpenRune-Server: api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerPostTickProcess.kt
 """Prepare all players, run callbacks, freeze shared updates and deliver to all observers."""
 import logging
 
@@ -184,6 +185,7 @@ class PlayerPostTickProcess:
     def clean_up_pending_updates(self, active):
         """Clear one-shot player state after observer encoding."""
         for session in active:
+            session.pending_step_count = 0
             session.player_info_state.clear_pending()
 
     # ------------------------------------------------------------------

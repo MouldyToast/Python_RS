@@ -1,4 +1,5 @@
 from collections import deque
+from tests.movement_fixture import movement_processor
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -12,8 +13,9 @@ from api.player_output.interfaces import InterfaceState
 from api.skills.skill_registry import SkillRegistry
 from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _SpotNode
 from engine.events.event_bus import EventBus
+from engine.game.npc_world import Npc
 from engine.game.inv import _get_inv, inv_count
-from engine.game.movement import force_walk
+from api.player.protect.forced_walk import force_walk
 from engine.game.teleport import standard_teleport
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
@@ -35,11 +37,8 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.player.combat.action_delay = 100
         self.player.combat.skill_anim_delay = 101
 
-        self.spot = SimpleNamespace(
-            slot_id=1, type_id=42, name="Fishing spot", size=1,
-            dead=False, level=0, cur_x=3201, cur_z=3200,
-            defn=SimpleNamespace(ops={1: "Net", 3: "Bait"}),
-        )
+        self.spot = Npc(1, 42, SimpleNamespace(name="Fishing spot", size=1, ops={1: "Net", 3: "Bait"}),
+                        3201, 3200, 0)
         self.spots = {1: self.spot}
         npc_world = Mock(get=self.spots.get)
         plugin = FishingPlugin()
@@ -68,7 +67,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
             clock, Mock(), dispatcher, self.bus, None, self.logout,
         )
         player_main = PlayerMainProcess(
-            clock, self.bus, Mock(), Mock(find_path=lambda *args, **kw: ()), Mock(),
+            clock, self.bus, Mock(), movement_processor(), Mock(),
         )
         self.cycle = GameCycle(
             clock,

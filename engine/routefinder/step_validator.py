@@ -1,3 +1,4 @@
+# OpenRune-Server: engine/routefinder/src/main/kotlin/org/rsmod/routefinder/StepValidator.kt
 """
 Step validator — exact port of rsmod StepValidator.kt (Session C: full
 size parameter; the size-1 branches are byte-for-byte the pre-Session-C

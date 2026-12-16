@@ -95,9 +95,9 @@ TELE_PLACES = {
 }
 
 
-# teleport() extracted to engine.game.movement.telejump - all callers
+# teleport() extracted to engine.game.entity.util.pathing_entity_common.telejump - all callers
 # now import from there. Kept as a thin wrapper for cmd_tele/cmd_home.
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 
 
 @command("exactmove", usage="<dx> <dz> [ticks]",
@@ -110,7 +110,7 @@ def cmd_exactmove(session, server, args):
         ticks = int(args[2]) if len(args) > 2 else 2
     except ValueError:
         raise CommandError("Deltas/ticks must be integers.")
-    from engine.game.movement import exact_move
+    from engine.game.entity.util.pathing_entity_common import exact_move
     from engine.game.entity.pathing_entity import delay
     sx, sz = session.cur_x, session.cur_z
     # Face along the dominant axis of travel.
@@ -134,7 +134,7 @@ def cmd_forcewalk(session, server, args):
         dx, dz = int(args[0]), int(args[1])
     except ValueError:
         raise CommandError("Deltas must be integers.")
-    from engine.game.movement import force_walk
+    from api.player.protect.forced_walk import force_walk
     force_walk(session, session.cur_x + dx, session.cur_z + dz)
     _msg(session, f"force_walk (+{dx},+{dz})")
 
@@ -261,7 +261,7 @@ def cmd_instleave(session, server, args):
         raise CommandError("Not inside an instance")
     key = inst_session.key
     x, z, level = mgr.leave(session, inst_session, server.tick)
-    from engine.game.movement import telejump
+    from engine.game.entity.util.pathing_entity_common import telejump
     telejump(session, x, z, level)
     _msg(session, f"Left instance ({key}).")
     logger.info(f"[{session.username}] ::instleave key={key}")

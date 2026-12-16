@@ -1,3 +1,4 @@
+# OpenRune-Server: api/game-process/src/main/kotlin/org/rsmod/api/game/process/GameCycle.kt
 """Game cycle and its 600 ms scheduler."""
 import asyncio
 import time
@@ -7,7 +8,7 @@ from typing import Optional
 from api.game_process.game_lifecycle import GameLifecycle
 from engine.game.map_clock import MapClock
 from engine.process.controller_main_process import process_controllers
-from engine.process.player_route_request_process import PlayerRouteRequestProcess
+from api.game_process.player.player_route_request_process import PlayerRouteRequestProcess
 from engine.process.world_post_tick_process import WorldPostTickProcess
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ class GameCycle:
         self.input_process = input_process
         self.main_process = main_process
         self.route_request_process = PlayerRouteRequestProcess(
-            getattr(main_process, "map_loader", None), logout_process)
+            main_process.movement, logout_process)
         self.post_tick_process = post_tick_process
         self._players = players          # live dict, owned by GameServer
         self.map_clock = map_clock

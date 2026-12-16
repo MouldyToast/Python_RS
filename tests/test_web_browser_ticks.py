@@ -1,13 +1,15 @@
 import json
-from collections import deque
+from tests.movement_fixture import movement_processor, session_player
 from pathlib import Path
 import subprocess
+from engine.game.movement.move_speed import MoveSpeed
+from engine.map.coord_grid import CoordGrid
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from engine.map.zone.zone_key import ZoneKey
-from engine.game.movement import process_movement
+
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
 from net import interface_output, interface_codecs
@@ -268,13 +270,12 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         collision.set(3223, 3217, 0, 0x20100)
         collision.set(3224, 3218, 0, 0)
         state = PlayerInfoState(1)
-        session = SimpleNamespace(
-            username="Runner", player_info_state=state, running=True, ctrl_run=None,
-            target_x=3224, target_z=3217, _route=deque([(3224, 3218), (3224, 3217)]),
-            cur_x=3223, cur_z=3218, cur_level=0,
-        )
-        with patch("engine.game.movement._sync_run_varp"):
-            process_movement(session, SimpleNamespace(collision=collision))
+        session = session_player(username="Runner", player_info_state=state, running=True,
+                                 cur_x=3223, cur_z=3218, cur_level=0)
+        session.move_speed = session.cached_move_speed = MoveSpeed.Run
+        session.route_destination += [CoordGrid.from_coords(3224, 3218), CoordGrid.from_coords(3224, 3217)]
+        movement = movement_processor(collision)
+        movement.process(session)
         self.assertEqual((session.cur_x, session.cur_z), (3224, 3217))
         native = PlayerInfoState(1)
         native.set_walk(1, -1)
@@ -310,10 +311,8 @@ for (const snapshot of JSON.parse(process.argv[1])) {
                        cwd=Path(__file__).resolve().parents[1], check=True)
         state.prepare_tick()
         self.assertNotIn("traversal", browser_player_position(session, 0))
-        session.target_x, session.target_z = 3225, 3217
-        session._route = deque([(3225, 3217)])
-        with patch("engine.game.movement._sync_run_varp"):
-            process_movement(session, SimpleNamespace(collision=collision))
+        session.route_destination.add(CoordGrid.from_coords(3225, 3217))
+        movement.process(session)
         self.assertEqual(state.pending_temp_move_speed, 1)
         state.prepare_tick()
         self.assertEqual(browser_player_position(session, 0)["traversal"], 1)

@@ -1,4 +1,5 @@
 from pathlib import Path
+from tests.movement_fixture import session_player
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
@@ -395,8 +396,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                          getattr(server, "weapon_registry", None), None, None, None, None, None)
 
     def test_halberd_reach_checks_projectile_clipping_and_target_size(self):
-        session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
-                                  combat=CombatState(), cur_x=100, cur_z=100, cur_level=0, target_x=-1)
+        session = session_player(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
+                                 combat=CombatState(), cur_x=100, cur_z=100, cur_level=0)
         session.combat.target_index = 3
         session.combat.action_delay = 10
         npc = SimpleNamespace(slot_id=3, cur_x=97, cur_z=97, size=2)
@@ -686,8 +687,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             with self.subTest(child=child, ammo=ammo):
                 npc = SimpleNamespace(slot_id=3, type_id=1, name="Target", size=1, hp=50, level=0,
                                       cur_x=3200 + distance, cur_z=3200, retaliate_queue=[], last_combat=0)
-                session = SimpleNamespace(
-                    username="hunter", slot_id=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
+                session = session_player(
+                    username="hunter", slot_id=0, cur_x=3200, cur_z=3200, cur_level=0,
                     worn=[None] * 14, combat=CombatState(target_index=npc.slot_id),
                     varps=SimpleNamespace(get_varp=lambda varp: child if varp == 43 else 0,
                                           get_varbit=lambda _: 0, set_varbit=Mock()),

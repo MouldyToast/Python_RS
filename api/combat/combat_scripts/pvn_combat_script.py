@@ -11,7 +11,7 @@ from api.player_output.output import _msg
 from api.script.script_dsl import on_ap_npc_t
 from api.script_advanced.npc_script_event_extensions import on_default_ap_npc2, on_default_op_npc2
 from api.spells.magic_spell_registry import MagicSpellRegistry
-from engine.game.movement import clear_route
+from api.player.player_extensions import clear_route
 from engine.plugin.scripts.plugin_script import PluginScript
 
 
@@ -48,7 +48,7 @@ class PvNCombatScript(PluginScript):
     @staticmethod
     def stop(player):
         cancel(player)
-        if player.target_x >= 0:
+        if player.route_request is not None or player.route_destination.is_not_empty():
             clear_route(player)
 
     def check_attack(self, player, npc, tick, approach=None):

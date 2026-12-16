@@ -5,7 +5,7 @@ import logging
 from api.player_output.dialogs import choice_dialog
 
 from engine.plugin.scripts.plugin_script import PluginScript
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from api.locs import transport_connections as tc
 from content.generic.locs.ladders import CLIMB_OPTIONS
 from api.locs.loc_pairs import (

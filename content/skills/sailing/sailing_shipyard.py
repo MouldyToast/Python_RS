@@ -34,7 +34,7 @@ from api.player_output.ui_api import (
 from api.player_output.interfaces import IfEvent
 from engine.game.entity.pathing_entity import delay
 from engine.game.player_queue import queue_action
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.placement_edit import PlacementEdit
 from api.repo.region.region_repository import RegionRepository

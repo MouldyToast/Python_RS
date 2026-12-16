@@ -15,7 +15,8 @@ from content.skills.agility.agility_defs import (
     DIR_N,
 )
 from content.skills.agility.agility_helpers import _anim, _climb_to
-from engine.game.movement import exact_move, force_walk, telejump
+from engine.game.entity.util.pathing_entity_common import exact_move, telejump
+from api.player.protect.forced_walk import force_walk
 from engine.game.player_queue import queue_action
 
 # ════════════════════════════════════════════════════════════════════

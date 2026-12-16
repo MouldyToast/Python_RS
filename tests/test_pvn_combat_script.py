@@ -1,4 +1,5 @@
 """Dispatch combat through packet and programmatic paths in separate worlds."""
+from tests.movement_fixture import session_player
 from collections.abc import Set
 from types import SimpleNamespace as NS
 from unittest import TestCase
@@ -56,12 +57,11 @@ class PvNCombatScriptTest(TestCase):
         self.npc = self.combat.npc_world.get(3)
         self.dispatcher = InteractionDispatcher(None, self.combat.npc_world)
         self.dispatcher.bus = self.bus
-        self.player = NS(username="test", cur_x=3200, cur_z=3200, prev_x=3200, prev_z=3200, cur_level=0, target_x=-1,
+        self.player = session_player(username="test", cur_x=3200, cur_z=3200, prev_x=3200, prev_z=3200, cur_level=0,
                          slot_id=1, combat=CombatState(), player_info_state=Mock(),
                          worn=[None]*14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
                          interaction=None)
         self.enterContext(patch("api.player_output.ui_api.clear_pending_action"))
-        self.enterContext(patch("engine.interact.interaction_processor.process_movement"))
         self.enterContext(patch("api.combat.combat_scripts.pvn_combat_script.in_multiway", return_value=False))
         self.message = self.enterContext(patch("api.combat.combat_scripts.pvn_combat_script._msg"))
         self.spell_impl = Mock()
@@ -72,7 +72,7 @@ class PvNCombatScriptTest(TestCase):
             index=3, subop=0, component=self.spell.component), "OPNPC")
 
     def step(self, tick=100):
-        process_interaction(self.player, None, self.bus, tick)
+        process_interaction(self.player, Mock(), self.bus, tick)
 
     def test_melee_approach_then_operation_and_retaliation(self):
         with patch.object(self.combat, "attack_mode", return_value=("melee", 1)), \
@@ -134,7 +134,8 @@ class PvNCombatScriptTest(TestCase):
         self.hook.validate.assert_not_called()
         self.spell_impl.attack.assert_not_called()
         self.assertIsNone(self.player.interaction)
-        self.assertEqual(self.player.target_x, -1)
+        self.assertIsNone(self.player.route_request)
+        self.assertTrue(self.player.route_destination.is_empty())
 
     def test_non_attackable_target_rejected_after_spell_check(self):
         self.npc.defn.ops = {1: "Talk-to"}
@@ -160,7 +161,8 @@ class PvNCombatScriptTest(TestCase):
         self.click()
         self.step()
         self.assertIsNone(self.player.interaction)
-        self.assertEqual(self.player.target_x, -1)
+        self.assertIsNone(self.player.route_request)
+        self.assertTrue(self.player.route_destination.is_empty())
         self.message.assert_called_once_with(self.player, "Denied")
 
     def test_autocast_keeps_interaction_and_checks_runes_only_when_due(self):

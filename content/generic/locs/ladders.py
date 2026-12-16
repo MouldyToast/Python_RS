@@ -3,7 +3,8 @@
 from api.player_output.dialogs import choice_dialog
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.plugin.scripts.plugin_script import PluginScript
-from engine.game.movement import clear_route, telejump
+from api.player.player_extensions import clear_route
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.entity.pathing_entity import delay
 from engine.game.player_queue import queue_action
 

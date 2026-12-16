@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from engine.game.entity.pathing_entity import PathingEntity
+from engine.game.movement.route_request import RouteRequest
 
 
 @dataclass
@@ -116,3 +117,10 @@ def cancel_interaction_action(session):
     interaction = getattr(session, "interaction", None)
     if getattr(interaction, "action_state", None) is not None:
         session.interaction = None
+
+
+def request_route(player: PathingEntity, request: RouteRequest) -> None:
+    """Replace movement for an interrupting legacy action."""
+    cancel_interaction_action(player)
+    player.abort_route()
+    player.route_request = request

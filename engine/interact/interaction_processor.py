@@ -2,7 +2,8 @@
 
 import logging
 
-from engine.game.movement import process_movement, set_route
+from api.player.player_extensions import clear_interaction_route
+from engine.game.movement.route_request import RouteRequestPathingEntity
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
@@ -10,16 +11,15 @@ from engine.routefinder.reach.rectangular_bounds import collides as bounds_colli
 logger = logging.getLogger("rsprox.interact")
 
 
-def process_interaction(session, map_loader, bus, tick):
+def process_interaction(session, movement, bus, tick):
     interaction = session.interaction
 
     if interaction is None:
-        process_movement(session, map_loader)
+        movement.process(session)
         return
 
     if not _validate(session, interaction):
-        _clear(session)
-        process_movement(session, map_loader)
+        clear_interaction_route(session)
         return
 
     interaction.interacted = False
@@ -41,20 +41,20 @@ def process_interaction(session, map_loader, bus, tick):
             return
     elif interaction.action_state is not None:
         _clear(session)
-        process_movement(session, map_loader)
+        movement.process(session)
         return
 
-    if interaction.is_pathing and not interaction.interacted:
+    if interaction.is_pathing and not interaction.interacted and session.route_destination.size <= 1:
         _reroute(session, interaction)
 
-    process_movement(session, map_loader)
+    movement.process(session)
 
     if session.interaction is not interaction:
         return
 
     if not interaction.interacted:
         if not _validate(session, interaction):
-            _clear(session)
+            clear_interaction_route(session)
             return
         interaction_step = _late_step(session, interaction)
         if interaction_step == "fire_op":
@@ -212,10 +212,8 @@ def _reroute(session, interaction):
     interaction.target_w = npc.size
     interaction.target_l = npc.size
 
-    if (session.target_x, session.target_z) != (npc.cur_x, npc.cur_z):
-        # Calling set_route discards the current route and forces a fresh search.
-        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=-2)
+    if not _in_op_range(session, interaction):
+        session.route_request = RouteRequestPathingEntity(npc.avatar)
 
 
 def _publish(session, interaction, bus, tick, event=None):
@@ -234,14 +232,18 @@ def _fire_op(session, interaction, bus, tick):
 
 def _fire_ap(session, interaction, bus, tick):
     """Let an approach handler request continued movement via set_ap_range."""
+    waypoints = session.route_destination.to_list()
+    speed = session.temp_move_speed
+    session.abort_route()
     interaction.ap_range_called = False
     _publish(session, interaction, bus, tick, interaction.approach_event)
     interaction.interacted = True
 
     if session.interaction is not interaction:
-        # The replacement interaction owns routing after re-engagement.
-        return
-    if interaction.ap_range_called:
+        session.abort_route()
+    elif interaction.ap_range_called:
+        session.route_destination.add_all(waypoints)
+        session.temp_move_speed = speed
         interaction.interacted = False
 
 
@@ -264,8 +266,7 @@ def _has_moved(session):
 
 
 def _route_empty(session):
-    return (session.target_x < 0 and
-            (session._route is None or len(session._route) == 0))
+    return session.route_request is None and session.route_destination.is_empty()
 
 
 def _clear(session):

@@ -1,3 +1,4 @@
+# OpenRune-Server: api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerLoginProcess.kt
 """Prepare the login packet sequence and admit players after logout processing."""
 from net.session_output import send as send_packet
 from net import interface_output
@@ -20,7 +21,7 @@ from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, _to_i32
-from engine.game.movement import sync_run_varp_login, _sync_run_varp
+from api.player.vars.player_common_var_extensions import sync_run_varp_login, sync_run_varp
 
 # OSRS skill IDs — single source of truth is api/stats/stats.py.
 # Re-exported here so existing references in this module keep working.
@@ -471,11 +472,11 @@ class PlayerLoginProcess:
         # here as a normal varp batch. Run mode first: the sync above
         # force-reset running=False + sent 173=0, and varp 173 never
         # enters the pv map (raw-packet sync path), so restore rides
-        # the saved core field + _sync_run_varp — which also lets
+        # the saved core field + sync_run_varp — which also lets
         # set_move_speed below pick the restored speed.
         if loaded_save is not None:
             session.running = bool(loaded_save.get("running", False))
-            _sync_run_varp(session)
+            sync_run_varp(session)
             self.account_loader.apply_varps(session, loaded_save)
             for prot, payload, desc in session.varps.flush_changed():
                 send_packet(session, prot, payload, desc)

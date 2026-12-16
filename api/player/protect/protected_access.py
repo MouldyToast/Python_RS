@@ -1,7 +1,11 @@
+# OpenRune-Server: api/player/src/main/kotlin/org/rsmod/api/player/protect/ProtectedAccess.kt
 """Protected interactions that can suspend until the player answers."""
 from api.config.refs import components
 from api.player.input.resume_pause_button_input import ResumePauseButtonInput
+from api.player.vars.player_common_var_extensions import var_move_speed
 from api.player_output import ui_api
+from engine.game.movement.move_speed import MoveSpeed
+from engine.map.coord_grid import CoordGrid
 from engine.game.entity.pathing_entity import delay
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 from net.interface_codecs import pack_combined
@@ -11,6 +15,43 @@ class ProtectedAccess:
     def __init__(self, player, coroutine):
         self.player = player
         self.coroutine = coroutine
+
+    @property
+    def is_busy2(self) -> bool:
+        return self.player.is_busy2
+
+    def walk(self, dest: CoordGrid) -> None:
+        self.player.walk(dest)
+
+    def player_walk(self, dest: CoordGrid):
+        yield from self.player_move(dest, MoveSpeed.Walk)
+
+    def player_run(self, dest: CoordGrid):
+        yield from self.player_move(dest, MoveSpeed.Run)
+
+    def player_move(self, dest: CoordGrid, move_speed: MoveSpeed | None = None):
+        speed = move_speed or var_move_speed(self.player)
+        self.walk(dest)
+        self.player.move_speed = speed
+        distance = self.player.coords.chebyshev_distance(dest)
+        if speed is MoveSpeed.Run and distance <= 3:
+            return
+        cycles = (distance - 1) // max(1, speed.steps)
+        if cycles > 0:
+            yield from self.delay(cycles)
+
+    def player_walk_with_min_delay(self, dest: CoordGrid):
+        yield from self.player_move_with_min_delay(dest, MoveSpeed.Walk)
+
+    def player_run_with_min_delay(self, dest: CoordGrid):
+        yield from self.player_move_with_min_delay(dest, MoveSpeed.Run)
+
+    def player_move_with_min_delay(self, dest: CoordGrid, move_speed: MoveSpeed | None = None):
+        speed = move_speed or var_move_speed(self.player)
+        self.walk(dest)
+        self.player.move_speed = speed
+        distance = self.player.coords.chebyshev_distance(dest)
+        yield from self.delay(max(1, (distance - 1) // max(1, speed.steps)))
 
     def _check_access(self, target, modal):
         if (self.player.is_delayed or self.player.active_coroutine is not self.coroutine

@@ -7,7 +7,8 @@ from api.combat.combat_commons import HitType, IncomingHit
 from api.mechanics.toxins.player_poison import try_venom
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import _send_proj_anim, _synth_sound
-from engine.game.movement import clear_route, exact_move
+from api.player.player_extensions import clear_route
+from engine.game.entity.util.pathing_entity_common import exact_move
 from engine.game.entity.pathing_entity import delay
 from engine.routefinder.line_validator import has_line_of_sight, has_line_of_walk
 

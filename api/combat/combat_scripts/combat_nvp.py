@@ -35,7 +35,7 @@ __all__ = [
 import logging
 import random
 
-from engine.game.step_factory import validated_step
+from api.route.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
 
@@ -190,7 +190,7 @@ def process_player_retaliate(server, equipment, npc_combat,
         return
     # Don't auto-retaliate if the player actively clicked to move or
     # interact with something — they chose to disengage.
-    if session.target_x >= 0:
+    if session.route_request is not None or session.route_destination.is_not_empty():
         return
     # strongQueue semantics: last queue entry wins.
     npc_index = due[-1][0]
@@ -475,7 +475,7 @@ def _npc_step_away(server, npc, tick):
     collision = server.npc_world.collision
     if collision is None:
         return
-    from engine.game.step_validator import can_travel
+    from engine.routefinder.step_validator import can_travel
     if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
                   dx, dz, size=npc.size):
         server.npc_world.step_npc(npc, dx, dz)

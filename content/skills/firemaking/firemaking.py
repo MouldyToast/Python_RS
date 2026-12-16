@@ -196,13 +196,15 @@ class FiremakingPlugin(PluginScript):
 
     def _walk_away(self, session, x, z, level):
         """Try to walk the player 1 tile from (x, z). OpenRune order:
-        west, east, north, south. Uses set_route for a 1-tile walk."""
-        from engine.game.step_validator import can_travel
-        from engine.game.movement import set_route
+        west, east, north, south. Request a one-tile walk."""
+        from engine.routefinder.step_validator import can_travel
+        from engine.interact.interaction_state import request_route
+        from engine.game.movement.route_request import RouteRequestCoord
+        from engine.map.coord_grid import CoordGrid
         collision = self.server.loc_world.collision
         for dx, dz in ((-1, 0), (1, 0), (0, 1), (0, -1)):
             if can_travel(collision, level, x, z, dx, dz):
-                set_route(session, x + dx, z + dz)
+                request_route(session, RouteRequestCoord(CoordGrid.from_coords(x + dx, z + dz, session.cur_level)))
                 return True
         return False
 

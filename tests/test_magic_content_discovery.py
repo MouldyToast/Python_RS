@@ -56,7 +56,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         from content.skills.magic import magic
         examine = spells.get_obj_spell(defs.objs_by_sym["66_monster_examine"].id)
         server.magic_rune_manager.attempt_cast.return_value.is_failure = False
-        player = SimpleNamespace(combat=SimpleNamespace(action_delay=0, target_index=None),
+        player = SimpleNamespace(abort_route=Mock(), combat=SimpleNamespace(action_delay=0, target_index=None),
                                  stats=[(99, 99)] * 24)
         npc = SimpleNamespace(slot_id=30, name="Test", hp=12, max_hp=12)
         with (patch.object(magic, "_play_player_anim"), patch.object(magic, "_send_player_spotanim"),

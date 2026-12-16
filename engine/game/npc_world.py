@@ -40,7 +40,7 @@ from engine.game.entity.npc.npc_uid import NpcUid
 from engine.game.entity.npc_avatar import NpcAvatar
 from engine.game.entity.pathing_entity import AvatarCoordinate, PathingEntity, advance_active_coroutine
 from engine.map.coord_grid import CoordGrid
-from engine.game.step_validator import can_travel
+from engine.routefinder.step_validator import can_travel
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
 

@@ -112,7 +112,7 @@ def _adjacent_spawn_tile(session, collision, behind=False):
     adjacent tiles.  Falls back to the player's tile if every adjacent
     tile is collision-blocked (e.g. single-tile island).
     """
-    from engine.game.step_validator import can_travel
+    from engine.routefinder.step_validator import can_travel
 
     pi = getattr(session, "player_info_state", None)
     angle = pi.active_face_angle if pi is not None else 0
@@ -415,7 +415,7 @@ def process_follower(session, server):
     collision = server.npc_world.collision
     if collision is None:
         return
-    from engine.game.step_factory import validated_step
+    from api.route.step_factory import validated_step
     step = validated_step(
         collision, npc.level, npc.cur_x, npc.cur_z,
         session.cur_x, session.cur_z,

@@ -1315,7 +1315,7 @@ class HunterPlugin(PluginScript):
 
     def _step_toward(self, npc, trap):
         """One greedy validated step toward the scan tile."""
-        from engine.game.step_validator import can_travel
+        from engine.routefinder.step_validator import can_travel
         collision = self.server.loc_world.collision
         nw = self.server.npc_world
         tx, tz = trap.scan_tile
@@ -1501,7 +1501,7 @@ class HunterPlugin(PluginScript):
         session.combat.action_delay = tick + 3
 
         from engine.game.player_queue import queue_action
-        from engine.game.movement import telejump
+        from engine.game.entity.util.pathing_entity_common import telejump
 
         def _land(s):
             telejump(s, dest[0], dest[1], trap.level)
@@ -1640,7 +1640,7 @@ class HunterPlugin(PluginScript):
             # greedy validated walk toward the edge
             dx = (ex > npc.cur_x) - (ex < npc.cur_x)
             dz = (ez > npc.cur_z) - (ez < npc.cur_z)
-            from engine.game.step_validator import can_travel
+            from engine.routefinder.step_validator import can_travel
             collision = self.server.loc_world.collision
             for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
                 if sx == 0 and sz == 0:
@@ -2120,12 +2120,14 @@ class HunterPlugin(PluginScript):
 
     def _walk_away(self, session, x, z, level):
         """HunterUtils.walkAway order: west, east, south, north."""
-        from engine.game.step_validator import can_travel
-        from engine.game.movement import set_route
+        from engine.routefinder.step_validator import can_travel
+        from engine.interact.interaction_state import request_route
+        from engine.game.movement.route_request import RouteRequestCoord
+        from engine.map.coord_grid import CoordGrid
         collision = self.server.loc_world.collision
         for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             if can_travel(collision, level, x, z, dx, dz):
-                set_route(session, x + dx, z + dz)
+                request_route(session, RouteRequestCoord(CoordGrid.from_coords(x + dx, z + dz, session.cur_level)))
                 return
 
     def _slots_missing(self, session, trap):

@@ -1505,7 +1505,7 @@ class ToaInstanceScript(InstanceScript):
             # Teleport to the boss arena
             spawn = toa_scaling.CHALLENGE_SPAWNS.get(room_key)
             if spawn is not None:
-                from engine.game.movement import telejump
+                from engine.game.entity.util.pathing_entity_common import telejump
                 ix, iz = inst_session.placement.to_instance(region, spawn[0], spawn[1])
                 telejump(session, ix, iz, spawn[2] if len(spawn) > 2 else 0)
 
@@ -2531,7 +2531,7 @@ class ToaInstanceScript(InstanceScript):
                 coord = effects["spawn_coord"]
                 if region is not None:
                     ix, iz = session.placement.to_instance(region, coord[0], coord[1])
-                    from engine.game.movement import telejump
+                    from engine.game.entity.util.pathing_entity_common import telejump
                     telejump(player, ix, iz, coord[2] if len(coord) > 2 else 0)
 
         # Messages

@@ -1,4 +1,5 @@
 from engine.plugin.scripts.script_context import script_context
+from tests.movement_fixture import session_player
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
@@ -38,7 +39,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.remove = self.enterContext(patch.object(self.registry, "send_obj_del"))
         self.sound = self.enterContext(patch("api.obj_plugin.obj_take._synth_sound"))
         self.message = self.enterContext(patch("api.obj_plugin.obj_take._msg"))
-        self.session = SimpleNamespace(
+        self.session = session_player(
             username="observer", invs={}, interaction=None, cur_x=3200, cur_z=3200, cur_level=0,
             prev_x=3200, prev_z=3200, player_info_state=Mock(_known_face_entity=None), writer=Mock(),
         )
@@ -48,18 +49,14 @@ class GroundObjInteractionTest(unittest.TestCase):
 
     def queue_take(self, op=3):
         info = {"id": 42, "x": 3201, "z": 3200, "subop": 0}
-        with (
-            patch.object(self.dispatcher, "_walk_to_loc"),
-            patch("api.player_output.ui_api.clear_pending_action"),
-        ):
+        with patch("api.player_output.ui_api.clear_pending_action"):
             self.dispatcher._handle_locobj(self.session, "obj", op, info)
         if self.session.interaction is None:
             return None
         return self.session.interaction.bus_kwargs["info"]["ground_obj"]
 
     def process(self, movement=None, tick=1):
-        with patch("engine.interact.interaction_processor.process_movement", side_effect=movement):
-            process_interaction(self.session, None, self.dispatcher.bus, tick)
+        process_interaction(self.session, Mock(process=Mock(side_effect=movement)), self.dispatcher.bus, tick)
 
     def test_public_pickup_does_not_switch_to_private_stack_added_during_walk(self):
         public = self.drop()
@@ -81,7 +78,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         private = self.drop(receiver=self.session.username)
         self.assertIs(self.queue_take(), private)
 
-        self.process(lambda session, loader: self.registry.delete(private))
+        self.process(lambda session: self.registry.delete(private))
         self.send.assert_not_called()
         self.assertIsNone(self.session.interaction)
         self.assertIs(self.registry.find_visible(42, 3201, 3200, 0, self.session.username),
@@ -203,7 +200,8 @@ class GroundObjInteractionTest(unittest.TestCase):
         first = self.session
         self.queue_take()
         self.process()
-        self.session = SimpleNamespace(**vars(first))
+        self.session = session_player(cur_x=first.cur_x, cur_z=first.cur_z, prev_x=first.prev_x,
+                                      prev_z=first.prev_z, player_info_state=Mock(), writer=Mock())
         self.session.username = "other"
         self.session.invs = {}
         self.session.interaction = None

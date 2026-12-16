@@ -23,8 +23,7 @@ from engine.routefinder.collision_flags import (
 )
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.game.map.collision.collision_flag_map_extensions import add_loc
-from engine.game.step_validator import can_travel
-from engine.routefinder.route_finding import find_route
+from engine.routefinder.step_validator import can_travel
 from or_cache.codec.osrs.impl.object_server_codec import ObjectServerCodec
 from or_cache.types.object_server_type import ObjectServerType
 
@@ -380,40 +379,3 @@ class GameMapLoader:
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
         """Check if a size-1 entity can step from (x,z) by (dx,dz)."""
         return can_travel(self.collision, level, x, z, dx, dz, extra_flag)
-
-    def find_path(self, level, src_x, src_z, dest_x, dest_z,
-                  dest_width=1, dest_length=1,
-                  loc_shape=-1, loc_angle=0, block_access_flags=0):
-        """
-        Find a path from src to dest.
-        Returns list of (x, z) waypoints (excluding start).
-
-        For loc interactions, pass the loc's placed shape/angle and
-        type's width/length/forceApproachFlags so the BFS uses
-        ReachStrategy instead of a simple coordinate match.
-
-        For NPC interactions, pass dest_width=dest_length=npc.size
-        and loc_shape=-2 (exclusive rectangle strategy).
-
-        For plain map clicks, defaults give the original behavior.
-        """
-        logger.info(
-            f"find_path({src_x},{src_z})→({dest_x},{dest_z}) level={level} "
-            f"dest={dest_width}x{dest_length} shape={loc_shape} "
-            f"angle={loc_angle} access={block_access_flags}"
-        )
-
-        waypoints, alternative, success = find_route(
-            self.collision, level, src_x, src_z, dest_x, dest_z,
-            dest_width=dest_width, dest_length=dest_length,
-            loc_shape=loc_shape, loc_angle=loc_angle,
-            block_access_flags=block_access_flags,
-        )
-
-        logger.info(
-            f"find_path result: {len(waypoints)} waypoints, "
-            f"alt={alternative}, success={success}, "
-            f"first3={waypoints[:3]}"
-        )
-
-        return waypoints

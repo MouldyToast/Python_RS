@@ -64,7 +64,7 @@ def _default_mes(session, text):
 
 
 def _default_telejump(session, x, z, level):
-    from engine.game.movement import telejump
+    from engine.game.entity.util.pathing_entity_common import telejump
     telejump(session, x, z, level)
 
 

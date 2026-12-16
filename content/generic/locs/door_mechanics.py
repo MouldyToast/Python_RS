@@ -4,8 +4,9 @@ import re
 
 from api.locs.door_state import DoorState, Loc
 from engine.game.loc_world import _send_synth_sound
-from engine.game.movement import force_walk, telejump
-from engine.game.step_validator import can_travel
+from api.player.protect.forced_walk import force_walk
+from engine.game.entity.util.pathing_entity_common import telejump
+from engine.routefinder.step_validator import can_travel
 
 from .door_data import DOOR_DATA, DOOR_NAMES
 from .legacy_door_pairs import DOUBLE_DOOR_PAIRS, OPEN_VARIANTS, PICKET_GATE_PAIRS
@@ -160,7 +161,7 @@ class DoorMechanics(DoorState):
         return True
 
     def _cross_varrock(self, session, clicked, active):
-        if session.is_delayed or getattr(session, "force_walk_only", False):
+        if session.is_delayed or getattr(session, "forced_route", False):
             return True
         if active is None:
             if any(self._live_loc(loc.id, loc.x, loc.z, loc.level) != loc for loc in VARROCK_CLOSED):

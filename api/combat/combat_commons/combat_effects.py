@@ -56,11 +56,7 @@ def freeze(session, ticks, tick):
     if is_freeze_immune(st, tick):
         return
     st.frozen_until = tick + ticks
-    # routeDestination.clear() equivalent — through the route-clear
-    # API (audit v4 move #24; this clear sat outside the §59 census,
-    # same class). Also resets strategy fields and clears the minimap
-    # flag, matching movement's canonical clear.
-    from engine.game.movement import clear_route
+    from api.player.player_extensions import clear_route
     clear_route(session)
     from api.player_output.ui_api import mes
     mes(session, "You have been frozen!")

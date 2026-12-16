@@ -10,6 +10,7 @@ from api.player.hook.player_loc_op_hook import PlayerLocOpHook
 from api.player.player import Player
 from api.route.bound_validator import BoundValidator
 from engine.events.event_bus import EventBus
+from engine.game.interact.interaction import InteractionLocOp
 from engine.game.interact.interaction_op import InteractionOp
 from engine.game.loc.bound_loc_info import BoundLocInfo
 from engine.game.type import loc_type_ext
@@ -27,6 +28,22 @@ class LocInteractions:
         self.event_bus = event_bus
         self.op_hooks = op_hooks
         self.map_loader = map_loader
+
+    def interact(self, player: Player, loc: BoundLocInfo, op: InteractionOp,
+                 loc_type: ObjectServerType | None = None) -> None:
+        if loc_type is None:
+            loc_type = self.map_loader.get_loc_type(loc.id)
+            if loc_type is None:
+                raise KeyError(loc.id)
+        player.interaction = InteractionLocOp(
+            op=op, target=loc,
+            has_op_trigger=self.has_op_trigger(player, loc, op, loc_type),
+            has_ap_trigger=self.has_ap_trigger(player, loc, op, loc_type),
+        )
+        visible = self.multi_loc(loc, loc_type, player.varps) or loc
+        if not (self.bound_validator.collides(player.avatar, visible)
+                or self.bound_validator.touches(player.avatar, visible)):
+            player.walk(visible.coords)
 
     def op_hook(self, player: Player, loc: BoundLocInfo, op: InteractionOp) -> PlayerLocOpHook | None:
         return next((hook for hook in self.op_hooks if hook.claims(player, loc, op)), None)

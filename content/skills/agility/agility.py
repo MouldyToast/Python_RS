@@ -49,7 +49,10 @@ from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
-from engine.game.movement import exact_move, force_walk, set_route, telejump
+from engine.game.entity.util.pathing_entity_common import exact_move, telejump
+from api.player.protect.forced_walk import force_walk, start_forced_walk
+from engine.interact.interaction_state import request_route
+from engine.game.movement.route_request import RouteRequestCoord
 from engine.game.entity.pathing_entity import delay
 from engine.game.player_queue import queue_action
 from functools import partial
@@ -238,7 +241,7 @@ class AgilityPlugin(SkillPlugin):
     # ── arrival wait (DELIBERATE(route-latency)) ────────────────
 
     def _walk_then(self, session, tx, tz, run_fn):
-        set_route(session, tx, tz)
+        request_route(session, RouteRequestCoord(CoordGrid.from_coords(tx, tz, session.cur_level)))
         state = [_ARRIVAL_TRIES]
 
         def _check(s):
@@ -248,7 +251,7 @@ class AgilityPlugin(SkillPlugin):
             state[0] -= 1
             if state[0] <= 0:
                 return
-            if getattr(s, "target_x", -1) == -1:
+            if s.route_request is None and s.route_destination.is_empty():
                 # Route ended somewhere else — blocked path or the
                 # player clicked away (walk click replaces the route).
                 return
@@ -725,10 +728,8 @@ def _s_bas_walk(session, ob, info):
     waypoints = p.get("waypoints_fwd") if forward else p.get("waypoints_back")
     if waypoints:
         def _walk_waypoints(s):
-            from collections import deque
-            set_route(s, dest[0], dest[1])
-            s._route = deque(waypoints)
-            s.force_walk_only = True
+            points = [CoordGrid.from_coords(x, z, s.cur_level) for x, z in waypoints]
+            start_forced_walk(s, points)
         queue_action(session, 1 if start_anim else 0, _walk_waypoints)
     else:
         # Walk to destination (BAS override makes it look right)

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from tools.profile_npc_poses import instrument
 from web import __main__ as web
 

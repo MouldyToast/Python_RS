@@ -35,7 +35,8 @@ def start_npc_attack(session, npc, bus):
     an interaction was stored (an Attack op with a registered handler
     exists), False otherwise."""
     from engine.interact.interaction_state import InteractionState
-    from engine.game.movement import set_route
+    from engine.interact.interaction_state import request_route
+    from engine.game.movement.route_request import RouteRequestPathingEntity
 
     ops = npc.defn.ops if npc.defn else {}
     op = next((o for o, t in ops.items()
@@ -64,14 +65,5 @@ def start_npc_attack(session, npc, bus):
         has_ap_trigger=approach is not None,
         approach_event=approach,
     )
-    # Route to the NPC — the same exclusive-rectangle request the
-    # dispatcher NPC block and the processor's _reroute make (rsmod
-    # opNpc issues a RouteRequestPathingEntity, never a pre-picked
-    # tile). Replaces the dead _adjacent_dest write (audit v4 §56 /
-    # move #23): that target-only write carried no route_* strategy
-    # fields — a stale-field trap of the walk-click class, clobbered
-    # same-tick by _reroute today, live the day _reroute's guard
-    # changed.
-    set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-              shape=-2)
+    request_route(session, RouteRequestPathingEntity(npc.avatar))
     return True

@@ -55,7 +55,7 @@ import logging
 
 from api.config import refs
 from engine.plugin.scripts.plugin_script import PluginScript
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
 from api.repo.region.region_repository import RegionRepository

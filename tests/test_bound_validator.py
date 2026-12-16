@@ -10,7 +10,7 @@ from engine.game.entity.player_avatar import PlayerAvatar
 from engine.game.loc.bound_loc_info import BoundLocInfo
 from engine.game.loc.loc_info import LocInfo
 from engine.game.map_clock import MapClock
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.npc_world import NpcWorld
 from engine.game.obj.obj import Obj
 from engine.game.obj.obj_entity import ObjEntity

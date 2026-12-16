@@ -1,5 +1,5 @@
-from types import SimpleNamespace
 import unittest
+from tests.movement_fixture import session_player
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from api.npc.npc_info import NpcInfoState
@@ -29,7 +29,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
                              (GameLifecycle.EndCycle, "end_cycle")):
             bus.subscribe_unbound(event, lambda _, label=label: calls.append((label, clock.cycle)))
 
-        player = SimpleNamespace(logged_in=True, fully_ready=True, username="observer")
+        player = session_player(logged_in=True, fully_ready=True, username="observer")
         player.player_info_state = Mock(
             clear_pending=lambda: calls.append("player_cleanup"))
         player.writer = Mock()
@@ -81,7 +81,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
     async def test_build_area_rebuild_precedes_actor_output_and_current_zone_replay(self):
         x, z = 3240, 3200
         output = Mock()
-        player = SimpleNamespace(
+        player = session_player(
             player=object(), logged_in=True, fully_ready=True, username="observer", slot_id=1,
             cur_x=x - 1, cur_z=z, cur_level=0, running=False, ticks_sent=0,
             build_center_x=3200, build_center_z=z,
@@ -176,7 +176,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         for index in (1, 2):
             writer = Mock()
             writer.transport.get_write_buffer_size.return_value = 0
-            players[index] = SimpleNamespace(
+            players[index] = session_player(
                 player=object(), username=f"observer{index}", logged_in=True, fully_ready=True, slot_id=index,
                 cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
                 build_center_x=x, build_center_z=z, player_info_state=Mock(),

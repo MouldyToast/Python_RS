@@ -1,5 +1,6 @@
 """Revision 243 generic climb routing and multiway arrival against cache 2796."""
 
+from tests.movement_fixture import movement_processor
 from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,7 +98,7 @@ class PackedClimbTests(unittest.TestCase):
             buf.p1(0)
         self.assertTrue(self.dispatcher.handle(player, opcode[0], buf.to_bytes()))
         self.assertIsNotNone(player.interaction)
-        process_interaction(player, self.map_loader, self.bus, player.current_map_clock)
+        process_interaction(player, movement_processor(self.map_loader.collision), self.bus, player.current_map_clock)
 
     def test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions(self):
         player = self._session(3105, 3162, 0)

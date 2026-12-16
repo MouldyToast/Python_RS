@@ -11,7 +11,7 @@ This module imports ONLY from engine/api — never from any agility module.
 import math
 
 from api.player_output.output import _play_player_anim
-from engine.game.movement import telejump
+from engine.game.entity.util.pathing_entity_common import telejump
 from engine.game.player_queue import queue_action
 
 # ── exact-move facing (0..2047) — duplicated from agility_defs to

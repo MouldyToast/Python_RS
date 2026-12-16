@@ -1,5 +1,5 @@
-from types import SimpleNamespace
 import unittest
+from tests.movement_fixture import session_player
 from unittest.mock import AsyncMock, Mock
 
 from api.instances.instance_manager import InstanceManager
@@ -14,9 +14,9 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
     async def test_logout_precedes_clock_advance_and_observer_updates(self):
         events = []
-        observer = SimpleNamespace(
+        observer = session_player(
             username="observer", logged_in=True, fully_ready=True, slot_id=1)
-        leaving = SimpleNamespace(
+        leaving = session_player(
             username="leaving", logged_in=True, fully_ready=True, slot_id=2,
             writer=Mock())
         players = {1: observer, 2: leaving}
@@ -74,7 +74,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_due_instance_controller_runs_after_npc_main_before_player_main(self):
         events = []
-        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        player = session_player(logged_in=True, fully_ready=True)
         npc_world = Mock(process_tick=lambda: events.append(("npc", cycle.map_clock.cycle)))
 
         async def player_main(session):

@@ -26,7 +26,7 @@ from net.player_info import PlayerInfoState
 from api.cache.cache_store import CacheStore, container_size
 from engine.game.area.area_index import AreaIndex
 from engine.map.map_loader import GameMapLoader
-from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
+from api.game_process.player.player_movement_processor import PlayerMovementProcessor
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
 from api.registry.zone.zone_update_map import ZoneUpdateMap
@@ -228,11 +228,15 @@ class PlayerSession:
         "worn", "stats", "hp", "max_hp", "debug_inv", "invs",
         "_autocast_defensive", "obj_charges", "saved_autocast",
         # transient
-        "slot_id", "prev_x", "prev_z", "target_x", "target_z",
-        "ctrl_run", "build_center_x", "build_center_z",
+        "slot_id", "prev_x", "prev_z", "coords", "avatar", "follow_coord",
+        "route_destination", "route_request", "forced_route", "temp_move_speed",
+        "move_speed", "cached_move_speed", "last_processed_coord", "pending_step_count",
+        "last_movement", "has_moved_previous_cycle", "has_moved_this_cycle",
+        "abort_route", "walk", "is_busy2",
+        "build_center_x", "build_center_z",
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",
-        "_path", "_route", "alchemy_pending", "pending_count_input",
+        "alchemy_pending", "pending_count_input",
         "regen_clock", "interaction", "active_coroutine",
         "current_map_clock", "processed_map_clock", "delay", "hidden", "pending_shutdown",
     ))
@@ -992,7 +996,7 @@ class GameServer:
             map_clock=self.map_clock,
             bus=self.bus,
             combat_system=self.combat_system,
-            map_loader=self.map_loader,
+            movement=injector.get(PlayerMovementProcessor),
             music=self.music,
         )
         self.post_tick_process = PlayerPostTickProcess(

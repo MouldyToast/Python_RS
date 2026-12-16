@@ -1,3 +1,4 @@
+# OpenRune-Server: api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerInputProcess.kt
 """Frame gameplay packets on arrival and dispatch them in the input phase."""
 import asyncio
 import logging
@@ -5,6 +6,9 @@ from collections import deque
 
 from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.map_clock import MapClock
+from engine.game.movement.route_request import RouteRequestCoord
+from engine.map.coord_grid import CoordGrid
+from api.player.vars.player_common_var_extensions import ctrl_move_speed
 
 from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
@@ -244,6 +248,10 @@ class PlayerInputProcess:
     def _apply_move_click(self, session, message: MoveGameClick | MoveMinimapClick, packet_name):
         dest_x, dest_z = message.x, message.z
         key_combo = message.key_combination
+        if not (0 <= dest_x < CoordGrid.MAP_WIDTH and 0 <= dest_z < CoordGrid.MAP_LENGTH):
+            return
+        dest = CoordGrid.from_coords(dest_x, dest_z, session.cur_level)
+        speed = ctrl_move_speed(session) if key_combo == 1 else None
         # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
         # Close modals, cancel dialogs, clear interaction.
         from api.player_output.ui_api import clear_pending_action
@@ -259,25 +267,13 @@ class PlayerInputProcess:
         if st is not None:
             st.player_retaliate_queue = []
         session.player_info_state.pending_face_entity = -1
-        # set_route with plain-walk defaults — folds the
-        # walk_click_stale_route_patch_v1 inline resets into
-        # the route-write API (audit v4 move #24): the walk
-        # click was the one producer that leaked stale
-        # strategy fields; the API sets all fields atomically
-        # and nulls _path/_route for the recompute.
-        from engine.game.movement import set_route
-        set_route(session, dest_x, dest_z, client_request=True)
-        # ctrl-click (key_combo=1) temporarily inverts run mode
-        # for this movement only. session.running is the
-        # persistent orb toggle — don't overwrite it. Must come
-        # AFTER set_route, which consumes ctrl_run to None (the
-        # no-ctrl case needs no else branch for that reason).
-        if key_combo == 1:
-            session.ctrl_run = not session.running
+        session.abort_route()
+        session.route_request = RouteRequestCoord(dest, client_request=True)
+        session.temp_move_speed = speed
         logger.debug(
             f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
             f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
-            f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
+            f" temporary={speed}"
             f" cur=({session.cur_x},{session.cur_z})"
         )
 
