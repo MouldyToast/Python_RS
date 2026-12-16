@@ -9,7 +9,8 @@ import logging
 
 from api.combat.combat_commons import ANIM_PRIO_DEATH, FACE_RESET
 from api.combat.combat_scripts.combat_nvp import _npc_disengage
-from api.combat.death.npc_death_hooks import NpcDeathKillContext
+from api.death.npc_death_kill_hook import NpcDeathKillContext
+from engine.map.coord_grid import CoordGrid
 from api.player_output.output import _play_npc_anim, _synth_sound
 
 logger = logging.getLogger("rsprox.combat")
@@ -53,7 +54,8 @@ def process_deaths(server, npc_combat, session, st):
         npc = entry[0]
         defs = npc_combat.get(npc.type_id)
         if session is not None and hasattr(server, "npc_death_hooks"):
-            context = NpcDeathKillContext(session, npc, defs, (npc.cur_x, npc.cur_z))
+            coords = CoordGrid.from_coords(npc.cur_x, npc.cur_z, npc.level)
+            context = NpcDeathKillContext(session, npc, defs, coords)
             server.npc_death_hooks.on_kill(context)
         server.npc_world.despawn(npc, defs.respawn_ticks)
         # npc_death - death finalized (drops spawned, despawn queued).

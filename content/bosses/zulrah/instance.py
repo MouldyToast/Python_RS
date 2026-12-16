@@ -1,7 +1,8 @@
 """Private shrine entry and Zulrah fight ownership."""
 
 from api.account.character.persistence_registry import PersistenceSegment
-from api.combat.death.npc_death_hooks import NpcDeathKillContext
+from api.death.npc_death_kill_hook import NpcDeathKillContext
+from engine.map.coord_grid import CoordGrid
 from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
 from api.instances.instance_manager import InstanceManager
 from engine.game.map_clock import MapClock
@@ -160,7 +161,7 @@ class ZulrahInstanceScript(InstanceScript):
         # Only relocate loot. The normal death path already ran other kill hooks.
         defs = self.manager.npc_combat.get(npc.type_id)
         self.drops.give_drops(NpcDeathKillContext(
-            player, npc, defs, (player.cur_x, player.cur_z)))
+            player, npc, defs, CoordGrid.from_coords(player.cur_x, player.cur_z, player.cur_level)))
         self._announce_kill(fight, defs.death_anim)
         self._place_exit_scroll(fight.instance, player)
 

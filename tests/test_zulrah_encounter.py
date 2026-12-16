@@ -18,7 +18,9 @@ from content.bosses.vorkath import spec as vorkath_spec
 from content.bosses.zulrah import mechanics as zulrah_mechanics
 from content.bosses.zulrah import spec as zulrah_spec
 from content.bosses.zulrah.instance import LANDING, ZulrahInstanceScript
+from engine.events.event_bus import EventBus
 from engine.game.map_clock import MapClock
+from engine.map.coord_grid import CoordGrid
 from engine.game.npc_world import NpcWorld
 
 
@@ -236,6 +238,31 @@ class ZulrahRotationTest(unittest.TestCase):
             script._ended("zulrah", shrine.instance.id)
             self.assertTrue(fight.closed)
             self.assertIsNone(shrine.registry.current(shrine.npc))
+
+    def test_finalized_death_relocates_only_the_table_once_to_the_player_tile(self):
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            player, npc = shrine.player, shrine.npc
+            player.cur_level = npc.level = 1
+            shrine.manager.npc_combat[npc.type_id] = SimpleNamespace(death_anim=1)
+            drops = Mock()
+            script = ZulrahInstanceScript(drops, shrine.manager, Mock(), Mock(), shrine.registry,
+                                          None, Mock(), shrine.manager.world_clock)
+            bus = EventBus()
+            script.configure(bus)
+            script._announce_kill = Mock()
+            script._place_exit_scroll = Mock()
+            fight = SimpleNamespace(npc=npc, player=player, close=Mock(), instance=shrine.instance)
+            script.fights[shrine.instance.id] = fight
+            for _ in range(2):
+                bus.publish_unbound("npc_death", npc=npc, killer_session=player)
+            fight.close.assert_called_once()
+            drops.give_drops.assert_called_once()
+            drops.on_kill.assert_not_called()
+            context, = drops.give_drops.call_args.args
+            self.assertIs(context.hero, player)
+            self.assertIs(context.npc, npc)
+            self.assertEqual(context.drop_coords, CoordGrid.from_coords(player.cur_x, player.cur_z, 1))
 
     def test_invalidated_encounter_cancels_hazards_and_resumption(self):
         for reason in ("player_death", "exit", "boss_death", "despawn", "replaced"):

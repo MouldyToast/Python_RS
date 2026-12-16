@@ -9,13 +9,17 @@ from unittest.mock import Mock, patch
 
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.combat.death.npc_death import process_deaths
-from api.combat.death.npc_death_hooks import (
-    NpcDeathHooks, NpcDeathDropHook, NpcDeathKillHook, NpcKillExtraDrops,
-)
+from api.combat.death.npc_death_hooks import NpcDeathHooks
+from api.death.npc_death_drop_hook import NpcDeathDropHook
+from api.death.npc_death_kill_hook import NpcDeathKillHook
+from api.death.npc_drop_receive_hook import NpcDropReceiveHook
+from api.drop_table_plugin.npc_kill_extra_drops import NpcKillExtraDrops
 from api.npc.drop_roll import DropTableRegistry
 from content.drops import loot_delivery
+from content.pets.pet_defs import BY_ITEM_ID
 from content.skills.magic import magic, death_charge
 from engine.events.event_bus import EventBus
+from engine.game.obj_type_decoder import ObjTypeData
 from engine.module.injector import Injector
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from server.app.game_server_module import GameServerModule
@@ -69,7 +73,8 @@ class CombatBootTests(unittest.TestCase):
     def setUp(self):
         self.order = []
         self.ground = Mock()
-        self.server = NS(bus=EventBus(), tick=100, ground_objs=self.ground, npc_world=Mock())
+        self.server = NS(bus=EventBus(), tick=100, ground_objs=self.ground, npc_world=Mock(),
+                         obj_types={526: ObjTypeData(526), 995: ObjTypeData(995)})
         scan = PluginClasspathScan(("api.death_plugin", "content.drops", "content.skills.magic"))
         self.injector = GameServerModule.create_injector(self.server, scan)
         self.server.drop_table_registry = self.injector.get(DropTableRegistry)
@@ -107,7 +112,7 @@ class CombatBootTests(unittest.TestCase):
 
     def test_loot_before_despawn_and_event_no_fallback_on_miss(self):
         self.kill()
-        self.ground.spawn_and_send.assert_called_once_with(self.hero, 526, 1, 11, 12)
+        self.ground.spawn_and_send.assert_called_once_with(self.hero, 526, 1, 11, 12, 0)
         self.assertEqual(self.order, ["loot", "despawn", "death"])
         self.server.drop_table_registry.tables[42] = {"always": []}
         self.kill()
@@ -115,7 +120,7 @@ class CombatBootTests(unittest.TestCase):
         self.assertIsNone(DropTableRegistry().roll(42))
 
     def test_extra_loot_pet_and_consumption(self):
-        pet = next(iter(loot_delivery.BY_ITEM_ID))
+        pet = next(iter(BY_ITEM_ID))
 
         class Extra:
             def drops(self, player, npc):
@@ -123,14 +128,16 @@ class CombatBootTests(unittest.TestCase):
 
         class Bones(NpcDeathDropHook):
             def try_consume(self, context):
-                return context.drop_type == 526
+                return context.drop_type.id == 526
 
         self.injector.add_set_binding(NpcKillExtraDrops, Extra)
         self.injector.add_set_binding(NpcDeathDropHook, Bones)
-        with patch.object(loot_delivery.PetRewards, "award", return_value="inventory") as award:
+        with patch("content.pets.pet_rewards.award_pet_item",
+                   side_effect=lambda *args: "inventory" if args[-1] == pet else None) as award:
             self.kill()
-            award.assert_called_once_with(self.hero, pet)
-        self.ground.spawn_and_send.assert_called_once_with(self.hero, 995, 7, 11, 12)
+            self.assertEqual([c.args[-1] for c in award.call_args_list], [526, pet, 995])
+            self.assertIs(award.call_args_list[1].args[0], self.hero)
+        self.ground.spawn_and_send.assert_called_once_with(self.hero, 995, 7, 11, 12, 0)
 
     def test_suppression_and_priority(self):
         order = self.order
@@ -172,8 +179,77 @@ class CombatBootTests(unittest.TestCase):
 
         self.injector.add_set_binding(NpcDeathDropHook, Consume)
         self.kill()
-        self.assertEqual(calls, [(self.injector.get(loot_delivery.LootDelivery), 526)])
+        self.assertEqual(calls, [(self.injector.get(loot_delivery.LootDelivery), self.server.obj_types[526])])
         self.ground.spawn_and_send.assert_not_called()
+
+    def test_first_receiver_can_depend_on_loot_and_stops_consumption_and_ground(self):
+        calls = []
+
+        class Receive:
+            def __init__(self, loot: loot_delivery.LootDelivery):
+                calls.append(loot)
+
+            def try_receive(self, receiver, obj, count):
+                calls.append((receiver, obj, count))
+                return True
+
+        class Later:
+            try_receive = Mock()
+
+        class Consume(NpcDeathDropHook):
+            try_consume = Mock()
+
+        class Extra:
+            def drops(self, player, npc):
+                return [(995, 8), (996, 0), (997, -1)]
+
+        self.injector.add_set_binding(NpcDropReceiveHook, Receive)
+        self.injector.add_set_binding(NpcDropReceiveHook, Later)
+        self.injector.add_set_binding(NpcDeathDropHook, Consume)
+        self.injector.add_set_binding(NpcKillExtraDrops, Extra)
+        self.injector.validate()
+        loot = self.injector.get(loot_delivery.LootDelivery)
+        self.assertEqual(calls, [])
+        self.kill()
+        self.assertEqual(calls, [loot, (self.hero, 526, 1), (self.hero, 995, 8)])
+        Later.try_receive.assert_not_called()
+        Consume.try_consume.assert_not_called()
+        self.ground.spawn_and_send.assert_not_called()
+
+    def test_unclaimed_stack_bypasses_single_item_consumers_and_keeps_plane(self):
+        calls = []
+
+        class Receive:
+            def try_receive(self, receiver, obj, count):
+                calls.append(("receive", obj, count))
+                return False
+
+        class Consume(NpcDeathDropHook):
+            def try_consume(self, context):
+                calls.append(("consume", context.drop_type.id, context.drop_coords.level))
+                return True
+
+        class Extra:
+            def drops(self, player, npc):
+                return [(995, 7)]
+
+        self.npc.level = self.hero.cur_level = 2
+        self.injector.add_set_binding(NpcDropReceiveHook, Receive)
+        self.injector.add_set_binding(NpcDeathDropHook, Consume)
+        self.injector.add_set_binding(NpcKillExtraDrops, Extra)
+        self.kill()
+        self.assertEqual(calls, [("receive", 526, 1), ("consume", 526, 2), ("receive", 995, 7)])
+        self.ground.spawn_and_send.assert_called_once_with(self.hero, 995, 7, 11, 12, 2)
+
+    def test_unresolved_item_type_skips_consume_without_losing_the_drop(self):
+        class Consume(NpcDeathDropHook):
+            try_consume = Mock()
+
+        self.server.obj_types.clear()
+        self.injector.add_set_binding(NpcDeathDropHook, Consume)
+        self.kill()
+        Consume.try_consume.assert_not_called()
+        self.ground.spawn_and_send.assert_called_once_with(self.hero, 526, 1, 11, 12, 0)
 
     def test_charge_restores_real_bar_once_and_preserves_cooldown(self):
         self.cast()
@@ -232,7 +308,7 @@ class WorldBindingTests(unittest.TestCase):
             root = Path(tmp, "fixture_drops")
             root.mkdir()
             (root / "module.py").write_text("""
-from api.combat.death.npc_death_hooks import NpcKillExtraDrops
+from api.drop_table_plugin.npc_kill_extra_drops import NpcKillExtraDrops
 from api.npc.drop_roll import DropTableRegistry
 from engine.plugin.module.plugin_module import PluginModule
 
@@ -243,28 +319,45 @@ class Extra:
     def drops(self, player, npc):
         return [(995, len(self.registry.tables))]
 
+from api.death.npc_drop_receive_hook import NpcDropReceiveHook
+from content.drops.loot_delivery import LootDelivery
+
+class Receive:
+    def __init__(self, loot: LootDelivery):
+        self.loot = loot
+        self.calls = []
+
+    def try_receive(self, receiver, obj, count):
+        self.calls.append((obj, count))
+        return False
+
 class Example(PluginModule):
     def bind(self, bindings):
         bindings.add_set_binding(NpcKillExtraDrops, Extra)
+        bindings.add_set_binding(NpcDropReceiveHook, Receive)
 """)
             for name in ("fixture_drops", "fixture_drops.module"):
                 self.addCleanup(sys.modules.pop, name, None)
             scan = PluginClasspathScan(("fixture_drops", "api.death_plugin", "content.drops"))
             worlds = []
             for count in (1, 2):
-                world = NS(ground_objs=Mock(), npc_world=Mock(), bus=EventBus())
+                world = NS(ground_objs=Mock(), npc_world=Mock(), bus=EventBus(), obj_types={995: ObjTypeData(995)})
                 injector = GameServerModule.create_injector(world, scan)
                 world.npc_death_hooks = injector.get(NpcDeathHooks)
                 registry = injector.get(DropTableRegistry)
                 for npc_id in range(count):
                     registry.tables[npc_id] = {"always": []}
+                world.loot = injector.get(loot_delivery.LootDelivery)
                 worlds.append(world)
 
             hero = NS(username="probe")
-            npc = NS(type_id=0, name="target", cur_x=5, cur_z=8)
+            npc = NS(type_id=0, name="target", cur_x=5, cur_z=8, level=0)
             for count, world in enumerate(worlds, 1):
                 process_deaths(world, {0: NS(respawn_ticks=2)}, hero, NS(deaths=[[npc, 1]]))
-                world.ground_objs.spawn_and_send.assert_called_once_with(hero, 995, count, 5, 8)
+                world.ground_objs.spawn_and_send.assert_called_once_with(hero, 995, count, 5, 8, 0)
+                receive, = world.loot.receive_hooks.get()
+                self.assertIs(receive.loot, world.loot)
+                self.assertEqual(receive.calls, [(995, count)])
             self.assertEqual(worlds[0].ground_objs.spawn_and_send.call_count, 1)
 
     def test_duplicate_and_invalid_bindings_fail(self):

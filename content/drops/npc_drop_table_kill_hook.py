@@ -3,7 +3,9 @@ import logging
 import random
 from collections.abc import Set
 
-from api.combat.death.npc_death_hooks import NpcDeathDropHook, NpcDeathKillHook, NpcKillExtraDrops
+from api.death.npc_death_drop_hook import NpcDeathDropHook
+from api.death.npc_death_kill_hook import NpcDeathKillHook
+from api.drop_table_plugin.npc_kill_extra_drops import NpcKillExtraDrops
 from api.npc.drop_roll import DropTableRegistry
 from content.drops.loot_delivery import LootDelivery
 from engine.module.injector import singleton

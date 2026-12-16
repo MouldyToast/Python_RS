@@ -2,7 +2,7 @@
 
 from api.combat.combat_position import edge_distance
 from api.combat.combat_weapon.special_attack_energy import add_special_energy
-from api.combat.death.npc_death_hooks import NpcDeathKillHook
+from api.death.npc_death_kill_hook import NpcDeathKillHook
 from api.player_output.output import _send_player_spotanim
 from api.player_output.ui_api import mes
 from content.skills.magic import arceuus_defs as ad
