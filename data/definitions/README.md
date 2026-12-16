@@ -187,11 +187,30 @@ Raw FX, attack styles, sounds, categories and ammunition were unchanged.
 
 ### Adding combat content
 
-The server creates a fresh `SpecialAttackRegistry` before
-`load_plugins("content", bus, server)`. The combat tab and combat system
-share this instance. The event bus starts each plugin once. Combat then
-looks up the registered method by equipped item ID. Standalone tools use
-the same discovery mechanism filtered to combat definitions.
+GameServer uses one `PluginScan` across `api/` and `content/` for modules,
+NPC definitions and scripts. Concrete `PluginModule` classes bind services
+before NPC data resolution. Concrete `PluginScript` classes start once
+after services are ready. Import and startup failures abort boot.
+Both packages support namespace directories. Integration fixtures are excluded.
+
+The combat tab and combat system share the server's `SpecialAttackRegistry`.
+Standalone tools filter the same scan to combat definitions. Use the
+`special_attack_adjust_cost` event to adjust `event.cost` for a player
+without mutating a profile. Costs use tenths of a percent, as does varp 300.
+
+For NPC kills, bind an `NpcDeathKillHook` from a content module as in
+`content/skills/magic/death_charge.py`. Higher priority runs first.
+DropsModule supplies shared tables and binds NpcDropTableKillHook.
+Register extra drops and consumption hooks on `server.npc_death_hooks`.
+The `npc_death` broadcast follows kill hooks and despawn.
+
+References for this architecture and Death Charge are OpenRune-Server
+`bdf9e5514d7e318223038d85ce466e652d4e9ac5` (PluginClasspathScan,
+PluginScriptLoader, NpcDeath, LootDelivery and SpecialAttackEnergy) and
+TSPS `f7168ddd02c117c199902964804a7b9fae6e1679` (NPCDeathTask and
+ArceuusSpells). The revision 243 cast uses varbits 12138, 12411 and
+16269 and spot animations 1854/1855 or 3288/3289. The TSPS footprint
+range and charge timing are covered in `tests/test_combat_plugin_boot.py`.
 
 Put a special in `content/combat/specials/` beside its gate and attack
 functions. Define the `CombatSpecial` in that file and expose it through
@@ -209,8 +228,7 @@ Use `WeaponHooks` on that class for additional combat stages. For passive
 equipment behaviour, define a `WeaponEffectPlugin` with `items` and
 `effects = WeaponEffects(...)` beside the item implementation in
 `content/items/`. The existing weapon repository still handles full
-weapon implementations. Keep new subdirectories importable with
-`__init__.py` so the package walk reaches them.
+weapon implementations.
 
 No central import list or dispatcher edit is needed. Duplicate ownership
 raises a startup error. The nine older custom methods use

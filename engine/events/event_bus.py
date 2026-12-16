@@ -23,19 +23,19 @@ Event types are short string tags ("npc_op1", "if_button", etc.)
 instead of Java class identity.  The (string, int) pair is globally
 unique by construction, same as OpenRune's (Class, Long) pair.
 
-Wire-up (in GameServer.__init__, after all data loading):
-    from engine.events.event_bus import EventBus, load_plugins
-    self.bus = EventBus()
-    load_plugins("content", self.bus, self)
+GameServer creates a shared PluginScan, binds modules before NPC data
+resolution and calls scan.start(self.bus, self) after services are ready.
 """
 
 import importlib
+import inspect
 import logging
-import pkgutil
+from abc import ABC, abstractmethod
+from pathlib import Path
 
 logger = logging.getLogger("rsprox.events")
 
-__all__ = ["EventBus", "PluginScript", "load_plugins", "load_plugin_modules"]
+__all__ = ["EventBus", "PluginScript", "load_plugins", "PluginScan", "PluginModule"]
 
 
 class EventBus:
@@ -141,20 +141,21 @@ class EventBus:
 # PluginScript — base class for content scripts
 # ───────────────────────────────────────────────────────────────
 
-class PluginScript:
+class PluginScript(ABC):
     """Base class for self-registering API and content scripts.
 
-    Subclass, implement startup(bus, server). The server starts explicitly
-    selected API modules and auto-discovers subclasses under content/.
+    Subclass, implement startup(bus, server). The server discovers concrete
+    subclasses under both api/ and content/.
 
     OpenRune source: engine/plugin/.../PluginScript.kt
     OpenRune lifecycle: GameServer.loadScripts → PluginScriptLoader.load
       → startupPluginScript(script, context) → with(script) { context.startup() }
 
-    Python equivalent: load_plugins("content", bus, server) →
+    Python equivalent: scan.start(bus, server) →
       for each PluginScript subclass found, instantiate and call startup(bus, server).
     """
 
+    @abstractmethod
     def startup(self, bus, server):
         """Override this to register event handlers.
 
@@ -173,74 +174,76 @@ class PluginScript:
 # Plugin discovery + startup
 # ───────────────────────────────────────────────────────────────
 
+class PluginModule(ABC):
+    """Bind server-owned services before data resolution and script startup."""
+
+    @abstractmethod
+    def bind(self, server):
+        """Contribute implementations to this server's registries."""
+
+
+class PluginScan:
+    """One boot-local index for scripts, data modules and hook implementations.
+
+    OpenRune PluginClasspathScan + PluginScriptLoader. Include namespace
+    directories so adding a script does not depend on an __init__.py.
+    """
+
+    def __init__(self, packages=("api", "content")):
+        if isinstance(packages, str):
+            packages = (packages,)
+        names = {}
+        for name in packages:
+            package = importlib.import_module(name)
+            names[name] = None
+            for root in package.__path__:
+                for path in sorted(Path(root).rglob("*.py")):
+                    parts = path.relative_to(root).with_suffix("").parts
+                    if "integration" in parts or not all(p.isidentifier() for p in parts):
+                        continue
+                    if parts[-1] == "__init__":
+                        parts = parts[:-1]
+                    names[".".join((name, *parts))] = None
+        self.names = tuple(names)
+        self._types = None
+
+    def modules(self, packages=None):
+        prefixes = tuple(p + "." for p in packages) if packages else None
+        for name in self.names:
+            if prefixes is None or name.startswith(prefixes):
+                yield importlib.import_module(name)
+
+    def _classes(self):
+        seen = set()
+        for mod in self.modules():
+            for name in sorted(vars(mod)):
+                cls = vars(mod)[name]
+                if (isinstance(cls, type) and cls.__module__ == mod.__name__
+                        and issubclass(cls, (PluginScript, PluginModule))
+                        and not inspect.isabstract(cls) and cls not in seen):
+                    seen.add(cls)
+                    yield cls
+
+    def implementations(self, base):
+        if self._types is None:
+            self._types = tuple(self._classes())
+        return (cls for cls in self._types if cls is not base and issubclass(cls, base))
+
+    def bind(self, server):
+        for cls in self.implementations(PluginModule):
+            cls().bind(server)
+
+    def start(self, bus, server, plugin_type=PluginScript):
+        # Resolve all scripts before starting any. Broken imports, constructors
+        # and duplicate bindings must stop boot rather than leave missing actions.
+        scripts = [cls() for cls in self.implementations(plugin_type)]
+        for script in scripts:
+            script.startup(bus, server)
+        logger.info("Loaded %d scripts, bus: %d unbound, %d keyed",
+                    len(scripts), *bus.stats())
+        return len(scripts)
+
+
 def load_plugins(package_name, bus, server, *, plugin_type=PluginScript):
-    """Discover and start plugin subclasses, optionally restricted to one plugin family.
-
-    Call during server boot:
-        load_plugins("content", bus, server)
-
-    Scans content/ and all sub-packages.  Any module that defines a
-    PluginScript subclass gets that class instantiated and startup()
-    called with the shared bus and server.
-
-    OpenRune equivalent:
-      PluginScriptLoader.load(PluginScript::class.java, injector)
-      scripts.forEach { startupPluginScript(it, scriptContext) }
-
-    Returns the number of scripts started.
-    """
-    try:
-        pkg = importlib.import_module(package_name)
-    except ImportError:
-        logger.warning(f"Plugin package {package_name!r} not found — "
-                       f"no content scripts loaded")
-        return 0
-
-    modules = (modname for _, modname, _ in pkgutil.walk_packages(
-        pkg.__path__, prefix=pkg.__name__ + "."))
-    return _start_plugin_modules(modules, bus, server, package_name, plugin_type)
-
-
-def load_plugin_modules(module_names, bus, server):
-    """Start plugins defined in the explicitly named API modules.
-
-    Uses the same import and startup failure handling as content discovery,
-    without scanning unrelated API modules or instantiating their base classes.
-    """
-    return _start_plugin_modules(module_names, bus, server, "API")
-
-
-def _start_plugin_modules(module_names, bus, server, group, plugin_type=PluginScript):
-    count = 0
-    for modname in module_names:
-        try:
-            mod = importlib.import_module(modname)
-        except Exception as e:
-            logger.error(f"Failed to import plugin {modname}: {e}")
-            continue
-        for attr_name in dir(mod):
-            attr = getattr(mod, attr_name)
-            if (isinstance(attr, type)
-                    and issubclass(attr, plugin_type)
-                    and attr is not PluginScript
-                    # Only instantiate classes DEFINED in this module —
-                    # imported base classes (e.g. InstanceScript) and
-                    # re-imported plugin classes are the defining
-                    # module's job, not every importer's.
-                    and attr.__module__ == modname):
-                try:
-                    instance = attr()
-                    instance.startup(bus, server)
-                    count += 1
-                    logger.info(f"  plugin: {modname}.{attr_name}")
-                except Exception as e:
-                    if getattr(attr, "fail_on_startup_error", False):
-                        raise
-                    logger.error(
-                        f"Plugin {modname}.{attr_name} startup "
-                        f"failed: {e}", exc_info=True)
-
-    ub, kd = bus.stats()
-    logger.info(f"Loaded {count} plugin script(s) from "
-                f"{group!r} — bus: {ub} unbound, {kd} keyed")
-    return count
+    """Scoped discovery for standalone tools and tests."""
+    return PluginScan(package_name).start(bus, server, plugin_type)

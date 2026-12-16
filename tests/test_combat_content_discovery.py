@@ -91,7 +91,7 @@ class Example(SpecialAttackPlugin):
             with self.assertRaisesRegex(ValueError, "Duplicate special"):
                 load_plugins(package.name, bus, server)
 
-    def test_combat_api_has_no_item_or_special_module_imports(self):
+    def test_combat_api_has_no_content_imports(self):
         root = Path(__file__).resolve().parents[1] / "api" / "combat"
         for path in root.rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -103,4 +103,4 @@ class Example(SpecialAttackPlugin):
                 else:
                     continue
                 for module in modules:
-                    self.assertFalse(module.startswith(("content.items", "content.combat")), (path, module))
+                    self.assertFalse(module == "content" or module.startswith("content."), (path, module))

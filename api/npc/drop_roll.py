@@ -10,9 +10,9 @@ Data flow:
   obj.sym (via sym_resolve._sym)   ──┘        │ resolves names → ids,
                                               │ parses counts, validates
                                               ▼
-        DROP_TABLES {npc_id: resolved}   SHARED {name: resolved}
+        DropTableRegistry.tables + DropTableRegistry.shared
                                               │
-  combat_pvn._start_death ──► roll_drops(npc_id, rng) ─► [(obj_id, n)]
+  NpcDropTableKillHook ──► registry.roll(npc_id, rng) ─► [(obj_id, n)]
                      (falls back to the param_46 path when the npc has
                       no registered table - unchanged legacy behavior)
 
@@ -42,20 +42,24 @@ import random
 
 logger = logging.getLogger(__name__)
 
-__all__ = [
-    "DROP_TABLES",
-    "SHARED",
-    "register_drops",
-    "roll_drops",
-]
+__all__ = ["DropTableRegistry", "register_drops"]
 
-# {npc_id: resolved drops dict} - populated by register_drops at
-# startup (npc_content_loader duty c). Empty = no file drops anywhere.
-DROP_TABLES: dict = {}
 
-# {name: resolved shared table} - the 8-table OpenRune vocabulary from
-# content/drops/shared_tables.py, obj names resolved once.
-SHARED: dict = {}
+class DropTableRegistry:
+    """Resolved tables belong to a single server, including nested shared rolls."""
+
+    def __init__(self):
+        self.tables = {}
+        self.shared = {}
+        self.shared_definitions = {}
+
+    def roll(self, npc_id, rng=random):
+        # A registered table that misses is distinct from a missing table.
+        table = self.tables.get(npc_id)
+        if table is None:
+            return None
+        return _roll_table(table, self.shared, rng)
+
 
 _IGNORED_ENTRY_KEYS = frozenset((
     "noted", "clue", "condition", "rolls", "dropversion_only"))
@@ -226,15 +230,8 @@ def register_drops(server, jobs, errors):
                       "resolve drop tables")
         return 0
 
-    global SHARED
-    if not SHARED:
-        try:
-            from content.drops.shared_tables import TABLES
-        except ImportError as e:
-            errors.append(f"drop_roll: content/drops/shared_tables.py "
-                          f"missing: {e}")
-            return 0
-        SHARED = _resolve_shared(TABLES, obj_ids, errors)
+    registry = server.drop_table_registry
+    registry.shared = _resolve_shared(registry.shared_definitions, obj_ids, errors)
 
     registered = 0
     for modname, drops, npc_ids in jobs:
@@ -248,15 +245,15 @@ def register_drops(server, jobs, errors):
                            f"drops dict - skipped")
             continue
         table = _resolve_table(drops, obj_ids, f"{short}.drops",
-                               errors, shared_names=set(SHARED))
+                               errors, shared_names=set(registry.shared))
         if not table:
             continue
         for npc_id in npc_ids:
-            if npc_id in DROP_TABLES:
+            if npc_id in registry.tables:
                 logger.warning(f"drop_roll: npc {npc_id} drops "
                                f"re-registered by {short} (later file "
                                f"wins)")
-            DROP_TABLES[npc_id] = table
+            registry.tables[npc_id] = table
             registered += 1
     return registered
 
@@ -272,7 +269,7 @@ def _roll_count(spec, rng):
     return rng.choice(spec[1])          # choice
 
 
-def _roll_weighted(table, rng, out, count_override=None):
+def _roll_weighted(table, shared, rng, out, count_override=None):
     """One weighted roll. Landing past the cumulative sum (the
     declared-total gap) or on a nothing entry drops nothing. Shared
     refs cascade (gem → megaRare, rareDrop → gem → megaRare)."""
@@ -285,7 +282,7 @@ def _roll_weighted(table, rng, out, count_override=None):
         if "nothing" in entry:
             return
         if "shared" in entry:
-            _roll_weighted(SHARED[entry["shared"]], rng, out,
+            _roll_weighted(shared[entry["shared"]], shared, rng, out,
                            count_override=entry.get("count"))
             return
         count_spec = count_override or entry["count"]
@@ -300,15 +297,7 @@ def _roll_chances(rows, rng, out):
             out.append((row["obj"], _roll_count(row["count"], rng)))
 
 
-def roll_drops(npc_id, rng=random):
-    """Roll the registered table for one kill.
-
-    Returns [(obj_id, count)] - empty list when the npc has no
-    registered table (caller falls back to the param_46 path) or when
-    every roll came up nothing. Phase order per master plan §6."""
-    table = DROP_TABLES.get(npc_id)
-    if table is None:
-        return []
+def _roll_table(table, shared, rng):
     out = []
     for row in table.get("always", ()):
         out.append((row["obj"], _roll_count(row["count"], rng)))
@@ -316,7 +305,7 @@ def roll_drops(npc_id, rng=random):
     main = table.get("main")
     if main:
         for _ in range(main.get("rolls", 1)):
-            _roll_weighted(main, rng, out)
+            _roll_weighted(main, shared, rng, out)
         _roll_chances(main.get("separate_rolls", ()), rng, out)
     _roll_chances(table.get("tertiary", ()), rng, out)
     return out
@@ -360,7 +349,9 @@ if __name__ == "__main__":
         for e in errors:
             print("RESOLVE ERROR:", e)
         sys.exit(1)
-    DROP_TABLES[0] = table
+    registry = DropTableRegistry()
+    registry.tables[0] = table
+    registry.shared = SHARED
 
     N = 200_000
     rng = random.Random(239)
@@ -368,7 +359,7 @@ if __name__ == "__main__":
     seen = Counter()
     always_hits = Counter()
     for _ in range(N):
-        for oid, cnt in roll_drops(0, rng):
+        for oid, cnt in registry.roll(0, rng):
             seen[oid] += 1
     for row in table.get("always", ()):
         always_hits[row["obj"]] = seen[row["obj"]]

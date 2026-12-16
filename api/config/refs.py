@@ -1214,6 +1214,7 @@ class varbits:
     arceuus_corruption_cooldown = 12288
     arceuus_dark_lure_cooldown = 12289
     arceuus_death_charge_active = 12411
+    death_charge_scroll_used = 16269
     arceuus_death_charge_cooldown = 12138
     arceuus_offering_cooldown = 12423
     arceuus_shadow_veil_active = 12414

@@ -2,7 +2,7 @@
 api/skills/skill_plugin.py — base class for all skill content.
 
 This is the piece that makes "add a skill" a two-file operation.
-load_plugins("content", bus, server) already walks content/ and its
+PluginScan walks api/, content/ and their
 sub-packages and instantiates every PluginScript subclass DEFINED in the
 module it finds (imported base classes are explicitly skipped), so a
 subclass dropped in content/skills/<name>/ registers itself with no
@@ -17,8 +17,7 @@ production, instant_use) supply the behaviour.
         TOOLS   = PICKAXES
         NODES   = ROCKS
 
-Failure policy matches load_plugins: a broken skill logs and is skipped;
-it never blocks discovery of the other 23.
+Startup errors propagate so the world cannot serve a partially loaded skill.
 """
 
 __all__ = ["SkillPlugin"]
@@ -26,6 +25,7 @@ __all__ = ["SkillPlugin"]
 import logging
 import random
 
+from abc import abstractmethod
 from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.skills")
@@ -33,7 +33,11 @@ logger = logging.getLogger("rsprox.skills")
 
 class SkillPlugin(PluginScript):
     # ── subclass contract ───────────────────────────────────────
-    STAT = None             # required: a STAT_* id from api.stats.stats
+    @property
+    @abstractmethod
+    def STAT(self):
+        """Concrete plugins declare STAT as a class attribute."""
+
     TABLE_KIND = None       # required: 'loc' | 'npc' | 'produce' | 'use'
     NODES = ()              # required: the data table
     TOOLS = ()              # optional: tool table (gathering skills)

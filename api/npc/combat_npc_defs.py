@@ -210,7 +210,7 @@ class NpcCombatDefs:
       bonuses        cache params (3/4/10/12/65, def 0/1/2) ->
                      card bonuses attbns/strbns/amagic/mbns/arange/
                      rngbns/dstab/dslash/dcrush/dmagic/drange
-      drops          api.npc.drop_roll.DROP_TABLES (loader duty (c),
+      drops          server.drop_table_registry (loader duty (c),
                      consumed by the kill hook — not built here) ->
                      param_46 obj (default bones)
     """
@@ -348,7 +348,7 @@ class NpcCombatDefs:
             NPC_ATTACK_RANGE if d.attack_style == "melee"
             else NPC_SPELL_ATTACK_RANGE)
 
-        # File drop tables live in api.npc.drop_roll.DROP_TABLES
+        # File drop tables live in server.drop_table_registry
         # (loader duty (c)); the kill hook checks them first. param_46
         # is the fallback for NPCs without a file table —
         # drops_always/drops_weighted stay None (the legacy JSON rows

@@ -16,6 +16,9 @@ __all__ = [
 import logging
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_energy import (
+    adjusted_cost, special_energy, take_special_energy,
+)
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.output import _msg
 from api.combat.combat_manager.special_attack_manager import (
@@ -26,7 +29,6 @@ from api.combat.combat_weapon.special_attack_registry import CombatPlugin, regis
 logger = logging.getLogger("rsprox.combat.spec")
 
 # ─── Varps ─────────────────────────────────────────────────────────────
-VARP_SA_ENERGY = refs.varps.sa_energy   # varp sa_energy: 0-1000 (tenths of %)
 VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = armed
 
 
@@ -58,7 +60,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         # (including affordability) precedes the method's canAttack check.
         if st.cast_spell is not None:
             return None
-        current = session.varps.get_varp(VARP_SA_ENERGY)
+        energy = adjusted_cost(server, session, energy)
+        current = special_energy(session)
         if current < energy:
             _msg(session, "You don't have enough power left.")
             session.varps.set_varp(VARP_SA_ATTACK, 0)
@@ -79,7 +82,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
 
     # ── Energy check ──
     # OpenRune PlayerCommons.kt:143-148
-    current = session.varps.get_varp(VARP_SA_ENERGY)
+    energy = adjusted_cost(server, session, energy)
+    current = special_energy(session)
     if current < energy:
         _msg(session, "You don't have enough power left.")
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
@@ -89,7 +93,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     # ── Deduct energy ──
     # OpenRune deducts after the spec body returns True; we deduct
     # upfront (simpler, same observable result for all Sitting 1 specs).
-    session.varps.set_varp(VARP_SA_ENERGY, current - energy)
+    take_special_energy(session, energy)
 
     # ── Set attack delay BEFORE the spec body ──
     # OpenRune PvNCombat.kt: setNextAttackDelay runs before

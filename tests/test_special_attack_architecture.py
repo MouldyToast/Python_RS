@@ -16,6 +16,7 @@ from api.stats.stats import STAT_ATTACK, STAT_STRENGTH, STAT_RANGED
 from api.parsers.special_attack_definitions import load_special_attack_definitions
 from content.combat.spec_attacks import try_spec_attack
 from content.combat.specials import magic_longbow
+from engine.events.event_bus import EventBus
 from engine.game.npc_world import Npc
 
 
@@ -43,6 +44,35 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
     def attack(self, mode):
         return try_spec_attack(None, self.equipment, self.npc_combat, self.player,
                                self.player.combat, self.npc, mode, 100)
+
+    def test_cost_event_applies_before_affordability_and_payment(self):
+        bus = EventBus()
+        server = SimpleNamespace(bus=bus)
+        self.player.worn[WEARPOS_RIGHTHAND] = (1305, 1)
+        self.varps[300] = 125
+
+        def discount(event):
+            self.assertIs(event.player, self.player)
+            self.assertEqual(event.base_cost, 250)
+            event.cost //= 2
+
+        bus.subscribe_unbound("special_attack_adjust_cost", discount)
+        with patch("content.combat.spec_attacks._generic_melee_spec", return_value=True):
+            self.assertTrue(try_spec_attack(server, self.equipment, self.npc_combat,
+                                            self.player, self.player.combat, self.npc, "melee", 100))
+        self.assertEqual(self.varps[300], 0)
+        self.assertEqual(get_spec(1305)[1], 250)
+
+    def test_cost_event_can_block_migrated_special_before_ammo_is_spent(self):
+        bus = EventBus()
+        bus.subscribe_unbound("special_attack_adjust_cost", lambda event: setattr(event, "cost", 1100))
+        self.player.worn[WEARPOS_RIGHTHAND] = (859, 1)
+        self.player.worn[WEARPOS_QUIVER] = (892, 3)
+        with patch("content.combat.spec_attacks._msg"):
+            self.assertFalse(try_spec_attack(SimpleNamespace(bus=bus), self.equipment, self.npc_combat,
+                                             self.player, self.player.combat, self.npc, "ranged", 100))
+        self.assertEqual((self.varps[300], self.varps[301]), (1000, 0))
+        self.assertEqual(self.player.worn[WEARPOS_QUIVER], (892, 3))
 
     def test_registry_resolves_shared_catalogues_without_copying_profiles(self):
         definitions = load_special_attack_definitions()

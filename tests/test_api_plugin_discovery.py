@@ -5,9 +5,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
-from api.plugins import load_api_plugins
 from api.social.social import get_social
-from engine.events.event_bus import EventBus
+from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
 
@@ -37,7 +36,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
-            self.assertEqual(load_api_plugins(bus, server), 7)
+            self.assertEqual(load_plugins("api", bus, server), 7)
 
             session = SimpleNamespace(username="test")
             npc, info, interaction = object(), {}, object()

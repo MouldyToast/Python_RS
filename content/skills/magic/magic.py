@@ -72,6 +72,9 @@ import dataclasses
 import logging
 
 from api.config import refs
+from api.combat.combat_weapon.special_attack_energy import (
+    MAX_ENERGY, add_special_energy, special_energy, take_special_energy,
+)
 from api.combat.combat_commons import (
     MagicSpell, MagicSpellType, Spellbook, cancel,
 )
@@ -2429,8 +2432,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You need more hitpoints to cast this "
                          "spell.")
             return
-        spec = getattr(st, "special_energy", 0)
-        if spec < 100:
+        if special_energy(session) < MAX_ENERGY:
             mes(session, "You need 100% special energy to cast "
                          "this spell.")
             return
@@ -2439,12 +2441,11 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         session.hp -= 10
-        st.special_energy = 0
+        take_special_energy(session, MAX_ENERGY)
         from api.stats.stats import _send_stat, STAT_HITPOINTS
         _send_stat(session, STAT_HITPOINTS, session.hp,
                    session.stats[STAT_HITPOINTS][1] // 100)
-        target_st = target.combat
-        target_st.special_energy = 100
+        add_special_energy(target, MAX_ENERGY)
         target.run_energy = 100
         _play_player_anim(session, st, ld.ENERGY_TRANS_ANIM, prio=0)
         _send_player_spotanim(target, ld.ENERGY_TRANS_GFX,
@@ -3074,9 +3075,11 @@ class MagicPlugin(PluginScript):
         cancel(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
-        magic_lvl = session.stats[STAT_MAGIC][0]
+        upgraded = bool(session.varps.get_varbit(refs.varbits.death_charge_scroll_used))
+        session.death_charge_upgraded = upgraded
+        session.death_charge_charges = 2 if upgraded else 1
         session.death_charge_active = True
-        session.death_charge_until = tick + magic_lvl
+        session.death_charge_until = tick + ad.DEATH_CHARGE_COOLDOWN_TICKS
         session.varps.set_varbit(
             ad.DEATH_CHARGE_COOLDOWN_VARBIT, 1)
         session.varps.set_varbit(
@@ -3085,7 +3088,7 @@ class MagicPlugin(PluginScript):
             session, ad.DEATH_CHARGE_COOLDOWN_VARBIT,
             ad.DEATH_CHARGE_COOLDOWN_TICKS)
         _play_player_anim(session, st, ad.DEATH_CHARGE_ANIM, prio=0)
-        _send_player_spotanim(session, ad.DEATH_CHARGE_GFX)
+        _send_player_spotanim(session, ad.DEATH_CHARGE_UPGRADED_GFX if upgraded else ad.DEATH_CHARGE_GFX)
         _synth_sound(session, ad.DEATH_CHARGE_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "<col=a53fff>Upon the death of your next foe, "
@@ -3151,6 +3154,8 @@ class MagicPlugin(PluginScript):
         dc_until = getattr(session, "death_charge_until", 0)
         if dc_until and tick >= dc_until:
             session.death_charge_until = 0
+            session.death_charge_charges = 0
+            _synth_sound(session, ad.DEATH_CHARGE_FADE_SOUND)
             session.death_charge_active = False
             session.varps.set_varbit(
                 ad.DEATH_CHARGE_ACTIVE_VARBIT, 0)

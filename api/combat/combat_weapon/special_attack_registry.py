@@ -1,5 +1,6 @@
 """Server-owned combat registrations shared by the combat tab and swings."""
 
+from abc import abstractmethod
 from dataclasses import dataclass
 from functools import cache
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from typing import Callable, NamedTuple
 
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.parsers.special_attack_definitions import load_special_attack_definitions
-from engine.events.event_bus import EventBus, PluginScript, load_plugins
+from engine.events.event_bus import EventBus, PluginScan, PluginScript
 
 
 class ResolvedSpecial(NamedTuple):
@@ -143,12 +144,15 @@ class SpecialAttackRegistry:
 
 class CombatPlugin(PluginScript):
     """Combat definitions must load successfully before players can connect."""
-    fail_on_startup_error = True
 
 
 class WeaponEffectPlugin(CombatPlugin):
     items: tuple[int, ...]
-    effects: WeaponEffects
+
+    @property
+    @abstractmethod
+    def effects(self) -> WeaponEffects:
+        """Concrete plugins declare effects as a class attribute."""
 
     def startup(self, bus, server):
         server.special_attack_registry.register_effects(self.items, self.effects)
@@ -156,7 +160,11 @@ class WeaponEffectPlugin(CombatPlugin):
 
 class SpecialAttackPlugin(CombatPlugin):
     """Define a subclass beside the method. The normal content walk starts it."""
-    special: CombatSpecial
+    @property
+    @abstractmethod
+    def special(self) -> CombatSpecial:
+        """Concrete plugins declare special as a class attribute."""
+
     hooks = None
 
     def startup(self, bus, server):
@@ -169,8 +177,7 @@ def standalone_registry():
     registry = SpecialAttackRegistry()
     services = SimpleNamespace(special_attack_registry=registry)
     bus = EventBus()
-    for package in ("content.combat", "content.items"):
-        load_plugins(package, bus, services, plugin_type=CombatPlugin)
+    PluginScan().start(bus, services, plugin_type=CombatPlugin)
     registry.validate()
     return registry
 

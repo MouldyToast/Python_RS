@@ -665,7 +665,7 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
 
     Handles the own-check, follower spawn, inventory fallback, and
     loss message sequence.  Called by both try_skilling_pet (after
-    the random roll succeeds) and npc_death.spawn_death_drops (when
+    the random roll succeeds) and content.drops.loot_delivery (when
     a tertiary boss-pet item drops).
 
     Returns a result tag for the caller's log line:
