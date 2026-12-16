@@ -6,9 +6,9 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Door and transition registration are complete. Next, consolidate
-the held-item actions for burying bones and scattering ashes. The separate
-Wizards' Tower climb issue below reproduces on the starting branch.
+**Status.** Door and transition registration are complete. Bury and Scatter
+share one held-item action. Next, use the same inventory operation for eating
+food and check how multi-bite items replace the clicked slot.
 
 ## Scope and references
 
@@ -177,27 +177,62 @@ replay, close, walk, relocation, delay, logout and replaced targets and
 modals. Regression tests cover approach precedence, recorded travel, door
 fallback, sailing, chat scripts and widget input. No manual client run.
 
+### Complete · Bury and Scatter
+
+- [BoneBuryScript](content/skills/prayer/prayer.py) registers every
+  `ALL_BONE_DEFS` ID with one `held_op1` handler. Inventory button 2 on
+  149:0 reaches it through `PlayerInputProcess`, `HeldOpScript` and
+  `handle_inventory_click`. The script takes the tick from `GameCycle`'s
+  `start_cycle` event before input. The player owns the shared one-tick
+  cooldown. No server reference, separate handlers or local slot checker
+  remain. A new definition supplies the name, XP and ash flag.
+- [inv_remove](engine/game/inv.py) accepts `slot=` to restrict removal to
+  the clicked stack. It checks the ID, preserves remaining metadata and
+  returns the amount removed. Callers without a slot can still draw from
+  multiple stacks. A rejected removal, death or active player delay gives
+  no reward. Success sends inventory, queues the player sequence and sends
+  the sound, message and Prayer update through the existing output and XP
+  functions. Altar offerings retain their own four-tick cycle.
+- Compared OpenRune `bdf9e551` using `PrayerBuryEvents`, `HeldOpScript`,
+  `HeldInteractions`, `ProtectedAccess`, `InvTransactionExtensions`,
+  `PathingEntityCommon` and `PlayerQueueProcessor`. OpenRune starts the
+  animation and queues a slot recheck and reward for two queue cycles.
+  Python_RS retains immediate consumption and XP, item-specific messages
+  and distinct sounds. No new prayer mechanics or queue were added.
+
+**Verification.** The focused Python and JavaScript suites passed with no
+skips. All 42 actions matched the dump and cache 2796. Compared the browser
+input path with [TSPS 2372666d](https://github.com/RSPSApp/tsps/tree/2372666db2f0037313839d8b2866314f83247bec)
+`WidgetActionRouter` and `sendWidgetAction`. Python_RS sends inventory
+button 2 through the native IF_BUTTONX encoder. Automated
+Chromium clicks through the live bridge and native server consumed only the
+second of two bones (526), then fiendish ashes (25766). The browser showed
+both messages and slot updates. Sequences 827 and 2295 ran once each and
+Prayer rose by 4.5 then 10 XP. Native tests check synths 2738 and 2444,
+packet order, stale slots, repeat and mixed clicks, next-tick recovery,
+metadata, XP rates, death, delay and altar cadence. No manual client run.
+
 **Separate baseline issue.** With cache 2796, the Wizards' Tower return climb
 in `tests.test_climb_links.PackedClimbTests.test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions`
 reaches the unreachable message at 2148 (3103, 9576). The fixture has no
 `packet_writer`. Reproduced on untouched `537e2657`. Investigate approach
 and landing before changing the fixture when working on climb interactions.
 
-### Next task · Consolidate Bury and Scatter
+### Next task · Simplify food consumption in the clicked slot
 
-1. Follow bones 526 and fiendish ashes 25766 from inventory input through
-   `on_op_held` and [BoneBuryScript](content/skills/prayer/prayer.py).
-   Verify the dump, current registration and actual tick source. Compare
-   pinned OpenRune `PrayerBuryEvents.kt` and its held-operation caller,
-   animation, inventory and queue code before changing behaviour.
-2. The two handlers repeat slot checks, cooldown, inventory mutation,
-   animation, sound, message and Prayer XP. Use the existing definitions
-   and player operations for one implementation. Remove the retained
-   server used to read the tick if the existing clock can supply it.
-   Leave altar offerings and new prayer mechanics out of scope.
-3. Dispatch both items, including stale slots, repeated input and switching
-   between them during the shared cooldown. Verify inventory, XP, message,
-   sound, animation and delay once per accepted action. Recheck altar use.
+1. Trace Eat on shark 385, stackable purple sweets 10476 and cake 1891
+   through the dump, live inventory dispatch, [ConsumablesPlugin](content/consumables/consumables.py)
+   and [food definitions](content/consumables/consumable_defs.py). Compare
+   pinned OpenRune `ConsumeFoodScript.consume` and `replaceConsumedStage`.
+2. Reuse `inv_remove(inv, obj_id, slot=slot)` for single bites without
+   leftovers. Retire the manual stack decrement. Preserve same-slot
+   replacements, validation before feedback, message and healing order,
+   food and combo delays and combat timing. Check the shared validation
+   used by Drink before removing anything. Keep potion effects out of scope.
+3. Verify native and browser clicks, stale and duplicate slots, partial
+   stacks with metadata, multi-bite progression, full HP and cooldown
+   refusals. Check one inventory update and one set of effects per bite.
+   Rerun prayer and inventory regressions.
 
 ## Remaining order
 
@@ -218,6 +253,7 @@ Run the smallest relevant tests before and after a change. Start from the reposi
 root with the existing test dependencies installed.
 
 ```bash
+python -m unittest -v tests.test_prayer tests.test_web_inventory tests.test_rev243_startup_definitions
 python -m unittest -v tests.test_api_plugin_discovery tests.test_combat_plugin_boot
 python -m unittest -v tests.test_doors_and_gates tests.test_loc_interaction_liveness
 python -m unittest -v tests.test_location_services tests.test_loc_transitions

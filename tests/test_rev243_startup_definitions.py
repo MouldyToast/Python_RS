@@ -19,6 +19,7 @@ from config import DATA_DIR
 from content.interfaces import equipment_tab
 from content.consumables.consumables import ConsumablesPlugin
 from content.grand_exchange import grand_exchange as ge
+from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus
 from engine.game.inv import verify_inv_sizes
 from engine.game.obj_type_decoder import decode_obj
@@ -130,6 +131,12 @@ class StartupDefinitionTests(unittest.TestCase):
             self.assertEqual(widgets[child][:2], bytes((255, widget_type)))
 
         objects = read_group_files(cache, 2, configs, 10)
+        for item in ALL_BONE_DEFS.values():
+            with self.subTest(obj_id=item.obj_id):
+                action = "Scatter" if item.is_ash else "Bury"
+                self.assertEqual(self.defs.objs[item.obj_id].raw["iop1"], action)
+                self.assertEqual(decode_obj(item.obj_id, objects[item.obj_id]).iop[0], action)
+
         for obj_id, expected_ops in ((4620, {}), (24782, {}), (24785, {0: "Eat"})):
             with self.subTest(obj_id=obj_id):
                 self.assertEqual(decode_obj(obj_id, objects[obj_id]).iop, expected_ops)

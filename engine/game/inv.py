@@ -396,18 +396,21 @@ def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
     return placed
 
 
-def inv_remove(inv, obj_id, count=1):
-    """Remove up to `count` of an item. Drains stacks partially and
-    clears emptied slots. Returns the number actually removed."""
+def inv_remove(inv, obj_id, count=1, *, slot=None):
+    """Remove up to count, confined to the specified slot when given."""
+    if slot is not None and not 0 <= slot < len(inv):
+        return 0
+    indices = range(len(inv)) if slot is None else (slot,)
     left = count
-    for i, slot in enumerate(inv):
+    for index in indices:
         if left <= 0:
             break
-        if slot is None or slot[0] != obj_id:
+        item = inv[index]
+        if item is None or item[0] != obj_id or item[1] <= 0:
             continue
-        take = min(slot[1], left)
-        remaining = slot[1] - take
-        inv[i] = item_stack(obj_id, remaining, item_meta(slot)) if remaining > 0 else None
+        take = min(item[1], left)
+        remaining = item[1] - take
+        inv[index] = item_stack(obj_id, remaining, item_meta(item)) if remaining else None
         left -= take
     return count - left
 
