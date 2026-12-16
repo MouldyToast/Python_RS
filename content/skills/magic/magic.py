@@ -27,8 +27,7 @@ CLIENT-SIDE sublist (param_1883 → %spellbook_sublist redraw) exposing
 the seven tier spells, which then cast as ordinary IF_BUTTONT on their
 own components — so the server sees per-tier casts exactly like
 alchemy. The bolt button has no sublist: its op1 reaches the server,
-which opens the skillmulti chatbox picker (fletching.py's 270 wiring,
-verb 19 "Enchant") and runs a production-task loop of up-to-10-bolt
+which opens the skillmulti chatbox picker (verb 19 "Enchant") and runs a production-task loop of up-to-10-bolt
 casts.
 
 Cast-delay model (matches Zenyte's per-spell lunar delays, in ticks):
@@ -71,6 +70,8 @@ __all__ = ["MagicPlugin"]
 import dataclasses
 import logging
 
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import MENU_CAP, SkillMultiConfig, SkillMultiEntry, open_skill_multi
 from api.config import refs
 from api.combat.combat_weapon.special_attack_energy import (
     MAX_ENERGY, add_special_energy, special_energy, take_special_energy,
@@ -79,12 +80,21 @@ from api.combat.combat_commons import (
     MagicSpell, MagicSpellType, Spellbook, cancel,
 )
 from api.player_output.output import (
-    _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
-    _send_npc_spotanim, _send_player_spotanim, _send_proj_anim, _synth_sound,
+    _play_player_anim,
+    _send_inv,
+    _send_map_anim,
+    _send_npc_spotanim,
+    _send_player_spotanim,
+    _send_proj_anim,
+    _synth_sound,
 )
 from api.player_output.ui_api import (
-    _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
-    if_set_events, if_set_text, mes, run_client_script,
+    _close_sub,
+    MAINMODAL,
+    if_open_main,
+    if_set_text,
+    mes,
+    run_client_script,
 )
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
@@ -121,9 +131,6 @@ _BOOKS = (standard_defs, ancient_defs, lunar_defs, arceuus_defs)
 
 # Chatbox make menu — interface 270 `skillmulti` wire constants
 # (fletching.py's block verbatim, rev-239 symbols/component.sym).
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 # Spellbook side-tab switch after item-targeted casts (alchemy.py).
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
@@ -148,17 +155,14 @@ class _MagicTask:
 
 
 class MagicPlugin(PluginScript):
-    def __init__(self):
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
         self.server = None
         self.runes = None
         self._bound = set()          # if_button components (M1)
         self._bound_t = set()        # if_button_t compose keys (M2)
         self._stafforb_id = -1
         self._teleother_text = ((326, 89), (326, 91))
-        # skillmulti 270 chaining (fletching.py protocol)
-        self._route_fn = None
-        self._prior_270 = None
-        self._forwarding = False
 
     def startup(self, context, server):
         bus = context.event_bus
@@ -171,7 +175,6 @@ class MagicPlugin(PluginScript):
             return
         self.server = server
         self.runes = runes
-        self._route_fn = self._menu_route
         by_sym = getattr(defs, "objs_by_sym", {}) or {}
 
         # ── Sitting M1: teleports ────────────────────────────────────
@@ -849,78 +852,19 @@ class MagicPlugin(PluginScript):
                         [e[1] for e in show], ("bolt", show))
 
     def _open_menu(self, session, title, mode, product_ids, pending):
-        """fletching.py's skillmulti opener, magic-tagged. Shared by
-        the bolt picker (verb 19 Enchant) and the orb quantity menu
-        (verb 11 Charge)."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "magicmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join([title] +
-                         [self._obj_name(p) for p in product_ids])
-        objs = list(product_ids)
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
-
-        for i in range(len(product_ids)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_magic_menu = pending
-
-    # ── 270 chaining (cooking/fletching protocol verbatim) ───────────
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_magic_menu", None) is not None:
-            self._menu_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _menu_resume(self, session, child, sub):
-        """child identifies the bolt slot, sub = number of casts."""
-        from api.player_output.dialogs import CHAT_MODAL
-
-        pending = getattr(session, "pending_magic_menu", None)
-        session.pending_magic_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "magicmenu")
-        if pending is None:
-            return
         tag, data = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        qty = sub if 1 <= sub <= 28 else 1
+        options = tuple(SkillMultiEntry(obj, self._obj_name(obj), data[i] if tag == "bolt" else data)
+                        for i, obj in enumerate(product_ids))
+        config = SkillMultiConfig(mode, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._menu_resume(session, tag, choice.entry.value, choice.amount))
 
+
+    def _menu_resume(self, session, tag, data, qty):
         from api.skills.production_task import cancel_others
 
-        if tag == "bolt" and 0 <= slot < len(data):
-            bolt_id, product_id, xp_tenths, synth = data[slot]
+        if tag == "bolt":
+            bolt_id, product_id, xp_tenths, synth = data
             cancel_others(session, keep="magic_task")
 
             def step(s, bolt_id=bolt_id, product_id=product_id,
@@ -938,7 +882,7 @@ class MagicPlugin(PluginScript):
                                                          bolt_id))
             return
 
-        if tag == "orb" and slot == 0:
+        if tag == "orb":
             spell, product_id, gfx = data
             orb_id = self._stafforb_id
             cancel_others(session, keep="magic_task")
@@ -1450,8 +1394,6 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, sd.CHARGE_MSG)
         st.action_delay = tick + sd.CHARGE_DELAY
-
-
 
     # ════════════════════════════════════════════════════════════════
     # Sitting M4 — Lunar production spells

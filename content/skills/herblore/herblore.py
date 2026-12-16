@@ -16,9 +16,7 @@ Smithing. Two files (this + herblore_defs.py), no api/skills additions.
   UNFINISHED POTIONS — held_u (clean herb on vial of water / blood /
       coconut milk). Opens skillmulti menu (iface 270, mode 22 "Make")
       listing all unf potions the player has materials + level for.
-      4-tick production cycle, mixing anim 363. Fourth lazy claimant
-      of interface 270 (after Smithing, Cooking, CookingCombo), same
-      chain + reentrancy guard pattern.
+      4-tick production cycle, mixing anim 363.
 
 All subsystems drive production off "player_tick" unbound bus event.
 Movement cancels. A new click replaces the running task.
@@ -50,13 +48,12 @@ import logging
 import random
 from dataclasses import dataclass
 
-from api.config import refs
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import MENU_CAP, SkillMultiConfig, SkillMultiEntry, open_skill_multi
 from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                      _synth_sound)
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
@@ -75,8 +72,7 @@ from content.skills.herblore.herblore_defs import (
     COMPLEX_POTIONS,
     HERB_TARS, SWAMP_TAR_ID, TAR_QTY,
     BARBARIAN_MIXES, BarbarianMix,
-    SKILLMULTI_IFACE,
-    CS2_SKILLMULTI_SETUP, MODE_MAKE, MENU_CAP,
+    MODE_MAKE,
 )
 
 logger = logging.getLogger("rsprox.skills")
@@ -127,14 +123,10 @@ class HerblorePlugin(PluginScript):
     # ── herblore cape perk ─────────────────────────────────────
     _CAPE_IDS = frozenset((9774, 9775, 13280))  # herblore / trimmed / max
 
-    def __init__(self):
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
         self.server = None
         self.rng = random.Random()
-        # Interface-270 chained pausebutton handler (fourth lazy
-        # claimant after Smithing, Cooking, CookingCombo).
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False    # reentrancy guard
 
     # ── registration ────────────────────────────────────────────
 
@@ -380,102 +372,15 @@ class HerblorePlugin(PluginScript):
         self._open_unf_menu(session, candidates[:MENU_CAP])
 
     def _open_unf_menu(self, session, candidates):
-        """Open interface 270 with unfinished potion choices.
-        Wire is identical to cooking.py's _open_cook_menu."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
+        inv = _get_inv(session)
+        title = "How many would you like to make?" if len(candidates) == 1 else "What would you like to make?"
+        options = tuple(SkillMultiEntry(c.unf, self._item_name(c.unf).title(), c,
+                                        min(inv_count(inv, c.herb), inv_count(inv, c.base)))
+                        for c in candidates)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin_unf(session, choice.entry.value, choice.amount))
 
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "herbmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        title = ("How many would you like to make?"
-                 if len(candidates) == 1
-                 else "What would you like to make?")
-        names = "|".join([title] + [self._item_name(c.unf).title()
-                                     for c in candidates])
-        objs = [c.unf for c in candidates]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-
-        for i in range(len(candidates)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_herb_menu = list(candidates)
-
-    # ── interface-270 chain (fourth lazy claimant) ──────────────
-
-    def _claim_pausebutton(self):
-        """Install (or re-install) the chained 270 route. Lazy — runs
-        at every menu open — so it wins back the slot even when
-        another skill's unconditional startup claim landed after ours.
-        Same pattern as cooking.py / cooking_combo.py."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a herb menu is pending, otherwise forwarded to the
-        displaced handler. Reentrancy-guarded (cooking_combo.py's
-        module note on two-lazy-claimant recursion)."""
-        if getattr(session, "pending_herb_menu", None) is not None:
-            self._menu_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _menu_resume(self, session, child, sub):
-        """child identifies the product slot, sub = quantity chosen."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-        from content.skills.herblore.herblore_defs import (
-            UnfPotion, FinishedPotion, ComplexPotion, HerbTar)
-
-        pending = getattr(session, "pending_herb_menu", None)
-        session.pending_herb_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "herbmenu")
-        if pending is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(pending)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        chosen = pending[slot]
-        if isinstance(chosen, UnfPotion):
-            self._begin_unf(session, chosen, qty)
-        elif isinstance(chosen, FinishedPotion):
-            self._begin_finished(session, chosen, qty)
-        elif isinstance(chosen, ComplexPotion):
-            self._begin_complex(session, chosen, qty)
-        elif isinstance(chosen, HerbTar):
-            self._begin_tar(session, chosen, qty)
-        elif isinstance(chosen, tuple) and chosen[0] == "cape_unf":
-            _, herb_info, unf = chosen
-            self._begin_cape_unf(session, herb_info, unf, qty)
-        else:
-            logger.warning(f"[{session.username}] herblore menu "
-                           f"resume: unknown type {type(chosen)}")
 
     def _begin_unf(self, session, unf, count):
         """Gate once, then queue the production run."""
@@ -552,38 +457,14 @@ class HerblorePlugin(PluginScript):
         self._open_finished_menu(session, candidates[:MENU_CAP])
 
     def _open_finished_menu(self, session, candidates):
-        """Open interface 270 for finished potion selection."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "herbmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        title = ("How many would you like to make?"
-                 if len(candidates) == 1
-                 else "What would you like to make?")
-        names = "|".join([title] + [self._item_name(c.product).title()
-                                     for c in candidates])
-        objs = [c.product for c in candidates]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-
-        for i in range(len(candidates)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_herb_menu = list(candidates)
+        inv = _get_inv(session)
+        title = "How many would you like to make?" if len(candidates) == 1 else "What would you like to make?"
+        options = tuple(SkillMultiEntry(c.product, self._item_name(c.product).title(), c,
+                                        min(inv_count(inv, c.unf), inv_count(inv, c.secondary)))
+                        for c in candidates)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin_finished(session, choice.entry.value, choice.amount))
 
     def _begin_finished(self, session, fp, count):
         """Gate once, then queue the finished potion run."""
@@ -677,35 +558,11 @@ class HerblorePlugin(PluginScript):
         self._open_complex_menu(session, cp, max_makes)
 
     def _open_complex_menu(self, session, cp, max_makes):
-        """Open interface 270 for complex potion quantity selection."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "herbmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        name = self._item_name(cp.product).title()
-        names = "|".join(["How many would you like to make?", name])
-        objs = [cp.product] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        # Store as a single-element list so _menu_resume can
-        # dispatch it — ComplexPotion is handled there too.
-        session.pending_herb_menu = [cp]
+        title = "How many would you like to make?"
+        options = (SkillMultiEntry(cp.product, self._item_name(cp.product).title(), max_count=max_makes),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin_complex(session, cp, choice.amount))
 
     def _begin_complex(self, session, cp, count):
         """Gate once, then queue the complex potion run."""
@@ -779,33 +636,11 @@ class HerblorePlugin(PluginScript):
         self._open_tar_menu(session, tar, max_makes)
 
     def _open_tar_menu(self, session, tar, max_makes):
-        """Open interface 270 for tar quantity selection."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "herbmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        name = self._item_name(tar.product).title()
-        names = "|".join(["How many would you like to make?", name])
-        objs = [tar.product] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_herb_menu = [tar]
+        title = "How many would you like to make?"
+        options = (SkillMultiEntry(tar.product, self._item_name(tar.product).title(), max_count=max_makes),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin_tar(session, tar, choice.amount))
 
     def _begin_tar(self, session, tar, count):
         """Gate once, then queue the tar run."""
@@ -915,29 +750,11 @@ class HerblorePlugin(PluginScript):
         self._open_cape_unf_menu(session, herb_info, unf, max_makes)
 
     def _open_cape_unf_menu(self, session, herb_info, unf, max_makes):
-        """Quantity menu for cape perk auto-clean-and-make."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "herbmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-        name = self._item_name(unf.unf).title()
-        names = "|".join(["How many would you like to make?", name])
-        objs = [unf.unf] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        # Wrap in a tuple so _menu_resume can dispatch it
-        session.pending_herb_menu = [("cape_unf", herb_info, unf)]
+        title = "How many would you like to make?"
+        options = (SkillMultiEntry(unf.unf, self._item_name(unf.unf).title(), max_count=max_makes),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin_cape_unf(session, herb_info, unf, choice.amount))
 
     def _begin_cape_unf(self, session, herb_info, unf, count):
         """Start a cape-perk auto-clean-and-make run."""

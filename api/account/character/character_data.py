@@ -108,6 +108,7 @@ class CharacterVarpData(Segment):
     Full-map for now — filtering to persistent-lifetime varps lands
     with the PlayerVarps lifetime notion (Sitting S-D)."""
     varps: dict = field(default_factory=dict)
+    server_only: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -172,7 +173,10 @@ def parse_save_dict(d):
             saved=saved, defensive=d.get("_autocast_defensive")))
 
     if d.get("varps") is not None:
-        segments.append(CharacterVarpData(varps=dict(d["varps"])))
+        segments.append(CharacterVarpData(
+            varps=dict(d["varps"]),
+            server_only=frozenset(d.get("server_only_varps", ())),
+        ))
 
     return segments
 

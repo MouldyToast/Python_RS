@@ -48,11 +48,6 @@ archive; only the roadmap's 3b summary describes it):
   * Bank-held wine does not ferment (roadmap scope: inventory +
     floor).
 
-INTERFACE-270: fourth claimant, same lazy chained claim as
-cooking.py/cooking_combo.py with the same _forwarding reentrancy
-guard — the guard generalises: any forward cycle terminates at the
-first revisited claimant. See cooking_combo.py's module note.
-
 EXCLUSIVITY: starting a squeeze run clears cooking_task /
 smithing_task / cooking_combo_task. The reverse edge (a fresh cook
 displacing a wine run) is left to the movement-anchor cancel — the
@@ -70,13 +65,10 @@ import logging
 import random
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import (_flush_varps, _msg,
-                                      _play_player_anim,
-                                      _send_player_spotanim)
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.output import _msg, _play_player_anim, _send_player_spotanim
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.skills.success_rate import stat_random
@@ -124,10 +116,7 @@ WINES = [
 ]
 
 # ── skillmulti wire (cooking.py's block, single-entry menus) ───────
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22              # enum_1809 "Make"
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -155,13 +144,13 @@ class _Wine:
 class WineCreationPlugin(PluginScript):
     STAT = STAT_COOKING
 
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
         self.rng = random.Random()
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         # Resolve ONCE, loudly (resolve_sym raises on unknown syms).
         jug_id = self._jug_id = resolve_sym("obj", JUG_WATER_SYM)
@@ -196,7 +185,6 @@ class WineCreationPlugin(PluginScript):
 
     def _on_pair(self, session, rt):
         """Grapes used on a jug of water (either orientation)."""
-        session.pending_wine_menu = None
         inv = _get_inv(session)
         possible = min(inv_count(inv, rt.grapes_id),
                        inv_count(inv, self._jug_id))
@@ -206,64 +194,13 @@ class WineCreationPlugin(PluginScript):
         self._open_wine_menu(session, rt)
 
     def _open_wine_menu(self, session, rt):
-        """Single-entry skillmulti quantity menu, the Zenyte
-        SkillDialogue question as the title."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "winemenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join(["How many wines would you like to ferment?",
-                          rt.name])
-        objs = [rt.unfermented_id] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_wine_menu = rt
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_wine_menu", None) is not None:
-            self._wine_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _wine_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        rt = getattr(session, "pending_wine_menu", None)
-        session.pending_wine_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "winemenu")
-        if rt is None or child != refs.SKILLMULTI_ITEMS[0].child:
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, rt, qty)
+        inv = _get_inv(session)
+        count = min(inv_count(inv, rt.grapes_id), inv_count(inv, self._jug_id))
+        title = "How many wines would you like to ferment?"
+        options = (SkillMultiEntry(rt.unfermented_id, rt.name, rt, count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin(session, choice.entry.value, choice.amount))
 
     def _begin(self, session, rt, count):
         if session.stats[self.STAT][0] < rt.wine.level:

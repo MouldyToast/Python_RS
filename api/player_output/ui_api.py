@@ -55,7 +55,7 @@ import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, components
+from api.config.refs import FRAME_TARGETS, client_scripts, components, varbits
 # _send_now is output._send under its click-handler-context name — the
 # tab_content duplicate body was retired onto the canonical (move #3).
 from api.player_output.output import _send as _send_now
@@ -66,7 +66,7 @@ __all__ = [
     "mes", "run_client_script",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
-    "if_close_sub", "close_modals",
+    "if_open_chat", "if_close_chat", "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_pending_action",
     "if_set_text", "if_set_events",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
@@ -172,13 +172,47 @@ def _runclientscript(session, script_id, *args):
               f"CS2_{script_id}")
 
 
+def if_open_chat(session, interface_id, width_and_height_mode):
+    """Mount a protected chat modal in the frame-independent chatbox slot."""
+    from api.player_output.output import _flush_varps
+
+    session.varps.set_varbit(varbits.chatmodal_unclamp, width_and_height_mode)
+    _flush_varps(session)
+    run_client_script(session, client_scripts.toplevel_chatbox_resetbackground)
+    target = components.chatbox_chatmodal
+    _open_sub(session, interface_id, *target, SUB_MODAL, "chatmodal")
+    session.ui.open_modal(interface_id, *target)
+
+
+def if_close_chat(session):
+    target = components.chatbox_chatmodal
+    ui = getattr(session, "ui", None)
+    if ui is not None and pack_combined(*target) in ui.modals:
+        _close_sub(session, *target, "chatmodal")
+
+
+def _interrupt_chat_modal(session, dest_if, dest_child):
+    if (dest_if, dest_child) != tuple(components.chatbox_chatmodal):
+        return
+    ui = getattr(session, "ui", None)
+    if ui is None:
+        return
+    group = ui.modals.get(pack_combined(dest_if, dest_child))
+    if group is not None:
+        from api.player.protect.protected_access import cancel_active_coroutine
+        ui.close_modal(group)
+        cancel_active_coroutine(session)
+
+
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
+    _interrupt_chat_modal(session, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
               f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
+    _interrupt_chat_modal(session, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
@@ -194,6 +228,7 @@ def close_modals(session, bus=None):
     95), sent by the standard steelborder X button (`if_close`) and the
     Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
     from api.player.protect.protected_access import cancel_active_coroutine
+    if_close_chat(session)
     cancel_active_coroutine(session)
     if_close_floating_modal(session, bus)
     for group in getattr(session, "open_modal_ifaces", ()) or ():
@@ -241,6 +276,7 @@ def _note_open_modal(session, *interface_ids):
     what close_modals actually closes.
     """
     from api.player.protect.protected_access import cancel_active_coroutine
+    if_close_chat(session)
     cancel_active_coroutine(session)
     ui = getattr(session, "ui", None)
     if ui is not None:
@@ -417,26 +453,8 @@ _PENDING_DIALOG_ATTRS = (
     "pending_name_input",
     # ui_api.py (count_dialog / confirm_overlay)
     "pending_count_input",
-    # skill menus (interface 270 skillmulti + chatmenu)
-    "pending_fletch_menu",
-    "pending_herb_menu",
-    "pending_cook_menu",
-    "pending_combo_menu",
-    "pending_smelt_items",
-    "pending_magic_menu",
-    "pending_craft_gem",
-    "pending_craft_bstaff",
-    "pending_craft_leather",
-    "pending_craft_lshield",
-    "pending_craft_glass",
-    "pending_craft_pottery",
-    "pending_craft_spin",
-    "pending_craft_weave",
-    "pending_craft_mglass",
-    "pending_craft_soda",
+    # crafting jewellery interface
     "pending_craft_jewellery",
-    # shipyard workbench
-    "_pending_workbench",
     # combat equipment (destroy dialog)
     "pending_destroy",
     # construction build menu
@@ -484,9 +502,8 @@ def if_close(session, bus=None):
     """OpenRune: Player.ifClose(eventBus) — cancel active dialogs,
     clear weak queues, and close all modals.
 
-    We have no coroutine system; clearing pending callbacks covers the
-    same ground as cancelActiveCoroutine. Production tasks are also
-    cancelled — they are the closest analogue to weak queues."""
+    close_modals cancels protected interactions. Legacy callback dialogs
+    and production tasks are cleared separately."""
     if bus is not None:
         bus.publish_unbound("dialog_close", session=session)
     _cancel_active_dialog(session)

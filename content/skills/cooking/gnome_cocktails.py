@@ -14,9 +14,7 @@ flow: Mix-cocktail on 2025, Pour on every mixed shaker, Add-ingreds
 on 9575/9573. No held_u pairs, so no interaction with the combo
 table's registrations.
 
-The mix menu is the interface-270 skillmulti wire (sixth claimant,
-same lazy chained claim + _forwarding reentrancy guard as the other
-cooking standalones — cooking_combo.py module note). Buttons draw
+Buttons draw
 the FINISHED drinks; picking one mixes ONE (a player holds one
 shaker; the client quantity is ignored). Level and ingredients gate
 at selection with Zenyte's failure line; success speaks Zenyte's
@@ -39,11 +37,9 @@ __all__ = ["GnomeCocktailPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
@@ -69,10 +65,7 @@ POUR_MSG = "You pour the cocktail into the glass."
 INGREDS_MSG = "You add the finishing ingredients to the cocktail."
 
 # ── skillmulti wire (cooking.py's block) ───────────────────────────
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass(frozen=True)
@@ -89,12 +82,12 @@ class _Cocktail:
 class GnomeCocktailPlugin(PluginScript):
     STAT = STAT_COOKING
 
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         # Resolve ONCE, loudly.
         self._shaker_id = resolve_sym("obj", SHAKER_SYM)
@@ -145,69 +138,12 @@ class GnomeCocktailPlugin(PluginScript):
     # ── Mix-cocktail: the 7-entry menu ──────────────────────────
 
     def _on_mix_op(self, session=None, slot=None, obj_id=None, **_):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        session.pending_cocktail_menu = None
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "cocktailmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join(["What would you like to mix?"]
-                         + [c.cocktail.name for c in self._cocktails])
-        objs = [c.button_id for c in self._cocktails]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        for i in range(len(self._cocktails)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_cocktail_menu = True
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_cocktail_menu", None) is not None:
-            self._mix_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _mix_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_cocktail_menu", None)
-        session.pending_cocktail_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1],
-                   "cocktailmenu")
-        if pending is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(self._cocktails)):
-            return
-        self._mix(session, self._cocktails[slot])
+        title = "What would you like to mix?"
+        options = tuple(SkillMultiEntry(c.button_id, c.cocktail.name, c)
+                        for c in self._cocktails)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._mix(session, choice.entry.value))
 
     def _mix(self, session, rt):
         """Zenyte GnomeCocktailInterface 'Create': level +

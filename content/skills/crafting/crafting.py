@@ -13,13 +13,6 @@ SITTING 2–5 (future): leather, glassblowing, pottery, spinning,
 weaving, molten glass, jewellery (gold/silver interfaces), tanning,
 crafting guild door.
 
-INTERFACE-270 SHARING: gem cutting (amethyst) and battlestaff
-attaching use the chatbox skillmulti menu. Same lazy-claim + chain
-pattern as cooking.py (see that module's docstring for the full
-contract). This is the FOURTH 270 claimant (after Smithing,
-Cooking, CookingCombo); the forwarding reentrancy guard handles the
-chain depth.
-
 Reference: OpenRune content/skills/crafting/CraftingDefinitions.java
 and content/skills/crafting/actions/ for all mechanics; rev-239
 osrs-dumps for every id.
@@ -33,11 +26,11 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
-from api.config import refs
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _send_player_spotanim)
-from api.player_output.ui_api import (count_dialog, if_set_events,
-                                      mes, run_client_script)
+from api.player_output.ui_api import count_dialog, mes, run_client_script
 from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_op_held_u
 from api.stats.stats import STAT_CRAFTING
@@ -71,7 +64,7 @@ from content.skills.crafting.crafting_defs import (
     WEAVE_ITEMS, WEAVING_ANIM, LOOMS,
     MOLTEN_GLASS_XP, SODA_ASH_ID, BUCKET_OF_SAND_ID, FURNACES,
     SEAWEED_ID,
-  
+
     GOLD_JEWELLERY, SILVER_JEWELLERY, JewelleryDef,
     JEWELLERY_ANIM, JEWELLERY_VARP,
     GOLD_IFACE, SILVER_IFACE,
@@ -101,11 +94,8 @@ logger = logging.getLogger("rsprox.skills")
 #   22 = "Make" (general, default)
 #   12 = "Cut"  (gem cutting, if multi-product)
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE   = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22                # enum_1809 "Make"
 MODE_CUT  = 12                # enum_1809 "Cut"
-MENU_CAP  = len(refs.SKILLMULTI_ITEMS)
 
 
 # ════════════════════════════════════════════════════════════════
@@ -156,7 +146,8 @@ class _Task:
 # ════════════════════════════════════════════════════════════════
 class CraftingPlugin(PluginScript):
 
-    def __init__(self):
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
         self.server = None
         self.rng = random.Random()
         # S1 resolved tables
@@ -176,10 +167,6 @@ class CraftingPlugin(PluginScript):
         # S4 tables
         self._gold_by_comp = {}  # {component_id: JewelleryDef}
         self._silver_by_comp = {}  # {component_id: JewelleryDef}
-        # Interface-270 chain state
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
     # ── startup ─────────────────────────────────────────────────
 
@@ -538,67 +525,15 @@ class CraftingPlugin(PluginScript):
             f"{plural}.")
 
     def _open_gem_menu(self, session, gem):
-        """Open interface 270 for gem cutting.  Single-product shows
-        just the uncut gem (qty chooser); multi-product (amethyst)
-        shows all products."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftgem")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        if len(gem.product_ids) == 1:
-            title = "How many would you like to cut?"
-            names = "|".join([title, gem.product_names[0]])
-            objs = [gem.product_ids[0][0]]
-            mode = MODE_CUT
-        else:
-            title = "What would you like to make?"
-            names = "|".join([title] + list(gem.product_names))
-            objs = [pid for pid, _ in gem.product_ids]
-            mode = MODE_MAKE
-
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
-
-        n_items = len(gem.product_ids) if len(gem.product_ids) > 1 else 1
-        for i in range(n_items):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_craft_gem = gem
-
-    def _gem_resume(self, session, child, sub):
-        """Resume from the gem-cutting skillmulti menu."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        gem = getattr(session, "pending_craft_gem", None)
-        session.pending_craft_gem = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftgem")
-        if gem is None:
-            return
-
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        n_products = len(gem.product_ids)
-        if n_products == 1:
-            slot = 0  # single-product: any click is slot 0
-        if not (0 <= slot < n_products):
-            return
-
-        qty = sub if 1 <= sub <= 28 else 1
-        self._cut_gem(session, gem, slot, qty)
+        single = len(gem.product_ids) == 1
+        mode = MODE_CUT if single else MODE_MAKE
+        title = "How many would you like to cut?" if single else "What would you like to make?"
+        count = max(1, inv_count(_get_inv(session), gem.uncut_id))
+        options = tuple(SkillMultiEntry(pid, gem.product_names[i], i, count)
+                        for i, (pid, _) in enumerate(gem.product_ids))
+        config = SkillMultiConfig(mode, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._cut_gem(session, gem, choice.entry.value, choice.amount))
 
     def _cut_gem(self, session, gem, slot, count):
         """Start the gem-cutting production loop."""
@@ -746,47 +681,13 @@ class CraftingPlugin(PluginScript):
         self._open_bstaff_menu(session, bstaff)
 
     def _open_bstaff_menu(self, session, bstaff):
-        """Open interface 270 for battlestaff attaching."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftbstaff")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "How many would you like to make?"
-        names = "|".join([title, bstaff.name])
-        objs = [bstaff.product_id] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28,
-                      mask=EV_PAUSEBUTTON)
-
-        session.pending_craft_bstaff = bstaff
-
-    def _bstaff_resume(self, session, child, sub):
-        """Resume from battlestaff skillmulti menu."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        bstaff = getattr(session, "pending_craft_bstaff", None)
-        session.pending_craft_bstaff = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftbstaff")
-        if bstaff is None:
-            return
-
-        qty = sub if 1 <= sub <= 28 else 1
-        self._make_battlestaff(session, bstaff, qty)
+        inv = _get_inv(session)
+        count = max(1, min(inv_count(inv, bstaff.orb_id), inv_count(inv, BATTLESTAFF_ID)))
+        options = (SkillMultiEntry(bstaff.product_id, bstaff.name, max_count=count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._make_battlestaff(session, bstaff, choice.amount))
 
     def _make_battlestaff(self, session, bstaff, count):
         """Start the battlestaff production loop."""
@@ -867,63 +768,6 @@ class CraftingPlugin(PluginScript):
 
         inv_send(session, inv)
 
-    # ════════════════════════════════════════════════════════════
-    # Interface-270 lazy claim + chain (cooking.py pattern)
-    # ════════════════════════════════════════════════════════════
-
-    def _claim_pausebutton(self):
-        """Install (or re-install) the chained 270 route."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270: ours when a
-        crafting menu is pending, else forwarded to the displaced
-        handler (Cooking/Smithing)."""
-        if getattr(session, "pending_craft_gem", None) is not None:
-            self._gem_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_bstaff", None) is not None:
-            self._bstaff_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_leather", None) is not None:
-            self._leather_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_lshield", None) is not None:
-            self._lshield_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_glass", None) is not None:
-            self._glass_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_pottery", None) is not None:
-            self._pottery_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_spin", None) is not None:
-            self._spin_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_weave", None) is not None:
-            self._weave_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_mglass", None) is not None:
-            self._mglass_resume(session, child, sub)
-            return
-        if getattr(session, "pending_craft_soda", None) is not None:
-            self._soda_resume(session, child, sub)
-            return
-        # Future S4–S5 menus will add more pending_craft_* checks.
-
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
 
     # ════════════════════════════════════════════════════════════
     # Production tick (battlestaff loop; future crafts plug in here)
@@ -1078,57 +922,14 @@ class CraftingPlugin(PluginScript):
         self._open_leather_menu(session, items, entry)
 
     def _open_leather_menu(self, session, items, cat_entry):
-        """Open interface 270 for leather crafting."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftleather")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        if len(items) == 1:
-            title = "How many would you like to make?"
-        else:
-            title = "What would you like to make?"
-
-        product_names = [self._obj_name(it.product) for it in items]
-        names = "|".join([title] + product_names)
-        objs = [it.product for it in items]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-
-        for i in range(len(items)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_craft_leather = (items, cat_entry)
-
-    def _leather_resume(self, session, child, sub):
-        """Resume from leather skillmulti menu."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_craft_leather", None)
-        session.pending_craft_leather = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftleather")
-        if pending is None:
-            return
-        items, cat_entry = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(items)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._start_leather(session, items[slot], cat_entry, qty)
+        title = "How many would you like to make?" if len(items) == 1 else "What would you like to make?"
+        inv = _get_inv(session)
+        options = tuple(SkillMultiEntry(it.product, self._obj_name(it.product), it,
+                                        max(1, inv_count(inv, it.material) // it.mat_count))
+                        for it in items)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_leather(session, choice.entry.value, cat_entry, choice.amount))
 
     def _start_leather(self, session, item, cat_entry, count):
         """Start the leather production loop."""
@@ -1266,46 +1067,14 @@ class CraftingPlugin(PluginScript):
         self._open_lshield_menu(session, shield)
 
     def _open_lshield_menu(self, session, shield):
-        """Open interface 270 for leather shield."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftlshield")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "How many would you like to make?"
-        name = self._obj_name(shield.product)
-        names = "|".join([title, name])
-        objs = [shield.product] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_craft_lshield = shield
-
-    def _lshield_resume(self, session, child, sub):
-        """Resume from leather shield menu."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        shield = getattr(session, "pending_craft_lshield", None)
-        session.pending_craft_lshield = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftlshield")
-        if shield is None:
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._start_lshield(session, shield, qty)
+        inv = _get_inv(session)
+        count = max(1, min(inv_count(inv, shield.frame), inv_count(inv, shield.leather) // 2,
+                           inv_count(inv, shield.nails) // 15))
+        options = (SkillMultiEntry(shield.product, self._obj_name(shield.product), max_count=count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_lshield(session, shield, choice.amount))
 
     def _start_lshield(self, session, shield, count):
         """Start the leather shield production loop."""
@@ -1353,50 +1122,16 @@ class CraftingPlugin(PluginScript):
         self._open_glass_menu(session)
 
     def _open_glass_menu(self, session):
-        """Open interface 270 for glassblowing (8 products)."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftglass")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "What would you like to make?"
-        names_list = [self._obj_name(g.product) for g in self._glass_items]
-        names = "|".join([title] + names_list)
-        objs = [g.product for g in self._glass_items]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
+        inv = _get_inv(session)
+        count = max(1, inv_count(inv, MOLTEN_GLASS_ID))
+        options = tuple(SkillMultiEntry(item.product, self._obj_name(item.product), item, count)
+                        for item in self._glass_items)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._glass_resume(session, choice.entry.value, choice.amount))
 
-        for i in range(len(self._glass_items)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_craft_glass = True
-
-    def _glass_resume(self, session, child, sub):
-        """Resume from glassblowing menu."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        session.pending_craft_glass = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftglass")
-
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(self._glass_items)):
-            return
-        glass = self._glass_items[slot]
-
+    def _glass_resume(self, session, glass, qty):
         level = session.stats[STAT_CRAFTING][0]
         if level < glass.level:
             name = self._obj_name(glass.product).lower()
@@ -1405,7 +1140,6 @@ class CraftingPlugin(PluginScript):
                 f"a {name}.")
             return
 
-        qty = sub if 1 <= sub <= 28 else 1
         self._start_glass(session, glass, qty)
 
     def _start_glass(self, session, glass, count):
@@ -1455,32 +1189,14 @@ class CraftingPlugin(PluginScript):
         self._open_pottery_shape_menu(session)
 
     def _open_pottery_shape_menu(self, session):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftpottery")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "What would you like to make?"
-        names = [self._obj_name(p.product) for p in POTTERY_SHAPES]
-        name_str = "|".join([title] + names)
-        objs = [p.product for p in POTTERY_SHAPES]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, name_str, 28, *objs, 28)
-        for i in range(len(POTTERY_SHAPES)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_pottery = ("shape", None)
+        inv = _get_inv(session)
+        count = max(1, inv_count(inv, SOFT_CLAY_ID))
+        options = tuple(SkillMultiEntry(item.product, self._obj_name(item.product), item, count)
+                        for item in POTTERY_SHAPES)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_pottery_shape(session, choice.entry.value, choice.amount))
 
     # ════════════════════════════════════════════════════════════
     # POTTERY FIRING
@@ -1515,80 +1231,23 @@ class CraftingPlugin(PluginScript):
             self._open_pottery_fire_menu_multi(session, available)
 
     def _open_pottery_fire_menu(self, session, pf):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftpottery")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "How many would you like to fire?"
-        name = self._obj_name(pf.product)
-        objs = [pf.product] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_pottery = ("fire", [pf])
+        inv = _get_inv(session)
+        count = max(1, inv_count(inv, pf.material))
+        options = (SkillMultiEntry(pf.product, self._obj_name(pf.product), pf, max_count=count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_pottery_fire(session, choice.entry.value, choice.amount))
 
     def _open_pottery_fire_menu_multi(self, session, pfs):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftpottery")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "What would you like to fire?"
-        names = [self._obj_name(pf.product) for pf in pfs]
-        objs = [pf.product for pf in pfs]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, "|".join([title] + names),
-                          28, *objs, 28)
-        for i in range(len(pfs)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_pottery = ("fire", list(pfs))
-
-    def _pottery_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_craft_pottery", None)
-        session.pending_craft_pottery = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftpottery")
-        if pending is None:
-            return
-        kind, data = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        qty = sub if 1 <= sub <= 28 else 1
-
-        if kind == "shape":
-            if not (0 <= slot < len(POTTERY_SHAPES)):
-                return
-            ps = POTTERY_SHAPES[slot]
-            self._start_pottery_shape(session, ps, qty)
-        elif kind == "fire":
-            if not (0 <= slot < len(data)):
-                return
-            pf = data[slot]
-            self._start_pottery_fire(session, pf, qty)
+        inv = _get_inv(session)
+        options = tuple(SkillMultiEntry(item.product, self._obj_name(item.product), item,
+                                        max(1, inv_count(inv, item.material)))
+                        for item in pfs)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_pottery_fire(session, choice.entry.value, choice.amount))
 
     def _start_pottery_shape(self, session, ps, count):
         cancel_others(session, keep="crafting_task")
@@ -1666,50 +1325,22 @@ class CraftingPlugin(PluginScript):
         self._open_spin_menu(session)
 
     def _open_spin_menu(self, session):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftspin")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        MODE_SPIN = 16  # enum_1809 "Spin"
+        MODE_SPIN = 16
         title = "What would you like to spin?"
-        names = [self._obj_name(sp.product) for sp in SPIN_ITEMS]
-        objs = [sp.product for sp in SPIN_ITEMS]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_SPIN, "|".join([title] + names),
-                          28, *objs, 28)
-        for i in range(len(SPIN_ITEMS)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_spin = True
+        inv = _get_inv(session)
+        options = tuple(SkillMultiEntry(item.product, self._obj_name(item.product), item,
+                                        max(1, sum(inv_count(inv, m) for m in item.materials)))
+                        for item in SPIN_ITEMS)
+        config = SkillMultiConfig(MODE_SPIN, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._spin_resume(session, choice.entry.value, choice.amount))
 
-    def _spin_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        session.pending_craft_spin = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftspin")
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(SPIN_ITEMS)):
-            return
-        sp = SPIN_ITEMS[slot]
+    def _spin_resume(self, session, sp, qty):
         level = session.stats[STAT_CRAFTING][0]
         if level < sp.level:
             mes(session, f"You need a Crafting level of at least "
                 f"{sp.level} to spin that.")
             return
-        qty = sub if 1 <= sub <= 28 else 1
         self._start_spin(session, sp, qty)
 
     def _start_spin(self, session, sp, count):
@@ -1760,45 +1391,17 @@ class CraftingPlugin(PluginScript):
         self._open_weave_menu(session)
 
     def _open_weave_menu(self, session):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftweave")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        MODE_WEAVE = 35  # enum_1809 "Weave"
+        MODE_WEAVE = 35
         title = "What would you like to weave?"
-        names = [self._obj_name(wv.product) for wv in WEAVE_ITEMS]
-        objs = [wv.product for wv in WEAVE_ITEMS]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_WEAVE, "|".join([title] + names),
-                          28, *objs, 28)
-        for i in range(len(WEAVE_ITEMS)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_weave = True
+        inv = _get_inv(session)
+        options = tuple(SkillMultiEntry(item.product, self._obj_name(item.product), item,
+                                        max(1, inv_count(inv, item.material) // item.mat_count))
+                        for item in WEAVE_ITEMS)
+        config = SkillMultiConfig(MODE_WEAVE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._weave_resume(session, choice.entry.value, choice.amount))
 
-    def _weave_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        session.pending_craft_weave = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftweave")
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(WEAVE_ITEMS)):
-            return
-        wv = WEAVE_ITEMS[slot]
-        qty = sub if 1 <= sub <= 28 else 1
+    def _weave_resume(self, session, wv, qty):
         self._start_weave(session, wv, qty)
 
     def _start_weave(self, session, wv, count):
@@ -1847,37 +1450,13 @@ class CraftingPlugin(PluginScript):
         self._open_mglass_menu(session)
 
     def _open_mglass_menu(self, session):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftmglass")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "How many would you like to make?"
-        name = self._obj_name(MOLTEN_GLASS_ID)
-        objs = [MOLTEN_GLASS_ID] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_mglass = True
-
-    def _mglass_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        session.pending_craft_mglass = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftmglass")
-        qty = sub if 1 <= sub <= 28 else 1
-        self._start_mglass(session, qty)
+        inv = _get_inv(session)
+        count = max(1, min(inv_count(inv, SODA_ASH_ID), inv_count(inv, BUCKET_OF_SAND_ID)))
+        options = (SkillMultiEntry(MOLTEN_GLASS_ID, self._obj_name(MOLTEN_GLASS_ID), max_count=count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_mglass(session, choice.amount))
 
     def _start_mglass(self, session, count):
         cancel_others(session, keep="crafting_task")
@@ -1926,37 +1505,13 @@ class CraftingPlugin(PluginScript):
         self._open_soda_menu(session)
 
     def _open_soda_menu(self, session):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-        from api.player_output.ui_api import _open_sub, SUB_MODAL
-
-        self._claim_pausebutton()
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "craftsoda")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "How many would you like to make?"
-        name = self._obj_name(SODA_ASH_ID)
-        objs = [SODA_ASH_ID] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_craft_soda = True
-
-    def _soda_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        session.pending_craft_soda = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftsoda")
-        qty = sub if 1 <= sub <= 28 else 1
-        self._start_soda(session, qty)
+        inv = _get_inv(session)
+        count = max(1, inv_count(inv, SEAWEED_ID))
+        options = (SkillMultiEntry(SODA_ASH_ID, self._obj_name(SODA_ASH_ID), max_count=count),)
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._start_soda(session, choice.amount))
 
     def _start_soda(self, session, count):
         cancel_others(session, keep="crafting_task")

@@ -186,6 +186,8 @@ class Player:
             "stats": stats_rows,
             "invs": inv_rows,
             "varps": varp_map,
+            **({"server_only_varps": sorted(self.varps.server_only)}
+               if getattr(self.varps, "server_only", None) else {}),
             "obj_charges": None if self.obj_charges is None
                            else dict(self.obj_charges),
             "saved_autocast": autocast,

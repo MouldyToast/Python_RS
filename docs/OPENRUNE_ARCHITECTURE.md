@@ -18,7 +18,7 @@ Use idiomatic Python equivalents for Kotlin interfaces, annotations, extension f
 
 ## Reference Repositories and Revisions
 
-- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `f7651f0cb05f7f22e669793ae8ef606935d04c3d`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `b1885b9339355cb06cd8293211efd679dc258a7b`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
 - [OpenRune-Server](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5) pinned to `bdf9e5514d7e318223038d85ce466e652d4e9ac5`. Record any reference change before comparison. Follow bound libraries such as RSProt to their integration boundary.
 - Revision **243**, OpenRS2 **2796** exclusively. [TSPS](https://github.com/RSPSApp/tsps) remains authoritative for client rendering and gameplay data only.
 
@@ -34,9 +34,9 @@ Scope inventory from tracked Python sources. Each row is open for per-file compa
 | engine/game, map, routefinder, interact, objtx, process, game_cycle and packet_handler_registry (56) | engine/game, map, routefinder, interact, api/game-process and api/net per world, tick or connection | B1–C1 cycle and protocol tests |
 | net (38) called by native and browser connections | api/net/rsprot, engine/game and api/player-output per connection and observer | C1–C4 protocol and browser suites |
 | Remaining api families called by game processes, actions and scripts | D1–D5 below, server services per world, transient state per entity, action or instance | Verify every family with its normal callers |
-| content (2,466) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
+| content (2,467) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
 
-GameServer creates an injector from the shared PluginClasspathScan and five discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 133 scripts, 70 command names including aliases, 96 unbound and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
+GameServer creates an injector from the shared PluginClasspathScan and five discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 133 scripts, 70 command names including aliases, 97 unbound and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
 
 HeldOpScript and WornOpScript receive world-local interaction services and register from ScriptContext. Enum 2775 resolves 11 equipment components. Worn submenu dispatch uses the item ID, raw operation and zero-based submenu index. Legacy held submenu consumers expect a shifted operation and one-based submenu index. Inventory drag runs through the script event bus.
 
@@ -50,11 +50,13 @@ Each world binds RegionRepository and RegionRegistry to its GameMapLoader. Playe
 
 ToaPartyListScript owns the grouping board and party interfaces in content/raids/toa/party. The injected ToaPartyManager holds the world lobby and raid links. Current, viewed and applied parties are player state. InterfaceState records modal events. ResumePauseButtonHandler checks the live player, modal and slot before resuming a suspended party interaction.
 
+Interface 270 uses content/skills/skilling_menu.py and the world’s injected ProtectedAccessLauncher. The player owns the suspended selection. api/player_output/ui_api.py manages the chat slot, DialogsPlugin cancels on logout and net/browser_widget_actions.py checks the native mount and masks.
+
 ## Next Immediate Task
 
-**A1 · Finish protected interface resume ownership.** Trace OpenRune ResumePauseButtonHandler, MessageConsumerProvider, InterfaceEvents, PlayerInterfaceExtensions, ProtectedAccess.pauseButton, ProtectedAccessLauncher and active coroutine cancellation. Compare api/player/protect, api/player/input, api/player_output/{dialogs,dialogs_plugin,ui_api,interfaces}, api/net/rsprot/handlers, net/protocol, net/browser_widget_actions and engine/process/player_input_process. Locate every caller with `git grep -nE 'PAUSEBUTTON_HANDLERS|register_pausebutton_handler|handle_resume_pausebutton|_prior_270|_claim_pausebutton' -- '*.py'`.
+**A1 · Move chat replies to protected interactions.** Trace OpenRune PlayerInterfaceExtensions.ifChoice, ifOpenChat and ifCloseChat, ProtectedAccess.pauseButton, ResumePauseButtonHandler, MessageConsumerProvider, InterfaceEvents and ProtectedAccessLauncher through cancellation. Start in api/player_output/{dialogs,dialogs_plugin,ui_api,interfaces}, api/player/{protect,input}, api/net/rsprot/handlers, engine/process/player_input_process and net/{protocol,browser_widget_actions}. Cover chatmenu 219, message boxes, single and double item statements and both head dialogues. Verify callbacks that open the next modal, valid subcomponent -1, stale replies, movement, logout, two players and two worlds. Preserve the distinction between overlays and modals.
 
-Start with interface 270. Follow menu open, mask, selection, quantity, cancel and logout through smithing, cooking variants, crafting, fletching, herblore, magic and sailing workbench. Replace the shared mutable chain with the current player’s suspended interaction. Test two worlds and simultaneous players opening different menus, invalid components, repeated replies, movement, interruption and reconnect. Migrate chat dialogs, equipment destruction, construction, portal nexus, bank tutorial and sailing selection. Verify overlays, native and browser routing before deleting the last global handler and fallback.
+Then trace equipment destruction, construction, portal nexus, bank tutorial and sailing selection with `git grep -nE 'PAUSEBUTTON_HANDLERS|register_pausebutton_handler|handle_resume_pausebutton' -- '*.py'`. Require packet 12 permission checks, cancellation and one resume per interaction through both clients before removing the final global fallback.
 
 Continue through skills, commands and remaining content. Locate remaining consumers with `git grep 'def startup(self, context, server)' -- api content`. Require startup(context) everywhere and delete signature inspection in server/shared/loader/plugin_script_loader.py. Recheck upstream GameServer.loadScripts, PluginScriptLoader, ScriptContext, GameModule, ParserModule and ServiceModule before closing A1. Require no broad server injection, isolated registries, no duplicate callbacks and failed construction before any script starts.
 
@@ -129,6 +131,9 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 
 - A1/D6 · Complete ToA parity against ToaPartyManager, ToaLobbyParty, ToaPartySettings, ToaInvocation and ToaPartyListScript. Trace saved personal settings and presets, friend and completion filters, confirmation on changing parties, viewer refresh, blocked applications, and lobby HUD visibility. Compare raid entry, party lock, member departure and disposal with ToaRaidManager. Migrate the controller still in content/bosses/toa and check delayed callbacks on teardown.
 
+- A1/D1 · Compare content/skills/skilling_menu.py and its callers against content/skills/utils SkillingMenu.kt, CookingEvents, CraftingWorker, SmeltingScript, CannonBallScript and potion events. Reconcile remaining fixed quantity limits in fletching, magic, milk and cocktails, smelting ingredient modifiers, label padding and per-skill availability. Replace captured callback entry points with protected skill actions when B1 queues support suspension. Preserve production validation and cancellation.
+- D1/D5 · OpenRune cooking_vars.toml and gamevals.toml define permanent server-only quantity varp 64480. PlayerVarps and the character varp segment currently carry server-only IDs in saves. Replace this metadata with packed varp lifetime and transmission definitions. Keep varp 2673 client-visible and test saving, login and reset with older saves.
+
 ## Temporary Migration Mechanisms Awaiting Removal
 
 - A1/C1 · ProtectedAccess currently suspends only for modal pause buttons, with launch_modal and a call from dialogs.py before legacy dispatch. Complete general suspension, interruption and queue-close order, remove the parallel open_modal_ifaces list and use upstream packet registration. Validate permissions for overlays and all modal families.
@@ -145,6 +150,8 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 - Server-held hook dispatcher, mutable hook lists, legacy drop fallback, optional encounter lookups, NPC deletion callback and direct encounter registration. Move these to corresponding services, events and plugins while retaining data and behaviour. No stage closes with a temporary mechanism.
 
 ## Outstanding Verification
+
+- Interface 270 tests use encoded packet 12, replay native open, event and close packets in BrowserWidgetActions and exercise movement, replacement, disconnect and reconnect. Verify the chatbox layout, script 2046, amounts, remembered cooking quantity, production timing and interruption in both live clients. Check chatbox initialization and the layout hook after opening a modal. Verify changing workbench categories and an unavailable selection returning to the menu.
 
 - ToA tests use encoded replies through packet 12. Two 2796 worlds exercised matching player names, party creation, application, acceptance, entry, leader disconnect, exit coordinates and final cleanup with synthetic sessions and mocked writers. Verify a live grouping board, settings, raid HUD, party roster changes and reconnect on both clients. Browser pause-button forwarding still restricts eligible interfaces.
 
@@ -172,7 +179,7 @@ python -m unittest tests.test_pvn_combat_script tests.test_npc_combat_ownership 
 python -m unittest tests.test_ground_obj_interaction tests.test_inv_transactions
 python -m unittest tests.test_inventory_scripts tests.test_bank_worn tests.test_deposit_box_interface tests.test_web_inventory tests.test_fishing_action
 python -m unittest tests.test_architecture tests.test_script_context tests.test_protocol_inputs tests.test_api_plugin_discovery tests.test_combat_plugin_boot tests.test_combat_content_discovery
-python -m unittest tests.test_toa_party tests.test_protocol_input tests.test_bank_tutorial tests.test_sailing_workbench
+python -m unittest tests.test_skilling_menu tests.test_magic_content_discovery tests.test_toa_party tests.test_protocol_input tests.test_bank_tutorial tests.test_sailing_workbench
 python -m unittest tests.test_region_registry tests.test_protocol_rebuild tests.test_sailing_cache_definitions tests.test_shipyard_services tests.test_sailing_boarding
 python -m unittest tests.test_instance_lifecycle tests.test_boss_content_discovery tests.test_zulrah_encounter
 python -m unittest tests.test_cycle_clock_and_logout tests.test_cycle_login tests.test_cycle_npc_combat tests.test_cycle_post_tick tests.test_zone_snapshot

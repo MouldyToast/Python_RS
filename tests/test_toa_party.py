@@ -5,7 +5,8 @@ from unittest.mock import Mock, patch
 
 from api.player.player import Player
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
-from api.player_output.dialogs import register_dialog_packets
+from api.player_output.dialogs_plugin import DialogsPlugin
+from engine.plugin.scripts.script_context import script_context
 from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import if_close, if_open_main_modal
 from content.raids.toa.party.toa_party_manager import ToaPartyManager
@@ -23,7 +24,7 @@ class World:
     def __init__(self):
         self.bus = EventBus()
         self.packets = PacketHandlerRegistry()
-        register_dialog_packets(self.packets)
+        DialogsPlugin(self.packets).startup(script_context(self.bus))
         self.players = {}
         injector = Injector()
         injector.bind_instance(dict[int, Player], self.players)

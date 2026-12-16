@@ -7,8 +7,12 @@ from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.cache.cache_store import CacheStore
 from api.config import refs
+from api.player_output.dialogs import handle_resume_pausebutton
+from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import if_close
 from api.sailing.workbench_definitions import load_workbench_definitions
 from api.stats.stats import STAT_CONSTRUCTION
 from content.skills.sailing import sailing_shipyard_workbench as wb
@@ -30,16 +34,16 @@ class WorkbenchTests(TestCase):
     def setUp(self):
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
         self.enterContext(patch("api.skills.production_task._TASK_ATTRS", []))
-        self.enterContext(patch("api.player_output.dialogs.PAUSEBUTTON_HANDLERS", {}))
         self.server = SimpleNamespace(cache=self.cache, obj_types=self.types,
                                       dumps_loader=SimpleNamespace(path=self.dumps),
                                       sailing_content=SimpleNamespace(workbench=self.definitions))
         self.bus = EventBus()
-        self.plugin = wb.SailingWorkbenchPlugin()
+        self.plugin = wb.SailingWorkbenchPlugin(ProtectedAccessLauncher())
         self.plugin.startup(script_context(self.bus), self.server)
         self.session = SimpleNamespace(
             username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
-            varps=Mock(), cur_x=100, cur_z=200, combat=Mock(),
+            ui=InterfaceState(), logged_in=True, player_index=1,
+            varps=Mock(flush_changed=lambda: ()), cur_x=100, cur_z=200, combat=Mock(),
         )
         self.inv = get_inv(self.session, INV_INVENTORY)
         self.worn = get_inv(self.session, INV_WORN)
@@ -49,11 +53,8 @@ class WorkbenchTests(TestCase):
         self.enterContext(patch.object(wb, "inv_send"))
         self.enterContext(patch.object(wb, "mes"))
         self.enterContext(patch.object(wb, "mesbox"))
-        self.enterContext(patch.object(wb, "_open_sub"))
-        self.enterContext(patch.object(wb, "_close_sub"))
-        self.enterContext(patch.object(wb, "_flush_varps"))
-        self.enterContext(patch.object(wb, "if_set_events"))
-        self.scripts = self.enterContext(patch.object(wb, "run_client_script"))
+        self.enterContext(patch("api.player_output.ui_api._send_now"))
+        self.scripts = self.enterContext(patch("content.skills.skilling_menu.run_client_script"))
         self.enterContext(patch("api.player_output.output._play_player_anim"))
         self.enterContext(patch("api.player_output.output._synth_sound"))
 
@@ -95,8 +96,9 @@ class WorkbenchTests(TestCase):
         self.give(definitions.kits[0], 2)
         self.bus.publish("loc_op3", loc, session=self.session)
         setup = self.scripts.call_args.args
-        self.assertEqual((setup[1], setup[2]), (wb.CS2_SKILLMULTI_SETUP, 36))
+        self.assertEqual((setup[1], setup[2]), (refs.client_scripts.skillmulti_setup, 36))
         self.assertEqual(setup[5:19], tuple(r.product for r in definitions.hull))
+        if_close(self.session, self.bus)
         self.bus.publish("loc_op4", loc, session=self.session)
         setup = self.scripts.call_args.args
         self.assertEqual((setup[2], setup[4]), (2, 2))
@@ -109,7 +111,10 @@ class WorkbenchTests(TestCase):
         self.assertEqual(inv_remove(self.inv, item, amount), amount)
         self.assertEqual(wb._makeable(self.inv, recipe), 1)
         self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
-        self.plugin._menu_route(self.session, refs.SKILLMULTI_ITEMS[0].child, 28)
+        button = refs.SKILLMULTI_ITEMS[0]
+        handle_resume_pausebutton(self.session, (*button, 28), {1: self.session})
+        self.assertIsNotNone(self.session.active_coroutine)
+        handle_resume_pausebutton(self.session, (*button, 1), {1: self.session})
         task = self.session.workbench_task
         self.assertEqual(task.count, 1)
         self.ticks(recipe.ticks - 1)
@@ -189,7 +194,7 @@ class WorkbenchTests(TestCase):
         self.worn[3] = None
         self.bus.publish("loc_op3", self.definitions.workbenches[0], session=self.session)
         wb.mesbox.assert_called_once()
-        self.assertIsNone(getattr(self.session, "_pending_workbench", None))
+        self.assertIsNone(getattr(self.session, "active_coroutine", None))
         self.assertEqual(inv_add(self.inv, self.server, 2347, 1), 1)
         wb._start_crafting(self.plugin, self.session, recipe, 1)
         self.assertIsNotNone(self.session.workbench_task)

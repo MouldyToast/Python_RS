@@ -171,10 +171,17 @@ class PlayerVarps:
     def __init__(self, varbit_store: VarbitStore):
         self.store = varbit_store
         self.varps = {}         # {varp_id: int} — current values
+        self.server_only = set()
         self.dirty = _OrderedDirty()  # {varp_id} — changed since last flush, in set order
 
     def get_varp(self, varp_id: int) -> int:
         return self.varps.get(varp_id, 0)
+
+    def set_server_varp(self, varp_id: int, value: int):
+        """Store a server-only variable without scheduling a client update."""
+        self.server_only.add(varp_id)
+        self.varps[varp_id] = _to_i32(value)
+        self.dirty.pop(varp_id, None)
 
     def set_varp(self, varp_id: int, value: int):
         value = _to_i32(value)
@@ -213,6 +220,7 @@ class PlayerVarps:
     def reset(self):
         """Clear all varps (matches VARP_RESET)."""
         self.varps.clear()
+        self.server_only.clear()
         self.dirty.clear()
 
     def flush_changed(self):
@@ -221,7 +229,7 @@ class PlayerVarps:
 
         packets = [
             encode_varp(key, self.varps.get(key, 0), self._varp_name(key))
-            for key in list(self.dirty)
+            for key in self.dirty if key not in self.server_only
         ]
         self.dirty.clear()
         return packets

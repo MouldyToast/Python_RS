@@ -4,7 +4,6 @@ from typing import Callable
 from api.config import refs
 from api.config.refs import components
 from api.player.player import Player
-from api.player.protect.protected_access import cancel_active_coroutine
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_modals, mes
 from content.raids.toa.party.toa_lobby_party import ToaLobbyParty
@@ -112,7 +111,6 @@ class ToaPartyManager:
                 viewer.viewing_party = None
 
     def on_logout(self, player):
-        cancel_active_coroutine(player)
         self.withdraw_application(player)
         for party in self.lobby_parties:
             if player in party.blocked_players:

@@ -1,16 +1,6 @@
 """
 content/skills/cooking/cooking.py — Cooking, fully standalone.
 
-Auto-discovered by load_plugins("content", ...) like Mining and
-Woodcutting. Two files (this + cooking_defs.py), no api/skills
-additions — the chatbox cook-menu wire and the timed production loop
-live HERE, in Smithing's image (content/skills/smithing/smithing.py is
-the standalone this mirrors section-for-section: same _Task loop off
-"player_tick", same interface-270 wire constants, same
-PAUSEBUTTON_HANDLERS seam). If the shared pieces are ever lifted into
-api/skills/, both files' clearly-marked sections lift together;
-nothing outside these files knows they exist.
-
   USE RAW FOOD ON A FIRE/RANGE — OPLOCT (item-on-loc, rev 204+; the
       dispatcher patch already applied for this contract). Routed by
       the USED obj id on bus event "loc_u_obj"; one subscription per
@@ -32,20 +22,6 @@ unbound event — Smithing's production loop verbatim, 4-tick cycle
 (OpenRune's cook cadence; Smithing's is 5). No keep_alive anywhere:
 the loc interaction completes when the menu opens, and movement
 cancels the run via the anchor-tile check, matching Smithing.
-
-INTERFACE-270 SHARING: Smithing registers PAUSEBUTTON_HANDLERS[270]
-unconditionally at startup, and that registry is a plain dict — a
-second unconditional claim would silently kill whichever plugin loads
-first. So this plugin claims LAZILY at every menu open and CHAINS:
-its route answers only when session.pending_cook_menu is live and
-forwards everything else to whatever handler it displaced (Smithing's
-smelt resume keeps working whichever order the plugins load in, and
-whichever menu opened most recently owns the modal). Residual edge:
-a cook menu abandoned WITHOUT any click, followed by a smelt menu
-reply, is consumed by the stale cook pending — both interfaces are
-270 and the reply carries no menu identity. Narrow (needs an
-unanswered menu left open across a surface change); the clean fix if
-it ever bites is the api/skills lift both standalones reserve.
 
 BURN MODEL (OpenRune isBurned, wiki-faithful):
     cooking cape worn                -> never burn
@@ -70,12 +46,10 @@ __all__ = ["CookingPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import (_flush_varps, _play_player_anim,
-                                      _synth_sound)
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import MENU_CAP, SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.output import _play_player_anim, _synth_sound
+from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import invisible_level_bonus, stat_advance
 from api.skills.success_rate import stat_random
@@ -100,12 +74,10 @@ logger = logging.getLogger("rsprox.skills")
 # for rev 239, which inserts bottom_holder at 13. The osrs-dumps
 # symbol table is the authority.
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
+COOK_QUANTITY_VARP = 64480  # OpenRune cooking gamevals, server-only
 MODE_COOK = 6                   # enum_1809 op text "Cook"; quantity
                                 # row on (enum_5178 default true),
                                 # free X on (enum_1810 default true)
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 # ════════════════════════════════════════════════════════════════
 # Production loop — one timed make-X run per session. Smithing's
@@ -161,20 +133,14 @@ class CookingPlugin(SkillPlugin):
     BURN_MSG = "You accidentally burn the {name}."
     UNKNOWN_MSG = "You can't cook on that."
 
-    def __init__(self):
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
         super().__init__()
         self._surfaces = {}         # {loc_id: CookSurface}
         self._cape_ids = frozenset()
         self._gauntlets_id = None
         self._sinew_variants = {}   # {raw_id: _Food(cooked=sinew)}
         self._poison_karambwan = None   # _Food for the rushed cook
-        # ONE stable bound-method object for the 270 chain — a fresh
-        # `self._menu_route` access builds a new bound method each
-        # time, so identity checks need this stored copy.
-        self._route_fn = self._menu_route
-        self._prior_270 = None      # displaced 270 handler (Smithing)
-        self._forwarding = False    # reentrancy guard — see
-                                    # cooking_combo.py's 270 note
 
     # ── registration ────────────────────────────────────────────
 
@@ -260,9 +226,6 @@ class CookingPlugin(SkillPlugin):
         # only trip on a genuine double-claim.
         for raw_id in self._nodes:
             bus.subscribe("loc_u_obj", raw_id, self._on_use)
-        # NOTE: no PAUSEBUTTON_HANDLERS registration here — the 270
-        # claim is lazy, at menu open, so Smithing's unconditional
-        # startup claim survives either load order (see module note).
         bus.subscribe_unbound("player_tick", self._production_tick)
 
         from api.skills.production_task import register
@@ -281,7 +244,6 @@ class CookingPlugin(SkillPlugin):
         CookSurface the verb router pulled from the registry. No
         keep_alive: the interaction completes when the menu opens; the
         production loop takes over from the button click (Smithing)."""
-        session.pending_cook_menu = None        # fresh flow
         inv = _get_inv(session)
         cookable = [e for e in self._nodes.values()
                     if inv_has(inv, e.raw_id)
@@ -320,7 +282,6 @@ class CookingPlugin(SkillPlugin):
         if surface is None:
             mes(session, "Nothing interesting happens.")
             return
-        session.pending_cook_menu = None        # fresh flow
         inv = _get_inv(session)
         count = inv_count(inv, entry.raw_id)
         if count <= 0:
@@ -359,101 +320,14 @@ class CookingPlugin(SkillPlugin):
     # ── the chatbox cook menu (skillmulti wire) ─────────────────
 
     def _open_cook_menu(self, session, entries, surface):
-        """Open interface 270 with `entries` (list of _Food, <= 18).
-
-        Wire (Smithing's _open_smelt verbatim, mode 6):
-          1. varbit 10670 chatmodal_unclamp = 1, flush
-          2. RUNCLIENTSCRIPT 2379 (chatbox reset background)
-          3. IF_OPENSUB 270 → chatbox:chatmodal (162:567), Modal
-          4. RUNCLIENTSCRIPT 924 (~chat_onsetupchange)
-          5. RUNCLIENTSCRIPT 2046:
-                 (mode, "Title|name1|…", max_qty,
-                  obj0..obj17 (−1 = null terminator), suggested_qty)
-             Buttons draw the COOKED product (live/OpenRune).
-          6. IF_SETEVENTS for each skillmulti item, subs 0..28, PauseButton — the
-             draw proc creates 29 hidden ccs per item button so the
-             click resumes with %skillmulti_quantity as the sub.
-        """
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "cookmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        title = ("How many would you like to cook?" if len(entries) == 1
-                 else "What would you like to cook?")
-        names = "|".join([title] + [e.name for e in entries])
-        objs = [e.cooked_id for e in entries]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_COOK, names, 28, *objs, 28)
-
-        for i in range(len(entries)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_cook_menu = (list(entries), surface)
-
-    def _claim_pausebutton(self):
-        """Install (or re-install) the chained 270 route. Lazy — runs
-        at every menu open — so it wins back the slot even when
-        Smithing's unconditional startup claim landed after ours,
-        while _menu_route keeps forwarding to the displaced handler
-        (see the module note on INTERFACE-270 SHARING)."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a cook menu is pending, otherwise forwarded to the
-        displaced handler (Smithing's smelt resume)."""
-        if getattr(session, "pending_cook_menu", None) is not None:
-            self._cook_resume(session, child, sub)
-            return
-        # Two lazy 270 claimants (this + cooking_combo) alternating
-        # menu opens can hold each other as displaced handler; the
-        # guard makes the second visit in one resume a no-op instead
-        # of recursing (cooking_combo.py module note).
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _cook_resume(self, session, child, sub):
-        """child identifies the food slot, sub = quantity chosen
-        client-side (0 arrives in no-quantity modes — treated as 1)."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_cook_menu", None)
-        session.pending_cook_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "cookmenu")
-        if pending is None:
-            return
-        entries, surface = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(entries)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, entries[slot], surface, qty)
+        inv = _get_inv(session)
+        title = "How many would you like to cook?" if len(entries) == 1 else "What would you like to cook?"
+        options = tuple(SkillMultiEntry(e.cooked_id, e.name, e, inv_count(inv, e.raw_id))
+                        for e in entries)
+        config = SkillMultiConfig(MODE_COOK, title, options,
+                                  quantity_varp=COOK_QUANTITY_VARP, events_end_at_max_count=True)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin(session, choice.entry.value, surface, choice.amount))
 
     # ── the cook loop ───────────────────────────────────────────
 

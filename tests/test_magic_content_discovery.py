@@ -8,12 +8,14 @@ from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepositor
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.script import script_dsl
 from api.skills import production_task
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from engine.events.event_bus import EventBus
+from engine.module.injector import Injector
 from server.shared.loader.plugin_script_loader import load_plugins
 
 
@@ -34,8 +36,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         script_dsl.init_resolver(dumps, defs)
 
         bus = EventBus()
+        injector = Injector()
+        injector.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("content.skills.magic", bus, server), 6)
+            self.assertEqual(load_plugins("content.skills.magic", bus, server, injector=injector), 6)
 
         self.assertEqual(len(attacks.spell_ids()), 40)
         for data in (*ANCIENT_SPELLS.values(), *BIND_SPELLS.values()):

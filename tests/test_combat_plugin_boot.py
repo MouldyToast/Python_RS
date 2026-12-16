@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.combat.death.npc_death import process_deaths
 from api.combat.death.npc_death_hooks import (
     NpcDeathHooks, NpcDeathDropHook, NpcDeathKillHook, NpcKillExtraDrops,
@@ -83,7 +84,7 @@ class CombatBootTests(unittest.TestCase):
                        combat=NS(action_delay=0), hp=20, stats=[[1, 100]] * 24)
         self.npc = NS(type_id=42, name="target", cur_x=11, cur_z=12, level=0, size=1)
         self.defs = NS(respawn_ticks=5, drops_always=None, drops_weighted=None, drop_obj=526)
-        self.magic = magic.MagicPlugin()
+        self.magic = magic.MagicPlugin(ProtectedAccessLauncher())
         self.magic.server = self.server
         self.magic.runes = Mock()
         self.magic.runes.attempt_cast.return_value.is_failure = False

@@ -28,17 +28,6 @@ _Task on "player_tick" — cooking.py's production loop with a
 per-combo cycle (Zenyte CookingCombo delay: 3 default, 2 pizza,
 1 slicing).
 
-INTERFACE-270 SHARING — THREE claimants now (Smithing at startup,
-CookingPlugin lazily, this plugin lazily). The lazy-claim-and-chain
-protocol is cooking.py's, with one addition: a reentrancy guard on
-the forward. Two lazy claimants alternating menu opens can end up
-holding each other as their displaced handler (A.prior = B,
-B.prior = A) — a stale resume with neither pending would then forward
-forever. The guard (self._forwarding) makes the second visit in one
-resume a no-op, so the worst case degrades to the already-documented
-stale-menu residual instead of a recursion crash. cooking.py grows
-the same guard in this phase's patch.
-
 CONSUMPTION MODEL (defs module doc has the full story): one
 alternative per input group per make, first-present wins; a non-None
 return hands back the empty container; tools are checked, never
@@ -63,11 +52,10 @@ __all__ = ["CookingComboPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import MENU_CAP, SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.output import _play_player_anim
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
@@ -84,9 +72,6 @@ logger = logging.getLogger("rsprox.skills")
 # component.sym authority); only the mode varies per combo group
 # (enum_1809: 22 "Make", 12 "Cut").
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -126,14 +111,12 @@ class CookingComboPlugin(PluginScript):
 
     # ── registration ────────────────────────────────────────────
 
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
-        # ONE stable bound-method object for the 270 chain
-        # (cooking.py's identity-check convention).
-        self._route_fn = self._menu_route
-        self._prior_270 = None      # displaced 270 handler
-        self._forwarding = False    # reentrancy guard (module doc)
 
         # Resolve sym names -> ids ONCE, here, loudly — a missing sym
         # is a startup error naming it (resolve_sym raises KeyError),
@@ -201,7 +184,6 @@ class CookingComboPlugin(PluginScript):
     def _on_pair(self, session, group):
         """A registered obj pair was used together. Menu or instant
         make, cooking.py's dispatch shape."""
-        session.pending_combo_menu = None       # fresh flow
         if len(group) == 1 and self._max_makes(session, group[0]) <= 1:
             self._begin(session, group[0], 1)
             return
@@ -217,84 +199,12 @@ class CookingComboPlugin(PluginScript):
     # ── the chatbox make menu (skillmulti wire) ─────────────────
 
     def _open_make_menu(self, session, entries):
-        """Open interface 270 with `entries` (list of _Combo, <= 18).
-        cooking.py's _open_cook_menu wire verbatim; the mode comes
-        from the group (Make 22 / Cut 12) and the buttons draw the
-        PRODUCT."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "makemenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        title = ("How many would you like to make?"
-                 if len(entries) == 1
-                 else "What would you like to make?")
-        names = "|".join([title] + [e.name for e in entries])
-        objs = [e.product_id for e in entries]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          entries[0].combo.mode, names, 28, *objs, 28)
-
-        for i in range(len(entries)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_combo_menu = list(entries)
-
-    def _claim_pausebutton(self):
-        """cooking.py's lazy chained claim (see its module note); the
-        forward is reentrancy-guarded here — module doc."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a make menu is pending, otherwise forwarded once —
-        the _forwarding guard stops a two-lazy-claimant cycle from
-        recursing (module doc)."""
-        if getattr(session, "pending_combo_menu", None) is not None:
-            self._make_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _make_resume(self, session, child, sub):
-        """child identifies the product slot, sub = quantity chosen
-        client-side (0 arrives in no-quantity modes — treated as 1)."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_combo_menu", None)
-        session.pending_combo_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "makemenu")
-        if pending is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(pending)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, pending[slot], qty)
+        title = "How many would you like to make?" if len(entries) == 1 else "What would you like to make?"
+        options = tuple(SkillMultiEntry(e.product_id, e.name, e, self._max_makes(session, e))
+                        for e in entries)
+        config = SkillMultiConfig(entries[0].combo.mode, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin(session, choice.entry.value, choice.amount))
 
     # ── the make loop ───────────────────────────────────────────
 

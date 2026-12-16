@@ -43,10 +43,7 @@ dairy_churn (11695), dairy_churn_metal (11696), kr_sin_dairy_churn
 loc_op1 handlers (training_dummy precedent); no verb text is bound
 for "Churn" anywhere, so the id route is the whole route.
 
-The 3-item menu is the interface-270 skillmulti wire (cream / butter
-/ cheese buttons, Make mode) — fifth claimant, same lazy chained
-claim with the _forwarding reentrancy guard as the other cooking
-standalones (cooking_combo.py module note).
+The menu offers cream, butter and cheese.
 
 EXCLUSIVITY: starting a churn clears cooking_task / smithing_task /
 cooking_combo_task / wine_task; the reverse edges rely on the
@@ -58,11 +55,10 @@ __all__ = ["MilkChurningPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.output import _play_player_anim
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_loc, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
@@ -107,10 +103,7 @@ LADDER = (
 )
 
 # ── skillmulti wire (cooking.py's block) ───────────────────────────
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -128,12 +121,12 @@ class _Task:
 class MilkChurningPlugin(PluginScript):
     STAT = STAT_COOKING
 
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         # Resolve ONCE, loudly.
         self._ids = [resolve_sym("obj", c.sym) for c in LADDER]
@@ -158,72 +151,12 @@ class MilkChurningPlugin(PluginScript):
 
     def _on_churn_op(self, session=None, dispatcher=None, info=None,
                      **_):
-        """op1 Churn on any dairy churn — open the cream / butter /
-        cheese menu (Zenyte ChurnDialogue)."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        session.pending_churn_menu = None
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "churnmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        entries = list(range(1, len(LADDER)))       # cream..cheese
-        names = "|".join(["What would you like to make?"]
-                         + [self._names[i] for i in entries])
-        objs = [self._ids[i] for i in entries]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        for i in range(len(entries)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_churn_menu = entries
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_churn_menu", None) is not None:
-            self._churn_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _churn_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_churn_menu", None)
-        session.pending_churn_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "churnmenu")
-        if pending is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(pending)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, pending[slot], qty)
+        title = "What would you like to make?"
+        options = tuple(SkillMultiEntry(self._ids[i], self._names[i], i)
+                        for i in range(1, len(LADDER)))
+        config = SkillMultiConfig(MODE_MAKE, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._begin(session, choice.entry.value, choice.amount))
 
     # ── the churn loop ──────────────────────────────────────────
 

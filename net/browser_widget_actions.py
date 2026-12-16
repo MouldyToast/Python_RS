@@ -36,7 +36,7 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in ACTION_INTERFACES:
+            if group in ACTION_INTERFACES or group == interfaces.skillmulti:
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
@@ -60,9 +60,11 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        return (group in SAILING_INTERFACES and self.is_open(group)
-                and group in PAUSEBUTTON_HANDLERS
-                and self.has_event(group, child, slot, IfEvent.PauseButton))
+        if not self.has_event(group, child, slot, IfEvent.PauseButton):
+            return False
+        if group == interfaces.skillmulti:
+            return self.contains_modal(group)
+        return group in SAILING_INTERFACES and self.is_open(group) and group in PAUSEBUTTON_HANDLERS
 
     def is_open(self, group):
         return self.contains_overlay(group) or self.contains_modal(group)

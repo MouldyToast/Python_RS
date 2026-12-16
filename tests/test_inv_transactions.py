@@ -2,6 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.invtx.inv_change_events_script import InvChangeEventsScript
 from api.invtx.inv_transaction_extensions import inv_add
 from api.invtx.player_inv_changed_event import InvChangeInterceptor, InvDelta, PlayerInvChangedEvent
@@ -56,7 +57,7 @@ class InvTransactionsTest(unittest.TestCase):
         self.events.assert_called_once()
 
     def test_moving_wine_does_not_restart_timer_but_acquiring_it_does(self):
-        wine = WineCreationPlugin()
+        wine = WineCreationPlugin(ProtectedAccessLauncher())
         wine._by_unfermented = {1995: None, 20752: None}
         self.bus.subscribe_unbound("player_inv_changed", wine._on_inventory_change)
         self.player.wine_ferment_tick = 4

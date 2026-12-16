@@ -8,12 +8,6 @@ Dispatch: on_op_held_u (item-on-item) from script_dsl.py. Same pattern
 as cooking_combo.py / essence_pouch.py — the dispatcher tries both
 orientations, one registration per unordered pair.
 
-Make-X menu: interface 270 (skillmulti), same wire constants as
-cooking.py / cooking_combo.py / smithing.py. This plugin is the FOURTH
-lazy claimant on the 270 pausebutton chain (after Smithing at startup,
-CookingPlugin, CookingComboPlugin). The lazy-claim-and-chain protocol
-with reentrancy guard is cooking.py's verbatim.
-
 Reference: OpenRune-Server content/skills/fletching/ + _shared/ —
 ported to this codebase's patterns. Every obj/seq id verified against
 rev-239 osrs-dumps.
@@ -32,11 +26,10 @@ __all__ = ["FletchingPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import (_close_sub, _open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
+from api.player_output.output import _play_player_anim
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FLETCHING
@@ -66,9 +59,6 @@ logger = logging.getLogger("rsprox.skills")
 # Chatbox make menu — interface 270 `skillmulti` wire constants.
 # cooking.py's block verbatim (rev-239 symbols/component.sym).
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -95,12 +85,12 @@ class FletchingPlugin(PluginScript):
 
     # ── registration ────────────────────────────────────────────
 
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         from api.skills.production_task import register
         register("fletching_task")
@@ -669,115 +659,28 @@ class FletchingPlugin(PluginScript):
     # ════════════════════════════════════════════════════════════
 
     def _open_multi_menu(self, session, products, mode, tag):
-        """Open the multi-product skillmulti menu (log cutting with
-        2+ products). `products` is a tuple of LogProduct."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "fletchmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
         title = "What would you like to make?"
-        names = "|".join([title] +
-                         [self._obj_name(p.product) for p in products])
-        objs = [p.product for p in products]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
-
-        for i in range(len(products)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_fletch_menu = (tag, list(products))
+        options = tuple(SkillMultiEntry(p.product, self._obj_name(p.product), p)
+                        for p in products)
+        config = SkillMultiConfig(mode, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._menu_resume(session, tag, (choice.entry.value,), choice.amount))
 
     def _open_single_menu(self, session, product_id, mode, tag, data,
                           title=None):
-        """Open a single-product quantity menu."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "fletchmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        pname = self._obj_name(product_id)
         if title is None:
             title = "How many would you like to make?"
-        names = "|".join([title, pname])
-        objs = [product_id] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
+        items = tuple(data or ())
+        options = (SkillMultiEntry(product_id, self._obj_name(product_id)),)
+        config = SkillMultiConfig(mode, title, options)
+        open_skill_multi(self.protected_access, session, config,
+                         lambda choice: self._menu_resume(session, tag, items, choice.amount))
 
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
 
-        session.pending_fletch_menu = (tag, list(data) if data else [])
-
-    # ── 270 chaining ────────────────────────────────────────────
-
-    def _claim_pausebutton(self):
-        """Lazy-claim the 270 slot — cooking.py protocol verbatim."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a fletch menu is pending, otherwise forwarded to
-        the displaced handler."""
-        if getattr(session, "pending_fletch_menu", None) is not None:
-            self._menu_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _menu_resume(self, session, child, sub):
-        """child identifies the product slot, sub = quantity chosen."""
-        from api.player_output.dialogs import CHAT_MODAL
-
-        pending = getattr(session, "pending_fletch_menu", None)
-        session.pending_fletch_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1],
-                   "fletchmenu")
-        if pending is None:
-            return
-
-        tag, data = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        qty = sub if 1 <= sub <= 28 else 1
-
+    def _menu_resume(self, session, tag, data, qty):
         if tag == "log_cut":
-            if 0 <= slot < len(data):
-                lp = data[slot]
+            if data:
+                lp = data[0]
                 self._begin_timed(
                     session, qty,
                     lambda s, _lp=lp: self._log_cut_step(s, _lp),

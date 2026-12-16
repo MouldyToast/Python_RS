@@ -140,9 +140,10 @@ class CharacterApplier:
             session._autocast_defensive = seg.defensive
 
     def _apply_varps(self, session, seg):
-        """Push loaded varp values into the LIVE PlayerVarps via
-        set_varp — values land in the map AND the dirty set, so the
-        normal flush machinery sends them after VARP_RESET at login."""
+        """Restore permanent values, transmitting only client variables."""
         varps = session.varps
         for varp_id, value in seg.varps.items():
-            varps.set_varp(varp_id, value)
+            if varp_id in seg.server_only:
+                varps.set_server_varp(varp_id, value)
+            else:
+                varps.set_varp(varp_id, value)

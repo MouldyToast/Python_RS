@@ -444,10 +444,11 @@ class WelcomeLoginTests(unittest.TestCase):
         await asyncio.sleep(0.06)  # TSPS ignores a target from the click that entered selection.
         await page.mouse.click(*points["1511"])
         for _ in range(30):
-            if getattr(session, "pending_fletch_menu", None):
+            if session.ui.contains_modal(270):
                 break
             await asyncio.sleep(0.1)
-        self.assertEqual(getattr(session, "pending_fletch_menu", (None,))[0], "log_cut", trace)
+        self.assertTrue(session.ui.contains_modal(270), trace)
+        self.assertTrue(session.active_coroutine.is_suspended, trace)
 
         await page.keyboard.down("Shift")
         await page.mouse.click(*points["385"], button="right")

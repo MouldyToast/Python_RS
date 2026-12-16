@@ -10,18 +10,11 @@ __all__ = ["SailingWorkbenchPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from content.skills.skilling_menu import SkillMultiConfig, SkillMultiEntry, open_skill_multi
 from api.sailing.workbench_definitions import WorkbenchRecipe, has_build_tools
-from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (
-    _close_sub, _open_sub, SUB_MODAL,
-    if_set_events, mes, run_client_script,
-)
-from api.player_output.dialogs import (
-    choice_dialog, mesbox,
-    CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND, CS2_CHAT_ONSETUPCHANGE,
-    EV_PAUSEBUTTON, VARBIT_CHATMODAL_UNCLAMP,
-)
+from api.player_output.ui_api import mes
+from api.player_output.dialogs import choice_dialog, mesbox
 from api.script.script_dsl import on_op_loc
 from api.skills.skill_xp import stat_advance
 from api.skills.production_task import (
@@ -36,9 +29,6 @@ from engine.game.inv import (
 logger = logging.getLogger("rsprox.sailing.workbench")
 
 
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 # Rev243 CS2 2046 and enums 1809/1810/5178: individual crafts vs sets.
 MENU_MODES = {"hull": 36, "kits": 2}
 MAX_QUANTITY = 28
@@ -151,63 +141,20 @@ def _start_crafting(plugin, session, recipe, count):
 # ═══════════════════════════════════════════════════════════════════
 
 def _open_skillmulti(plugin, session, category):
-    """Open the 270 skillmulti menu for a list of recipes."""
     recipes = plugin.server.sailing_content.workbench.recipes(category)
-    plugin._claim_pausebutton()
-
-    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-    _flush_varps(session)
-
-    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-    _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-              CHAT_MODAL[1], SUB_MODAL, "workbenchmenu")
-    run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-    # Build title string: "What would you like to craft?|Name1|Name2|..."
-    title = "What would you like to craft?"
-    names = "|".join([title] + [r.name for r in recipes])
-
-    # Build obj array: product IDs padded to MENU_CAP with -1
-    objs = [r.product for r in recipes]
-    objs += [-1] * (MENU_CAP - len(objs))
-
-    # Dynamic max_qty: highest craftable count across all recipes,
-    # clamped to at least 1 (capture: 5 with materials, 1 without)
     inv = _get_inv(session)
-    max_qty = min(MAX_QUANTITY, max(1, max((_makeable(inv, r) for r in recipes), default=1)))
-    run_client_script(session, CS2_SKILLMULTI_SETUP,
-                      MENU_MODES[category], names, max_qty, *objs, max_qty)
-
-    # Enable PAUSEBUTTON events on each item slot
-    for i in range(len(recipes)):
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[i],
-                      start=0, end=max_qty, mask=EV_PAUSEBUTTON)
-
-    # Stash pending state on the session (plugin ref needed for server)
-    session._pending_workbench = (category, recipes, plugin, max_qty)
+    title = "What would you like to craft?"
+    options = tuple(SkillMultiEntry(r.product, r.name, r, min(MAX_QUANTITY, _makeable(inv, r)))
+                    for r in recipes)
+    config = SkillMultiConfig(MENU_MODES[category], title, options,
+                              show_unavailable=True, events_end_at_max_count=True, events_after_setup=True)
+    open_skill_multi(plugin.protected_access, session, config,
+                     lambda choice: _on_skillmulti_select(plugin, session, category, choice.entry.value, choice.amount))
 
 
-def _on_skillmulti_select(session, child, sub):
-    """Handle a PAUSEBUTTON on one of the skillmulti item slots."""
-    pending = getattr(session, "_pending_workbench", None)
-    if pending is None:
-        return False   # not ours — let the chain continue
-
-    category, recipes, plugin, max_qty = pending
-    session._pending_workbench = None
-
-    idx = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-    if idx < 0 or idx >= len(recipes):
-        logger.warning(f"[{session.username}] workbench select out of "
-                       f"range: child={child}, idx={idx}")
-        return True
-
-    recipe = recipes[idx]
-
+def _on_skillmulti_select(plugin, session, category, recipe, qty):
     reason, _ = _prepare_craft(session, plugin, recipe)
     if reason:
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "workbenchmenu")
         text = _refusal_message(plugin, recipe, reason)
         if reason == "room":
             mes(session, text)
@@ -216,8 +163,7 @@ def _on_skillmulti_select(session, child, sub):
             mesbox(session, text, callback)
         return True
 
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "workbenchmenu")
-    _start_crafting(plugin, session, recipe, min(max(1, sub), max_qty))
+    _start_crafting(plugin, session, recipe, qty)
     return True
 
 
@@ -260,11 +206,9 @@ def _open_category(plugin, session, category):
 class SailingWorkbenchPlugin(PluginScript):
     """Shipwrights' Workbench — hull parts + repair kit crafting."""
 
-    def __init__(self):
+    def __init__(self, protected_access: ProtectedAccessLauncher):
+        self.protected_access = protected_access
         self.server = None
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
     def startup(self, context, server):
         bus = context.event_bus
@@ -303,32 +247,3 @@ class SailingWorkbenchPlugin(PluginScript):
 
     def _production_tick(self, session=None, **_):
         _prod_tick(session, TASK_ATTR)
-
-    # ── interface 270 chaining (verbatim from fletching.py) ─────
-
-    def _claim_pausebutton(self):
-        """Lazy-claim the 270 slot — cooking.py protocol verbatim."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a workbench menu is pending, otherwise forwarded."""
-        if self._forwarding:
-            return
-        if getattr(session, "_pending_workbench", None) is not None:
-            _on_skillmulti_select(session, child, sub)
-            return
-        # Not ours — forward to displaced handler
-        prior = self._prior_270
-        if prior is not None:
-            self._forwarding = True
-            try:
-                prior(session, child, sub)
-            finally:
-                self._forwarding = False
