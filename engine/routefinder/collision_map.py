@@ -30,22 +30,21 @@ class CollisionFlagMap:
             return DEFAULT_COLLISION_FLAG
         return zone[self._tile_index(x, z)]
 
-    def set(self, x, z, level, mask):
-        zi = self._zone_index(x, z, level)
-        zone = self._zones.get(zi)
+    def allocate_if_absent(self, x, z, level):
+        index = self._zone_index(x, z, level)
+        zone = self._zones.get(index)
         if zone is None:
             zone = [0] * self.ZONE_TILE_COUNT
-            self._zones[zi] = zone
+            self._zones[index] = zone
+        return zone
+
+    def set(self, x, z, level, mask):
+        zone = self.allocate_if_absent(x, z, level)
         zone[self._tile_index(x, z)] = mask
 
     def add(self, x, z, level, mask):
-        zi = self._zone_index(x, z, level)
-        ti = self._tile_index(x, z)
-        zone = self._zones.get(zi)
-        if zone is None:
-            zone = [0] * self.ZONE_TILE_COUNT
-            self._zones[zi] = zone
-        zone[ti] = zone[ti] | mask
+        zone = self.allocate_if_absent(x, z, level)
+        zone[self._tile_index(x, z)] |= mask
 
     def remove(self, x, z, level, mask):
         zone = self._zones.get(self._zone_index(x, z, level))

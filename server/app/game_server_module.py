@@ -1,7 +1,5 @@
 from functools import partial
 from typing import Callable
-from api.repo.region.region_repository import RegionRepository
-from api.registry.region.region_registry import RegionRegistry
 from engine.map.map_loader import GameMapLoader
 from api.player.player import Player
 from engine.game.loc_world import LocWorld
@@ -45,8 +43,6 @@ class GameServerModule:
         bindings = Injector()
         GameModule.bind(bindings)
         bindings.bind(GameMapLoader, lambda: server.map_loader)
-        bindings.bind(RegionRegistry, RegionRegistry)
-        bindings.bind(RegionRepository, RegionRepository)
         GameServerModule.bind_inventory(bindings, server)
         bindings.bind(PacketHandlerRegistry, PacketHandlerRegistry)
         bindings.bind(PersistenceRegistry, PersistenceRegistry)

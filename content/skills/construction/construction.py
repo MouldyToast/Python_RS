@@ -59,9 +59,9 @@ from engine.game.movement import telejump
 from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
 from api.repo.region.region_repository import RegionRepository
-from api.instances.instance_region import (
-    in_instance_area, rotate_zone_local,
-)
+from api.instances.instance_region import in_instance_area
+from engine.game.region.util.region_rotations import RegionRotations
+from engine.map.zone.zone_grid import ZoneGrid
 from api.player_output.ui_api import (
     mes, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
     close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
@@ -1314,11 +1314,11 @@ class ConstructionPlugin(PluginScript):
                 continue
             if plane != 0 and loc_id not in PREVIEW_LOCS:
                 continue
-            lt = loader._get_loc_type(loc_id)
+            lt = loader.get_loc_type(loc_id)
             w, l = lt["width"], lt["length"]
             if angle & 1:
                 w, l = l, w
-            rx, rz = rotate_zone_local(lx, lz, rot, w, l)
+            rx, rz = RegionRotations.translate_loc(rot, ZoneGrid.from_local(lx, lz), w, l)
             nx, nz = dx0 + rx, dz0 + rz
             na = (angle + rot) & 3
             lw.place_loc(nx, nz, plane, loc_id, shape, na)

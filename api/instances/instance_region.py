@@ -2,6 +2,10 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from engine.game.region.util.remapped_region_loc_map import RemappedRegionLocMap
+from engine.map.coord_grid import CoordGrid
+from engine.map.zone.zone_key import ZoneKey
+
 if TYPE_CHECKING:
     from api.registry.region.region_registry import RegionRegistry
 
@@ -40,26 +44,6 @@ def in_instance_area(x):
     return x >= INSTANCE_AREA_MIN_X
 
 
-def rotate_zone_local(x, z, rot, width=1, length=1):
-    """Rotate a zone-local coord (0-7) by the zone rotation.
-
-    Exact port of rsmod RegionRotations.rotate() with an 8x8 grid.
-    (width, length) must already be ADJUSTED for the loc's own angle
-    (swap when angle & 1) — pass 1x1 for plain tiles.
-    Returns the rotated SW-corner local coord; it can go negative for
-    multi-tile locs whose footprint crosses the zone edge under
-    rotation (rsmod remaps those — we let them land in the neighbour
-    zone of the same area and clean up by rect on free()).
-    """
-    if rot == 1:
-        return z, 7 - x - (width - 1)
-    if rot == 2:
-        return 7 - x - (width - 1), 7 - z - (length - 1)
-    if rot == 3:
-        return 7 - z - (length - 1), x
-    return x, z
-
-
 @dataclass
 class InstanceRegion:
     """A live copied region.  Handle returned by RegionRepository."""
@@ -70,16 +54,35 @@ class InstanceRegion:
     src_base_x: int                 # SW tile of the copied source block
     src_base_z: int
     src_level: int
-    width_tiles: int                # copied extent (multiple of 64)
+    width_tiles: int                # copied extent in whole zones
     length_tiles: int
     region_ids: list = field(default_factory=list)
-    # dest zone keys registered in the manager's zone-copy map
-    zone_keys: list = field(default_factory=list)
-    # True for add_zoned() regions: unregister() clears collision for the
-    # whole rect x 4 levels and the loc indexes carry non-zero levels.
-    zoned: bool = False
+    zone_keys: list[ZoneKey] = field(default_factory=list)
+    _remapped_locs: RemappedRegionLocMap | None = field(default=None, init=False, repr=False)
 
     registry: "RegionRegistry | None" = field(default=None, repr=False, compare=False)
+
+    def to_zone_list(self, level=None) -> list[ZoneKey]:
+        levels = range(4) if level is None else (level,)
+        return [ZoneKey.from_absolute(x, z, plane)
+                for plane in levels
+                for x in range(self.base_x, self.base_x + self.width_tiles, 8)
+                for z in range(self.base_z, self.base_z + self.length_tiles, 8)]
+
+    def remap_loc_coords(self, region_coords: CoordGrid, normal_coords: CoordGrid):
+        if self._remapped_locs is None:
+            self._remapped_locs = RemappedRegionLocMap()
+        self._remapped_locs[region_coords] = normal_coords
+
+    def remapped_loc_coords(self, region_coords: CoordGrid) -> CoordGrid | None:
+        if self._remapped_locs is None:
+            return None
+        coords = self._remapped_locs[region_coords]
+        return coords if coords != CoordGrid.NULL else None
+
+    def clear_zones(self):
+        self.zone_keys.clear()
+        self._remapped_locs = None
 
     def release(self):
         """Release through the original world, including delayed boat cleanup."""

@@ -395,7 +395,7 @@ class GameMapLoader:
         varbits, varps = self._scenery_selectors
         return sorted(varbits), sorted(varps)
 
-    def _get_loc_type(self, loc_id):
+    def get_loc_type(self, loc_id):
         types = self._ensure_loc_types()
         return types.get(loc_id)
 
@@ -501,7 +501,7 @@ class GameMapLoader:
         bases = [square.to_coords(level) for level in range(LEVEL_COUNT)]
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
-            loc_type = self._get_loc_type(loc_id)
+            loc_type = self.get_loc_type(loc_id)
             if loc_type is None:
                 continue
 

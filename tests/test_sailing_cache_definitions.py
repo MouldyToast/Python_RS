@@ -394,7 +394,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(actual, "140eacc5541e63bc39a0138b4e5187d2c48de799d6a01c32aea84b9978499c0b")
 
     def test_hotspot_collision_and_operation_flags_match_packed_locs(self):
-        from api.registry.region.region_registry import RegionRegistry
+        from tests.zone_fixture import region_registry
         from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import (
             _place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
@@ -408,7 +408,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         loader = GameMapLoader(cache)
-        manager = RegionRegistry(loader)
+        manager = region_registry(loader)
         files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 6)
         loc_types = loader._ensure_loc_types()
         collision = loader.collision
@@ -482,7 +482,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(blocking_placeholders, {59665, 59669, 59670, 59680, 59681})
 
     def test_shipyard_edits_restore_packed_placeholder_collision(self):
-        from api.registry.region.region_registry import RegionRegistry
+        from tests.zone_fixture import region_registry
         from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import alloc_boat_instance, instance_coord
         from engine.map.map_loader import GameMapLoader
@@ -494,7 +494,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         loader = GameMapLoader(cache)
-        manager = RegionRegistry(loader)
+        manager = region_registry(loader)
         region = alloc_boat_instance(SKIFF_TYPE, RegionRepository(manager))
         self.addCleanup(manager.unregister, region)
         server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=definitions, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
@@ -612,7 +612,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
 
     def test_duplicate_facility_ids_target_the_clicked_hotspot_through_oploc(self):
-        from api.registry.region.region_registry import RegionRegistry
+        from tests.zone_fixture import region_registry
         from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import alloc_boat_instance, instance_coord
         from engine.events.event_bus import EventBus
@@ -630,7 +630,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             sailing_content=SimpleNamespace(facilities=definitions, boats=boats, schematics=load_sailing_schematics(db)),
             packet_registry=Mock(),
         )
-        manager = RegionRegistry(GameMapLoader(cache))
+        manager = region_registry(GameMapLoader(cache))
         region = alloc_boat_instance(SLOOP_TYPE, RegionRepository(manager))
         self.addCleanup(manager.unregister, region)
 
