@@ -18,9 +18,9 @@ from engine.game.teleport import standard_teleport
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from engine.process.player_main_process import PlayerMainProcess
+from api.game_process.player.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
@@ -63,14 +63,15 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         dispatcher.bus = self.bus
         self.players = {1: self.player}
         self.logout = PlayerLogoutProcess(self.players, Mock())
+        clock = MapClock()
         player_input = PlayerInputProcess(
-            Mock(), dispatcher, self.bus, None, self.logout,
+            clock, Mock(), dispatcher, self.bus, None, self.logout,
         )
         player_main = PlayerMainProcess(
-            self.bus, Mock(), Mock(find_path=lambda *args, **kw: ()), Mock(),
+            clock, self.bus, Mock(), Mock(find_path=lambda *args, **kw: ()), Mock(),
         )
         self.cycle = GameCycle(
-            MapClock(),
+            clock,
             npc_world, Mock(), self.logout, player_input, player_main,
             Mock(process=AsyncMock()), self.players,
         )

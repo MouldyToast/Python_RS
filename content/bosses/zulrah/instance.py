@@ -16,7 +16,7 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _send
 from api.player_output.ui_api import mes
 from .mechanics import FORMS, POSITIONS, ZulrahFight
-from engine.game.player_queue import delay, is_delayed
+from engine.game.entity.pathing_entity import delay
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
 from net.social_codecs import game_message
@@ -214,7 +214,7 @@ class ZulrahInstanceScript(InstanceScript):
             return
 
         def confirm(pick):
-            if (pick != 1 or session.hp <= 0 or is_delayed(session)
+            if (pick != 1 or session.hp <= 0 or session.is_delayed
                     or self.manager.session_for_player(session) is not instance
                     or self.exit_scrolls.get(instance.id) != tile):
                 return

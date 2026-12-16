@@ -45,7 +45,8 @@ from api.player_output.ui_api import (
     mes, run_client_script, _open_sub, SUB_OVERLAY,
 )
 from net import player_codecs as player_packets
-from engine.game.player_queue import queue_action, delay
+from engine.game.entity.pathing_entity import delay
+from engine.game.player_queue import queue_action
 from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel

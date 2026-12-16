@@ -648,7 +648,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                   hotspot_varbit(1, second.index): second.options.index(common) + 1}
         original = values.copy()
         session = SimpleNamespace(
-            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SLOOP_TYPE,
+            username="Owner", is_delayed=False, invs={}, _shipyard_active=True, _shipyard_boat_type=SLOOP_TYPE,
             _shipyard_boat_slot=slot, _shipyard_region=region,
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),

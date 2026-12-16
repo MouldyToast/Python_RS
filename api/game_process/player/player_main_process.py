@@ -1,22 +1,31 @@
 """Per-player gameplay simulation before protocol preparation."""
-from api.player_output.output import _flush_varps
 import logging
+
+from api.player_output.output import _flush_varps
+from engine.game.entity.pathing_entity import advance_active_coroutine
+from engine.game.map_clock import MapClock
+from engine.game.player_queue import process_queues
 
 logger = logging.getLogger("rsprox.playermain")
 
 
 class PlayerMainProcess:
-    def __init__(self, bus, combat_system, map_loader, music):
+    def __init__(self, map_clock: MapClock, bus, combat_system, map_loader, music):
+        self.map_clock = map_clock
         self.bus = bus
         self.combat_system = combat_system
         self.map_loader = map_loader
         self.music = music
 
-    async def process(self, session, tick: int):  # session: game_server.PlayerSession
+    async def process(self, session):  # session: game_server.PlayerSession
         """Phase 1: game logic that modifies shared world state (NPCs).
 
         Runs for ALL players before any encoding begins, so every
         observer sees the same NPC effects this tick."""
+        tick = session.processed_map_clock = self.map_clock.cycle
+        if session.is_not_delayed:
+            advance_active_coroutine(session)
+
         logger.debug(
             f"[{session.username}] _process_tick_logic(global_tick={tick}) called "
             f"rebuild_sent={session.rebuild_sent} fully_ready={session.fully_ready} "
@@ -25,7 +34,6 @@ class PlayerMainProcess:
         )
 
         # --- Player queues (rsmod: processQueues before timers) ---
-        from engine.game.player_queue import process_queues
         process_queues(session)
 
         # --- Player timers (bus "player_tick") ---
@@ -50,8 +58,7 @@ class PlayerMainProcess:
                 clear_route(session)
             elif (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
                 from engine.interact.interaction_dispatcher import InteractionDispatcher
-                from engine.game.player_queue import is_delayed
-                if not is_delayed(session):
+                if session.is_not_delayed:
                     InteractionDispatcher._walk_adjacent(session, target.cur_x, target.cur_z)
         process_interaction(session, self.map_loader, self.bus, tick)
 

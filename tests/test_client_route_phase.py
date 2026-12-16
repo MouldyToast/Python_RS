@@ -7,14 +7,14 @@ from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.protocol_defs_r243 import ClientProt
 
 
 class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
     async def test_last_client_route_is_resolved_between_input_and_npc_main(self):
         calls = []
-        player = SimpleNamespace(logged_in=True, fully_ready=True,
+        player = SimpleNamespace(logged_in=True, fully_ready=True, is_delayed=False,
                                  cur_x=3200, cur_z=3200, cur_level=0,
                                  player_info_state=SimpleNamespace(),
                                  running=False, username="test")
@@ -28,7 +28,8 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         logout = Mock()
         interactions = Mock()
         interactions.handles.return_value = False
-        inputs = PlayerInputProcess(None, interactions, None, None, logout)
+        clock = MapClock()
+        inputs = PlayerInputProcess(clock, None, interactions, None, None, logout)
 
         def read_input(session):
             calls.append("input")
@@ -39,14 +40,14 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((player.cur_x, player.cur_z), (3200, 3200))
             return [(dest_x, dest_z)]
 
-        async def player_main(session, tick):
+        async def player_main(session):
             calls.append("player")
             self.assertEqual(list(session._route), [(3203, 3200)])
             self.assertFalse(session.client_route_requested)
             self.assertTrue(session.ctrl_run)
 
         cycle = GameCycle(
-            MapClock(),
+            clock,
             npc_world=Mock(process_tick=lambda: calls.append("npc")),
             loc_world=Mock(), logout_process=logout,
             input_process=Mock(process=read_input),
@@ -56,7 +57,6 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             players={1: player},
         )
         with (
-            patch("engine.game.player_queue.is_delayed", return_value=False),
             patch("api.player_output.ui_api.clear_pending_action"),
             patch("api.combat.combat_commons.cancel"),
         ):

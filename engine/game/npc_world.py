@@ -36,7 +36,8 @@ import struct
 from time import monotonic
 from dataclasses import dataclass, field
 
-from engine.game.entity.pathing_entity import PathingEntity
+from engine.game.entity.npc.npc_uid import NpcUid
+from engine.game.entity.pathing_entity import PathingEntity, advance_active_coroutine
 from engine.game.step_validator import can_travel
 
 logger = logging.getLogger("rsprox.npcworld")
@@ -189,6 +190,24 @@ class Npc(PathingEntity):
                                     # PERSISTS across ticks (not touched by
                                     # clear_tick_state) so the NPC_INFO
                                     # first-add shows the true facing.
+
+    _uid: NpcUid = field(default=NpcUid.NULL, init=False, repr=False, compare=False)
+
+    @property
+    def uid(self) -> NpcUid:
+        return self._uid
+
+    def assign_uid(self) -> None:
+        if self.index == -1:
+            raise RuntimeError("NPC slot must be assigned before uid")
+        self._uid = NpcUid.from_slot(self.index, self.type_id)
+
+    def clear_uid(self) -> None:
+        self._uid = NpcUid.NULL
+
+    @property
+    def can_process(self) -> bool:
+        return self.is_not_delayed and self.is_visible
 
     def __post_init__(self):
         self.cur_x = self.spawn_x
@@ -534,6 +553,7 @@ class NpcWorld:
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
         ).discard(npc.index)
         self.npcs.pop(npc.index, None)
+        npc.hidden = True
         self._respawn_queue.append((npc, self.tick + respawn_ticks))
 
     def delete(self, npc):
@@ -562,6 +582,7 @@ class NpcWorld:
         for npc, _ in due:
             npc.cur_x = npc.spawn_x
             npc.cur_z = npc.spawn_z
+            npc.hidden = False
             npc.dead = False
             npc.spawn_generation += 1
             if npc.max_hp > 0:
@@ -635,11 +656,33 @@ class NpcWorld:
     def pre_tick(self, tick):
         """Refresh the NPC clock before input handlers can schedule work."""
         self.tick = tick
+        for npc in self.npcs.values():
+            npc.current_map_clock = tick
+        for npc, _ in self._respawn_queue:
+            npc.current_map_clock = tick
 
     def process_tick(self):
         """Advance NPC world state while retaining pending updates for post-tick."""
+        for npc, _ in self._respawn_queue:
+            npc.processed_map_clock = self.tick
         self._process_respawns()
-        for npc in self.npcs.values():
+        # A resumed script can remove itself or a later NPC.
+        for npc in tuple(self.npcs.values()):
+            if self.get(npc.index) is not npc:
+                continue
+            npc.processed_map_clock = self.tick
+            if npc.can_process and npc.active_coroutine is not None:
+                try:
+                    advance_active_coroutine(npc)
+                except Exception:
+                    if self.get(npc.index) is npc:
+                        self.delete(npc)
+                    logger.exception("Error resuming NPC %s", npc.index)
+                    continue
+                if self.get(npc.index) is not npc:
+                    continue
+            if not npc.can_process:
+                continue
             self._process_regen(npc)
             if npc.teleport_jump is None:
                 self._process_wander(npc)

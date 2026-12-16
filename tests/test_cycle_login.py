@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
-from engine.process.player_login_process import PlayerLoginProcess
+from api.game_process.player.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net.player_registry import PlayerRegistry
 
@@ -31,13 +31,15 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         logout.queue_logout(leaving)
         bus = Mock()
         reader = AsyncMock()
-        login = PlayerLoginProcess(players, registry, bus, None, None, None, None,
+        clock = MapClock(17)
+        login = PlayerLoginProcess(clock, players, registry, bus, None, None, None, None,
                                    logout, None, reader)
         login._pending_logins.extend((arriving, closed))
 
         def engine_login(event, *, session, players):
             self.assertEqual(event, "session_engine_login")
             self.assertIs(session, arriving)
+            self.assertEqual(session.current_map_clock, clock.cycle)
             self.assertNotIn(1, players)
             self.assertIsNone(registry.get_info(1))
             self.assertIs(registry.get_info(2), arriving.player_info_state)
@@ -50,12 +52,12 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         bus.publish_unbound.side_effect = engine_login
         inputs = Mock()
         main = Mock(process=AsyncMock())
-        cycle = GameCycle(MapClock(), Mock(), Mock(), logout, inputs, main,
+        cycle = GameCycle(clock, Mock(), Mock(), logout, inputs, main,
                           Mock(process=post_tick), players, login)
         await cycle.tick()
         await asyncio.sleep(0)
 
-        self.assertEqual(events, [("login", 0), ("output", 1)])
+        self.assertEqual(events, [("login", 17), ("output", 18)])
         self.assertTrue(arriving.fully_ready)
         self.assertFalse(closed.fully_ready)
         self.assertFalse(closed.logged_in)

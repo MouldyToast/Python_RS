@@ -11,7 +11,7 @@ from content.skills.construction.rooms import portal_nexus
 from engine.game.entity.pathing_entity import resume_active_coroutine
 from engine.game.inv import INV_INVENTORY, get_inv
 from engine.game.item import item_stack
-from engine.game.player_queue import delay
+from engine.game.entity.pathing_entity import delay
 from net.browser_widget_actions import BrowserWidgetActions
 from net.interface_codecs import decode_pause_button, pack_combined
 from tests.dialog_world import World

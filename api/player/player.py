@@ -64,6 +64,7 @@ segment-shaped, plain-JSON-serializable dict serves either. Notes:
 from dataclasses import dataclass, field
 
 from engine.game.entity.pathing_entity import PathingEntity
+from engine.game.entity.player.player_uid import PlayerUid
 
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), not as constants here.
@@ -123,6 +124,9 @@ class Player(PathingEntity):
     _route: object = None            # deque of waypoints (movement.py)
     alchemy_pending: object = None   # alchemy.py cast-in-progress
     pending_count_input: object = None  # dialog resume callback
+    uuid: int | None = field(default=None, init=False, compare=False)
+    _uid: PlayerUid = field(default=PlayerUid.NULL, init=False, repr=False, compare=False)
+    pending_shutdown: bool = field(default=False, init=False, compare=False)
     regen_clock: object = None       # combat_nvp health-regen countdown
     interaction: object = None       # InteractionState or None — unified
                                      # interaction intent (engine/interact/
@@ -134,7 +138,23 @@ class Player(PathingEntity):
                                      # legacy — persistence arc contract change)
     saved_autocast: object = None    # {StaffVarBits.key: (autocast_id, defensive)}
 
-    # ── persistence contract (see module docstring) ────────────────────
+    @property
+    def uid(self) -> PlayerUid:
+        return self._uid
+
+    def assign_uid(self) -> None:
+        if self.player_index == -1:
+            raise RuntimeError("Player slot must be assigned before uid")
+        if self.uuid is None:
+            raise RuntimeError("Player uuid must be set before uid")
+        self._uid = PlayerUid.from_slot(self.player_index, self.uuid)
+
+    def clear_uid(self) -> None:
+        self._uid = PlayerUid.NULL
+
+    @property
+    def is_delayed(self) -> bool:
+        return super().is_delayed and not self.pending_shutdown
 
     def to_save_dict(self):
         """Segment-shaped, plain-JSON-serializable snapshot of exactly

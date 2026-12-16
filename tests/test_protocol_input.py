@@ -13,7 +13,8 @@ from unittest.mock import Mock, AsyncMock, patch
 from api.player_output import dialogs
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.packet_handler_registry import PacketHandlerRegistry
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.browser_server import relay_input
 from net.crypto import IsaacRandom
 from net.native_client_r243 import NativeClientR243
@@ -27,10 +28,10 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.registry = PacketHandlerRegistry()
         self.world = InteractionDispatcher(Mock(), Mock())
         self.bus = Mock(publish_claimable=Mock(return_value=False))
-        self.player = SimpleNamespace(username="test", invs={93: [(1323, 1)]})
-        self.inputs = PlayerInputProcess(Mock(), self.world, self.bus, None, None,
+        self.player = SimpleNamespace(is_delayed=False, username="test", invs={93: [(1323, 1)]})
+        self.inputs = PlayerInputProcess(MapClock(), Mock(), self.world, self.bus, None, None,
                                          packet_registry=self.registry)
-        self.flush = self.enterContext(patch("engine.process.player_input_process._flush_varps"))
+        self.flush = self.enterContext(patch("api.game_process.player.player_input_process._flush_varps"))
 
     def send(self, opcode, data):
         self.inputs._handle_client_packet(self.player, opcode, bytes.fromhex(data))
@@ -92,7 +93,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
 
     def test_loc_variants_and_delay_gate(self):
         self.world._handle_locobj = Mock()
-        with patch("engine.game.player_queue.is_delayed", return_value=True):
+        with patch.object(self.player, "is_delayed", True):
             self.send(6, "")
         self.world._handle_locobj.assert_not_called()
         for opcode, data, loc in [(0, "0c9a 0c97 b412 00 ff", 0x1234),

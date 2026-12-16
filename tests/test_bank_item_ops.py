@@ -12,7 +12,7 @@ from content.items import venator_bow
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_INVENTORY
 from engine.game.item import item_meta, item_stack
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net import script_codecs
 from net.state_codecs import encode_inv_full, encode_inv_partial
 from net.social_codecs import game_message

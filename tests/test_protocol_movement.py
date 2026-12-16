@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock, patch
 
 from engine.game.movement import set_route
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import PacketReader, PacketWriter
 from net.protocol_defs_r243 import ClientProt
@@ -20,8 +21,9 @@ class MovementInput(unittest.TestCase):
     def setUp(self):
         self.interactions = Mock()
         self.interactions.handles.return_value = False
-        self.process = PlayerInputProcess(None, self.interactions, None, None, Mock())
+        self.process = PlayerInputProcess(MapClock(), None, self.interactions, None, None, Mock())
         self.player = SimpleNamespace(
+            is_delayed=False,
             username="test", cur_x=1, cur_z=2, running=False, ctrl_run=True,
             target_x=4, target_z=5, _route=[1], route_loc_shape=9,
             combat=SimpleNamespace(target_index=7, player_retaliate_queue=[7]),
@@ -56,7 +58,7 @@ class MovementInput(unittest.TestCase):
         for op in (47, 100):
             for delay, helm in ((False, False), (True, False), (False, True), (True, True)):
                 p.sailing_boat = SimpleNamespace(at_helm=helm)
-                with patch("engine.game.player_queue.is_delayed", return_value=delay):
+                with patch.object(self.player, "is_delayed", delay):
                     for size in range(6 if delay or helm else 5):
                         self.flag.reset_mock()
                         self.click(op, CLICK[:size])

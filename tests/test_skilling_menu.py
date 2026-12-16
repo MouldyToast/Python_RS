@@ -21,7 +21,8 @@ from content.skills.skilling_menu import (
 )
 from content.skills.smithing.smithing import SmithingPlugin
 from engine.game.inv import INV_INVENTORY, get_inv
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.browser_widget_actions import BrowserWidgetActions
 from tests.dialog_world import World
 
@@ -97,7 +98,7 @@ class SkillingMenuTests(TestCase):
         self.assert_closed(self.p)
 
     def test_movement_close_and_interface_replacement(self):
-        process = PlayerInputProcess(None, None, self.world.bus, None, None)
+        process = PlayerInputProcess(MapClock(), None, None, self.world.bus, None, None)
         actions = (
             lambda: if_close(self.p, self.world.bus),
             lambda: process._apply_move_click(self.p, NS(x=3210, z=3211, key_combination=0), "walk"),

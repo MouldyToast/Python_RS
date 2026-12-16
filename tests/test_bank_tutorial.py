@@ -18,7 +18,7 @@ from content.interfaces.bank import bank, bank_controls, bank_tutorial as tutori
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net import interface_output, script_codecs
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 

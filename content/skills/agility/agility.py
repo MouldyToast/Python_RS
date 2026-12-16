@@ -50,7 +50,8 @@ from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
 from engine.game.movement import exact_move, force_walk, set_route, telejump
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.entity.pathing_entity import delay
+from engine.game.player_queue import queue_action
 from engine.game.loc_world import send_loc_anim
 
 from content.skills.agility.agility_defs import (
@@ -189,7 +190,7 @@ class AgilityPlugin(SkillPlugin):
     def dispatch(self, session=None, type_id=None, node=None, **kw):
         ob = node
         info = kw.get("info") or {}
-        if is_delayed(session):
+        if session.is_delayed:
             # Belt + braces — the input gate should have dropped the
             # click before it ever became an interaction.
             return
@@ -251,7 +252,7 @@ class AgilityPlugin(SkillPlugin):
     # ── the obstacle runner (Zenyte Obstacle.handle/finish) ─────
 
     def _run(self, session, ob, info):
-        if is_delayed(session):
+        if session.is_delayed:
             return
         # Stage capture — Zenyte updateStage + the starter reset in
         # AgilityCourseObstacle.handleObjectAction.

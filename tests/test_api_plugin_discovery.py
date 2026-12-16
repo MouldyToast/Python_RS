@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from api.player.player import Player
 from api.core.core_module import CoreModule
 from api.instances.instance_manager import InstanceManager
 
@@ -58,7 +59,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 14)
 
-            session = SimpleNamespace(username="test", invs={93: [None]*5 + [(1323, 1)]},
+            session = Player(username="test", invs={93: [None]*5 + [(1323, 1)]},
                                       worn=[None]*3 + [(1323, 1)])
             npc, info, interaction = object(), {}, object()
             self.assertTrue(bus.publish("if_button", 149 << 16,

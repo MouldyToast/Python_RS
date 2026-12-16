@@ -18,7 +18,7 @@ from engine.game.npc_world import NpcWorld
 from engine.game.proj_types import PROJ_ARROW, proj_end_time, proj_hit_delay
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
-from engine.process.player_main_process import PlayerMainProcess
+from api.game_process.player.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
 
 
@@ -51,10 +51,11 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.player = self.new_player(1)
         self.player.combat.engaged_npcs.add(1)
         self.players = {1: self.player}
+        clock = MapClock()
         self.cycle = GameCycle(
-            MapClock(),
+            clock,
             self.npc_world, Mock(), Mock(), Mock(),
-            PlayerMainProcess(self.bus, self.combat, None, Mock()),
+            PlayerMainProcess(clock, self.bus, self.combat, None, Mock()),
             Mock(process=AsyncMock()), self.players, bus=self.bus, combat_system=self.combat,
         )
         self.cycle.map_clock.cycle = 100

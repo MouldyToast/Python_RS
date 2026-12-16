@@ -106,7 +106,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader, Mock()),
         )
 
-        async def main(session, tick):
+        async def main(session):
             session.cur_x += 1
             self.assertEqual(session.build_center_x, 3200)
 

@@ -18,7 +18,8 @@ from engine.game.inv import Inv, INV_INVENTORY, get_inv, inv_count
 from engine.game.item import item_stack
 from engine.game.obj_type_decoder import decode_obj
 from engine.game.npc_type_decoder import decode_npc
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.client_encoders import if_buttonx
 
 
@@ -144,9 +145,9 @@ class SupplyShopTests(TestCase):
         self.enterContext(patch.object(shop, "if_open_main_side_pair",
             side_effect=lambda s, main, side: setattr(s, "open_modal_ifaces", [main, side])))
         send = self.enterContext(patch.object(shop, "inv_send"))
-        self.enterContext(patch("engine.process.player_input_process._flush_varps"))
+        self.enterContext(patch("api.game_process.player.player_input_process._flush_varps"))
         picker_give = self.enterContext(patch.object(item_picker, "_give"))
-        input_process = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), bus, None, None)
+        input_process = PlayerInputProcess(MapClock(), Mock(), Mock(handles=lambda _: False), bus, None, None)
 
         def click(iface, child, op, slot, obj):
             prot, payload = if_buttonx(iface << 16 | child, op, slot, obj)

@@ -1,16 +1,44 @@
-"""Lifecycle of the single active script on a pathing entity."""
+"""Transient pathing state and the single active script on each entity."""
 from dataclasses import dataclass, field
 
 from engine.coroutine.game_coroutine import GameCoroutine
+from engine.utils_bits.bits import int32
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 
 
 @dataclass
 class PathingEntity:
+    # Input schedules against the current cycle, but cannot release a delay
+    # until the entity reaches its own main phase.
+    current_map_clock: int = field(default=-1, init=False, compare=False)
+    processed_map_clock: int = field(default=-1, init=False, compare=False)
+    delay: int = field(default=-(1 << 31), init=False, compare=False)
+    hidden: bool = field(default=False, init=False, compare=False)
     active_coroutine: GameCoroutine | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def is_visible(self) -> bool:
+        return not self.hidden
+
+    @property
+    def is_invisible(self) -> bool:
+        return self.hidden
+
+    @property
+    def is_delayed(self) -> bool:
+        return self.delay > self.processed_map_clock
+
+    @property
+    def is_not_delayed(self) -> bool:
+        return not self.is_delayed
 
     def destroy(self):
         cancel_active_coroutine(self)
+
+
+def delay(entity: PathingEntity, cycles: int = 1) -> None:
+    """Set the absolute deadline. Kotlin permits delay as both field and function."""
+    entity.delay = int32(entity.current_map_clock + cycles)
 
 
 def launch(entity, block, *, coroutine=None):

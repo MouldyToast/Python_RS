@@ -17,7 +17,7 @@ from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 
 SHARK, NOTE, COINS = 385, 386, 995
 LOCKS = bank_transactions.VARP_BANK_LOCKED_SLOTS
@@ -62,7 +62,7 @@ class BankSlotLocksTests(unittest.TestCase):
             if_set_events=self.effects.grant, if_close_sub=self.effects.close,
         ))
         self.enterContext(patch.object(bank_controls, "mes", self.effects.message))
-        self.enterContext(patch("engine.process.player_input_process._flush_varps", self.effects.flush))
+        self.enterContext(patch("api.game_process.player.player_input_process._flush_varps", self.effects.flush))
         self.enterContext(patch.object(script_dsl, "_resolver", None))
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)

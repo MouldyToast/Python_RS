@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.player.player import Player
 from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT, update_multiway_indicator
 from api.cache.cache_store import CacheStore
 from api.parsers.entity_defs import EntityDefs
@@ -61,11 +62,19 @@ class PackedClimbTests(unittest.TestCase):
         self.map_loader.load_area(x, z, 6)
         varps = Mock()
         varps.flush_changed.return_value = ()
-        return SimpleNamespace(username="tester", cur_x=x, cur_z=z, cur_level=plane,
-                               prev_x=x, prev_z=z, varps=varps, target_x=-1, target_z=-1,
-                               player_info_state=Mock(_known_face_entity=None),
-                               _collision_ref=self.world.collision, running=False,
-                               interaction=None, logged_in=True)
+        player = Player(username="tester", cur_x=x, cur_z=z, cur_level=plane,
+                        prev_x=x, prev_z=z, varps=varps)
+        player.player_info_state = Mock(_known_face_entity=None)
+        player._collision_ref = self.world.collision
+        player.logged_in = True
+        player.current_map_clock = player.processed_map_clock = 9
+        return player
+
+    @staticmethod
+    def _next_tick(player):
+        player.current_map_clock += 1
+        player.processed_map_clock = player.current_map_clock
+        process_queues(player)
 
     @staticmethod
     def _position(player):
@@ -89,7 +98,7 @@ class PackedClimbTests(unittest.TestCase):
             buf.p1(0)
         self.assertTrue(self.dispatcher.handle(player, opcode[0], buf.to_bytes()))
         self.assertIsNotNone(player.interaction)
-        process_interaction(player, self.map_loader, self.bus, 9)
+        process_interaction(player, self.map_loader, self.bus, player.current_map_clock)
 
     def test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions(self):
         player = self._session(3105, 3162, 0)
@@ -102,7 +111,7 @@ class PackedClimbTests(unittest.TestCase):
         update_multiway_indicator(player)
         player.varps.set_varbit.assert_called_once_with(MULTIWAY_INDICATOR_VARBIT, 1)
 
-        process_queues(player)
+        self._next_tick(player)
         self.assertEqual(self._position(player), (3104, 9576, 0))
         update_multiway_indicator(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 0)
@@ -113,7 +122,7 @@ class PackedClimbTests(unittest.TestCase):
         self.map_loader.load_area(player.cur_x, player.cur_z, radius=80)
         self._click(player, 2148, 3103, 9576)
         player.player_info_state.set_sequence.assert_called_once_with(828, 0)
-        process_queues(player)
+        self._next_tick(player)
         self.assertEqual(self._position(player), (3105, 3162, 0))
         update_multiway_indicator(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 1)
@@ -135,7 +144,7 @@ class PackedClimbTests(unittest.TestCase):
         player.player_info_state.set_sequence.assert_not_called()
         answer(2)
         player.player_info_state.set_sequence.assert_called_once_with(827, 0)
-        process_queues(player)
+        self._next_tick(player)
         self.assertEqual(self._position(player), (3165, 3307, 0))
 
     def test_middle_floor_answer_is_cancelled_if_the_player_has_moved(self):
@@ -145,7 +154,7 @@ class PackedClimbTests(unittest.TestCase):
             answer = choice.call_args.args[3]
         player.cur_x += 1
         answer(1)
-        process_queues(player)
+        self._next_tick(player)
         self.assertEqual(self._position(player), (3166, 3307, 1))
         player.player_info_state.set_sequence.assert_not_called()
 

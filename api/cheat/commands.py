@@ -111,7 +111,7 @@ def cmd_exactmove(session, server, args):
     except ValueError:
         raise CommandError("Deltas/ticks must be integers.")
     from engine.game.movement import exact_move
-    from engine.game.player_queue import delay
+    from engine.game.entity.pathing_entity import delay
     sx, sz = session.cur_x, session.cur_z
     # Face along the dominant axis of travel.
     if abs(dx) >= abs(dz):

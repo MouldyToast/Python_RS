@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from engine.game.map_clock import MapClock
 from api.cache.cache_store import ArchiveIndex
 from engine.routefinder.collision_flags import LOC
 from engine.map.map_loader import GameMapLoader
@@ -145,7 +146,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
         cache.read_group.assert_called_once_with(5, group)
 
     async def test_login_aboard_first_observer_order(self):
-        from engine.process.player_login_process import PlayerLoginProcess
+        from api.game_process.player.player_login_process import PlayerLoginProcess
 
         sent = []
 
@@ -166,15 +167,16 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
 
         def board(player, **kwargs):
             from net.worldentity_info import seed_tracker
+            self.assertEqual(player.current_map_clock, 23)
             seed_tracker(player, 7, 3222 << 7, 3218 << 7, 0, 12)
             self.assertEqual(player.we_tracker.order, [])
             player.worldentity_ride = (7, 3222, 3218, 0)
             player.cur_x, player.cur_z, player.cur_level = 6435, 36, 1
             state._we_pending = (b"add", b"deck", 7, None, [])
 
-        process = PlayerLoginProcess({}, Mock(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
+        process = PlayerLoginProcess(MapClock(23), {}, Mock(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
                                      SimpleNamespace(defs={}), Mock(), Mock(), login, AsyncMock())
-        with patch("engine.process.player_login_process.send_login_packets", side_effect=board):
+        with patch("api.game_process.player.player_login_process.send_login_packets", side_effect=board):
             await process.add_player(session)
         self.assertEqual([op for op, _ in sent[:2]], [25, 114])
         self.assertEqual(decode_login(*sent[0])[0], (3222, 3218, 0))

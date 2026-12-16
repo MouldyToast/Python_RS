@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch, call
 
+from api.player.player import Player
 from api.locs import climb_links, loc_pairs, transport_connections
 from content.generic.locs import doors, ladders, transitions
 from engine.events.event_bus import EventBus
@@ -72,7 +73,7 @@ class LocationServicesTests(unittest.TestCase):
 
     def test_staircase_plugin_resolves_live_landing_through_climb_service(self):
         bus, script, _ = self.make_staircase()
-        player = SimpleNamespace(cur_x=3199, cur_z=3200, cur_level=0)
+        player = Player(cur_x=3199, cur_z=3200, cur_level=0)
         with patch.object(ladders, "telejump") as move:
             self.assertTrue(bus.publish("loc_op1", 900001, session=player,
                                         dispatcher=object(), info={"id": 900001, "x": 3200, "z": 3200}))
@@ -82,7 +83,7 @@ class LocationServicesTests(unittest.TestCase):
     def test_staircase_plugin_does_not_move_when_destination_is_removed(self):
         bus, _, placements = self.make_staircase()
         del placements[(3200, 3200, 1, 900002)]
-        player = SimpleNamespace(cur_x=3199, cur_z=3200, cur_level=0)
+        player = Player(cur_x=3199, cur_z=3200, cur_level=0)
         with patch.object(ladders, "telejump") as move:
             self.assertTrue(bus.publish("loc_op1", 900001, session=player,
                                         dispatcher=object(), info={"id": 900001, "x": 3200, "z": 3200}))

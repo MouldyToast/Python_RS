@@ -1,36 +1,12 @@
-"""Player login — rsmod/OpenRune LoginScript.kt + login handlers.
-
-Phase 3 of the game_server.py decomposition (decomposition_plan_v3.md).
-Two things live here, both moved verbatim from game_server.py:
-
-  * ``send_login_packets`` (module level) — the post-rebuild login
-    packet sequence: VARP_RESET, gameframe sub-interfaces, stats,
-    energy, player ops, music unlocks, quest-completion varps, and the
-    clientcode-varp learnings (1306/1107 explicitly after VARP_RESET,
-    RUNCLIENTSCRIPT 876). Its supporting constants (STAT_*, NUM_STATS,
-    MUSICMULTI_VARPS) moved with it; content code takes STAT_* from
-    api.stats.stats, not from here.
-
-  * ``PlayerLoginProcess`` — index allocation and ``add_player``: the
-    soft-kill of duplicate usernames (now via the logout process),
-    rebuild, persistent zone state, IF_OPENTOP,
-    gameframe/UI attach, combat init, login packets, initial tick, and
-    queued admission after the initial packets have drained.
-
-Collaborator callables keep their GameServer attribute names
-(``_send_rebuild_login``, ``_read_client_packets``) so the moved
-bodies stay byte-identical; ``_read_client_packets`` moves into the
-input process in Phase 4 and this constructor argument follows it.
-
-GameServer keeps delegating ``allocate_player_index``/``add_player``
-shims, so the login handshake path is unchanged.
-"""
+"""Prepare the login packet sequence and admit players after logout processing."""
 from net.session_output import send as send_packet
 from net import interface_output
 from net import script_codecs as script_packets
 import asyncio
 import logging
 from collections import deque
+
+from engine.game.map_clock import MapClock
 
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
@@ -293,7 +269,7 @@ def send_login_packets(session, bus=None, *, write=None):
     #
     # map_clock is the server tick counter; combat_level is the player's
     # combat level. Both are used by the orb regen timer scripts.
-    map_clock = getattr(session, "map_clock", 0)
+    map_clock = session.current_map_clock
     combat_level = getattr(session, "combat_level", 3)
 
     # PvP icons layout (script 385) — initialise PvP skull/level icons
@@ -350,10 +326,11 @@ class PlayerLoginProcess:
     add_player touches; the two callables keep their original names so
     the moved body is byte-identical (see module docstring)."""
 
-    def __init__(self, players, player_registry, bus, combat_system,
+    def __init__(self, map_clock: MapClock, players, player_registry, bus, combat_system,
                  gameframe, varbit_store, zone_processor, logout_process,
                  send_rebuild_login, read_client_packets,
                  account_loader=None):
+        self.map_clock = map_clock
         self._players = players           # live dict, owned by GameServer
         self.player_registry = player_registry
         self.account_loader = account_loader  # AccountLoader | None
@@ -494,6 +471,7 @@ class PlayerLoginProcess:
             self.account_loader.apply_entity(session, loaded_save)
 
         # Send full login packet sequence (interfaces, stats, energy, ops)
+        session.current_map_clock = self.map_clock.cycle
         send_login_packets(session, bus=self.bus, write=session.writer.write)
         await session.writer.drain()
 
@@ -621,6 +599,7 @@ class PlayerLoginProcess:
                 self.logout_process.queue_logout(session, reason="login_closed")
                 continue
 
+            session.current_map_clock = self.map_clock.cycle
             self.player_registry.register(session.player_index, session.player_info_state)
             session.fully_ready = True
             try:

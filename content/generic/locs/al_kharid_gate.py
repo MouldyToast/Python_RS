@@ -6,7 +6,8 @@ from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import INV_INVENTORY, get_inv, inv_has, inv_remove, inv_send
 from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, process_movement
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.entity.pathing_entity import delay
+from engine.game.player_queue import queue_action
 
 from api.locs.door_state import Loc
 
@@ -53,7 +54,7 @@ class AlKharidGate(PluginScript):
 
     def _can_cross(self, session, loc):
         combat = getattr(session, "combat", None)
-        if (is_delayed(session) or getattr(session, "force_walk_only", False)
+        if (session.is_delayed or getattr(session, "force_walk_only", False)
                 or (combat is not None and getattr(combat, "dying_ticks", -1) >= 0)):
             return False
         if (session.cur_level != loc.level or abs(session.cur_x - loc.x) > 1

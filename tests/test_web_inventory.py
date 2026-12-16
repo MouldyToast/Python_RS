@@ -6,6 +6,7 @@ import os
 import struct
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from api.player.player import Player
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from engine.plugin.scripts.script_context import script_context
@@ -19,7 +20,8 @@ from api.player_output.interfaces import IfEvent
 from net import interface_codecs, interface_output
 from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
 from api.player_output.output import _send_inv, _send_inv_partial
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.interaction_codecs_r243 import decode_oploct_v3
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf
@@ -34,7 +36,7 @@ class InventoryInputTests(TestCase):
     def test_native_input_rechecks_item_after_the_packet_was_queued(self):
         inventory = [(1323, 1)]
         session = SimpleNamespace(username="test", invs={93: inventory})
-        dispatcher = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), None, None, None)
+        dispatcher = PlayerInputProcess(MapClock(), Mock(), Mock(handles=lambda opcode: False), None, None, None)
         dispatcher._handle_if_button = Mock()
         payload = struct.pack(">IHHB", 149 << 16, 0, 1323, 3)
         dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)
@@ -47,11 +49,11 @@ class InventoryInputTests(TestCase):
     @patch("api.player_output.output._send_inv")
     def test_native_drag_rechecks_source_and_target_then_resends_snapshot(self, send_inv):
         inventory = [(1323, 1), (995, 700)]
-        session = SimpleNamespace(username="test", invs={93: inventory}, varps=Mock(flush_changed=lambda: ()))
+        session = Player(username="test", invs={93: inventory}, varps=Mock(flush_changed=lambda: ()))
         bus = EventBus()
         HeldOpScript(bus, Mock(), ProtectedAccessLauncher()).startup(script_context(bus))
         self.enterContext(patch("api.player_output.ui_api.if_close"))
-        dispatcher = PlayerInputProcess(None, None, bus, None, None)
+        dispatcher = PlayerInputProcess(MapClock(), None, None, bus, None, None)
         fields = {
             "sel_interface": 149, "sel_component": 0, "sel_sub": 0, "sel_obj": 1323,
             "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 1, "tgt_obj": -1,
@@ -66,7 +68,7 @@ class InventoryInputTests(TestCase):
         inventory = [(13280, 1)]
         session = SimpleNamespace(invs={93: inventory})
         bus = Mock()
-        dispatcher = PlayerInputProcess(None, None, bus, None, None)
+        dispatcher = PlayerInputProcess(MapClock(), None, None, bus, None, None)
         info = {"interface_id": 149, "component_id": 0, "sub": 0,
                 "obj": 13280, "op": 6, "subop": 3}
         dispatcher._handle_if_subop(session, info)

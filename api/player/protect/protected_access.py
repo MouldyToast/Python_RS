@@ -2,8 +2,8 @@
 from api.config.refs import components
 from api.player.input.resume_pause_button_input import ResumePauseButtonInput
 from api.player_output import ui_api
+from engine.game.entity.pathing_entity import delay
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
-from engine.game.player_queue import is_delayed
 from net.interface_codecs import pack_combined
 
 
@@ -13,9 +13,18 @@ class ProtectedAccess:
         self.coroutine = coroutine
 
     def _check_access(self, target, modal):
-        if (is_delayed(self.player) or self.player.active_coroutine is not self.coroutine
+        if (self.player.is_delayed or self.player.active_coroutine is not self.coroutine
                 or self.player.ui.modals.get(target) != modal):
             raise ProtectedAccessLostException()
+
+    def delay(self, cycles: int = 1):
+        if cycles <= 0:
+            raise ValueError("cycles must be greater than 0")
+        target = pack_combined(*ui_api.translate_target(self.player, *ui_api.MAINMODAL))
+        modal = self.player.ui.modals.get(target)
+        delay(self.player, cycles)
+        yield from self.coroutine.pause(lambda: self.player.is_not_delayed)
+        self._check_access(target, modal)
 
     def pause_button(self):
         target = pack_combined(*ui_api.translate_target(self.player, *ui_api.MAINMODAL))

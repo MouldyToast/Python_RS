@@ -8,7 +8,7 @@ from api.mechanics.toxins.player_poison import try_venom
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import _send_proj_anim, _synth_sound
 from engine.game.movement import clear_route, exact_move
-from engine.game.player_queue import delay
+from engine.game.entity.pathing_entity import delay
 from engine.routefinder.line_validator import has_line_of_sight, has_line_of_walk
 
 from .rotations import ROTATIONS, ROTATION_PHASES

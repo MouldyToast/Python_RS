@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 from api.social import social
 from engine.packet_handler_registry import PacketHandlerRegistry
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.player_info import PlayerInfoState
 
 
@@ -24,7 +25,7 @@ class SocialPackets(TestCase):
                                    packet_writer=SimpleNamespace(send_raw=record))
 
         self.sender, self.target = player("A"), player("Bob")
-        self.inputs = PlayerInputProcess(None, Mock(handles=lambda _: False), None, None, None,
+        self.inputs = PlayerInputProcess(MapClock(), None, Mock(handles=lambda _: False), None, None, None,
                                          players_dict={1: self.sender, 2: self.target},
                                          packet_registry=self.registry)
 

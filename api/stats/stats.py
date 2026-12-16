@@ -9,7 +9,7 @@ api/stats (PlayerSkillXP) + PlayerAttackManager.giveCombatXp.
 
 SKILL FRAMEWORK CHANGE: this file is now the single source of truth for
 all 24 stat ids. The duplicate literal block that lived in
-engine/process/player_login_process.py has been removed in favour of
+api/game_process/player/player_login_process.py has been removed in favour of
 importing from here. The ids were verified against osrs-dumps
 symbols/stat.sym and rsmod .data/symbols/stat.sym — attack=0 ..
 sailing=23, exact order match, so the move carries no renumbering risk.

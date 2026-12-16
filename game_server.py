@@ -28,10 +28,10 @@ from engine.game.movement import process_movement, sync_run_varp_login, _sync_ru
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
-from engine.process.player_login_process import PlayerLoginProcess, send_login_packets
+from api.game_process.player.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from engine.process.player_input_process import PlayerInputProcess, send_message_game
-from engine.process.player_main_process import PlayerMainProcess
+from api.game_process.player.player_input_process import PlayerInputProcess, send_message_game
+from api.game_process.player.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from api.game_process.player.player_post_tick_process import PlayerPostTickProcess
 from api.music.music_system import MusicSystem
@@ -69,13 +69,6 @@ logger = logging.getLogger("rsprox.gameserver")
 # setup_logging() shows JS5 detail while rsprox.gameserver stays at INFO.
 js5_logger = logging.getLogger("rsprox.gameserver.js5")
 
-
-# ---------------------------------------------------------------------------
-# Login packet sequence + STAT_*/NUM_STATS/MUSICMULTI_VARPS moved to
-# engine/process/player_login_process.py (rsmod LoginScript.kt).
-# send_login_packets is re-imported above for any legacy references;
-# content code takes STAT_* from api.stats.stats as before.
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # JS5 response encoding
@@ -235,7 +228,16 @@ class PlayerSession:
         "music_track", "music_ticks", "music_region", "combat",
         "_path", "_route", "alchemy_pending", "pending_count_input",
         "regen_clock", "interaction", "active_coroutine",
+        "current_map_clock", "processed_map_clock", "delay", "hidden", "pending_shutdown",
     ))
+
+    @property
+    def is_delayed(self):
+        return self.player.is_delayed
+
+    @property
+    def is_not_delayed(self):
+        return self.player.is_not_delayed
 
     def _ensure_player(self):
         p = self.__dict__.get("player")
@@ -768,6 +770,7 @@ class GameServer:
             bus=self.bus,
         )
         self.input_process = PlayerInputProcess(
+            map_clock=self.map_clock,
             comp_names=self.comp_names,
             interactions=self.interactions,
             bus=self.bus,
@@ -781,6 +784,7 @@ class GameServer:
         # add_player's two hooks restore the entity + varps.
         from api.account.loader.account_loader import AccountLoader
         self.login_process = PlayerLoginProcess(
+            map_clock=self.map_clock,
             players=self._players,
             player_registry=self.player_registry,
             bus=self.bus,
@@ -995,6 +999,7 @@ class GameServer:
         # Per-player tick processors (Phase 4)
         self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader, self.region_repo.registry)
         self.main_process = PlayerMainProcess(
+            map_clock=self.map_clock,
             bus=self.bus,
             combat_system=self.combat_system,
             map_loader=self.map_loader,
@@ -1065,7 +1070,7 @@ class GameServer:
         logger.info(f"  REBUILD first 16 bytes: {packet[:16].hex()}")
 
     # Client read loop + packet handlers moved to
-    # engine/process/player_input_process.py; _send_message_game is
+    # api/game_process/player/player_input_process.py; _send_message_game is
     # module-level send_message_game there. The seven _music* methods
     # moved to MusicSystem in api/music/music_system.py. (Phase 4)
 
@@ -1101,7 +1106,7 @@ class GameServer:
     def tick(self) -> int:
         return self.map_clock.cycle
 
-    # _process_tick_logic moved to engine/process/player_main_process.py
+    # _process_tick_logic moved to api/game_process/player/player_main_process.py
     # Build-area transitions run in PlayerPostTickProcess.
 
     # _process_tick_encode moved to engine/process/

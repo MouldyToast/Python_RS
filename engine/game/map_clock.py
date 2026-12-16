@@ -1,11 +1,9 @@
 from dataclasses import dataclass
 
+from engine.utils_bits.bits import int32
+
 
 _MAX_INT = (1 << 31) - 1
-
-
-def _int32(value: int) -> int:
-    return (value + (1 << 31)) % (1 << 32) - (1 << 31)
 
 
 @dataclass(slots=True, eq=False)
@@ -22,10 +20,10 @@ class MapClock:
         return -remainder if self.cycle < 0 else remainder
 
     def __add__(self, cycles: int) -> int:
-        return _int32(min(self.cycle + cycles, _MAX_INT))
+        return int32(min(self.cycle + cycles, _MAX_INT))
 
     def __sub__(self, cycles: int) -> int:
-        return _int32(self.cycle - cycles)
+        return int32(self.cycle - cycles)
 
     def __lt__(self, value: int) -> bool:
         return self.cycle < value

@@ -32,7 +32,8 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import queue_action, delay
+from engine.game.entity.pathing_entity import delay
+from engine.game.player_queue import queue_action
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.placement_edit import PlacementEdit

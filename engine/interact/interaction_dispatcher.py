@@ -67,8 +67,7 @@ class InteractionDispatcher:
         if packet is None:
             return False
 
-        from engine.game.player_queue import is_delayed
-        if is_delayed(session):
+        if session.is_delayed:
             return True
 
         info = packet.decode(payload)

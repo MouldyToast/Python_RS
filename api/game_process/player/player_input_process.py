@@ -3,6 +3,8 @@ import asyncio
 import logging
 from collections import deque
 
+from engine.game.map_clock import MapClock
+
 from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
@@ -25,9 +27,10 @@ class PlayerInputProcess:
     Collaborator names match the GameServer attribute names so the
     moved bodies stay byte-identical."""
 
-    def __init__(self, comp_names, interactions, bus, dumps_loader,
+    def __init__(self, map_clock: MapClock, comp_names, interactions, bus, dumps_loader,
                  logout_process, players_dict=None, packet_registry=None,
                  client_cheat_handler=None):
+        self.map_clock = map_clock
         self.client_cheat_handler = client_cheat_handler
         self.comp_names = comp_names
         self._players_dict = players_dict if players_dict is not None else {}
@@ -43,6 +46,7 @@ class PlayerInputProcess:
 
     def process(self, session):
         """Snapshot previous coordinates and process this cycle's input in order."""
+        session.current_map_clock = self.map_clock.cycle
         session.prev_x = session.cur_x
         session.prev_z = session.cur_z
 
@@ -215,9 +219,8 @@ class PlayerInputProcess:
             _flush_varps(session)
 
     def _handle_move_click(self, session, payload, packet_name, message_type):
-        from engine.game.player_queue import is_delayed
         _boat = getattr(session, "sailing_boat", None)
-        if is_delayed(session) or (_boat is not None and _boat.at_helm):
+        if session.is_delayed or (_boat is not None and _boat.at_helm):
             # rsmod MoveGameClickHandler: walk clicks are dropped
             # while the player is delayed (agility obstacles etc.)
             # and the minimap flag is cleared. SL3 deck-walk gate:

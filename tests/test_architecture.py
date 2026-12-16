@@ -105,7 +105,7 @@ BASELINE = {
     "engine/plugin/scan/plugin_classpath_scan.py": Counter({
         ('dynamic', '<computed>'): 2,
     }),
-    "engine/process/player_input_process.py": Counter({
+    "api/game_process/player/player_input_process.py": Counter({
         ('runtime', 'content.interfaces.welcome_screen'): 1,
     }),
     "game_server.py": Counter({

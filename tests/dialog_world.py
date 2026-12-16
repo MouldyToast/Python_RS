@@ -10,7 +10,8 @@ from engine.events.event_bus import EventBus
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.plugin.scripts.script_context import script_context
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.client_encoders import resume_pause_button
 
 
@@ -20,7 +21,7 @@ class World:
         self.packets = PacketHandlerRegistry()
         self.players = {}
         self.launcher = ProtectedAccessLauncher()
-        self.input = PlayerInputProcess(None, NS(handles=lambda _: False), self.bus,
+        self.input = PlayerInputProcess(MapClock(), None, NS(handles=lambda _: False), self.bus,
                                         None, None, self.players, self.packets)
         DialogsPlugin(self.packets).startup(script_context(self.bus))
 

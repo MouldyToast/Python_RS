@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from content.interfaces import worldmap
 from engine.packet_handler_registry import PacketHandlerRegistry
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.huffman import HuffmanCodec
 from net.input_codecs import decode_message_public, decode_teleport
 from net.native_client_r243 import NativeClientR243
@@ -23,7 +24,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
         self.commands = CheatCommandMap()
         self.action = Mock()
         self.commands["test"] = CheatHandler("test", self.action, self, "test")
-        self.process = PlayerInputProcess(None, Mock(handles=lambda op: False), None, None,
+        self.process = PlayerInputProcess(MapClock(), None, Mock(handles=lambda op: False), None, None,
                                           None, packet_registry=registry, client_cheat_handler=ClientCheatHandler(self.commands))
         self.session = SimpleNamespace(username="test", cur_x=3200, cur_z=3201,
                                        cur_level=0, player_info_state=Mock())

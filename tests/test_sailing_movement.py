@@ -153,7 +153,7 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         record = BoatRecord(1, boat, rider, None, 0, 1, 1, b"", b"", Mock())
         record.guests.add(guest)
 
-        async def player_main(session, tick):
+        async def player_main(session):
             if session is rider:
                 boat.target_speed = 128
                 boat.acceleration = 128

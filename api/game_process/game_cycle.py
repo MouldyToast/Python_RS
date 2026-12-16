@@ -103,8 +103,9 @@ class GameCycle:
             if not session.logged_in:
                 continue
             try:
-                await self.main_process.process(session, self.map_clock.cycle)
+                await self.main_process.process(session)
             except Exception:
+                self.logout_process.queue_logout(session, reason="main_error")
                 logger.exception("Tick logic error for %s", session.username)
 
         active = [session for session in active if session.logged_in]

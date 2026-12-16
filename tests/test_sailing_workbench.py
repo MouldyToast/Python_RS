@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
+from api.player.player import Player
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.cache.cache_store import CacheStore
 from api.config import refs
@@ -40,11 +41,13 @@ class WorkbenchTests(TestCase):
         self.bus = EventBus()
         self.plugin = wb.SailingWorkbenchPlugin(ProtectedAccessLauncher())
         self.plugin.startup(script_context(self.bus), self.server)
-        self.session = SimpleNamespace(
+        self.session = Player(
             username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
-            ui=InterfaceState(), logged_in=True, player_index=1,
+            player_index=1,
             varps=Mock(flush_changed=lambda: ()), cur_x=100, cur_z=200, combat=Mock(),
         )
+        self.session.ui = InterfaceState()
+        self.session.logged_in = True
         self.inv = get_inv(self.session, INV_INVENTORY)
         self.worn = get_inv(self.session, INV_WORN)
         self.worn[3] = (25644, 1)

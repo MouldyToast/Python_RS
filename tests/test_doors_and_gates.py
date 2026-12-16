@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from api.player.player import Player
 import unittest
 from unittest.mock import Mock, patch
 
@@ -119,10 +120,11 @@ class DoorAndGateTests(unittest.TestCase):
         varps = Mock()
         varps.get_varp.return_value = stage
         varps.flush_changed.return_value = ()
-        return SimpleNamespace(username="tester", cur_x=x, cur_z=z, prev_x=x, prev_z=z, cur_level=0,
-                               varps=varps, invs={}, player_info_state=Mock(_known_face_entity=None),
-                               running=False, target_x=-1, target_z=-1, interaction=None,
-                               _collision_ref=self.world.collision)
+        player = Player(username="tester", cur_x=x, cur_z=z, prev_x=x, prev_z=z, varps=varps)
+        player.player_info_state = Mock(_known_face_entity=None)
+        player._collision_ref = self.world.collision
+        player.current_map_clock = player.processed_map_clock = 9
+        return player
 
     def click(self, session, loc, op=1, *, visible_id=None, operate=True):
         session.prev_x, session.prev_z = session.cur_x, session.cur_z
@@ -352,6 +354,7 @@ class DoorAndGateTests(unittest.TestCase):
             own.call_args.args[2]()
         self.assertEqual(player.cur_x, south.x - 1)
         self.assertEqual(inv_count(bag, 995), 4)
+        player.current_map_clock = player.processed_map_clock = 10
         process_queues(player)
         process_interaction(player, self.map_loader, self.bus, 10)
         self.assertEqual(player.cur_x, south.x)

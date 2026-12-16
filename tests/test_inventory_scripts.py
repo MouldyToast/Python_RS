@@ -1,15 +1,17 @@
 """Exercise inventory overlays through the same module and scan as GameServer."""
 import unittest
 from types import SimpleNamespace
+from api.player.player import Player
 from unittest.mock import Mock, patch
 
 from api.inv_plugin.worn_op_script import WornOpScript
 from api.player.interact.held_interactions import HeldInteractions
 from api.player.interact.worn_interactions import WornInteractions
 from engine.events.event_bus import EventBus
-from engine.game.player_queue import delay
+from engine.game.entity.pathing_entity import delay
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
-from engine.process.player_input_process import PlayerInputProcess
+from engine.game.map_clock import MapClock
+from api.game_process.player.player_input_process import PlayerInputProcess
 from server.app.game_server_module import GameServerModule
 from server.shared.loader.plugin_script_loader import PluginScriptLoader
 
@@ -19,13 +21,14 @@ class InventoryScriptsTest(unittest.TestCase):
         self.scan = PluginClasspathScan("api.inv_plugin")
         self.close = self.enterContext(patch("api.player_output.ui_api.if_close"))
         self.resend = self.enterContext(patch("api.player_output.output._send_inv"))
-        self.player = SimpleNamespace(
+        self.player = Player(
             username="test", invs={93: [(1323, 1), None]}, worn=[None] * 3 + [(1323, 1)],
-            varps=Mock(flush_changed=lambda: ()), interaction=object(), follow_target=object(),
+            varps=Mock(flush_changed=lambda: ()), interaction=object(),
         )
+        self.player.follow_target = object()
         self.world = self.make_world()
         self.bus = self.world.get(EventBus)
-        self.inputs = PlayerInputProcess(None, None, self.bus, None, None)
+        self.inputs = PlayerInputProcess(MapClock(), None, None, self.bus, None, None)
 
     def make_world(self):
         definitions = SimpleNamespace(enums={2775: {"values": {3: "weapon"}}},

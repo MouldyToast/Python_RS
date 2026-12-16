@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
+from api.player.player import Player
 from api.player.events.engine_queue_events import EngineQueueEvents
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.script_advanced.engine_queue_script_event_extensions import on_engine_queue
@@ -76,7 +77,7 @@ class EventBusTests(TestCase):
         injector = graph()
         bus = injector.get(EventBus)
         launcher = injector.get(ProtectedAccessLauncher)
-        player = SimpleNamespace()
+        player = Player()
         seen = []
 
         def answer(access, event):

@@ -39,7 +39,7 @@ def setup_logging():
         datefmt="%H:%M:%S",
     )
     # Component clicks are logged at DEBUG in
-    # engine/process/player_input_process.py (:181 IF_BUTTON,
+    # api/game_process/player/player_input_process.py (:181 IF_BUTTON,
     # :186 IF_BUTTONX). Raise just that logger so button packets are
     # visible without the per-tick noise a global DEBUG produces.
     # Temporary — for the interface-134 settings experiment.

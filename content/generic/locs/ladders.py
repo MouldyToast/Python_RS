@@ -4,7 +4,8 @@ from api.player_output.dialogs import choice_dialog
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import clear_route, telejump
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.entity.pathing_entity import delay
+from engine.game.player_queue import queue_action
 
 from api.locs.climb_links import (
     CLIMB_MESSAGES, CLIMB_NAMES, DOWN, DOWN_OPTIONS, UP, UP_OPTIONS, ClimbLinks,
@@ -26,7 +27,7 @@ def _position(session):
 
 def _can_climb(session):
     combat = getattr(session, "combat", None)
-    return (getattr(session, "logged_in", True) and not is_delayed(session)
+    return (getattr(session, "logged_in", True) and not session.is_delayed
             and (combat is None or getattr(combat, "dying_ticks", -1) < 0))
 
 

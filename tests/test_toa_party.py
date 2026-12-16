@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from typing import Callable
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -37,8 +36,10 @@ class World:
         self.manager = injector.get(ToaPartyManager)
 
     def login(self, index, name):
-        player = SimpleNamespace(username=name, player_index=index, logged_in=True,
-                                 ui=InterfaceState(), varps=Mock(), stats=[(90, 0)] * 24, open_modal_ifaces=[])
+        player = Player(username=name, player_index=index, varps=Mock(), stats=[(90, 0)] * 24)
+        player.ui = InterfaceState()
+        player.logged_in = True
+        player.open_modal_ifaces = []
         player.varps.flush_changed.return_value = []
         self.players[index] = player
         self.bus.publish_unbound("player_login", session=player)

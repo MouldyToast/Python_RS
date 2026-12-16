@@ -16,7 +16,7 @@ from content.interfaces import welcome_screen
 from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
 from engine.game.inv import INV_INVENTORY, Inv
-from engine.process.player_login_process import send_login_packets
+from api.game_process.player.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
 from net.browser_widget_actions import BrowserWidgetActions
 from net.protocol_defs_r243 import ClientProt, ServerProt

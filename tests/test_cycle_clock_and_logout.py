@@ -30,8 +30,8 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             if session is leaving:
                 logout.queue_logout(session, reason="test")
 
-        async def player_main(session, tick):
-            events.append(("player_main", session.username, tick))
+        async def player_main(session):
+            events.append(("player_main", session.username, cycle.map_clock.cycle))
 
         async def player_post_tick(active, tick, npc_updates):
             events.append(("player_post", [player.username for player in active], tick))
@@ -77,8 +77,8 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         player = SimpleNamespace(logged_in=True, fully_ready=True)
         npc_world = Mock(process_tick=lambda: events.append(("npc", cycle.map_clock.cycle)))
 
-        async def player_main(session, tick):
-            events.append(("player", tick))
+        async def player_main(session):
+            events.append(("player", cycle.map_clock.cycle))
 
         cycle = GameCycle(
             MapClock(),

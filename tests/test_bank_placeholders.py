@@ -20,7 +20,7 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net import interface_output, script_codecs
 from net.protocol import encode_if_open_sub, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full

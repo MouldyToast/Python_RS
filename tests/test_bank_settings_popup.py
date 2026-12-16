@@ -19,7 +19,7 @@ from content.interfaces.bank import bank, bank_side_ops, deposit_box, group_stor
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.process.player_input_process import PlayerInputProcess
+from api.game_process.player.player_input_process import PlayerInputProcess
 from net.protocol import encode_varp
 
 COINS = (995, 17)
