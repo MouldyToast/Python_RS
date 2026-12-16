@@ -17,6 +17,7 @@ Runs four player phases after world post-tick:
                                    delta computation
 
 """
+from api.game_process.game_lifecycle import GameLifecycle
 from net.session_output import send as send_packet
 import logging
 
@@ -43,7 +44,7 @@ class PlayerPostTickProcess:
     async def process(self, active, tick, npc_updates):
         self.update_protocol_info(active)
         if self.bus is not None:
-            self.bus.publish_unbound("update_info", tick=tick)
+            self.bus.publish(GameLifecycle.UpdateInfo())
         await self.process_post_tick(active, tick, npc_updates)
         self.clean_up_pending_updates(active)
         self.finalize_post_tick()

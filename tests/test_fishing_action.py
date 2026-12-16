@@ -15,7 +15,8 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv, inv_count
 from engine.game.movement import force_walk
 from engine.game.teleport import standard_teleport
-from engine.game_cycle import GameCycle
+from engine.game.map_clock import MapClock
+from api.game_process.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -69,6 +70,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
             self.bus, Mock(), Mock(find_path=lambda *args, **kw: ()), Mock(),
         )
         self.cycle = GameCycle(
+            MapClock(),
             npc_world, Mock(), self.logout, player_input, player_main,
             Mock(process=AsyncMock()), self.players,
         )
@@ -79,7 +81,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
             "stat_random", side_effect=self.record_roll,
         )
         self.start_patch("_play_player_anim", side_effect=lambda _s, _st, anim, **_:
-                         self.animations.append((self.cycle.tick, anim)))
+                         self.animations.append((self.cycle.map_clock.cycle, anim)))
         self.start_patch("mes", side_effect=lambda _s, message:
                          self.messages.append(message))
         self.xp = self.start_patch("stat_advance")
@@ -115,7 +117,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         return player
 
     def record_roll(self, *_):
-        self.rolls.append(self.cycle.tick)
+        self.rolls.append(self.cycle.map_clock.cycle)
         return True
 
     def click_spot(self, op=1):
@@ -133,8 +135,8 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.player.incoming_packets.append((prot[0], bytes(payload.data[:payload.pos])))
 
     async def advance(self, until):
-        while self.cycle.tick < until:
-            await self.cycle.run_cycle()
+        while self.cycle.map_clock.cycle < until:
+            await self.cycle.tick()
 
     async def test_cast_roll_and_replay_keep_independent_deadlines(self):
         self.click_spot()

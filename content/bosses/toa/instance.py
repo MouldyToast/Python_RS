@@ -21,6 +21,7 @@ from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings
 from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_manager import InstanceManager
+from engine.game.map_clock import MapClock
 from content.raids.toa.party.toa_party_manager import ToaPartyManager
 from content.bosses.toa import toa_scaling
 from content.bosses.toa import toa_mechanics
@@ -468,8 +469,8 @@ class ToaInstanceScript(InstanceScript):
         )
 
     def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry,
-                 parties: ToaPartyManager):
-        super().__init__(manager, registry)
+                 parties: ToaPartyManager, world_clock: MapClock):
+        super().__init__(manager, registry, world_clock)
         self.parties = parties
 
     def configure(self, bus):
@@ -575,15 +576,15 @@ class ToaInstanceScript(InstanceScript):
             # --- Solo: unchanged behavior + solo HUD ---
             owned = mgr.session_owned_by(self.key, mgr._pid(player))
             if owned is not None:
-                result = mgr.join(player, owned, self._tick(),
+                result = mgr.join(player, owned, self.world_clock.cycle,
                                   force_access=True)
             else:
-                result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
+                result = mgr.create(player, self.key, self.registry.get(self.key), self.world_clock.cycle)
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
                 self.parties.open_raid_hud(
                     player,
-                    elapsed_ticks=result[1].elapsed_ticks(self._tick()))
+                    elapsed_ticks=result[1].elapsed_ticks(self.world_clock.cycle))
                 raid = self._raids.get(result[1].id)
                 if raid is not None:
                     self.manager._mes(player,
@@ -593,14 +594,14 @@ class ToaInstanceScript(InstanceScript):
 
         if player is party.leader and not party.inside_raid:
             # --- Leader: create, then pull in all online members ---
-            result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
+            result = mgr.create(player, self.key, self.registry.get(self.key), self.world_clock.cycle)
             if result[0] == "failed":
                 mgr._mes(player, result[1])
                 return
             _, inst_session, _ = result
             self.complete_instance_entry(player, result)
             self.parties.set_party_entered(party, inst_session.id)      # Step Inside Now!
-            elapsed = inst_session.elapsed_ticks(self._tick())
+            elapsed = inst_session.elapsed_ticks(self.world_clock.cycle)
             self.parties.open_raid_hud(player, party, elapsed_ticks=elapsed)
             raid = self._raids.get(inst_session.id)
             if raid is not None:
@@ -617,7 +618,7 @@ class ToaInstanceScript(InstanceScript):
                 if member is player or not self.parties.is_live(member):
                     continue
                 join_result = mgr.join(member, inst_session,
-                                       self._tick(), force_access=True)
+                                       self.world_clock.cycle, force_access=True)
                 self.complete_instance_entry(member, join_result)
                 if join_result[0] != "failed":
                     self.parties.open_raid_hud(member, party,
@@ -628,14 +629,14 @@ class ToaInstanceScript(InstanceScript):
             if leader_session is None:
                 mgr._mes(player, "Your party leader has not entered yet.")
                 return
-            result = mgr.join(player, leader_session, self._tick(),
+            result = mgr.join(player, leader_session, self.world_clock.cycle,
                               force_access=True)
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
                 self.parties.open_raid_hud(
                     player, party,
                     elapsed_ticks=leader_session.elapsed_ticks(
-                        self._tick()))
+                        self.world_clock.cycle))
 
     # ------------------------------------------------------------------
     # Raid state lifecycle
@@ -775,7 +776,7 @@ class ToaInstanceScript(InstanceScript):
             # Start the raid timer on first path entry
             # Source: TOAManager.enter() lines 260-265
             if raid.start_tick == 0:
-                raid.start_tick = self._tick()
+                raid.start_tick = self.world_clock.cycle
                 if raid.time_limit_minutes != -1:
                     for p in self.manager._players_in(inst_session):
                         self.manager._mes(p,
@@ -926,7 +927,7 @@ class ToaInstanceScript(InstanceScript):
                 if pick != 1:
                     return
                 name = toa_mechanics.challenge_name_barrier(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(), name)
+                toa_mechanics.start_room(room, raid, self.world_clock.cycle, name)
                 for p in self.manager._players_in(inst_session):
                     self.manager._mes(p,
                         f"Challenge started: {name}")
@@ -1007,7 +1008,7 @@ class ToaInstanceScript(InstanceScript):
             ix, iz = region.to_instance(sx, sz)
             get_ground_objs().spawn_and_send(
                 players, CRONDIS_CONTAINER, 1, ix, iz,
-                despawn_ticks=-1, tick=self._tick())
+                despawn_ticks=-1, tick=self.world_clock.cycle)
         # Retract the spears: 45416's model is the EXTENDED spear and
         # it's a static map loc — DEL them here, ADD+anim per volley.
         self._hide_trap_spears(session, rs)
@@ -1495,7 +1496,7 @@ class ToaInstanceScript(InstanceScript):
             # Start the room lifecycle if not yet started
             if room.stage == toa_scaling.EncounterStage.NOT_STARTED:
                 name = toa_mechanics.challenge_name_crystal(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(),
+                toa_mechanics.start_room(room, raid, self.world_clock.cycle,
                                           name)
                 for p in self.manager._players_in(inst_session):
                     self.manager._mes(p,
@@ -1772,7 +1773,7 @@ class ToaInstanceScript(InstanceScript):
         rs["special_tick"] = tick_no
 
         # Pause auto-attacks during the special
-        zebak.action_delay = self._tick() + 200
+        zebak.action_delay = self.world_clock.cycle + 200
 
         if kind == SPECIAL_GREAT_ROAR:
             self._start_great_roar(session, rs, zebak, tail, tick_no)
@@ -2507,7 +2508,7 @@ class ToaInstanceScript(InstanceScript):
     def _do_complete_room(self, session, raid, room):
         """Drive the complete_room lifecycle + all per-player effects.
         Source: TOARaidArea.completeRoom()."""
-        info = toa_mechanics.complete_room(room, raid, self._tick())
+        info = toa_mechanics.complete_room(room, raid, self.world_clock.cycle)
 
         # Spawn Osmumten teleport NPC (boss rooms only)
         spawn_data = toa_mechanics.osmumten_spawn_data(room.room_key)

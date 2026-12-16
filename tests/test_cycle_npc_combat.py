@@ -16,7 +16,8 @@ from api.mechanics.toxins.npc_burns import NpcBurns
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
 from engine.game.proj_types import PROJ_ARROW, proj_end_time, proj_hit_delay
-from engine.game_cycle import GameCycle
+from engine.game.map_clock import MapClock
+from api.game_process.game_cycle import GameCycle
 from engine.process.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
 
@@ -51,11 +52,12 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.player.combat.engaged_npcs.add(1)
         self.players = {1: self.player}
         self.cycle = GameCycle(
+            MapClock(),
             self.npc_world, Mock(), Mock(), Mock(),
             PlayerMainProcess(self.bus, self.combat, None, Mock()),
             Mock(process=AsyncMock()), self.players, bus=self.bus, combat_system=self.combat,
         )
-        self.cycle.tick = 100
+        self.cycle.map_clock.cycle = 100
         for name, kwargs in (
             ("worn_bonuses", {"return_value": defaultdict(int)}),
             ("_player_block_anim", {"return_value": 602}),
@@ -107,18 +109,18 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
 
         self.bus.subscribe_unbound("player_tick", player_timer)
         with (
-            patch("engine.game_cycle.process_controllers", side_effect=controller),
+            patch("api.game_process.game_cycle.process_controllers", side_effect=controller),
             patch("engine.interact.interaction_processor.process_interaction",
                   side_effect=interaction),
         ):
-            await self.cycle.run_cycle()
+            await self.cycle.tick()
             self.assertEqual(self.npc.render_sequence[1:], (600, 0))
             self.assertEqual(self.player.hp, 30)
             self.assertEqual([hit.land_tick for hit in self.player.combat.incoming_hits], [101])
             self.assertEqual(self.player.combat.player_retaliate_queue, [[1, 101]])
             self.assertEqual(self.player.player_info_state.set_sequence.call_args_list,
                              [call(602, 0), call(603, 0)])
-            await self.cycle.run_cycle()
+            await self.cycle.tick()
 
         self.assertEqual(events[:2], [("controller", 100, 600), ("player", 100, 600)])
         self.assertEqual(self.player.hp, 27)
@@ -132,10 +134,10 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(delay, 1)
 
         for _ in range(delay):
-            await self.cycle.run_cycle()
+            await self.cycle.tick()
             self.assertEqual(self.player.hp, 30)
         self.player.player_info_state.set_sequence.assert_called_once_with(602, end_time)
-        await self.cycle.run_cycle()
+        await self.cycle.tick()
         self.assertEqual(self.player.hp, 27)
 
     async def test_other_players_queued_hit_kills_before_npc_swing(self):
@@ -145,23 +147,23 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         sequences = []
         self.bus.subscribe_unbound("player_tick", lambda **_: sequences.append(self.npc.anim_id))
 
-        await self.cycle.run_cycle()
+        await self.cycle.tick()
         self.assertTrue(self.npc.dead)
         self.assertEqual(other.combat.deaths, [[self.npc, 2]])
         self.assertEqual(self.player.combat.incoming_hits, [])
         self.assertEqual(sequences, [601, 601])
         self.assertEqual(self.npc.anim_priority, 0)
 
-        await self.cycle.run_cycle()
+        await self.cycle.tick()
         self.assertIs(self.npc_world.get(1), self.npc)
-        await self.cycle.run_cycle()
+        await self.cycle.tick()
         self.assertIsNone(self.npc_world.get(1))
 
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110
-        with patch("engine.game_cycle.process_controllers",
+        with patch("api.game_process.game_cycle.process_controllers",
                    side_effect=lambda tick, bus: vorkath_impact(self.player, self.npc, 3, tick)):
-            await self.cycle.run_cycle()
+            await self.cycle.tick()
 
         self.assertEqual(self.player.hp, 27)
 
@@ -174,7 +176,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
             shown.append(self.npc.anim_id)
 
         self.bus.subscribe_unbound("player_tick", player_timer)
-        await self.cycle.run_cycle()
+        await self.cycle.tick()
         self.assertEqual(shown, [600])
         self.assertEqual(self.npc.anim_priority, 0)
         _play_npc_anim(other_state, self.npc, 603, ANIM_PRIO_ATTACK)
@@ -195,7 +197,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.bus.subscribe_unbound("player_tick", script._on_tick)
 
         with patch("api.cheat.bot._BOTS", [bot]), patch("api.cheat.bot._flavour"):
-            await self.cycle.run_cycle()
+            await self.cycle.tick()
 
         self.assertEqual(bot.player_info_state.method_calls[:3],
                          [call.clear_pending(), call.set_sequence(602, 0), call.prepare_tick()])

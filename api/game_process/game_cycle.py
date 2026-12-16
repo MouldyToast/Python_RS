@@ -4,6 +4,8 @@ import time
 import logging
 from typing import Optional
 
+from api.game_process.game_lifecycle import GameLifecycle
+from engine.game.map_clock import MapClock
 from engine.process.controller_main_process import process_controllers
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from engine.process.world_post_tick_process import WorldPostTickProcess
@@ -14,7 +16,7 @@ logger = logging.getLogger(__name__)
 class GameCycle:
     """Run the game phases in order for each cycle."""
 
-    def __init__(self, npc_world, loc_world, logout_process,
+    def __init__(self, map_clock: MapClock, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
                  players, login_process=None, bus=None, combat_system=None, *, boat_tick=None):
         self.npc_world = npc_world
@@ -31,7 +33,7 @@ class GameCycle:
             getattr(main_process, "map_loader", None), logout_process)
         self.post_tick_process = post_tick_process
         self._players = players          # live dict, owned by GameServer
-        self.tick: int = 0               # current mapClock — R3 combat vars
+        self.map_clock = map_clock
         self._running = False
         self._tick_task: Optional[asyncio.Task] = None
 
@@ -51,7 +53,7 @@ class GameCycle:
         deadline = time.monotonic()
         while self._running:
             deadline += 0.6
-            await self.run_cycle()
+            await self.tick()
 
             # Keep an absolute cadence, resynchronising after a full tick of lag.
             now = time.monotonic()
@@ -60,26 +62,26 @@ class GameCycle:
                 deadline = now
             await asyncio.sleep(max(0, sleep_time))
 
-    async def run_cycle(self):
+    async def tick(self):
         """Advance one production cycle without waiting for the scheduler."""
-        self.loc_world.begin_cycle(self.tick + 1)
         if self.bus is not None:
-            self.bus.publish_unbound("start_cycle", tick=self.tick)
+            self.bus.publish(GameLifecycle.StartCycle())
         active = await self._pre_tick()
-        self.tick += 1
+        self.map_clock.tick()
         if self.bus is not None:
-            self.bus.publish_unbound("late_cycle", tick=self.tick)
+            self.bus.publish(GameLifecycle.LateCycle())
         await self._post_tick(active)
         if self.bus is not None:
-            self.bus.publish_unbound("end_cycle", tick=self.tick)
+            self.bus.publish(GameLifecycle.EndCycle())
 
     async def _pre_tick(self):
+        self.loc_world.begin_cycle(self.map_clock + 1)
         active = [
             session for session in self._players.values()
             if session.logged_in and session.fully_ready
         ]
 
-        self.npc_world.pre_tick(self.tick)
+        self.npc_world.pre_tick(self.map_clock.cycle)
 
         # OpenRune runs the input phase for every player before NPC and player main.
         for session in active:
@@ -93,22 +95,22 @@ class GameCycle:
             if combatants and self.bus is not None:
                 self.bus.publish_unbound("npc_combat_participants",
                                          participants=combatants)
-            self.combat_system.process_npc_main(combatants, self.tick)
+            self.combat_system.process_npc_main(combatants, self.map_clock.cycle)
 
-        process_controllers(self.tick, self.bus)
+        process_controllers(self.map_clock.cycle, self.bus)
 
         for session in active:
             if not session.logged_in:
                 continue
             try:
-                await self.main_process.process(session, self.tick)
+                await self.main_process.process(session, self.map_clock.cycle)
             except Exception:
                 logger.exception("Tick logic error for %s", session.username)
 
         active = [session for session in active if session.logged_in]
         # Encode using each boat's post-movement pose.
         if self.boat_tick is not None:
-            self.boat_tick(active, self.tick)
+            self.boat_tick(active, self.map_clock.cycle)
         # Remove logged-out players from the registry before observer updates.
         self.logout_process.process()
         if self.login_process is not None:
@@ -116,5 +118,5 @@ class GameCycle:
         return [session for session in active if session.logged_in]
 
     async def _post_tick(self, active):
-        npc_updates = self.world_post_tick_process.process(active, self.tick)
-        await self.post_tick_process.process(active, self.tick, npc_updates)
+        npc_updates = self.world_post_tick_process.process(active, self.map_clock.cycle)
+        await self.post_tick_process.process(active, self.map_clock.cycle, npc_updates)

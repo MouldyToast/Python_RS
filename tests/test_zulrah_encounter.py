@@ -18,6 +18,7 @@ from content.bosses.vorkath import spec as vorkath_spec
 from content.bosses.zulrah import mechanics as zulrah_mechanics
 from content.bosses.zulrah import spec as zulrah_spec
 from content.bosses.zulrah.instance import LANDING, ZulrahInstanceScript
+from engine.game.map_clock import MapClock
 from engine.game.npc_world import NpcWorld
 
 
@@ -40,6 +41,7 @@ class Shrine:
         self.instance = SimpleNamespace(id=1, region=self.region)
         self.manager = Mock(spec=InstanceManager)
         self.manager._scheduled = []
+        self.manager.world_clock = MapClock()
         self.manager._tick.side_effect = lambda: self.tick
         self.manager.schedule.side_effect = lambda ticks, fn: InstanceManager.schedule(
             self.manager, ticks, fn
@@ -149,6 +151,7 @@ class Shrine:
 
     def step(self):
         self.tick += 1
+        self.manager.world_clock.tick()
         self.server.tick = self.tick
         self.npc.anim_id = None
         InstanceManager.process_controllers(self.manager, self.tick)
@@ -209,7 +212,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
 
             manager._telejump = Mock(side_effect=telejump)
-            script = ZulrahInstanceScript(Mock(), manager, Mock(), Mock(), shrine.registry, None, Mock())
+            script = ZulrahInstanceScript(Mock(), manager, Mock(), Mock(), shrine.registry, None, Mock(), manager.world_clock)
             script.configure(Mock())
             script.on_enter_object(shrine.player)
             shrine.step()

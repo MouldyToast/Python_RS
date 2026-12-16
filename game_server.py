@@ -25,14 +25,15 @@ from net.player_info import PlayerInfoState
 from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
-from engine.game_cycle import GameCycle
+from engine.game.map_clock import MapClock
+from api.game_process.game_cycle import GameCycle
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.process.player_login_process import PlayerLoginProcess, send_login_packets
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_input_process import PlayerInputProcess, send_message_game
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
-from engine.process.player_post_tick_process import PlayerPostTickProcess
+from api.game_process.player.player_post_tick_process import PlayerPostTickProcess
 from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
@@ -538,9 +539,7 @@ class GameServer:
         # Multi-player: shared registry for PLAYER_INFO encoding
         from net.player_registry import PlayerRegistry
         self.player_registry = PlayerRegistry()
-        # Tick loop — engine/game_cycle.py (GameCycle.kt). Created in
-        # start_tick_loop, once npc_world/loc_world exist. The mapClock
-        # lives on it; see the `tick` property below.
+        # The cycle starts after world construction and uses the injector’s MapClock.
         self.game_cycle: Optional[GameCycle] = None
 
         # Collision map — loads terrain + locs from cache
@@ -559,6 +558,7 @@ class GameServer:
         plugins = PluginClasspathScan()
         injector = GameServerModule.create_injector(self, plugins)
         self.bus = injector.get(EventBus)
+        self.map_clock = injector.get(MapClock)
         from api.repo.region.region_repository import RegionRepository
         self.region_repo = injector.get(RegionRepository)
 
@@ -1077,6 +1077,7 @@ class GameServer:
             from content.skills.sailing.sailing_helm import tick_helm
 
             self.game_cycle = GameCycle(
+                map_clock=self.map_clock,
                 npc_world=self.npc_world,
                 loc_world=self.loc_world,
                 logout_process=self.logout_process,
@@ -1098,8 +1099,7 @@ class GameServer:
 
     @property
     def tick(self) -> int:
-        """Current mapClock — R3 combat vars. Owned by GameCycle."""
-        return self.game_cycle.tick if self.game_cycle else 0
+        return self.map_clock.cycle
 
     # _process_tick_logic moved to engine/process/player_main_process.py
     # Build-area transitions run in PlayerPostTickProcess.

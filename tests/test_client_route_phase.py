@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
-from engine.game_cycle import GameCycle
+from engine.game.map_clock import MapClock
+from api.game_process.game_cycle import GameCycle
 from engine.process.player_input_process import PlayerInputProcess
 from net.protocol_defs_r243 import ClientProt
 
@@ -45,6 +46,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.ctrl_run)
 
         cycle = GameCycle(
+            MapClock(),
             npc_world=Mock(process_tick=lambda: calls.append("npc")),
             loc_world=Mock(), logout_process=logout,
             input_process=Mock(process=read_input),
@@ -58,7 +60,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             patch("api.player_output.ui_api.clear_pending_action"),
             patch("api.combat.combat_commons.cancel"),
         ):
-            await cycle.run_cycle()
+            await cycle.tick()
         logout.queue_logout.assert_not_called()
         self.assertEqual(calls, ["input", ("route", 3203, 3200), "npc", "player"])
 
@@ -78,15 +80,16 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         npc = world.get(1)
         input_process = Mock()
         cycle = GameCycle(
+            MapClock(),
             world, Mock(), Mock(), input_process, Mock(process=AsyncMock()),
             Mock(process=AsyncMock()), {1: player},
         )
-        await cycle.run_cycle()
+        await cycle.tick()
         input_process.process.side_effect = lambda session: world.despawn(npc, 1)
 
-        await cycle.run_cycle()
+        await cycle.tick()
         self.assertIsNone(world.get(1))
 
         input_process.process.side_effect = None
-        await cycle.run_cycle()
+        await cycle.tick()
         self.assertIs(world.get(1), npc)

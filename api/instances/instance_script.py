@@ -39,6 +39,7 @@ from abc import abstractmethod
 from engine.plugin.scripts.plugin_script import PluginScript
 from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_manager import InstanceManager
+from engine.game.map_clock import MapClock
 
 logger = logging.getLogger("rsprox.instances.script")
 
@@ -57,7 +58,8 @@ class InstanceScript(PluginScript):
     def build_spec():
         """Build the specification for this world."""
 
-    def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry):
+    def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry, world_clock: MapClock):
+        self.world_clock = world_clock
         self.registry = registry
         self.manager = manager
 
@@ -116,7 +118,7 @@ class InstanceScript(PluginScript):
             if session is None:
                 mgr._mes(player, "No instance available.")
                 return
-        result = mgr.join(player, session, self._tick(), force_access=True)
+        result = mgr.join(player, session, self.world_clock.cycle, force_access=True)
         self.complete_instance_entry(player, result)
 
     def default_instance_entry(self, player):
@@ -130,7 +132,7 @@ class InstanceScript(PluginScript):
         session = mgr.session_for_player(player)
         if session is None:
             return
-        x, z, level = mgr.leave(player, session, self._tick())
+        x, z, level = mgr.leave(player, session, self.world_clock.cycle)
         mgr._telejump(player, x, z, level)
 
     def complete_instance_entry(self, player, result):
@@ -166,7 +168,3 @@ class InstanceScript(PluginScript):
             plural = "" if count == 1 else "s"
             verb = "is" if count == 1 else "are"
             mgr._mes(player, f"There {verb} {count} player{plural} in the lair.")
-
-    # ------------------------------------------------------------------
-    def _tick(self):
-        return self.manager._tick()

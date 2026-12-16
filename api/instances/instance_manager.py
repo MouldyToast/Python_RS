@@ -1,13 +1,13 @@
 """Coordinate one world's instance allocation, occupants, NPCs and timers."""
 import logging
 from copy import deepcopy
-from typing import Callable
 
 from api.repo.region.region_repository import RegionRepository
 from api.npc.combat_npc_defs import NpcCombatDefs
 from api.player.player import Player
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
+from engine.game.map_clock import MapClock
 from engine.game.npc_world import NpcWorld
 from net.session_output import send as send_packet
 
@@ -121,7 +121,7 @@ def _default_give_coins(player, amount):
 
 class InstanceManager:
     def __init__(self, region_repo: RegionRepository, players: dict[int, Player],
-                 event_bus: EventBus, world_clock: Callable[[], int],
+                 event_bus: EventBus, world_clock: MapClock,
                  npc_world: NpcWorld, npc_combat: NpcCombatDefs, loc_world: LocWorld,
                  mes=_default_mes, do_telejump=_default_telejump,
                  take_fee=_default_take_fee,
@@ -314,7 +314,7 @@ class InstanceManager:
         self.attach_npc(inst_id, npc)
         session = self.sessions.get(inst_id)
         if session is not None:
-            self._start_boss_kill_timer(session, npc, self._tick())
+            self._start_boss_kill_timer(session, npc, self.world_clock.cycle)
         return True
 
     def can_spawn_bosses(self, player):
@@ -781,7 +781,7 @@ class InstanceManager:
         self.event_bus.publish_unbound(event_type, **kwargs)
 
     def _tick(self):
-        return self.world_clock()
+        return self.world_clock.cycle
 
     @staticmethod
     def _pid(player):
@@ -801,10 +801,10 @@ class InstanceManager:
                 player.username, damage)
 
     def schedule(self, delay_ticks, fn):
-        """One-shot tick-delayed action, drained in tick_reclaim.
+        """One-shot tick-delayed action, drained in process_controllers.
         Stand-in for rsmod's coroutine delay() - used by the fade
         transitions (minimap reset, overlay close)."""
-        self._scheduled.append((self._tick() + delay_ticks, fn))
+        self._scheduled.append((self.world_clock + delay_ticks, fn))
 
     def spawn_in_instance(self, session, type_id, static_x, static_z):
         """Spawn one NPC into a session's region copy at a STATIC-map
@@ -831,5 +831,5 @@ class InstanceManager:
             # monsters chase across the whole arena.
             npc.wander_radius = 0
             self.attach_npc(session.id, npc)
-            self._start_boss_kill_timer(session, npc, self._tick())
+            self._start_boss_kill_timer(session, npc, self.world_clock.cycle)
         return npc

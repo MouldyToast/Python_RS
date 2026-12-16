@@ -247,7 +247,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
-        from engine.process.player_post_tick_process import PlayerPostTickProcess
+        from api.game_process.player.player_post_tick_process import PlayerPostTickProcess
         from api.sailing import boat_manager
         from net import worldentity_info as worlds
         from net.crypto import IsaacRandom

@@ -4,6 +4,7 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
 from api.instances.instance_manager import InstanceManager
+from engine.game.map_clock import MapClock
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
@@ -65,8 +66,8 @@ class ZulrahInstanceScript(InstanceScript):
 
     def __init__(self, drops: NpcDropTableKillHook, manager: InstanceManager, registry: BossInstanceRegistry,
                  persistence: PersistenceRegistry, encounters: EncounterRegistry,
-                 equipment: EquipmentDefs, durations: SeqDurations):
-        super().__init__(manager, registry)
+                 equipment: EquipmentDefs, durations: SeqDurations, world_clock: MapClock):
+        super().__init__(manager, registry, world_clock)
         self.persistence = persistence
         self.encounters = encounters
         self.equipment = equipment
@@ -100,7 +101,7 @@ class ZulrahInstanceScript(InstanceScript):
     def on_enter_object(self, player):
         if self.manager.session_for_player(player) is not None:
             return
-        result = self.manager.create(player, self.key, self.registry.get(self.key), self._tick())
+        result = self.manager.create(player, self.key, self.registry.get(self.key), self.world_clock.cycle)
         self.complete_instance_entry(player, result)
         if result[0] == "failed":
             return
@@ -170,7 +171,7 @@ class ZulrahInstanceScript(InstanceScript):
         # TSPS reports three ticks less than rise-to-death-animation time.
         # Subtract the delay used by Python_RS's death event as well.
         death_ticks = self.durations.get(death_anim)
-        ticks = max(0, self._tick() - fight.started_at - death_ticks - KILL_TIMER_OFFSET)
+        ticks = max(0, self.world_clock.cycle - fight.started_at - death_ticks - KILL_TIMER_OFFSET)
         best = getattr(player, "zulrah_best_ticks", 0)
         new_best = not best or ticks < best
         if new_best:

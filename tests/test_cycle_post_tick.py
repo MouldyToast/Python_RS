@@ -10,17 +10,22 @@ from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from net.protocol_defs_r243 import ServerProt
-from engine.game_cycle import GameCycle
-from engine.process.player_post_tick_process import PlayerPostTickProcess
+from api.game_process.game_lifecycle import GameLifecycle
+from engine.game.map_clock import MapClock
+from api.game_process.game_cycle import GameCycle
+from api.game_process.player.player_post_tick_process import PlayerPostTickProcess
 
 
 class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
     async def test_world_durations_and_protocol_updates_follow_cycle_boundaries(self):
         calls = []
         bus = EventBus()
-        for event in ("start_cycle", "late_cycle", "update_info", "end_cycle"):
-            bus.subscribe_unbound(
-                event, lambda tick, event=event: calls.append((event, tick)))
+        clock = MapClock()
+        for event, label in ((GameLifecycle.StartCycle, "start_cycle"),
+                             (GameLifecycle.LateCycle, "late_cycle"),
+                             (GameLifecycle.UpdateInfo, "update_info"),
+                             (GameLifecycle.EndCycle, "end_cycle")):
+            bus.subscribe_unbound(event, lambda _, label=label: calls.append((label, clock.cycle)))
 
         player = SimpleNamespace(logged_in=True, fully_ready=True, username="observer")
         player.player_info_state = Mock(
@@ -47,6 +52,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         player_post._encode_player = encode
         cycle = GameCycle(
+            clock,
             npc_world,
             Mock(process_reverts=lambda tick, active: calls.append(("loc_expiry", tick))),
             Mock(), Mock(), Mock(process=AsyncMock()), player_post, {1: player},
@@ -55,7 +61,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         grounds = Mock(tick=lambda tick, active: calls.append(("obj_expiry", tick)))
         with patch("engine.process.world_post_tick_process.get_ground_objs",
                    return_value=grounds):
-            await cycle.run_cycle()
+            await cycle.tick()
 
         self.assertEqual(calls, [
             ("start_cycle", 0), ("late_cycle", 1),
@@ -111,10 +117,11 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             return b"npc"
 
         cycle = GameCycle(
+            MapClock(),
             npc_world, loc_world, logout, Mock(), Mock(process=main),
             player_post, players,
         )
-        post_tick = "engine.process.player_post_tick_process"
+        post_tick = "api.game_process.player.player_post_tick_process"
         with (
             patch(f"{post_tick}.encode_npc_info_for", side_effect=actors),
             patch(f"{post_tick}.build_tick_packets", return_value=b"actors") as build_tick,
@@ -122,7 +129,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             patch("engine.game.loc_world._send_zone_reset_to", output.zone_reset),
             patch("engine.game.loc_world._send_loc_add_to", output.loc_replay),
         ):
-            await cycle.run_cycle()
+            await cycle.tick()
 
         self.assertFalse(build_tick.call_args.kwargs["include_tick_end"])
         self.assertEqual([entry.args[0] for entry in player.packet_writer.send_raw.call_args_list],
@@ -173,7 +180,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             )
 
         post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
-        cycle = GameCycle(world, Mock(), Mock(), Mock(), Mock(process=AsyncMock()), post, players)
+        cycle = GameCycle(MapClock(), world, Mock(), Mock(), Mock(), Mock(process=AsyncMock()), post, players)
         packets = []
 
         def build_packets(*args, npc_info, **kwargs):
@@ -184,14 +191,14 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             return b"actors"
 
         with (
-            patch("engine.process.player_post_tick_process.build_tick_packets",
+            patch("api.game_process.player.player_post_tick_process.build_tick_packets",
                   side_effect=build_packets),
-            patch("engine.process.player_post_tick_process.build_worldentity_packets"),
+            patch("api.game_process.player.player_post_tick_process.build_worldentity_packets"),
         ):
-            await cycle.run_cycle()
+            await cycle.tick()
             self.assertEqual(packets, [expected, expected])
             idle = tracker().encode_tick(x, z, 0, world)
             self.assertNotEqual(idle, expected)
-            await cycle.run_cycle()
+            await cycle.tick()
 
         self.assertEqual(packets, [expected, expected, idle, idle])

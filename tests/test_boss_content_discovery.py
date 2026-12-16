@@ -16,6 +16,7 @@ from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.npc.drop_roll import DropTableRegistry
 from api.npc.npc_content_loader import load_npc_content
 from engine.events.event_bus import EventBus
+from engine.game.map_clock import MapClock
 from engine.module.injector import Injector
 from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
 from server.shared.loader.plugin_script_loader import load_plugins
@@ -44,6 +45,7 @@ class BossContentDiscoveryTest(unittest.TestCase):
         )
         bus = EventBus()
         injector = Injector()
+        injector.bind(MapClock, MapClock)
         injector.bind_instance(ToaPartyManager, Mock())
         injector.bind(BossInstanceRegistry, BossInstanceRegistry)
         injector.bind_instance(NpcDropTableKillHook, object())

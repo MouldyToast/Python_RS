@@ -11,6 +11,7 @@ from api.areas.multiway import in_multiway
 from api.instances.instance_manager import InstanceManager
 from content.bosses.kbd.instance import KbdInstanceScript
 from engine.events.event_bus import EventBus
+from engine.game.map_clock import MapClock
 from engine.game.npc_world import NpcWorld
 from engine.plugin.scripts.script_context import script_context
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -22,10 +23,11 @@ def world():
     bus = EventBus()
     backend = Mock()
     backend.add.return_value = SimpleNamespace(uid=1, to_instance=lambda x, z: (x + 6400, z))
-    manager = InstanceManager(backend, {1: player}, bus, lambda: 10, NpcWorld(),
+    manager = InstanceManager(backend, {1: player}, bus, MapClock(10), NpcWorld(),
                               Mock(), Mock(), mes=Mock(), do_telejump=Mock(),
                               take_fee=Mock(return_value=True), give_coins=Mock())
-    for script in (InstanceTickScript(manager), InstanceLifecycleScript(manager)):
+    for script in (InstanceTickScript(manager.world_clock, manager),
+                   InstanceLifecycleScript(manager, manager.world_clock)):
         script.startup(script_context(bus))
     return manager, player
 
@@ -65,7 +67,7 @@ class InstanceLifecycleTest(TestCase):
         manager._give_coins.assert_called_once_with(player, 50000)
         self.assertFalse(manager.owner_index)
         backend.add.side_effect = None
-        script = KbdInstanceScript(manager, BossInstanceRegistry())
+        script = KbdInstanceScript(manager, BossInstanceRegistry(), manager.world_clock)
         script.enter_transition = Mock()
         script.complete_instance_entry(player, manager.create(player, "kbd", KbdInstanceScript.build_spec(), 10))
         manager.handle_logout(player, 10)
@@ -80,7 +82,7 @@ class InstanceLifecycleTest(TestCase):
         self.assertEqual(manager.join(player, room, 10)[0], "joined")
         manager.finalize_entry(player, room)
         original, = manager.npcs_for_instance(room.id)
-        hook = InstanceDeathCleanupHook(manager)
+        hook = InstanceDeathCleanupHook(manager, manager.world_clock)
         leave = Mock()
         manager.event_bus.subscribe_unbound("instance_player_leave", leave)
         hook.on_death(player)
@@ -145,7 +147,7 @@ class InstanceLifecycleTest(TestCase):
         npc, = manager.npcs_for_instance(room.id)
         npc.hp = 0
         server = SimpleNamespace(bus=manager.event_bus, npc_world=manager.npc_world,
-                                 npc_death_hooks=NpcDeathHooks([InstanceBossDeathHook(manager)]))
+                                 npc_death_hooks=NpcDeathHooks([InstanceBossDeathHook(manager, manager.world_clock)]))
         process_deaths(server, {npc.type_id: SimpleNamespace(respawn_ticks=2)}, player,
                        SimpleNamespace(deaths=[[npc, 1]]))
         self.assertEqual(room.state, GRACE)

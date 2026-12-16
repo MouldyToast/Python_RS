@@ -24,3 +24,10 @@ def register_commands(context, server, namespace):
 
 def on_protected_event(context, event_type, key, action):
     context.event_bus.subscribe_suspend(event_type, key, action)
+
+
+def on_event(context, event_type, action, *, key=None):
+    if key is None:
+        context.event_bus.subscribe_unbound(event_type, action)
+    else:
+        context.event_bus.subscribe_keyed(event_type, key, action)

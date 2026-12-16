@@ -12,6 +12,7 @@ from engine.events.event_bus import EventBus
 from server.app.game_server_module import GameServerModule
 from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.game.map_clock import MapClock
 from engine.module.injector import Injector
 from net.protocol_defs_r243 import ClientProt
 
@@ -49,6 +50,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             injector = Injector()
             injector.bind_instance(InstanceManager, Mock())
             CoreModule.bind(injector)
+            injector.bind(MapClock, MapClock)
             GameServerModule.bind_inventory(injector, server)
             GameServerModule.bind_objects(injector, server)
             GameServerModule.bind_combat(injector, server)

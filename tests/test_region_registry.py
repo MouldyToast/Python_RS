@@ -7,6 +7,7 @@ from api.registry.region.region_registry import RegionRegistry
 from api.repo.region.region_repository import RegionRepository
 from content.bosses.kbd.instance import KbdInstanceScript
 from engine.events.event_bus import EventBus
+from engine.game.map_clock import MapClock
 from engine.plugin.scripts.script_context import script_context
 from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
 from engine.routefinder.collision_map import CollisionFlagMap
@@ -80,6 +81,6 @@ class RegionIsolationTests(TestCase):
         a, b = BossInstanceRegistry(), BossInstanceRegistry()
         for registry in (a, b):
             self.assertIsNone(registry.first())
-            KbdInstanceScript(Mock(), registry).startup(script_context(EventBus()))
+            KbdInstanceScript(Mock(), registry, MapClock()).startup(script_context(EventBus()))
         a.get("kbd").region_ids.clear()
         self.assertEqual(b.get("kbd").region_ids, [9033])

@@ -5,6 +5,7 @@ import random
 
 from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_manager import InstanceManager
+from engine.game.map_clock import MapClock
 from api.account.character.persistence_registry import PersistenceRegistry
 from engine.game.ground_obj import GroundObjRegistry
 from api.instances.boss_instance_registry import BossInstanceRegistry
@@ -45,8 +46,8 @@ class VorkathInstanceScript(InstanceScript):
     key = "vorkath"
 
     def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry, persistence: PersistenceRegistry,
-                 ground_objs: GroundObjRegistry):
-        super().__init__(manager, registry)
+                 ground_objs: GroundObjRegistry, world_clock: MapClock):
+        super().__init__(manager, registry, world_clock)
         self.persistence = persistence
         self.ground_objs = ground_objs
 
@@ -87,7 +88,7 @@ class VorkathInstanceScript(InstanceScript):
                 manager._mes(player, "You are already inside an instance.")
             return
 
-        result = manager.create(player, self.key, self.registry.get(self.key), self._tick())
+        result = manager.create(player, self.key, self.registry.get(self.key), self.world_clock.cycle)
         if result[0] == "failed":
             self.complete_instance_entry(player, result)
             return
@@ -186,7 +187,7 @@ class VorkathInstanceScript(InstanceScript):
             self.ground_objs.spawn_and_send(
                 player, VORKATH_HEAD, 1, npc.cur_x, npc.cur_z,
                 level=npc.level, receiver=player.username.lower(),
-                despawn_ticks=200, tick=self._tick())
+                despawn_ticks=200, tick=self.world_clock.cycle)
 
     def _reset_after_kill(self, instance, npc):
         manager = self.manager

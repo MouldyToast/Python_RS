@@ -86,7 +86,7 @@ def show_menu_with_existing(script, player, spec, session):
 
     def on_pick(pick):
         if pick == 1:
-            result = mgr.join(player, session, script._tick(),
+            result = mgr.join(player, session, script.world_clock.cycle,
                               force_access=True)
             script.complete_instance_entry(player, result)
         elif pick == 2:
@@ -147,7 +147,7 @@ def _confirm_create(script, player, spec, access, code):
         if pick != 1:
             mgr._mes(player, "Instance creation cancelled.")
             return
-        result = mgr.create(player, script.key, spec, script._tick(),
+        result = mgr.create(player, script.key, spec, script.world_clock.cycle,
                             access=access, code=code)
         script.complete_instance_entry(player, result)
 
@@ -173,7 +173,7 @@ def join_by_name(script, player):
         if session is None:
             mgr._mes(player, f"No {script.key} instance found for '{name}'.")
             return
-        result = mgr.join(player, session, script._tick())
+        result = mgr.join(player, session, script.world_clock.cycle)
         script.complete_instance_entry(player, result)
 
     dialogs.string_dialog(player, "Enter the player's name:", on_name)
@@ -195,7 +195,7 @@ def join_by_code(script, player):
         if session is None:
             mgr._mes(player, f"No {script.key} instance found with that code.")
             return
-        result = mgr.join(player, session, script._tick(), code=code)
+        result = mgr.join(player, session, script.world_clock.cycle, code=code)
         script.complete_instance_entry(player, result)
 
     dialogs.string_dialog(player, "Enter the join code:", on_code)

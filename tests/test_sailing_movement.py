@@ -11,6 +11,7 @@ from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, integrate_boats, is_sailable
 from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
 from api.cache.world_entity_repository import WorldEntityType
+from engine.game.map_clock import MapClock
 from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import LOC
 
@@ -167,20 +168,20 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         map_loader = Mock(is_water=Mock(return_value=True))
         map_loader.collision.get.return_value = 0
         server = SimpleNamespace(
-            game_cycle=None, map_loader=map_loader, npc_world=Mock(), loc_world=Mock(),
+            game_cycle=None, map_clock=MapClock(), map_loader=map_loader, npc_world=Mock(), loc_world=Mock(),
             logout_process=Mock(process=logout), input_process=Mock(),
             main_process=Mock(process=player_main), post_tick_process=Mock(process=AsyncMock()),
             _players={1: rider, 2: guest}, login_process=None, bus=None, combat_system=None,
         )
 
-        with (patch("engine.game_cycle.GameCycle.start", new_callable=AsyncMock),
+        with (patch("api.game_process.game_cycle.GameCycle.start", new_callable=AsyncMock),
               patch("api.sailing.boat_manager._live_boats", {1: record}),
               patch("api.sailing.boat_manager._flush_varps") as flush,
               patch("content.skills.sailing.sailing_helm._helm_keepalive",
                     side_effect=lambda _: record.events_pending.append("helm animation")),
               patch("content.skills.sailing.sailing_trim.trim_tick") as trim):
             await GameServer.start_tick_loop(server)
-            await server.game_cycle.run_cycle()
+            await server.game_cycle.tick()
 
         self.assertEqual(rider.pending_root_rebuild, (3040, 3200))
         self.assertEqual(guest.pending_root_rebuild, rider.pending_root_rebuild)

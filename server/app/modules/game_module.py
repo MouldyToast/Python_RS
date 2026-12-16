@@ -5,6 +5,7 @@ from engine.game.cheat.cheat_command_map import CheatCommandMap
 from engine.game.entity.controller_list import ControllerList
 from engine.game.entity.npc_list import NpcList
 from engine.game.entity.player_list import PlayerList
+from engine.game.map_clock import MapClock
 from engine.game.queue.engine_queue_cache import EngineQueueCache
 from server.shared.module.event_module import EventModule
 
@@ -14,6 +15,7 @@ class GameModule:
     def bind(bindings):
         CoreModule.bind(bindings)
         EventModule.bind(bindings)
+        bindings.bind(MapClock, MapClock)
         bindings.bind(NpcList, NpcList)
         bindings.bind(PlayerList, PlayerList)
         bindings.bind(ControllerList, ControllerList)
