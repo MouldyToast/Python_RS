@@ -390,7 +390,7 @@ class LocWorld:
         """Remove all dynamic loc changes inside tile rect [x0,x1)×[z0,z1)
         across every level.  Used by instance teardown to sweep stale
         _changes / loc_angles / static_locs entries before the
-        InstanceRegionManager.free() pass clears collision zones."""
+        RegionRegistry.unregister() pass clears collision zones."""
         to_del = [k for k in self._changes
                   if x0 <= k[0] < x1 and z0 <= k[1] < z1]
         for k in to_del:

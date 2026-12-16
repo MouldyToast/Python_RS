@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
+from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_manager import InstanceManager
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.npc.combat_npc_defs import SeqDurations
@@ -42,6 +43,7 @@ class BossContentDiscoveryTest(unittest.TestCase):
         )
         bus = EventBus()
         injector = Injector()
+        injector.bind(BossInstanceRegistry, BossInstanceRegistry)
         injector.bind_instance(NpcDropTableKillHook, object())
         injector.bind_instance(InstanceManager, Mock(players={}))
         injector.bind_instance(PersistenceRegistry, server.persistence_registry)
@@ -52,6 +54,8 @@ class BossContentDiscoveryTest(unittest.TestCase):
                                   drop_registry=DropTableRegistry())
         self.assertEqual(load_plugins("content.bosses", bus, server, injector=injector), 5)
 
+        specs = injector.get(BossInstanceRegistry)
+        self.assertEqual(set(specs.keys()), {"kbd", "toa", "vorkath", "zulrah", "jad"})
         self.assertEqual(result["spec_ids"], sorted(names))
         for npc_id, name in names.items():
             self.assertEqual(registry.lookup(npc_id).source, f"content.bosses.{name}.spec")

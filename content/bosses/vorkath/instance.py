@@ -7,8 +7,9 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_manager import InstanceManager
 from api.account.character.persistence_registry import PersistenceRegistry
 from engine.game.ground_obj import GroundObjRegistry
+from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_script import InstanceScript
-from api.instances.instance_settings import InstanceSettings, register_settings
+from api.instances.instance_settings import InstanceSettings
 from .mechanics import ZOMBIFIED_SPAWN
 from engine.game.movement import exact_move
 from engine.game.player_queue import delay, is_delayed, queue_action
@@ -29,20 +30,6 @@ POKE_ANIM = 827
 WAKE_ANIM = 7950
 VORKATH_HEAD = 21907
 
-register_settings(InstanceSettings(
-    key="vorkath",
-    region_ids=[9023],
-    enter_coord=INSIDE_TILE,
-    exit_coord=OUTSIDE_TILE,
-    destroy_when_empty=True,
-    boss_npcs=[AWAKE_VORKATH],
-    boss_name="Vorkath",
-    description="A solo encounter with Vorkath.",
-    enter_objects=(ICE_CHUNKS,),
-    npc_spawns=[(SLEEPING_VORKATH, *SPAWN_TILE)],
-))
-
-
 class VorkathKillCount(PersistenceSegment):
     key = "vorkath_kills"
 
@@ -57,11 +44,26 @@ class VorkathKillCount(PersistenceSegment):
 class VorkathInstanceScript(InstanceScript):
     key = "vorkath"
 
-    def __init__(self, manager: InstanceManager, persistence: PersistenceRegistry,
+    def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry, persistence: PersistenceRegistry,
                  ground_objs: GroundObjRegistry):
-        super().__init__(manager)
+        super().__init__(manager, registry)
         self.persistence = persistence
         self.ground_objs = ground_objs
+
+    @staticmethod
+    def build_spec():
+        return InstanceSettings(
+            key="vorkath",
+            region_ids=[9023],
+            enter_coord=INSIDE_TILE,
+            exit_coord=OUTSIDE_TILE,
+            destroy_when_empty=True,
+            boss_npcs=[AWAKE_VORKATH],
+            boss_name="Vorkath",
+            description="A solo encounter with Vorkath.",
+            enter_objects=(ICE_CHUNKS,),
+            npc_spawns=[(SLEEPING_VORKATH, *SPAWN_TILE)],
+        )
 
     def configure(self, bus):
         self.persistence.register(VorkathKillCount())
@@ -85,7 +87,7 @@ class VorkathInstanceScript(InstanceScript):
                 manager._mes(player, "You are already inside an instance.")
             return
 
-        result = manager.create(player, self.key, self._tick())
+        result = manager.create(player, self.key, self.registry.get(self.key), self._tick())
         if result[0] == "failed":
             self.complete_instance_entry(player, result)
             return

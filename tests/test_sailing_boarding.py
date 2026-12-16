@@ -327,6 +327,7 @@ class SailingBoardingTests(unittest.TestCase):
                                       "sails": (wooden,) * 4 + (camphor,), "trim": (), "flag": (), "brazier": ()})
             server = SimpleNamespace(
                 world_id=387, world_entity_types=object(),
+                region_repo=object(),
                 sailing_content=SimpleNamespace(
                     boats=self.boats,
                     facilities=object(),
@@ -360,7 +361,7 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertEqual(owner.worldentity_ride[0], 1026)
             fitted = parts.spec_for(RAFT_TYPE, parts.fitted(owner.varps, 1))
             self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
-            alloc.assert_called_once_with(fitted)
+            alloc.assert_called_once_with(fitted, server.region_repo)
             embark.assert_called_once_with(
                 owner, alloc.return_value, fitted, self.dock, server.sailing_content.facilities,
                 acceleration=128, base_speed=256, pose=None, world_entity_types=server.world_entity_types,

@@ -6,6 +6,7 @@ from api.instances.hook.instance_death_cleanup_hook import InstanceDeathCleanupH
 from api.instances.hook.instance_lifecycle_script import InstanceLifecycleScript
 from api.instances.hook.instance_npc_damage_contributor import InstanceNpcDamageContributor
 from api.instances.hook.instance_tick_script import InstanceTickScript
+from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.areas.multiway import in_multiway
 from api.instances.instance_manager import InstanceManager
 from content.bosses.kbd.instance import KbdInstanceScript
@@ -20,7 +21,7 @@ def world():
                              fully_ready=True, writer=Mock(), cur_level=0)
     bus = EventBus()
     backend = Mock()
-    backend.allocate.return_value = SimpleNamespace(uid=1, to_instance=lambda x, z: (x + 6400, z))
+    backend.add.return_value = SimpleNamespace(uid=1, to_instance=lambda x, z: (x + 6400, z))
     manager = InstanceManager(backend, {1: player}, bus, lambda: 10, NpcWorld(),
                               Mock(), Mock(), mes=Mock(), do_telejump=Mock(),
                               take_fee=Mock(return_value=True), give_coins=Mock())
@@ -32,7 +33,7 @@ def world():
 class InstanceLifecycleTest(TestCase):
     def test_private_exit_saved_once_before_disconnect(self):
         manager, player = world()
-        status, room, tile = manager.create(player, "kbd", 10)
+        status, room, tile = manager.create(player, "kbd", KbdInstanceScript.build_spec(), 10)
         self.assertEqual(status, "created")
         player.cur_x, player.cur_z, player.cur_level = tile
         manager.finalize_entry(player, room)
@@ -53,20 +54,20 @@ class InstanceLifecycleTest(TestCase):
         self.assertFalse(room.occupants)
         manager.tick_reclaim(room.state_deadline)
         self.assertFalse(manager.sessions)
-        manager._regions_backend.free.assert_called_once_with(room.region)
+        manager.region_repo.registry.unregister.assert_called_once_with(room.region)
 
     def test_failed_allocation_refunds_and_cancelled_transition_cannot_reenter(self):
         manager, player = world()
-        backend = manager._regions_backend
-        backend.allocate.side_effect = RuntimeError("full")
+        backend = manager.region_repo
+        backend.add.side_effect = RuntimeError("full")
         with self.assertLogs(level="WARNING"):
-            self.assertEqual(manager.create(player, "kbd", 10)[0], "failed")
+            self.assertEqual(manager.create(player, "kbd", KbdInstanceScript.build_spec(), 10)[0], "failed")
         manager._give_coins.assert_called_once_with(player, 50000)
         self.assertFalse(manager.owner_index)
-        backend.allocate.side_effect = None
-        script = KbdInstanceScript(manager)
+        backend.add.side_effect = None
+        script = KbdInstanceScript(manager, BossInstanceRegistry())
         script.enter_transition = Mock()
-        script.complete_instance_entry(player, manager.create(player, "kbd", 10))
+        script.complete_instance_entry(player, manager.create(player, "kbd", KbdInstanceScript.build_spec(), 10))
         manager.handle_logout(player, 10)
         script.enter_transition.call_args.args[1]()
         manager._telejump.assert_not_called()
@@ -75,7 +76,7 @@ class InstanceLifecycleTest(TestCase):
 
     def test_public_room_survives_death_and_resets_on_reentry(self):
         manager, player = world()
-        room = manager.create_server_owned("kbd")
+        room = manager.create_server_owned("kbd", KbdInstanceScript.build_spec())
         self.assertEqual(manager.join(player, room, 10)[0], "joined")
         manager.finalize_entry(player, room)
         original, = manager.npcs_for_instance(room.id)
@@ -94,8 +95,8 @@ class InstanceLifecycleTest(TestCase):
     def test_matching_slots_in_two_worlds_and_replacement_npc(self):
         a, player = world()
         b, other = world()
-        _, first, _ = a.create(player, "kbd", 10)
-        _, second, _ = b.create(other, "kbd", 10)
+        _, first, _ = a.create(player, "kbd", KbdInstanceScript.build_spec(), 10)
+        _, second, _ = b.create(other, "kbd", KbdInstanceScript.build_spec(), 10)
         npc, = a.npcs_for_instance(first.id)
         foreign, = b.npcs_for_instance(second.id)
         self.assertEqual(npc.index, foreign.index)
@@ -108,7 +109,7 @@ class InstanceLifecycleTest(TestCase):
         b.schedule(1, lambda: events.append("b"))
         a.event_bus.publish_unbound("controller_main", tick=11)
         self.assertEqual(events, ["a"])
-        replacement = a.create_server_owned("kbd")
+        replacement = a.create_server_owned("kbd", KbdInstanceScript.build_spec())
         a.npc_world.npcs[npc.index] = foreign
         a.attach_npc(replacement.id, foreign)
         a.destroy(first)
@@ -123,7 +124,7 @@ class InstanceLifecycleTest(TestCase):
         logout.queue_logout(old)
         replacement = SimpleNamespace(username=old.username)
         manager.players[1] = replacement
-        _, room, _ = manager.create(replacement, "kbd", 10)
+        _, room, _ = manager.create(replacement, "kbd", KbdInstanceScript.build_spec(), 10)
         manager.finalize_entry(replacement, room)
         logout.process()
         self.assertIs(manager.players[1], replacement)
@@ -138,7 +139,7 @@ class InstanceLifecycleTest(TestCase):
         from api.instances.instance_session import GRACE
 
         manager, player = world()
-        _, room, _ = manager.create(player, "kbd", 10)
+        _, room, _ = manager.create(player, "kbd", KbdInstanceScript.build_spec(), 10)
         manager.finalize_entry(player, room)
         room.mark_grace_pending()
         npc, = manager.npcs_for_instance(room.id)

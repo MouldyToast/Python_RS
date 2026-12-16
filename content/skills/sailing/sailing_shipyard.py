@@ -35,7 +35,6 @@ from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
-from api.instances.instance_region import get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
@@ -448,7 +447,7 @@ def _shipyard_teleport(session, server):
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:
-        _prepare_shipyard_entity(session, boat_type, server.sailing_content.facilities,
+        _prepare_shipyard_entity(session, boat_type, server.sailing_content.facilities, server.region_repo,
                                  world_entity_types=getattr(server, "world_entity_types", None))
     except Exception:
         logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
@@ -468,7 +467,7 @@ def _shipyard_teleport(session, server):
 # WORLD ENTITY — static display boat at shipyard
 # ═══════════════════════════════════════════════════════════════════
 
-def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_entity_types=None):
+def _prepare_shipyard_entity(session, boat_type, facility_definitions, regions, *, world_entity_types=None):
     """Prepare the world entity for the shipyard display.
     Same template zone as boarding but NO BoatState / kinematics."""
     from api.sailing.boat_scene import (
@@ -480,7 +479,7 @@ def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_
     from net.npc_codecs import encode_npc_info_we_add
 
     scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
-    region = _alloc_boat_instance(boat_type)
+    region = _alloc_boat_instance(boat_type, regions)
     session._shipyard_region = region
     session._shipyard_scene = scene
     we_index = _next_we_index()
@@ -966,7 +965,7 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
 
     hull_preview = None
     if part == "hull":
-        hull_preview = _stage_hull_preview(session, fitted, boat_slot, server.sailing_content.facilities)
+        hull_preview = _stage_hull_preview(session, fitted, boat_slot, server.sailing_content.facilities, server.region_repo)
         if hull_preview is None:
             run_client_script(session, CS2_CUSTOMISATION_INIT)
             return
@@ -1013,8 +1012,7 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     queue_action(session, 4, reveal)
 
 
-def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
-    from api.instances.instance_region import get_region_manager
+def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions, regions):
     from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup
     from net.npc_codecs import encode_npc_info_we_add
     from net.rebuild import rebuild_world_entity_scene
@@ -1032,7 +1030,7 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
         return None
 
     try:
-        region = alloc_boat_instance(boat_type)
+        region = alloc_boat_instance(boat_type, regions)
     except RuntimeError as error:
         if str(error) != "Instance working area exhausted":
             raise
@@ -1047,12 +1045,11 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
         packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
         return region, packets
     except Exception:
-        get_region_manager().free(region)
+        region.release()
         raise
 
 
 def _replace_hull_preview(session, previous, preview):
-    from api.instances.instance_region import get_region_manager
     from api.sailing.boat_scene import send_we_zone_block
 
     region, packets = preview
@@ -1060,7 +1057,7 @@ def _replace_hull_preview(session, previous, preview):
     if previous.contains(session.cur_x, session.cur_z):
         telejump(session, region.base_x + session.cur_x - previous.base_x,
                  region.base_z + session.cur_z - previous.base_z, session.cur_level)
-    get_region_manager().free(previous)
+    previous.release()
     send_we_zone_block(session, packets)
     return region
 
@@ -2181,9 +2178,7 @@ def _clear_shipyard_projection(session):
 def _release_shipyard_region(session):
     region = getattr(session, "_shipyard_region", None)
     if region is not None:
-        mgr = get_region_manager()
-        if mgr is not None:
-            mgr.free(region)
+        region.release()
         session._shipyard_region = None
 
 

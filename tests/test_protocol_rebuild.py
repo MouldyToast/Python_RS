@@ -63,7 +63,8 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
 
     def test_teleport_to_instance_and_back(self):
         loader = Mock()
-        process = PlayerBuildAreaProcessor(loader)
+        manager = Mock()
+        process = PlayerBuildAreaProcessor(loader, manager)
         session = SimpleNamespace(username="test", cur_x=6432, cur_z=32,
                                   build_center_x=3200, build_center_z=3200,
                                   visible_zone_keys={1}, last_processed_zone=1,
@@ -72,11 +73,9 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         process.process(session)
         session.writer.write.assert_not_called()
         session.worldentity_ride = None
-        manager = Mock()
         manager.zone_copy_at.return_value = None
-        with patch("engine.process.player_build_area_processor.get_region_manager", return_value=manager):
-            process.process(session)
-            process.process(session)
+        process.process(session)
+        process.process(session)
         manager.zone_copy_at.assert_any_call(798, -2, 0)
         self.assertEqual(manager.zone_copy_at.call_count, 676)
         self.assertEqual(session.packet_writer.send_raw.call_args.args[0], (99, -2))

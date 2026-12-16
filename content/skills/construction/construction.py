@@ -10,7 +10,7 @@ Port of Zenyte `construction/Construction.java` enterHouse/leaveHouse/
 createLandscape/createRooms/addRoof/fillRooms onto rsprox-py
 infrastructure:
 
-    Zenyte MapBuilder.copySquare(...)   -> instance_region.allocate_zoned
+    Zenyte MapBuilder.copySquare(...)   -> RegionRepository.add_zoned
     Zenyte World.spawnObject overlay    -> LocWorld swap/remove (persistent
                                            _changes replay survives rebuilds)
     Zenyte region-load poll + unlock    -> MAP_BUILD_COMPLETE handshake
@@ -57,8 +57,9 @@ from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import telejump
 from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
+from api.repo.region.region_repository import RegionRepository
 from api.instances.instance_region import (
-    get_region_manager, in_instance_area, rotate_zone_local,
+    in_instance_area, rotate_zone_local,
 )
 from api.player_output.ui_api import (
     mes, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
@@ -429,7 +430,8 @@ class ConstructionPersistence(PersistenceSegment):
 
 class ConstructionPlugin(PluginScript):
 
-    def __init__(self):
+    def __init__(self, regions: RegionRepository):
+        self.regions = regions
         self.server = None
         self.bus = None
         self._active = {}       # owner username -> ActiveHouse
@@ -620,11 +622,6 @@ class ConstructionPlugin(PluginScript):
         spawn: optional (grid_x, grid_z, local_x, local_z, plane)
         relational tile for rebuilds (S3) — None lands at the yard
         centre (Zenyte getCenter)."""
-        mgr = get_region_manager()
-        if mgr is None:
-            mes(session, "Instancing is not available.")
-            return
-
         house = self._house_of(session)
         house.build_mode = bool(build_mode)
         if not house.rooms:
@@ -640,7 +637,7 @@ class ConstructionPlugin(PluginScript):
         off = (10 - yard) // 2
 
         placements = self._build_placements(house, yard, off)
-        region = mgr.allocate_zoned(placements, yard, yard)
+        region = self.regions.add_zoned(placements, yard, yard)
 
         active = ActiveHouse(session.username, house, region, yard, off)
         self._active[session.username] = active
@@ -711,9 +708,8 @@ class ConstructionPlugin(PluginScript):
                 region.base_x, region.base_z,
                 region.base_x + region.width_tiles,
                 region.base_z + region.length_tiles)
-        mgr = get_region_manager()
-        if mgr is not None and mgr.is_active(region):
-            mgr.free(region)
+        if self.regions.is_valid(region):
+            region.release()
 
     # ── engine events ────────────────────────────────────────────
 
@@ -1337,8 +1333,8 @@ class ConstructionPlugin(PluginScript):
         # hide the roof above.  A build_center reset forces the client
         # to re-fetch zone data via REBUILD_REGION_V2.
         if plane == 0 and session is not None:
-            mgr = get_region_manager()
-            if mgr is not None:
+            registry = self.regions.registry
+            if registry.is_valid(active.region):
                 style = STYLES[active.house.style]
                 szx, szz = ROOMS[st["kind"]]["chunk"]
                 if style[_STYLE_BANK]:
@@ -1347,9 +1343,8 @@ class ConstructionPlugin(PluginScript):
                 dzx = (active.region.base_x >> 3) + (st["gx"] - active.off)
                 dzz = (active.region.base_z >> 3) + (st["gz"] - active.off)
                 key = (dzx, dzz, 0)
-                if "zone_swap" not in st:
-                    st["zone_swap"] = mgr._zone_copy.get(key)
-                mgr._zone_copy[key] = (szx, szz, slvl, rot)
+                old = registry.replace_zone(active.region, key, (szx, szz, slvl, rot))
+                st.setdefault("zone_swap", old)
                 session.build_center_x = 0
                 session.build_center_z = 0
 
@@ -1370,16 +1365,12 @@ class ConstructionPlugin(PluginScript):
 
         # Restore the zone-copy entry swapped during dungeon preview.
         if "zone_swap" in st and session is not None:
-            mgr = get_region_manager()
-            if mgr is not None:
+            registry = self.regions.registry
+            if registry.is_valid(active.region):
                 dzx = (active.region.base_x >> 3) + (st["gx"] - active.off)
                 dzz = (active.region.base_z >> 3) + (st["gz"] - active.off)
                 key = (dzx, dzz, 0)
-                old = st.pop("zone_swap")
-                if old is not None:
-                    mgr._zone_copy[key] = old
-                else:
-                    mgr._zone_copy.pop(key, None)
+                registry.replace_zone(active.region, key, st.pop("zone_swap"))
                 session.build_center_x = 0
                 session.build_center_z = 0
 

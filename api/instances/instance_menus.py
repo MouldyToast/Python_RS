@@ -52,7 +52,7 @@ def instance_entry(script, player):
     if mgr.session_for_player(player) is not None:
         mgr._mes(player, "You are already inside an instance.")
         return
-    spec = script_settings(script)
+    spec = script.registry.get(script.key)
     if spec is None:
         mgr._mes(player, "No instance available.")
         return
@@ -61,11 +61,6 @@ def instance_entry(script, player):
         show_menu_with_existing(script, player, spec, owned)
     else:
         show_menu_no_instance(script, player, spec)
-
-
-def script_settings(script):
-    from api.instances.instance_settings import get_settings
-    return get_settings(script.key)
 
 
 def show_menu_no_instance(script, player, spec):
@@ -152,7 +147,7 @@ def _confirm_create(script, player, spec, access, code):
         if pick != 1:
             mgr._mes(player, "Instance creation cancelled.")
             return
-        result = mgr.create(player, script.key, script._tick(),
+        result = mgr.create(player, script.key, spec, script._tick(),
                             access=access, code=code)
         script.complete_instance_entry(player, result)
 

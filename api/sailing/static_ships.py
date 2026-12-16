@@ -40,9 +40,9 @@ class ReturnTrip:
 
 _ships = {}
 
-def spawn(spec, fine_x, fine_z, level=0, angle=0, *, owner=None, world_entity_types=None):
+def spawn(spec, fine_x, fine_z, level=0, angle=0, *, regions, owner=None, world_entity_types=None):
     scene = WorldEntityScene.resolve(spec.config_id, spec.subscene_size, world_entity_types)
-    region = alloc_boat_instance(spec)
+    region = alloc_boat_instance(spec, regions)
     if region is None:
         return None
     index = next_we_index()

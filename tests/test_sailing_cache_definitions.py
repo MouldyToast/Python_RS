@@ -394,7 +394,8 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(actual, "140eacc5541e63bc39a0138b4e5187d2c48de799d6a01c32aea84b9978499c0b")
 
     def test_hotspot_collision_and_operation_flags_match_packed_locs(self):
-        from api.instances.instance_region import InstanceRegionManager
+        from api.registry.region.region_registry import RegionRegistry
+        from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import (
             _place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
         )
@@ -407,7 +408,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         loader = GameMapLoader(cache)
-        manager = InstanceRegionManager(loader)
+        manager = RegionRegistry(loader)
         files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 6)
         loc_types = loader._ensure_loc_types()
         collision = loader.collision
@@ -427,8 +428,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     | (LOC_ROUTE_BLOCKER if lt["break_route_finding"] else 0))
 
         for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
-            with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
-                region = alloc_boat_instance(boat)
+            region = alloc_boat_instance(boat, RegionRepository(manager))
             hotspots = definitions.hotspots_for(boat.key)
             for hs in hotspots:
                 self.assertIn(hs.loc_id, loc_types)
@@ -477,12 +477,13 @@ class SailingPackedCacheTests(unittest.TestCase):
                     x, z = instance_coord(boat, region, other.x, other.z)
                     toggle_facility_collision(session, DeckLoc(other.loc_id, x, z, other.level,
                                                                10, other.rotation, 1), add=False)
-            manager.free(region)
+            manager.unregister(region)
         self.assertEqual(options_checked, 238)
         self.assertEqual(blocking_placeholders, {59665, 59669, 59670, 59680, 59681})
 
     def test_shipyard_edits_restore_packed_placeholder_collision(self):
-        from api.instances.instance_region import InstanceRegionManager
+        from api.registry.region.region_registry import RegionRegistry
+        from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import alloc_boat_instance, instance_coord
         from engine.map.map_loader import GameMapLoader
         from engine.routefinder.collision_flags import LOC
@@ -493,10 +494,9 @@ class SailingPackedCacheTests(unittest.TestCase):
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         loader = GameMapLoader(cache)
-        manager = InstanceRegionManager(loader)
-        with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
-            region = alloc_boat_instance(SKIFF_TYPE)
-        self.addCleanup(manager.free, region)
+        manager = RegionRegistry(loader)
+        region = alloc_boat_instance(SKIFF_TYPE, RegionRepository(manager))
+        self.addCleanup(manager.unregister, region)
         server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=definitions, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
         hs = definitions.get_hotspot("skiff", 1)
         slot = 2
@@ -612,7 +612,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
 
     def test_duplicate_facility_ids_target_the_clicked_hotspot_through_oploc(self):
-        from api.instances.instance_region import InstanceRegionManager
+        from api.registry.region.region_registry import RegionRegistry
+        from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import alloc_boat_instance, instance_coord
         from engine.events.event_bus import EventBus
         from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -629,10 +630,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             sailing_content=SimpleNamespace(facilities=definitions, boats=boats, schematics=load_sailing_schematics(db)),
             packet_registry=Mock(),
         )
-        manager = InstanceRegionManager(GameMapLoader(cache))
-        with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
-            region = alloc_boat_instance(SLOOP_TYPE)
-        self.addCleanup(manager.free, region)
+        manager = RegionRegistry(GameMapLoader(cache))
+        region = alloc_boat_instance(SLOOP_TYPE, RegionRepository(manager))
+        self.addCleanup(manager.unregister, region)
 
         # Both packed hotspots allow the same row, but lie in different
         # zones of a multi-zone instance. IDs alone cannot distinguish them.
@@ -865,6 +865,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         restored._shipyard_dock = dock
         restored._shipyard_boat_slot = 2
         server = SimpleNamespace(
+            region_repo=object(),
             sailing_content=SimpleNamespace(
                 boats=boats,
                 appearance=appearance,
@@ -875,12 +876,13 @@ class SailingPackedCacheTests(unittest.TestCase):
         with (patch.object(shipyard, "_flush_varps"),
               patch.object(shipyard, "telejump"),
               patch.object(shipyard, "queue_action"),
-              patch.object(shipyard, "_prepare_shipyard_entity"),
+              patch.object(shipyard, "_prepare_shipyard_entity") as prepare,
               patch.object(shipyard, "run_client_script"),
               patch.object(shipyard, "_open_sidepanel"),
               patch("api.sailing.boarding.despawn_moored_boat"),
               patch("net.worldentity_info.reset_tracker")):
             shipyard._shipyard_teleport(restored, server)
+        self.assertIs(prepare.call_args.args[3], server.region_repo)
         self.assertEqual(restored.varps.get_varbit(VB_SIDEPANEL_HP), 11)
         self.assertEqual(projected(restored), other)
         self.assertEqual(saved_boat_name(restored.varps, 2), other)
@@ -1289,8 +1291,9 @@ class SailingPackedCacheTests(unittest.TestCase):
             ),
         )
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
-        old = SimpleNamespace(base_x=6432, base_z=32, contains=lambda x, z: True)
-        rebuilt = SimpleNamespace(base_x=6688, base_z=32, contains=lambda x, z: True)
+        server.region_repo = Mock()
+        old = SimpleNamespace(release=Mock(), base_x=6432, base_z=32, contains=lambda x, z: True)
+        rebuilt = SimpleNamespace(release=Mock(), base_x=6688, base_z=32, contains=lambda x, z: True)
         new = SimpleNamespace(base_x=6944, base_z=32)
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
@@ -1325,7 +1328,6 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.skills.skill_xp.stat_advance") as xp,
             patch("api.sailing.boat_scene.alloc_boat_instance") as allocate,
             patch("api.sailing.boat_scene.send_we_zone_block") as zone,
-            patch("api.instances.instance_region.get_region_manager") as manager,
         ):
             for part, offset, tier in (
                 ("hull", _SLOT_HULL, 1), ("hull", _SLOT_HULL, 2), ("keel", _SLOT_KEEL, 1),
@@ -1377,7 +1379,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertEqual(zone.call_args.args[1][1][2], "REBUILD_WORLDENTITY")
 
         self.assertEqual(allocate.call_args.args[0].template_zone, (482, 806))
-        self.assertEqual([item.args[0] for item in manager.return_value.free.call_args_list], [old, rebuilt])
+        old.release.assert_called_once_with()
+        rebuilt.release.assert_called_once_with()
         self.assertEqual([item.args[1:] for item in move.call_args_list], [(6692, 36, 1), (6948, 36, 1)])
         self.assertIs(session._shipyard_region, new)
         self.assertEqual(values[shipyard.VB_SIDEPANEL_FACILITY_HELM], 1)

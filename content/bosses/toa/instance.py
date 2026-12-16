@@ -18,7 +18,7 @@ import logging
 
 from api.config import refs
 from api.instances.instance_script import InstanceScript
-from api.instances.instance_settings import InstanceSettings, register_settings
+from api.instances.instance_settings import InstanceSettings
 from content.bosses.toa import toa_party
 from content.bosses.toa import toa_scaling
 from content.bosses.toa import toa_mechanics
@@ -440,31 +440,32 @@ JUG_POSITIONS = [
 # Settings registration (one row, module load)
 # ======================================================================
 
-register_settings(InstanceSettings(
-    key="toa",
-    region_ids=[14160],             # initial room = Nexus
-    enter_coord=NEXUS_ENTER,
-    exit_coord=LOBBY_EXIT,
-    fee=0,
-    max_players=8,
-    multiway=True,
-    destroy_when_empty=True,
-    boss_npcs=[],                   # patched per room by controller
-    npc_spawns=[],                  # patched per room by controller
-    spawn_on_first_join=False,
-    boss_name="Tombs of Amascut",
-    description="An ancient tomb beneath the Jaltevas Pyramid.",
-    enter_objects=(LOC_LOBBY_ENTRY,),
-    exit_objects=(),                 # exit handled by in-room loc wiring
-))
-
-
 # ======================================================================
 # Controller
 # ======================================================================
 
 class ToaInstanceScript(InstanceScript):
     key = "toa"
+
+    @staticmethod
+    def build_spec():
+        return InstanceSettings(
+            key="toa",
+            region_ids=[14160],             # initial room = Nexus
+            enter_coord=NEXUS_ENTER,
+            exit_coord=LOBBY_EXIT,
+            fee=0,
+            max_players=8,
+            multiway=True,
+            destroy_when_empty=True,
+            boss_npcs=[],                   # patched per room by controller
+            npc_spawns=[],                  # patched per room by controller
+            spawn_on_first_join=False,
+            boss_name="Tombs of Amascut",
+            description="An ancient tomb beneath the Jaltevas Pyramid.",
+            enter_objects=(LOC_LOBBY_ENTRY,),
+            exit_objects=(),                 # exit handled by in-room loc wiring
+        )
 
     def configure(self, bus):
         self._raids = {}            # inst_id -> raid state dict
@@ -577,7 +578,7 @@ class ToaInstanceScript(InstanceScript):
                 result = mgr.join(player, owned, self._tick(),
                                   force_access=True)
             else:
-                result = mgr.create(player, self.key, self._tick())
+                result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
                 toa_party.open_raid_hud(
@@ -592,7 +593,7 @@ class ToaInstanceScript(InstanceScript):
 
         if player.username.lower() == party.leader:
             # --- Leader: create, then pull in all online members ---
-            result = mgr.create(player, self.key, self._tick())
+            result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
             if result[0] == "failed":
                 mgr._mes(player, result[1])
                 return
@@ -1166,12 +1167,10 @@ class ToaInstanceScript(InstanceScript):
         region rect filter is the whole job.  45416 is width=3 x
         length=1 — rotation 1/3 swaps the axis for the hit strip."""
         region = self.manager.regions.get(session.id)
-        loader = getattr(self.manager._regions_backend, "_map_loader",
-                         None)
-        if region is None or loader is None:
+        if region is None:
             return
         for (x, z, level, loc_id), (shape, angle) in \
-                loader.loc_angles.items():
+                self.manager.loc_world.loc_angles.items():
             if level != 0 or not region.contains(x, z):
                 continue
             if loc_id in (LOC_ROW_TRAP, LOC_COLUMN_TRAP):

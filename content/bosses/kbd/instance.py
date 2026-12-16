@@ -28,6 +28,7 @@ paired_transitions sees them.
 import logging
 
 from api.instances.instance_script import InstanceScript
+from api.instances.instance_settings import InstanceSettings, DEFAULT_INSTANCE_GRACE_TICKS
 
 logger = logging.getLogger("rsprox.content.bosses.kbd")
 
@@ -40,6 +41,28 @@ KBD_EXIT_X, KBD_EXIT_Z, KBD_EXIT_LEVEL = 3067, 10253, 0
 
 class KbdInstanceScript(InstanceScript):
     key = "kbd"
+
+    @staticmethod
+    def build_spec():
+        return InstanceSettings(
+            key="kbd",
+            region_ids=[9033],          # mapsquare (35, 73)
+            src_level=0,
+            enter_coord=(KBD_LAIR_X, KBD_LAIR_Z),
+            exit_coord=(KBD_EXIT_X, KBD_EXIT_Z, KBD_EXIT_LEVEL),
+            fee=50000,
+            max_players=5,
+            grace_ticks=DEFAULT_INSTANCE_GRACE_TICKS,
+            boss_npcs=[239],
+            respawn_npcs=True,          # lair behavior: the KBD comes back
+            boss_name="King Black Dragon",
+            recommended_combat=(80, 90),
+            team_size=1,
+            description="King of the dragons.",
+            npc_spawns=[(239, 2271, 4694)],
+            enter_objects=(LOC_KBD_ENTER,),      # dragonkinginlever
+            exit_objects=(LOC_KBD_EXIT,),       # dragonkingoutlever
+        )
 
     def configure(self, bus):
         # op2 Peek / op5 Private on the entry lever, where offered.

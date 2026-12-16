@@ -8,8 +8,9 @@ from api.account.character.persistence_registry import PersistenceRegistry
 from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.npc.combat_npc_defs import SeqDurations
+from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_script import InstanceScript
-from api.instances.instance_settings import InstanceSettings, register_settings
+from api.instances.instance_settings import InstanceSettings
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _send
 from api.player_output.ui_api import mes
@@ -34,19 +35,6 @@ SCROLL_BLOCKED = LOC | GROUND_DECOR | BLOCK_WALK
 KILL_TIMER_OFFSET = 3
 BOSS_KILLCOUNT_FILTERED = 4930
 CHAT_SPAM = 105
-
-register_settings(InstanceSettings(
-    key="zulrah",
-    region_ids=[9007, 9008],
-    enter_coord=LANDING,
-    exit_coord=(2213, 3056, 0),
-    destroy_when_empty=True,
-    boss_npcs=list(FORMS.values()),
-    boss_name="Zulrah",
-    description="A solo encounter with Zulrah.",
-    enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
-))
-
 
 def _format_fight_duration(ticks):
     minutes, centiseconds = divmod(ticks * 60, 6000)
@@ -75,15 +63,29 @@ class ZulrahKillStats(PersistenceSegment):
 class ZulrahInstanceScript(InstanceScript):
     key = "zulrah"
 
-    def __init__(self, drops: NpcDropTableKillHook, manager: InstanceManager,
+    def __init__(self, drops: NpcDropTableKillHook, manager: InstanceManager, registry: BossInstanceRegistry,
                  persistence: PersistenceRegistry, encounters: EncounterRegistry,
                  equipment: EquipmentDefs, durations: SeqDurations):
-        super().__init__(manager)
+        super().__init__(manager, registry)
         self.persistence = persistence
         self.encounters = encounters
         self.equipment = equipment
         self.durations = durations
         self.drops = drops
+
+    @staticmethod
+    def build_spec():
+        return InstanceSettings(
+            key="zulrah",
+            region_ids=[9007, 9008],
+            enter_coord=LANDING,
+            exit_coord=(2213, 3056, 0),
+            destroy_when_empty=True,
+            boss_npcs=list(FORMS.values()),
+            boss_name="Zulrah",
+            description="A solo encounter with Zulrah.",
+            enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
+        )
 
     def configure(self, bus):
         self.persistence.register(ZulrahKillStats())
@@ -98,7 +100,7 @@ class ZulrahInstanceScript(InstanceScript):
     def on_enter_object(self, player):
         if self.manager.session_for_player(player) is not None:
             return
-        result = self.manager.create(player, self.key, self._tick())
+        result = self.manager.create(player, self.key, self.registry.get(self.key), self._tick())
         self.complete_instance_entry(player, result)
         if result[0] == "failed":
             return

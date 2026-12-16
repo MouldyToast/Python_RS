@@ -209,7 +209,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
 
             manager._telejump = Mock(side_effect=telejump)
-            script = ZulrahInstanceScript(Mock(), manager, Mock(), shrine.registry, None, Mock())
+            script = ZulrahInstanceScript(Mock(), manager, Mock(), Mock(), shrine.registry, None, Mock())
             script.configure(Mock())
             script.on_enter_object(shrine.player)
             shrine.step()

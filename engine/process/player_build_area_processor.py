@@ -3,7 +3,8 @@ from net.session_output import send as send_packet
 import logging
 
 from net.rebuild import rebuild_normal, rebuild_region
-from api.instances.instance_region import in_instance_area, get_region_manager
+from api.instances.instance_region import in_instance_area
+from api.registry.region.region_registry import RegionRegistry
 
 logger = logging.getLogger("rsprox.buildarea")
 
@@ -17,7 +18,8 @@ def root_position(session):
 
 
 class PlayerBuildAreaProcessor:
-    def __init__(self, map_loader):
+    def __init__(self, map_loader, regions: RegionRegistry):
+        self.regions = regions
         self.map_loader = map_loader
 
     def process(self, session):
@@ -35,12 +37,11 @@ class PlayerBuildAreaProcessor:
         bz = ((session.build_center_z >> 3) - 6) << 3
         if (session.cur_x < bx + 16 or session.cur_x >= bx + 104 - 16 or
                 session.cur_z < bz + 16 or session.cur_z >= bz + 104 - 16):
-            mgr = get_region_manager()
-            instanced = in_instance_area(session.cur_x) and mgr is not None
+            instanced = in_instance_area(session.cur_x)
             if instanced:
                 # Dynamic map — client copies static zones per the
                 # manager's zone-copy map (REBUILD_REGION_V2).
-                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at)
+                rebuild = rebuild_region(session.cur_x, session.cur_z, self.regions.zone_copy_at)
                 context = "REBUILD_REGION_DYNAMIC"
             else:
                 rebuild = rebuild_normal(session.cur_x, session.cur_z)

@@ -37,7 +37,7 @@ import logging
 
 from abc import abstractmethod
 from engine.plugin.scripts.plugin_script import PluginScript
-from api.instances.instance_settings import get_settings
+from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_manager import InstanceManager
 
 logger = logging.getLogger("rsprox.instances.script")
@@ -52,18 +52,21 @@ class InstanceScript(PluginScript):
     # ------------------------------------------------------------------
     # Plugin lifecycle
     # ------------------------------------------------------------------
-    def __init__(self, manager: InstanceManager):
+    @staticmethod
+    @abstractmethod
+    def build_spec():
+        """Build the specification for this world."""
+
+    def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry):
+        self.registry = registry
         self.manager = manager
 
     def startup(self, context):
         bus = context.event_bus
         if not self.key:
             raise ValueError(f"{type(self).__name__}: missing instance key")
-        spec = get_settings(self.key)
-        if spec is None:
-            logger.warning(f"{type(self).__name__}: no settings row "
-                           f"'{self.key}' — script inactive")
-            return
+        spec = self.build_spec()
+        self.registry.register(self.key, spec)
         for loc in spec.enter_objects:
             bus.subscribe_if_absent("loc_op1", loc, self._enter_handler)
         for loc in spec.exit_objects:
@@ -109,7 +112,7 @@ class InstanceScript(PluginScript):
         session = next((s for s in mgr.sessions_for_key(self.key)
                         if s.is_server_owned), None)
         if session is None:
-            session = mgr.create_server_owned(self.key)
+            session = mgr.create_server_owned(self.key, self.registry.get(self.key))
             if session is None:
                 mgr._mes(player, "No instance available.")
                 return

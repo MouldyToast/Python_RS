@@ -524,7 +524,7 @@ def _board_tick1(session, server):
     else:
         despawn_moored_boat(session)
         try:
-            region = _alloc_boat_instance(boat_type)
+            region = _alloc_boat_instance(boat_type, server.region_repo)
         except RuntimeError as error:
             if str(error) != "Instance working area exhausted":
                 raise
@@ -1065,7 +1065,7 @@ def _login_embark_tick1(session, server):
     pose_fx, pose_fz, pose_ang = saved.location.pose
 
     try:
-        region = _alloc_boat_instance(boat_type)
+        region = _alloc_boat_instance(boat_type, server.region_repo)
     except RuntimeError as error:
         if str(error) != "Instance working area exhausted":
             raise

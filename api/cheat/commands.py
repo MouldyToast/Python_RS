@@ -201,7 +201,7 @@ def cmd_home(session, server, args):
          help="Allocate an instance copy of a region and jump in "
               "(default: 9033 KBD lair)")
 def cmd_inst(session, server, args):
-    mgr = getattr(server, "instance_regions", None)
+    mgr = getattr(server, "region_repo", None)
     if mgr is None:
         raise CommandError("Instance region manager not initialised")
     if getattr(session, "_debug_instance", None) is not None:
@@ -210,7 +210,7 @@ def cmd_inst(session, server, args):
     rid = _int(args[0], "region_id") if args else 9033
     src_level = _int(args[1], "src_level") if len(args) >= 2 else 0
 
-    region = mgr.allocate([rid], src_level=src_level)
+    region = mgr.add([rid], src_level=src_level)
 
     # Landing tile: known-good lever landing for the KBD lair,
     # otherwise the centre of the copied square.
@@ -231,7 +231,7 @@ def cmd_inst(session, server, args):
 
 @command("instfree", help="Leave and free the debug instance")
 def cmd_instfree(session, server, args):
-    mgr = getattr(server, "instance_regions", None)
+    mgr = getattr(server, "region_repo", None)
     region = getattr(session, "_debug_instance", None)
     if mgr is None or region is None:
         raise CommandError("No debug instance active")
@@ -239,7 +239,7 @@ def cmd_instfree(session, server, args):
     x, z, level = getattr(session, "_inst_return", None) or \
         (session.spawn_x, session.spawn_z, session.spawn_level)
     telejump(session, x, z, level)
-    mgr.free(region)
+    mgr.registry.unregister(region)
     session._debug_instance = None
     session._inst_return = None
     _msg(session, f"Instance uid={region.uid} freed.")

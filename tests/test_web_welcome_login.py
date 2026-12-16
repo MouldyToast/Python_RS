@@ -130,7 +130,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                     await page.set_viewport_size({"width": 1120, "height": 680})
                                     await self.verify_side_frame(page, session)
                                     await self.verify_chatbox(page)
-                                    await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
+                                    await self.verify_inventory_clicks(page, session, trace, server.game.loc_world, server.game.region_repo)
                                 await self.disconnect(page, server)
 
                             page, trace = await self.login(browser, browser_port, mobile=True)
@@ -387,7 +387,7 @@ class WelcomeLoginTests(unittest.TestCase):
                 !client.chatHistory.getMessagesOfType(2).some(line => line.text === "::pos");
         }""")
 
-    async def verify_inventory_clicks(self, page, session, trace, loc_world):
+    async def verify_inventory_clicks(self, page, session, trace, loc_world, regions):
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")
         await inventory.wait_for(timeout=60000)
         slots = await page.wait_for_function("""() => {
@@ -601,9 +601,7 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.override === null && loc.seqId === 478 && loc.frame >= 0;
         }""", timeout=30000)
 
-        from api.instances.instance_region import get_region_manager
-
-        region = get_region_manager().allocate_zoned([
+        region = regions.add_zoned([
             (0, 0, 0, 401, 400, 0, 1),  # Flower 1187, rotated SW anchor (3, 1).
             (1, 0, 0, 400, 402, 0, 1),  # Fireplace 24970, rotated SW anchor (5, 2).
         ], 2, 1)

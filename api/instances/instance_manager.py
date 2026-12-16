@@ -1,9 +1,9 @@
 """Coordinate one world's instance allocation, occupants, NPCs and timers."""
 import logging
-from copy import copy
+from copy import deepcopy
 from typing import Callable
 
-from api.instances.instance_region import InstanceRegionManager
+from api.repo.region.region_repository import RegionRepository
 from api.npc.combat_npc_defs import NpcCombatDefs
 from api.player.player import Player
 from engine.events.event_bus import EventBus
@@ -13,7 +13,7 @@ from net.session_output import send as send_packet
 
 from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
 from api.instances.instance_settings import (
-    get_settings, SERVER_OWNER_ID,
+    SERVER_OWNER_ID,
     INSTANCE_TICKS_PER_MINUTE, INSTANCE_KILL_TIMER_MAX_PLAYERS,
     INSTANCE_KILL_TIMER_MAX_TICKS, INSTANCE_ARENA_EXPIRED_MESSAGE,
 )
@@ -120,7 +120,7 @@ def _default_give_coins(player, amount):
 # ======================================================================
 
 class InstanceManager:
-    def __init__(self, region_manager: InstanceRegionManager, players: dict[int, Player],
+    def __init__(self, region_repo: RegionRepository, players: dict[int, Player],
                  event_bus: EventBus, world_clock: Callable[[], int],
                  npc_world: NpcWorld, npc_combat: NpcCombatDefs, loc_world: LocWorld,
                  mes=_default_mes, do_telejump=_default_telejump,
@@ -128,7 +128,7 @@ class InstanceManager:
                  give_coins=_default_give_coins):
         self._take_fee = take_fee
         self._give_coins = give_coins
-        self._regions_backend = region_manager
+        self.region_repo = region_repo
         self.players = players
         self.event_bus = event_bus
         self.world_clock = world_clock
@@ -151,20 +151,17 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Creation
     # ------------------------------------------------------------------
-    def create(self, owner, key, current_tick, access="private", code=None):
+    def create(self, owner, key, spec, current_tick, access="private", code=None):
         """Create a player-owned instance.  Returns
         ("created", session, (x, z, level)) or ("failed", reason)."""
         owner_id = self._pid(owner)
         if owner_id in self.owner_index:
             return ("failed", "You already have an active instance.")
 
-        _template = get_settings(key)
-        if _template is None:
+        if spec is None or spec.key != key:
             return ("failed", f"Unknown instance type '{key}'.")
-        # Shallow-copy: each session gets its own mutable spec so
-        # room swaps (enter_coord, region_ids, boss_npcs) don't
-        # corrupt the shared template for future create() calls.
-        spec = copy(_template)
+        # Room swaps and controller edits must not mutate the registered template.
+        spec = deepcopy(spec)
         # Fee (Wave 5) - OpenRune order: charge, then resolve/allocate,
         # refund if the region can't be created.
         if spec.fee > 0 and not self._take_fee(owner, spec.fee):
@@ -172,7 +169,7 @@ class InstanceManager:
                               f"this instance.")
 
         try:
-            region = self._regions_backend.allocate(
+            region = self.region_repo.add(
                 spec.region_ids, src_level=spec.src_level)
         except (ValueError, RuntimeError) as e:
             logger.warning(f"instance allocate failed ({key}): {e}")
@@ -201,14 +198,14 @@ class InstanceManager:
                     f"owner={owner_id} region_uid={region.uid}")
         return ("created", session, self._enter_coord(session))
 
-    def create_server_owned(self, key, access="friends"):
+    def create_server_owned(self, key, spec, access="friends"):
         """Create a persistent public room (never reclaimed/destroyed
         when empty; resets after grace instead)."""
-        spec = copy(get_settings(key))
-        if spec is None:
+        if spec is None or spec.key != key:
             return None
+        spec = deepcopy(spec)
         try:
-            region = self._regions_backend.allocate(
+            region = self.region_repo.add(
                 spec.region_ids, src_level=spec.src_level)
         except (ValueError, RuntimeError):
             return None
@@ -341,7 +338,7 @@ class InstanceManager:
         region = self.regions.get(session.id)
         if region is None:
             return ("failed", "That instance no longer exists.")
-        if not session.is_server_owned and not self._regions_backend.is_active(region):
+        if not session.is_server_owned and not self.region_repo.is_valid(region):
             self.destroy(session)
             return ("failed", "That instance is no longer available. "
                               "Please create a new instance.")
@@ -415,7 +412,7 @@ class InstanceManager:
         controller raid state) persists untouched.
         """
         # 1 - allocate the new region (raises on failure)
-        new_region = self._regions_backend.allocate(
+        new_region = self.region_repo.add(
             new_region_ids, src_level=src_level, src_levels=src_levels)
 
         # 2 - despawn old NPCs
@@ -425,7 +422,7 @@ class InstanceManager:
         old_region = self.regions.pop(session.id, None)
         if old_region is not None:
             self.region_to_instance.pop(old_region.uid, None)
-            self._regions_backend.free(old_region)
+            self.region_repo.registry.unregister(old_region)
 
         # 4 - store new region
         self.regions[session.id] = new_region
@@ -585,7 +582,7 @@ class InstanceManager:
         region = self.regions.pop(session.id, None)
         if region is not None:
             self.region_to_instance.pop(region.uid, None)
-            self._regions_backend.free(region)
+            self.region_repo.registry.unregister(region)
         self.owner_index.pop(session.owner, None)
         for username in [u for u, i in self.player_index.items()
                          if i == session.id]:

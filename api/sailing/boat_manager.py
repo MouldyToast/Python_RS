@@ -5,7 +5,7 @@ from functools import partial
 import logging
 
 from api.config import refs
-from api.instances.instance_region import get_region_manager, in_instance_area
+from api.instances.instance_region import in_instance_area
 from api.instances.world_entity_scene import WorldEntityScene
 from api.player_output.output import _flush_varps
 from api.sailing.boat_movement import tick_boat
@@ -98,9 +98,8 @@ def dispose_boat(record):
     if get_live_boat(record.we_index) is not record:
         return
     unregister_live_boat(record.we_index)
-    manager = get_region_manager()
-    if manager is not None and record.region is not None:
-        manager.free(record.region)
+    if record.region is not None:
+        record.region.release()
 
 
 def get_live_boat(we_index):

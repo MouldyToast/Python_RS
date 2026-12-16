@@ -40,7 +40,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.hp, self.max_hp = boat_hp_varbits(2)
         self.bits = {self.owned: 1, self.hp: 10, self.first_hp: 5}
         self.varps = {}
-        self.region = object()
+        self.region = Mock()
         self.session = SimpleNamespace(
             username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
@@ -218,7 +218,6 @@ class ShipyardServiceTests(unittest.TestCase):
             patch.object(shop, "delay"),
             patch.object(shop, "telejump") as move,
             patch.object(shop, "set_sidepanel_events"),
-            patch.object(shop, "get_region_manager") as manager,
         ):
             shop._shipyard_boat_selected(self.session, dock, 2, self.server)
             self.assertEqual(self.session._shipyard_return_coords, origin)
@@ -226,7 +225,7 @@ class ShipyardServiceTests(unittest.TestCase):
             self.session.cur_x, self.session.cur_z = 100, 200
             shop._exit_shipyard_tick1(self.session, self.server)
             move.assert_called_once_with(self.session, *origin)
-            manager.return_value.free.assert_called_once_with(self.region)
+            self.region.release.assert_called_once_with()
             self.assertFalse(self.session._shipyard_active)
             self.assertIsNone(self.session._shipyard_return_coords)
             self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
@@ -249,10 +248,9 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(state.boats[2].location, location)
         self.assertEqual(self.bits[shop.VB_BUSY], 0)
         self.assertEqual(self.bits[shop.VB_MINIMAP_STATE], 0)
-        with patch.object(shop, "get_region_manager") as manager:
-            shop._logout_shipyard(self.session)
-            shop._logout_shipyard(self.session)
-            manager.return_value.free.assert_called_once_with(self.region)
+        shop._logout_shipyard(self.session)
+        shop._logout_shipyard(self.session)
+        self.region.release.assert_called_once_with()
         self.assertFalse(self.session._shipyard_active)
         self.assertIsNone(self.session._shipyard_return_coords)
 

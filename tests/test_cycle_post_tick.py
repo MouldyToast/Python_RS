@@ -97,7 +97,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         logout = PlayerLogoutProcess(players, registry)
         map_loader = Mock()
         player_post = PlayerPostTickProcess(
-            zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader),
+            zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader, Mock()),
         )
 
         async def main(session, tick):

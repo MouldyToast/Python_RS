@@ -30,7 +30,7 @@ import logging
 
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
-from api.instances.instance_region import get_region_manager
+from api.repo.region.region_repository import RegionRepository
 from api.instances.world_entity_scene import WorldEntityScene
 from api.instances.zone_snapshot import encode_zone_snapshot
 from api.sailing.boat import BoatState
@@ -92,7 +92,7 @@ def next_we_index():
 # INSTANCE — per-player boat instance (one zone, all 4 levels)
 # ═══════════════════════════════════════════════════════════════════
 
-def alloc_boat_instance(boat_type):
+def alloc_boat_instance(boat_type, regions: RegionRepository):
     """Allocate an instance copying the boat type's template zone(s).
 
     Returns an InstanceRegion handle.  The boat model from the cache is
@@ -101,9 +101,6 @@ def alloc_boat_instance(boat_type):
     Multi-zone support: subscene_size=(1,2) copies two zones vertically
     (sloop 3x8 deck spans zones 804 and 805).
     """
-    mgr = get_region_manager()
-    if mgr is None:
-        raise RuntimeError("Instance region manager not initialised")
     src_zx, src_zz = boat_type.template_zone
     sz_x, sz_z = boat_type.subscene_size
     # Copy template zone(s) at all 4 levels (rsmod copyAllLevels).
@@ -116,7 +113,7 @@ def alloc_boat_instance(boat_type):
                 placements.append((dx, dz, level,
                                    src_zx + dx, src_zz + dz,
                                    level, 0))
-    return mgr.allocate_zoned(placements,
+    return regions.add_zoned(placements,
                               width_zones=sz_x, length_zones=sz_z)
 
 

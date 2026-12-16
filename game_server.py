@@ -548,11 +548,6 @@ class GameServer:
         # Preload around default spawn (Lumbridge)
         self.map_loader.load_area(3222, 3218, radius=80)
 
-        # Instance region manager (Wave 1) — owns the zone-copy map
-        # read by REBUILD_REGION_V2; see api/instances/instance_region.py
-        from api.instances.instance_region import init_region_manager
-        self.instance_regions = init_region_manager(self.map_loader)
-
         # Gameframe — overlay table from refs + the declared
         # sub-interface tables (cache-free since move #1e)
         self.gameframe = GameframeLoader()
@@ -565,6 +560,8 @@ class GameServer:
         plugins = PluginClasspathScan()
         injector = GameServerModule.create_injector(self, plugins)
         self.bus = injector.get(EventBus)
+        from api.repo.region.region_repository import RegionRepository
+        self.region_repo = injector.get(RegionRepository)
 
         # Extension-point registries (three_extension_points):
         #   packet_registry — opcode → handler, filled during
@@ -997,7 +994,7 @@ class GameServer:
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
-        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
+        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader, self.region_repo.registry)
         self.main_process = PlayerMainProcess(
             bus=self.bus,
             combat_system=self.combat_system,

@@ -71,7 +71,7 @@ class WorldEntitySceneTests(unittest.TestCase):
         with (patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
               patch.object(boat_scene, "next_we_index", return_value=50),
               patch.object(sailing_shipyard, "_build_shipyard_deck_locs", return_value=[])):
-            sailing_shipyard._prepare_shipyard_entity(self.session, self.boat_type, object(),
+            sailing_shipyard._prepare_shipyard_entity(self.session, self.boat_type, object(), object(),
                                                      world_entity_types=self.repository)
         scene = self.session._shipyard_scene
         self.assertIs(scene.definition, self.definition)
@@ -84,7 +84,7 @@ class WorldEntitySceneTests(unittest.TestCase):
               patch.object(static_ships, "get_live_boat", return_value=None),
               patch.object(static_ships, "register_live_boat"),
               patch.object(static_ships, "_ships", {})):
-            ship = static_ships.spawn(spec, 1000, 2000, world_entity_types=self.repository)
+            ship = static_ships.spawn(spec, 1000, 2000, regions=object(), world_entity_types=self.repository)
         self.assertEqual(ship.boat.scene, scene)
         self.assertFalse(hasattr(ship.boat.state, "hull"))
 
@@ -106,7 +106,7 @@ class WorldEntitySceneTests(unittest.TestCase):
         deck = [(ServerProt.SET_NPC_UPDATE_ORIGIN, b"\x01\x02", "fixture deck")]
         with (patch.object(boat_scene, "alloc_boat_instance", return_value=new),
               patch.object(sailing_shipyard, "_build_shipyard_deck_locs", return_value=deck)):
-            staged = sailing_shipyard._stage_hull_preview(self.session, self.boat_type, 1, object())
+            staged = sailing_shipyard._stage_hull_preview(self.session, self.boat_type, 1, object(), object())
         region, packets = staged
         self.assertIs(region, new)
         self.assertIs(self.session._shipyard_region, self.region)
@@ -123,7 +123,7 @@ class WorldEntitySceneTests(unittest.TestCase):
               patch.object(sailing_shipyard, "mes"),
               self.assertLogs(sailing_shipyard.logger, level="WARNING")):
             self.boat_type.subscene_size = (3, 2)
-            self.assertIsNone(sailing_shipyard._stage_hull_preview(self.session, self.boat_type, 1, object()))
+            self.assertIsNone(sailing_shipyard._stage_hull_preview(self.session, self.boat_type, 1, object(), object()))
             alloc.assert_not_called()
         self.assertIs(self.session._shipyard_region, self.region)
 

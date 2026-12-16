@@ -1,20 +1,4 @@
-"""
-api/instances/instance_settings.py — per-boss instance configuration.
-
-Ports OpenRune's InstanceTypes.kt constants + InstanceSettings/InstanceSpec
-data classes + the InstanceSettingsTable.kt dbrow table.  OpenRune stores
-rows in a server-side dbtable; we use a plain dict keyed by string —
-same data, no cache round-trip (per handoff Layer 4).
-
-Coordinate convention: enter_coord / npc_spawns hold STATIC map coords
-inside the source region block.  The manager translates them to instance
-coords via InstanceRegion.to_instance().  exit_coord is a real-world
-static coord (players are ejected to the actual map).
-
-The OpenRune InstanceSettings→InstanceSpec split exists because their
-area (region template) is resolved separately from the row; ours folds
-region_ids/src_level straight into the settings row — one class.
-"""
+"""Instance timing and configuration. Source coordinates are static map tiles."""
 from dataclasses import dataclass, field
 
 # --- Timing constants (OpenRune InstanceTypes.kt) ----------------------
@@ -66,43 +50,3 @@ class InstanceSettings:
     # Entrance/exit loc IDs — consumed by Wave 3 hook wiring
     enter_objects: tuple = ()
     exit_objects: tuple = ()
-
-
-# --- Settings table (OpenRune InstanceSettingsTable.kt rows) -----------
-#
-# kbd row notes:
-#   enter/exit coords use OUR live-verified tiles from content/bosses/kbd/instance.py
-#   ((2271,4680) in, (3067,10253) out) rather than OpenRune's RegionLocal
-#   values, which land one tile off against the rev-239 map.
-#   Boss spawn RegionLocal(0, 35, 73, 31, 22) → static (2271, 4694).
-#   npc 239 = King Black Dragon (dump.npc).
-SETTINGS = {
-    "kbd": InstanceSettings(
-        key="kbd",
-        region_ids=[9033],          # mapsquare (35, 73)
-        src_level=0,
-        enter_coord=(2271, 4680),
-        exit_coord=(3067, 10253, 0),
-        fee=50000,
-        max_players=5,
-        grace_ticks=10 * INSTANCE_TICKS_PER_MINUTE,
-        boss_npcs=[239],
-        respawn_npcs=True,          # lair behavior: the KBD comes back
-        boss_name="King Black Dragon",
-        recommended_combat=(80, 90),
-        team_size=1,
-        description="King of the dragons.",
-        npc_spawns=[(239, 2271, 4694)],
-        enter_objects=(1816,),      # dragonkinginlever
-        exit_objects=(1817,),       # dragonkingoutlever
-    ),
-}
-
-
-def get_settings(key):
-    return SETTINGS.get(key)
-
-
-def register_settings(settings):
-    """Content plugins can register additional rows at startup."""
-    SETTINGS[settings.key] = settings

@@ -50,7 +50,7 @@ import logging
 import random
 
 from api.instances.instance_script import InstanceScript
-from api.instances.instance_settings import InstanceSettings, register_settings
+from api.instances.instance_settings import InstanceSettings
 
 logger = logging.getLogger("rsprox.content.bosses.jad")
 
@@ -129,26 +129,27 @@ def spawn_tile(rotation):
     return SPAWN_SPOTS[spot]
 
 
-register_settings(InstanceSettings(
-    key="jad",
-    region_ids=[FIGHTCAVES_REGION],
-    enter_coord=ENTER_COORD,
-    exit_coord=EXIT_COORD,
-    fee=0,                          # Fight Caves is free
-    max_players=1,                  # solo minigame
-    boss_npcs=[TZTOK_JAD],          # grace fires on Jad's death only
-    boss_name="TzTok-Jad",
-    recommended_combat=(70, 126),
-    team_size=1,
-    description="63 waves of TzHaar. Survive.",
-    npc_spawns=[],                  # controller-driven, never static
-    enter_objects=(LOC_CAVE_ENTRANCE,),
-    exit_objects=(LOC_CAVE_EXIT,),
-))
-
-
 class JadInstanceScript(InstanceScript):
     key = "jad"
+
+    @staticmethod
+    def build_spec():
+        return InstanceSettings(
+            key="jad",
+            region_ids=[FIGHTCAVES_REGION],
+            enter_coord=ENTER_COORD,
+            exit_coord=EXIT_COORD,
+            fee=0,                          # Fight Caves is free
+            max_players=1,                  # solo minigame
+            boss_npcs=[TZTOK_JAD],          # grace fires on Jad's death only
+            boss_name="TzTok-Jad",
+            recommended_combat=(70, 126),
+            team_size=1,
+            description="63 waves of TzHaar. Survive.",
+            npc_spawns=[],                  # controller-driven, never static
+            enter_objects=(LOC_CAVE_ENTRANCE,),
+            exit_objects=(LOC_CAVE_EXIT,),
+        )
 
     def configure(self, bus):
         bus.subscribe_unbound("npc_death", self._on_npc_death)
@@ -167,7 +168,7 @@ class JadInstanceScript(InstanceScript):
         if owned is not None:
             result = mgr.join(player, owned, self._tick(), force_access=True)
         else:
-            result = mgr.create(player, self.key, self._tick())
+            result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
         self.complete_instance_entry(player, result)
 
     # ------------------------------------------------------------------

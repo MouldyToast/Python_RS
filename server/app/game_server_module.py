@@ -1,6 +1,8 @@
 from functools import partial
 from typing import Callable
-from api.instances.instance_region import InstanceRegionManager
+from api.repo.region.region_repository import RegionRepository
+from api.registry.region.region_registry import RegionRegistry
+from engine.map.map_loader import GameMapLoader
 from api.player.player import Player
 from engine.game.loc_world import LocWorld
 from api.npc.combat_npc_defs import SeqDurations
@@ -44,6 +46,9 @@ class GameServerModule:
     def create_injector(server, scan):
         bindings = Injector()
         GameModule.bind(bindings)
+        bindings.bind(GameMapLoader, lambda: server.map_loader)
+        bindings.bind(RegionRegistry, RegionRegistry)
+        bindings.bind(RegionRepository, RegionRepository)
         GameServerModule.bind_inventory(bindings, server)
         bindings.bind(PacketHandlerRegistry, PacketHandlerRegistry)
         bindings.bind(PersistenceRegistry, PersistenceRegistry)
@@ -63,7 +68,6 @@ class GameServerModule:
     @staticmethod
     def bind_combat(bindings, server):
         bindings.bind(SpecialAttackRegistry, SpecialAttackRegistry)
-        bindings.bind(InstanceRegionManager, lambda: server.instance_regions)
         bindings.bind(dict[int, Player], lambda: server._players)
         bindings.bind(LocWorld, lambda: server.loc_world)
         bindings.bind(SeqDurations, lambda: server.combat_system.seq_durations)
