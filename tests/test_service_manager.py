@@ -2,10 +2,14 @@
 import asyncio
 from collections.abc import Set
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import chdir
+from tempfile import TemporaryDirectory
 from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import Mock, patch
 
+from api.db.jdbc.game_connection import GameConnection
 from engine.plugin.module.plugin_module import PluginModule
 from server.app.game_server_module import GameServerModule
 from server.services.concurrent.scheduled_drain_service import ScheduledDrainService
@@ -102,6 +106,11 @@ class Game(Scheduled, ScheduledListenerService):
 
 class ServiceManagerTests(IsolatedAsyncioTestCase):
     async def test_injected_worlds_close_resources_only_after_final_saves(self):
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        connect = self.enterContext(patch.object(GameConnection, "connect", autospec=True))
+        connections = [Mock(closed=False), Mock(closed=False)]
+        connect.side_effect = connections
+        self.enterContext(patch("api.db.jdbc.game_database.FlywayMigrator"))
         scan = SimpleNamespace(implementations=lambda base: [Services])
         worlds = [GameServerModule.create_injector(None, scan) for _ in range(2)]
         a, b = [ServiceManager.create(world.get(Set[Service])) for world in worlds]
@@ -116,9 +125,12 @@ class ServiceManagerTests(IsolatedAsyncioTestCase):
         self.assertEqual(first.log, ["saved alice", "saved bob", "database closed"])
         self.assertEqual(second.log, [])
         self.assertTrue(second.open)
+        connections[0].close.assert_called_once()
+        connections[1].close.assert_not_called()
         b.shutdown()
         self.assertIsInstance(await b.await_shutdown(), b.ShutdownResult.Clean)
         self.assertEqual(second.log, first.log)
+        connections[1].close.assert_called_once()
 
     async def test_shutdown_failure_still_closes_resources(self):
         class Failing(Saver):
