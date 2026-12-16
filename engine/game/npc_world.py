@@ -526,6 +526,9 @@ class NpcWorld:
     # re-enters as a fresh low-res add at its spawn tile.
     # ------------------------------------------------------------------
     def despawn(self, npc, respawn_ticks):
+        # A kill hook may already have released the room and this slot.
+        if self.get(npc.index) is not npc:
+            return
         self._zone_index.get(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
         ).discard(npc.index)

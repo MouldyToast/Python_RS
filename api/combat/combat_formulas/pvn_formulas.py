@@ -136,8 +136,7 @@ def _player_in_toa(session):
     """True if the player is inside a Tombs of Amascut instance.
     Used by the NPC attribute collector to set the Amascut flag —
     activates Tumeken's 4x, invocation defence scaling, etc."""
-    from api.instances.instance_manager import get_instance_manager
-    mgr = get_instance_manager()
+    mgr = getattr(session, "instance_manager", None)
     if mgr is None:
         return False
     inst_id = mgr.player_index.get(session.username.lower())

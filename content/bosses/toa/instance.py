@@ -466,7 +466,7 @@ register_settings(InstanceSettings(
 class ToaInstanceScript(InstanceScript):
     key = "toa"
 
-    def configure(self, bus, server):
+    def configure(self, bus):
         self._raids = {}            # inst_id -> raid state dict
 
         # --- Nexus path doors ---
@@ -509,7 +509,7 @@ class ToaInstanceScript(InstanceScript):
                                 self._on_boss_crystal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
-        toa_party.init(bus, server)
+        toa_party.init(bus, self.manager.players)
         bus.subscribe_if_absent("loc_op1", LOC_GROUPING_OBELISK,
                                 self._on_obelisk_click)
 
@@ -550,7 +550,7 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_unbound("instance_player_leave", self._on_player_leave)
         bus.subscribe_unbound("npc_death", self._on_npc_death)
         bus.subscribe_unbound("player_death", self._on_player_death)
-        bus.subscribe_unbound("session_logout", self._on_toa_logout)
+        bus.subscribe_unbound("instance_player_logout", self._on_toa_logout)
 
         # --- Osmumten teleport NPC (click to return to nexus) ---
         bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
@@ -1455,7 +1455,7 @@ class ToaInstanceScript(InstanceScript):
         if croc.target_index is not None:
             return                              # swinging at a player —
                                                 # combat.py owns movement
-        self.manager._server.npc_world.step_npc(croc, dx, dz)
+        self.manager.npc_world.step_npc(croc, dx, dz)
 
     # ------------------------------------------------------------------
     # Boss teleport crystal (generic for all boss rooms)
@@ -1886,7 +1886,7 @@ class ToaInstanceScript(InstanceScript):
         drop, jugs spawn."""
         from engine.game.loc_world import _zone_queue
 
-        loc_world = getattr(self.manager._server, 'loc_world', None)
+        loc_world = self.manager.loc_world
 
         # Place acid tiles
         for ix, iz, loc_id in rs.pop("pending_acid", []):
@@ -2060,7 +2060,7 @@ class ToaInstanceScript(InstanceScript):
     def _clear_acid_area(self, session, rs, center_x, center_z):
         """Remove acid tiles within JUG_CLEAR_RADIUS of center (5×5)."""
         from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
+        loc_world = self.manager.loc_world
         to_remove = []
         for ax, az in rs["acid_tiles"]:
             if (abs(ax - center_x) <= JUG_CLEAR_RADIUS
@@ -2124,7 +2124,7 @@ class ToaInstanceScript(InstanceScript):
         rs["jug_pushes"][npc.index] = pushes
         new_x = npc.cur_x + dx
         new_z = npc.cur_z + dz
-        self.manager._server.npc_world.step_npc(npc, dx, dz)
+        self.manager.npc_world.step_npc(npc, dx, dz)
         if (new_x, new_z) in set(rs["acid_tiles"]):
             self._jug_break(session, rs, npc)
 
@@ -2241,7 +2241,7 @@ class ToaInstanceScript(InstanceScript):
                     dmg, HitType.TYPELESS)
 
             dz = 1 if direction > 0 else -1
-            self.manager._server.npc_world.step_npc(wave, 0, dz)
+            self.manager.npc_world.step_npc(wave, 0, dz)
 
             if ((direction > 0 and wave.cur_z > WAVE_Z_NORTH + 2) or
                     (direction < 0 and wave.cur_z < WAVE_Z_SOUTH - 2)):
@@ -2284,7 +2284,7 @@ class ToaInstanceScript(InstanceScript):
             self.manager.schedule(4, _tail_dead)
 
         from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
+        loc_world = self.manager.loc_world
         for ax, az in rs.get("acid_tiles", []):
             _zone_queue.queue_loc_del(
                 x=ax, z=az, level=0,
@@ -2313,7 +2313,7 @@ class ToaInstanceScript(InstanceScript):
     def _mark_npc_collision(self, npc):
         """Add LOC collision to a stationary NPC's footprint so
         players path around it instead of walking through."""
-        cmap = self.manager._server.map_loader.collision
+        cmap = self.manager.npc_world.collision
         from engine.routefinder.collision_flags import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
@@ -2321,7 +2321,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _clear_npc_collision(self, npc):
         """Remove LOC collision from a stationary NPC's footprint."""
-        cmap = self.manager._server.map_loader.collision
+        cmap = self.manager.npc_world.collision
         from engine.routefinder.collision_flags import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
@@ -2329,17 +2329,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _despawn_one(self, session, npc):
         """Remove a single NPC from the session and the world."""
-        mgr = self.manager
-        # Remove from session tracking
-        spawned = mgr.spawned_npcs.get(session.id, [])
-        try:
-            spawned.remove(npc)
-        except ValueError:
-            pass
-        mgr.npc_instance_index.pop(npc.index, None)
-        # Remove from world
-        if mgr.npc_despawner is not None:
-            mgr.npc_despawner(npc)
+        self.manager.remove_instance_npc(session, npc)
 
     # ------------------------------------------------------------------
     # NPC death (stub — sitting 3+ wires boss kill gates)
@@ -2424,7 +2414,7 @@ class ToaInstanceScript(InstanceScript):
     # Logout handling
     # ------------------------------------------------------------------
     def _on_toa_logout(self, session=None, **_):
-        """Bus: session_logout — if this player is in a ToA raid,
+        """Bus: instance_player_logout — if this player is in a ToA raid,
         process their logout (may count as a death if in-challenge).
         Source: TOARaidArea.onLogout()."""
         if session is None:

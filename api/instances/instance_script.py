@@ -38,7 +38,7 @@ import logging
 from abc import abstractmethod
 from engine.plugin.scripts.plugin_script import PluginScript
 from api.instances.instance_settings import get_settings
-from api.instances.instance_manager import get_instance_manager
+from api.instances.instance_manager import InstanceManager
 
 logger = logging.getLogger("rsprox.instances.script")
 
@@ -52,16 +52,13 @@ class InstanceScript(PluginScript):
     # ------------------------------------------------------------------
     # Plugin lifecycle
     # ------------------------------------------------------------------
-    def startup(self, context, server):
+    def __init__(self, manager: InstanceManager):
+        self.manager = manager
+
+    def startup(self, context):
         bus = context.event_bus
         if not self.key:
             raise ValueError(f"{type(self).__name__}: missing instance key")
-        self.server = server
-        self.manager = get_instance_manager()
-        if self.manager is None:
-            logger.warning(f"{type(self).__name__}: instance manager not "
-                           f"initialised — script inactive")
-            return
         spec = get_settings(self.key)
         if spec is None:
             logger.warning(f"{type(self).__name__}: no settings row "
@@ -71,11 +68,11 @@ class InstanceScript(PluginScript):
             bus.subscribe_if_absent("loc_op1", loc, self._enter_handler)
         for loc in spec.exit_objects:
             bus.subscribe_if_absent("loc_op1", loc, self._exit_handler)
-        self.configure(bus, server)
+        self.configure(bus)
         logger.info(f"{type(self).__name__}: registered "
                     f"enter={spec.enter_objects} exit={spec.exit_objects}")
 
-    def configure(self, bus, server):
+    def configure(self, bus):
         """Extra subscriptions (op2 peek, custom locs) — override."""
 
     # ------------------------------------------------------------------
@@ -143,6 +140,8 @@ class InstanceScript(PluginScript):
         _, session, (x, z, level) = result
 
         def _enter():
+            if mgr.session_for_id(session.id) is not session or not player.logged_in:
+                return
             mgr._telejump(player, x, z, level)
             mgr.finalize_entry(player, session)
 
@@ -167,4 +166,4 @@ class InstanceScript(PluginScript):
 
     # ------------------------------------------------------------------
     def _tick(self):
-        return getattr(self.server, "tick", 0)
+        return self.manager._tick()

@@ -5,10 +5,9 @@ from functools import partial
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 
 
-def start_instance_encounter(manager, server, instance, player, npc, phases,
+def start_instance_encounter(manager, encounter_registry, equipment, instance, player, npc, phases,
                              *, script, on_close):
     """Bind a spec to an instance owner and start its ordered phase entries."""
-    encounter_registry = server.encounter_registry
     entry = encounter_registry.lookup(npc.type_id)
     if entry is None or not entry.spec.instance_driven:
         raise ValueError(f"NPC {npc.type_id} has no instance-driven boss spec")
@@ -16,7 +15,7 @@ def start_instance_encounter(manager, server, instance, player, npc, phases,
     if encounter.instance_run is not None:
         return encounter.instance_run
 
-    run = InstanceEncounter(manager, server, instance, player, encounter, entry,
+    run = InstanceEncounter(manager, encounter_registry, equipment, instance, player, encounter, entry,
                             script, on_close)
     encounter.instance_run = run
     run.start(phases)
@@ -24,10 +23,11 @@ def start_instance_encounter(manager, server, instance, player, npc, phases,
 
 
 class InstanceEncounter:
-    def __init__(self, manager, server, instance, player, encounter, entry,
+    def __init__(self, manager, encounter_registry, equipment, instance, player, encounter, entry,
                  script, on_close):
         self.manager = manager
-        self.server = server
+        self.encounter_registry = encounter_registry
+        self.equipment = equipment
         self.instance = instance
         self.region = instance.region
         self.player = player
@@ -50,8 +50,8 @@ class InstanceEncounter:
             and self.instance.region is self.region
             and self.manager.session_for_player(player) is self.instance
             and self.manager.instance_for_npc(npc) == self.instance.id
-            and self.server.npc_world.get(npc.index) is npc
-            and self.server.encounter_registry.current(npc) is self.encounter
+            and self.manager.npc_world.get(npc.index) is npc
+            and self.encounter_registry.current(npc) is self.encounter
             and player.hp > 0 and npc.hp > 0 and not npc.dead
             and player.cur_level == npc.level
             and self.region.contains(player.cur_x, player.cur_z)
@@ -79,14 +79,14 @@ class InstanceEncounter:
         self._closed = True
         self._timeline = self._interpreter = None
         # The registry may already contain a different encounter in this slot.
-        self.server.encounter_registry.remove_current(self.encounter)
+        self.encounter_registry.remove_current(self.encounter)
         self._on_close()
 
     def _resume(self):
         engine = self._interpreter
         if engine is not None:
             engine.tick = self.manager._tick()
-            engine.defs = self.server.combat_system.npc_combat.get(engine.npc.type_id)
+            engine.defs = self.manager.npc_combat.get(engine.npc.type_id)
         ticks = next(self._timeline, None)
         if ticks is None:
             self.close()
@@ -94,7 +94,6 @@ class InstanceEncounter:
             self.schedule(ticks, self._resume)
 
     def _run_phases(self, phases):
-        combat = self.server.combat_system
         npc = self.encounter.npc
         for name in phases:
             phase = self.entry.spec.phases[name]
@@ -102,7 +101,7 @@ class InstanceEncounter:
             self.encounter.transition_to(name, tick)
             npc.movement_locked = phase.lock_movement
             self._interpreter = EffectInterpreter(
-                combat.equipment, self.player, self.player.combat, npc,
-                combat.npc_combat.get(npc.type_id), self.entry, self.encounter, tick,
+                self.equipment, self.player, self.player.combat, npc,
+                self.manager.npc_combat.get(npc.type_id), self.entry, self.encounter, tick,
             )
             yield from self._interpreter.run_timed(self.entry.spec.abilities[phase.entry])

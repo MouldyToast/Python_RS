@@ -3,6 +3,11 @@
 from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
+from api.instances.instance_manager import InstanceManager
+from api.account.character.persistence_registry import PersistenceRegistry
+from api.bosses.runtime.encounter_registry import EncounterRegistry
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.npc.combat_npc_defs import SeqDurations
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.dialogs import choice_dialog
@@ -70,11 +75,18 @@ class ZulrahKillStats(PersistenceSegment):
 class ZulrahInstanceScript(InstanceScript):
     key = "zulrah"
 
-    def __init__(self, drops: NpcDropTableKillHook):
+    def __init__(self, drops: NpcDropTableKillHook, manager: InstanceManager,
+                 persistence: PersistenceRegistry, encounters: EncounterRegistry,
+                 equipment: EquipmentDefs, durations: SeqDurations):
+        super().__init__(manager)
+        self.persistence = persistence
+        self.encounters = encounters
+        self.equipment = equipment
+        self.durations = durations
         self.drops = drops
 
-    def configure(self, bus, server):
-        server.persistence_registry.register(ZulrahKillStats())
+    def configure(self, bus):
+        self.persistence.register(ZulrahKillStats())
         self.fights = {}
         self.exit_scrolls = {}
         for boat in (BOAT, BOAT_MULTILOC):
@@ -103,7 +115,7 @@ class ZulrahInstanceScript(InstanceScript):
             if npc is None:
                 self.default_leave_flow(player)
                 return
-            fight = ZulrahFight(self.manager, self.server, instance, player, npc)
+            fight = ZulrahFight(self.manager, self.encounters, self.equipment, instance, player, npc)
             # The shrine sends its own TSPS kill-time message.
             instance.boss_fight_start_tick = None
             npc.drops_loot = False
@@ -121,8 +133,8 @@ class ZulrahInstanceScript(InstanceScript):
         tile = self.exit_scrolls.pop(instance_id, None)
         if tile is not None:
             x, z, level = tile
-            self.server.loc_world.remove_loc(x, z, level, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
-            self.server.loc_world.clear_rect(x, z, x + 1, z + 1)
+            self.manager.loc_world.remove_loc(x, z, level, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
+            self.manager.loc_world.clear_rect(x, z, x + 1, z + 1)
 
     def _death(self, npc=None, killer_session=None, **_):
         if npc is None:
@@ -143,7 +155,7 @@ class ZulrahInstanceScript(InstanceScript):
             return
 
         # Only relocate loot. The normal death path already ran other kill hooks.
-        defs = self.server.combat_system.npc_combat.get(npc.type_id)
+        defs = self.manager.npc_combat.get(npc.type_id)
         self.drops.give_drops(NpcDeathKillContext(
             player, npc, defs, (player.cur_x, player.cur_z)))
         self._announce_kill(fight, defs.death_anim)
@@ -155,7 +167,7 @@ class ZulrahInstanceScript(InstanceScript):
         player.zulrah_kills = kills
         # TSPS reports three ticks less than rise-to-death-animation time.
         # Subtract the delay used by Python_RS's death event as well.
-        death_ticks = self.server.combat_system.seq_durations.get(death_anim)
+        death_ticks = self.durations.get(death_anim)
         ticks = max(0, self._tick() - fight.started_at - death_ticks - KILL_TIMER_OFFSET)
         best = getattr(player, "zulrah_best_ticks", 0)
         new_best = not best or ticks < best
@@ -176,7 +188,7 @@ class ZulrahInstanceScript(InstanceScript):
 
     def _place_exit_scroll(self, instance, player):
         x, z, level = player.cur_x, player.cur_z, player.cur_level
-        collision = self.server.loc_world.collision
+        collision = self.manager.loc_world.collision
         # TSPS scans north to south, east to west, skipping the player's tile.
         tile = next(
             (
@@ -189,7 +201,7 @@ class ZulrahInstanceScript(InstanceScript):
             ),
             (x, z, level),
         )
-        self.server.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
+        self.manager.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
         self.exit_scrolls[instance.id] = tile
 
     def _read_exit_scroll(self, session, info, **_):

@@ -95,7 +95,7 @@ class GameCycle:
                                          participants=combatants)
             self.combat_system.process_npc_main(combatants, self.tick)
 
-        process_controllers(self.tick)
+        process_controllers(self.tick, self.bus)
 
         for session in active:
             if not session.logged_in:

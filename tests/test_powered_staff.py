@@ -269,6 +269,7 @@ class PoweredStaffTests(unittest.TestCase):
         self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
 
         world = NpcWorld()
+        world.npcs[target.index] = target
         world.despawn(target, 1)
         world.tick = 1
         world._process_respawns()

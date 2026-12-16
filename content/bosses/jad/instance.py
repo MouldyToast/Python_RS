@@ -150,7 +150,7 @@ register_settings(InstanceSettings(
 class JadInstanceScript(InstanceScript):
     key = "jad"
 
-    def configure(self, bus, server):
+    def configure(self, bus):
         bus.subscribe_unbound("npc_death", self._on_npc_death)
         bus.subscribe_unbound("instance_started", self._on_started)
         bus.subscribe_unbound("instance_ended", self._on_ended)

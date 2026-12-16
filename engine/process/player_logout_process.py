@@ -40,6 +40,8 @@ class PlayerLogoutProcess:
         """Mark a session for removal. Safe to call from any path
         (read-loop finally, encode error, soft-kill, content code) and
         safe to call more than once for the same session."""
+        if getattr(session, "_logout_processed", False) is True:
+            return
         session.logged_in = False
         pending = getattr(session, "incoming_packets", None)
         if pending is not None:
@@ -53,43 +55,15 @@ class PlayerLogoutProcess:
         if not self._queue:
             return
         for session in self._queue:
-            # Persist the entity before slot cleanup (persistence arc,
-            # S-B). fully_ready guard: a session that never finished
-            # add_player (handshake drop, rejected/duplicate login)
-            # carries a DEFAULT entity — saving it would overwrite a
-            # real save with defaults. fully_ready is set only at the
-            # end of add_player and never unset, so abnormal closes of
-            # fully-logged-in sessions still save. Service is
-            # exception-safe: a failed save logs and the cleanup below
-            # runs regardless.
-            # Instance logout (Wave 4) — must run BEFORE the save:
-            # handle_logout removes the occupant and moves the session
-            # coords to the instance exit tile so the character save
-            # persists "log back in at the exit" (OpenRune
-            # LOGIN_EXIT_COORD). The session_logout event below fires
-            # after the save — too late for this.
-            from api.instances.instance_manager import get_instance_manager
-            _inst_mgr = get_instance_manager()
-            if _inst_mgr is not None:
-                _inst_mgr.handle_logout(
-                    session, getattr(_inst_mgr._server, "tick", 0))
-            if self.saving_service is not None and session.fully_ready:
-                self.saving_service.save(session)
-            # Combat target-loss cleanup now rides the session_logout
-            # event below — CombatPlugin.startup() subscribes
-            # disengage_on_logout, so this process no longer knows the
-            # combat module (or npc_world) exists.
-            # Identity guard: only clean the slot if this index still
-            # maps to THIS session (or nothing). A replacement login
-            # normally owns a different index, but on index reuse we
-            # must not pop a live session or wipe its registry entry.
-            # session_logout — session state still intact, fired before
-            # slot cleanup. OpenRune: SessionStateEvent.Logout.
-            # Subscribers: social presence push, future features.
-            if self.bus is not None:
-                self.bus.publish_unbound("session_logout",
-                                         session=session,
-                                         players=self._players)
+            session._logout_processed = True
+            # Logout subscribers establish the coordinates to persist.
+            current = self._players.get(session.player_index)
+            if current is None or current is session:
+                if self.bus is not None:
+                    self.bus.publish_unbound("session_logout", session=session,
+                                             players=self._players)
+                if self.saving_service is not None and session.fully_ready:
+                    self.saving_service.save(session)
             current = self._players.get(session.player_index)
             if current is session:
                 self._players.pop(session.player_index, None)

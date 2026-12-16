@@ -12,7 +12,6 @@ from api.combat.combat_commons import (
     HitType, IncomingHit, combat_effects, dragonfire_protection,
 )
 from api.combat.combat_scripts.combat_nvp import _npc_chase_step
-from api.instances.instance_manager import get_instance_manager
 from api.mechanics.toxins.player_poison import try_venom
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import (
@@ -81,7 +80,6 @@ class VorkathSpecial:
         self.tick = effect.tick
         self.manager = manager
         self.instance = instance
-        self.server = self.manager._server
 
     def active(self):
         return (self.manager.session_for_player(self.player) is self.instance
@@ -89,7 +87,7 @@ class VorkathSpecial:
                 and self.player.hp > 0 and not self.boss.dead)
 
     def candidate_tiles(self):
-        collision = self.server.npc_world.collision
+        collision = self.manager.npc_world.collision
         region = self.instance.region
         for x in range(2261, 2284):
             for z in range(4054, 4077):
@@ -123,7 +121,7 @@ class VorkathSpecial:
                 return
             self.encounter.damage_scale = 0.5
             level = self.boss.level
-            loc_world = self.server.loc_world
+            loc_world = self.manager.loc_world
             for x, z in pools:
                 loc_world._changes[(x, z, level, 2)] = {
                     "id": ACID_POOL, "shape": ACID_POOL_SHAPE, "angle": 0,
@@ -212,8 +210,8 @@ class VorkathSpecial:
                 if add is None:
                     finish()
                     return
-                npc_world = self.server.npc_world
-                _ensure_npc_hp(self.server.combat_system.npc_combat, add)
+                npc_world = self.manager.npc_world
+                _ensure_npc_hp(self.manager.npc_combat, add)
                 # Drive this NPC's movement explicitly and suppress its
                 # ordinary retaliation attacks throughout the special.
                 add.drops_loot = False
@@ -235,7 +233,7 @@ class VorkathSpecial:
                         finish(add, explode=True)
                         return
                     add.face_index = self.player.player_index
-                    _npc_chase_step(self.server, self.player, add, self._tick())
+                    _npc_chase_step(self.manager, self.player, add, self._tick())
                     self.manager.schedule(1, chase)
 
                 self.manager.schedule(1, chase)
@@ -253,7 +251,7 @@ class VorkathSpecial:
 
 
 def _instance_special(effect):
-    manager = get_instance_manager()
+    manager = getattr(effect.session, "instance_manager", None)
     if manager is None:
         return
     instance = manager.session_for_player(effect.session)

@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from api.instances.instance_manager import InstanceManager
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.social.social import get_social
@@ -45,12 +46,13 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
             injector = Injector()
+            injector.bind_instance(InstanceManager, Mock())
             GameServerModule.bind_inventory(injector, server)
             GameServerModule.bind_objects(injector, server)
             GameServerModule.bind_combat(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
-            self.assertEqual(load_plugins("api", bus, server, injector=injector), 12)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 14)
 
             session = SimpleNamespace(username="test", invs={93: [None]*5 + [(1323, 1)]},
                                       worn=[None]*3 + [(1323, 1)])

@@ -1,5 +1,9 @@
 from functools import partial
 from typing import Callable
+from api.instances.instance_region import InstanceRegionManager
+from api.player.player import Player
+from engine.game.loc_world import LocWorld
+from api.npc.combat_npc_defs import SeqDurations
 
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.attack_registry import SpellAttackRegistry, WeaponRegistry
@@ -59,6 +63,10 @@ class GameServerModule:
     @staticmethod
     def bind_combat(bindings, server):
         bindings.bind(SpecialAttackRegistry, SpecialAttackRegistry)
+        bindings.bind(InstanceRegionManager, lambda: server.instance_regions)
+        bindings.bind(dict[int, Player], lambda: server._players)
+        bindings.bind(LocWorld, lambda: server.loc_world)
+        bindings.bind(SeqDurations, lambda: server.combat_system.seq_durations)
         bindings.bind(NpcWorld, lambda: server.npc_world)
         bindings.bind(NpcCombatDefs, lambda: server.combat_system.npc_combat)
         bindings.bind(equipment_ops.EquipCtx, lambda: server.combat_system.equip_ctx)

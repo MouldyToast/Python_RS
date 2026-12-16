@@ -1,9 +1,12 @@
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 from api.instances.instance_manager import InstanceManager
 from engine.game_cycle import GameCycle
+from api.instances.hook.instance_tick_script import InstanceTickScript
+from engine.events.event_bus import EventBus
+from engine.plugin.scripts.script_context import script_context
 from engine.process.player_logout_process import PlayerLogoutProcess
 
 
@@ -79,7 +82,10 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             npc_world, Mock(), Mock(), Mock(), Mock(process=player_main),
             Mock(process=AsyncMock()), {1: player},
         )
-        manager = InstanceManager(Mock(), cycle)
+        cycle.bus = EventBus()
+        manager = InstanceManager(Mock(), {1: player}, cycle.bus, lambda: cycle.tick,
+                                  npc_world, Mock(), Mock())
+        InstanceTickScript(manager).startup(script_context(cycle.bus))
         expiring_instance = Mock()
         expiring_instance.is_expired.side_effect = lambda tick: tick == 1
         expiring_instance.occupants = set()
@@ -93,13 +99,11 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
 
         manager.destroy = destroy
         manager.schedule(1, lambda: events.append(("callback", cycle.tick)))
-        with patch("engine.process.controller_main_process.get_instance_manager",
-                   return_value=manager):
-            for _ in range(3):
-                await cycle.run_cycle()
+        for _ in range(3):
+            await cycle.run_cycle()
 
         self.assertEqual(events, [
-            ("npc", 0), ("player", 0),
-            ("npc", 1), ("callback", 1), ("expire", 1), ("player", 1),
+            ("npc", 0), ("player", 0), ("expire", 1),
+            ("npc", 1), ("callback", 1), ("player", 1),
             ("npc", 2), ("player", 2),
         ])

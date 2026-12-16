@@ -5,7 +5,7 @@ THE place combat code asks "is this actor in multi?".  Combines the
 two layers without either knowing about the other:
 
   * instance space (x >= 6400)  ->  the instance's per-spec multiway
-    flag (api/instances/instance_manager.in_multiway — unchanged)
+    flag
   * static world                ->  the polygon area index built from
     rsmod's multiway.json (engine/game/multiway_areas.py)
 
@@ -34,6 +34,12 @@ logger = logging.getLogger("rsprox.multiway")
 MULTIWAY_INDICATOR_VARBIT = 4605
 
 
+def _inst_multiway(session):
+    manager = getattr(session, "instance_manager", None)
+    room = manager.session_for_player(session) if manager is not None else None
+    return room is not None and room.spec.multiway
+
+
 def in_multiway(session):
     """True when the PLAYER stands in a multiway area.
 
@@ -41,8 +47,6 @@ def in_multiway(session):
     single-combat gates and the AoE spread rule."""
     from api.instances.instance_region import in_instance_area
     if in_instance_area(session.cur_x):
-        from api.instances.instance_manager import \
-            in_multiway as _inst_multiway
         return _inst_multiway(session)
     from engine.game.multiway_areas import in_multiway_area
     return in_multiway_area(session.cur_x, session.cur_z,
@@ -59,8 +63,6 @@ def npc_in_multiway(npc, session):
     npc -> session reverse lookup worth adding for this."""
     from api.instances.instance_region import in_instance_area
     if in_instance_area(npc.cur_x):
-        from api.instances.instance_manager import \
-            in_multiway as _inst_multiway
         return _inst_multiway(session)
     from engine.game.multiway_areas import in_multiway_area
     return in_multiway_area(npc.cur_x, npc.cur_z, npc.level)

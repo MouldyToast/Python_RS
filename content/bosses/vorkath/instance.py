@@ -4,6 +4,9 @@
 import random
 
 from api.account.character.persistence_registry import PersistenceSegment
+from api.instances.instance_manager import InstanceManager
+from api.account.character.persistence_registry import PersistenceRegistry
+from engine.game.ground_obj import GroundObjRegistry
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from .mechanics import ZOMBIFIED_SPAWN
@@ -54,11 +57,16 @@ class VorkathKillCount(PersistenceSegment):
 class VorkathInstanceScript(InstanceScript):
     key = "vorkath"
 
-    def configure(self, bus, server):
-        server.persistence_registry.register(VorkathKillCount())
+    def __init__(self, manager: InstanceManager, persistence: PersistenceRegistry,
+                 ground_objs: GroundObjRegistry):
+        super().__init__(manager)
+        self.persistence = persistence
+        self.ground_objs = ground_objs
+
+    def configure(self, bus):
+        self.persistence.register(VorkathKillCount())
         bus.subscribe_if_absent("npc_op1", SLEEPING_VORKATH, self._poke)
         bus.subscribe_unbound("npc_death", self._on_death)
-        bus.subscribe_unbound("player_death_finish", self._on_player_death)
         bus.subscribe_unbound("instance_ended", self._on_ended)
 
     def on_enter_object(self, player):
@@ -173,7 +181,7 @@ class VorkathInstanceScript(InstanceScript):
     def _award_head(self, player, npc):
         player.vorkath_kills = getattr(player, "vorkath_kills", 0) + 1
         if player.vorkath_kills == 35 or random.randrange(35) == 0:
-            self.server.ground_objs.spawn_and_send(
+            self.ground_objs.spawn_and_send(
                 player, VORKATH_HEAD, 1, npc.cur_x, npc.cur_z,
                 level=npc.level, receiver=player.username.lower(),
                 despawn_ticks=200, tick=self._tick())
@@ -187,11 +195,6 @@ class VorkathInstanceScript(InstanceScript):
         if instance.state == "active" and instance.occupants:
             manager.spawn_in_instance(instance, SLEEPING_VORKATH, *SPAWN_TILE)
 
-    def _on_player_death(self, session, **_):
-        instance = self.manager.session_for_player(session)
-        if instance is not None and instance.key == self.key:
-            self.manager.handle_death(session, self._tick())
-
     def _on_ended(self, instance_id=None, key=None, **_):
         if key != self.key:
             return
@@ -201,8 +204,8 @@ class VorkathInstanceScript(InstanceScript):
         x, z = region.base_x, region.base_z
         east = x + region.width_tiles
         north = z + region.length_tiles
-        self.server.loc_world.clear_rect(x, z, east, north)
-        self.server.ground_objs.clear_area(x, z, east - 1, north - 1)
+        self.manager.loc_world.clear_rect(x, z, east, north)
+        self.ground_objs.clear_area(x, z, east - 1, north - 1)
 
 
 

@@ -95,7 +95,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_melee_swing_precedes_controllers_and_lands_next_tick(self):
         events = []
 
-        def controller(tick):
+        def controller(tick, bus):
             events.append(("controller", tick, self.npc.anim_id))
 
         def player_timer(session, tick):
@@ -160,7 +160,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110
         with patch("engine.game_cycle.process_controllers",
-                   side_effect=lambda tick: vorkath_impact(self.player, self.npc, 3, tick)):
+                   side_effect=lambda tick, bus: vorkath_impact(self.player, self.npc, 3, tick)):
             await self.cycle.run_cycle()
 
         self.assertEqual(self.player.hp, 27)

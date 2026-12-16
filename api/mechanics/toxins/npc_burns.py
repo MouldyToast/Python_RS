@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from api.combat.combat_commons import CombatState
 from api.combat.death.npc_death import process_deaths
 from api.combat.hit.npc_hit_processor import land_hit
-from api.instances.instance_manager import get_instance_manager
 
 INTERVAL = 4
 MAX_STACKS = 5
@@ -79,11 +78,10 @@ class NpcBurns:
                 state = session.combat if session is not None else CombatState()
                 applied = land_hit(npc_combat, seq_durations, session, state, npc, len(live),
                                    encounters=getattr(server, "encounter_registry", None), toxin_hitmark=BURN_HITMARK)
-                instance = get_instance_manager()
-                if instance is not None:
+                for contributor in getattr(npc_combat, "damage_contributors", ()):
                     for credited, _ in live[:applied]:
                         if credited in online:
-                            instance.record_damage(npc, online[credited], 1)
+                            contributor.on_player_damage_npc(npc, online[credited], 1)
                 if npc.dead:
                     deaths = self._deaths.setdefault(owner, CombatState()).deaths
                     deaths.append(state.deaths.pop())

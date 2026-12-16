@@ -675,53 +675,6 @@ class GameServer:
                 "npc_spawns.json not found — no NPCs will spawn. "
                 "Generate it with extract_rsmod_spawns.py.")
 
-        # Instance manager (Wave 3) — session state machine on top of
-        # the Wave 1 region copies. NPC spawner/despawner bridge the
-        # manager's injectable hooks to NpcWorld: spawns translate the
-        # settings row's static coords into the region copy; deletes
-        # are permanent (no respawn into freed coordinate space).
-        def _instance_npc_spawner(inst_session, region, current_tick):
-            spawned = []
-            for type_id, sx, sz in inst_session.spec.npc_spawns:
-                ix, iz = region.to_instance(sx, sz)
-                idx = self.npc_world._next_index
-                if self.npc_world._spawn(type_id, ix, iz, 0):
-                    spawned.append(self.npc_world.npcs[idx])
-                    logger.info(f"instance npc {type_id} spawned at "
-                                f"({ix},{iz}) for session "
-                                f"{inst_session.id}")
-            return spawned
-
-        from api.instances.instance_manager import init_instance_manager
-        self.instance_manager = init_instance_manager(
-            self.instance_regions, self,
-            npc_spawner=_instance_npc_spawner,
-            npc_despawner=self.npc_world.delete,
-        )
-        # Lifecycle hooks (Wave 4): boss death → handle_boss_kill via
-        # the "npc_death" bus event; see api/instances/instance_hooks.py
-        # for the full hook map (and what's deliberately unwired).
-        from api.instances.instance_hooks import register_hooks
-        register_hooks(self.instance_manager, self)
-
-        # Single-NPC spawn primitive for wave controllers (Jad — the
-        # per-wave/mid-fight spawns: wave monsters, Tz-Kek split
-        # halves, Jad's healers).
-        def _instance_npc_spawn_one(type_id, ix, iz):
-            idx = self.npc_world._next_index
-            if self.npc_world._spawn(type_id, ix, iz, 0):
-                return self.npc_world.npcs[idx]
-            return None
-
-        self.instance_manager.npc_spawn_one = _instance_npc_spawn_one
-
-        def _instance_force_aggro(player_session, npc):
-            from api.combat.combat_scripts.combat_nvp import npc_force_engage
-            npc_force_engage(self.combat_system.npc_combat,
-                             player_session, npc, self.npc_world.tick)
-
-        self.instance_manager.npc_force_aggro = _instance_force_aggro
-
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
         # OBJ_DEL wire. Initialise before resolving ObjRepository.
@@ -769,7 +722,6 @@ class GameServer:
         self.xp_modifiers = injector.get(XpModifiers)
         self.invisible_levels = injector.get(InvisibleLevels)
         self.cheat_command_map = injector.get(CheatCommandMap)
-        self.npc_death_hooks = injector.get(NpcDeathHooks)
         self.drop_table_registry = injector.get(DropTableRegistry)
         load_npc_content(self.entity_defs, self.combat_system.npc_combat,
                          server=self, drop_registry=self.drop_table_registry, scan=plugins)
@@ -784,6 +736,13 @@ class GameServer:
         self.loc_world.loc_angles = self.map_loader.loc_angles
         # Attach loc_world to the dispatcher so handlers can access it
         self.interactions.loc_world = self.loc_world
+        from api.instances.instance_manager import InstanceManager
+        from api.death.player_death_cleanup_hook import PlayerDeathCleanupHook
+        from api.npc.hit.npc_damage_contributor import NpcDamageContributor
+        self.instance_manager = injector.get(InstanceManager)
+        self.npc_death_hooks = injector.get(NpcDeathHooks)
+        self.player_death_cleanup_hooks = injector.get(list[PlayerDeathCleanupHook])
+        self.combat_system.npc_combat.damage_contributors = injector.get(list[NpcDamageContributor])
         # Zone processor — per-player zone delivery (transient flush,
         # visibility-tracked resets + persistent replay). Owns what
         # used to be LocWorld.flush_zone_updates /

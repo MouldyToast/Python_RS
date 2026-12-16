@@ -41,7 +41,7 @@ KBD_EXIT_X, KBD_EXIT_Z, KBD_EXIT_LEVEL = 3067, 10253, 0
 class KbdInstanceScript(InstanceScript):
     key = "kbd"
 
-    def configure(self, bus, server):
+    def configure(self, bus):
         # op2 Peek / op5 Private on the entry lever, where offered.
         bus.subscribe_if_absent("loc_op2", LOC_KBD_ENTER, self._peek)
         bus.subscribe_if_absent("loc_op5", LOC_KBD_ENTER, self._private)

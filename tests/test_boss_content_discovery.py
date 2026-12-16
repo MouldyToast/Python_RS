@@ -3,7 +3,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock
+from api.instances.instance_manager import InstanceManager
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.npc.combat_npc_defs import SeqDurations
+from engine.game.ground_obj import GroundObjRegistry
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.bosses.runtime.encounter_registry import EncounterRegistry
@@ -39,12 +43,14 @@ class BossContentDiscoveryTest(unittest.TestCase):
         bus = EventBus()
         injector = Injector()
         injector.bind_instance(NpcDropTableKillHook, object())
-        with (
-            patch("api.instances.instance_script.get_instance_manager", return_value=object()),
-        ):
-            result = load_npc_content(entity_defs, package="content.bosses", server=server,
-                                      drop_registry=DropTableRegistry())
-            self.assertEqual(load_plugins("content.bosses", bus, server, injector=injector), 5)
+        injector.bind_instance(InstanceManager, Mock(players={}))
+        injector.bind_instance(PersistenceRegistry, server.persistence_registry)
+        injector.bind_instance(EncounterRegistry, registry)
+        for key in (GroundObjRegistry, EquipmentDefs, SeqDurations):
+            injector.bind_instance(key, Mock())
+        result = load_npc_content(entity_defs, package="content.bosses", server=server,
+                                  drop_registry=DropTableRegistry())
+        self.assertEqual(load_plugins("content.bosses", bus, server, injector=injector), 5)
 
         self.assertEqual(result["spec_ids"], sorted(names))
         for npc_id, name in names.items():

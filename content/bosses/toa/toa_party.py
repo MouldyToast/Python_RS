@@ -158,7 +158,7 @@ EXCLUSIVE_GROUPS = {3, 4, 5, 6}
 LEAGUES_GROUP = 15
 
 # ── module state ───────────────────────────────────────────────────
-_server = None
+_players = None
 _parties = {}            # party_id -> ToaParty
 _player_party = {}       # username(lower) -> party_id
 _next_party_id = 1
@@ -189,12 +189,12 @@ class ToaParty:
 # Wiring (called from ToaInstanceScript.configure)
 # ======================================================================
 
-def init(bus, server):
-    """Stash the server ref, register pausebutton dispatch, and hook
+def init(bus, players):
+    """Stash the players, register pausebutton dispatch, and hook
     the preset Select/Clear buttons (plain IF_BUTTONX, not
     pausebuttons — their onop cs2 6843 is only a click sound)."""
-    global _server
-    _server = server
+    global _players
+    _players = players
     from api.player_output.dialogs import register_pausebutton_handler
     register_pausebutton_handler(IF_PARTYLIST, _on_partylist_button)
     register_pausebutton_handler(IF_PARTYDETAILS, _on_partydetails_button)
@@ -843,10 +843,10 @@ def _hp_state(sess):
 
 def _resolve(username):
     """username (any case) → live PlayerSession or None."""
-    if _server is None:
+    if _players is None:
         return None
     target = username.lower()
-    for sess in _server._players.values():
+    for sess in _players.values():
         if sess.username.lower() == target and sess.logged_in:
             return sess
     return None

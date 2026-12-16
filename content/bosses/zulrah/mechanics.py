@@ -26,9 +26,10 @@ CLOUD = 11700
 
 
 class ZulrahFight:
-    def __init__(self, manager, server, instance, player, npc, pick=None):
+    def __init__(self, manager, encounters, equipment, instance, player, npc, pick=None):
         self.manager = manager
-        self.server = server
+        self.encounters = encounters
+        self.equipment = equipment
         self.instance = instance
         self.region = instance.region
         self.player = player
@@ -46,9 +47,9 @@ class ZulrahFight:
     def start(self):
         if self.run is not None or self.closed:
             return
-        _ensure_npc_hp(self.server.combat_system.npc_combat, self.npc)
+        _ensure_npc_hp(self.manager.npc_combat, self.npc)
         self.run = start_instance_encounter(
-            self.manager, self.server, self.instance, self.player, self.npc,
+            self.manager, self.encounters, self.equipment, self.instance, self.player, self.npc,
             self.phase_order(), script=self, on_close=self._cleanup,
         )
 
@@ -76,7 +77,7 @@ class ZulrahFight:
         self.closed = True
         if self.manager.regions.get(self.instance.id) is self.region:
             for x, z in self.clouds:
-                self.server.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+                self.manager.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
         self.clouds.clear()
         for npc in self.snakelings:
             self._remove_snakeling(npc)
@@ -103,9 +104,9 @@ class ZulrahFight:
     def resurface(self, next_phase):
         npc = self.npc
         npc.type_id = FORMS[next_phase.form]
-        npc.defn = self.server.entity_defs.npcs.get(npc.type_id)
+        npc.defn = self.manager.npc_world.entity_defs.npcs.get(npc.type_id)
         tile = self.region.to_instance(*POSITIONS[next_phase.place])
-        self.server.npc_world.telejump(npc, *tile)
+        self.manager.npc_world.telejump(npc, *tile)
         npc.anim_id = 5073
         npc.face_index = self.player.player_index
         _synth_sound(self.player, 2496)
@@ -130,7 +131,7 @@ class ZulrahFight:
 
     def can_see(self, x, z):
         npc = self.npc
-        return has_line_of_sight(self.server.npc_world.collision, npc.level,
+        return has_line_of_sight(self.manager.npc_world.collision, npc.level,
                                  npc.cur_x, npc.cur_z, x, z, npc.size, npc.size)
 
     def aim_tail(self):
@@ -170,7 +171,7 @@ class ZulrahFight:
     def knock_back(self, x, z):
         target = x
         distance = 2 if self.tail_animation == 5806 else 1
-        collision = self.server.npc_world.collision
+        collision = self.manager.npc_world.collision
         for _ in range(distance):
             if not has_line_of_walk(collision, self.npc.level, target, z, target + 1, z):
                 break
@@ -208,7 +209,7 @@ class ZulrahFight:
         key = (x, z)
         expires = self.manager._tick() + 30
         if key not in self.clouds:
-            self.server.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+            self.manager.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
             self.run.schedule(1, lambda: self.tick_cloud(key))
         self.clouds[key] = expires
         _synth_sound(self.player, 1930)
@@ -219,7 +220,7 @@ class ZulrahFight:
             self.damage(randint(1, 4))
         if self.manager._tick() >= self.clouds[key]:
             del self.clouds[key]
-            self.server.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+            self.manager.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
             _synth_sound(self.player, 795 + randrange(2))
         else:
             self.run.schedule(1, lambda: self.tick_cloud(key))

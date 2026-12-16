@@ -30,7 +30,7 @@ class Shrine:
         self.npc = self.world.get(1)
         self.npc.hp = self.npc.max_hp = 500
         self.player = SimpleNamespace(
-            hp=99, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
+            logged_in=True, hp=99, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
             player_index=1, combat=CombatState(), interaction=None,
         )
         self.region = SimpleNamespace(
@@ -70,6 +70,10 @@ class Shrine:
         )
         registry = EncounterRegistry()
         self.server.encounter_registry = registry
+        self.manager.npc_world = self.world
+        self.world.entity_defs = self.server.entity_defs
+        self.manager.loc_world = loc_world
+        self.manager.npc_combat = combat.npc_combat
         self.registry = registry
         register(self.server, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
         patches.enter_context(patch.object(zulrah_mechanics, "random", return_value=0.6))
@@ -107,7 +111,7 @@ class Shrine:
             return chosen
 
         self.fight = zulrah_mechanics.ZulrahFight(
-            self.manager, self.server, self.instance, self.player, self.npc, pick
+            self.manager, self.registry, None, self.instance, self.player, self.npc, pick
         )
 
     def record(self, kind, *values):
@@ -147,7 +151,7 @@ class Shrine:
         self.tick += 1
         self.server.tick = self.tick
         self.npc.anim_id = None
-        InstanceManager.tick_reclaim(self.manager, self.tick)
+        InstanceManager.process_controllers(self.manager, self.tick)
         for hit in self.player.combat.incoming_hits:
             self.record("hit", hit.hit_type, hit.damage, hit.land_tick)
         self.player.combat.incoming_hits.clear()
@@ -205,10 +209,8 @@ class ZulrahRotationTest(unittest.TestCase):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
 
             manager._telejump = Mock(side_effect=telejump)
-            script = ZulrahInstanceScript(Mock())
-            script.manager, script.server = manager, shrine.server
-            shrine.server.persistence_registry = Mock()
-            script.configure(Mock(), shrine.server)
+            script = ZulrahInstanceScript(Mock(), manager, Mock(), shrine.registry, None, Mock())
+            script.configure(Mock())
             script.on_enter_object(shrine.player)
             shrine.step()
             manager.spawn_in_instance.assert_not_called()
