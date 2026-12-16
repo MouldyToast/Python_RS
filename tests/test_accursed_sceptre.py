@@ -56,7 +56,7 @@ class AccursedSceptreTests(unittest.TestCase):
         item = item_stack(sceptre.THAMMARONS, 1,
                           {sceptre.CHARGES_KEY: 1, sceptre.DEPOSIT_META: True})
         player.worn[3] = item
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat, self.registry),
                          ("magic", 9))
         self.assertIsNone(self.registry.get_magic(sceptre.THAMMARONS_A))
         shared = "content.items.powered_staff."
@@ -99,7 +99,7 @@ class AccursedSceptreTests(unittest.TestCase):
         player = self.player
         player.worn[3] = item_stack(sceptre.ACCURSED_A, 1, {sceptre.CHARGES_KEY: 1})
         self.varps[301] = 1
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat, self.registry),
                          ("magic", 9))
 
         def check_roll(*_args):

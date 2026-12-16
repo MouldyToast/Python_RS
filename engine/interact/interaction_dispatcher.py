@@ -94,6 +94,9 @@ class InteractionDispatcher:
                     "npc_t_specific",
                     EventBus.compose_key(npc.type_id, packed_component),
                     session=session, npc=npc, info=info)
+                if not handled and self.bus.contains("npc_ap_t", packed_component):
+                    self._approach_npc_component(session, npc, info)
+                    return True
                 if not handled:
                     handled = self.bus.publish(
                         "npc_t", packed_component,
@@ -189,6 +192,28 @@ class InteractionDispatcher:
         elif op == 8:
             self.send_message(session, "Player reporting is currently unavailable.")
 
+    def _approach_npc_component(self, session, npc, info):
+        from api.combat.combat_commons import cancel
+        from api.player_output.ui_api import clear_pending_action
+        from engine.game.movement import set_route
+        from engine.interact.interaction_state import InteractionState
+
+        clear_pending_action(session, self.bus)
+        cancel(session)
+        # A dedicated component operation can override a spellbook combat
+        # classification. Both use the approach range and line-of-sight gate.
+        event = "npc_t" if self.bus.contains("npc_t", info["component"]) else "npc_ap_t"
+        session.interaction = InteractionState(
+            kind="npc", op="t", bus_event=event, bus_key=info["component"],
+            bus_kwargs={"npc": npc, "info": info}, target_npc=npc, is_pathing=True,
+            target_x=npc.cur_x, target_z=npc.cur_z, target_w=npc.size, target_l=npc.size,
+            has_op_trigger=False, has_ap_trigger=True,
+            target_is_present=lambda: self.npc_world.get(npc.index) is npc,
+        )
+        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
+                  shape=_NPC_REACH_SHAPE, client_request=True)
+        session.player_info_state.set_face_entity(npc.index)
+
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""
         from engine.interact.interaction_state import InteractionState
@@ -213,7 +238,7 @@ class InteractionDispatcher:
 
         info["npc"] = npc
 
-        from engine.interact.interaction_ops import resolve_npc_op_event
+        from engine.interact.interaction_ops import npc_approach_event, resolve_npc_op_event
         bus_event, bus_key = resolve_npc_op_event(
             self.bus, npc.type_id, op, op_text)
 
@@ -223,7 +248,8 @@ class InteractionDispatcher:
                         f"(walk-to only): npc {npc.type_id} '{op_text}'")
             return
 
-        has_approach_trigger = op_text.lower() == "attack"
+        approach = npc_approach_event(self.bus, bus_event)
+        has_approach_trigger = approach is not None
 
         interaction = InteractionState(
             kind="npc",
@@ -239,6 +265,7 @@ class InteractionDispatcher:
             target_l=npc.size,
             has_op_trigger=True,
             has_ap_trigger=has_approach_trigger,
+            approach_event=approach,
         )
         session.interaction = interaction
 

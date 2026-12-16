@@ -18,7 +18,7 @@ Use idiomatic Python equivalents for Kotlin interfaces, annotations, extension f
 
 ## Reference Repositories and Revisions
 
-- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `6a168397dfbcfeb7ac02d21ba5de21da3c118c7b`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `c4866e5c38b2365cf8f1e2c8787adaa6d2a9ac44`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
 - [OpenRune-Server](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5) pinned to `bdf9e5514d7e318223038d85ce466e652d4e9ac5`. Record any reference change before comparison. Follow bound libraries such as RSProt to their integration boundary.
 - Revision **243**, OpenRS2 **2796** exclusively. [TSPS](https://github.com/RSPSApp/tsps) remains authoritative for client rendering and gameplay data only.
 
@@ -30,25 +30,27 @@ Scope inventory from tracked Python sources. Each row is open for per-file compa
 |---|---|---|
 | Six root files including main, start, config and GameServer, plus server/app and server/shared (4) | server/app GameServer, GameServerModule, server/shared loaders per boot, api/server-config | A1 startup, C2 session, D5 shutdown |
 | engine/module, plugin, events (7), called from composition and script startup | engine/module, plugin, events and server/shared per injector | A1 discovery and conflict tests |
-| api (234) including script, player, npc, inv_plugin, obj_plugin, player_output, cheat and skills called from scripts and input | api/script, registry, repo, player, npc, invtx and player-output per world or player | A1–A3 discovery, fishing, packet fixtures |
+| api (238) including script, player, npc, inv_plugin, obj_plugin, player_output, cheat and skills called from scripts and input | api/script, registry, repo, player, npc, invtx and player-output per world or player | A1–A3 discovery, fishing, packet fixtures |
 | engine/game, map, routefinder, interact, objtx, process, game_cycle and packet_handler_registry (56) | engine/game, map, routefinder, interact, api/game-process and api/net per world, tick or connection | B1–C1 cycle and protocol tests |
 | net (38) called by native and browser connections | api/net/rsprot, engine/game and api/player-output per connection and observer | C1–C4 protocol and browser suites |
 | Remaining api families called by game processes, actions and scripts | D1–D5 below, server services per world, transient state per entity, action or instance | Verify every family with its normal callers |
 | content (2,461) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
 
-GameServer creates an injector from the shared PluginClasspathScan and three discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 129 scripts, 70 command names including aliases, 93 unbound and 9,766 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
+GameServer creates an injector from the shared PluginClasspathScan and three discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 130 scripts, 70 command names including aliases, 93 unbound and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
 
 HeldOpScript and WornOpScript receive world-local interaction services and register from ScriptContext. Enum 2775 resolves 11 equipment components. Worn submenu dispatch uses the item ID, raw operation and zero-based submenu index. Legacy held submenu consumers expect a shifted operation and one-based submenu index. Inventory drag runs through the script event bus.
 
 Ground pickup runs through InteractionDispatcher, the default object operation keyed at -1, ObjTakePlugin, PlayerObjTakeValidator, ObjRepository and a prepared inventory addition. The plugin verifies capacity before starting and again before removal. Commit publishes PlayerInvChangedEvent through a world-local interceptor. The wine timer listens for net acquisitions. Item-specific operations retain precedence. Revision 243 Take also appears on the keg (10885, op1) and giant bones (30898, op4). Giant bones op3 is Bury.
 
+PvNCombatScript binds distinct default NPC approach and operation events and the spell approach components from ScriptContext. Click and retaliation use the same operation resolver. The revision 243 dump has 4,130 Attack options on op2, 13 on op1, one on op3 and two on op5. Preserve NPC-specific precedence. Component 218:112 (Monster Examine) has a dedicated Lunar handler despite its cache combat classification. It runs at approach range. NpcCombatLogoutScript releases references through the world logout event.
+
 ## Next Immediate Task
 
-**A1 · Player versus NPC script dependencies.** Trace OpenRune api/combat/scripts/PvNCombatScript.kt, PvNCombat, AttackStyles, AttackTypes, MagicSpellRegistry, MagicRuneManager, AutocastWeapons, SpecialAttackRegistry, NpcAttackValidateHook contributions and WildernessPjTimer. Trace the default approach and operation 2 triggers and component spell approach through script-advanced, player interaction processing, module bindings and logout. Compare api/combat/combat_scripts/pvn_combat_script.py, combat_pvn.py, combat_nvp.py, api/combat/combat.py, engine/interact/interaction_ops.py, interaction_dispatcher.py and server/app/game_server_module.py.
+**A1 · Instance services and lifecycle.** Trace upstream api/instances InstancesModule, InstanceManager, InstanceScript and hook/InstanceCreateScript, InstanceTickScript and InstanceLifecycleScript. Follow instance configuration, collision, clock, world allocation, NPC creation, death callbacks, tick processing, logout and disposal. Compare api/instances/instance_script.py, instance_manager.py, instance_hooks.py, instance_session.py, instance_settings.py, content/bosses instance subclasses, game_server.py, server/app/game_server_module.py, engine/game_cycle.py and engine/process/player_logout_process.py.
 
-Require startup(context), constructor dependencies without broad server closures, distinct approach and operation handling, and single logout cleanup in its upstream owner. Inspect actual attack slots before retiring generic text registrations. Test item and NPC overrides, melee approach, ranged distance, denied attacks, manual spells, autocast, resource consumption, hit delivery, retaliation and logout across two worlds. Run tests.test_api_plugin_discovery, tests.test_npc_combat_ownership and tests.test_cycle_npc_combat. Keep gameplay data unchanged.
+Require constructor injection, startup(context), world-local state, unique handlers and no manual registration or global manager lookup. Check logout publication before account save against PlayerLogoutProcessor. Preserve safe exit coordinates and release occupancy once. Exercise public and private entry, failed creation, departure, death, disconnect, simultaneous worlds and reuse after cleanup. Test controller ordering and slot reuse with tests.test_cycle_clock_and_logout, tests.test_cycle_login, tests.test_cycle_post_tick and new instance coverage.
 
-Continue through instances, skills, commands and remaining content. Locate remaining consumers with `git grep 'def startup(self, context, server)' -- api content`. Require startup(context) everywhere and delete signature inspection in server/shared/loader/plugin_script_loader.py. Recheck upstream GameServer.loadScripts, PluginScriptLoader, ScriptContext, GameModule, ParserModule and ServiceModule before closing A1. Require no broad server injection, isolated registries, no duplicate callbacks and failed construction before any script starts.
+Continue through skills, commands and remaining content. Locate remaining consumers with `git grep 'def startup(self, context, server)' -- api content`. Require startup(context) everywhere and delete signature inspection in server/shared/loader/plugin_script_loader.py. Recheck upstream GameServer.loadScripts, PluginScriptLoader, ScriptContext, GameModule, ParserModule and ServiceModule before closing A1. Require no broad server injection, isolated registries, no duplicate callbacks and failed construction before any script starts.
 
 ## Remaining Ordered Work
 
@@ -100,7 +102,7 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 ## Unresolved Architectural Discrepancies
 
 - 28 direct content imports across 13 files remain. tests/test_architecture.py records symbols and multiplicity including local imports, plus two computed imports in the scanner. api/bosses/spec/effect.py imports PlayerSession under TYPE_CHECKING. Keep type-only boundaries distinct from runtime edges.
-- Static absolute-import inspection of the 345 root/API/engine/network/server files found no unconditional top-level cycle. Including local runtime imports yields four cyclic groups. Start at api/bosses/runtime/boss_combat.py (6 modules), api/combat/combat_formulas/combat_attributes.py (9), api/config/refs.py and api/player_output/interfaces.py (2), and api/player_output/output.py, boat_manager, ground_obj and loc_world (4). Check relative imports, hidden dependencies and callbacks during each migration.
+- Static absolute-import inspection of the 349 root/API/engine/network/server files found no unconditional top-level cycle. Including local runtime imports yields four cyclic groups. Start at api/bosses/runtime/boss_combat.py (6 modules), api/combat/combat_formulas/combat_attributes.py (9), api/config/refs.py and api/player_output/interfaces.py (2), and api/player_output/output.py, boat_manager, ground_obj and loc_world (4). Check relative imports, hidden dependencies and callbacks during each migration.
 - Existing process globals include ground objects outside loot delivery, instances, DSL resolution, stackability and production task registration. Two successful boots only establish the paths tested. Trace all reads and cleanup in A1–B3.
 - A1/D1 must replace skill startup mutations and session modifier references with upstream api/stats xpmod and levelmod contributions, including MiningModule. B1 must compare custom route goals with upstream interaction and route requests. Preserve duplicate checks and exact-tile precedence.
 
@@ -114,16 +116,22 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 - A1/A2/B1 · Complete ObjRepository and registry ownership for add, reveal, expiry, scheduled drops, deletion and observer updates. Migrate the remaining global registry readers. Compare GroundItemHooks contributions and the upstream player and repository module bindings. Verify two native observers receive exactly the required zone updates.
 - B1/D4 · engine/objtx and api/invtx cover strict pickup additions. Complete other transaction operations, commit interception, virtual storage, inventory routing, slot selection and change events for other consumers. Replace direct mutations as their callers migrate. Compare cooking WineEvents soft timers before migrating the existing fermentation rules in D1.
 
+- A1/D2 · Trace outstanding PvN dependencies against AttackStyles, AttackTypes, PlayerAttackManager, WildernessPjTimer, bulwark style and queue checks, NPC visibility and delayed state, PvP interruption producers, attack validation contributions and revalidation at execution. Check hook outcomes and timing again with real content. Preserve spell requirements before target checks. Reconcile NPC logout ownership and timing with upstream account and entity lifecycles.
+
 ## Temporary Migration Mechanisms Awaiting Removal
+
+- The PvN service still calls combat_scripts/combat_pvn.py for swing and magic helpers. CombatSystem builds equipment and NPC definitions, and special implementations access the world via EquipCtx. Move these dependencies into the corresponding services. Retire interaction keep_alive, the Attack label fallback, shared NPC slot indexes and NPC logout scan once upstream continuation, typed trigger routing and entity ownership are in place.
 
 - Distant pickup uses InteractionState.action_state to resume a static operation on the next tick. Replace this with the protected delay lifecycle in B1. Recheck distance, interruption and revalidation at the actual queue phase. Move Take label resolution out of engine dispatch when typed operation routing is available. Retain the two revision-specific operations and reject unrelated op3 actions.
 
 - GameServerModule.bind_inventory adapts combat EquipCtx operations through callables. Bank and equipment stats access WornInteractions through GameServer pending constructor migration. Remove these bridges, the generic held submenu fallback and the extra close_interfaces argument when upstream access and interaction owners are restored.
 
-- The optional server argument on 72 startup implementations and the loader signature check, standalone special registry and its API import of server/shared loader, callback bindings for clock and inventory, and partial manual GameServer assembly.
+- The optional server argument on 71 startup implementations and the loader signature check, standalone special registry and its API import of server/shared loader, callback bindings for clock and inventory, and partial manual GameServer assembly.
 - Server-held hook dispatcher, mutable hook lists, legacy drop fallback, optional encounter lookups, NPC deletion callback and direct encounter registration. Move these to corresponding services, events and plugins while retaining data and behaviour. No stage closes with a temporary mechanism.
 
 ## Outstanding Verification
+
+- Two cache-backed worlds exercised approach, operation, auto-retaliation and Wind Strike (218:11). The probes mocked movement, swing or spell effects and XP, using the real rune and spell attack managers for payment. Check real clients for line of sight, one cast per click, autocast repeat, Monster Examine, hit timing, NPC response, logout and invalid targets.
 
 - Two cache-backed worlds exercised OPOBJ dispatch and interaction processing for coins (995), keg (10885), giant bones (30898), and unfermented wines (1995, 20752) with movement and packet output mocked. Verify actual routing to an open tile and an obstructed pickup, reset and sequence 832, sound 2582, inventory updates, competing pickup and both clients' ground views in-game.
 
@@ -141,6 +149,7 @@ git status -sb
 git fetch origin rev243_testing
 git log --oneline HEAD..origin/rev243_testing
 git -C ../OpenRune-Server rev-parse HEAD
+python -m unittest tests.test_pvn_combat_script tests.test_npc_combat_ownership tests.test_magic_content_discovery tests.test_weapon_attack_animations
 python -m unittest tests.test_ground_obj_interaction tests.test_inv_transactions
 python -m unittest tests.test_inventory_scripts tests.test_bank_worn tests.test_deposit_box_interface tests.test_web_inventory tests.test_fishing_action
 python -m unittest tests.test_architecture tests.test_script_context tests.test_protocol_inputs tests.test_api_plugin_discovery tests.test_combat_plugin_boot tests.test_combat_content_discovery

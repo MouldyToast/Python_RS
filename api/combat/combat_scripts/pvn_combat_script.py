@@ -1,85 +1,92 @@
-"""Default player-vs-NPC combat dispatch (OpenRune PvNCombatScript.kt).
+"""Default NPC combat triggers and spell approach handlers."""
+from functools import partial
 
-Retains the existing op1-5 attack coverage and per-component spell bindings.
-"""
-
-import logging
-
-
+from api.areas.multiway import in_multiway
+from api.combat.combat_commons import COMBAT_ACTIVECOMBAT_DELAY, cancel
+from api.combat.combat_manager.magic_rune_manager import MagicRuneManager
+from api.combat.pvn_combat import PvNCombat
+from api.death.npc_attack_validate_hook import Deny, NpcAttackValidateHook, NpcAttackValidateResult
+from api.player_output.output import _msg
+from api.script.script_dsl import on_ap_npc_t
+from api.script_advanced.npc_script_event_extensions import on_default_ap_npc2, on_default_op_npc2
+from api.spells.magic_spell_registry import MagicSpellRegistry
+from engine.game.movement import clear_route
 from engine.plugin.scripts.plugin_script import PluginScript
-from api.script.script_dsl import on_op_npc_generic, on_op_npc_t_id
-
-logger = logging.getLogger("rsprox.combat")
 
 
 class PvNCombatScript(PluginScript):
-    def startup(self, context, server):
-        bus = context.event_bus
-        from api.combat.combat_scripts.combat_pvn import (
-            handle_attack_click, handle_cast_click)
+    def __init__(self, combat: PvNCombat, spells: MagicSpellRegistry, runes: MagicRuneManager,
+                 attack_validate_hooks: list[NpcAttackValidateHook]):
+        self.combat = combat
+        self.spells = spells
+        self.runes = runes
+        self.attack_validate_hooks = attack_validate_hooks
 
-        combat = server.combat_system
-        npc_combat = combat.npc_combat
+    def startup(self, context):
+        on_default_ap_npc2(context, self.attempt_combat_ap)
+        on_default_op_npc2(context, self.attempt_combat_op)
+        for spell in self.spells.combat_spells():
+            on_ap_npc_t(context, spell.component, partial(self.attempt_combat_spell, spell))
 
-        # ── logout cleanup (session_logout) ────────────────────────
-        # Was a hardcoded call (+ npc_world constructor param) in
-        # PlayerLogoutProcess; the combat domain now hooks the
-        # lifecycle event from its own plugin. Fires after the save,
-        # before slot cleanup — session.combat/player_index intact,
-        # same contract as the old call site.
-        def combat_logout(session, players, **_):
-            from api.combat.combat_scripts.combat_nvp import (
-                disengage_on_logout)
-            npc_world = getattr(server, "npc_world", None)
-            if npc_world is not None:
-                disengage_on_logout(npc_world, session)
+    def attempt_combat_ap(self, session, npc, interaction, tick, **_):
+        if self.check_attack(session, npc, tick, approach=interaction):
+            self.combat.attack(session, npc, tick, interaction, approach=True)
 
-        bus.subscribe_unbound("session_logout", combat_logout)
+    def attempt_combat_op(self, session, npc, interaction, tick, **_):
+        if self.check_attack(session, npc, tick):
+            self.combat.attack(session, npc, tick, interaction)
 
-        # ── OPNPC "Attack" ──────────────────────────────────────────
-        # OpenRune PvNCombatScript.kt: onDefaultOpNpc2 (op2 only);
-        # ops 1-5 here per the op-coverage note in the module docstring.
-        # Replaces: register_generic("npc", "attack", attack_npc)
-        #
-        # handle_attack_click now absorbs attack_loop: it fires each
-        # tick via the interaction processor and needs the equipment
-        # context for mode detection and swing dispatch.
-        _equip = combat.equipment
-        _ac_map = combat.autocast_slot_to_child
-        _seq = combat.seq_durations
+    def attempt_combat_spell(self, spell, session, npc, interaction, tick, **_):
+        # Check access and requirements without spending runes before target validation.
+        if self.runes is None or not self.runes.can_cast_spell(session, spell):
+            self.stop(session)
+            return
+        if self.check_attack(session, npc, tick):
+            self.combat.attack(session, npc, tick, interaction, spell=spell)
 
-        def attack_npc(session, npc, info, _nc=npc_combat,
-                       _server=server, _eq=_equip, _ac=_ac_map,
-                       _sd=_seq, interaction=None, tick=None, **_):
-            t = tick if tick is not None else _server.tick
-            handle_attack_click(_nc, _eq, _ac, _sd, _server,
-                                session, info, tick=t,
-                                interaction=interaction)
+    @staticmethod
+    def stop(player):
+        cancel(player)
+        if player.target_x >= 0:
+            clear_route(player)
 
-        for op in (1, 2, 3, 4, 5):
-            on_op_npc_generic(bus, op, "attack", attack_npc)
-
-        # ── OPNPCT — combat spell components on NPCs ────────────────
-        # OpenRune PvNCombatScript.kt:
-        #   for (spell in spells.combatSpells())
-        #       onApNpcT(spell.component) { attemptCombatSpell(it.npc, spell) }
-        #
-        # Iterates every MagicSpellType.Combat spell from the cache
-        # registry (all four books: standard, ancient, lunar, arceuus).
-        # The MagicSpell is captured in each closure and passed to
-        # handle_cast_click — no component-to-spell re-lookup needed.
-        # Spells with no SpellAttack implementation yet (debuffs,
-        # mark of darkness, etc.) will reach attack_magic_spell's
-        # "unregistered" fallback gracefully at combat time.
-        registry = server.magic_spell_registry
-        combat_spells = registry.combat_spells()
-        for spell in combat_spells:
-            def cast_npc(session, npc, info, _nc=npc_combat,
-                         _server=server, _spell=spell, **_):
-                handle_cast_click(_nc, session, info, tick=_server.tick,
-                                  bus=_server.bus, spell=_spell)
-            on_op_npc_t_id(bus, spell.component, cast_npc)
-
-        logger.info(
-            f"combat plugin: attack ops 1-5, "
-            f"{len(combat_spells)} OPNPCT spell components")
+    def check_attack(self, player, npc, tick, approach=None):
+        state = player.combat
+        if (npc.dead or state.dying_ticks >= 0 or self.combat.npc_world.get(npc.index) is not npc
+                or (npc.max_hp > 0 and npc.hp <= 0)):
+            self.stop(player)
+            return False
+        bypass = False
+        for hook in self.attack_validate_hooks:
+            result = hook.validate(player, npc)
+            if isinstance(result, Deny):
+                _msg(player, result.message)
+                if (approach is not None and not getattr(hook, "stops_approach", False)
+                        and self.combat.attack_mode(player) == ("melee", 1)):
+                    cancel(player)
+                    approach.set_ap_range(-1)
+                else:
+                    self.stop(player)
+                return False
+            if result is NpcAttackValidateResult.BYPASS_SINGLE_WAY_PVN_RESTRICTION:
+                bypass = True
+        if not npc.defn or not any((op or "").lower() == "attack" for op in npc.defn.ops.values()):
+            _msg(player, "You can't attack this npc.")
+            self.stop(player)
+            return False
+        if getattr(npc, "pvp_interruption_until", 0) > tick:
+            _msg(player, "You can't attack that monster right now.")
+            self.stop(player)
+            return False
+        if bypass or in_multiway(player):
+            return True
+        if (state.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
+                and state.aggressive_npc_index not in (-1, npc.index)):
+            _msg(player, "I'm already under attack.")
+        elif (npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick
+              and npc.aggressive_player not in (-1, player.player_index)):
+            _msg(player, "Someone else is fighting that.")
+        else:
+            return True
+        self.stop(player)
+        return False

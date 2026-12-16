@@ -28,14 +28,15 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
     def test_interface_plugins_register_their_handlers(self):
         dumps_path = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
         server = SimpleNamespace(
-            ground_objs=Mock(), obj_types={},
+            ground_objs=Mock(), obj_types={}, weapon_registry=Mock(), spell_attack_registry=Mock(),
+            magic_rune_manager=Mock(), autocast_weapons=Mock(),
             dumps_loader=DumpsLoader(dumps_path).load(),
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
                 equipment=object(), equip_ctx=object(), npc_combat=object(),
-                autocast_slot_to_child={}, seq_durations=object(),
+                autocast_slot_to_child={}, seq_durations=object(), burns=Mock(),
             ),
-            gameframe=object(),
+            gameframe=object(), npc_world=Mock(),
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: []),
             persistence_registry=PersistenceRegistry(),
         )
@@ -47,9 +48,10 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             injector = Injector()
             GameServerModule.bind_inventory(injector, server)
             GameServerModule.bind_objects(injector, server)
+            GameServerModule.bind_combat(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
-            self.assertEqual(load_plugins("api", bus, server, injector=injector), 11)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 12)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (

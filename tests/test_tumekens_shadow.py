@@ -45,7 +45,7 @@ class TumekensShadowTests(unittest.TestCase):
 
     def test_last_charge_dispatches_with_fixed_origin_and_queues_impact(self):
         player, npc = self.player, self.npc
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat), ("magic", 10))
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat), ("magic", 10))
         module = "content.items.tumekens_shadow."
         with (
             patch(module + "_play_player_anim"),

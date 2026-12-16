@@ -1,21 +1,4 @@
-"""engine/interact/interaction_ops.py — programmatic interaction entry
-points.
-
-rsmod equivalent: the PlayerExtensions opNpc*/combat helper layer —
-the player-API surface that BOTH the net handler
-(interaction_dispatcher._handle_npc) and content code (auto-retaliate
-today; NPC aggro and boss scripts next) call into. The dispatcher owns
-packet → interaction; this module owns script → interaction.
-
-resolve_npc_op_event is THE single op→bus-event resolution — specific
-``npc_op{n}`` by type_id first, then generic ``npc_op{n}_text`` by
-lowercased op-text hash. The dispatcher and every programmatic caller
-share it, so the two paths cannot drift.
-"""
-
-import logging
-
-logger = logging.getLogger("rsprox.interact")
+"""Shared NPC operation resolution for clicks and programmatic interactions."""
 
 
 def resolve_npc_op_event(bus, npc_type_id, op, op_text):
@@ -31,7 +14,15 @@ def resolve_npc_op_event(bus, npc_type_id, op, op_text):
     text_key = hash(op_text.lower())
     if bus.contains(ev_text, text_key):
         return ev_text, text_key
+    if op_text.lower() == "attack" and bus.contains("npc_op2_default", -1):
+        return "npc_op2_default", -1
     return None, None
+
+
+def npc_approach_event(bus, op_event):
+    if op_event == "npc_op2_default" and bus.contains("npc_ap2_default", -1):
+        return "npc_ap2_default"
+    return None
 
 
 def start_npc_attack(session, npc, bus):
@@ -39,7 +30,7 @@ def start_npc_attack(session, npc, bus):
     PlayerExtensions.combatRetaliate's ``player.opNpc2(npc)``:
     auto-retaliate, NPC aggro, and scripted boss aggression create the
     SAME interaction a manual Attack click creates, and the
-    interaction processor fires handle_attack_click — which owns
+    interaction processor fires the selected trigger — which owns
     targeting, validation, mode/range, and swinging. Returns True if
     an interaction was stored (an Attack op with a registered handler
     exists), False otherwise."""
@@ -56,6 +47,7 @@ def start_npc_attack(session, npc, bus):
         return False
 
     info = {"index": npc.index, "subop": 0, "npc": npc}
+    approach = npc_approach_event(bus, bus_event)
     session.interaction = InteractionState(
         kind="npc",
         op=op,
@@ -69,7 +61,8 @@ def start_npc_attack(session, npc, bus):
         target_w=npc.size,
         target_l=npc.size,
         has_op_trigger=True,
-        has_ap_trigger=True,
+        has_ap_trigger=approach is not None,
+        approach_event=approach,
     )
     # Route to the NPC — the same exclusive-rectangle request the
     # dispatcher NPC block and the processor's _reroute make (rsmod

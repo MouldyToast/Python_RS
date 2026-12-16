@@ -77,20 +77,18 @@ class TrainingDummyScript(PluginScript):
         st = getattr(session, "combat", None)
 
         # Style-aware max hit — detect the wielded mode with the REAL
-        # mode function (same call handle_attack_click makes), then
+        # mode function (same call PvNCombat.attack makes), then
         # report that style's number through the same services the
         # PvN swing uses. Reference target for the ranged/magic
         # services: POH combat dummy npc 2668 (the real game's
         # number-showing dummy; cache magic=500 -> t-bow top-curve).
-        cs = self.server.combat_system
         mode = "melee"
         if st is not None:
             try:
                 from api.combat.combat_scripts.combat_pvn import (
                     _player_attack_mode)
                 mode, _rng = _player_attack_mode(
-                    self.equipment, cs.autocast_slot_to_child,
-                    session, st, getattr(self.server, "weapon_registry", None))
+                    self.equipment, session, st, getattr(self.server, "weapon_registry", None))
             except Exception:
                 logger.exception("dummy: mode detection failed — "
                                  "reporting melee")

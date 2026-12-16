@@ -2,7 +2,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.config.refs import components
@@ -26,7 +26,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         attacks = SpellAttackRegistry()
         server = SimpleNamespace(
             dumps_loader=dumps, entity_defs=defs, magic_spell_registry=spells,
-            magic_rune_manager=object(), spell_attack_manager=object(),
+            magic_rune_manager=Mock(), spell_attack_manager=object(), tick=100,
             spell_attack_repo=SpellAttackRepository(attacks),
         )
         self.enterContext(patch.object(script_dsl, "_resolver", None))
@@ -48,3 +48,17 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             spell = spells.get_obj_spell(defs.objs_by_sym[sym].id)
             key = EventBus.compose_key(spell.component, inv_component)
             self.assertTrue(bus.contains("if_button_t", key))
+
+        from content.skills.magic import magic
+        examine = spells.get_obj_spell(defs.objs_by_sym["66_monster_examine"].id)
+        server.magic_rune_manager.attempt_cast.return_value.is_failure = False
+        player = SimpleNamespace(combat=SimpleNamespace(action_delay=0, target_index=None),
+                                 stats=[(99, 99)] * 24)
+        npc = SimpleNamespace(index=30, name="Test", hp=12, max_hp=12)
+        with (patch.object(magic, "_play_player_anim"), patch.object(magic, "_send_player_spotanim"),
+              patch.object(magic, "_send_npc_spotanim") as npc_effect,
+              patch.object(magic, "_synth_sound"), patch.object(magic, "_add_xp"),
+              patch.object(magic, "mes")):
+            self.assertTrue(bus.publish("npc_t", examine.component, session=player, npc=npc))
+        npc_effect.assert_called_once_with(player, 30, magic.lunar_defs.MONSTER_EXAMINE_NPC_GFX)
+        server.magic_rune_manager.attempt_cast.assert_called_once_with(player, examine)

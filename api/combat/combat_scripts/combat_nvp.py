@@ -214,7 +214,7 @@ def process_player_retaliate(server, equipment, npc_combat,
         st.action_delay = tick + flinch
     # OpenRune combatRetaliate → player.opNpc2(npc): create the SAME
     # Attack interaction a click creates; the interaction processor
-    # fires handle_attack_click, which owns targeting (target_index),
+    # fires PvNCombat.attack, which owns targeting (target_index),
     # validation, mode/range, and swinging. attack_loop is retired —
     # setting st.target_index alone no longer swings. Replaces any
     # current interaction (opNpc2 semantics); the earlier

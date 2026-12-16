@@ -14,13 +14,14 @@ Name resolution:
 
 Usage in a content script:
     from engine.plugin.scripts.plugin_script import PluginScript
-    from api.script.script_dsl import on_if_button, on_op_npc_generic
+    from api.script.script_dsl import on_if_button
+    from api.script_advanced.npc_script_event_extensions import on_default_op_npc2
 
     class CombatPlugin(PluginScript):
         def startup(self, context):
             bus = context.event_bus
-            on_op_npc_generic(bus, 2, "attack",
-                lambda session, npc, info: handle_attack(session, info))
+            on_default_op_npc2(context,
+                lambda session, npc, info, **_: handle_attack(session, info))
             on_if_button(bus, "combat_interface:retaliate",
                 lambda session, op, sub: toggle_auto_retaliate(session))
 
@@ -81,7 +82,7 @@ __all__ = [
     "init_resolver",
     # NPC ops
     "on_op_npc", "on_op_npc_named", "on_op_npc_generic",
-    "on_op_npc_t", "on_op_npc_t_specific",
+    "on_op_npc_t", "on_op_npc_t_specific", "on_ap_npc_t",
     # Loc ops
     "on_op_loc", "on_op_loc_named", "on_op_loc_generic",
     # Obj (ground item) ops
@@ -309,9 +310,9 @@ def on_op_npc_t(bus, component_name, handler):
     bus.subscribe("npc_t", key, handler)
 
 
-def on_op_npc_t_id(bus, component_packed, handler):
-    """Same but with a pre-packed component ID."""
-    bus.subscribe("npc_t", component_packed, handler)
+def on_ap_npc_t(context, component_packed, handler):
+    """Spell targeting fires through the pathing approach trigger."""
+    context.event_bus.subscribe("npc_ap_t", component_packed, handler)
 
 
 def on_op_npc_t_specific(bus, npc_id, component_name, handler):

@@ -74,7 +74,7 @@ class PoweredStaffTests(unittest.TestCase):
         player.worn[3] = (33323, 1)
         backpack = _get_inv(player)
         backpack[0] = (33323, 1)
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat, self.registry),
                          ("magic", 9))
         module = "content.items.powered_staff."
         with (patch(module + "after_equipment_change"),
@@ -130,7 +130,7 @@ class PoweredStaffTests(unittest.TestCase):
     def test_warped_last_charge_keeps_cast_and_uses_magic_hit_delay(self):
         player = self.player
         player.worn[3] = item_stack(CHARGED, 1, {"warped-sceptre": 1})
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat, self.registry),
                          ("magic", 9))
         module = "content.items.powered_staff."
         with (patch(module + "after_equipment_change"),
@@ -173,7 +173,7 @@ class PoweredStaffTests(unittest.TestCase):
         })
         method = self.registry.get_magic(eye.CHARGED)
         self.assertEqual(method.projectile_end(1), 53)
-        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+        self.assertEqual(_player_attack_mode(self.equipment, player, player.combat, self.registry),
                          ("magic", 8))
         shared = "content.items.powered_staff."
         with (patch(shared + "after_equipment_change"),

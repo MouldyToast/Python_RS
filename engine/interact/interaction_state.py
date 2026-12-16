@@ -63,6 +63,7 @@ class InteractionState:
         default=None, repr=False, compare=False)
     # Once started, an interruptible action ends if its trigger loses reach.
     action_state: object = field(default=None, repr=False, compare=False)
+    approach_event: str | None = None
 
     @property
     def completed(self):

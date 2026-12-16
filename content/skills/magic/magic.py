@@ -80,7 +80,7 @@ from api.combat.combat_commons import (
 )
 from api.player_output.output import (
     _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
-    _send_player_spotanim, _send_proj_anim, _synth_sound,
+    _send_npc_spotanim, _send_player_spotanim, _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import (
     _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
@@ -2111,9 +2111,8 @@ class MagicPlugin(PluginScript):
                                f"{sym} off")
 
         # ── NPC-targeted (monster examine via OPNPCT) ─────────────
-        # Monster Examine is already in the OPNPCT combat handlers
-        # from the all-spellbook fix (it's type Combat in the cache).
-        # We need a non-combat handler for it. Register on npc_t.
+        # The cache marks Monster Examine as combat. The dedicated
+        # component operation takes precedence at approach range.
         me_spell = self._resolve(registry, by_sym,
                                  "66_monster_examine")
         if me_spell is not None:
@@ -2122,15 +2121,8 @@ class MagicPlugin(PluginScript):
                     _spell=me_spell, **_):
                 self._cast_monster_examine(session, npc, _spell)
 
-            try:
-                bus.subscribe("npc_t", me_spell.component, _me)
-                count += 1
-            except ValueError:
-                # Combat handler already there from allspells fix —
-                # Monster Examine will route through combat and hit
-                # "unregistered spell" gracefully. Log and move on.
-                logger.info("magic: monster_examine npc_t already "
-                            "registered (combat handler)")
+            bus.subscribe("npc_t", me_spell.component, _me)
+            count += 1
 
         # ── spell-on-item (potion share) ──────────────────────────
         inv_items = getattr(self.server.dumps_loader,
@@ -2486,6 +2478,8 @@ class MagicPlugin(PluginScript):
     # ── Monster Examine (npc_t) ───────────────────────────────────
 
     def _cast_monster_examine(self, session, npc, spell):
+        from engine.game.movement import clear_route
+        clear_route(session)
         if npc is None or getattr(npc, "dead", False):
             return
         st = session.combat
@@ -2504,7 +2498,7 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session,
                               ld.MONSTER_EXAMINE_PLAYER_GFX,
                               height=ld.MONSTER_EXAMINE_PLAYER_GFX_HEIGHT)
-        _send_player_spotanim(npc, ld.MONSTER_EXAMINE_NPC_GFX)
+        _send_npc_spotanim(session, npc.index, ld.MONSTER_EXAMINE_NPC_GFX)
         _synth_sound(session, ld.MONSTER_EXAMINE_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         hp_text = f"{npc.hp}/{npc.max_hp}" if hasattr(npc, "hp") \

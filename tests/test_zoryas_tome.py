@@ -146,7 +146,7 @@ class ZoryasTomeTest(unittest.TestCase):
         self.server.magic_rune_manager = Mock()
         self.server.spell_attack_registry = Mock()
         self.player.varps.get_varbit.return_value = 1
-        self.assertEqual(_player_attack_mode(self.equipment, {}, self.player, self.player.combat), ("magic", 9))
+        self.assertEqual(_player_attack_mode(self.equipment, self.player, self.player.combat), ("magic", 9))
         with patch("api.combat.combat_scripts.combat_pvn.attack_magic_staff") as staff:
             magic_attack(self.server, self.equipment, self.player, self.player.combat, self.npc, 10)
             self.assertEqual(staff.call_args.args[-2].style, MagicAttackStyle.Longrange)

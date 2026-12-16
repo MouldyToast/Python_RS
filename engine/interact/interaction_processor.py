@@ -218,13 +218,13 @@ def _reroute(session, interaction):
                   shape=-2)
 
 
-def _publish(session, interaction, bus, tick):
+def _publish(session, interaction, bus, tick, event=None):
     kwargs = dict(interaction.bus_kwargs)
     kwargs["session"] = session
     kwargs["tick"] = tick
     kwargs["interaction"] = interaction
 
-    bus.publish(interaction.bus_event, interaction.bus_key, **kwargs)
+    bus.publish(event or interaction.bus_event, interaction.bus_key, **kwargs)
 
 
 def _fire_op(session, interaction, bus, tick):
@@ -235,7 +235,7 @@ def _fire_op(session, interaction, bus, tick):
 def _fire_ap(session, interaction, bus, tick):
     """Let an approach handler request continued movement via set_ap_range."""
     interaction.ap_range_called = False
-    _publish(session, interaction, bus, tick)
+    _publish(session, interaction, bus, tick, interaction.approach_event)
     interaction.interacted = True
 
     if session.interaction is not interaction:

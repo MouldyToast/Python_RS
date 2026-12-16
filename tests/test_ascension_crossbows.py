@@ -23,9 +23,9 @@ class AscensionCrossbowTests(unittest.TestCase):
         session.worn[WEARPOS_RIGHTHAND] = (34681, 1)
         session.varps.get_varbit.return_value = 0
         session.varps.get_varp.return_value = 0
-        self.assertEqual(_player_attack_mode(self.equipment, {}, session, CombatState()), ("ranged", 6))
+        self.assertEqual(_player_attack_mode(self.equipment, session, CombatState()), ("ranged", 6))
         session.varps.get_varp.return_value = 3
-        self.assertEqual(_player_attack_mode(self.equipment, {}, session, CombatState()), ("ranged", 8))
+        self.assertEqual(_player_attack_mode(self.equipment, session, CombatState()), ("ranged", 8))
         with patch("api.combat.combat_manager.ranged_ammo._msg"):
             for ammo, projectile in ((34684, 4437), (34690, 4439), (34696, 4439),
                                      (34702, 4438), (34708, 4438)):

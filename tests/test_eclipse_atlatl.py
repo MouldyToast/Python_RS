@@ -97,7 +97,7 @@ class EclipseAtlatlTest(unittest.TestCase):
               patch(module + "_send_player_spotanim") as gfx,
               patch(module + "random.randint", return_value=50) as damage,
               patch(module + "add_magic_xp")):
-            self.assertEqual(_player_attack_mode(self.equipment, {}, self.session, state),
+            self.assertEqual(_player_attack_mode(self.equipment, self.session, state),
                              ("magic", 1))
             self.assertTrue(try_spec_attack(server, self.equipment, npc_combat, self.session,
                                             state, self.npc, "magic", 101))
