@@ -69,13 +69,9 @@ class Shrine:
             entity_defs=SimpleNamespace(npcs={}),
         )
         registry = EncounterRegistry()
-        for module in (
-            "api.bosses.runtime.boss_combat", "api.bosses.runtime.instance_encounter",
-            "api.bosses.runtime.encounter_registry", _npc_swing.__module__,
-        ):
-            patches.enter_context(patch(f"{module}.encounter_registry", registry))
+        self.server.encounter_registry = registry
         self.registry = registry
-        register(None, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
+        register(self.server, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
         patches.enter_context(patch.object(zulrah_mechanics, "random", return_value=0.6))
         patches.enter_context(patch.object(zulrah_mechanics, "randrange", return_value=0))
         patches.enter_context(patch.object(zulrah_mechanics, "randint", side_effect=lambda low, high: low))
@@ -209,7 +205,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
 
             manager._telejump = Mock(side_effect=telejump)
-            script = ZulrahInstanceScript()
+            script = ZulrahInstanceScript(Mock())
             script.manager, script.server = manager, shrine.server
             shrine.server.persistence_registry = Mock()
             script.configure(Mock(), shrine.server)
@@ -226,7 +222,7 @@ class ZulrahRotationTest(unittest.TestCase):
             fight = script.fights[shrine.instance.id]
             queue_size = len(manager._scheduled)
             fight.start()
-            _npc_swing(None, shrine.player, shrine.player.combat, shrine.npc, None, shrine.tick)
+            _npc_swing(None, shrine.player, shrine.player.combat, shrine.npc, None, shrine.tick, shrine.registry)
             self.assertEqual(len(manager._scheduled), queue_size)
 
             for _ in range(11):
@@ -280,7 +276,7 @@ class ZulrahRotationTest(unittest.TestCase):
             shrine = Shrine(patches, 0)
             npc, player = shrine.npc, shrine.player
             npc.type_id = 8061
-            register(None, vorkath_spec.spec, "vorkath", npc_ids=vorkath_spec.npc_ids)
+            register(shrine.server, vorkath_spec.spec, "vorkath", npc_ids=vorkath_spec.npc_ids)
             spec_entry = shrine.registry.lookup(npc.type_id)
             encounter = shrine.registry.of(npc, spec_entry)
             mechanics = Mock()
@@ -298,7 +294,7 @@ class ZulrahRotationTest(unittest.TestCase):
                                               autospec=True, side_effect=run_special_only))
             for swing in range(14):
                 tick = 1 + swing * 5
-                _npc_swing(None, player, player.combat, npc, None, tick)
+                _npc_swing(None, player, player.combat, npc, None, tick, shrine.registry)
                 self.assertEqual(npc.action_delay, tick + 5)
                 if swing == 6:
                     self.assertEqual(encounter.last_ability_name, "special")

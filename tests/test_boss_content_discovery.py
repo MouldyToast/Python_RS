@@ -7,8 +7,12 @@ from unittest.mock import patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.bosses.runtime.encounter_registry import EncounterRegistry
+from api.npc.drop_roll import DropTableRegistry
 from api.npc.npc_content_loader import load_npc_content
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from engine.module.injector import Injector
+from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
+from server.shared.loader.plugin_script_loader import load_plugins
 
 
 class BossContentDiscoveryTest(unittest.TestCase):
@@ -28,16 +32,19 @@ class BossContentDiscoveryTest(unittest.TestCase):
         registry = EncounterRegistry()
         dumps = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
         server = SimpleNamespace(
+            encounter_registry=registry,
             dumps_loader=SimpleNamespace(path=dumps),
             persistence_registry=PersistenceRegistry(),
         )
         bus = EventBus()
+        injector = Injector()
+        injector.bind_instance(NpcDropTableKillHook, object())
         with (
-            patch("api.bosses.runtime.boss_combat.encounter_registry", registry),
             patch("api.instances.instance_script.get_instance_manager", return_value=object()),
         ):
-            result = load_npc_content(entity_defs, package="content.bosses", server=server)
-            self.assertEqual(load_plugins("content.bosses", bus, server), 5)
+            result = load_npc_content(entity_defs, package="content.bosses", server=server,
+                                      drop_registry=DropTableRegistry())
+            self.assertEqual(load_plugins("content.bosses", bus, server, injector=injector), 5)
 
         self.assertEqual(result["spec_ids"], sorted(names))
         for npc_id, name in names.items():

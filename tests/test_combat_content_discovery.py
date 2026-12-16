@@ -13,7 +13,8 @@ from api.combat.combat_commons import CombatState
 from api.combat.combat_weapon.special_attack_registry import (
     CombatPlugin, SpecialAttackRegistry, standalone_registry,
 )
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from server.shared.loader.plugin_script_loader import load_plugins
 
 
 def boot():

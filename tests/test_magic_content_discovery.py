@@ -13,7 +13,8 @@ from api.skills import production_task
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from server.shared.loader.plugin_script_loader import load_plugins
 
 
 class MagicContentDiscoveryTest(unittest.TestCase):

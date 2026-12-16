@@ -1,44 +1,38 @@
-"""OpenRune DropsModule and NpcDropTableKillHook."""
-
+"""Roll NPC loot using this world's resolved tables and hook contributions."""
 import logging
 import random
 
-from api.combat.death.npc_death_hooks import NpcDeathKillHook
-from content.drops import loot_delivery
-from content.drops.shared_tables import TABLES
-from engine.events.event_bus import PluginModule
+from api.combat.death.npc_death_hooks import NpcDeathDropHook, NpcDeathKillHook, NpcKillExtraDrops
+from api.npc.drop_roll import DropTableRegistry
+from content.drops.loot_delivery import LootDelivery
 
 logger = logging.getLogger("rsprox.combat")
 
 
-class DropsModule(PluginModule):
-    def bind(self, server):
-        server.drop_table_registry.shared_definitions.update(TABLES)
-        server.npc_death_hooks.add_kill_hook(NpcDropTableKillHook(server))
-
-
 class NpcDropTableKillHook(NpcDeathKillHook):
-    def __init__(self, server):
-        self.server = server
+    def __init__(self, registry: DropTableRegistry, death_drop_hooks: list[NpcDeathDropHook],
+                 extra_drops: list[NpcKillExtraDrops], loot: LootDelivery):
+        self.registry = registry
+        self.death_drop_hooks = death_drop_hooks
+        self.extra_drops = extra_drops
+        self.loot = loot
 
     def on_kill(self, context):
         if getattr(context.npc, "drops_loot", True):
-            give_drops(self.server, context)
+            self.give_drops(context)
 
-
-def give_drops(server, context):
-    hooks = server.npc_death_hooks
-    if any(h.suppresses_drop_table(context) for h in hooks.drop_hooks):
-        return
-    npc = context.npc
-    drops = server.drop_table_registry.roll(npc.type_id)
-    if drops is None:
-        drops = list(_legacy_drops(context.defs))
-    for provider in hooks.extra_drops:
-        drops.extend(provider.drops(context.hero, npc))
-    loot_delivery.give(server, context, drops)
-    if drops:
-        logger.info("[%s] %s drops: %s", context.hero.username, npc.name, drops)
+    def give_drops(self, context):
+        if any(h.suppresses_drop_table(context) for h in self.death_drop_hooks):
+            return
+        npc = context.npc
+        drops = self.registry.roll(npc.type_id)
+        if drops is None:
+            drops = list(_legacy_drops(context.defs))
+        for provider in self.extra_drops:
+            drops.extend(provider.drops(context.hero, npc))
+        self.loot.give(context, drops)
+        if drops:
+            logger.info("[%s] %s drops: %s", context.hero.username, npc.name, drops)
 
 
 def _legacy_drops(defs):

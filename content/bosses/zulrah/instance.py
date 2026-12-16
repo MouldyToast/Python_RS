@@ -2,7 +2,7 @@
 
 from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
-from content.drops.npc_drop_table_kill_hook import give_drops
+from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.dialogs import choice_dialog
@@ -69,6 +69,9 @@ class ZulrahKillStats(PersistenceSegment):
 
 class ZulrahInstanceScript(InstanceScript):
     key = "zulrah"
+
+    def __init__(self, drops: NpcDropTableKillHook):
+        self.drops = drops
 
     def configure(self, bus, server):
         server.persistence_registry.register(ZulrahKillStats())
@@ -141,7 +144,7 @@ class ZulrahInstanceScript(InstanceScript):
 
         # Only relocate loot. The normal death path already ran other kill hooks.
         defs = self.server.combat_system.npc_combat.get(npc.type_id)
-        give_drops(self.server, NpcDeathKillContext(
+        self.drops.give_drops(NpcDeathKillContext(
             player, npc, defs, (player.cur_x, player.cur_z)))
         self._announce_kill(fight, defs.death_anim)
         self._place_exit_scroll(fight.instance, player)

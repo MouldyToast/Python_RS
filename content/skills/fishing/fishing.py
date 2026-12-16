@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
-from api.skills.skill_xp import invisible_levels, stat_advance
+from api.skills.skill_xp import invisible_level_bonus, stat_advance
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_AGILITY, STAT_FISHING, STAT_STRENGTH
 from engine.game.inv import (_get_inv, inv_add, inv_has, inv_remove,
@@ -279,7 +279,7 @@ class FishingPlugin(SkillPlugin):
 
         if roll_due:
             action.roll_tick = tick + FISH_CYCLE
-            boost = invisible_levels.get(session, self.STAT)
+            boost = invisible_level_bonus(session, self.STAT)
             caught = None
             for f in method.fish:       # descending level, first hit wins
                 if level < f.level:

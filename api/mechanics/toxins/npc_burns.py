@@ -78,7 +78,7 @@ class NpcBurns:
                 session = online.get(owner)
                 state = session.combat if session is not None else CombatState()
                 applied = land_hit(npc_combat, seq_durations, session, state, npc, len(live),
-                                   toxin_hitmark=BURN_HITMARK)
+                                   encounters=getattr(server, "encounter_registry", None), toxin_hitmark=BURN_HITMARK)
                 instance = get_instance_manager()
                 if instance is not None:
                     for credited, _ in live[:applied]:

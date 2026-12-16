@@ -83,7 +83,7 @@ class NpcToxins:
             session = online.get(status.owner)
             state = session.combat if session is not None else CombatState()
             land_hit(npc_combat, seq_durations, session, state, npc, damage,
-                     toxin_hitmark=NPC_GREEN_HITMARK)
+                     encounters=getattr(server, "encounter_registry", None), toxin_hitmark=NPC_GREEN_HITMARK)
             if npc.dead:
                 deaths = self._deaths.setdefault(status.owner, CombatState()).deaths
                 deaths.append(state.deaths.pop())

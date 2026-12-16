@@ -1,0 +1,135 @@
+# OpenRune Architecture Restoration
+
+## Standing Instructions
+
+This is the sole plan and session handover. Work only on `rev243_testing`. Never push this migration to main, including where repository defaults say otherwise. Preserve working gameplay, current data and readers. Defer gameplay data migration, individual weapons, new features, balance, assets, rendering and unrelated development until architecture sign-off.
+
+Start each session by reading this file and applicable AGENTS.md files. Check the branch, working tree, recent commits, remote changes and pinned upstream. Verify the implementation behind each claim and correct stale guidance. Continue at the earliest open dependency. Implement and verify changes in runnable stages. An audit alone cannot close a task.
+
+## Mandatory Architectural Parity
+
+OpenRune-Server controls directories, filenames, symbols, contracts, ownership, dependency direction, injection, abstractions, service lifetimes, repositories, registries, script and event infrastructure, automatic discovery, registration, execution order, player and NPC state, interactions, gameplay lifecycle, queues, timers, scheduling, cancellation, networking, startup and shutdown. Preserve specialised extension points and the API, engine, network and content boundaries.
+
+Trace source, tests, Gradle dependencies, modules, constructors, bindings, callers and consumers before editing. Compare the full execution path. Move misplaced logic, separate combined responsibilities, restore shared infrastructure, switch all callers, verify, and delete superseded code and dependencies. Keep every difference open until corrected. Working behaviour, difficulty and written explanations confer no exemption.
+
+## Python Implementation Requirements
+
+Use idiomatic Python equivalents for Kotlin interfaces, annotations, extension functions, generics, coroutines, reflection and DI. Only language necessities may differ. Do not omit infrastructure, change execution order or ownership, bypass injection, add global mutable state, maintain parallel implementations or retain compatibility layers. New content should need only its own implementation and necessary definitions. No central list, manual imports, hardcoded exceptions or edits to shared infrastructure for new content unless upstream explicitly does this.
+
+## Reference Repositories and Revisions
+
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `c286960c3257729f4421f25be63d054ff26274f8`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
+- [OpenRune-Server](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5) pinned to `bdf9e5514d7e318223038d85ce466e652d4e9ac5`. Record any reference change before comparison. Follow bound libraries such as RSProt to their integration boundary.
+- Revision **243**, OpenRS2 **2796** exclusively. [TSPS](https://github.com/RSPSApp/tsps) remains authoritative for client rendering and gameplay data only.
+
+## Current State
+
+Scope inventory from tracked Python sources. Each row is open for per-file comparison. Names under API correspond to hyphenated upstream modules unless the listed owner redirects them. Include package initializers. Use `git ls-files '*.py'` to expand the groups and record any new responsibility here.
+
+| Python scope and caller | Target owner and lifetime | Verification and stage |
+|---|---|---|
+| Six root files including main, start, config and GameServer, plus server/app and server/shared (3) | server/app GameServer, GameServerModule, server/shared loaders per boot, api/server-config | A1 startup, C2 session, D5 shutdown |
+| engine/module, plugin, events (5), called from composition and script startup | engine/module, plugin, events and server/shared per injector | A1 discovery and conflict tests |
+| api (220) including script, player, npc, inv_plugin, obj_plugin, player_output, cheat and skills called from scripts and input | api/script, registry, repo, player, npc, invtx and player-output per world or player | A1–A3 discovery, fishing, packet fixtures |
+| engine/game, map, routefinder, interact, process, game_cycle and packet_handler_registry (49) | engine/game, map, routefinder, interact, api/game-process and api/net per world, tick or connection | B1–C1 cycle and protocol tests |
+| net (38) called by native and browser connections | api/net/rsprot, engine/game and api/player-output per connection and observer | C1–C4 protocol and browser suites |
+| Remaining api families called by game processes, actions and scripts | D1–D5 below, server services per world, transient state per entity, action or instance | Verify every family with its normal callers |
+| content (2,461) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
+
+GameServer currently builds a shared PluginClasspathScan and per-world injector. Three modules contribute bindings. NPC deaths run priority-ordered hooks, table lookup, extra drops and LootDelivery before despawn. Zulrah relocates drops separately. Boot reference per world is 125 scripts, 92 unbound and 9,769 keyed including five generated settings handlers and 74 loc route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. The prior 9,695 keyed baseline excluded those route goals.
+
+## Next Immediate Task
+
+**A1, finish the injection and script startup boundary.** Trace engine/plugin ScriptContext, PluginScript and PluginClasspathScan, server/shared PluginModuleLoader and PluginScriptLoader, server/app GameServer.loadScripts and GameServerModule including GameModule, ParserModule and ServiceModule. Compare game_server.py, server/app/game_server_module.py, server/shared/loader, engine/module/injector.py, engine/events/event_bus.py, api/script and api/cheat. Trace CheatCommandMap and EngineQueueCache before providing their owners. Move PluginScript and introduce the real ScriptContext with bus, commands and queue cache. Inject script dependencies before startup and remove broad server parameters as consumers migrate. Prove two worlds cannot share handlers or queue state, duplicate single bindings fail, multiple contributions coexist, a new module needs no edits elsewhere and failed construction starts no scripts.
+
+## Remaining Ordered Work
+
+Work in order, resolving discovered prerequisites before dependants. Recheck each slice against upstream after testing.
+
+- **A0, ongoing inventory control.** Expand each group above as touched, mapping callers, binding, lifetime, counterpart and test. Keep tests/test_architecture.py strict. Delete resolved exceptions, never accept new ones. Trace dynamic lookups and callbacks separately.
+- **A1, remaining service contracts.** Compare api/death and death-plugin, api/drop-table and drop-table-plugin, api/bosses/runtime/EncounterRegistry, content/drops DropsModule, NpcDropTableKillHook, LootDelivery and PetRewards. Finish typed scopes, provider sets, area and random services, repository, receive hooks, loot events and tracker. Verify no service lookup or duplicate delivery, including pet, suppression, extras, empty rolls, death charge, instance drops and slot reuse.
+- [ ] **A2 · Define shared API boundaries.** Trace OpenRune `api/registry`, `api/repo`, `api/player`, `api/npc`, `api/script` and `api/player-output`. Compare Python player, NPC, inventory and output dependencies. Identify which objects own state, which expose operations and which are transport adapters. Document and test the interfaces the engine and network steps need. **Done when** a representative gameplay operation runs against real domain state without a socket, browser gateway or full GameServer.
+- [ ] **A3 · Remove the first API-to-content dependencies.** Address `api/skills/gathering_loc.py` and its pet award, then `api/cheat/commands.py` and pouch repair. Trace `PetSkillingScript`, the actual gathering publisher and the runecrafting command owner first. Use the matching event, service or content script. Defer timer and sailing changes to D1 and D3. **Done when** each action fires once, works with its optional handler absent where supported, and has no concrete content import in the API.
+
+### B · Engine and world lifecycle
+
+- [ ] **B1 · Separate engine primitives from API processes.** Compare OpenRune `engine/game`, `events`, `plugin`, `coroutine`, `interact`, `map`, `routefinder` and `objtx` with Python `engine/`. Trace event keys, registration conflicts, suspension, cancellation and queue ownership. Inspect `engine/game/ground_obj.py`, NPC world state and interaction dispatch for shared mutable state. Move game-specific orchestration to the matching API owner. **Done when** event, queue, interaction and object lifetimes are tested across two worlds and all engine dependencies match upstream.
+- [ ] **B2 · Align process ownership and order.** OpenRune owns `GameCycle` in `api/game-process` and `GameProcess` in `engine/game`. Trace Python `engine/game_cycle.py`, `engine/process/` and callbacks installed by GameServer. Extract one phase at a time. Locate equivalent work before creating a process, especially world main, NPC pre-tick, player ID shuffle, controller processing and boat movement. **Done when** a production-cycle trace proves this order and exactly one clock advance.
+
+| Point | OpenRune order from GameCycle.kt |
+|---|---|
+| Start | StartCycle → world main → NPC pre-tick → player ID shuffle |
+| Input | Player input → route requests |
+| Simulation | NPC main → controller main → player main |
+| Membership | Player logout → player login |
+| Clock | Map clock advances → LateCycle |
+| Output | World post-tick → player post-tick → EndCycle |
+
+- [ ] **B3 · Verify state visibility and cleanup.** Trace player and NPC update preparation, zones, build areas and observer reads. Compare the corresponding OpenRune processes and protocol boundary. **Done when** two observers see the same pending hit and movement, masks clear once after the last required read, and logout, login, region changes and slot reuse leave no stale state.
+
+### C · Network, sessions and output
+
+- [ ] **C1 · Separate protocol and gameplay.** Trace OpenRune `api/net/rsprot/NetworkModule`, `RspService`, `ConnectionHandler`, `handlers/MessageHandler` and `api/game-process` input processing. Classify Python `net/` file by file as transport, codec, adapter, application service or gameplay. Follow one interface click through framing, decode, queue, handler and script. **Done when** the transport can decode and enqueue without executing content, with unchanged revision-243 packet fixtures.
+- [ ] **C2 · Align session lifetime and login.** Compare `PlayerSession`, `api/player/player.py`, `net/player_registry.py` and the login/logout processes with OpenRune `engine/game/entity/Player`, connection handling and account services. Establish one owner for authentication, player state, registry membership, save, disconnect and cleanup. **Done when** login failure, reconnect, same-tick logout/login and duplicate disconnect cannot duplicate a player or save twice.
+- [ ] **C3 · Remove browser-specific gameplay dispatch.** Start with the welcome screen shared by `engine/process/player_input_process.py` and `net/browser_server.py`. Then address settings, world map and boat catalogue access. Trace native and browser routes to the same API operation. Preserve browser-only encoding and existing data. **Done when** both entry paths respect welcome gating, Play runs once, settings and map still load, and transport imports no content.
+- [ ] **C4 · Verify outbound ownership.** Compare `api/player_output/`, observer updates, session output, masks, rebuilds and zone codecs against OpenRune `api/player-output` and RSProt integration. **Done when** domain code requests output through the correct API and golden packet bytes, ordering and observer visibility remain stable.
+
+### D · Apply the verified pattern to every remaining API family
+
+For each row, trace the OpenRune owner first, migrate one responsibility, switch its callers, remove the replaced path and run its tests. Reconcile the complete A0 inventory after every row.
+
+| Order | Python scope | Reference and acceptance check |
+|---|---|---|
+| D1 | Stats, regeneration, mechanics, skills, item charges | Trace `StatRegenScript`, soft timers and equipment ownership. Remove the skillcape import from `api/stats/player_regen.py`. Verify timer cadence, login, interruption and equipment changes. |
+| D2 | Combat, spells, specials, NPCs, bosses and death | Trace `api/combat`, `weapons`, `specials`, `hit-plugin`, `death`, `death-plugin` and drop hooks. Follow attack selection → activation and payment → hit → retaliation → death. Verify casts, failed attacks, timed hits, fightback, loot and no double payment. Keep existing profiles and data. |
+| D3 | Sailing, areas, instances and world callbacks | Audit all seven sailing API files importing content and the helm callback in GameServer. Establish shared type ownership and the correct movement phase. Verify passengers, deck updates, persistence and instance teardown. Resolve unmatched extensions against upstream ownership. |
+| D4 | Accounts, banking, inventory, market, social, music, commands and interfaces | Compare the matching API, plugin and content owners. Verify transaction rollback, persistence, login hooks, packet registration and duplicate handling. |
+| D5 | Cache, parsers, configuration, definitions and remaining utilities | Verify service creation, lifetime and public access. Keep datasets unchanged. Reconcile every unmapped file, including root bootstrap code, with the A0 inventory. |
+
+- **D6 · Content integration.** Trace all remaining content packages and plugin-owned definitions against OpenRune content, including instance scripts, skills, interfaces and item plugins. Remove manual bridges and prove automatic discovery, registration and execution for each family.
+- **E · Final review.** Rebuild the graph, reconcile every file, and prove automatic discovery of a script, multi-handler hook and keyed interaction. Require invalid bindings to fail before connections. Complete all verification below.
+
+## Unresolved Architectural Discrepancies
+
+- 28 direct content imports across 13 files remain. tests/test_architecture.py records symbols and multiplicity including local imports, plus two computed imports in the scanner. api/bosses/spec/effect.py imports PlayerSession under TYPE_CHECKING. Keep type-only boundaries distinct from runtime edges.
+- Static absolute-import inspection of the 321 root/API/engine/network/server files found no unconditional top-level cycle. Including local runtime imports yields three cyclic groups. Start at api/bosses/runtime/boss_combat.py (17 modules), api/config/refs.py and api/player_output/interfaces.py (2), and api/player_output/output.py, boat_manager, ground_obj and loc_world (4). Check relative imports, hidden dependencies and callbacks during each migration.
+- Existing process globals include ground objects outside loot delivery, instances, DSL resolution, stackability and production task registration. Two successful boots only establish the paths tested. Trace all reads and cleanup in A1–B3.
+- A1/D1 must replace skill startup mutations and session modifier references with upstream api/stats xpmod and levelmod contributions, including MiningModule. B1 must compare custom route goals with upstream interaction and route requests. Preserve duplicate checks and exact-tile precedence.
+
+## Temporary Migration Mechanisms Awaiting Removal
+
+- Legacy startup(bus, server), script base in event_bus, standalone special registry and its API import of server/shared loader, callback bindings for clock and inventory, and partial manual GameServer assembly.
+- Server-held hook dispatcher, mutable hook lists, legacy drop fallback, optional encounter lookups, NPC deletion callback and direct encounter registration. Move these to corresponding services, events and plugins while retaining data and behaviour. No stage closes with a temporary mechanism.
+
+## Outstanding Verification
+
+- Seven Playwright checks remain blocked by a missing Chromium executable in this environment. Set PYTHON_RS_CHROMIUM to a working binary and PYTHON_RS_TEST_CACHE to the same extracted 2796 directory as OSRS_CACHE_2796. Rerun tests.test_web_welcome_login, test_web_chat_cs2, test_web_combat_options, test_web_cs2_welcome, test_web_inventory and test_web_world_menu. The other ten cache-gated cases were exercised separately. The Wizards’ Tower return trip requires the destination map load normally performed by PlayerBuildAreaProcessor.
+
+- Recheck real native and browser login, welcome, fishing, agility and helm approaches, outfit bonuses, NPC retaliation, hitsplats, ordinary and instance loot, pet ownership, logout and reconnect. Check two observers, simultaneous active worlds and shutdown. No interactive gameplay sign-off yet.
+- Cache boot checks covered two GameServer constructors, isolated loot delivery, and each production tick loop emitting StartCycle(0), LateCycle(1), EndCycle(1). Recheck full phase order with players in B2. Verify environment-dependent cases before sign-off.
+
+## Testing and Publishing Requirements
+
+Run focused behavioural and architectural regressions, then relevant suites. Update tests encoding replaced architecture while preserving behavioural assertions. Investigate failures, missing and duplicate registrations, ordering changes, stale imports and cycles. Use the extracted 2796 directory for OSRS_CACHE_2796. Run two real GameServer instances in one process. Compare counts, services, normal entry points and tick traces. Keep runtime-generated prices out of commits.
+
+```bash
+git status -sb
+git fetch origin rev243_testing
+git log --oneline HEAD..origin/rev243_testing
+git -C ../OpenRune-Server rev-parse HEAD
+python -m unittest tests.test_architecture tests.test_api_plugin_discovery tests.test_combat_plugin_boot tests.test_combat_content_discovery
+python -m unittest tests.test_cycle_clock_and_logout tests.test_cycle_login tests.test_cycle_npc_combat tests.test_cycle_post_tick tests.test_zone_snapshot
+python -m unittest tests.test_protocol_boundary tests.test_protocol_input tests.test_protocol_session tests.test_web_welcome_login tests.test_web_browser_ticks
+python -m unittest discover -s tests
+git diff --check
+```
+
+Inspect remote changes again before publishing. Commit related verified changes with this document. Push only to rev243_testing without overwriting concurrent work. Verify the remote SHA. Leave no completed implementation uncommitted or unpushed.
+
+## Session Continuity Requirements
+
+After each stage and before ending each session, refresh current state, reference commits, exact next task, files, owners, dependencies, acceptance checks, regressions, skips and in-game gaps. Remove finished tasks and obsolete guidance. Retain standing instructions and every open discrepancy and bridge. Use Git for history. No separate handover is needed.
+
+## Final Completion Criteria
+
+Every server module must match its verified upstream structure, naming, boundaries, injection, lifecycle, registration, event order, ownership and behaviour. Remove all temporary and superseded paths. Resolve every discrepancy except inherent language differences. Require the full suite, startup, isolation and end-to-end verification on both transports. A developer familiar with OpenRune must be able to navigate the same execution flow. Only then resume gameplay data migration as a separate stage.

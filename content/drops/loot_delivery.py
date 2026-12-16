@@ -2,32 +2,38 @@
 
 import logging
 
-from api.combat.death.npc_death_hooks import NpcDeathDropContext
-from engine.game.ground_obj import get_ground_objs
-from content.pets.pet import award_pet_item
+from api.combat.death.npc_death_hooks import NpcDeathDropContext, NpcDeathDropHook
+from engine.game.ground_obj import GroundObjRegistry
+from content.pets.pet_rewards import PetRewards
 from content.pets.pet_defs import BY_ITEM_ID
 
 logger = logging.getLogger("rsprox.combat")
 
 
-def give(server, context, drops):
-    for obj_id, count in drops:
-        if _try_award_pet_drop(context.hero, server, obj_id, context.npc.name):
-            continue
-        drop = NpcDeathDropContext(context.hero, obj_id, count, context.drop_coords)
-        if any(hook.try_consume(drop) for hook in server.npc_death_hooks.drop_hooks):
-            continue
-        get_ground_objs().spawn_and_send(context.hero, obj_id, count, *context.drop_coords)
+class LootDelivery:
+    def __init__(self, ground: GroundObjRegistry, pets: PetRewards, hooks: list[NpcDeathDropHook]):
+        self.ground = ground
+        self.pets = pets
+        self.hooks = hooks
+
+    def give(self, context, drops):
+        for obj_id, count in drops:
+            if _try_award_pet_drop(context.hero, self.pets, obj_id, context.npc.name):
+                continue
+            drop = NpcDeathDropContext(context.hero, obj_id, count, context.drop_coords)
+            if any(hook.try_consume(drop) for hook in self.hooks):
+                continue
+            self.ground.spawn_and_send(context.hero, obj_id, count, *context.drop_coords)
 
 
-def _try_award_pet_drop(session, server, obj_id, npc_name=""):
+def _try_award_pet_drop(session, pets, obj_id, npc_name=""):
     """If obj_id is a pet item, run the follower/inventory/message
     flow via award_pet_item.  Returns True if handled (caller skips
     ground spawn), False if not a pet item."""
     if obj_id not in BY_ITEM_ID:
         return False
 
-    result = award_pet_item(session, server, obj_id)
+    result = pets.award(session, obj_id)
     if result is None:
         return False
 

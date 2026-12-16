@@ -28,17 +28,8 @@ class LocRoute:
     destination: tuple[int, int] | None
 
 
-LOC_ROUTE_GOALS = {}
+def register_loc_route_goal(bus, loc_id, fn):
+    def resolve(session, target, route):
+        route.destination = fn(session, target["x"], target["z"], loc_id)
 
-
-def register_loc_route_goal(loc_id, fn):
-    if loc_id in LOC_ROUTE_GOALS:
-        raise ValueError(f"loc route goal already registered: {loc_id}")
-    LOC_ROUTE_GOALS[loc_id] = fn
-
-
-def route_goal_for(session, loc_id, loc_x, loc_z):
-    fn = LOC_ROUTE_GOALS.get(loc_id)
-    if fn is None:
-        return None
-    return fn(session, loc_x, loc_z, loc_id)
+    bus.subscribe("loc_route_goal", loc_id, resolve)

@@ -16,7 +16,8 @@ from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_
                                     bank_tabs, bank_tutorial, bank_worn, deposit_box,
                                     group_storage, slot_locks)
 from content.interfaces.tournament_supplies import tournament_supplies
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
 

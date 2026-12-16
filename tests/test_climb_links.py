@@ -108,6 +108,8 @@ class PackedClimbTests(unittest.TestCase):
 
         player.player_info_state.reset_mock()
         player.prev_x, player.prev_z = player.cur_x, player.cur_z
+        # The fixture skips PlayerBuildAreaProcessor after the underground telejump.
+        self.map_loader.load_area(player.cur_x, player.cur_z, radius=80)
         self._click(player, 2148, 3103, 9576)
         player.player_info_state.set_sequence.assert_called_once_with(828, 0)
         process_queues(player)

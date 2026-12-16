@@ -214,7 +214,7 @@ def _resolve_shared(tables, obj_ids, errors):
     return resolved
 
 
-def register_drops(server, jobs, errors):
+def register_drops(registry: DropTableRegistry, obj_ids, jobs, errors):
     """Loader duty (c): resolve and register per-NPC drop tables.
 
     jobs - [(modname, drops_dict, npc_ids)] collected from the
@@ -223,14 +223,11 @@ def register_drops(server, jobs, errors):
     skip). Later files win id collisions with a warning (same rule as
     spec registration).
     """
-    from api.parsers.sym_resolve import _sym
-    obj_ids, _ = _sym(server, "obj.sym")
     if not obj_ids:
         errors.append("drop_roll: obj.sym unavailable - cannot "
                       "resolve drop tables")
         return 0
 
-    registry = server.drop_table_registry
     registry.shared = _resolve_shared(registry.shared_definitions, obj_ids, errors)
 
     registered = 0

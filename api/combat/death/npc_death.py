@@ -15,7 +15,7 @@ from api.player_output.output import _play_npc_anim, _synth_sound
 logger = logging.getLogger("rsprox.combat")
 
 
-def start_death(npc_combat, seq_durations, session, st, npc, defs):
+def start_death(npc_combat, seq_durations, session, st, npc, defs, encounters):
     """rsmod NpcDeath.kt: hide ops (dead flag covers targeting),
     play the death seq, wait its tick duration, then drop + despawn.
     The death anim outranks any attack/defend anim queued this tick
@@ -25,8 +25,8 @@ def start_death(npc_combat, seq_durations, session, st, npc, defs):
     # clean in its first phase (OpenRune NpcStateEvents.Respawn ->
     # resetBoss; our Npc object persists across respawn, so death is
     # the reset point).
-    from api.bosses.runtime.encounter_registry import encounter_registry
-    encounter_registry.remove(npc.index)
+    if encounters is not None:
+        encounters.remove(npc.index)
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
     if session is not None:
         _synth_sound(session, defs.death_sound)

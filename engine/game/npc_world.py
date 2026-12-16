@@ -405,6 +405,7 @@ class NpcWorld:
 
     def __init__(self, collision=None, entity_defs=None, npc_types=None):
         # npc_types: dict[int, NpcTypeData] from npc_type_decoder.decode_all_npcs()
+        self.on_delete = None
         self.npc_types = npc_types or {}
         self.entity_defs = entity_defs      # EntityDefs or None
         self.collision = collision          # CollisionFlagMap (shared)
@@ -537,8 +538,8 @@ class NpcWorld:
         sitting in the queue; deleting the instance must not let it
         respawn into freed coordinate space).  Used by instance
         teardown (Wave 3+)."""
-        from api.bosses.runtime.encounter_registry import encounter_registry
-        encounter_registry.remove(npc.index)
+        if self.on_delete is not None:
+            self.on_delete(npc.index)
         self._zone_index.get(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
         ).discard(npc.index)

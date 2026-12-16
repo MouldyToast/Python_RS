@@ -3,12 +3,12 @@
 from functools import partial
 
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
-from api.bosses.runtime.encounter_registry import encounter_registry
 
 
 def start_instance_encounter(manager, server, instance, player, npc, phases,
                              *, script, on_close):
     """Bind a spec to an instance owner and start its ordered phase entries."""
+    encounter_registry = server.encounter_registry
     entry = encounter_registry.lookup(npc.type_id)
     if entry is None or not entry.spec.instance_driven:
         raise ValueError(f"NPC {npc.type_id} has no instance-driven boss spec")
@@ -51,7 +51,7 @@ class InstanceEncounter:
             and self.manager.session_for_player(player) is self.instance
             and self.manager.instance_for_npc(npc) == self.instance.id
             and self.server.npc_world.get(npc.index) is npc
-            and encounter_registry.current(npc) is self.encounter
+            and self.server.encounter_registry.current(npc) is self.encounter
             and player.hp > 0 and npc.hp > 0 and not npc.dead
             and player.cur_level == npc.level
             and self.region.contains(player.cur_x, player.cur_z)
@@ -79,7 +79,7 @@ class InstanceEncounter:
         self._closed = True
         self._timeline = self._interpreter = None
         # The registry may already contain a different encounter in this slot.
-        encounter_registry.remove_current(self.encounter)
+        self.server.encounter_registry.remove_current(self.encounter)
         self._on_close()
 
     def _resume(self):

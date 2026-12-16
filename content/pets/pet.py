@@ -660,7 +660,7 @@ def _owns_pet(session, pet_item_id: int) -> bool:
     return False
 
 
-def award_pet_item(session, server, pet_item_id: int) -> str | None:
+def award_pet_item(session, npc_world, add_item, pet_item_id: int) -> str | None:
     """Award a pet to the player via the standard OSRS flow.
 
     Handles the own-check, follower spawn, inventory fallback, and
@@ -690,7 +690,6 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
 
     # ── No follower out → spawn as follower ─────────────────────
     if not _has_pet_out(session):
-        npc_world = server.npc_world
         sx, sz = _adjacent_spawn_tile(
             session, npc_world.collision, behind=True)
         npc = _spawn_follower(
@@ -703,9 +702,9 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
             return "spawned"
 
     # ── Follower out → try inventory ────────────────────────────
-    from engine.game.inv import _get_inv, inv_add, inv_send
+    from engine.game.inv import _get_inv, inv_send
     inv = _get_inv(session)
-    if inv_add(inv, server, pet_item_id, 1):
+    if add_item(inv, pet_item_id):
         inv_send(session, inv)
         mes(session, "You feel something weird sneaking into "
                      "your backpack.")
@@ -767,7 +766,9 @@ def try_skilling_pet(session, server,
         return False
 
     # ── Success — delegate to the shared award helper ────────────
-    result = award_pet_item(session, server, pet_info.item_id)
+    from engine.game.inv import inv_add
+    result = award_pet_item(session, server.npc_world, lambda inv, item: inv_add(inv, server, item, 1),
+                            pet_info.item_id)
     if result is None:
         return False
 

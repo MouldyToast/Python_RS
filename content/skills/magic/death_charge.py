@@ -6,26 +6,27 @@ from api.combat.death.npc_death_hooks import NpcDeathKillHook
 from api.player_output.output import _send_player_spotanim
 from api.player_output.ui_api import mes
 from content.skills.magic import arceuus_defs as ad
-from engine.events.event_bus import PluginModule
+from engine.plugin.module.plugin_module import PluginModule
+from typing import Callable
 
 
 class DeathChargeModule(PluginModule):
-    def bind(self, server):
-        server.npc_death_hooks.add_kill_hook(DeathChargeKillHook(server))
+    def bind(self, bindings):
+        bindings.add_set_binding(NpcDeathKillHook, DeathChargeKillHook)
 
 
 class DeathChargeKillHook(NpcDeathKillHook):
-    def __init__(self, server):
-        self.server = server
+    def __init__(self, tick: Callable[[], int]):
+        self.tick = tick
 
     def on_kill(self, context):
         player, npc = context.hero, context.npc
         if not getattr(player, "death_charge_active", False):
             return
-        if self.server.tick >= player.death_charge_until:
+        if self.tick() >= player.death_charge_until:
             return
         last_pvp = getattr(player, "last_combat_pvp", None)
-        if last_pvp is not None and self.server.tick - last_pvp <= 10:
+        if last_pvp is not None and self.tick() - last_pvp <= 10:
             return
         if player.cur_level != npc.level or edge_distance(player, npc) > 16:
             return

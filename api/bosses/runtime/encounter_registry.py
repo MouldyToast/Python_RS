@@ -3,8 +3,7 @@
 # shallow clone)
 """EncounterRegistry - the NPC_SPEC_REGISTRY of the design doc.
 
-Kotlin's @Singleton becomes a module-level instance (`encounter_registry`),
-matching the PluginScript no-DI convention. Two maps, as in the Kotlin:
+One instance per application injector. Two maps, as in the Kotlin:
 
   _specs       npc_type_id -> RegisteredSpec        (startup registration)
   _encounters  npc world-slot index -> BossEncounter (live per-NPC state)
@@ -23,7 +22,7 @@ Adaptations:
   claiming one NPC is a content bug, never last-writer-wins).
 """
 
-__all__ = ["EncounterRegistry", "RegisteredSpec", "encounter_registry"]
+__all__ = ["EncounterRegistry", "RegisteredSpec"]
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping
@@ -109,10 +108,3 @@ class EncounterRegistry:
         """Test harness reset - never called by the server."""
         self._specs.clear()
         self._encounters.clear()
-
-
-# Module singleton (Kotlin @Singleton, PluginScript no-DI convention).
-encounter_registry = EncounterRegistry()
-
-
-

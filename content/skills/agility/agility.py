@@ -175,7 +175,7 @@ class AgilityPlugin(SkillPlugin):
                 continue
             for loc in ob.locs:
                 loc_id = self.resolve(server, loc, "loc")
-                register_loc_route_goal(loc_id, self._make_goal(ob))
+                register_loc_route_goal(bus, loc_id, self._make_goal(ob))
 
     @staticmethod
     def _make_goal(ob):

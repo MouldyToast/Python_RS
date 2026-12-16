@@ -20,9 +20,7 @@ hand.
 __all__ = [
     "InvisibleLevels",
     "XpModifiers",
-    "invisible_levels",
     "stat_advance",
-    "xp_modifiers",
 ]
 
 import logging
@@ -114,8 +112,9 @@ class InvisibleLevels:
         return total
 
 
-xp_modifiers = XpModifiers()
-invisible_levels = InvisibleLevels()
+def invisible_level_bonus(session, stat_id):
+    levels = getattr(session, "invisible_levels", None)
+    return levels.get(session, stat_id) if levels is not None else 0
 
 
 # ───────────────────────────────────────────────────────────────
@@ -142,11 +141,12 @@ def stat_advance(session, stat_id, xp, mult=1.0):
 
     if xp <= 0:
         return 0.0
+    modifiers = getattr(session, "xp_modifiers", None)
     rate = (XP_RATE
             * XP_RATE_OVERRIDES.get(stat_id, 1.0)
             * getattr(session, "xp_rate", 1.0)
             * mult
-            * xp_modifiers.multiplier(session, stat_id))
+            * (modifiers.multiplier(session, stat_id) if modifiers is not None else 1.0))
     awarded = xp * rate
     before = session.stats[stat_id][0]
     _add_xp(session, stat_id, int(round(awarded * 100)))   # -> centi-xp

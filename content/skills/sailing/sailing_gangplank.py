@@ -1289,7 +1289,7 @@ class SailingGangplankScript(PluginScript):
         # Raft helm loc IDs: 59554-59574 (7 tiers × 3 variants).
         from engine.interact.loc_route_goals import register_loc_route_goal
         for _loc_id in range(59554, 59575):
-            register_loc_route_goal(_loc_id,
+            register_loc_route_goal(bus, _loc_id,
                 lambda session, loc_x, loc_z, loc_id:
                     (loc_x, loc_z))
 
@@ -1303,7 +1303,7 @@ class SailingGangplankScript(PluginScript):
         # immediately; if they walked away they path back first.
         # Sloop helm loc IDs: 59598-59618 (7 tiers × 3 variants).
         for _loc_id in range(59598, 59619):
-            register_loc_route_goal(_loc_id,
+            register_loc_route_goal(bus, _loc_id,
                 lambda session, loc_x, loc_z, loc_id:
                     (loc_x + 1, loc_z - 1))
 

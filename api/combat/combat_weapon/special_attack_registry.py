@@ -8,7 +8,8 @@ from typing import Callable, NamedTuple
 
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.parsers.special_attack_definitions import load_special_attack_definitions
-from engine.events.event_bus import EventBus, PluginScan, PluginScript
+from engine.events.event_bus import EventBus, PluginScript
+from server.shared.loader.plugin_script_loader import load_plugins
 
 
 class ResolvedSpecial(NamedTuple):
@@ -177,7 +178,7 @@ def standalone_registry():
     registry = SpecialAttackRegistry()
     services = SimpleNamespace(special_attack_registry=registry)
     bus = EventBus()
-    PluginScan().start(bus, services, plugin_type=CombatPlugin)
+    load_plugins(("api", "content"), bus, services, plugin_type=CombatPlugin)
     registry.validate()
     return registry
 

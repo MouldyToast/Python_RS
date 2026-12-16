@@ -38,7 +38,6 @@ import random
 from engine.game.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
-from api.bosses.runtime.encounter_registry import encounter_registry
 
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY,
@@ -430,7 +429,8 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if st.dying_ticks >= 0:
             continue    # no swings at a dying player (Session C)
         if tick >= npc.action_delay:
-            _npc_swing(equipment, session, st, npc, defs, tick)
+            _npc_swing(equipment, session, st, npc, defs, tick,
+                       getattr(server, "encounter_registry", None))
 
 _npc_combat_tick = npc_combat_tick
 
@@ -522,7 +522,7 @@ def _npc_escape_step(server, session, st, npc, tick):
 # NPC melee swing
 # ------------------------------------------------------------------
 
-def _npc_swing(equipment, session, st, npc, defs, tick):
+def _npc_swing(equipment, session, st, npc, defs, tick, encounters):
     """rsmod NvPCombat.attackMelee: reset the timer to attackRate,
     play the NPC attack anim + send the attack sound to the target,
     roll accuracy (npc attack vs the player's defence for the NPC's
@@ -535,10 +535,10 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     # through the spec interpreter; everything upstream (engage,
     # chase, reach, the action_delay gate) stays legacy. Mirrors
     # OpenRune BossPluginScript.register -> encounterRegistry.
-    entry = encounter_registry.lookup(npc.type_id)
+    entry = encounters.lookup(npc.type_id) if encounters is not None else None
     if entry is not None:
         from api.bosses.runtime.boss_combat import npc_swing_spec
-        npc_swing_spec(equipment, session, st, npc, defs, tick, entry)
+        npc_swing_spec(equipment, session, st, npc, defs, tick, entry, encounters)
         return
     if defs.attack_style in ("ranged", "magic"):
         # Session C: non-melee styles route to the projectile swing

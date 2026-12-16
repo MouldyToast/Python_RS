@@ -66,7 +66,7 @@ class EclipseAtlatlTest(unittest.TestCase):
             land.assert_not_called()
             burns.process(server, None, None, [self.session], 104)
             self.assertEqual(land.call_args.args[-1], 5)
-            self.assertEqual(land.call_args.kwargs, {"toxin_hitmark": 74})
+            self.assertEqual(land.call_args.kwargs, {"encounters": None, "toxin_hitmark": 74})
             self.assertEqual(burns.consume(self.npc), 45)
             self.assertEqual(burns.consume(self.npc), 0)
 

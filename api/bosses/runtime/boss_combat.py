@@ -49,7 +49,6 @@ import logging
 
 from api.bosses.runtime.boss_fx import resolve_projanim
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
-from api.bosses.runtime.encounter_registry import encounter_registry
 from api.bosses.spec.boss_spec import BossSpec
 from api.bosses.spec.effect import (
     Anim, Choose, Debris, Freeze, Hit, MapSpotanim, OnEach, Parallel,
@@ -326,7 +325,7 @@ def register(server, spec, source, npc_ids=None, npc_combat=None):
     _apply_standoff_overlay(spec, npc_ids, npc_combat, source)
 
     for npc_id in npc_ids:
-        encounter_registry.register(npc_id, spec, resolved, source)
+        server.encounter_registry.register(npc_id, spec, resolved, source)
     logger.debug(f"bosses: registered spec from {source} for npc ids "
                  f"{sorted(npc_ids)} ({len(resolved)} names resolved)")
     return list(npc_ids)
@@ -336,7 +335,7 @@ def register(server, spec, source, npc_ids=None, npc_combat=None):
 # swing entry - Kotlin BossCombat.runCombatTick
 # ---------------------------------------------------------------------------
 
-def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
+def npc_swing_spec(equipment, session, st, npc, defs, tick, entry, encounter_registry):
     """The spec-routed swing. Called from _npc_swing's registry-first
     check with the legacy argument tuple; the reach/chase/engage
     machinery upstream is untouched (one data source, two behavior

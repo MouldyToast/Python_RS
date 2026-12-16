@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.social.social import get_social
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
 

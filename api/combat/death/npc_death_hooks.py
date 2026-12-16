@@ -38,14 +38,8 @@ class NpcKillExtraDrops(Protocol):
 
 
 class NpcDeathHooks:
-    def __init__(self):
-        self._kill_hooks: list[NpcDeathKillHook] = []
-        self.drop_hooks: list[NpcDeathDropHook] = []
-        self.extra_drops: list[NpcKillExtraDrops] = []
-
-    def add_kill_hook(self, hook: NpcDeathKillHook):
-        self._kill_hooks.append(hook)
-        self._kill_hooks.sort(key=lambda h: h.priority, reverse=True)
+    def __init__(self, hooks: list[NpcDeathKillHook]):
+        self._kill_hooks = sorted(hooks, key=lambda hook: hook.priority, reverse=True)
 
     def on_kill(self, context):
         for hook in self._kill_hooks:

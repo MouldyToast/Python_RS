@@ -21,7 +21,6 @@ __all__ = [
 
 import logging
 
-from api.bosses.runtime.encounter_registry import encounter_registry
 from api.combat.combat_commons import (
     ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE,
@@ -43,6 +42,7 @@ def apply_pending_hits(server, npc_combat, seq_durations,
     Fizzled hits never fire it, so effects can't touch a target that
     died or despawned before the hit arrived."""
     world = server.npc_world
+    encounters = getattr(server, "encounter_registry", None)
     remaining = []
     for hit in st.pending_hits:
         hit.delay -= 1
@@ -64,9 +64,9 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             splats = (0,)
         elif hit.extra_splats:
             splats = _land_splats(npc_combat, seq_durations, session, st, npc,
-                                  (hit.damage, *hit.extra_splats))
+                                  (hit.damage, *hit.extra_splats), encounters=encounters)
         else:
-            splats = (land_hit(npc_combat, seq_durations, session, st, npc, hit.damage),)
+            splats = (land_hit(npc_combat, seq_durations, session, st, npc, hit.damage, encounters=encounters),)
         applied = sum(splats)
         if toxins is not None and hit.venom_target is not None and applied > 0 and not npc.dead:
             fired_at, generation = hit.venom_target
@@ -91,7 +91,7 @@ def apply_pending_hits(server, npc_combat, seq_durations,
     st.pending_hits = remaining
 
 
-def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitmark=None):
+def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, encounters, toxin_hitmark=None):
     """Damage application + hitsplat + headbar + defend sound.
     rsmod StandardNpcHitProcessor: splat 16 for damage, 12 for a
     zero (miss); headbar fill computed AFTER damage; the defend
@@ -99,13 +99,13 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitma
     ANIM played back at swing time (PlayerAttackManager.
     queueMeleeHit -> combatPlayDefendAnim) - see combat_pvn._swing."""
     return _land_splats(npc_combat, seq_durations, session, st, npc, (damage,),
-                        toxin_hitmark=toxin_hitmark)[0]
+                        encounters=encounters, toxin_hitmark=toxin_hitmark)[0]
 
 
-def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hitmark=None):
+def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, encounters, toxin_hitmark=None):
     """Apply every splat of one PendingHit before running its after-hit effects."""
     _ensure_npc_hp(npc_combat, npc)
-    encounter = encounter_registry.current(npc)
+    encounter = encounters.current(npc) if encounters is not None else None
     applied = []
     for damage in rolls:
         if toxin_hitmark is None and getattr(session, "god_mode", False):
@@ -129,7 +129,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
     defs = npc_combat.get(npc.type_id)
 
     if npc.hp <= 0:
-        start_death(npc_combat, seq_durations, session, st, npc, defs)
+        start_death(npc_combat, seq_durations, session, st, npc, defs, encounters)
     elif toxin_hitmark is None and session is not None:
         _synth_sound(session, defs.defend_sound)
     return tuple(applied)

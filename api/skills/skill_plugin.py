@@ -2,7 +2,7 @@
 api/skills/skill_plugin.py — base class for all skill content.
 
 This is the piece that makes "add a skill" a two-file operation.
-PluginScan walks api/, content/ and their
+PluginClasspathScan walks api/, content/ and their
 sub-packages and instantiates every PluginScript subclass DEFINED in the
 module it finds (imported base classes are explicitly skipped), so a
 subclass dropped in content/skills/<name>/ registers itself with no
@@ -104,8 +104,8 @@ class SkillPlugin(PluginScript):
     def _register_bonuses(self, server):
         """Optional: outfit XP bonuses and invisible level boosts.
 
-            xp_modifiers.register_outfit(self.STAT, {...})
-            invisible_levels.register(self.STAT, fn)
+            server.xp_modifiers.register_outfit(self.STAT, {...})
+            server.invisible_levels.register(self.STAT, fn)
 
         Default is no bonuses.
         """

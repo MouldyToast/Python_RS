@@ -47,7 +47,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
             swing.assert_not_called()
             self.advance_attack(self.second, 100)
             swing.assert_called_once_with(
-                None, self.second, self.second.combat, self.npc, self.defs, 100,
+                None, self.second, self.second.combat, self.npc, self.defs, 100, None,
             )
 
         self.assertNotIn(self.npc.index, self.first.combat.engaged_npcs)

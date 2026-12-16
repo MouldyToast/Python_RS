@@ -29,6 +29,9 @@ class LocInteractionLivenessTest(unittest.TestCase):
         ):
             self.dispatcher._handle_locobj(self.session, "loc", 1, info)
         self.assertIsNotNone(self.session.interaction)
+        self.dispatcher.bus.publish.assert_called_once()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_route_goal", info["id"]))
+        self.dispatcher.bus.publish.reset_mock()
 
     def process(self, movement=None):
         with patch("engine.interact.interaction_processor.process_movement",
@@ -57,6 +60,9 @@ class LocInteractionLivenessTest(unittest.TestCase):
         ):
             self.dispatcher._handle_locobj(self.session, "loc", "t", info)
         self.assertIsNotNone(self.session.interaction)
+        self.dispatcher.bus.publish.assert_called_once()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_route_goal", info["id"]))
+        self.dispatcher.bus.publish.reset_mock()
         self.session.invs[93][:] = [None, (946, 1)]
 
         self.process()

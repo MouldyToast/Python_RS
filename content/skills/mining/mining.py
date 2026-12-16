@@ -17,7 +17,6 @@ one-for-one, minus the deferred layers listed in mining_defs.
 __all__ = ["MiningPlugin"]
 
 from api.skills.gathering_loc import GATHER_CYCLE, GatheringLocPlugin
-from api.skills.skill_xp import invisible_levels, xp_modifiers
 from api.stats.stats import STAT_MINING
 from content.skills.mining.mining_defs import PICKAXES, ROCKS
 
@@ -122,7 +121,7 @@ class MiningPlugin(GatheringLocPlugin):
         # NOT modelled: the +0.5% full-set completion bonus —
         # xp_modifiers has no set-completion hook (Woodcutting's
         # forestry set bonus is missing for the same reason).
-        xp_modifiers.register_outfit(self.STAT, {
+        server.xp_modifiers.register_outfit(self.STAT, {
             self.resolve(server, sym, "obj"): pct
             for sym, pct in (
                 ("motherlode_reward_hat", 0.4),
@@ -139,4 +138,4 @@ class MiningPlugin(GatheringLocPlugin):
         # TODO(mining-boosts) — mirrors TODO(woodcutting-boosts):
         #   * Mining Guild area check -> +7 invisible levels
         #   * celestial ring / signet -> +4 (item itself deferred)
-        invisible_levels.register(self.STAT, lambda session: 0)
+        server.invisible_levels.register(self.STAT, lambda session: 0)

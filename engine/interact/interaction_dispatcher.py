@@ -387,11 +387,12 @@ class InteractionDispatcher:
         exact_goal = None
         if kind == "loc":
             info["op"] = op
-            from engine.interact.loc_route_goals import LocRoute, route_goal_for
-            exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
-            if exact_goal is None and self.bus is not None:
-                route = LocRoute(loc_shape, loc_angle, block_access_flags, exact_goal)
-                self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
+            from engine.interact.loc_route_goals import LocRoute
+            if self.bus is not None:
+                route = LocRoute(loc_shape, loc_angle, block_access_flags, None)
+                self.bus.publish("loc_route_goal", info["id"], session=session, target=info, route=route)
+                if route.destination is None:
+                    self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
         if exact_goal is not None:

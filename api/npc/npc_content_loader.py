@@ -56,14 +56,14 @@ then a single RuntimeError fails startup — never a silent skip.
 Wired in game_server after CombatSystem construction:
     from api.npc.npc_content_loader import load_npc_content
     load_npc_content(self.entity_defs, self.combat_system.npc_combat,
-                     server=self)
+                     server=self, drop_registry=self.drop_table_registry)
 """
 
 __all__ = ["load_npc_content", "ATTRIBUTE_PARAM_IDS",
            "WEAKNESS_TYPE_IDS"]
 
 import logging
-from engine.events.event_bus import PluginScan
+from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 
 logger = logging.getLogger("rsprox.npc_content")
 
@@ -378,7 +378,7 @@ def _validate(modname, mod, errors):
 
 def load_npc_content(entity_defs, npc_combat=None,
                      package=("content.npcs", "content.bosses"),
-                     server=None, *, scan=None):
+                     server=None, *, drop_registry, scan=None):
     """Scan the content packages: inject Layer-1 data (duty a),
     register behavior specs (duty b), then resolve + register drop
     tables (duty c, drops_master_plan_v1 §5 — obj.* names to ids via
@@ -400,7 +400,7 @@ def load_npc_content(entity_defs, npc_combat=None,
     """
     packages = [package] if isinstance(package, str) else list(package)
     if scan is None:
-        scan = PluginScan(packages)
+        scan = PluginClasspathScan(packages)
 
     errors = []
     files = injected_npcs = param_writes = stats_writes = 0
@@ -516,8 +516,9 @@ def load_npc_content(entity_defs, npc_combat=None,
                 f"harness); obj.sym resolution requires a live server")
         else:
             from api.npc.drop_roll import register_drops
-            drops_registered = register_drops(server, drops_jobs,
-                                              errors)
+            from api.parsers.sym_resolve import _sym
+            obj_ids, _ = _sym(server, "obj.sym")
+            drops_registered = register_drops(drop_registry, obj_ids, drops_jobs, errors)
 
     # ── Duty (b): behavior spec registration (sitting 4) ─────────────
     # Runs after injection + cache clear so template-built specs read

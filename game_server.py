@@ -42,7 +42,10 @@ from engine.game.npc_type_decoder import decode_all_npcs
 from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
 from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
+from server.app.game_server_module import GameServerModule
+from server.shared.loader.plugin_script_loader import PluginScriptLoader
 from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs
@@ -754,12 +757,18 @@ class GameServer:
         from api.npc.npc_content_loader import load_npc_content
         from api.combat.death.npc_death_hooks import NpcDeathHooks
         from api.npc.drop_roll import DropTableRegistry
-        self.npc_death_hooks = NpcDeathHooks()
-        self.drop_table_registry = DropTableRegistry()
-        plugins = PluginScan()
-        plugins.bind(self)
+        plugins = PluginClasspathScan()
+        injector = GameServerModule.create_injector(self, plugins)
+        from api.bosses.runtime.encounter_registry import EncounterRegistry
+        self.encounter_registry = injector.get(EncounterRegistry)
+        self.npc_world.on_delete = self.encounter_registry.remove
+        from api.skills.skill_xp import XpModifiers, InvisibleLevels
+        self.xp_modifiers = injector.get(XpModifiers)
+        self.invisible_levels = injector.get(InvisibleLevels)
+        self.npc_death_hooks = injector.get(NpcDeathHooks)
+        self.drop_table_registry = injector.get(DropTableRegistry)
         load_npc_content(self.entity_defs, self.combat_system.npc_combat,
-                         server=self, scan=plugins)
+                         server=self, drop_registry=self.drop_table_registry, scan=plugins)
 
         # Loc world — dynamic loc changes (doors, gates) on top of cache data
         self.loc_world = LocWorld(
@@ -980,7 +989,7 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        plugins.start(self.bus, self)
+        PluginScriptLoader.start(plugins, injector, self.bus, self)
         self.special_attack_registry.validate()
 
         # Verify every declared UI id against osrs-dumps before anything
@@ -1046,6 +1055,8 @@ class GameServer:
     async def add_player(self, session: PlayerSession):
         """Delegates to PlayerLoginProcess (Phase 3)."""
         try:
+            session.xp_modifiers = self.xp_modifiers
+            session.invisible_levels = self.invisible_levels
             await self.login_process.add_player(session)
         except (Exception, asyncio.CancelledError):
             self.logout_process.queue_logout(session, reason="login_setup_failed")
