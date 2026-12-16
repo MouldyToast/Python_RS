@@ -48,7 +48,7 @@ from api.combat.combat_weapon.combat_equipment import (
     magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
 )
 from api.player.worn.equipment_checks import (
-    is_tumekens_shadow, is_virtus_mask, is_virtus_robe_bottom,
+    is_virtus_mask, is_virtus_robe_bottom,
     is_virtus_robe_top,
 )
 from api.player_output.output import _flush_varps, _msg, _send
@@ -586,9 +586,10 @@ def equipment_bonus_texts(ctx, session):
     # --- Magic DMG % (OpenRune WornBonuses.calculate display logic) ---
     # Base: param-299 sum in 0.1% units (includes elite mage void +50).
     base_tenths = magic_damage_bonus_base(ctx.equipment, session)
-    if is_tumekens_shadow(weapon):
+    from api.combat.combat_weapon.special_attack_registry import equipped_effects
+    scaled_damage_bonus = equipped_effects(ctx.equipment, session).damage_bonus
+    if scaled_damage_bonus:
         from api.combat.combat_formulas.pvn_formulas import _player_in_toa
-        from content.items.tumekens_shadow import scaled_damage_bonus
         b[PARAM_ATTACK_MAGIC] = offensive_magic_bonus(ctx.equipment, session)
         base_tenths = scaled_damage_bonus(base_tenths, _player_in_toa(session))
     # Virtus additive: +3% per piece, untripled, always shown regardless

@@ -6,6 +6,7 @@ from pathlib import Path
 import random
 from typing import Callable, NamedTuple
 
+from api.combat.combat_weapon.special_attack_registry import CombatPlugin
 from api.combat.ranged.ranged_data import ammunition_base_id
 from api.npc.bolt_defences import npc_bolt_defences
 from api.player_output.output import _send_npc_spotanim, _synth_sound
@@ -104,3 +105,8 @@ def roll_bolt_effect(equipment, npc_defs, session, npc, weapon_id, ammo_id,
     _send_npc_spotanim(session, npc.index, bolt["spotanim"])
     _synth_sound(session, bolt["sound"])
     return BoltHit(damage, on_land, poison_severity)
+
+
+class EnchantedBoltsPlugin(CombatPlugin):
+    def startup(self, bus, server):
+        server.special_attack_registry.roll_bolt_effect = roll_bolt_effect

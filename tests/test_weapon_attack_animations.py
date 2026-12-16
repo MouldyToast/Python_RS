@@ -1,7 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
@@ -44,11 +44,28 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         self.assertEqual(self.equipment.weapon_attack_animation(28338, 0, "slash", against_npc=True), 10171)
         self.assertEqual(self.equipment.weapon_attack_animation(28338, 2, "crush", against_npc=True), 10172)
 
+    def test_unavailable_style_uses_first_valid_child_for_sound_and_animation(self):
+        for item, child, expected_seq, expected_sound in (
+            (6082, 0, 422, 2566), (6082, 1, 423, 2565), (6082, 2, 422, 2566),
+            (21015, 3, 7507, 2503), (3204, 2, 440, 2549),
+        ):
+            with self.subTest(item=item, child=child):
+                self.assertEqual(self.equipment.weapon_attack_animation(
+                    item, child, "crush", against_npc=True), expected_seq)
+                self.assertEqual(self.equipment.melee_attack_sound(item, child), expected_sound)
+        self.assertIsNone(self.equipment.melee_fight_style(6082, 0))
+        self.assertIsNone(self.equipment.melee_fight_style(21015, 3))
+
+    def test_interface_presentation_does_not_require_a_ranged_registration(self):
+        for item, seq in ((34772, 426), (818, 806), (31575, 5061)):
+            self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+            self.assertEqual(self.equipment.weapon_attack_animation(item, 0, "range", against_npc=True), seq)
+
     def test_longrange_uses_button_three_and_npc_profile(self):
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 3, "range", against_npc=True), 7552)
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 3, "range", against_npc=False), 4230)
         # Crossbows do not have a style on button two.
-        self.assertEqual(self.equipment.weapon_attack_animation(9185, 2, "range", against_npc=True), 422)
+        self.assertEqual(self.equipment.weapon_attack_animation(9185, 2, "range", against_npc=True), 7552)
 
     def test_shared_crossbow_style_resolves_slot_and_launch_sound(self):
         session = SimpleNamespace(worn=[None] * 14, varps=SimpleNamespace(get_varp=lambda _: 3))
@@ -165,7 +182,6 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 patch(path + "_synth_sound") as sound,
                 patch(path + "_broadcast_proj_anim") as broadcast,
                 patch(path + "add_ranged_xp"),
-                patch(path + "consume_ammo") as spend,
                 patch(path + "spend_quiver_shot") as spend_quiver,
             ):
                 self.assertTrue(is_crystal_bow(session.worn[WEARPOS_RIGHTHAND]))
@@ -190,7 +206,6 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 else:
                     self.assertIs(session.worn[WEARPOS_RIGHTHAND], weapon)
                 self.assertEqual(session.worn[WEARPOS_QUIVER], quiver)
-                spend.assert_not_called()
                 spend_quiver.assert_not_called()
 
         self.assertEqual(self.equipment.combat_tab_category(25862), "Bow")
@@ -266,10 +281,10 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
     def test_wieldable_staff_variants_get_the_imported_tab_and_style(self):
         for item, category, speed, first_type in (
-            (20553, "Staff", 5, AttackType.Crush),
-            (20556, "Staff", 5, AttackType.Crush),
-            (20560, "Staff", 5, AttackType.Crush),
-            (30070, "Staff", 5, AttackType.Crush),
+            (20553, "Staff", 4, AttackType.Crush),
+            (20556, "Staff", 4, AttackType.Crush),
+            (20560, "Staff", 4, AttackType.Crush),
+            (30070, "Staff", 4, AttackType.Crush),
             (33035, "BladedStaff", 4, AttackType.Stab),
             (33036, "BladedStaff", 4, AttackType.Stab),
         ):
@@ -341,10 +356,142 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 self.assertFalse(check_ammo(self.equipment, None, weapon, None))
                 message.assert_called_once_with(None, "There is no ammo left in your quiver.")
 
-    def test_shortbow_tab_can_exist_without_a_ranged_registration(self):
-        for item in (28540, 31133):
+    def test_imported_interfaces_replace_unarmed_routing(self):
+        for item, category, attack, seq in (
+            (6605, "StabSword", "stab", 412), (20402, "SlashSword", "slash", 390),
+            (20552, "Axe", "slash", 395), (20554, "StabSword", "stab", 386),
+            (20555, "TwoHandedSword", "slash", 407), (20559, "TwoHandedSword", "slash", 407),
+            (21206, "StabSword", "stab", 412), (34766, "StabSword", "stab", 412),
+        ):
+            with self.subTest(item=item):
+                self.assertEqual(self.equipment.combat_tab_category(item), category)
+                self.assertEqual(self.equipment.stance_type_style(item, 0)[0], attack)
+                self.assertEqual(self.equipment.weapon_attack_animation(item, 0, attack, against_npc=True), seq)
+
+    def test_powered_staff_category_without_a_generic_cast_sequence(self):
+        for item in (11905, 28547, 28796, 33255):
+            self.assertEqual(self.equipment.combat_tab_category(item), "PoweredStaff")
+            self.assertIsNone(self.equipment.melee_fight_style(item, 0))
+            self.assertIsNone(self.equipment.weapon_attack_animation(item, 0, "magic", against_npc=True))
+            self.assertIsNone(self.equipment.melee_attack_sound(item, 0))
+
+    def test_updated_item_overrides_by_attack_type_and_target(self):
+        for item, child, attack, seq in (
+            (28810, 0, "slash", 7004), (28810, 2, "crush", 3852),
+            (28997, 0, "crush", 10989), (29850, 0, "crush", 10989),
+            (6528, 0, "crush", 2661),
+        ):
+            for npc in (False, True):
+                self.assertEqual(self.equipment.weapon_attack_animation(item, child, attack, against_npc=npc), seq)
+
+    def test_historical_halberds_have_no_tsps_interface(self):
+        for item in range(13080, 13102):
+            self.assertEqual(self.equipment.weapon_fx(item), self.equipment.weapon_fx(None), item)
+            self.assertEqual(self.equipment.combat_tab_category(item), "Unarmed")
+
+    def test_halberd_reach_checks_projectile_clipping_and_target_size(self):
+        session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
+                                  combat=CombatState(), cur_x=100, cur_z=100, cur_level=0, target_x=-1)
+        session.combat.target_index = 3
+        session.combat.action_delay = 10
+        npc = SimpleNamespace(index=3, cur_x=97, cur_z=97, size=2)
+        server = SimpleNamespace(npc_world=SimpleNamespace(collision=Mock()))
+        for item in (3204, 23849, 23987, 28049, 33178):
+            session.worn[3] = (item, 1)
+            self.assertEqual(_player_attack_mode(self.equipment, {}, session, session.combat), ("melee", 2))
+            self.assertEqual(self.equipment.combat_tab_category(item), "Polearm")
+        for x, clear, reaches in ((97, True, True), (97, False, False), (96, True, False)):
+            npc.cur_x = x
+            interaction = Mock()
+            with patch("api.combat.combat_scripts.combat_pvn.has_line_of_sight", return_value=clear) as sight:
+                handle_attack_click(None, self.equipment, {}, {}, server, session, {"npc": npc},
+                                    tick=1, interaction=interaction)
+                if x == 97:
+                    sight.assert_called_once_with(server.npc_world.collision, 0, 100, 100, 97, 97, 1, 1, 2, 2)
+                else:
+                    sight.assert_not_called()
+            if reaches:
+                interaction.keep_alive.assert_called_once_with(2)
+            else:
+                interaction.set_ap_range.assert_called_once_with(2)
+                interaction.keep_alive.assert_not_called()
+        session.worn[3] = (4151, 1)
+        self.assertEqual(_player_attack_mode(self.equipment, {}, session, session.combat), ("melee", 1))
+
+    def test_bow_tab_can_exist_without_a_ranged_registration(self):
+        for item in (28540, 28555, 31133, 34772):
             self.assertEqual(self.equipment.combat_tab_category(item), "Bow")
             self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+
+    def test_registered_self_ammo_flights_and_payment(self):
+        path = "api.combat.combat_scripts.combat_pvn."
+        for item, travel, launch, height in (
+            (800, 36, 43, 163), (5635, 226, 232, 142), (5664, 215, 223, 163),
+            (22810, 28, None, 163), (6522, 442, None, 163), (21207, 1319, 1320, 163),
+            (27916, 1620, None, 163), (27912, 1623, 1624, 163), (11959, 1272, None, 163),
+        ):
+            with self.subTest(item=item):
+                session = SimpleNamespace(
+                    username="Thrower", worn=[None] * 14, player_index=1, cur_x=3200,
+                    cur_z=3200, varps=Mock(get_varp=lambda _: 1, get_varbit=lambda _: 0),
+                )
+                session.worn[WEARPOS_RIGHTHAND] = item_stack(item, 2, {"test": True})
+                session.worn[WEARPOS_QUIVER] = (11212, 10)
+                npc = SimpleNamespace(index=3, type_id=1, cur_x=3203, cur_z=3200, level=0,
+                                      size=1, name="Target", hp=10, last_combat=0, retaliate_queue=[])
+                combat = Mock()
+                combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
+                def roll(*args):
+                    self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 2))
+                    return False
+                combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = roll
+                state = CombatState()
+                ground = GroundObjRegistry()
+                with (
+                    patch(path + "_play_player_anim"), patch(path + "_play_npc_anim"),
+                    patch(path + "_synth_sound"), patch(path + "add_ranged_xp"),
+                    patch(path + "_send_player_spotanim") as graphic,
+                    patch(path + "_broadcast_proj_anim") as broadcast,
+                    patch("api.player_output.output._send_inv"),
+                    patch("api.combat.combat_manager.ranged_ammo.get_ground_objs", return_value=ground),
+                    patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=20),
+                ):
+                    self.assertEqual(_player_attack_mode(self.equipment, {}, session, state)[0], "ranged")
+                    self.assertTrue(swing_ranged(self.equipment, combat, session, state, npc, 100))
+                shot = broadcast.call_args.args[1]
+                self.assertEqual((shot.spotanim, shot.start_height, shot.end_height, shot.start_time,
+                                  shot.end_time, shot.angle, shot.progress), (travel, height, 146, 32, 47, 16, 64))
+                self.assertEqual(state.pending_hits[0].delay, 2)
+                self.assertEqual(state.action_delay, 99 + self.equipment.weapon_fx(item).speed)
+                if launch is None:
+                    graphic.assert_not_called()
+                else:
+                    graphic.assert_called_once_with(session, launch, height=100, delay=0)
+                self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
+                self.assertEqual(item_meta(session.worn[WEARPOS_RIGHTHAND]), {"test": True})
+                self.assertEqual(session.worn[WEARPOS_QUIVER], (11212, 10))
+                if item == 11959:
+                    self.assertFalse(ground._scheduled_drops)
+                else:
+                    drop, = ground._scheduled_drops
+                    self.assertEqual(drop.spawn_tick, 102)
+
+    def test_registered_launcher_limits_and_rejected_items(self):
+        with patch("api.combat.combat_manager.ranged_ammo._msg"):
+            for weapon, accepted, rejected in (
+                (841, 884, 886), (861, 21326, 11212), (9705, 9706, 882),
+                (2883, 4793, 4798), (4827, 4803, 11212), (4734, 4740, 9144),
+                (4937, 4740, 8882), (8880, 8882, 9144), (10156, 10159, 877),
+                (9174, 877, 9144), (23601, 9144, 21905), (31583, 806, 812),
+            ):
+                with self.subTest(weapon=weapon):
+                    self.assertTrue(check_ammo(self.equipment, None, weapon, (accepted, 1)))
+                    self.assertFalse(check_ammo(self.equipment, None, weapon, (rejected, 1)))
+                    self.assertFalse(check_ammo(self.equipment, None, weapon, (accepted, 0)))
+            self.assertFalse(check_ammo(self.equipment, None, 7170, (7170, 1)))
+            self.assertFalse(check_ammo(self.equipment, None, 5635, (806, 1)))
+            self.assertEqual(self.equipment.ammo_fx(4740), (27, None))
+            self.assertEqual(self.equipment.ammo_fx(22810), (697, None))
 
     def test_dart_interface_weapons_fire_from_weapon_slot(self):
         for item, distance, sequence, spot, height, hit_delay in (
@@ -375,7 +522,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 patch(path + "add_ranged_xp"),
                 patch("api.inv_plugin.combat_equipment_ops.after_equipment_change") as refresh,
                 patch("api.combat.combat_manager.ranged_ammo._msg"),
-                patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+                patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=1),
             ):
                 self.assertEqual(self.equipment.combat_tab_category(item), "Thrown")
                 self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", distance))
@@ -410,6 +557,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
                 self.assertEqual(session.worn[WEARPOS_QUIVER], (882, 10))
         session.worn[WEARPOS_RIGHTHAND] = (12926, 1)
+        session.varps.get_varp = lambda key: 1000 if key == 300 else 1
         state = CombatState()
         with patch("api.combat.combat_manager.ranged_ammo._msg"):
             self.assertFalse(try_spec_attack(None, self.equipment, None, session, state,
@@ -483,7 +631,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for weapon, ammo, distance, mode, animation, cooldown, shot, delay in (
             (20403, 20388, 2, 1, 426, 3, (13, 41, 56, 16, 64), 2),
             (28794, 21326, 9, 3, 426, 4, (1384, 41, 91, 16, 64), 4),
-            (30436, 11212, 8, 3, 9858, 5, (2291, 31, 62, 255, 11), 3),
+            (30436, 11212, 8, 3, 426, 5, (2291, 31, 62, 255, 11), 3),
         ):
             session = SimpleNamespace(
                 username="archer", player_index=0, cur_x=3200, cur_z=3200,
@@ -507,7 +655,6 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 patch(path + "_broadcast_proj_anim") as broadcast,
                 patch(path + "add_ranged_xp"),
                 patch("api.player_output.output._send_inv"),
-                patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
                 patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
             ):
                 expected_range = self.equipment.weapon_fx(weapon).attack_range + (2 if mode == 3 else 0)
@@ -572,7 +719,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                     patch(path + "_synth_sound") as sound,
                     patch(path + "add_ranged_xp") as xp,
                     patch("api.combat.combat_manager.ranged_ammo._msg") as message,
-                    patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+                    patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=1),
                     patch("api.player_output.output._send_inv") as send_inv,
                 ):
                     handle_attack_click(npc_combat, self.equipment, {}, {}, server, session,
@@ -670,7 +817,6 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         session = SimpleNamespace(worn=[None] * 14)
         session.worn[3] = (27021, 1)
         self.assertEqual(_player_block_anim(self.equipment, session), 410)
-        self.assertEqual(self.equipment.weapon_fx(27021).block_anim, 410)
         session.worn[3] = (4151, 1)
         session.worn[5] = (12954, 1)
         self.assertEqual(_player_block_anim(self.equipment, session), 4177)
@@ -680,8 +826,11 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_dark_bow_and_ballista_use_profile_flights_and_pay_after_hits(self):
         path = "api.combat.combat_scripts.combat_pvn."
         for weapon, ammo, count, launch_id, synth_id, expected in (
-            (11235, 882, 2, 1104, 2700,
+            (11235, 882, 2, 1104, 3731,
              [(10, 163, 146, 41, 81, 16, 64, 3), (10, 192, 124, 41, 125, 16, 64, 5)]),
+            (11235, 11229, 2, 1111, 3731,
+             [(1120, 163, 146, 41, 81, 16, 64, 3), (1120, 192, 124, 41, 125, 16, 64, 5)]),
+            (12765, 11212, 1, 1116, 3734, [(1120, 163, 146, 41, 81, 16, 64, 3)]),
             (12765, 882, 1, 19, 3734, [(10, 163, 146, 41, 81, 16, 64, 3)]),
             (19481, 19486, 1, None, 2695, [(1301, 155, 177, 42, 65, 14, 120, 4)]),
         ):
@@ -742,7 +891,10 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         path = "content.combat.specials.dark_bow."
         for ammo, effect, travel, launch, impact in (
             (882, 1101, 10, 1104, 1103),
+            (33595, 1099, 1120, 1111, 1100),
+            (21326, 1101, 1384, 1385, 1103),
             (11228, 1099, 1120, 1111, 1100),
+            (11229, 1099, 1120, 1111, 1100),
         ):
             with self.subTest(ammo=ammo):
                 state = CombatState()
@@ -765,7 +917,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                     patch(path + "_broadcast_proj_anim") as broadcast,
                     patch(path + "_send_player_spotanim") as graphic,
                     patch(path + "_send_npc_spotanim") as finish,
-                    patch(path + "_synth_sound"),
+                    patch(path + "_synth_sound") as sounds,
+                    patch(path + "_area_sound_at") as area,
                     patch(path + "_play_player_anim"),
                     patch(path + "_play_npc_anim"),
                     patch(path + "add_ranged_xp"),
@@ -784,4 +937,12 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 finish.assert_called_once_with(session, 7, impact, height=96, delay=125)
                 self.assertEqual([hit.delay for hit in state.pending_hits], [3, 5])
                 self.assertIsNone(session.worn[WEARPOS_QUIVER])
-                self.assertEqual(varps[300], 450)
+                self.assertEqual((varps[300], varps[301]), (450, 0))
+                self.assertEqual(state.action_delay, 110)
+                self.assertEqual([h.damage for h in state.pending_hits], [5, 5] if effect == 1101 else [8, 8])
+                self.assertEqual(sounds.call_args_list, [call(session, 3731), call(session, 3736 if effect == 1101 else 3733)])
+                self.assertEqual(area.call_args_list, [
+                    call(session, 3731, 10, target=npc, exclude_actor=True),
+                    call(session, 3737, 10, delay=81, target=npc),
+                    call(session, 3737, 10, delay=125, target=npc),
+                ])

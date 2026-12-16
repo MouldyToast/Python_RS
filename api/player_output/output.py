@@ -97,13 +97,20 @@ def _observers_of(x, z, level):
     return observers
 
 
-def _area_sound_at(session, synth_id, radius, delay=0):
-    """Play a radius-limited sound at the acting player's tile."""
+def _area_sound_at(session, synth_id, radius, delay=0, *, target=None, exclude_actor=False):
+    """Play a radius-limited sound at the actor or target tile."""
     from engine.game.loc_world import _send_sound_area_to
 
-    x, z, level = session.cur_x, session.cur_z, session.cur_level
+    if target is None:
+        x, z, level = session.cur_x, session.cur_z, session.cur_level
+    else:
+        x, z, level = target.cur_x, target.cur_z, target.level
     broadcast_radius = max(15, radius + 1)
     for observer in _observers_of(x, z, level) or (session,):
+        if exclude_actor and observer is session:
+            continue
+        if getattr(observer, "cur_level", level) != level:
+            continue
         if max(abs(observer.cur_x - x), abs(observer.cur_z - z)) <= broadcast_radius:
             _send_sound_area_to(observer, synth_id, x, z, level,
                                 range_tiles=radius, delay=delay, drop_off=0)

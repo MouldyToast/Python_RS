@@ -39,14 +39,11 @@ from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import _send_now, SUB_OVERLAY
-from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND
 from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
 from api.combat.combat_commons import Spellbook
 from api.player_output.ui_api import mes
-from content.combat.effects.rondache import wears_rondache
-from content.combat.specials import rondache
-from api.combat.combat_weapon.special_attack_registry import get_spec
-from content.items.zoryas_tome import TOME_IDS
+from api.combat.combat_weapon.special_attack_registry import registry_for
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -168,17 +165,21 @@ class CombatTabPlugin(PluginScript):
             logger.info(f"[{session.username}] special attack armed → "
                         f"{0 if cur else 1}")
 
+        def offhand_special(session):
+            shield = session.worn[WEARPOS_LEFTHAND]
+            return registry_for(server).effects(shield[0]).offhand_special if shield else None
+
         def shield_slam(session, op, sub=-1, **_):
-            if op == 1:
-                rondache.activate(server, session)
+            activate = offhand_special(session)
+            if op == 1 and activate:
+                activate(server, session)
 
         def primary_special(session, op, sub=-1, **_):
             # TSPS CombatSpecial.assign prefers the weapon before the shield.
-            if wears_rondache(session):
-                weapon = session.worn[WEARPOS_RIGHTHAND]
-                if weapon is None or (weapon[0] not in TOME_IDS and get_spec(weapon[0]) is None):
-                    shield_slam(session, op, sub)
-                    return
+            weapon = session.worn[WEARPOS_RIGHTHAND]
+            if offhand_special(session) and (not weapon or not registry_for(server).has_special(weapon[0])):
+                shield_slam(session, op, sub)
+                return
             special(session, op, sub)
 
         on_if_button_id(bus, *components.combat_interface_retaliate,

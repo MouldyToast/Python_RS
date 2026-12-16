@@ -73,19 +73,7 @@ class TrainingDummyScript(PluginScript):
         session.player_info_state.set_face_square(
             info.get("x", session.cur_x), info.get("z", session.cur_z))
 
-        fx = self.equipment.weapon_fx(wid)
         st = getattr(session, "combat", None)
-        if st is not None:
-            style = self.equipment.melee_fight_style(wid, com_mode)
-            if style is not None:
-                sequence = self.equipment.weapon_attack_animation(
-                    wid, com_mode, style.attack_type, against_npc=True,
-                )
-                sound = self.equipment.melee_attack_sound(wid, com_mode)
-            else:
-                sequence, sound = fx.anims[com_mode & 3], fx.sounds[com_mode & 3]
-            _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-            _synth_sound(session, sound)
 
         # Style-aware max hit — detect the wielded mode with the REAL
         # mode function (same call handle_attack_click makes), then
@@ -106,6 +94,22 @@ class TrainingDummyScript(PluginScript):
                 logger.exception("dummy: mode detection failed — "
                                  "reporting melee")
                 mode = "melee"
+
+            if mode == "magic":
+                sequence, sound = self._cast_presentation(session, weapon)
+            else:
+                if mode == "ranged":
+                    style = self.equipment.ranged_fight_style(wid, com_mode)
+                    child, attack_type, sound = style.child, "range", style.launch_sound
+                else:
+                    child = com_mode
+                    attack_type = self.equipment.stance_type_style(wid, child)[0]
+                    sound = self.equipment.melee_attack_sound(wid, child)
+                sequence = self.equipment.weapon_attack_animation(wid, child, attack_type, against_npc=True)
+            if sequence is not None:
+                _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
+            if sound is not None:
+                _synth_sound(session, sound)
 
         max_hit = None
         label = ""
@@ -197,6 +201,27 @@ class TrainingDummyScript(PluginScript):
         except Exception:
             logger.exception("dummy: ranged max computation failed")
             return None, ""
+
+    def _cast_presentation(self, session, weapon):
+        """Preview the registered cast without executing it or consuming charges."""
+        from api.combat.combat_commons import VARBIT_AUTOCAST_SPELL
+        from api.combat.combat_scripts.spells_fx_data import SPELLBOOK_INTERFACE
+
+        child = session.combat.cast_spell
+        registry = getattr(self.server, "weapon_registry", None)
+        caster = registry.get_magic(weapon) if registry and child is None else None
+        if caster is None:
+            if child is None:
+                slot = session.varps.get_varbit(VARBIT_AUTOCAST_SPELL)
+                child = self.server.combat_system.autocast_slot_to_child.get(slot)
+            spells = getattr(self.server, "magic_spell_registry", None)
+            attacks = getattr(self.server, "spell_attack_registry", None)
+            if spells and attacks and child is not None:
+                spell = spells.get_by_component((SPELLBOOK_INTERFACE << 16) | child)
+                caster = attacks.get(spell.obj) if spell else None
+        if caster is None or not hasattr(caster, "cast_presentation"):
+            return None, None
+        return caster.cast_presentation(session, weapon)
 
     def _magic_max(self, session):
         """Magic max: autocast spell -> spell service on the spell's

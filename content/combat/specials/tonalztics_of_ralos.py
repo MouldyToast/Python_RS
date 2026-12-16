@@ -1,5 +1,7 @@
 """Division's swing and after-hit effects from TonalzticsOfRalos.SpecialAttack.js."""
 
+from content.combat.special_attacks import LegacySpecialPlugin
+from api.combat.combat_weapon.special_attack_registry import WeaponHooks
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _send_player_spotanim
 from engine.game.npc_world import drain_npc_level, npc_effective_level
@@ -39,4 +41,15 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, _weapon_id,
     from api.combat.combat_scripts.combat_pvn import swing_ranged
     equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
     return swing_ranged(equipment, npc_combat, session, state, npc, tick,
-                        equip_ctx=equip_ctx, division=spec)
+                        equip_ctx=equip_ctx, special=spec)
+
+
+class TonalzticsOfRalosSpecialPlugin(LegacySpecialPlugin):
+    name = "Division"
+    hooks = WeaponHooks(extra_animation=play_special, projected_defence=projected_defence,
+                        splat_effect=impact_effect)
+    attack = staticmethod(attack)
+
+    @staticmethod
+    def accepts(mode, state):
+        return state.cast_spell is None

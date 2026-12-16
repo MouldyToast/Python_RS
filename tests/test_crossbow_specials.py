@@ -127,7 +127,7 @@ class CrossbowSpecialTests(unittest.TestCase):
         self.assertEqual(self.state.pending_hits[0].poison_severity, 0)
         self.proc.assert_not_called()
 
-    def test_ammo_check_precedes_energy_and_manual_cast_owns_the_action(self):
+    def test_ammo_check_precedes_payment_and_manual_cast_owns_the_action(self):
         self.equip(11785, 882)
         self.assertFalse(self.fire())
         self.assertEqual(self.values[300], 1000)

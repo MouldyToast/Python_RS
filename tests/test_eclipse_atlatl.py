@@ -70,6 +70,18 @@ class EclipseAtlatlTest(unittest.TestCase):
             self.assertEqual(burns.consume(self.npc), 45)
             self.assertEqual(burns.consume(self.npc), 0)
 
+    def test_lms_eclipse_rejects_incomplete_set_without_consuming_burn(self):
+        self.session.worn[3] = (29851, 1)
+        self.session.worn[4] = None
+        server = Mock()
+        with patch("content.combat.specials.eclipse_atlatl._msg") as message:
+            self.assertFalse(try_spec_attack(server, self.equipment, None, self.session,
+                             self.session.combat, self.npc, "magic", 101))
+            message.assert_called_once()
+        server.combat_system.burns.consume.assert_not_called()
+        self.session.varps.set_varp.assert_not_called()
+        self.assertFalse(self.session.combat.pending_hits)
+
     def test_eclipse_can_cast_with_empty_quiver_and_consumes_burn(self):
         burns = NpcBurns()
         for _ in range(5):

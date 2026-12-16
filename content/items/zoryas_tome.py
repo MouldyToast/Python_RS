@@ -1,5 +1,6 @@
 """Zorya's tome item operations and built-in cast from pinned TSPS."""
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from dataclasses import dataclass
 from random import randint
 from time import monotonic
@@ -73,6 +74,9 @@ def active_flow(state, now):
 
 class ZoryasTome(MagicWeapon):
     owns_attack_delay = True
+
+    def cast_presentation(self, session, weapon):
+        return STANDARD[1 if session.player_info_state.gender == 1 else 0], None
 
     def __init__(self, server):
         self.server = server
@@ -228,3 +232,9 @@ class ZoryasTomePlugin(PluginScript):
         inv[slot] = with_charges(tome, 0)
         inv_send(session, inv)
         _msg(session, f"You uncharge your Zorya's tome, regaining {count * 3:,} astral and {count * 2:,} nature runes.")
+
+
+
+class ZoryasTomeEffects(WeaponEffectPlugin):
+    items = TOME_IDS
+    effects = WeaponEffects(staff_range=ATTACK_RANGE, category="PoweredStaff", owns_special=True)

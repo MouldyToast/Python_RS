@@ -102,6 +102,7 @@ from api.config.refs import components, varbits
 
 # step_factory/step_validator used by combat_pvn and combat_nvp
 
+from api.combat.combat_weapon.special_attack_energy import add_special_energy
 from api.combat.combat_commons import (
     COMBAT_ACTIVECOMBAT_DELAY, CombatState, NPC_AGGRESSION_RANGE,
     NPC_MAX_RANGE, PLAYER_HEALTH_REGEN_INTERVAL,
@@ -138,9 +139,7 @@ logger = logging.getLogger("rsprox.combat")
 # OpenRune Constants.spec_regen_interval = 50 ticks (30 seconds).
 # Every interval, +100 energy (10%) up to 1000 (100%).
 _SPEC_REGEN_INTERVAL = 50
-_SPEC_MAX_ENERGY = 1000
 _SPEC_REGEN_AMOUNT = 100
-_VARP_SA_ENERGY = 300
 
 
 def _spec_energy_regen(session):
@@ -153,10 +152,7 @@ def _spec_energy_regen(session):
     if session.spec_regen_clock > 0:
         return
     session.spec_regen_clock = _SPEC_REGEN_INTERVAL
-    current = session.varps.get_varp(_VARP_SA_ENERGY)
-    if current < _SPEC_MAX_ENERGY:
-        new = min(_SPEC_MAX_ENERGY, current + _SPEC_REGEN_AMOUNT)
-        session.varps.set_varp(_VARP_SA_ENERGY, new)
+    add_special_energy(session, _SPEC_REGEN_AMOUNT)
 
 
 # ── Unprovoked NPC aggression ──────────────────────────────────────────

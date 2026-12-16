@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from api.combat.combat_manager.ranged_ammo import spend_quiver_shot
+from api.combat.combat_manager.ranged_ammo import check_ammo, shot_ammo, spend_quiver_shot, spend_weapon_charge
+from api.combat.ranged.crystal_bow import SHOTS_META, spend_crystal_shot, stage_bonuses
 from api.combat.ranged.ammo_recovery import avas_recovery
 from api.combat.ranged.blowpipe import (
     BlowpipeState, DARTS, LIMIT, PIPES, REJECTED_POISONED_DARTS, SCALES, spend_shot,
@@ -13,7 +14,7 @@ from api.combat.ranged.blowpipe import (
 from api.combat.ranged.ranged_data import DART_AMMUNITION, load_ranged_registrations
 from api.parsers.entity_defs import _parse_config_dump
 from content.items.toxic_blowpipe import ToxicBlowpipePlugin
-from engine.game.item import item_stack
+from engine.game.item import item_meta, item_stack
 
 
 class RangedSupportDefinitionsTests(unittest.TestCase):
@@ -109,6 +110,50 @@ class RangedSupportDefinitionsTests(unittest.TestCase):
             self.assertFalse(spend_shot(session, 3, worn[3]))
         rng.assert_not_called()
         self.assertEqual(worn[3], (30373, 1))
+
+    def test_crystal_bow_stages_use_the_fired_items_counter(self):
+        for item, next_id in ((4214, 4215), (4223, 4212), (11749, 11750), (11758, 11748)):
+            with self.subTest(item=item):
+                bow = item_stack(item, 1, {SHOTS_META: 248, "owner": "test"})
+                session = SimpleNamespace(worn=[None] * 14)
+                session.worn[3] = bow
+                session.worn[13] = (882, 1)
+                with (patch("api.player_output.output._send_inv"),
+                      patch("api.inv_plugin.combat_equipment_ops.after_equipment_change") as refresh,
+                      patch("api.combat.combat_manager.ranged_ammo._msg")):
+                    self.assertEqual(shot_ammo(item, session.worn), (3, bow, 4214))
+                    spend_weapon_charge(session, 3, bow, self)
+                    self.assertEqual(item_meta(session.worn[3])[SHOTS_META], 249)
+                    self.assertEqual(item_meta(bow)[SHOTS_META], 248)
+                    refresh.assert_not_called()
+                    spend_weapon_charge(session, 3, session.worn[3], self)
+                    refresh.assert_called_once_with(self, session, preserve_special=True)
+                    self.assertEqual(session.worn[3], (next_id, 1))
+                    self.assertEqual(item_meta(session.worn[3]), {"owner": "test"})
+                    self.assertEqual(check_ammo(None, session, next_id, session.worn[3]),
+                                     next_id not in (4212, 11748))
+                    self.assertEqual(session.worn[13], (882, 1))
+        self.assertEqual(stage_bonuses(4216), (96, 76))
+        self.assertEqual(stage_bonuses(11758), (68, 62))
+        for static in (23983, 24123):
+            bow = (static, 1)
+            self.assertIs(spend_crystal_shot(bow), bow)
+
+    def test_ether_bows_pay_only_their_own_last_charge(self):
+        for item, key in ((22550, "revenant-weapon:charges"), (27655, "webweaver-bow:charges")):
+            session = SimpleNamespace(worn=[None] * 14)
+            session.worn[3] = item_stack(item, 1, {key: 1, "owner": 7})
+            session.worn[13] = (882, 10)
+            slot, stack, flight = shot_ammo(item, session.worn)
+            self.assertEqual((slot, flight), (3, item))
+            self.assertTrue(check_ammo(None, session, item, stack))
+            with (patch("api.player_output.output._send_inv"),
+                  patch("api.combat.combat_manager.ranged_ammo._msg") as message):
+                spend_weapon_charge(session, slot, stack, None)
+                self.assertEqual(item_meta(session.worn[3]), {"owner": 7})
+                self.assertEqual(session.worn[13], (882, 10))
+                self.assertFalse(check_ammo(None, session, item, session.worn[3]))
+                message.assert_called_once()
 
     def test_quiver_recovery_thresholds_and_deferred_drop(self):
         npc = SimpleNamespace(cur_x=3200, cur_z=3201, level=0)

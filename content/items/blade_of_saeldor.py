@@ -1,5 +1,6 @@
 """Melee charge payment from TSPS BladeOfSaeldor.plugin.js."""
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from content.items.crystal_weapon import CrystalWeapon
 from engine.events.event_bus import PluginScript
 
@@ -21,3 +22,9 @@ def start_swing(session, slot, weapon):
 class BladeOfSaeldorPlugin(PluginScript):
     def startup(self, bus, server):
         BLADE.attach(bus)
+
+
+
+class BladeOfSaeldorEffects(WeaponEffectPlugin):
+    items = (BLADE.charged,)
+    effects = WeaponEffects(start_swing=start_swing, finish_swing=BLADE.finish_depletion)

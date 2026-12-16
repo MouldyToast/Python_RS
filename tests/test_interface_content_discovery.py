@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
-from api.plugins import load_api_plugins
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
@@ -42,7 +41,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         script_dsl.init_resolver(server.dumps_loader, None)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_api_plugins(bus, server), 7)
+            self.assertEqual(load_plugins("api", bus, server), 7)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (

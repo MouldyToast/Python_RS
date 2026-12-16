@@ -42,7 +42,7 @@ from engine.game.npc_type_decoder import decode_all_npcs
 from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
 from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus, PluginScan
 from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs
@@ -739,6 +739,9 @@ class GameServer:
         # for inventory:items, and the OPNPC "Attack" route.
         from api.combat.combat import CombatSystem
         self.combat_system = CombatSystem(self)
+        from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
+        self.special_attack_registry = SpecialAttackRegistry()
+        self.combat_system.equipment.special_attack_registry = self.special_attack_registry
 
         # NPC content loader (sittings 2+4) — Layer-1 injection from
         # the generated content/npcs files: attributes -> overlay
@@ -749,8 +752,14 @@ class GameServer:
         # `server=self` feeds RSCM sym resolution (sym_resolve needs
         # dumps_loader, wired above). Also registers ::npcattrs.
         from api.npc.npc_content_loader import load_npc_content
+        from api.combat.death.npc_death_hooks import NpcDeathHooks
+        from api.npc.drop_roll import DropTableRegistry
+        self.npc_death_hooks = NpcDeathHooks()
+        self.drop_table_registry = DropTableRegistry()
+        plugins = PluginScan()
+        plugins.bind(self)
         load_npc_content(self.entity_defs, self.combat_system.npc_combat,
-                         server=self)
+                         server=self, scan=plugins)
 
         # Loc world — dynamic loc changes (doors, gates) on top of cache data
         self.loc_world = LocWorld(
@@ -971,11 +980,8 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        # Shared interaction and service plugins are explicitly registered
-        # before discovering gameplay content.
-        from api.plugins import load_api_plugins
-        load_api_plugins(self.bus, self)
-        load_plugins("content", self.bus, self)
+        plugins.start(self.bus, self)
+        self.special_attack_registry.validate()
 
         # Verify every declared UI id against osrs-dumps before anything
         # can use one. rsmod does the equivalent in

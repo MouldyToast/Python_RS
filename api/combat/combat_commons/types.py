@@ -5,7 +5,7 @@ combat file consolidation, combat_file_audit_v6).
 Absorbs three former combat_commons modules plus the combat-animation
 constants from the dissolved api/npc/npc_death.py:
 
-  - combat_core.py   -> shared constants (hitmarks, unarmed anims,
+  - combat_core.py   -> shared constants (hitmarks, humanoid defaults,
                         ranges, autocast varbits) + _inv helper.
                         History: extracted from combat.py Phase 2a;
                         carved S1/S2/S3; hub closed at S3 cleanup.
@@ -32,8 +32,6 @@ import in _inv reaches engine/game/inv at call time).
 
 __all__ = [
     # --- combat_core ---
-    "AMMO_BREAK_SIDES",
-    "AMMO_DROP_CHANCE",
     "COMBAT_ACTIVECOMBAT_DELAY",
     "DEFAULT_ATTACKRATE",
     "HEADBAR_HEALTH_30",
@@ -63,9 +61,7 @@ __all__ = [
     "SYNTH_SPELLFAIL",
     "SYNTH_WINDSTRIKE_CAST",
     "SYNTH_WINDSTRIKE_HIT",
-    "UNARMED_ANIMS",
     "UNARMED_BLOCK_ANIM",
-    "UNARMED_SOUNDS",
     "VARBIT_AUTOCAST_DEFMODE",
     "VARBIT_AUTOCAST_SET",
     "VARBIT_AUTOCAST_SPELL",
@@ -123,8 +119,6 @@ HEADBAR_HEALTH_30 = 0
 HEADBAR_SEGMENTS = 30
 
 # Unarmed / humanoid defaults:
-UNARMED_ANIMS = (422, 423, 422, 422)
-UNARMED_SOUNDS = (2564, 2565, 2564, 2564)
 UNARMED_BLOCK_ANIM = 424
 DEFAULT_ATTACKRATE = 4
 HUMANOID_ATTACK_ANIM = 422
@@ -157,12 +151,10 @@ SYNTH_WINDSTRIKE_HIT = 221
 SYNTH_SPELLFAIL = 227
 
 # Ranged (SPOT_LAUNCH_HEIGHT moved to engine/game/proj_types — S3 B):
-RANGED_CATEGORIES = {"Bow", "Crossbow", "Thrown"}
+RANGED_CATEGORIES = {"Bow", "Crossbow", "Thrown", "Chinchompas"}
 RANGED_STANCES = {0: "accurate", 1: "rapid", 3: "longrange"}
 LONGRANGE_RANGE_BONUS = 2
 MAX_ATTACK_RANGE = 10
-AMMO_DROP_CHANCE = 5
-AMMO_BREAK_SIDES = 5
 MSG_NO_AMMO = "There is no ammo left in your quiver."
 
 # Regen + player death (DEATH_RESPAWN_X/Z + JINGLE_DEATH_2 inlined

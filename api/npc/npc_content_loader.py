@@ -62,9 +62,8 @@ Wired in game_server after CombatSystem construction:
 __all__ = ["load_npc_content", "ATTRIBUTE_PARAM_IDS",
            "WEAKNESS_TYPE_IDS"]
 
-import importlib
 import logging
-import pkgutil
+from engine.events.event_bus import PluginScan
 
 logger = logging.getLogger("rsprox.npc_content")
 
@@ -379,7 +378,7 @@ def _validate(modname, mod, errors):
 
 def load_npc_content(entity_defs, npc_combat=None,
                      package=("content.npcs", "content.bosses"),
-                     server=None):
+                     server=None, *, scan=None):
     """Scan the content packages: inject Layer-1 data (duty a),
     register behavior specs (duty b), then resolve + register drop
     tables (duty c, drops_master_plan_v1 §5 — obj.* names to ids via
@@ -387,8 +386,7 @@ def load_npc_content(entity_defs, npc_combat=None,
     parsed; unresolvable names are startup ERRORs like spec RSCM).
     `package` accepts one dotted
     package or a tuple — the default scans the generated per-NPC files
-    AND the hand-written boss specs (sitting 6); an absent package
-    contributes zero files.
+    AND the hand-written boss specs. GameServer shares its boot scan.
 
     entity_defs — api.parsers.entity_defs.EntityDefs (params injected
                   onto .npcs[id].params)
@@ -401,15 +399,8 @@ def load_npc_content(entity_defs, npc_combat=None,
                   carry table ids and register server-less)
     """
     packages = [package] if isinstance(package, str) else list(package)
-    pkgs = []
-    for name in packages:
-        try:
-            pkgs.append(importlib.import_module(name))
-        except ImportError:
-            logger.info(f"npc_content: package {name!r} not found — "
-                        f"contributes no files")
-    if not pkgs:
-        return {"files": 0}
+    if scan is None:
+        scan = PluginScan(packages)
 
     errors = []
     files = injected_npcs = param_writes = stats_writes = 0
@@ -440,18 +431,10 @@ def load_npc_content(entity_defs, npc_combat=None,
             "the sitting-D file-first combat_npc_defs patch is not "
             "installed; combat-card injection SKIPPED")
 
-    for _imp, modname, _ispkg in (
-            entry for pkg in pkgs
-            for entry in pkgutil.walk_packages(
-                pkg.__path__, prefix=pkg.__name__ + ".")):
-        if _ispkg:
+    for mod in scan.modules(packages):
+        if hasattr(mod, "__path__"):
             continue
-        try:
-            mod = importlib.import_module(modname)
-        except Exception as e:
-            errors.append(f"{modname}: import failed: {e}")
-            continue
-
+        modname = mod.__name__
         parsed = _validate(modname, mod, errors)
         if parsed is None:
             continue

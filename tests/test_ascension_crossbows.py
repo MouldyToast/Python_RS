@@ -64,7 +64,7 @@ class AscensionCrossbowTests(unittest.TestCase):
             patch("api.combat.combat_scripts.combat_pvn.add_ranged_xp"),
             patch("api.combat.combat_manager.ranged_ammo._msg") as message,
             patch("api.player_output.output._send_inv"),
-            patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+            patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=1),
         ):
             self.assertTrue(swing_ranged(self.equipment, combat_defs, session, state, first, 100))
             self.assertEqual(state.action_delay, 102)

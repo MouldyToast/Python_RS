@@ -82,6 +82,9 @@ class PoweredStaff(MagicWeapon):
     swap_when_empty = True
     ran_out_message = None
 
+    def cast_presentation(self, session, weapon):
+        return self.cast_animation, self.cast_sound
+
     def __init__(self, server):
         self.server = server
         self.manager = server.weapon_attack_manager

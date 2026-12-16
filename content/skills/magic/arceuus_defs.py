@@ -175,7 +175,11 @@ DEATH_CHARGE_GFX = 1854          # death_charge_cast_spotanim
 DEATH_CHARGE_SOUND = 5034
 DEATH_CHARGE_COOLDOWN_VARBIT = refs.varbits.arceuus_death_charge_cooldown  # arceuus_death_charge_cooldown
 DEATH_CHARGE_ACTIVE_VARBIT = refs.varbits.arceuus_death_charge_active    # arceuus_death_charge_active
-DEATH_CHARGE_COOLDOWN_TICKS = 101
+DEATH_CHARGE_COOLDOWN_TICKS = 100
+DEATH_CHARGE_END_GFX = 1855
+DEATH_CHARGE_UPGRADED_GFX = 3288
+DEATH_CHARGE_UPGRADED_END_GFX = 3289
+DEATH_CHARGE_FADE_SOUND = 5056
 
 # ── Resurrect Crops ───────────────────────────────────────────────
 # Spell-on-loc (farming patch). DEFERRED — farming system dependency.

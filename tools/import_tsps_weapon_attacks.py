@@ -9,7 +9,9 @@ import subprocess
 
 from api.combat.combat_weapon.weapon_attack_animations import WEAPON_ATTACKS_PATH
 from api.parsers.entity_defs import _parse_config_dump
-from tools.import_tsps_weapon_stances import DUMPS, TSPS_CHECKOUT, TSPS_REVISION, TSPS_SOURCE
+from tools.import_tsps_weapon_stances import (
+    DUMPS, TSPS_CHECKOUT, TSPS_REVISION, TSPS_SOURCE, check_animation_coverage,
+)
 
 
 STYLE_SOURCE = "server/data/definitions/item-combat-styles.json"
@@ -41,12 +43,16 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
     for name, weapon in styles["weaponInterfaces"].items():
         category = weapon["category"]
         by_child = {}
+        spell_children = set()
         for fight_type in weapon["fightTypes"]:
             style = styles["fightTypes"][fight_type]
             child = style["childId"]
             attack_type = style["attackType"].lower()
             cache_attack, xp_style = cache_categories.get(category, {}).get(child, (None, None))
-            if cache_attack != attack_type:
+            # Some cache buttons have no damage or XP type (Aim and Fire,
+            # Block). Validate their presentation without enabling an attack.
+            presentation_only = child in cache_categories.get(category, {}) and cache_attack is None
+            if not presentation_only and cache_attack != attack_type:
                 skipped["fight styles without a matching rev243 attack type"] += 1
                 continue
             tsps_style = style["style"].lower()
@@ -54,6 +60,11 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 raise ValueError(f"Revision-243 XP style mismatch for {fight_type}: {xp_style} != {tsps_style}")
             animation = style["animation"]
             npc_animation = style.get("npcAnimation", animation)
+            # Powered staff casts supply their own animation. Keep the validated
+            # interface for category lookup without exporting sequence zero.
+            if name == "POWERED_STAFF" and attack_type == "magic" and animation == npc_animation == 0:
+                spell_children.add(child)
+                continue
             if not all(seq > 0 and seq in sequence_ids for seq in (animation, npc_animation)):
                 skipped["fight styles without valid rev243 sequences"] += 1
                 continue
@@ -62,6 +73,9 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             sound = sounds.get(style["sound"], sounds["WEAPON"])
             if sound not in synth_ids:
                 sound = None
+            if presentation_only:
+                by_child[child] = [None, animation, npc_animation, None, sound]
+                continue
             entry = [attack_type, animation, npc_animation, tsps_style, sound]
             if attack_type == "range":
                 ranged_style = "rapid" if style.get("rapid") else (
@@ -69,8 +83,11 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 )
                 entry.append(ranged_style)
             by_child[child] = entry
-        if by_child:
-            interfaces[name] = [category, by_child]
+        if by_child or (spell_children and spell_children == set(cache_categories[category])):
+            speed = weapon["speed"]
+            if type(speed) is not int or speed <= 0:
+                raise ValueError(f"Invalid interface speed for {name}: {speed}")
+            interfaces[name] = [category, by_child, speed]
 
     items = {}
     blocks = {}
@@ -115,9 +132,9 @@ def main():
     synth_ids = {int(line.split("\t", 1)[0]) for line in synths.splitlines() if line}
     sound_source = read_source(SOUND_SOURCE).decode()
     sounds = {name: int(seq) for name, seq in re.findall(
-        r"static (\w+) = new Sound\((\d+),", sound_source
+        r"static (?:readonly )?(\w+) = new Sound\((\d+),", sound_source
     )}
-    for name, alias in re.findall(r"static (\w+) = Sound\.(\w+)", sound_source):
+    for name, alias in re.findall(r"static (?:readonly )?(\w+) = Sound\.(\w+)", sound_source):
         sounds[name] = sounds[alias]
     interfaces, items, blocks, skipped = import_attacks(
         json.loads(read_source(TSPS_SOURCE)), json.loads(read_source(STYLE_SOURCE)), objects,
@@ -139,6 +156,7 @@ def main():
         if not WEAPON_ATTACKS_PATH.exists() or WEAPON_ATTACKS_PATH.read_text(encoding="utf-8") != output:
             parser.exit(1, "Weapon attack data is out of date. Run the importer without --check.\n")
     else:
+        check_animation_coverage(WEAPON_ATTACKS_PATH, items=items, blocks=blocks)
         WEAPON_ATTACKS_PATH.write_text(output, encoding="utf-8")
 
 

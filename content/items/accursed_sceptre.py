@@ -1,5 +1,6 @@
 """The Accursed and Thammaron's sceptres from TSPS AccursedSceptre.plugin.js."""
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from random import randint
 
 from api.config import refs
@@ -296,3 +297,10 @@ class AccursedSceptrePlugin(PluginScript):
                 on_op_worn(bus, 2, obj_id, sceptre.swap)
         bus.subscribe_unbound("dialog_close", sceptre.close_charge_prompt)
         on_player_logout(bus, sceptre.close_charge_prompt)
+
+
+
+class AccursedSceptreEffects(WeaponEffectPlugin):
+    items = tuple(UNCHARGED_BY_CHARGED)
+    effects = WeaponEffects(spell_cast=spell_cast, finish_cast=finish_spell_cast,
+                            spell_multiplier=lambda session, target: (3, 2) if passive_staff(session, target) else (1, 1))

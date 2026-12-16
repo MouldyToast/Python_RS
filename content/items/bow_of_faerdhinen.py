@@ -1,5 +1,6 @@
 """Per-shot charge payment from TSPS BowOfFaerdhinen.plugin.js."""
 
+from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN, INACTIVE_BOW_OF_FAERDHINEN
 from content.items.crystal_weapon import CrystalWeapon
 from engine.events.event_bus import PluginScript
@@ -25,3 +26,9 @@ def finish_shot(session, slot, fired_item, equip_ctx):
 class BowOfFaerdhinenPlugin(PluginScript):
     def startup(self, bus, server):
         BOW.attach(bus)
+
+
+
+class BowOfFaerdhinenEffects(WeaponEffectPlugin):
+    items = (BOW.charged,)
+    effects = WeaponEffects(charges=BOW.charges_of, finish_shot=finish_shot)

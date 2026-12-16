@@ -223,6 +223,9 @@ class AncientSpellAttack(SpellAttack):
     projectile, 3x3 AoE with independent per-target rolls, and an
     on-hit effect (freeze / drain / heal / poison-stub)."""
 
+    def cast_presentation(self, session, weapon):
+        return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
+
     def __init__(self, manager, server, name, obj_id, max_hit, aoe,
                  travel, impact, cast_sound, hit_sound, effect,
                  effect_arg):
@@ -251,8 +254,7 @@ class AncientSpellAttack(SpellAttack):
             # Combat already stopped inside attempt_cast.
             return False
 
-        cast_anim = (SEQ_ZAROS_VERTICAL_CASTING if self.aoe
-                     else SEQ_ZAROS_CASTING)
+        cast_anim, _ = self.cast_presentation(session, attack.weapon)
         _play_player_anim(session, st, cast_anim, ANIM_PRIO_ATTACK)
         # No caster spotanim — verified: ancients show the anim only.
         if self.cast_sound is not None:
@@ -399,6 +401,9 @@ class BindSpellAttack(SpellAttack):
     """Bind / Snare / Entangle: freeze on any non-splash hit + a small
     independent damage roll (max 2/3/5). Refuses to cast (runes kept)
     on a target that's held or inside the immunity window."""
+
+    def cast_presentation(self, session, weapon):
+        return SEQ_HUMAN_CASTENTANGLE, self.cast_sound
 
     def __init__(self, manager, name, obj_id, max_hit, freeze_ticks,
                  impact, cast_sound, hit_sound):

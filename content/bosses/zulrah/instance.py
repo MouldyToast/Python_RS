@@ -1,9 +1,8 @@
 """Private shrine entry and Zulrah fight ownership."""
 
-from copy import copy
-
 from api.account.character.persistence_registry import PersistenceSegment
-from api.combat.death.npc_death import spawn_death_drops
+from api.combat.death.npc_death_hooks import NpcDeathKillContext
+from content.drops.npc_drop_table_kill_hook import give_drops
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.dialogs import choice_dialog
@@ -140,12 +139,10 @@ class ZulrahInstanceScript(InstanceScript):
                 or not fight.instance.region.contains(player.cur_x, player.cur_z)):
             return
 
-        # The standard drop roller reads coordinates from its NPC argument.
-        # Keep the defeated NPC's position intact for the death event.
-        drop_source = copy(npc)
-        drop_source.cur_x, drop_source.cur_z = player.cur_x, player.cur_z
+        # Only relocate loot. The normal death path already ran other kill hooks.
         defs = self.server.combat_system.npc_combat.get(npc.type_id)
-        spawn_death_drops(player, drop_source, defs, self.server)
+        give_drops(self.server, NpcDeathKillContext(
+            player, npc, defs, (player.cur_x, player.cur_z)))
         self._announce_kill(fight, defs.death_anim)
         self._place_exit_scroll(fight.instance, player)
 

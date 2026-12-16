@@ -35,6 +35,7 @@ Subclass contract:
 """
 import logging
 
+from abc import abstractmethod
 from engine.events.event_bus import PluginScript
 from api.instances.instance_settings import get_settings
 from api.instances.instance_manager import get_instance_manager
@@ -43,16 +44,17 @@ logger = logging.getLogger("rsprox.instances.script")
 
 
 class InstanceScript(PluginScript):
-    key = None                      # settings key — REQUIRED on subclass
+    @property
+    @abstractmethod
+    def key(self):
+        """Concrete plugins declare key as a class attribute."""
 
     # ------------------------------------------------------------------
     # Plugin lifecycle
     # ------------------------------------------------------------------
     def startup(self, bus, server):
         if not self.key:
-            # Abstract base — subclasses set `key`. Reached only if a
-            # plugin loader instantiates the base class directly.
-            return
+            raise ValueError(f"{type(self).__name__}: missing instance key")
         self.server = server
         self.manager = get_instance_manager()
         if self.manager is None:

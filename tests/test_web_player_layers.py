@@ -19,7 +19,8 @@ class PlayerRenderLayerTests(unittest.TestCase):
             27610: (9857, 9863, 9859, 9859, 9861, 9862, 9860),       # Venator bow
             28338: (10169, 10170, 10170, 10170, 10170, 10170, 11170), # Soulreaper axe
             3695: (808, 823, 819, 820, 821, 821, 824),                # pet rock
-            10010: (813, 1209, 1205, 1206, 1207, 1208, 1210), # legacy insect net (no TSPS row)
+            10010: (808, 823, 819, 820, 821, 821, 824),  # Insect net
+            11259: (808, 823, 819, 820, 821, 821, 824),  # Magic insect net
             None: (808, 823, 819, 820, 821, 822, 824),         # unequipped
         }
         for weapon, expected in cases.items():

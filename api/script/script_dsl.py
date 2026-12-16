@@ -53,7 +53,8 @@ against, but wire the publish side first.
          player_login             — player_login_process
          session_logout           — player_logout_process
          player_tick              — player_main_process
-         npc_death                — combat_pvn
+         npc_death                — npc_death
+         special_attack_adjust_cost — special_attack_energy
          instance_*               — instance_manager (dynamic event_type)
 
   NOT WIRED (no publisher anywhere in the tree)

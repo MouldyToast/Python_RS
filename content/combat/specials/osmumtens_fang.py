@@ -1,5 +1,8 @@
 """Eviscerate from TSPS OsmumtensFang.SpecialAttack.js."""
 
+from content.combat.special_attacks import LegacySpecialPlugin
+from api.combat.combat_weapon.special_attack_registry import WeaponHooks
+from content.combat.effects import osmumtens_fang
 from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
@@ -20,5 +23,21 @@ def attack(_server, equipment, npc_combat, session, state, target, _spec, weapon
     _send_player_spotanim(session, 2833)
 
     queue_melee_swing(equipment, npc_combat, session, state, target, tick, attack_type, style,
-                      eviscerate=True)
+                      special_state=True)
     return True
+
+
+def melee_damage(equipment, session, tick, attack_type, attack_roll, defence_roll, maximum, special):
+    if osmumtens_fang.fang_wielder(equipment, session):
+        return osmumtens_fang.roll_damage(session, attack_type, attack_roll, defence_roll, maximum,
+                                          eviscerate=bool(special))
+
+
+class OsmumtensFangSpecialPlugin(LegacySpecialPlugin):
+    name = SPECIAL_NAME
+    attack = staticmethod(attack)
+    hooks = WeaponHooks(melee_damage=melee_damage)
+
+    @staticmethod
+    def accepts(mode, state):
+        return state.cast_spell is None
