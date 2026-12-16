@@ -311,7 +311,7 @@ class WelcomeLoginTests(unittest.TestCase):
             const size = Math.ceil(map.worldMapState.getTargetZoomScale());
             const tile = map.imageCache.worldMapImageTiles.get(`0:50:50:0:${size}`);
             if (!tile?.texture || tile.width !== size * 64 || tile.height !== size * 64) return false;
-            // Cache 2777 Lumbridge geography emits element 41 at 3205,3215.
+            // Cache 2796 Lumbridge geography emits element 41 at 3205,3215.
             const entries = map.worldMapState.tileIconsByAreaTile.get(0)?.values();
             return [...(entries ?? [])].some(icons => icons.some(icon =>
                 icon.element === 41 && icon.spriteId === 1487 && icon.displayCoord === ((3205 << 14) | 3215)));
@@ -401,13 +401,13 @@ class WelcomeLoginTests(unittest.TestCase):
         }""")
         points = await slots.json_value()
 
-        # Cache 2777 places pier rail 814 and floor decoration 799 on source plane 1.
+        # Cache 2796 places pier rail 814 and floor decoration 799 on source plane 1.
         pier = await page.wait_for_function(
             "([x, z]) => window.testCurrentScene()?.testLocAnchors(x, z)",
             arg=[3231, 3261], timeout=15000)
         self.assertEqual(await pier.json_value(), {"bridgeSurface": True, "base": [[814, 192], [799, 214]]})
 
-        # TSPS multiloc-animation-pick fixture, using the real cache 2777 records.
+        # TSPS multiloc-animation-pick fixture, using the real cache 2796 records.
         self.assertEqual(await page.evaluate("""() => window.testCurrentScene().testLocRaycaster()
             .getResolvedLocType(11355, new Map()).id"""), 11355)
         session.varps.set_varbit(1766, 1)
@@ -511,18 +511,7 @@ class WelcomeLoginTests(unittest.TestCase):
             }
         }""", [session.cur_x, session.cur_z], timeout=15)
         hit = loc["hit"]
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*loc["point"])
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any(f"(loc {hit['interactId']})" in line and
-                            f"@ ({hit['tileX']},{hit['tileY']})" in line for line in logs.output), logs.output)
-        self.assertIn({"type": "inventory_use_on", "payload": {
-            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": hit["interactId"],
-                "tile": {"x": hit["tileX"], "y": hit["tileY"]}, "ctrl": False},
-        }}, trace["itemUses"])
+        await self.assert_loc_use(page, trace, loc["point"], hit["interactId"], hit["tileX"], hit["tileY"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
         from engine.game.loc_world import send_loc_anim
@@ -539,13 +528,7 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*point)
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any("(loc 1187)" in line and "@ (3208,3219)" in line for line in logs.output), logs.output)
+        await self.assert_loc_use(page, trace, point, 1187, 3208, 3219)
         loc_world.remove_loc(3208, 3219, 0, 1187, 10, 2)
         await page.wait_for_function("""() => {
             const tile = window.testCurrentScene()?.testLocAnchors(3208, 3219);
@@ -569,7 +552,7 @@ class WelcomeLoginTests(unittest.TestCase):
             ?.testLocAnimation(23131, 3208, 3219)?.frame === -1""", timeout=15000)
         loc_world.remove_loc(3208, 3219, 0, 23131, 10, 0)
 
-        # The ordinary cache 2777 placement, outside the instance fireplace fixture.
+        # The ordinary cache 2796 placement, outside the instance fireplace fixture.
         telejump(session, 3208, 3220, 0)
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
@@ -577,17 +560,7 @@ class WelcomeLoginTests(unittest.TestCase):
         fireplace = await self.wait_for_scenery(page,
             "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
             [24970, 3205, 3221], timeout=30)
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*fireplace)
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any("(loc 24970)" in line and "@ (3205,3221)" in line for line in logs.output), logs.output)
-        self.assertIn({"type": "inventory_use_on", "payload": {
-            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": 24970,
-                "tile": {"x": 3205, "y": 3221}, "ctrl": False},
-        }}, trace["itemUses"])
+        await self.assert_loc_use(page, trace, fireplace, 24970, 3205, 3221)
 
         # The normal rebuild path can stop a default animation and restore it.
         shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
@@ -620,20 +593,9 @@ class WelcomeLoginTests(unittest.TestCase):
             point = await self.wait_for_scenery(page,
                 "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
                 [loc_id, x, z], timeout=40)
-            with self.assertLogs("rsprox.interact", level="INFO") as logs:
-                await page.mouse.click(*point)
-                for _ in range(30):
-                    if logs.output:
-                        break
-                    await asyncio.sleep(0.1)
-            self.assertTrue(any(f"(loc {loc_id})" in line and f"@ ({x},{z})" in line for line in logs.output),
-                            logs.output)
-            self.assertIn({"type": "inventory_use_on", "payload": {
-                "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
-                    "tile": {"x": x, "y": z}, "ctrl": False},
-            }}, trace["itemUses"])
+            await self.assert_loc_use(page, trace, point, loc_id, x, z)
         # Apply a looping sequence to the rotated destination slot in the instance.
-        # Cache 2777's source rotation is rotated by the template, as in the pick index.
+        # Cache 2796's source rotation is rotated by the template, as in the pick index.
         x, z = region.base_x + 13, region.base_z + 2
         shapes = await page.evaluate("([x, z]) => window.testCurrentScene().testLocAnchors(x, z).base", [x, z])
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
@@ -643,6 +605,26 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;
         }""", arg=[x, z], timeout=35000)
         telejump(session, 3222, 3218, 0)
+
+    async def assert_loc_use(self, page, trace, point, loc_id, x, z):
+        expected = {"type": "inventory_use_on", "payload": {
+            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
+                "tile": {"x": x, "y": z}, "ctrl": False},
+        }}
+        start = len(trace["itemUses"])
+
+        def handled(lines):
+            return any(f"(loc {loc_id})" in line and f"@ ({x},{z})" in line for line in lines)
+
+        # Playwright can deliver framesent after the server has already processed the click.
+        with self.assertLogs("rsprox.interact", level="INFO") as logs:
+            await page.mouse.click(*point)
+            for _ in range(30):
+                if handled(logs.output) and expected in trace["itemUses"][start:]:
+                    break
+                await asyncio.sleep(0.1)
+        self.assertTrue(handled(logs.output), logs.output)
+        self.assertIn(expected, trace["itemUses"][start:])
 
     async def wait_for_scenery(self, page, expression, args, timeout):
         async with asyncio.timeout(timeout):
