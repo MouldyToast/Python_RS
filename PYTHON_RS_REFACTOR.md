@@ -1,8 +1,10 @@
 # Python_RS refactor
 
-**Goal.** An author adding a typical NPC conversation, scenery action, item
-operation or skill should be able to supply a content script, its definitions
-and tests without editing the engine, packet handlers or a registration list.
+**Goal.** Simplify the working Python_RS server in place. An author adding a
+typical NPC conversation, scenery action, item operation or skill should need
+only a content script, its definitions and tests. The code should explain the
+gameplay without requiring knowledge of packet handling, session internals
+or a central registration list.
 
 **Status.** Planning only. The first implementation task is door registration
 and delivery. No runtime changes have been made on this branch.
@@ -37,6 +39,41 @@ signing off the door change. No interactive client checks yet.
   server cache packing, databases or deployment services. Keep the existing
   cache reader and improve decoders in place when a live feature needs it.
 
+## Rules for keeping the server small
+
+- **Start with zero new production files.** Improve the existing owner by
+  renaming, simplifying, combining or removing code. For example, examine
+  [NpcWorld](engine/game/npc_world.py) when changing NPC tick order. Several
+  OpenRune classes may correspond to methods on one Python object.
+- **Make each addition earn its place.** A new production file needs a distinct
+  responsibility and a caller that uses it in the same change. Explain why
+  keeping it in an existing module would be harder to understand. Get explicit
+  user approval before adding a top-level package or architectural subsystem.
+- **Keep one implementation.** Reuse the live service. Avoid a second
+  registry, dispatcher, loader or broad context alongside the working one.
+  Remove wrappers that only rename or forward a call. A content author
+  should be able to follow an operation directly to the code that owns it.
+- **Finish the current action.** Migrate direct and indirect callers together.
+  Delete displaced code, compatibility branches and unused dependencies.
+  Do not start a new system while an old execution path still needs retiring.
+
+## Readability and comment removal
+
+Read the changed function without its comments. A reviewer should be able to
+identify the gameplay rule, the state it changes and when it exits. If that
+is difficult, rename ambiguous variables, name meaningful constants, reduce
+nesting or extract a focused operation in the same module. Use descriptive
+tests to show behaviour at boundaries such as interruption or a stale target.
+
+Remove comments and docstrings that repeat the code, commented-out alternatives,
+decorative dividers, resolved TODOs, stale explanations and porting history as
+each area is refactored. Preserve unresolved work in this plan when it affects
+the current task. Record reference commits and design decisions in Git.
+Keep required licences, attribution, tool directives and runtime documentation.
+Only retain a short explanation of a non-obvious external constraint when
+clear code and tests cannot convey it. Review the affected code by hand.
+Avoid bulk stripping or unrelated changes.
+
 ## How to resume and decide what to build
 
 1. Read both documents. Check `git status -sb`, run `git fetch origin rev243_refactor`,
@@ -49,14 +86,15 @@ signing off the door change. No interactive client checks yet.
    effects, cancellation and teardown. Check other users of the same path.
 3. Reproduce the current behaviour with a focused test. Compare the relevant
    OpenRune scripts and engine code. Preserve intentional Python_RS gameplay
-   and data differences. Resolve only dependencies required by this action.
+   and data differences. When a bug is confirmed, demonstrate the failure
+   first and test the correction. Resolve only dependencies for this action.
 4. Refactor in place. Prefer an explicit function, an existing service or a
    small typed argument over a new hierarchy. Keep world state per server and
    action state per actor. Avoid wrapping the entire server in a new context.
    A new helper must simplify a real caller in the same change.
 5. Move all users of the replaced responsibility and delete the old route,
    callbacks, imports, fallbacks and redundant tests of the old structure.
-   Keep behavioural assertions. If work must span commits, name the remaining
+   Keep behavioural assertions. If work must span commits, record the remaining
    callers and the precise removal condition here. Finish that work first.
 6. Exercise the normal entry point and compare the resulting script with
    the original. A passing helper test alone cannot show that gameplay uses it.
@@ -100,7 +138,11 @@ have the dependency it needs.
    door snapshots and reverts. Remove the dispatcher attribute, lookup and
    superseded forwarding code. Avoid another global, server lookup, event
    bus or parallel door implementation.
-5. Prove discovery and a real dispatched click reach the operation exactly
+5. Make the house and overworld branches of `_poh_door_click` clear from the
+   code itself. Remove the repeated explanation above the fallback. Check
+   the guild door handler and door registration for similar narration. Aim
+   to complete this change within the existing production files.
+6. Prove discovery and a real dispatched click reach the operation exactly
    once. Exercise open, close, release, double doors, stale replacements,
    timed restoration, collision, sound, locked doors, tolls and both delegates.
    Check that two worlds cannot open or close each other's doors. Update the
@@ -119,9 +161,9 @@ the preceding result. Avoid building later systems in advance.
 | Order | Work in existing code | Evidence of improvement |
 |---|---|---|
 | 1. Script registration | Extend the door lesson to another scenery or NPC script. Review PluginScan, script_dsl and the event bus together. | A second script can register from its module with only its required dependencies. No central edit, duplicate handler or raw server lookup. |
-| 2. Actions and interactions | Trace fishing and a scenery click through engine/interact, player movement and engine/game/player_queue.py. | The engine handles approach, range, target revalidation, tick delays, interruption and logout once. Scripts express the action. |
-| 3. Dialogues and interfaces | Follow a choice and a quantity prompt through api/player_output, input and the tick. | Scripts can wait for a valid reply. Close, movement, replay and disconnect cannot resume stale work. Remove displaced callback chains. |
-| 4. Gameplay services | Use real inventory, equipment, skill, animation, teleport, NPC and scenery operations to identify repeated code. | Authors use narrow, reusable operations. State changes and output occur once and can be tested without a socket. |
+| 2. Player and gameplay API | Follow an item action through the existing player, inventory, equipment, skill and output code. Simplify repeated animation, message and movement calls as needed. | Authors can request the operation without manipulating session fields or sending packets. State changes and output occur once and can be tested without a socket. |
+| 3. Actions and interactions | Trace fishing and a scenery click through engine/interact, player movement and engine/game/player_queue.py. | The engine handles approach, range, target revalidation, tick delays, interruption and logout once. Scripts express the action. |
+| 4. Dialogues and interfaces | Follow a choice and a quantity prompt through api/player_output, input and the tick. | Scripts can wait for a valid reply. Close, movement, replay and disconnect cannot resume stale work. Remove displaced callback chains. |
 | 5. Engine cleanup | Trace remaining orchestration in GameServer, NpcWorld, player processes, combat, network and cache code. | Each moved responsibility has one live owner. Tick order, observer visibility, login, saves and shutdown remain correct. |
 | 6. Remaining content | Migrate one related group at a time using patterns proven above. | Remove the last uses of obsolete helpers. Demonstrate a new ordinary script through discovery with no core edits. |
 
@@ -142,8 +184,21 @@ through native and browser input where shared behaviour changes. Distinguish
 synthetic tests, automated client runs and manual observations. Broaden testing
 for shared paths and keep generated data and saves out of commits.
 
-Before each handover, replace the current status and next task with the latest
-verified state. Include the production owner, callers switched, obsolete paths
-removed, tests and gaps, and the next unblocked action with acceptance checks.
-Explain any new production files and remaining temporary paths. Keep the plan
-short by removing completed tasks. Report the verified remote commit separately.
+### Reporting checklist
+
+For each implementation change, compare the starting commit with the verified
+result. Use `git diff --name-status -M` and `git diff --numstat -M` with those
+two revisions. Separate production code from tests, documentation and data.
+
+- Report production files modified, added, removed and renamed, plus lines
+  added, removed and net change. Justify each new production file.
+- Name the live owner, callers migrated, old implementations removed and any
+  temporary paths left. Show what a content author can now do more simply.
+- Note which confusing code was simplified and which comments became redundant.
+  Never trade readable names, behaviour or coverage for a smaller diff.
+- Report tests passed, failures, skips, client checks and the verified remote
+  commit. State any remaining verification gaps.
+
+Refresh the status and next task here before handing over. Keep only current
+decisions, unfinished work, relevant verification and the next unblocked
+action with acceptance checks. Keep historical counts in the change report.
