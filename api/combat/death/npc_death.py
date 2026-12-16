@@ -26,13 +26,13 @@ def start_death(npc_combat, seq_durations, session, st, npc, defs, encounters):
     # resetBoss; our Npc object persists across respawn, so death is
     # the reset point).
     if encounters is not None:
-        encounters.remove(npc.index)
+        encounters.remove(npc.slot_id)
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
     if session is not None:
         _synth_sound(session, defs.death_sound)
     ticks = seq_durations.get(defs.death_anim)
     st.deaths.append([npc, ticks])
-    if session is not None and st.target_index == npc.index:
+    if session is not None and st.target_index == npc.slot_id:
         st.target_index = None
         session.player_info_state.set_face_entity(FACE_RESET)
     _npc_disengage(st, npc, face_reset=False)  # avatar despawns

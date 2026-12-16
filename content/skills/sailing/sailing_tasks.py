@@ -969,7 +969,7 @@ def _master_reply(session, server, npc, callback):
             return
         _forget_port_master(session)
         if (getattr(session, "logged_in", True) is False or _courier_position(session) != position
-                or server.npc_world.get(npc.index) is not npc or npc.dead):
+                or server.npc_world.get(npc.slot_id) is not npc or npc.dead):
             return
         callback(*args)
 

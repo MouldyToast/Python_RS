@@ -45,10 +45,10 @@ class PackedTaskRewardTests(unittest.TestCase):
     def setUp(self):
         self.registry = PersistenceRegistry()
         self.bus = EventBus()
-        self.npc = SimpleNamespace(index=50, type_id=15459, name="Port master", dead=False, level=0)
+        self.npc = SimpleNamespace(slot_id=50, type_id=15459, name="Port master", dead=False, level=0)
         self.server = SimpleNamespace(bus=self.bus, obj_types=self.obj_types,
             npc_world=SimpleNamespace(npc_types=self.npc_types,
-                                      get=lambda i: self.npc if i == self.npc.index else None),
+                                      get=lambda i: self.npc if i == self.npc.slot_id else None),
             persistence_registry=self.registry,
             sailing_content=SimpleNamespace(port_task_rewards=self.rewards, port_tasks=self.catalog))
         self.session = Player(username="Courier", varps=PlayerVarps(self.store))

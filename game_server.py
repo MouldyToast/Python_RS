@@ -1,5 +1,5 @@
 """
-cache-oldschool-live-en-b243-2026-11-25-15-23-27-openrs2#2777
+Game server for revision 243 and OpenRS2 cache 2796.
 """
 from net.session_output import send as send_packet
 import asyncio
@@ -193,10 +193,10 @@ class PlayerSession:
     Entity state lives on ``self.player`` (api/player/player.py,
     Phase 6): every attribute named in ENTITY_ATTRS delegates there via
     __getattr__/__setattr__, so existing call sites (session.cur_x,
-    session.stats, ...) work unchanged. username/player_index stay in
+    session.stats, ...) work unchanged. username/slot_id stay in
     the constructor signature but are STORED on the entity."""
     username: str
-    player_index: int
+    slot_id: int
     encode_cipher: IsaacRandom
     decode_cipher: IsaacRandom
     reader: asyncio.StreamReader
@@ -222,7 +222,7 @@ class PlayerSession:
         "worn", "stats", "hp", "max_hp", "debug_inv", "invs",
         "_autocast_defensive", "obj_charges", "saved_autocast",
         # transient
-        "player_index", "prev_x", "prev_z", "target_x", "target_z",
+        "slot_id", "prev_x", "prev_z", "target_x", "target_z",
         "ctrl_run", "build_center_x", "build_center_z",
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",
@@ -486,7 +486,7 @@ async def handle_game_login(
     # Create player session
     session = PlayerSession(
         username=username,
-        player_index=player_index,
+        slot_id=player_index,
         encode_cipher=encode_cipher,
         decode_cipher=decode_cipher,
         reader=reader,
@@ -1035,7 +1035,7 @@ class GameServer:
         the persistence path passes the restored plane.
         """
         prot, payload = rebuild_login(
-            player_index=session.player_index,
+            player_index=session.slot_id,
             coord_x=x,
             coord_z=y,
             level=level,

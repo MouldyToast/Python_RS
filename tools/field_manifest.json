@@ -2,7 +2,7 @@
   "_comment": "PlayerSession field classification for Phase 6 (entity extraction). PERSISTENCE TARGET (recorded P6, shapes Group P — build in the api/account arc, not now): rsmod/OpenRune persist to SQLite — characters(x,z,level,varps,run_energy,timestamps), stats rows (stat_id,vis_level,base_level,fine_xp), inventory_objs rows (slot,obj,count,vars); varps column is JSON TEXT. to_save_dict mirrors the CharacterDataStage segment data classes; backend (per-player JSON offline vs sqlite3 mirror) deferred to the persistence arc — a segment-shaped plain-JSON dict serves either. home: entity_persistent = Player, serialized by the saver | entity_transient = Player/PathingEntity runtime, NOT serialized | net = stays on PlayerSession | ui = InterfaceState / session UI. Derived 2026-07-17 from post-Phase-5 source. OPEN items need a decision, not code.",
   "declared": {
     "username":            {"home": "entity_persistent", "note": "account identity; also the save-file key"},
-    "player_index":        {"home": "entity_transient",  "note": "slot; rsmod Player.slotId"},
+    "slot_id":             {"home": "entity_transient",  "note": "PathingEntity.slotId"},
     "encode_cipher":       {"home": "net"},
     "decode_cipher":       {"home": "net"},
     "reader":              {"home": "net"},

@@ -4,14 +4,58 @@ from unittest import TestCase
 from api.player.player import Player
 from engine.game.entity.npc.npc_uid import NpcUid
 from engine.game.entity.npc_list import NpcList
+from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.entity.player.player_uid import PlayerUid
 from engine.game.entity.player_list import PlayerList
-from engine.game.npc_world import Npc
+from engine.game.npc_world import Npc, NpcWorld
+from game_server import PlayerSession
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from server.app.game_server_module import GameServerModule
 
 
 class EntityUidTests(TestCase):
+    def test_only_the_unassigned_sentinel_is_invalid(self):
+        self.assertEqual(PathingEntity.INVALID_SLOT, -1)
+        for entity in (PathingEntity(), Player(), Npc(-1, 42, None, 3200, 3200, 0)):
+            self.assertFalse(entity.is_slot_assigned)
+            for slot in (0, 1, 2047):
+                entity.slot_id = slot
+                self.assertTrue(entity.is_slot_assigned)
+            entity.slot_id = PathingEntity.INVALID_SLOT
+            self.assertFalse(entity.is_slot_assigned)
+
+    def test_entity_constructors_keep_positional_field_order(self):
+        player = Player("guest", 7, 3100, 3101)
+        npc = Npc(8, 42, None, 3102, 3103, 0)
+        self.assertEqual((player.username, player.slot_id, player.spawn_x, player.spawn_z),
+                         ("guest", 7, 3100, 3101))
+        self.assertEqual((npc.slot_id, npc.type_id, npc.spawn_x, npc.spawn_z),
+                         (8, 42, 3102, 3103))
+
+    def test_session_delegates_one_transient_slot_to_its_player(self):
+        session = PlayerSession("guest", 7, None, None, None, None)
+        self.assertEqual((session.player.username, session.player.slot_id), ("guest", 7))
+        session.slot_id = 8
+        self.assertEqual(session.player.slot_id, 8)
+        session.player.slot_id = 9
+        self.assertEqual(session.slot_id, 9)
+        self.assertNotIn("slot_id", vars(session))
+        self.assertNotIn("slot_id", session.player.to_save_dict())
+        self.assertFalse(hasattr(session.player, "player_index"))
+        self.assertFalse(hasattr(session, "player_index"))
+
+    def test_npc_snapshot_freezes_protocol_index_before_slot_changes(self):
+        world = NpcWorld()
+        world._spawn(42, 3200, 3200, 0)
+        world._spawn(43, 3199, 3200, 0)
+        first, second = world.npcs_in_range(3200, 3200, 0)
+        self.assertEqual((first.slot_id, second.slot_id), (1, 2))
+        self.assertFalse(hasattr(first, "index"))
+        updates = world.prepare_updates()
+        first.slot_id = PathingEntity.INVALID_SLOT
+        self.assertEqual([n.index for n in updates.npcs_in_range(3200, 3200, 0, 15)], [1, 2])
+        self.assertEqual(updates.get(1).type_id, 42)
+
     def test_packed_signed_values_and_masks(self):
         npc = NpcUid.from_slot(42, 0x8000)
         self.assertEqual(npc.packed, -(1 << 31) + 42)
@@ -36,7 +80,7 @@ class EntityUidTests(TestCase):
         for entity in (npc, player):
             with self.assertRaisesRegex(RuntimeError, "slot"):
                 entity.assign_uid()
-        player.player_index = 1
+        player.slot_id = 1
         with self.assertRaisesRegex(RuntimeError, "uuid"):
             player.assign_uid()
         self.assertEqual(player.uid, PlayerUid.NULL)
@@ -75,6 +119,6 @@ class EntityUidTests(TestCase):
 
     @staticmethod
     def player(uuid):
-        player = Player(player_index=1)
+        player = Player(slot_id=1)
         player.uuid = uuid
         return player

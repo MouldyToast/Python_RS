@@ -13,15 +13,15 @@ from net.player_registry import PlayerRegistry
 class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
     async def test_admission_follows_logout_and_precedes_first_periodic_output(self):
         events = []
-        leaving = SimpleNamespace(username="leaving", player_index=1,
+        leaving = SimpleNamespace(username="leaving", slot_id=1,
                                   logged_in=True, fully_ready=True, writer=Mock())
         arriving = SimpleNamespace(
-            username="arriving", player_index=2, logged_in=True, fully_ready=False,
+            username="arriving", slot_id=2, logged_in=True, fully_ready=False,
             writer=Mock(is_closing=lambda: False), reader=Mock(at_eof=lambda: False),
             player_info_state=object(),
         )
         closed = SimpleNamespace(
-            username="closed", player_index=3, logged_in=True, fully_ready=False,
+            username="closed", slot_id=3, logged_in=True, fully_ready=False,
             writer=Mock(is_closing=lambda: True), player_info_state=object(),
         )
         players = {1: leaving, 2: arriving, 3: closed}

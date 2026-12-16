@@ -80,7 +80,7 @@ def next_target(session, origin, candidates, excluded):
     best = []
     best_distance = BOUNCE_RADIUS
     for npc in candidates:
-        if npc.index in excluded or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
+        if npc.slot_id in excluded or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
             continue
         distance = bounce_distance(origin, npc)
         if distance > best_distance:
@@ -99,12 +99,12 @@ def bounce_targets(world, session, primary):
     if not npc_in_multiway(primary, session):
         return
     candidates = world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level)
-    first = next_target(session, primary, candidates, {primary.index})
+    first = next_target(session, primary, candidates, {primary.slot_id})
     if first is None:
         return
     yield first
     # The second bounce can return to the primary. It cannot hit its origin.
-    second = next_target(session, first, candidates, {first.index})
+    second = next_target(session, first, candidates, {first.slot_id})
     if second is not None:
         yield second
 
@@ -134,7 +134,7 @@ class VenatorBow(RangedWeapon):
             cfg = ProjAnimType(124, 124, start, 127, BOUNCE_CYCLES, 0, 0)
             flight = create_projectile(
                 origin, target, cfg, spotanim=BOUNCE_PROJECTILE,
-                end_time=start + BOUNCE_CYCLES, source_index=origin.index + 1,
+                end_time=start + BOUNCE_CYCLES, source_index=origin.slot_id + 1,
             )
             _broadcast_proj_anim(session, flight, target=target)
             _ensure_npc_hp(combat.npc_combat, target)

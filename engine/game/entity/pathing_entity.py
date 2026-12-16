@@ -8,6 +8,9 @@ from engine.game.entity.player.protected_access_lost_exception import ProtectedA
 
 @dataclass
 class PathingEntity:
+    INVALID_SLOT = -1
+
+    slot_id: int = INVALID_SLOT
     # Input schedules against the current cycle, but cannot release a delay
     # until the entity reaches its own main phase.
     current_map_clock: int = field(default=-1, init=False, compare=False)
@@ -15,6 +18,10 @@ class PathingEntity:
     delay: int = field(default=-(1 << 31), init=False, compare=False)
     hidden: bool = field(default=False, init=False, compare=False)
     active_coroutine: GameCoroutine | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def is_slot_assigned(self) -> bool:
+        return self.slot_id != self.INVALID_SLOT
 
     @property
     def is_visible(self) -> bool:

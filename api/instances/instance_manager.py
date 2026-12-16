@@ -144,7 +144,7 @@ class InstanceManager:
         self.owner_index = {}           # username -> inst_id
         self.player_index = {}          # username -> inst_id
         self.spawned_npcs = {}          # inst_id -> [Npc]
-        self.npc_instance_index = {}    # npc.index -> (npc, inst_id)
+        self.npc_instance_index = {}    # npc.slot_id -> (npc, inst_id)
         self.kill_bests = {}            # (username, key) -> ticks
         self._scheduled = []            # [(due_tick, fn)] - schedule()
 
@@ -271,7 +271,7 @@ class InstanceManager:
                 yield npc
 
     def npc_despawner(self, npc):
-        live = self.npc_world.get(npc.index)
+        live = self.npc_world.get(npc.slot_id)
         if live is None or live is npc:
             self.npc_world.delete(npc)
 
@@ -280,7 +280,7 @@ class InstanceManager:
         npc_force_engage(self.npc_combat, player, npc, self.npc_world.tick)
 
     def instance_for_npc(self, npc):
-        entry = self.npc_instance_index.get(getattr(npc, "index", None))
+        entry = self.npc_instance_index.get(getattr(npc, "slot_id", None))
         if entry is not None and entry[0] is npc:
             return entry[1]
 
@@ -295,14 +295,14 @@ class InstanceManager:
         """Register an externally-spawned NPC (e.g. boss adds) as
         belonging to an instance."""
         self.spawned_npcs.setdefault(inst_id, []).append(npc)
-        self.npc_instance_index[npc.index] = (npc, inst_id)
+        self.npc_instance_index[npc.slot_id] = (npc, inst_id)
 
     def remove_instance_npc(self, session, npc):
         """Permanently remove a tracked NPC from its instance."""
         if self.instance_for_npc(npc) != session.id:
             return
         self.spawned_npcs[session.id].remove(npc)
-        self.npc_instance_index.pop(npc.index)
+        self.npc_instance_index.pop(npc.slot_id)
         self.npc_despawner(npc)
 
     def register_session_npc(self, player, npc):
@@ -665,7 +665,7 @@ class InstanceManager:
             return
         for npc in self.npc_spawner(session, region, current_tick):
             npc.wander_radius = 0       # leash-free (see spawn_npc_raw)
-            self.npc_instance_index[npc.index] = (npc, session.id)
+            self.npc_instance_index[npc.slot_id] = (npc, session.id)
             out.append(npc)
             self._start_boss_kill_timer(session, npc, current_tick)
 
@@ -679,7 +679,7 @@ class InstanceManager:
         for npc in self.spawned_npcs.pop(session.id, []):
             if self.instance_for_npc(npc) != session.id:
                 continue
-            self.npc_instance_index.pop(npc.index, None)
+            self.npc_instance_index.pop(npc.slot_id, None)
             self.npc_despawner(npc)
 
     def _counts_as_boss(self, session, npc):

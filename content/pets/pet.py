@@ -82,7 +82,7 @@ def _set_follower_varp(session, npc_slot_index: int):
 
     The client's addNpcToMenu checks: followerIndex == npc.worldSlotIndex.
     Clientcode 17 stores this varp directly as Client.followerIndex.
-    Pass npc.index (world slot), NOT the NPC type id.
+    Pass npc.slot_id (world slot), NOT the NPC type id.
     Pass 0 to clear (no follower).
     """
     from api.config.refs import varps
@@ -172,7 +172,7 @@ def _spawn_follower(npc_world, session, npc_id, x, z, level):
 
     npc.wander_radius = 0
     npc.movement_locked = False
-    npc.face_index = getattr(session, "player_index", 0)
+    npc.face_index = getattr(session, "slot_id", 0)
     _face_toward_owner(npc, session)
     return npc
 
@@ -183,9 +183,9 @@ def _apply_pet_state(session, pet_def, npc):
     st.active_item_sym = pet_def.item
     st.active_item_id = pet_def.item_id
     st.active_npc_id = pet_def.npc_id
-    st.npc_index = npc.index
+    st.npc_index = npc.slot_id
     st.metamorph_group = pet_def.metamorph_group
-    _set_follower_varp(session, npc.index)
+    _set_follower_varp(session, npc.slot_id)
 
 
 def _clear_pet_state(st):
@@ -268,7 +268,7 @@ def summon_pet(session, server, pet_def, slot: int):
     mes(session, "You drop your pet and it begins to follow you.")
     logger.info(f"[{session.username}] summoned pet "
                 f"{pet_def.display_name} (npc {pet_def.npc_id}, "
-                f"slot {npc.index})")
+                f"slot {npc.slot_id})")
 
 
 def pickup_pet(session, server, npc):
@@ -277,7 +277,7 @@ def pickup_pet(session, server, npc):
     from api.player_output.ui_api import mes
 
     st = _pet(session)
-    if st.npc_index < 0 or st.npc_index != npc.index:
+    if st.npc_index < 0 or st.npc_index != npc.slot_id:
         return
 
     inv = _get_inv(session)
@@ -333,8 +333,8 @@ def call_follower(session, server):
         logger.error(f"[{session.username}] call_follower re-spawn failed")
         return
 
-    st.npc_index = new_npc.index
-    _set_follower_varp(session, new_npc.index)
+    st.npc_index = new_npc.slot_id
+    _set_follower_varp(session, new_npc.slot_id)
     logger.info(f"[{session.username}] called follower to "
                 f"({session.cur_x}, {session.cur_z})")
 
@@ -347,7 +347,7 @@ def metamorphose(session, server, npc):
     from api.player_output.ui_api import mes
 
     st = _pet(session)
-    if st.npc_index != npc.index or not st.metamorph_group:
+    if st.npc_index != npc.slot_id or not st.metamorph_group:
         return
 
     next_item = next_unlocked_metamorph(
@@ -407,8 +407,8 @@ def process_follower(session, server):
             server.npc_world, session, npc_id, tx, tz,
             getattr(session, "cur_level", 0))
         if new_npc is not None:
-            st.npc_index = new_npc.index
-            _set_follower_varp(session, new_npc.index)
+            st.npc_index = new_npc.slot_id
+            _set_follower_varp(session, new_npc.slot_id)
         return
 
     # One validated step toward owner
@@ -461,7 +461,7 @@ def load_pet_state(session, server, data: dict):
     st.active_item_sym = pet_def.item
     st.active_item_id = pet_def.item_id
     st.active_npc_id = pet_def.npc_id
-    st.npc_index = npc.index
+    st.npc_index = npc.slot_id
     st.metamorph_group = pet_def.metamorph_group
 
     # Defer the varp send to the first game tick. send_login_packets
@@ -518,7 +518,7 @@ def _handle_morph_item(session, server, npc, info):
 
     # Must be the player's active follower
     st = _pet(session)
-    if st.npc_index < 0 or st.npc_index != npc.index:
+    if st.npc_index < 0 or st.npc_index != npc.slot_id:
         return  # not our pet — don't consume the event
 
     # ── Path 1: morph unlock items (consumed) ────────────────────

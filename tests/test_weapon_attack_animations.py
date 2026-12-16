@@ -156,7 +156,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             (25865, (11212, 1), 1, 1887, 1888, 4, True),
         ):
             session = SimpleNamespace(
-                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                username="archer", slot_id=0, cur_x=3200, cur_z=3200,
                 varps=Mock(get_varp=lambda _: child, get_varbit=lambda _: 0), worn=[None] * 14,
             )
             weapon = (bow, 1)
@@ -165,7 +165,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             session.worn[WEARPOS_RIGHTHAND] = weapon
             session.worn[WEARPOS_QUIVER] = quiver
             state = CombatState()
-            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3210,
+            npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=0, cur_x=3210,
                                   cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
             npc_combat = Mock()
             npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
@@ -215,10 +215,10 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_saeldor_spends_before_the_roll_and_converts_after_queuing(self):
         session = SimpleNamespace(
             worn=[None] * 14, varps=Mock(get_varp=lambda _: 1),
-            username="swordsman", player_index=0, stats=[[99]] * 24,
+            username="swordsman", slot_id=0, stats=[[99]] * 24,
         )
         session.worn[WEARPOS_RIGHTHAND] = BLADE.with_charges((BLADE.charged, 1), 1, 999)
-        npc = SimpleNamespace(index=1, type_id=1, last_combat=0, hp=10,
+        npc = SimpleNamespace(slot_id=1, type_id=1, last_combat=0, hp=10,
                               name="Target", retaliate_queue=[])
         npc_combat = Mock()
         state = CombatState()
@@ -309,13 +309,13 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             (33251, 21946, 9, 10, 7555, (3738, 105, 145, 124, 70), 4),
         ):
             session = SimpleNamespace(
-                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                username="archer", slot_id=0, cur_x=3200, cur_z=3200,
                 varps=Mock(get_varp=lambda _: 3, get_varbit=lambda _: 0), worn=[None] * 14,
             )
             session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
             session.worn[WEARPOS_QUIVER] = (ammo, 1)
             state = CombatState()
-            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+            npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
                                   cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
             npc_combat = Mock()
             npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
@@ -399,7 +399,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                                   combat=CombatState(), cur_x=100, cur_z=100, cur_level=0, target_x=-1)
         session.combat.target_index = 3
         session.combat.action_delay = 10
-        npc = SimpleNamespace(index=3, cur_x=97, cur_z=97, size=2)
+        npc = SimpleNamespace(slot_id=3, cur_x=97, cur_z=97, size=2)
         server = SimpleNamespace(npc_world=SimpleNamespace(collision=Mock()))
         for item in (3204, 23849, 23987, 28049, 33178):
             session.worn[3] = (item, 1)
@@ -436,12 +436,12 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         ):
             with self.subTest(item=item):
                 session = SimpleNamespace(
-                    username="Thrower", worn=[None] * 14, player_index=1, cur_x=3200,
+                    username="Thrower", worn=[None] * 14, slot_id=1, cur_x=3200,
                     cur_z=3200, varps=Mock(get_varp=lambda _: 1, get_varbit=lambda _: 0),
                 )
                 session.worn[WEARPOS_RIGHTHAND] = item_stack(item, 2, {"test": True})
                 session.worn[WEARPOS_QUIVER] = (11212, 10)
-                npc = SimpleNamespace(index=3, type_id=1, cur_x=3203, cur_z=3200, level=0,
+                npc = SimpleNamespace(slot_id=3, type_id=1, cur_x=3203, cur_z=3200, level=0,
                                       size=1, name="Target", hp=10, last_combat=0, retaliate_queue=[])
                 combat = Mock()
                 combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
@@ -506,9 +506,9 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             worn = [None] * 14
             worn[WEARPOS_RIGHTHAND] = (item, 1)
             worn[WEARPOS_QUIVER] = (11212, 10)
-            session = SimpleNamespace(username="thrower", player_index=0, cur_x=3200, cur_z=3200,
+            session = SimpleNamespace(username="thrower", slot_id=0, cur_x=3200, cur_z=3200,
                                       varps=Mock(get_varp=lambda _: 3, get_varbit=lambda _: 0), worn=worn)
-            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+            npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
                                   cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
             npc_combat = Mock()
             npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
@@ -571,13 +571,13 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
     def test_rosewood_uses_quiver_ammo_and_one_dart_for_rapid_burst(self):
         session = SimpleNamespace(
-            username="archer", player_index=0, cur_x=3200, cur_z=3200,
+            username="archer", slot_id=0, cur_x=3200, cur_z=3200,
             varps=Mock(get_varp=lambda varp: 1000 if varp == 300 else 1),
             worn=[None] * 14,
         )
         session.worn[WEARPOS_RIGHTHAND] = (31583, 1)
         state = CombatState()
-        npc = SimpleNamespace(index=1, type_id=1, size=1, level=1, cur_x=3202,
+        npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=1, cur_x=3202,
                               cur_z=3200, hp=30, name="Target", last_combat=0, retaliate_queue=[])
         npc_combat = Mock()
         npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 8
@@ -638,13 +638,13 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             (30436, 11212, 8, 3, 426, 5, (2291, 31, 62, 255, 11), 3),
         ):
             session = SimpleNamespace(
-                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                username="archer", slot_id=0, cur_x=3200, cur_z=3200,
                 varps=Mock(get_varp=lambda _: mode, get_varbit=lambda _: 0), worn=[None] * 14,
             )
             session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
             session.worn[WEARPOS_QUIVER] = (ammo, 1)
             state = CombatState()
-            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+            npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
                                   cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
             npc_combat = Mock()
             npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
@@ -684,11 +684,11 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             (1, 8, None, None, None),
         ):
             with self.subTest(child=child, ammo=ammo):
-                npc = SimpleNamespace(index=3, type_id=1, name="Target", size=1, hp=50, level=0,
+                npc = SimpleNamespace(slot_id=3, type_id=1, name="Target", size=1, hp=50, level=0,
                                       cur_x=3200 + distance, cur_z=3200, retaliate_queue=[], last_combat=0)
                 session = SimpleNamespace(
-                    username="hunter", player_index=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
-                    worn=[None] * 14, combat=CombatState(target_index=npc.index),
+                    username="hunter", slot_id=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
+                    worn=[None] * 14, combat=CombatState(target_index=npc.slot_id),
                     varps=SimpleNamespace(get_varp=lambda varp: child if varp == 43 else 0,
                                           get_varbit=lambda _: 0, set_varbit=Mock()),
                     player_info_state=Mock(),
@@ -840,14 +840,14 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             with self.subTest(weapon=weapon, count=count):
                 state = CombatState()
                 session = SimpleNamespace(
-                    worn=[None] * 14, username="Archer", player_index=5,
+                    worn=[None] * 14, username="Archer", slot_id=5,
                     cur_x=3210, cur_z=3200, cur_level=0,
                     varps=SimpleNamespace(get_varp=lambda _: 0),
                 )
                 session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
                 session.worn[WEARPOS_QUIVER] = (ammo, count)
                 npc = SimpleNamespace(
-                    cur_x=3201, cur_z=3200, level=0, size=3, index=7, type_id=1,
+                    cur_x=3201, cur_z=3200, level=0, size=3, slot_id=7, type_id=1,
                     name="Target", hp=100, retaliate_queue=[], last_combat=0, spawn_generation=1,
                 )
                 npc_combat = Mock()
@@ -903,14 +903,14 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 state = CombatState()
                 varps = {43: 0, 300: 1000, 301: 1}
                 session = SimpleNamespace(
-                    worn=[None] * 14, username="Archer", player_index=5,
+                    worn=[None] * 14, username="Archer", slot_id=5,
                     cur_x=3210, cur_z=3200, cur_level=0,
                     varps=SimpleNamespace(get_varp=varps.get, set_varp=varps.__setitem__),
                 )
                 session.worn[WEARPOS_RIGHTHAND] = (11235, 1)
                 session.worn[WEARPOS_QUIVER] = (ammo, 2)
                 npc = SimpleNamespace(cur_x=3203, cur_z=3200, level=0, size=3,
-                                      index=7, type_id=1, name="Target", hp=100,
+                                      slot_id=7, type_id=1, name="Target", hp=100,
                                       retaliate_queue=[], last_combat=0)
                 npc_combat = Mock()
                 npc_combat.get.return_value.block_anim = 0

@@ -98,7 +98,7 @@ def finish_death(server, session, st):
     for idx in list(st.engaged_npcs):
         npc = server.npc_world.get(idx)
         if npc is not None:
-            clear_npc_player_combat(npc, st, session.player_index)
+            clear_npc_player_combat(npc, st, session.slot_id)
     st.engaged_npcs.clear()
     st.incoming_hits = []
     st.player_retaliate_queue = []

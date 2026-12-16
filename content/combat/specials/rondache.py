@@ -39,10 +39,10 @@ def activate(server, session):
         return
     tick = server.tick
     if not in_multiway(session):
-        if (state.aggressive_npc_index not in (-1, target.index)
+        if (state.aggressive_npc_index not in (-1, target.slot_id)
                 and state.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick):
             return
-        if (target.aggressive_player not in (-1, session.player_index)
+        if (target.aggressive_player not in (-1, session.slot_id)
                 and target.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick):
             return
     if not melee_reached(world.collision, session.cur_level, session.cur_x, session.cur_z, 1,
@@ -66,7 +66,7 @@ def activate(server, session):
     add_combat_xp(session, style, min(damage, target.hp))
     # Input runs before NPC main, which decrements pending delays this tick.
     state.pending_hits.append(PendingHit(
-        target_index=target.index, damage=damage, delay=2, source_index=session.player_index,
+        target_index=target.slot_id, damage=damage, delay=2, source_index=session.slot_id,
         target_life=(target, target.spawn_generation),
     ))
 

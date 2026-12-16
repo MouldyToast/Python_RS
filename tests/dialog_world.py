@@ -28,7 +28,7 @@ class World:
     def login(self, index):
         store = VarbitStore()
         store.defs[10670] = (100, 0, 0)
-        player = Player(username=f"test{index}", player_index=index, varps=PlayerVarps(store))
+        player = Player(username=f"test{index}", slot_id=index, varps=PlayerVarps(store))
         player.ui = InterfaceState()
         player.logged_in = True
         player.invs = {}

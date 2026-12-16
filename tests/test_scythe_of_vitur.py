@@ -37,14 +37,14 @@ class ScytheOfViturTests(unittest.TestCase):
         self.player = SimpleNamespace(
             worn=[None] * 14, invs={}, varps=Mock(get_varp=Mock(return_value=0),
                                                 get_varbit=varbits.get, set_varbit=varbits.__setitem__),
-            cur_x=3200, cur_z=3200, cur_level=0, username="Fighter", player_index=3,
+            cur_x=3200, cur_z=3200, cur_level=0, username="Fighter", slot_id=3,
             combat=CombatState(),
         )
         self.player.worn[3] = item_stack(25736, 1, {scythe.CHARGES_KEY: 1, "copy": 2})
 
     @staticmethod
     def npc(index, x, z, size=1, hp=100):
-        return SimpleNamespace(index=index, type_id=index, cur_x=x, cur_z=z, level=0,
+        return SimpleNamespace(slot_id=index, type_id=index, cur_x=x, cur_z=z, level=0,
                                size=size, hp=hp, max_hp=hp, dead=False, spawn_generation=3,
                                defn=SimpleNamespace(ops={2: "Attack"}), retaliate_queue=[],
                                last_combat=0)

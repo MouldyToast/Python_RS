@@ -46,7 +46,7 @@ def start_npc_attack(session, npc, bus):
     if bus_event is None:
         return False
 
-    info = {"index": npc.index, "subop": 0, "npc": npc}
+    info = {"index": npc.slot_id, "subop": 0, "npc": npc}
     approach = npc_approach_event(bus, bus_event)
     session.interaction = InteractionState(
         kind="npc",

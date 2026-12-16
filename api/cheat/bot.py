@@ -169,7 +169,7 @@ def _scan_locs(server, x, z, level, radius):
 def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
               stat_level=70, inv_slots=None):
     idx = BOT_INDEX_BASE + len(_BOTS)
-    b = Player(username=name, player_index=idx, cur_x=x, cur_z=z,
+    b = Player(username=name, slot_id=idx, cur_x=x, cur_z=z,
                cur_level=level, spawn_x=x, spawn_z=z, spawn_level=level,
                running=True)
     b.current_map_clock = server.map_clock.cycle
@@ -320,7 +320,7 @@ def _tick_bot(b, server, bus, tick):
 
     pis._cur_x, pis._cur_z = b.cur_x, b.cur_z
     server.player_registry.update_position(
-        b.player_index, b.cur_level, b.cur_x, b.cur_z)
+        b.slot_id, b.cur_level, b.cur_x, b.cur_z)
     pis.prepare_tick()
 
 
@@ -384,7 +384,7 @@ def cmd_botclear(session, server, args):
 
     for b in _BOTS:
         disengage_on_logout(server.npc_world, b)
-        server.player_registry.unregister(b.player_index)
+        server.player_registry.unregister(b.slot_id)
     n = len(_BOTS)
     _BOTS.clear()
     _msg(session, f"Removed {n} bot(s).")

@@ -52,7 +52,7 @@ class PlayerMainProcess:
         target = getattr(session, "follow_target", None)
         if target is not None:
             if (not target.logged_in or target.cur_level != session.cur_level
-                    or target.player_index not in session.player_info_state._high_res_set):
+                    or target.slot_id not in session.player_info_state._high_res_set):
                 from engine.game.movement import clear_route
                 session.follow_target = None
                 clear_route(session)

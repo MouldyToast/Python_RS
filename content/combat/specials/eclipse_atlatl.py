@@ -33,15 +33,15 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
         damage = min(npc.hp, random.randint(consumed // 2, maximum + consumed))
         add_magic_xp(session, damage)
         def on_land(attacker, _state, target, _damage, _tick):
-            _send_npc_spotanim(attacker, target.index, spec.target_spotanim_id)
+            _send_npc_spotanim(attacker, target.slot_id, spec.target_spotanim_id)
 
         state.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=1, hit_type=HitType.MAGIC,
-            source_index=session.player_index, on_land=on_land,
+            target_index=npc.slot_id, damage=damage, delay=1, hit_type=HitType.MAGIC,
+            source_index=session.slot_id, on_land=on_land,
             target_life=(npc, npc.spawn_generation)))
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    state.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + 1))
+    state.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     return True
 

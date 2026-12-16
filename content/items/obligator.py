@@ -88,13 +88,13 @@ def _secondaries(world, session, primary):
              for x, z in _footprint(primary) for step in range(3)}
     candidates = [
         npc for npc in world.npcs_in_range(tx, tz, primary.level, distance=size + 8)
-        if npc.index != primary.index and not npc.dead
+        if npc.slot_id != primary.slot_id and not npc.dead
         and (npc.max_hp <= 0 or npc.hp > 0) and npc.defn is not None
         and any(op.lower() == "attack" for op in npc.defn.ops.values() if op)
         and not tiles.isdisjoint(_footprint(npc)) and npc_in_multiway(npc, session)
     ]
     return sorted(candidates, key=lambda npc: (
-        max(abs(npc.cur_x - tx), abs(npc.cur_z - tz)), npc.index,
+        max(abs(npc.cur_x - tx), abs(npc.cur_z - tz)), npc.slot_id,
     ))[:2]
 
 

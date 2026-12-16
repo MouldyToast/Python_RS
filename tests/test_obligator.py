@@ -72,7 +72,7 @@ class ObligatorTests(unittest.TestCase):
         anim.assert_called_once()
         self.assertEqual(anim.call_args.args[2], 15131)
         graphic.assert_called_once_with(self.session, 4425)
-        self.assertEqual([call.args[4].index for call in swing.call_args_list], [1, 2, 3])
+        self.assertEqual([call.args[4].slot_id for call in swing.call_args_list], [1, 2, 3])
         self.assertEqual([call.kwargs for call in swing.call_args_list], [
             {"rolls": 3, "damage_percent": 120, "bind_target": True},
             {"rolls": 3, "damage_percent": 100, "bind_target": True},
@@ -190,6 +190,6 @@ class ObligatorTests(unittest.TestCase):
     @staticmethod
     def npc(index, x, size=1, op="Attack"):
         return SimpleNamespace(
-            index=index, type_id=42, cur_x=x, cur_z=3200, size=size,
+            slot_id=index, type_id=42, cur_x=x, cur_z=3200, size=size,
             level=0, dead=False, hp=100, max_hp=100, defn=SimpleNamespace(ops={2: op}),
         )

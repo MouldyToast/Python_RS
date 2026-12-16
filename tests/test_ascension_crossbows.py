@@ -36,14 +36,14 @@ class AscensionCrossbowTests(unittest.TestCase):
 
     def test_alternates_successful_shots_across_targets_and_rolls_with_last_bolt(self):
         session = SimpleNamespace(worn=[None] * 14, varps=Mock(), cur_x=3200, cur_z=3200,
-                                  player_index=0, username="Test")
+                                  slot_id=0, username="Test")
         session.worn[WEARPOS_RIGHTHAND] = (34681, 1)
         session.worn[WEARPOS_QUIVER] = (34684, 1)
         session.varps.get_varp.return_value = 1  # Rapid
         state = CombatState()
-        first = SimpleNamespace(index=1, size=1, cur_x=3204, cur_z=3200, level=0,
+        first = SimpleNamespace(slot_id=1, size=1, cur_x=3204, cur_z=3200, level=0,
                                 hp=100, type_id=42, last_combat=0, retaliate_queue=[], name="First")
-        second = SimpleNamespace(**(vars(first) | {"index": 2, "retaliate_queue": [], "name": "Second"}))
+        second = SimpleNamespace(**(vars(first) | {"slot_id": 2, "retaliate_queue": [], "name": "Second"}))
 
         max_hit = Mock()
         def roll_with_ammo(_session, _npc, attack_type, style):
@@ -79,7 +79,7 @@ class AscensionCrossbowTests(unittest.TestCase):
         message.assert_called_once_with(session, "There is no ammo left in your quiver.")
 
     def test_diamond_can_proc_on_a_miss_and_onyx_requires_accuracy(self):
-        session, npc = Mock(), SimpleNamespace(index=1, type_id=2854)
+        session, npc = Mock(), SimpleNamespace(slot_id=1, type_id=2854)
         module = "content.combat.enchanted_bolts"
         chance = bolt_effect_chance_multiplier(34681, "CROSSBOW")
 

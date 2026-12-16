@@ -56,7 +56,7 @@ class PvNCombatScriptTest(TestCase):
         self.dispatcher = InteractionDispatcher(None, self.combat.npc_world)
         self.dispatcher.bus = self.bus
         self.player = NS(username="test", cur_x=3200, cur_z=3200, prev_x=3200, prev_z=3200, cur_level=0, target_x=-1,
-                         player_index=1, combat=CombatState(), player_info_state=Mock(),
+                         slot_id=1, combat=CombatState(), player_info_state=Mock(),
                          worn=[None]*14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
                          interaction=None)
         self.enterContext(patch("api.player_output.ui_api.clear_pending_action"))

@@ -16,7 +16,7 @@ from net.worldentity_info import WorldEntityTracker
 
 class StaticShipOptionTests(unittest.TestCase):
     def setUp(self):
-        self.session = SimpleNamespace(player_index=1, cur_x=3050, cur_z=3193, cur_level=0,
+        self.session = SimpleNamespace(slot_id=1, cur_x=3050, cur_z=3193, cur_level=0,
                                        we_tracker=WorldEntityTracker())
         pose = SimpleNamespace(fine_x=3054 << 7, fine_z=3193 << 7, angle=0, level=0)
         region = SimpleNamespace(base_x=6432, base_z=32)
@@ -72,9 +72,9 @@ class StaticShipOptionTests(unittest.TestCase):
             session.cur_x, session.cur_z, session.cur_level = x, z, level
 
         self.enterContext(patch.object(ships, "telejump", side_effect=move))
-        guest = Mock(spec=["player_index", "cur_x", "cur_z", "cur_level", "we_tracker",
+        guest = Mock(spec=["slot_id", "cur_x", "cur_z", "cur_level", "we_tracker",
                            "sailing_return_coords"])
-        guest.configure_mock(player_index=2, cur_x=6201, cur_z=41, cur_level=0,
+        guest.configure_mock(slot_id=2, cur_x=6201, cur_z=41, cur_level=0,
                              we_tracker=WorldEntityTracker(), sailing_return_coords=(3050, 3193, 0))
         guest.we_tracker.allocations[1024] = self.boat.allocation
         state = BoatState(1025, 3054 << 7, 3193 << 7, 0, 1536, 128, 128, BoatHull(128, 384))

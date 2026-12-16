@@ -196,7 +196,7 @@ async def profile(args):
                         window.probe = {phase, seq, sequences, remoteId, stages: {}};
                         if (phase === 'idle') window.probe.start = performance.now();
                     }""", [phase, seq, anim[2:6] if phase == "walk" else [seq],
-                           session.player_index if actor_socket else None])
+                           session.slot_id if actor_socket else None])
                     if phase in ("walk", "run"):
                         session.running = phase == "run"
                         dx = 3 if phase == "walk" else (-4 if actor_socket else 8)

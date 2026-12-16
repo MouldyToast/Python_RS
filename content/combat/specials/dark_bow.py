@@ -89,7 +89,7 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
             projectile = create_projectile(session, npc, cfg, spotanim=spotanim, end_time=end)
             _broadcast_proj_anim(session, projectile, target=npc)
         _area_sound_at(session, spec.impact_synth_id, 10, delay=end, target=npc)
-    _send_npc_spotanim(session, npc.index, impact, height=96, delay=second_end)
+    _send_npc_spotanim(session, npc.slot_id, impact, height=96, delay=second_end)
     spend_quiver_shot(session, npc, WEARPOS_QUIVER, amount=spec.hit_count)
 
     delays = []
@@ -141,12 +141,12 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
     for damage, delay in zip(rolled, delays, strict=True):
         add_ranged_xp(session, rstyle, min(damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=delay,
-            hit_type=HitType.RANGED, source_index=session.player_index,
+            target_index=npc.slot_id, damage=damage, delay=delay,
+            hit_type=HitType.RANGED, source_index=session.slot_id,
             target_life=(npc, getattr(npc, "spawn_generation", 0))))
-    npc.retaliate_queue.append((session.player_index, tick + delays[0]))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + delays[0]))
+    st.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                    delay=first_end)

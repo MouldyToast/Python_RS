@@ -42,7 +42,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
     staff.manager.set_next_attack_delay(state, tick, ATTACK_SPEED)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
     _send_player_spotanim(session, spec.player_spotanim_id)
-    _send_npc_spotanim(session, target.index, spec.target_spotanim_id)
+    _send_npc_spotanim(session, target.slot_id, spec.target_spotanim_id)
     for sound, delay in SOUNDS:
         _synth_sound(session, sound, delay=delay)
 

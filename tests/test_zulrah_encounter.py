@@ -32,7 +32,7 @@ class Shrine:
         self.npc.hp = self.npc.max_hp = 500
         self.player = SimpleNamespace(
             logged_in=True, hp=99, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
-            player_index=1, combat=CombatState(), interaction=None,
+            slot_id=1, combat=CombatState(), interaction=None,
         )
         self.region = SimpleNamespace(
             to_instance=lambda x, z: (x, z), to_source=lambda x, z: (x, z),
@@ -255,9 +255,9 @@ class ZulrahRotationTest(unittest.TestCase):
                 elif reason == "boss_death":
                     shrine.npc.hp = 0
                 elif reason == "despawn":
-                    shrine.world.npcs.pop(shrine.npc.index)
+                    shrine.world.npcs.pop(shrine.npc.slot_id)
                 else:
-                    shrine.registry.remove(shrine.npc.index)
+                    shrine.registry.remove(shrine.npc.slot_id)
                     entry = shrine.registry.lookup(shrine.npc.type_id)
                     replacement = shrine.registry.of(shrine.npc, entry)
                     replacement.invulnerable = True

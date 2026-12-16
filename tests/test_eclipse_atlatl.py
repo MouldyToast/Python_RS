@@ -23,7 +23,7 @@ class EclipseAtlatlTest(unittest.TestCase):
 
     def setUp(self):
         self.session = SimpleNamespace(
-            username="archer", logged_in=True, player_index=1, worn=[None] * 14,
+            username="archer", logged_in=True, slot_id=1, worn=[None] * 14,
             varps=Mock(get_varp=lambda v: {43: 1, 300: 1000, 301: 1}[v],
                        get_varbit=lambda _: 0),
             stats=[[1] for _ in range(24)], combat=CombatState(),
@@ -31,7 +31,7 @@ class EclipseAtlatlTest(unittest.TestCase):
         for slot, obj in ((0, 29035), (3, 29000), (4, 29004), (7, 29841)):
             self.session.worn[slot] = (obj, 1)
         self.npc = SimpleNamespace(
-            index=2, type_id=1, spawn_generation=1, hp=100, dead=False,
+            slot_id=2, type_id=1, spawn_generation=1, hp=100, dead=False,
             name="Target", last_combat=0, retaliate_queue=[],
         )
 

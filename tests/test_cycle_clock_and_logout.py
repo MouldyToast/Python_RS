@@ -15,9 +15,9 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
     async def test_logout_precedes_clock_advance_and_observer_updates(self):
         events = []
         observer = SimpleNamespace(
-            username="observer", logged_in=True, fully_ready=True, player_index=1)
+            username="observer", logged_in=True, fully_ready=True, slot_id=1)
         leaving = SimpleNamespace(
-            username="leaving", logged_in=True, fully_ready=True, player_index=2,
+            username="leaving", logged_in=True, fully_ready=True, slot_id=2,
             writer=Mock())
         players = {1: observer, 2: leaving}
         registry = Mock()

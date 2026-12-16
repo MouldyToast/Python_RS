@@ -107,11 +107,11 @@ def queue_ranged_hits(session, state, npc, defs, style, tick, rolled, delays):
         damage = min(roll, npc.hp)
         add_ranged_xp(session, style.name, damage)
         state.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=delay,
-            hit_type=HitType.RANGED, source_index=session.player_index,
+            target_index=npc.slot_id, damage=damage, delay=delay,
+            hit_type=HitType.RANGED, source_index=session.slot_id,
             on_land=block, target_life=(npc, npc.spawn_generation),
         ))
-    npc.retaliate_queue.append((session.player_index, tick + delays[0]))
-    state.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + delays[0]))
+    state.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)

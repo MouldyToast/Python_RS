@@ -20,7 +20,7 @@ def create_projectile(source, target, cfg, *, spotanim, end_time, source_index=0
         end_time = cfg.delay + 5 + 5 * tile_distance(*start[1:], *end[1:])
     return ProjAnim.from_type(
         cfg, spotanim=spotanim, end_time=end_time, source_index=source_index,
-        target_index=target.index + 1, start_coord=start, end_coord=end,
+        target_index=target.slot_id + 1, start_coord=start, end_coord=end,
     )
 
 

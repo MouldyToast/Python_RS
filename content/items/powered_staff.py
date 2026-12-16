@@ -187,7 +187,7 @@ class PoweredStaff(MagicWeapon):
             height = self.cast_height if proc else self.impact_height
         sound = self.impact_sound if accurate else SYNTH_SPELLFAIL
         if not self.impact_at_landing:
-            _send_npc_spotanim(session, target.index, graphic, height=height, delay=end)
+            _send_npc_spotanim(session, target.slot_id, graphic, height=height, delay=end)
             self.send_impact_sound(session, target, sound, end)
         if accurate:
             award_xp = add_magic_defensive_xp if attack.style is MagicAttackStyle.Longrange else add_magic_xp
@@ -196,7 +196,7 @@ class PoweredStaff(MagicWeapon):
         def landed(caster, _state, npc, applied, landing_tick):
             if self.impact_at_landing and caster.hp > 0 and npc.hp > 0:
                 if graphic is not None:
-                    _send_npc_spotanim(caster, npc.index, graphic, height=height)
+                    _send_npc_spotanim(caster, npc.slot_id, graphic, height=height)
                 if sound is not None:
                     for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
                         _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,

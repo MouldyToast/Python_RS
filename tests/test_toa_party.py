@@ -36,7 +36,7 @@ class World:
         self.manager = injector.get(ToaPartyManager)
 
     def login(self, index, name):
-        player = Player(username=name, player_index=index, varps=Mock(), stats=[(90, 0)] * 24)
+        player = Player(username=name, slot_id=index, varps=Mock(), stats=[(90, 0)] * 24)
         player.ui = InterfaceState()
         player.logged_in = True
         player.open_modal_ifaces = []
@@ -48,7 +48,7 @@ class World:
     def logout(self, player):
         player.logged_in = False
         self.bus.publish_unbound("session_logout", session=player)
-        self.players.pop(player.player_index)
+        self.players.pop(player.slot_id)
 
     def board(self, player):
         self.bus.publish("loc_op1", ui.LOC_GROUPING_OBELISK, session=player, info={})

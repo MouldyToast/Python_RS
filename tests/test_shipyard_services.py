@@ -427,7 +427,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
 
     def test_repair_rechecks_live_npc_and_changed_health(self):
-        npc = SimpleNamespace(index=25, dead=False, level=0, cur_x=10, cur_z=20)
+        npc = SimpleNamespace(slot_id=25, dead=False, level=0, cur_x=10, cur_z=20)
         self.server.npc_world = SimpleNamespace(get=lambda index: npc if index == 25 else None)
         self.session.cur_x, self.session.cur_z, self.session.cur_level = (10, 20, 0)
         shop._handle_manager_repair(self.session, {}, self.server, npc=npc)

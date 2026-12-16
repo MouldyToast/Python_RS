@@ -102,7 +102,7 @@ def roll_bolt_effect(equipment, npc_defs, session, npc, weapon_id, ammo_id,
 
     # TSPS PendingHit sets its delay after emitting the damage hook.
     # The graphic and sound therefore encode zero at this point.
-    _send_npc_spotanim(session, npc.index, bolt["spotanim"])
+    _send_npc_spotanim(session, npc.slot_id, bolt["spotanim"])
     _synth_sound(session, bolt["sound"])
     return BoltHit(damage, on_land, poison_severity)
 

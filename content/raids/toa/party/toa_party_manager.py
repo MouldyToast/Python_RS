@@ -27,7 +27,7 @@ class ToaPartyManager:
         self.raids = {}
 
     def is_live(self, player):
-        return self.players.get(player.player_index) is player and player.logged_in
+        return self.players.get(player.slot_id) is player and player.logged_in
 
     def current_party(self, player):
         party = getattr(player, "current_party", None)

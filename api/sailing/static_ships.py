@@ -92,7 +92,7 @@ def board(session, ship, *, release_helm=None):
     guest = previous_boat is not None and getattr(session, "sailing_guest_boat", None) is previous_boat
     if steering is not None and steering.at_helm and release_helm is not None:
         release_helm(session)
-    ship.passengers[session.player_index] = (session, ReturnTrip(
+    ship.passengers[session.slot_id] = (session, ReturnTrip(
         (session.cur_x, session.cur_z, session.cur_level), previous_boat, steering, guest,
         getattr(session, "we_exit_cleanup", None)))
     if previous_boat is not None:
@@ -124,7 +124,7 @@ def leave(session, *, saving=False):
     ship = getattr(session, "sailing_static_ship", None)
     if ship is None:
         return False
-    _, previous = ship.passengers.pop(session.player_index)
+    _, previous = ship.passengers.pop(session.slot_id)
     session.sailing_static_ship = None
     detach_deck(session)
     destination = _restore(session, previous)
@@ -142,7 +142,7 @@ def _exit_on_teleport(session, x, z):
     if ship.boat.region.contains(x, z):
         return
     # Release the static deck. A debug teleport keeps its own destination.
-    _, previous = ship.passengers.pop(session.player_index)
+    _, previous = ship.passengers.pop(session.slot_id)
     session.sailing_static_ship = None
     detach_deck(session)
     if previous.exit_cleanup is not None:

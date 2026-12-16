@@ -52,7 +52,7 @@ class PvNCombatScript(PluginScript):
 
     def check_attack(self, player, npc, tick, approach=None):
         state = player.combat
-        if (npc.dead or state.dying_ticks >= 0 or self.combat.npc_world.get(npc.index) is not npc
+        if (npc.dead or state.dying_ticks >= 0 or self.combat.npc_world.get(npc.slot_id) is not npc
                 or (npc.max_hp > 0 and npc.hp <= 0)):
             self.stop(player)
             return False
@@ -81,10 +81,10 @@ class PvNCombatScript(PluginScript):
         if bypass or in_multiway(player):
             return True
         if (state.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
-                and state.aggressive_npc_index not in (-1, npc.index)):
+                and state.aggressive_npc_index not in (-1, npc.slot_id)):
             _msg(player, "I'm already under attack.")
         elif (npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick
-              and npc.aggressive_player not in (-1, player.player_index)):
+              and npc.aggressive_player not in (-1, player.slot_id)):
             _msg(player, "Someone else is fighting that.")
         else:
             return True

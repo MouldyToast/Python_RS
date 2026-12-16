@@ -82,12 +82,12 @@ def apply_pending_hits(server, npc_combat, seq_durations,
                 hit.on_land(session, st, npc, applied, tick)
             except Exception:
                 logger.exception(f"on_land callback failed "
-                                 f"(npc {npc.index})")
+                                 f"(npc {npc.slot_id})")
         if hit.on_splats_land is not None:
             try:
                 hit.on_splats_land(session, npc, splats)
             except Exception:
-                logger.exception("on_splats_land callback failed (npc %s)", npc.index)
+                logger.exception("on_splats_land callback failed (npc %s)", npc.slot_id)
     st.pending_hits = remaining
 
 

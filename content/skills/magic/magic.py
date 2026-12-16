@@ -1191,7 +1191,7 @@ class MagicPlugin(PluginScript):
         end_time = proj_end_time(tg.proj_cfg, dist)
         hit = max(1, proj_hit_delay(end_time))
         _send_proj_anim(session, tg.travel_spot, tg.proj_cfg, end_time,
-                        -(session.player_index + 1),
+                        -(session.slot_id + 1),
                         session.cur_x, session.cur_z,
                         0, x, z, level)
 
@@ -2440,7 +2440,7 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session,
                               ld.MONSTER_EXAMINE_PLAYER_GFX,
                               height=ld.MONSTER_EXAMINE_PLAYER_GFX_HEIGHT)
-        _send_npc_spotanim(session, npc.index, ld.MONSTER_EXAMINE_NPC_GFX)
+        _send_npc_spotanim(session, npc.slot_id, ld.MONSTER_EXAMINE_NPC_GFX)
         _synth_sound(session, ld.MONSTER_EXAMINE_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         hp_text = f"{npc.hp}/{npc.max_hp}" if hasattr(npc, "hp") \

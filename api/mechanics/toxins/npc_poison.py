@@ -37,7 +37,7 @@ class NpcToxins:
 
     def apply(self, npc, session, tick, severity, *, venom=False):
         """Apply poison severity or venom damage using the target's immunity."""
-        current = self._active.get(npc.index)
+        current = self._active.get(npc.slot_id)
         if current and (current.npc is not npc or current.generation != npc.spawn_generation):
             current = None
         if npc.dead or (current and current.venom):
@@ -54,7 +54,7 @@ class NpcToxins:
                 current.severity = severity
                 current.owner = session.username.lower()
         else:
-            self._active[npc.index] = NpcToxin(npc, npc.spawn_generation, session.username.lower(),
+            self._active[npc.slot_id] = NpcToxin(npc, npc.spawn_generation, session.username.lower(),
                                              venom, severity, tick + TICK_INTERVAL)
         return True
 

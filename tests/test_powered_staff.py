@@ -45,11 +45,11 @@ class PoweredStaffTests(unittest.TestCase):
         eye.EyeOfAyakPlugin().startup(script_context(self.bus), self.server)
         self.player = SimpleNamespace(
             combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
-            stats={STAT_MAGIC: (99, 0)}, player_index=1, cur_x=3210, cur_z=3200, cur_level=0,
+            stats={STAT_MAGIC: (99, 0)}, slot_id=1, cur_x=3210, cur_z=3200, cur_level=0,
             varps=Mock(flush_changed=lambda: (), get_varp=lambda key: 3 if key == 43 else 0, get_varbit=Mock(return_value=1)),
         )
         self.target = SimpleNamespace(
-            cur_x=3201, cur_z=3200, size=3, level=0, index=7,
+            cur_x=3201, cur_z=3200, size=3, level=0, slot_id=7,
             hp=15, dead=False, spawn_generation=4,
         )
 
@@ -269,11 +269,11 @@ class PoweredStaffTests(unittest.TestCase):
         self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
 
         world = NpcWorld()
-        world.npcs[target.index] = target
+        world.npcs[target.slot_id] = target
         world.despawn(target, 1)
         world.tick = 1
         world._process_respawns()
-        self.assertIs(world.get(target.index), target)
+        self.assertIs(world.get(target.slot_id), target)
         self.assertEqual(target.spawn_generation, 5)
         self.assertEqual(magic_defence_bonus(defs, target), 20)
         self.assertIsNone(target.soul_rend_base_magic_defence)

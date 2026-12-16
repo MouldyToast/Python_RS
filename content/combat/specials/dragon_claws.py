@@ -56,9 +56,9 @@ def attack(server, equipment, npc_combat, session, st, npc,
         _synth_sound(session, spec.attack_synth_id)
 
     # --- Retaliation + defend anim ---
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + 1))
+    st.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
@@ -119,7 +119,7 @@ def attack(server, equipment, npc_combat, session, st, npc,
     # --- Target spotanim on any nonzero hit ---
     total = sum(hits)
     if target_spot is not None and total > 0:
-        _send_npc_spotanim(session, npc.index, target_spot)
+        _send_npc_spotanim(session, npc.slot_id, target_spot)
 
     # --- Queue all 4 hits + XP ---
     for h in hits:

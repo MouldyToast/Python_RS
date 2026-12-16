@@ -43,7 +43,7 @@ class WorkbenchTests(TestCase):
         self.plugin.startup(script_context(self.bus), self.server)
         self.session = Player(
             username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
-            player_index=1,
+            slot_id=1,
             varps=Mock(flush_changed=lambda: ()), cur_x=100, cur_z=200, combat=Mock(),
         )
         self.session.ui = InterfaceState()

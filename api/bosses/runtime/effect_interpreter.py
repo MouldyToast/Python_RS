@@ -213,7 +213,7 @@ class EffectInterpreter:
                                       delay=effect.delay + self._cdelay,
                                       slot=effect.slot)
             else:
-                _send_npc_spotanim(self.session, self.npc.index,
+                _send_npc_spotanim(self.session, self.npc.slot_id,
                                    self._rid(effect.spot),
                                    height=effect.height,
                                    delay=effect.delay + self._cdelay,
@@ -281,7 +281,7 @@ class EffectInterpreter:
             cfg = (c.start_height, c.end_height, c.start_delay, c.angle,
                    c.travel_time, c.progress, c.step_multiplier)
         if proj.launch is not None:
-            _send_npc_spotanim(session, npc.index, self._rid(proj.launch),
+            _send_npc_spotanim(session, npc.slot_id, self._rid(proj.launch),
                                height=SPOT_CAST_HEIGHT, delay=self._cdelay)
         source_tile = proj.source_tile(npc, session) if proj.source_tile else None
         end_time = send_npc_projectile(
@@ -348,12 +348,12 @@ class EffectInterpreter:
         from api.combat.combat_scripts.combat_nvp import _player_block_anim
         session, st, npc = self.session, self.st, self.npc
         npc.last_attack = self.tick
-        npc.attacking_player = session.player_index
+        npc.attacking_player = session.slot_id
         st.last_combat = self.tick
-        st.aggressive_npc_index = npc.index
-        st.player_retaliate_queue.append([npc.index, self.tick + 1])
+        st.aggressive_npc_index = npc.slot_id
+        st.player_retaliate_queue.append([npc.slot_id, self.tick + 1])
         hit = IncomingHit(
-            source_index=npc.index, damage=damage, land_tick=self.tick + hit_delay,
+            source_index=npc.slot_id, damage=damage, land_tick=self.tick + hit_delay,
             hit_type=_ENGINE_HIT_TYPE[spec_type])
         st.incoming_hits.append(hit)
         _play_player_anim(session, st,

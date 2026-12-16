@@ -216,10 +216,10 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     #    delay=1 — fires the tick the hit lands).
     defs = npc_combat.get(npc.type_id)
     # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)  # ensure process_retaliates scans it
+    npc.retaliate_queue.append((session.slot_id, tick + 1))
+    st.engaged_npcs.add(npc.slot_id)  # ensure process_retaliates scans it
     # R3 — OpenRune NpcExtensions.queueCombatRetaliate vars
-    npc.aggressive_player = session.player_index
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
 
     # 4. NPC defend anim NOW (OpenRune combatPlayDefendAnim at
@@ -253,8 +253,8 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
 
     # 7. Queue the hit (delay 1 — lands next tick).
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=1,
-        hit_type=HitType.MELEE, source_index=session.player_index,
+        target_index=npc.slot_id, damage=damage, delay=1,
+        hit_type=HitType.MELEE, source_index=session.slot_id,
         target_life=(npc, npc.spawn_generation) if bind_target else None))
 
     logger.info(f"[{session.username}] swing ({atype}/{style}) vs {npc.name}: "
@@ -581,8 +581,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
                     if pipe is not None and pipe.venomous and accurate and damage > 0 else None)
     target_life = (npc, getattr(npc, "spawn_generation", 0)) if bind_hit_to_target else None
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=hit_delay,
-        hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
+        target_index=npc.slot_id, damage=damage, delay=hit_delay,
+        hit_type=HitType.RANGED, source_index=session.slot_id, on_land=on_land,
         venom_target=venom_target,
         target_life=target_life,
         poison_severity=poison_severity,
@@ -595,14 +595,14 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         remaining_hp -= next_damage
         add_ranged_xp(session, rstyle, next_damage)
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=next_damage, delay=hit_delay + offset,
-            hit_type=HitType.RANGED, source_index=session.player_index, target_life=target_life))
+            target_index=npc.slot_id, damage=next_damage, delay=hit_delay + offset,
+            hit_type=HitType.RANGED, source_index=session.slot_id, target_life=target_life))
     for _, next_delay in launches[1:]:
         _, next_damage, _ = _roll_shot()
         add_ranged_xp(session, rstyle, min(next_damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=next_damage, delay=next_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
+            target_index=npc.slot_id, damage=next_damage, delay=next_delay,
+            hit_type=HitType.RANGED, source_index=session.slot_id))
 
     if after_hits is not None:
         after_hits(session, st, npc, style, tick, end_time, hit_delay)
@@ -627,10 +627,10 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
 
     # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
-    npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-    st.engaged_npcs.add(npc.index)  # ensure process_retaliates scans it
+    npc.retaliate_queue.append((session.slot_id, tick + hit_delay))
+    st.engaged_npcs.add(npc.slot_id)  # ensure process_retaliates scans it
     # R3 — OpenRune NpcExtensions.queueCombatRetaliate vars
-    npc.aggressive_player = session.player_index
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                         delay=end_time)

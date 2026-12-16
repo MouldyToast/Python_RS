@@ -142,7 +142,7 @@ assert.deepEqual(decoded, [
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
     async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
-        observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0, player_index=1)
+        observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0, slot_id=1)
         with patch("api.player_output.output._observers_of", return_value=(observer,)), \
              patch("api.player_output.output._send") as write:
             _send_npc_spotanim(observer, 511, 754, height=128, delay=2, slot=5)
@@ -314,7 +314,7 @@ for (const snapshot of JSON.parse(process.argv[1])) {
             (ServerProt.LOGOUT[0], b""),
         ]))
         session = SimpleNamespace(
-            cur_x=3222, cur_z=3218, cur_level=0, player_index=1, invs={},
+            cur_x=3222, cur_z=3218, cur_level=0, slot_id=1, invs={},
             player_info_state=SimpleNamespace(_high_res_set={1}),
             npc_info_state=SimpleNamespace(high_res=[]),
         )
@@ -393,7 +393,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             with patch("net.player_info.monotonic", return_value=10):
                 state.prepare_tick()
             state.clear_pending()
-            return SimpleNamespace(player_index=index, player_info_state=state,
+            return SimpleNamespace(slot_id=index, player_info_state=state,
                                    username=f"player{index}", logged_in=True, fully_ready=True,
                                    cur_x=x, cur_z=3200, cur_level=1, invs={},
                                    npc_info_state=SimpleNamespace(high_res=[]))
@@ -485,7 +485,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())
         session = SimpleNamespace(
-            cur_x=3222, cur_z=3218, cur_level=0, player_index=1, invs={},
+            cur_x=3222, cur_z=3218, cur_level=0, slot_id=1, invs={},
             player_info_state=SimpleNamespace(_high_res_set={1}),
             npc_info_state=SimpleNamespace(high_res=[42]),
             varps=SimpleNamespace(get_varbit=lambda _: next(values)),
@@ -549,7 +549,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         streams = []
         for index, choices in enumerate(([0, 0, 1], [1, 1, 1]), 1):
             values = iter(choices)
-            session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=index,
+            session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, slot_id=index,
                                       invs={}, player_info_state=SimpleNamespace(_high_res_set={index}),
                                       npc_info_state=SimpleNamespace(high_res=[42]),
                                       varps=SimpleNamespace(get_varbit=lambda _: next(values)))
@@ -605,7 +605,7 @@ for (const [i, stream] of streams.entries()) {
         slot = raft.hp_npc_index
         types = {42: NpcTypeData(42, models=[8]),
                  raft.hp_npc_id: NpcTypeData(raft.hp_npc_id, models=[9])}
-        session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
+        session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, slot_id=1,
                                   invs={}, player_info_state=SimpleNamespace(_high_res_set={1}),
                                   npc_info_state=SimpleNamespace(high_res=[slot]), varps=None)
         game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=types,

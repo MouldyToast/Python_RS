@@ -228,7 +228,7 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
     `session`'s player, broadcast to every session in visual range.
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
-    packet, payload = effects.player_spot(session.player_index, spot_id, height, delay, slot)
+    packet, payload = effects.player_spot(session.slot_id, spot_id, height, delay, slot)
     from api.sailing.boat_manager import boat_at
     deck = boat_at(session.cur_x, session.cur_z)
     if deck is not None:

@@ -22,13 +22,13 @@ class TonalzticsTest(unittest.TestCase):
 
     def setUp(self):
         self.player = SimpleNamespace(
-            username="archer", player_index=0, cur_x=3200, cur_z=3200,
+            username="archer", slot_id=0, cur_x=3200, cur_z=3200,
             varps=Mock(get_varp=lambda varp: 1000 if varp == 300 else 1),
             worn=[None] * 14,
         )
         self.player.worn[3] = ralos.with_charges(item_stack(28919, 1, {"custom": 7}), 1)
         self.player.worn[13] = (882, 9)
-        self.npc = SimpleNamespace(index=1, type_id=1, size=1, level=0,
+        self.npc = SimpleNamespace(slot_id=1, type_id=1, size=1, level=0,
                                    cur_x=3206, cur_z=3200, hp=50, max_hp=50,
                                    name="Target", levels=None, dead=False, spawn_generation=1,
                                    last_combat=0, retaliate_queue=[])

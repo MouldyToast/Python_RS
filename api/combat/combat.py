@@ -263,10 +263,10 @@ def process_aggression(server, npc_combat, session, st, tick):
         # combatDefaultRetaliate-equivalent, then the shared engage
         # (opPlayer2). _npc_engage adds to st.engaged_npcs, so the
         # top-of-function gate suppresses further scans next tick.
-        npc.attacking_player = session.player_index
+        npc.attacking_player = session.slot_id
         npc.action_delay = tick + defs.attackrate // 2
         logger.info(f"[{session.username}] {npc.name} (slot "
-                    f"{npc.index}) aggro: player cb {player_cb} <= "
+                    f"{npc.slot_id}) aggro: player cb {player_cb} <= "
                     f"2x lvl {vislevel}")
         _npc_engage(npc_combat, session, st, npc, defs, tick)
         if not _multi:

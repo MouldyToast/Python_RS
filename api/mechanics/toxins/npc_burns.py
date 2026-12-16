@@ -36,21 +36,21 @@ class NpcBurns:
             if name in STRONG_IMMUNE or (severity == "normal" and
                                          (name == "cerberus" or npc.type_id == 8620)):
                 return False
-        burn = self._active.get(npc.index)
+        burn = self._active.get(npc.slot_id)
         if burn is not None and burn.npc is npc and burn.generation == npc.spawn_generation:
             burn.stacks = [(owner, expiry) for owner, expiry in burn.stacks if expiry >= tick]
         if burn is None or burn.npc is not npc or burn.generation != npc.spawn_generation or not burn.stacks:
-            burn = self._active[npc.index] = Burn(npc, npc.spawn_generation, tick + INTERVAL)
+            burn = self._active[npc.slot_id] = Burn(npc, npc.spawn_generation, tick + INTERVAL)
         if len(burn.stacks) >= MAX_STACKS:
             return False
         burn.stacks.append((attacker.username.lower(), tick + max(1, damage) * INTERVAL))
         return True
 
     def consume(self, npc):
-        burn = self._active.get(npc.index)
+        burn = self._active.get(npc.slot_id)
         if burn is None or burn.npc is not npc or burn.generation != npc.spawn_generation:
             return 0
-        del self._active[npc.index]
+        del self._active[npc.slot_id]
         return sum(max(0, (expiry - burn.next_tick) // INTERVAL + 1)
                    for _, expiry in burn.stacks)
 

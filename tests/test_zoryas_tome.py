@@ -27,7 +27,7 @@ class ZoryasTomeTest(unittest.TestCase):
             player_info_state=SimpleNamespace(gender=1),
         )
         self.player.worn[3] = tome.with_charges(item_stack(tome.UNCHARGED, 1, {"copy": 7}), 2)
-        self.npc = SimpleNamespace(index=1, size=2, cur_x=3198, cur_z=3200, level=0, hp=50,
+        self.npc = SimpleNamespace(slot_id=1, size=2, cur_x=3198, cur_z=3200, level=0, hp=50,
                                    dead=False, spawn_generation=1)
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),
                             calculate_staff_max_hit=Mock(return_value=28))
@@ -71,7 +71,7 @@ class ZoryasTomeTest(unittest.TestCase):
             impact.assert_not_called()
             self.assertFalse(hit.kwargs["splash"])
             hit.kwargs["on_land"](self.player, state, self.npc, 0, 12)
-            impact.assert_called_with(self.player, self.npc.index, 4430)
+            impact.assert_called_with(self.player, self.npc.slot_id, 4430)
             self.assertEqual(state.zoryas_flow, tome.Flow(3, 130))
             clock.return_value = 101
             self.assertTrue(self.weapon.attack(self.player, self.npc, attack, 13))
@@ -112,7 +112,7 @@ class ZoryasTomeTest(unittest.TestCase):
         self.server.npc_world = Mock(get=Mock(return_value=self.npc))
         effect = Mock()
         state = self.player.combat
-        state.pending_hits.append(PendingHit(self.npc.index, 0, 1, on_land=effect,
+        state.pending_hits.append(PendingHit(self.npc.slot_id, 0, 1, on_land=effect,
                                              target_life=(self.npc, 1), splash=True))
         with patch("api.combat.hit.npc_hit_processor.land_hit") as land:
             apply_pending_hits(self.server, Mock(), {}, self.player, state, 10)

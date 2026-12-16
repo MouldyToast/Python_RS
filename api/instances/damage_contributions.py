@@ -7,7 +7,7 @@ kill-time attribution (Wave 4) and future loot attribution.
 
 Adaptations:
   - Player key: lowercase username string (rsprox-py has no UUIDs).
-  - NPC key: npc.index int.
+  - NPC key: npc.slot_id int.
   - Keys are ("player", username) / ("npc", index) tuples instead of a
     sealed key hierarchy; insertion order preserved (dict, like their
     LinkedHashMap).

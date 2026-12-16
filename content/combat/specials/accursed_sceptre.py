@@ -63,7 +63,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
         if accurate:
             condemn(npc, npc_combat.get(npc.type_id))
         else:
-            _send_npc_spotanim(caster, npc.index, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
+            _send_npc_spotanim(caster, npc.slot_id, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
             _synth_sound(caster, SYNTH_SPELLFAIL)
 
     staff.manager.queue_magic_hit(

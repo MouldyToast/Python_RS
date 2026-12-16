@@ -23,7 +23,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         game = SimpleNamespace(player_registry=SimpleNamespace(
             get_low_res_packed=lambda index: slots.get(index, 0)), map_loader=Mock())
         writer = Mock(drain=AsyncMock())
-        session = SimpleNamespace(player_index=2, username="test", writer=writer,
+        session = SimpleNamespace(slot_id=2, username="test", writer=writer,
                                   packet_writer=Mock(packet_count=1), rebuild_sent=False)
         session.packet_writer.send_raw.side_effect = lambda prot, payload, context: payload
         await GameServer._send_rebuild_login(game, session, 3201, 4104, level=3)
@@ -156,7 +156,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
 
         state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"actors", lambda: None),
                                 set_move_speed=Mock(), clear_pending=Mock())
-        session = SimpleNamespace(player_index=1, username="test", ticks_sent=0, fully_ready=False,
+        session = SimpleNamespace(slot_id=1, username="test", ticks_sent=0, fully_ready=False,
                                   rebuild_sent=False, writer=Mock(drain=AsyncMock()),
                                   packet_writer=Mock(send_raw=record, packet_count=0),
                                   player_info_state=state)

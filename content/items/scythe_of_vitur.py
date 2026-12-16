@@ -74,7 +74,7 @@ def cleave_targets(world, session, primary):
                   for x, z in (_DIRECTIONS[(facing + offset) % 8] for offset in (-1, 0, 1)))
     targets = []
     for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level):
-        if npc.index == primary.index or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
+        if npc.slot_id == primary.slot_id or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
             continue
         if not any(npc.cur_x <= x < npc.cur_x + npc.size and npc.cur_z <= z < npc.cur_z + npc.size
                    for x, z in tiles):
@@ -137,13 +137,13 @@ class ScytheOfVitur(MeleeWeapon):
             for damage in hits:
                 add_combat_xp(session, style, damage)
                 state.pending_hits.append(PendingHit(
-                    target_index=npc.index, damage=damage, delay=1,
-                    hit_type=HitType.MELEE, source_index=session.player_index,
+                    target_index=npc.slot_id, damage=damage, delay=1,
+                    hit_type=HitType.MELEE, source_index=session.slot_id,
                     target_life=(npc, npc.spawn_generation),
                 ))
-            npc.retaliate_queue.append((session.player_index, tick + 1))
-            state.engaged_npcs.add(npc.index)
-            npc.aggressive_player = session.player_index
+            npc.retaliate_queue.append((session.slot_id, tick + 1))
+            state.engaged_npcs.add(npc.slot_id)
+            npc.aggressive_player = session.slot_id
             npc.last_combat = max(npc.last_combat, tick)
         return True
 

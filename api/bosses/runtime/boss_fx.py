@@ -28,7 +28,7 @@ def npc_bounds_distance(npc, px, pz):
 def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
     """Send a projectile and return its flight end cycle."""
     if source_tile is None:
-        src_index, src_x, src_z = npc.index + 1, npc.cur_x, npc.cur_z
+        src_index, src_x, src_z = npc.slot_id + 1, npc.cur_x, npc.cur_z
         dist = npc_bounds_distance(npc, session.cur_x, session.cur_z)
     else:
         src_index = 0
@@ -40,7 +40,7 @@ def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
         spotanim=travel_spot,
         end_time=end_time,
         source_index=src_index,
-        target_index=-(session.player_index + 1),
+        target_index=-(session.slot_id + 1),
         start_coord=(npc.level, src_x, src_z),
         end_coord=(npc.level, session.cur_x, session.cur_z),
     )

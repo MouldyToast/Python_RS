@@ -41,13 +41,13 @@ class AccursedSceptreTests(unittest.TestCase):
         self.varps = {43: 3, 300: 1000, 301: 0}
         self.player = SimpleNamespace(
             username="test", combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
-            stats={STAT_MAGIC: (99, 100 * xp_for_level(99))}, player_index=1,
+            stats={STAT_MAGIC: (99, 100 * xp_for_level(99))}, slot_id=1,
             cur_x=3100, cur_z=3600, cur_level=0,
             varps=Mock(flush_changed=lambda: (), get_varp=lambda key: self.varps.get(key, 0),
                        set_varp=self.varps.__setitem__, get_varbit=lambda _: 0),
         )
         self.target = SimpleNamespace(
-            cur_x=3107, cur_z=3600, size=2, level=0, index=7, type_id=1,
+            cur_x=3107, cur_z=3600, size=2, level=0, slot_id=7, type_id=1,
             hp=200, dead=False, spawn_generation=4, levels=None,
         )
 

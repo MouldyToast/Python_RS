@@ -18,7 +18,7 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 
 
 def world():
-    player = SimpleNamespace(username="guest", player_index=1, logged_in=True,
+    player = SimpleNamespace(username="guest", slot_id=1, logged_in=True,
                              fully_ready=True, writer=Mock(), cur_level=0)
     bus = EventBus()
     backend = Mock()
@@ -101,7 +101,7 @@ class InstanceLifecycleTest(TestCase):
         _, second, _ = b.create(other, "kbd", KbdInstanceScript.build_spec(), 10)
         npc, = a.npcs_for_instance(first.id)
         foreign, = b.npcs_for_instance(second.id)
-        self.assertEqual(npc.index, foreign.index)
+        self.assertEqual(npc.slot_id, foreign.slot_id)
         for target in (npc, foreign):
             InstanceNpcDamageContributor(a).on_player_damage_npc(target, player, 7)
         self.assertEqual(first.damage_contributions.total_damage(), 7)
@@ -112,11 +112,11 @@ class InstanceLifecycleTest(TestCase):
         a.event_bus.publish_unbound("controller_main", tick=11)
         self.assertEqual(events, ["a"])
         replacement = a.create_server_owned("kbd", KbdInstanceScript.build_spec())
-        a.npc_world.npcs[npc.index] = foreign
+        a.npc_world.npcs[npc.slot_id] = foreign
         a.attach_npc(replacement.id, foreign)
         a.destroy(first)
         a.npc_world.despawn(npc, 20)
-        self.assertIs(a.npc_world.get(npc.index), foreign)
+        self.assertIs(a.npc_world.get(npc.slot_id), foreign)
         self.assertEqual(a.instance_for_npc(foreign), replacement.id)
 
     def test_reused_login_slot_is_untouched(self):

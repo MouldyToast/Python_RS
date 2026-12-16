@@ -30,7 +30,7 @@ class InteractionDispatcher:
         self.npc_world = npc_world
         self.ground_objs = ground_objs
         self.send_message = send_message or (lambda s, t: None)
-        self.players = players   # {player_index: session} — OPPLAYERT
+        self.players = players   # {slot_id: session} — OPPLAYERT
         self.bus = None  # set by GameServer after construction
         # Multiloc resolution table — built at startup by
         # build_multiloc_table(). Maps base loc_id → resolution info.
@@ -83,7 +83,7 @@ class InteractionDispatcher:
             info["npc"] = npc
             logger.info(
                 f"[{session.username}] {packet_name} {npc.name} "
-                f"(npc {npc.type_id}, slot {npc.index}) — component "
+                f"(npc {npc.type_id}, slot {npc.slot_id}) — component "
                 f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
             handled = False
             if self.bus is not None:
@@ -207,11 +207,11 @@ class InteractionDispatcher:
             bus_kwargs={"npc": npc, "info": info}, target_npc=npc, is_pathing=True,
             target_x=npc.cur_x, target_z=npc.cur_z, target_w=npc.size, target_l=npc.size,
             has_op_trigger=False, has_ap_trigger=True,
-            target_is_present=lambda: self.npc_world.get(npc.index) is npc,
+            target_is_present=lambda: self.npc_world.get(npc.slot_id) is npc,
         )
         set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
                   shape=_NPC_REACH_SHAPE, client_request=True)
-        session.player_info_state.set_face_entity(npc.index)
+        session.player_info_state.set_face_entity(npc.slot_id)
 
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""
@@ -225,7 +225,7 @@ class InteractionDispatcher:
         op_text = (npc.defn.ops.get(op) if npc.defn else None) or f"op{op}"
         logger.info(
             f"[{session.username}] OPNPC{op} {npc.name} "
-            f"(npc {npc.type_id}, slot {npc.index}) — {op_text} "
+            f"(npc {npc.type_id}, slot {npc.slot_id}) — {op_text} "
             f"@ ({npc.cur_x},{npc.cur_z})"
             + (f" subop={info['subop']}" if info["subop"] else "")
         )
@@ -272,7 +272,7 @@ class InteractionDispatcher:
         set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
                   shape=_NPC_REACH_SHAPE, client_request=True)
 
-        session.player_info_state.set_face_entity(npc.index)
+        session.player_info_state.set_face_entity(npc.slot_id)
         logger.info(f"[{session.username}]   ↳ interaction stored "
                     f"(pathing, {bus_event}, ap={has_approach_trigger})")
 

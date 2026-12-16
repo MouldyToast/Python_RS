@@ -32,7 +32,7 @@ class NpcVenomTests(unittest.TestCase):
     def test_last_shot_uses_its_fired_snapshot_and_venom_keeps_its_schedule(self):
         self.player.worn = [None] * 14
         self.player.combat.pending_hits.append(PendingHit(
-            self.npc.index, 3, 1, venom_target=(self.npc, self.npc.spawn_generation)))
+            self.npc.slot_id, 3, 1, venom_target=(self.npc, self.npc.spawn_generation)))
         with patch("api.combat.hit.npc_hit_processor._synth_sound"):
             apply_pending_hits(self.server, self.npc_combat, self.durations, self.player,
                                self.player.combat, 100, toxins=self.toxins)
@@ -62,8 +62,8 @@ class NpcVenomTests(unittest.TestCase):
         self.assertFalse(self.toxins.try_blowpipe_venom(self.npc, self.player, 100))
         self.roll.return_value = 0
         self.player.combat.pending_hits.extend([
-            PendingHit(self.npc.index, 0, 1, venom_target=(self.npc, self.npc.spawn_generation)),
-            PendingHit(self.npc.index, 1, 1, venom_target=(self.npc, self.npc.spawn_generation - 1)),
+            PendingHit(self.npc.slot_id, 0, 1, venom_target=(self.npc, self.npc.spawn_generation)),
+            PendingHit(self.npc.slot_id, 1, 1, venom_target=(self.npc, self.npc.spawn_generation - 1)),
         ])
         with patch("api.combat.hit.npc_hit_processor._synth_sound"):
             apply_pending_hits(self.server, self.npc_combat, self.durations, self.player,
@@ -83,6 +83,6 @@ class NpcVenomTests(unittest.TestCase):
         self.assertEqual(self.npc.hitsplats, [(NPC_GREEN_HITMARK, 6, 0)])
         self.pulse(131)
         self.pulse(132)
-        self.assertIsNone(self.world.get(self.npc.index))
+        self.assertIsNone(self.world.get(self.npc.slot_id))
         self.server.bus.publish_unbound.assert_called_once_with(
             "npc_death", npc=self.npc, killer_session=None)

@@ -76,7 +76,7 @@ class PlayerPostTickProcess:
             # never satisfy a root distance check), cur ashore.
             pi._root_x, pi._root_z, _ = root_position(session)
             self.player_registry.update_position(
-                session.player_index, session.cur_level,
+                session.slot_id, session.cur_level,
                 session.cur_x, session.cur_z)
             # SL6a: per-observer boat selection — AFTER
             # integrate_boats (game cycle: poses are post-step),

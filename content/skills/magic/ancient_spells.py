@@ -286,7 +286,7 @@ class AncientSpellAttack(SpellAttack):
             total_damage += damage
             landed += 1
             if self.impact is not None:
-                _send_npc_spotanim(session, npc.index, self.impact,
+                _send_npc_spotanim(session, npc.slot_id, self.impact,
                                    height=_IMPACT_HEIGHT,
                                    delay=client_delay)
             if primary and self.hit_sound is not None:
@@ -322,7 +322,7 @@ class AncientSpellAttack(SpellAttack):
         # distance=5 over-fetches so large NPCs whose SW tile sits
         # outside the 3x3 still get the footprint-overlap test.
         for npc in world.npcs_in_range(tx, tz, target.level, distance=5):
-            if npc.index == target.index or npc.dead:
+            if npc.slot_id == target.slot_id or npc.dead:
                 continue
             if npc_combat.get(npc.type_id) is None:
                 continue            # not attackable — no combat defs
@@ -344,7 +344,7 @@ class AncientSpellAttack(SpellAttack):
                                         sound_radius=_CAST_SOUND_RADIUS)
         else:
             # secondaries: splash graphic only — no per-target sound
-            _send_npc_spotanim(session, npc.index,
+            _send_npc_spotanim(session, npc.slot_id,
                                SPOT_FAILEDSPELL_IMPACT,
                                height=_SPLASH_HEIGHT, delay=client_delay)
 
@@ -382,7 +382,7 @@ class AncientSpellAttack(SpellAttack):
             # NPC→player poison in player_poison.py). Stub per the
             # handoff — lands with the npc-poison sitting.
             logger.debug(f"ancient_spells: smoke poison stub "
-                         f"({self.effect_arg} dmg, npc {npc.index})")
+                         f"({self.effect_arg} dmg, npc {npc.slot_id})")
 
     def _heal(self, session, damage):
         heal = damage * self.effect_arg // 100

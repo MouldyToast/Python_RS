@@ -33,7 +33,7 @@ class VenatorBowTests(unittest.TestCase):
         )
         self.player = SimpleNamespace(
             worn=[None] * 14, combat=CombatState(), cur_x=3200, cur_z=3200, cur_level=0,
-            username="Archer", player_index=3, invs={},
+            username="Archer", slot_id=3, invs={},
             varps=Mock(get_varp=Mock(return_value=1)),
         )
         self.player.worn[13] = (892, 10)
@@ -52,7 +52,7 @@ class VenatorBowTests(unittest.TestCase):
     @staticmethod
     def npc(index, max_hit, x, z, *, size=1, level=0):
         return SimpleNamespace(
-            index=index, name="Target", type_id=max_hit, size=size, cur_x=x, cur_z=z, level=level,
+            slot_id=index, name="Target", type_id=max_hit, size=size, cur_x=x, cur_z=z, level=level,
             hp=100, max_hp=100, dead=False, spawn_generation=2, retaliate_queue=[],
             last_combat=0, defn=SimpleNamespace(ops={2: "Attack"}),
         )

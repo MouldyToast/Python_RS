@@ -19,7 +19,7 @@ class OsmumtensFangTests(unittest.TestCase):
 
     def setUp(self):
         self.player = SimpleNamespace(username="test", cur_x=3222, cur_z=3218, cur_level=0,
-                                      worn=[None] * 14, combat=CombatState(), player_index=1)
+                                      worn=[None] * 14, combat=CombatState(), slot_id=1)
 
     def test_exact_names_include_the_lms_copy_and_exclude_the_kit(self):
         for obj_id in (26219, 27246, 33174):

@@ -55,8 +55,8 @@ class CrossbowSpecial:
         else:
             _area_sound_at(session, self.sound, self.sound_radius, delay=self.sound_delay)
         _send_proj_anim(session, self.projectile, self.trajectory, 75,
-                        -(session.player_index + 1), session.cur_x, session.cur_z,
-                        npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
+                        -(session.slot_id + 1), session.cur_x, session.cur_z,
+                        npc.slot_id + 1, npc.cur_x, npc.cur_z, npc.level)
         spend_quiver_shot(session, npc, WEARPOS_QUIVER)
 
         max_hit = getattr(npc_combat, "_pvn_ranged_max_hit", None)
@@ -94,13 +94,13 @@ class CrossbowSpecial:
         # The same-plane special hits use two ticks plus NPC processing order.
         hit_delay = 3
         state.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index,
+            target_index=npc.slot_id, damage=damage, delay=hit_delay,
+            hit_type=HitType.RANGED, source_index=session.slot_id,
             on_land=on_land, poison_severity=bolt.poison_severity,
             target_life=(npc, npc.spawn_generation),
         ))
-        npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-        state.engaged_npcs.add(npc.index)
-        npc.aggressive_player = session.player_index
+        npc.retaliate_queue.append((session.slot_id, tick + hit_delay))
+        state.engaged_npcs.add(npc.slot_id)
+        npc.aggressive_player = session.slot_id
         npc.last_combat = max(npc.last_combat, tick)
         return True

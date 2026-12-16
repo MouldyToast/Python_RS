@@ -34,13 +34,13 @@ class TumekensShadowTests(unittest.TestCase):
         shadow.TumekensShadowChargingPlugin().startup(script_context(bus), self.server)
         shadow.TumekensShadowWeaponsPlugin().startup(script_context(bus), self.server)
         self.player = SimpleNamespace(
-            player_index=1, username="Mage", hp=99, cur_x=3210, cur_z=3200, cur_level=0,
+            slot_id=1, username="Mage", hp=99, cur_x=3210, cur_z=3200, cur_level=0,
             combat=CombatState(), worn=[None] * 14, stats={STAT_MAGIC: (99, 0)},
             varps=Mock(get_varp=lambda key: 3 if key == 43 else 0, get_varbit=Mock(return_value=1)),
             obj_charges={shadow.VAROBJ: 1},
         )
         self.player.worn[WEARPOS_RIGHTHAND] = (shadow.TUMEKENS_SHADOW, 1)
-        self.npc = SimpleNamespace(cur_x=3201, cur_z=3200, size=3, level=0, index=7,
+        self.npc = SimpleNamespace(cur_x=3201, cur_z=3200, size=3, level=0, slot_id=7,
                                    hp=50, dead=False, spawn_generation=4)
 
     def test_last_charge_dispatches_with_fixed_origin_and_queues_impact(self):

@@ -94,7 +94,7 @@ def decode_npc_spawn_file(data, mx, mz):
 
 @dataclass
 class Npc(PathingEntity):
-    index: int                  # world slot (1..65534)
+    slot_id: int = field()      # Require the inherited slot as the first spawn argument.
     type_id: int                # dump.npc id
     defn: object                # EntityDef from entity_defs (may be None)
     spawn_x: int
@@ -166,7 +166,7 @@ class Npc(PathingEntity):
     last_attack: int = 0            # varn.lastattack - tick when this NPC
                                     # last swung at a player
     # R4 - retaliate queue (moved from CombatState to NPC entity)
-    # Each entry: (player_index, fire_tick). OpenRune: Npc.queue("queue.com_retaliate_player", delay)
+    # Each entry: (slot_id, fire_tick). OpenRune: Npc.queue("queue.com_retaliate_player", delay)
     retaliate_queue: list = field(default_factory=list)
     # Per-instance mutable stat levels - lazily initialized on first
     # drain from the immutable NpcCombatDefs base values. None means
@@ -198,9 +198,9 @@ class Npc(PathingEntity):
         return self._uid
 
     def assign_uid(self) -> None:
-        if self.index == -1:
+        if not self.is_slot_assigned:
             raise RuntimeError("NPC slot must be assigned before uid")
-        self._uid = NpcUid.from_slot(self.index, self.type_id)
+        self._uid = NpcUid.from_slot(self.slot_id, self.type_id)
 
     def clear_uid(self) -> None:
         self._uid = NpcUid.NULL
@@ -357,9 +357,8 @@ def _npcs_in_range(npcs, zone_index, x, z, level, distance):
                     continue
                 if (abs(npc.cur_x - x) <= distance
                         and abs(npc.cur_z - z) <= distance):
-                    out.append(npc)
-    out.sort(key=lambda n: n.index)
-    return out
+                    out.append(idx)
+    return [npcs[idx] for idx in sorted(out)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,7 +394,7 @@ class NpcUpdateSnapshot:
     def __init__(self, npcs, zone_index):
         self._npcs = {
             idx: NpcUpdate(
-                index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
+                index=npc.slot_id, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
                 combat_face_target=npc.combat_face_target,
@@ -467,7 +466,7 @@ class NpcWorld:
             logger.warning("NPC index space exhausted")
             return 0
         defn = self.entity_defs.npcs.get(npc_id) if self.entity_defs else None
-        npc = Npc(index=self._next_index, type_id=npc_id, defn=defn,
+        npc = Npc(slot_id=self._next_index, type_id=npc_id, defn=defn,
                   spawn_x=x, spawn_z=z, level=level)
         # Apply binary-cache-derived movement data
         npc_type = self.npc_types.get(npc_id)
@@ -482,7 +481,7 @@ class NpcWorld:
             if npc_type is not None and npc_type.turn_speed == 0 and npc.wander_radius == 0:
                 npc.set_face_angle(face_direction)
         self._next_index += 1
-        self.npcs[npc.index] = npc
+        self.npcs[npc.slot_id] = npc
         self._zone_add(npc)
         return 1
 
@@ -519,14 +518,14 @@ class NpcWorld:
     def _zone_add(self, npc):
         self._zone_index.setdefault(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).add(npc.index)
+        ).add(npc.slot_id)
 
     def _zone_move(self, npc, old_x, old_z):
         old_key = self._zone_key(old_x, old_z, npc.level)
         new_key = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
         if old_key != new_key:
-            self._zone_index.get(old_key, set()).discard(npc.index)
-            self._zone_index.setdefault(new_key, set()).add(npc.index)
+            self._zone_index.get(old_key, set()).discard(npc.slot_id)
+            self._zone_index.setdefault(new_key, set()).add(npc.slot_id)
 
     def npcs_in_range(self, x, z, level, distance=15):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
@@ -547,12 +546,12 @@ class NpcWorld:
     # ------------------------------------------------------------------
     def despawn(self, npc, respawn_ticks):
         # A kill hook may already have released the room and this slot.
-        if self.get(npc.index) is not npc:
+        if self.get(npc.slot_id) is not npc:
             return
         self._zone_index.get(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
+        ).discard(npc.slot_id)
+        self.npcs.pop(npc.slot_id, None)
         npc.hidden = True
         self._respawn_queue.append((npc, self.tick + respawn_ticks))
 
@@ -563,13 +562,13 @@ class NpcWorld:
         respawn into freed coordinate space).  Used by instance
         teardown (Wave 3+)."""
         if self.on_delete is not None:
-            self.on_delete(npc.index)
+            self.on_delete(npc.slot_id)
         self._zone_index.get(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
+        ).discard(npc.slot_id)
+        self.npcs.pop(npc.slot_id, None)
         self._respawn_queue = [e for e in self._respawn_queue
-                               if e[0].index != npc.index]
+                               if e[0].slot_id != npc.slot_id]
 
     def _process_respawns(self):
         if not self._respawn_queue:
@@ -602,7 +601,7 @@ class NpcWorld:
             npc.last_direction = DEFAULT_ADD_DIRECTION
                                         # respawn facing south (no per-type
                                         # respawnDir from the cache yet)
-            self.npcs[npc.index] = npc
+            self.npcs[npc.slot_id] = npc
             self._zone_add(npc)
 
     def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):
@@ -668,18 +667,18 @@ class NpcWorld:
         self._process_respawns()
         # A resumed script can remove itself or a later NPC.
         for npc in tuple(self.npcs.values()):
-            if self.get(npc.index) is not npc:
+            if self.get(npc.slot_id) is not npc:
                 continue
             npc.processed_map_clock = self.tick
             if npc.can_process and npc.active_coroutine is not None:
                 try:
                     advance_active_coroutine(npc)
                 except Exception:
-                    if self.get(npc.index) is npc:
+                    if self.get(npc.slot_id) is npc:
                         self.delete(npc)
-                    logger.exception("Error resuming NPC %s", npc.index)
+                    logger.exception("Error resuming NPC %s", npc.slot_id)
                     continue
-                if self.get(npc.index) is not npc:
+                if self.get(npc.slot_id) is not npc:
                     continue
             if not npc.can_process:
                 continue

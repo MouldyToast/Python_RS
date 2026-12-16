@@ -38,7 +38,7 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
         session, npc, (shot,), shot.travel_graphic or travel or 205, distance, distance,
     ))
     _broadcast_proj_anim(session, projectile, target=npc)
-    _send_npc_spotanim(session, npc.index, spec.target_spotanim_id, height=177, delay=projectile.end_time)
+    _send_npc_spotanim(session, npc.slot_id, spec.target_spotanim_id, height=177, delay=projectile.end_time)
     spend_quiver_shot(session, npc, WEARPOS_QUIVER)
 
     defs = npc_combat.get(npc.type_id)

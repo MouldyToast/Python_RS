@@ -29,7 +29,7 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
         self.varps = {43: 0, 300: 1000, 301: 1}
         self.player = SimpleNamespace(
             username="test", worn=[None] * 14, combat=CombatState(),
-            cur_x=3200, cur_z=3205, cur_level=0, player_index=3,
+            cur_x=3200, cur_z=3205, cur_level=0, slot_id=3,
             hp=30, max_hp=99,
             stats={
                 STAT_ATTACK: (99, 0), STAT_STRENGTH: (99, 0),

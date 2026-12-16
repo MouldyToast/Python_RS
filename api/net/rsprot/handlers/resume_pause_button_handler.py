@@ -9,7 +9,7 @@ class ResumePauseButtonHandler:
         active = getattr(player, "active_coroutine", None)
         if active is None or not active.is_awaiting(ResumePauseButtonInput):
             return False
-        if players.get(player.player_index) is not player or not player.logged_in:
+        if players.get(player.slot_id) is not player or not player.logged_in:
             return True
         interface, child, sub = message
         if not player.ui.contains_modal(interface):

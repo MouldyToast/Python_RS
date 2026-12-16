@@ -325,7 +325,7 @@ for (let i = 0; i < 2; i++) {
         world._spawn(2790, 3200, 3200, 0)
         npc = world.get(1)
         npc.hp = npc.max_hp = 10
-        session = SimpleNamespace(player_index=2, username="target", combat=CombatState())
+        session = SimpleNamespace(slot_id=2, username="target", combat=CombatState())
         defs = SimpleNamespace(get=lambda _: SimpleNamespace(attackrate=4))
         self.assertTrue(npc_force_engage(defs, session, npc, 0))
         observers = [NpcInfoState(64), NpcInfoState(64)]

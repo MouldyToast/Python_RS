@@ -215,7 +215,7 @@ class FishingPlugin(SkillPlugin):
         # the interaction. Return without keep_alive: the interaction
         # completes and the processor clears it.
         if (npc is None
-                or self.server.npc_world.get(npc.index) is not npc
+                or self.server.npc_world.get(npc.slot_id) is not npc
                 or npc.dead):
             return
 

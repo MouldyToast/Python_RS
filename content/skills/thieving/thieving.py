@@ -272,10 +272,10 @@ class ThievingStallsPlugin(SkillPlugin):
                     session.cur_x, session.cur_z,
                     npc.size, npc.size, 1, 1):
                 continue
-            npc.aggressive_player = session.player_index
+            npc.aggressive_player = session.slot_id
             npc.retaliate_queue.append(
-                (session.player_index, tick + 1))
-            st.engaged_npcs.add(npc.index)
+                (session.slot_id, tick + 1))
+            st.engaged_npcs.add(npc.slot_id)
             npc.say_text = (GUARD_SHOUT_DOG if "dog" in name
                             else GUARD_SHOUT)
             return
@@ -548,7 +548,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
         pocket = rp.node
         mes(session, f"You fail to pick the {name}'s pocket.")
         _play_npc_anim(st, npc, ANIM_NPC_PUNCH, ANIM_PRIO_ATTACK)
-        npc.face_index = session.player_index
+        npc.face_index = session.slot_id
         npc.say_text = self.rng.choice(pocket.say)
         _play_player_anim(session, st, ANIM_PLAYER_BLOCK, prio=0)
         _send_player_spotanim(session, SPOT_STUNNED,
@@ -559,7 +559,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
         # with the npc as the hitsplat source — Zenyte Hit(npc, dmg,
         # REGULAR) close enough for a self-inflicted penalty.
         st.incoming_hits.append(IncomingHit(
-            source_index=npc.index,
+            source_index=npc.slot_id,
             damage=self.rng.randint(*pocket.dmg),
             land_tick=tick + 1, hit_type=HitType.TYPELESS))
 

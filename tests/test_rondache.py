@@ -15,7 +15,7 @@ class RondacheTests(TestCase):
         self.varbits = {16438: 0}
         self.varps = {300: 650, 301: 1}
         self.session = SimpleNamespace(
-            cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
+            cur_x=3200, cur_z=3200, cur_level=0, slot_id=1,
             combat=CombatState(target_index=17, action_delay=999),
             worn=[None] * 14, stats={0: [80, 0]},
             varps=SimpleNamespace(get_varbit=lambda id: self.varbits.get(id, 0),
@@ -37,7 +37,7 @@ class RondacheTests(TestCase):
             self.assertEqual(effects.apply_rondache(self.session, 5), 5)
 
     def test_slam_bypasses_delay_and_lands_next_tick(self):
-        target = SimpleNamespace(index=17, type_id=100, dead=False, hp=70, cur_x=3201,
+        target = SimpleNamespace(slot_id=17, type_id=100, dead=False, hp=70, cur_x=3201,
                                  cur_z=3200, level=0, size=1, spawn_generation=1)
         stats = SimpleNamespace(defence_bonus=Mock(return_value=25))
         equipment = SimpleNamespace(stance_type_style=Mock(return_value=("slash", "accurate")))
@@ -74,7 +74,7 @@ class RondacheTests(TestCase):
 
     def test_failed_activation_keeps_charges(self):
         self.varbits[16438] = 9
-        target = SimpleNamespace(index=17, dead=False, hp=70, level=0, size=1, cur_x=3203, cur_z=3200)
+        target = SimpleNamespace(slot_id=17, dead=False, hp=70, level=0, size=1, cur_x=3203, cur_z=3200)
         server = SimpleNamespace(tick=50, npc_world=SimpleNamespace(get={17: target}.get, collision=None))
         with patch.object(rondache, "_msg") as message, patch.object(rondache, "in_multiway", return_value=True):
             rondache.activate(server, self.session)

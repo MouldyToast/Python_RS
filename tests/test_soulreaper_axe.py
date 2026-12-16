@@ -24,7 +24,7 @@ class SoulreaperAxeTests(TestCase):
     def setUp(self):
         self.varps = {43: 0, 300: 0, 301: 0}
         self.session = SimpleNamespace(
-            username="test", worn=[None] * 14, combat=CombatState(), player_index=1,
+            username="test", worn=[None] * 14, combat=CombatState(), slot_id=1,
             varps=Mock(get_varp=lambda key: self.varps.get(key, 0), set_varp=self.varps.__setitem__),
         )
 

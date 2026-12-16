@@ -23,10 +23,10 @@ class EnchantedBoltTests(unittest.TestCase):
         self.session = SimpleNamespace(
             hp=50, stats={STAT_RANGED: [99, 0], STAT_PRAYER: [20, 0]},
             varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
-            username="archer", player_index=0, cur_x=3200, cur_z=3200, worn=[None] * 14,
+            username="archer", slot_id=0, cur_x=3200, cur_z=3200, worn=[None] * 14,
         )
         self.npc = SimpleNamespace(
-            index=1, type_id=2854, hp=100, spawn_generation=1, dead=False,
+            slot_id=1, type_id=2854, hp=100, spawn_generation=1, dead=False,
             cur_x=3205, cur_z=3200, level=0, size=1, last_combat=0,
             retaliate_queue=[], name="Target",
         )
@@ -47,7 +47,7 @@ class EnchantedBoltTests(unittest.TestCase):
             patch.object(enchanted_bolts, "_get_base", return_value=21),
         ):
             self.assertEqual(self.roll(27192, accurate=False, damage=0).damage, 9)
-            graphic.assert_called_once_with(self.session, self.npc.index, 749)
+            graphic.assert_called_once_with(self.session, self.npc.slot_id, 749)
             sound.assert_called_once_with(self.session, 2918)
             self.assertEqual(self.roll(9237).damage, 4)  # Jade is PvP-only.
             self.assertEqual(self.roll(9239).damage, 4)  # Topaz is PvP-only.

@@ -82,8 +82,8 @@ def _generic_melee_spec(equipment, npc_combat, session, st, npc,
 
     # Queue hit (delay 1 — lands next tick)
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=1,
-        hit_type=HitType.MELEE, source_index=session.player_index))
+        target_index=npc.slot_id, damage=damage, delay=1,
+        hit_type=HitType.MELEE, source_index=session.slot_id))
 
     return True  # continue combat
 
@@ -140,9 +140,9 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
 
     # 5. NPC retaliation + defend anim
     # OpenRune queueCombatRetaliate (delay=1 — fires the tick the hit lands)
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + 1))
+    st.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
@@ -180,7 +180,7 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
 
     # 8. Target spotanim (on hit only)
     if target_spot is not None and damage > 0:
-        _send_npc_spotanim(session, npc.index, target_spot)
+        _send_npc_spotanim(session, npc.slot_id, target_spot)
 
     # 9. Impact sound (on hit only)
     if spec.impact_synth_id is not None and damage > 0:
@@ -208,8 +208,8 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
     _, style = equipment.stance_type_style(weapon_id, com_mode)
     add_combat_xp(session, style, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=delay,
-        hit_type=HitType.MELEE, source_index=session.player_index,
+        target_index=npc.slot_id, damage=damage, delay=delay,
+        hit_type=HitType.MELEE, source_index=session.slot_id,
         on_land=on_land))
 
 
@@ -269,9 +269,9 @@ def _spawn_ranged_proj(session, npc, travel, shot, offset=0):
     landing = shot.hit_delay(dist)
     end_time = shot.projectile_end(dist, landing) + offset
     _send_proj_anim(session, travel, cfg, end_time,
-                    -(session.player_index + 1),
+                    -(session.slot_id + 1),
                     session.cur_x, session.cur_z,
-                    npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
+                    npc.slot_id + 1, npc.cur_x, npc.cur_z, npc.level)
     return end_time, landing + 1
 
 
@@ -335,7 +335,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     # 8-9. target fx at impact (once, on any damaging hit)
     if any(rolled):
         if target_spot is not None:
-            _send_npc_spotanim(session, npc.index, target_spot,
+            _send_npc_spotanim(session, npc.slot_id, target_spot,
                                delay=end_time)
         if spec.impact_synth_id is not None:
             _synth_sound(session, spec.impact_synth_id, delay=end_time)
@@ -344,13 +344,13 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     for damage in rolled:
         add_ranged_xp(session, rstyle, min(damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
+            target_index=npc.slot_id, damage=damage, delay=hit_delay,
+            hit_type=HitType.RANGED, source_index=session.slot_id))
 
     # retaliation + defend anim (once)
-    npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
+    npc.retaliate_queue.append((session.slot_id, tick + hit_delay))
+    st.engaged_npcs.add(npc.slot_id)
+    npc.aggressive_player = session.slot_id
     npc.last_combat = max(npc.last_combat, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                    delay=end_time)

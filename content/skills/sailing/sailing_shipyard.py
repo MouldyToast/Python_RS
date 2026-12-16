@@ -1808,7 +1808,7 @@ def _repair_npc_current(session, npc, server):
     # NPC interaction processing already validates reach on the first click.
     # Confirm the same live target remains nearby when the quote commits.
     return (npc is None or
-            (server.npc_world.get(npc.index) is npc and not npc.dead
+            (server.npc_world.get(npc.slot_id) is npc and not npc.dead
              and npc.level == session.cur_level
              and max(abs(npc.cur_x - session.cur_x), abs(npc.cur_z - session.cur_z)) <= 5))
 

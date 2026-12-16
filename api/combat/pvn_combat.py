@@ -39,12 +39,12 @@ class PvNCombat:
         st = session.combat
         if spell is not None:
             st.cast_spell = spell.component & 0xFFFF
-        elif st.target_index != npc.index:
+        elif st.target_index != npc.slot_id:
             st.cast_spell = None
-        if st.target_index != npc.index:
-            st.target_index = npc.index
+        if st.target_index != npc.slot_id:
+            st.target_index = npc.slot_id
             _ensure_npc_hp(self.npc_combat, npc)
-            session.player_info_state.set_face_entity(npc.index)
+            session.player_info_state.set_face_entity(npc.slot_id)
 
         npc.last_targeted_tick = tick
         normalize = equipped_effects(self.equipment, session).normalize
@@ -64,7 +64,7 @@ class PvNCombat:
         if st.action_delay > tick:
             interaction.keep_alive(distance)
             return
-        session.player_info_state.set_face_entity(npc.index)
+        session.player_info_state.set_face_entity(npc.slot_id)
         if self.swing(session, npc, mode, tick) and spell is None:
             interaction.keep_alive(distance)
         else:

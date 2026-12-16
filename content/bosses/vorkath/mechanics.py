@@ -69,7 +69,7 @@ def _ground_projectile(
 def _hit(player, boss, damage, tick):
     # Controller callbacks already wait for the impact tick.
     player.combat.incoming_hits.append(
-        IncomingHit(boss.index, damage, tick, HitType.TYPELESS))
+        IncomingHit(boss.slot_id, damage, tick, HitType.TYPELESS))
 
 
 class VorkathSpecial:
@@ -216,7 +216,7 @@ class VorkathSpecial:
                 # ordinary retaliation attacks throughout the special.
                 add.drops_loot = False
                 add.movement_locked = True
-                add.target_index = self.player.player_index
+                add.target_index = self.player.slot_id
                 add.action_delay = freeze_until + 1
 
                 def chase():
@@ -225,14 +225,14 @@ class VorkathSpecial:
                         # instance death listener detach the defeated add.
                         finish()
                         return
-                    if not self.active() or npc_world.get(add.index) is not add:
+                    if not self.active() or npc_world.get(add.slot_id) is not add:
                         finish(add)
                         return
                     if (npc_bounds_distance(add, *_tile(self.player)) <= 1
                             or self._tick() >= freeze_until):
                         finish(add, explode=True)
                         return
-                    add.face_index = self.player.player_index
+                    add.face_index = self.player.slot_id
                     _npc_chase_step(self.manager, self.player, add, self._tick())
                     self.manager.schedule(1, chase)
 

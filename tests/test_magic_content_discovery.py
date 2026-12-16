@@ -58,7 +58,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         server.magic_rune_manager.attempt_cast.return_value.is_failure = False
         player = SimpleNamespace(combat=SimpleNamespace(action_delay=0, target_index=None),
                                  stats=[(99, 99)] * 24)
-        npc = SimpleNamespace(index=30, name="Test", hp=12, max_hp=12)
+        npc = SimpleNamespace(slot_id=30, name="Test", hp=12, max_hp=12)
         with (patch.object(magic, "_play_player_anim"), patch.object(magic, "_send_player_spotanim"),
               patch.object(magic, "_send_npc_spotanim") as npc_effect,
               patch.object(magic, "_synth_sound"), patch.object(magic, "_add_xp"),

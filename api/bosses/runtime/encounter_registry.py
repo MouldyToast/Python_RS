@@ -11,7 +11,7 @@ One instance per application injector. Two maps, as in the Kotlin:
 Adaptations:
 - OpenRune keys live encounters by NpcUid; our npc_world reuses the same
   Npc object (and slot index) across respawn, so encounters key on
-  npc.index and are removed at death (`remove`, wired into
+  npc.slot_id and are removed at death (`remove`, wired into
   combat_pvn._start_death - the mirror of their NpcStateEvents.Respawn
   reset). `of()` also recreates when the stored object identity changed.
 - OpenRune's `of()` falls back to `specs.values.first()` for an
@@ -46,7 +46,7 @@ class RegisteredSpec:
 class EncounterRegistry:
     def __init__(self):
         self._specs: Dict[int, RegisteredSpec] = {}
-        self._encounters: Dict[int, Any] = {}   # npc.index -> BossEncounter
+        self._encounters: Dict[int, Any] = {}   # npc.slot_id -> BossEncounter
 
     # -- registration (startup) ------------------------------------------
 
@@ -73,14 +73,14 @@ class EncounterRegistry:
         """Kotlin: of(npc) with getOrPut. Lazy per-NPC live state; recreated
         after `remove` (death) or if the world slot was reassigned."""
         from api.bosses.runtime.boss_encounter import BossEncounter
-        enc = self._encounters.get(npc.index)
+        enc = self._encounters.get(npc.slot_id)
         if enc is None or enc.npc is not npc:
             enc = BossEncounter(npc, entry.spec)
-            self._encounters[npc.index] = enc
+            self._encounters[npc.slot_id] = enc
         return enc
 
     def current(self, npc):
-        encounter = self._encounters.get(npc.index)
+        encounter = self._encounters.get(npc.slot_id)
         if encounter is not None and encounter.npc is npc:
             return encounter
         return None
@@ -92,7 +92,7 @@ class EncounterRegistry:
 
     def remove_current(self, encounter):
         """Remove the encounter only while it owns its NPC slot."""
-        index = encounter.npc.index
+        index = encounter.npc.slot_id
         if self._encounters.get(index) is encounter:
             self._encounters.pop(index)
 

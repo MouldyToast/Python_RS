@@ -1096,7 +1096,7 @@ class HunterPlugin(PluginScript):
             prey = self._candidate(trap, npc)
             if prey is None:
                 continue
-            if npc.dead or npc.index in self._engaged:
+            if npc.dead or npc.slot_id in self._engaged:
                 continue
             if npc.target_index is not None:
                 continue            # busy fighting someone
@@ -1109,11 +1109,11 @@ class HunterPlugin(PluginScript):
                                          prey.d.never_fail,
                                          prey.d.rate))
             trap.state = "processing"
-            trap.engagement = {"npc": npc.index, "prey": prey,
+            trap.engagement = {"npc": npc.slot_id, "prey": prey,
                                "success": success, "phase": "walk",
                                "start": tick, "blocked": 0,
                                "despawned": False}
-            self._engaged[npc.index] = trap
+            self._engaged[npc.slot_id] = trap
             return                  # one prey per trap
 
     def _candidate(self, trap, npc):
@@ -1206,7 +1206,7 @@ class HunterPlugin(PluginScript):
             # the salamander vanishes as it touches the net.
             if eng["success"]:
                 trap.prey = prey
-                self._engaged.pop(npc.index, None)
+                self._engaged.pop(npc.slot_id, None)
                 self.server.npc_world.despawn(
                     npc, hd.PREY_RESPAWN_TICKS)
                 eng["despawned"] = True
@@ -1244,14 +1244,14 @@ class HunterPlugin(PluginScript):
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, trapping)])
                 nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
+                self._engaged.pop(npc.slot_id, None)
                 trap.prey = prey
             elif style == "deadfall":
                 falling = self._falling_id(npc, trap, prey)
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, falling)])
                 nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
+                self._engaged.pop(npc.slot_id, None)
                 trap.prey = prey
             else:                   # net — prey vanished at the dive
                 ax, az = trap.collapse_anchor
@@ -1532,10 +1532,10 @@ class HunterPlugin(PluginScript):
             return
         # Re-teasing: release the previous beast.
         old = getattr(session, "_hunter_teased", None)
-        if old is not None and old != npc.index:
+        if old is not None and old != npc.slot_id:
             prev = nw.get(old)
             if prev is not None and prev.target_index == \
-                    session.player_index:
+                    session.slot_id:
                 prev.target_index = None
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
@@ -1544,8 +1544,8 @@ class HunterPlugin(PluginScript):
         npc.anim_id = hd.ANIM_BEAST_TEASE
         npc.anim_delay = 0
         _synth_sound(session, hd.PIT_TEASE_SYNTH)
-        session._hunter_teased = npc.index
-        npc.target_index = session.player_index
+        session._hunter_teased = npc.slot_id
+        npc.target_index = session.slot_id
         session.combat.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
 
     def _beast_follow(self, session, trap):
@@ -1581,14 +1581,14 @@ class HunterPlugin(PluginScript):
         if max(abs(npc.cur_x - edge[0]),
                abs(npc.cur_z - edge[1])) > hd.MAX_FOLLOW_DISTANCE:
             return
-        if self._beast_last_pit.get(npc.index) == (ax, az):
+        if self._beast_last_pit.get(npc.slot_id) == (ax, az):
             _mes(session, hd.MSG_SAME_PIT_FMT.format(
                 name=self._pitprey_by_npc[npc.type_id].name
                 .split()[-1]))
             return
         npc.target_index = None                 # combat.reset()
         session._hunter_pursuit = {
-            "npc": npc.index, "trap": trap, "phase": "approach",
+            "npc": npc.slot_id, "trap": trap, "phase": "approach",
             "edge": edge, "t0": self.server.tick, "dir": None}
 
     def _process_pursuit(self, session, tick):
@@ -1603,7 +1603,7 @@ class HunterPlugin(PluginScript):
         def _abort(retarget=True):
             session._hunter_pursuit = None
             if retarget and npc is not None and not npc.dead:
-                npc.target_index = session.player_index
+                npc.target_index = session.slot_id
 
         if npc is None or npc.dead:
             _abort(retarget=False)
@@ -1667,7 +1667,7 @@ class HunterPlugin(PluginScript):
             if dt >= 4:
                 _synth_sound(session, hd.PIT_GROWL_SYNTH)
                 nw.despawn(npc, hd.BEAST_RESPAWN_TICKS)
-                self._beast_last_pit.pop(npc.index, None)
+                self._beast_last_pit.pop(npc.slot_id, None)
                 session._hunter_teased = None
                 session._hunter_pursuit = None
                 if trap.state != "removed":
@@ -1694,11 +1694,11 @@ class HunterPlugin(PluginScript):
                     nw.step_npc(npc, sx, sz)
                 return
             if dt >= 3:
-                self._beast_last_pit[npc.index] = (trap.x, trap.z)
+                self._beast_last_pit[npc.slot_id] = (trap.x, trap.z)
                 session._hunter_pursuit = None
                 if trap.state == "processing":
                     trap.state = "active"
-                npc.target_index = session.player_index
+                npc.target_index = session.slot_id
             return
 
     def _beast_leap_start(self, session, npc, rp, d):

@@ -71,14 +71,19 @@ from engine.game.entity.player.player_uid import PlayerUid
 
 
 @dataclass
-class Player(PathingEntity):
+class _PlayerIdentity:
+    # Dataclasses collect fields in reverse MRO. Keep the positional name
+    # before the inherited slot without declaring a second slot on Player.
+    username: str = ""
+    uuid: int | None = field(default=None, init=False, compare=False)
+
+
+@dataclass
+class Player(PathingEntity, _PlayerIdentity):
     """Pure entity state — everything that IS the player rather than
     the connection carrying them. Field declarations, defaults, and
     comments moved verbatim from PlayerSession (Phase 6)."""
 
-    username: str = ""            # account identity; also the save-file key
-    player_index: int = -1        # slot; rsmod Player.slotId (-1 = unallocated;
-                                  # assigned by allocate_player_index at login)
     spawn_x: int = 3222
     spawn_z: int = 3218
     spawn_level: int = 0
@@ -124,7 +129,6 @@ class Player(PathingEntity):
     _route: object = None            # deque of waypoints (movement.py)
     alchemy_pending: object = None   # alchemy.py cast-in-progress
     pending_count_input: object = None  # dialog resume callback
-    uuid: int | None = field(default=None, init=False, compare=False)
     _uid: PlayerUid = field(default=PlayerUid.NULL, init=False, repr=False, compare=False)
     pending_shutdown: bool = field(default=False, init=False, compare=False)
     regen_clock: object = None       # combat_nvp health-regen countdown
@@ -143,11 +147,11 @@ class Player(PathingEntity):
         return self._uid
 
     def assign_uid(self) -> None:
-        if self.player_index == -1:
+        if not self.is_slot_assigned:
             raise RuntimeError("Player slot must be assigned before uid")
         if self.uuid is None:
             raise RuntimeError("Player uuid must be set before uid")
-        self._uid = PlayerUid.from_slot(self.player_index, self.uuid)
+        self._uid = PlayerUid.from_slot(self.slot_id, self.uuid)
 
     def clear_uid(self) -> None:
         self._uid = PlayerUid.NULL

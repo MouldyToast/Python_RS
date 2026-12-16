@@ -215,8 +215,8 @@ class SpellAttackManager:
             proj,
             spotanim=travel_spot,
             end_time=client_delay,
-            source_index=-(session.player_index + 1),
-            target_index=target.index + 1,
+            source_index=-(session.slot_id + 1),
+            target_index=target.slot_id + 1,
             start_coord=(target.level, session.cur_x, session.cur_z),
             end_coord=(target.level, target.cur_x, target.cur_z),
         )
@@ -238,13 +238,13 @@ class SpellAttackManager:
         if retaliation_delay is None:
             retaliation_delay = hit_delay
         target.retaliate_queue.append(
-            (session.player_index, tick + retaliation_delay))
-        st.engaged_npcs.add(target.index)
+            (session.slot_id, tick + retaliation_delay))
+        st.engaged_npcs.add(target.slot_id)
         st.pending_hits.append(PendingHit(
-            target_index=target.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.MAGIC, source_index=session.player_index,
+            target_index=target.slot_id, damage=damage, delay=hit_delay,
+            hit_type=HitType.MAGIC, source_index=session.slot_id,
             on_land=on_land, target_life=target_life, splash=splash, defend_on_impact=defend_on_impact))
-        target.aggressive_player = session.player_index
+        target.aggressive_player = session.slot_id
         target.last_combat = max(target.last_combat, tick)
         if not defend_on_impact:
             defs = self.npc_combat.get(target.type_id)
@@ -270,7 +270,7 @@ class SpellAttackManager:
         if cast_sound is not None:
             _synth_sound(session, cast_sound)
         if hit_spot is not None:
-            _send_npc_spotanim(session, target.index, hit_spot,
+            _send_npc_spotanim(session, target.slot_id, hit_spot,
                                height=hit_spot_height, delay=client_delay)
         if hit_sound is not None:
             _synth_sound(session, hit_sound, delay=client_delay)
@@ -282,7 +282,7 @@ class SpellAttackManager:
         spotanim (height 124) + spellfail sound at client_delay."""
         if cast_sound is not None:
             _synth_sound(session, cast_sound)
-        _send_npc_spotanim(session, target.index, SPOT_FAILEDSPELL_IMPACT,
+        _send_npc_spotanim(session, target.slot_id, SPOT_FAILEDSPELL_IMPACT,
                            height=_SPLASH_HEIGHT, delay=client_delay)
         _synth_sound(session, SYNTH_SPELLFAIL, delay=client_delay)
 

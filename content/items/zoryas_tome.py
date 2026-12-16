@@ -137,9 +137,9 @@ class ZoryasTome(MagicWeapon):
         def resolve(caster, combat, npc, _damage, _tick):
             if not npc.dead:
                 if accurate:
-                    _send_npc_spotanim(caster, npc.index, impact)
+                    _send_npc_spotanim(caster, npc.slot_id, impact)
                 else:
-                    _send_npc_spotanim(caster, npc.index, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
+                    _send_npc_spotanim(caster, npc.slot_id, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
                     for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
                         _send_sound_area_to(observer, SYNTH_SPELLFAIL, npc.cur_x, npc.cur_z,
                                             npc.level, range_tiles=10)

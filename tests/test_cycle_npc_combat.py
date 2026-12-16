@@ -187,7 +187,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         bot = self.new_player(1900)
         bot.idle = 1
         bot.combat.engaged_npcs.add(1)
-        self.npc.target_index = bot.player_index
+        self.npc.target_index = bot.slot_id
         script = BotScript()
         script.server = SimpleNamespace(
             combat_system=self.combat, player_registry=Mock(), map_loader=None,

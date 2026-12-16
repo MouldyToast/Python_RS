@@ -82,8 +82,8 @@ class BlowpipeTests(unittest.TestCase):
         worn[13] = (11212, 1)
         values = {43: 1, 300: 1000, 301: 1}
         session = SimpleNamespace(worn=worn, username="test", cur_x=3200, cur_z=3200,
-                                  player_index=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__))
-        npc = SimpleNamespace(index=2, type_id=1, name="Target", size=1, level=0,
+                                  slot_id=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__))
+        npc = SimpleNamespace(slot_id=2, type_id=1, name="Target", size=1, level=0,
                               cur_x=3202, cur_z=3200, hp=50, last_combat=0, retaliate_queue=[])
         state = CombatState()
         defs = Mock()
@@ -132,9 +132,9 @@ class BlowpipeTests(unittest.TestCase):
         values = {43: 0, 300: 500, 301: 1}
         session = SimpleNamespace(
             worn=worn, username="test", cur_x=3200, cur_z=3200, cur_level=0,
-            player_index=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__),
+            slot_id=0, varps=Mock(get_varp=values.get, set_varp=values.__setitem__),
         )
-        npc = SimpleNamespace(index=2, type_id=1, name="Target", size=3, level=0,
+        npc = SimpleNamespace(slot_id=2, type_id=1, name="Target", size=3, level=0,
                               cur_x=3196, cur_z=3200, hp=50, last_combat=0,
                               spawn_generation=4, retaliate_queue=[])
         state = CombatState()

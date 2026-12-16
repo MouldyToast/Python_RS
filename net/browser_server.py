@@ -579,7 +579,7 @@ def resolve_npc_type(type_id, npc_types, varps):
 
 def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
-    position["serverId"] = getattr(session, "player_index", None)
+    position["serverId"] = getattr(session, "slot_id", None)
     position["combatLevel"] = getattr(session.player_info_state, "combat_level", 3)
     if observer is None:
         values = getattr(getattr(session, "varps", None), "varps", {})
@@ -834,7 +834,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 now = monotonic()
                 data["position"] = browser_player_position(session, now, game)
                 players = []
-                for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
+                for index in sorted(session.player_info_state._high_res_set - {session.slot_id}):
                     other = game._players.get(index)
                     if other is None or not other.logged_in or not other.fully_ready:
                         continue
@@ -925,7 +925,7 @@ def visible_browser_obj(session, game, uid, *, for_action=False):
 
 
 def visible_browser_player(session, game, index):
-    if type(index) is not int or index == session.player_index or index not in session.player_info_state._high_res_set:
+    if type(index) is not int or index == session.slot_id or index not in session.player_info_state._high_res_set:
         return None
     target = game._players.get(index)
     return target if target is not None and target.logged_in and target.fully_ready else None

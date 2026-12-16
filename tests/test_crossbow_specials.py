@@ -25,13 +25,13 @@ class CrossbowSpecialTests(unittest.TestCase):
     def setUp(self):
         self.values = {43: 1, 300: 1000, 301: 1}
         self.session = SimpleNamespace(
-            hp=50, stats={STAT_RANGED: [99, 0]}, username="archer", player_index=0,
+            hp=50, stats={STAT_RANGED: [99, 0]}, username="archer", slot_id=0,
             cur_x=3200, cur_z=3200, cur_level=0, worn=[None] * 14,
             varps=SimpleNamespace(get_varp=lambda key: self.values[key],
                                   set_varp=self.values.__setitem__, get_varbit=lambda _: 0),
         )
         self.npc = SimpleNamespace(
-            index=1, type_id=2854, hp=100, spawn_generation=1, dead=False,
+            slot_id=1, type_id=2854, hp=100, spawn_generation=1, dead=False,
             cur_x=3208, cur_z=3200, level=0, last_combat=0, retaliate_queue=[],
         )
         self.state = CombatState()

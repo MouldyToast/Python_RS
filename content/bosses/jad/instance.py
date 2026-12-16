@@ -221,7 +221,7 @@ class JadInstanceScript(InstanceScript):
             if npc is None:
                 logger.warning(f"jad: spawn failed type={type_id} wave={wave}")
             else:
-                state["alive"].add(npc.index)
+                state["alive"].add(npc.slot_id)
                 self._aggro(session, npc)
             # Advance rotation for non-alt NPCs (FightCaves.java:183-186)
             if type_id not in ALT_IDS:
@@ -241,7 +241,7 @@ class JadInstanceScript(InstanceScript):
         if session is None:
             return
 
-        state["alive"].discard(npc.index)
+        state["alive"].discard(npc.slot_id)
 
         # Tz-Kek splits into two level-22 halves where it died
         # (death tile is already in instance coords — raw spawn path)
@@ -250,7 +250,7 @@ class JadInstanceScript(InstanceScript):
                 half = self._spawn_at_instance_tile(
                     session, TZ_KEK_SPAWN, npc.cur_x + dx, npc.cur_z)
                 if half is not None:
-                    state["alive"].add(half.index)
+                    state["alive"].add(half.slot_id)
                     self._aggro(session, half)
             return                  # halves keep the wave alive
 

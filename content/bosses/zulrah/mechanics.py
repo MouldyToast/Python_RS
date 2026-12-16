@@ -92,9 +92,9 @@ class ZulrahFight:
         self.npc.face_index = -1
         self.run.encounter.invulnerable = True
         for hit in self.player.combat.pending_hits:
-            if hit.target_index == self.npc.index:
+            if hit.target_index == self.npc.slot_id:
                 hit.delay = max(hit.delay, 7)
-        if self.player.combat.target_index == self.npc.index:
+        if self.player.combat.target_index == self.npc.slot_id:
             self.player.combat.target_index = None
             self.player.combat.cast_spell = None
         interaction = self.player.interaction
@@ -108,7 +108,7 @@ class ZulrahFight:
         tile = self.region.to_instance(*POSITIONS[next_phase.place])
         self.manager.npc_world.telejump(npc, *tile)
         npc.anim_id = 5073
-        npc.face_index = self.player.player_index
+        npc.face_index = self.player.slot_id
         _synth_sound(self.player, 2496)
         self.run.schedule(3, lambda: self._clear_invulnerability(self.run))
 
@@ -120,7 +120,7 @@ class ZulrahFight:
         return style
 
     def face_player(self):
-        self.npc.face_index = self.player.player_index
+        self.npc.face_index = self.player.slot_id
 
     def venom_on_arrival(self, hit):
         if hit.damage > 0:
@@ -182,7 +182,7 @@ class ZulrahFight:
 
     def damage(self, amount):
         self.player.combat.incoming_hits.append(
-            IncomingHit(self.npc.index, amount, self.manager._tick(), HitType.TYPELESS)
+            IncomingHit(self.npc.slot_id, amount, self.manager._tick(), HitType.TYPELESS)
         )
 
     def spit(self, kind, coords):

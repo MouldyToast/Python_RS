@@ -23,9 +23,9 @@ class NpcCombatOwnershipTest(unittest.TestCase):
 
     def make_player(self, index):
         return SimpleNamespace(
-            player_index=index, username=f"player{index}",
+            slot_id=index, username=f"player{index}",
             cur_x=3200 + index, cur_z=3200, cur_level=0,
-            combat=CombatState(engaged_npcs={self.npc.index}),
+            combat=CombatState(engaged_npcs={self.npc.slot_id}),
             player_info_state=Mock(),
         )
 
@@ -40,7 +40,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         )
 
     def test_only_actual_target_can_drive_the_npc_swing(self):
-        self.npc.target_index = self.second.player_index
+        self.npc.target_index = self.second.slot_id
 
         with patch.object(combat_nvp, "_npc_swing") as swing:
             self.advance_attack(self.first, 100)
@@ -50,36 +50,36 @@ class NpcCombatOwnershipTest(unittest.TestCase):
                 None, self.second, self.second.combat, self.npc, self.defs, 100, None,
             )
 
-        self.assertNotIn(self.npc.index, self.first.combat.engaged_npcs)
+        self.assertNotIn(self.npc.slot_id, self.first.combat.engaged_npcs)
 
     def test_processing_a_non_target_preserves_another_players_due_retaliation(self):
-        self.npc.retaliate_queue = [(self.second.player_index, 100)]
+        self.npc.retaliate_queue = [(self.second.slot_id, 100)]
 
         self.advance_retaliation(self.first, 100)
         self.advance_attack(self.first, 100)
-        self.assertEqual(self.npc.retaliate_queue, [(self.second.player_index, 100)])
-        self.assertNotIn(self.npc.index, self.first.combat.engaged_npcs)
+        self.assertEqual(self.npc.retaliate_queue, [(self.second.slot_id, 100)])
+        self.assertNotIn(self.npc.slot_id, self.first.combat.engaged_npcs)
 
         self.advance_retaliation(self.second, 100)
         self.assertEqual(self.npc.retaliate_queue, [])
-        self.assertEqual(self.npc.target_index, self.second.player_index)
+        self.assertEqual(self.npc.target_index, self.second.slot_id)
         self.assertEqual(self.npc.action_delay, 102)
 
     def test_in_flight_retaliation_keeps_the_players_engagement(self):
-        self.npc.target_index = self.second.player_index
-        self.npc.retaliate_queue = [(self.first.player_index, 103)]
+        self.npc.target_index = self.second.slot_id
+        self.npc.retaliate_queue = [(self.first.slot_id, 103)]
         self.first.cur_level = 1
 
         self.advance_retaliation(self.first, 100)
         self.advance_attack(self.first, 100)
 
-        self.assertIn(self.npc.index, self.first.combat.engaged_npcs)
-        self.assertEqual(self.npc.target_index, self.second.player_index)
-        self.assertEqual(self.npc.retaliate_queue, [(self.first.player_index, 103)])
+        self.assertIn(self.npc.slot_id, self.first.combat.engaged_npcs)
+        self.assertEqual(self.npc.target_index, self.second.slot_id)
+        self.assertEqual(self.npc.retaliate_queue, [(self.first.slot_id, 103)])
 
     def test_escape_is_driven_by_the_player_that_triggered_it(self):
         self.defs.retreat_hp = self.npc.hp
-        self.npc.retaliate_queue = [(self.second.player_index, 100)]
+        self.npc.retaliate_queue = [(self.second.slot_id, 100)]
         self.advance_retaliation(self.second, 100)
         self.assertTrue(self.npc.escaping)
 
@@ -99,20 +99,20 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertEqual(self.npc.face_index, FACE_RESET)
 
     def test_login_and_other_players_logout_preserve_the_current_fight(self):
-        self.npc.target_index = self.second.player_index
-        self.npc.face_index = self.second.player_index
-        self.npc.attacking_player = self.second.player_index
-        self.npc.aggressive_player = self.first.player_index
+        self.npc.target_index = self.second.slot_id
+        self.npc.face_index = self.second.slot_id
+        self.npc.attacking_player = self.second.slot_id
+        self.npc.aggressive_player = self.first.slot_id
         self.npc.retaliate_queue = [(1, 101), (2, 103)]
 
         newcomer = SimpleNamespace(invs={}, player_info_state=Mock())
         CombatSystem.init_session(SimpleNamespace(server=self.server), newcomer)
-        self.assertEqual(self.npc.target_index, self.second.player_index)
+        self.assertEqual(self.npc.target_index, self.second.slot_id)
 
         combat_nvp.disengage_on_logout(self.npc_world, self.first)
-        self.assertEqual(self.npc.target_index, self.second.player_index)
-        self.assertEqual(self.npc.attacking_player, self.second.player_index)
-        self.assertEqual(self.npc.face_index, self.second.player_index)
+        self.assertEqual(self.npc.target_index, self.second.slot_id)
+        self.assertEqual(self.npc.attacking_player, self.second.slot_id)
+        self.assertEqual(self.npc.face_index, self.second.slot_id)
         self.assertEqual(self.npc.aggressive_player, -1)
         self.assertEqual(self.npc.retaliate_queue, [(2, 103)])
         self.assertFalse(self.first.combat.engaged_npcs)

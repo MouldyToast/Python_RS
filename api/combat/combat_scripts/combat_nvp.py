@@ -117,7 +117,7 @@ def process_retaliates(server, npc_combat, session, st, tick):
         pending = []
         for entry in npc.retaliate_queue:
             player_index, fire_tick = entry
-            if player_index == session.player_index and fire_tick <= tick:
+            if player_index == session.slot_id and fire_tick <= tick:
                 due.append(entry)
             else:
                 pending.append(entry)
@@ -132,7 +132,7 @@ def process_retaliates(server, npc_combat, session, st, tick):
                 continue
             defs = npc_combat.get(npc.type_id)
             # R4 — combatDefaultRetaliate: set attacking_player + action_delay
-            npc.attacking_player = session.player_index
+            npc.attacking_player = session.slot_id
             npc.action_delay = tick + defs.attackrate // 2
             # R4 — retaliate(): retreat check (HP <= param.retreat)
             if defs.retreat_hp > 0 and npc.hp <= defs.retreat_hp:
@@ -226,9 +226,9 @@ def process_player_retaliate(server, equipment, npc_combat,
                     f"handler for {npc.name} (npc {npc.type_id})")
         return
     _ensure_npc_hp(npc_combat, npc)
-    session.player_info_state.set_face_entity(npc.index)
+    session.player_info_state.set_face_entity(npc.slot_id)
     logger.info(f"[{session.username}] auto-retaliate → {npc.name} "
-                f"(slot {npc.index}, flinch {flinch}, "
+                f"(slot {npc.slot_id}, flinch {flinch}, "
                 f"next_swing=tick {st.action_delay})")
 
 _process_player_retaliate = process_player_retaliate
@@ -244,15 +244,15 @@ def _npc_engage(npc_combat, session, st, npc, defs, tick):
     already set by process_retaliates (combatDefaultRetaliate) before
     this is called."""
     _ensure_npc_hp(npc_combat, npc)
-    npc.target_index = session.player_index
+    npc.target_index = session.slot_id
     npc.escaping = False
     npc.escape_target_index = None
     npc.blocked_ticks = 0
     # action_delay already set by process_retaliates (R4)
     if not npc.no_face_target:
-        npc.face_index = session.player_index
-    st.engaged_npcs.add(npc.index)
-    logger.info(f"[{session.username}] {npc.name} (slot {npc.index}) "
+        npc.face_index = session.slot_id
+    st.engaged_npcs.add(npc.slot_id)
+    logger.info(f"[{session.username}] {npc.name} (slot {npc.slot_id}) "
                 f"retaliates: first swing tick {npc.action_delay}, "
                 f"rate {defs.attackrate}")
 
@@ -272,7 +272,7 @@ def npc_force_engage(npc_combat, session, npc, tick):
         logger.warning(f"npc_force_engage: no combat defs for "
                        f"npc {npc.type_id} — cannot aggro")
         return False
-    npc.attacking_player = session.player_index
+    npc.attacking_player = session.slot_id
     npc.action_delay = tick + defs.attackrate // 2   # flinch-style
     _npc_engage(npc_combat, session, st, npc, defs, tick)
     return True
@@ -289,7 +289,7 @@ def _npc_disengage(st, npc, face_reset=True):
     if face_reset:
         npc.face_index = FACE_RESET
     if st is not None:
-        st.engaged_npcs.discard(npc.index)
+        st.engaged_npcs.discard(npc.slot_id)
 
 
 def clear_npc_player_combat(npc, st, player_index):
@@ -297,7 +297,7 @@ def clear_npc_player_combat(npc, st, player_index):
     if npc.target_index == player_index or npc.escape_target_index == player_index:
         _npc_disengage(st, npc)
     elif st is not None:
-        st.engaged_npcs.discard(npc.index)
+        st.engaged_npcs.discard(npc.slot_id)
     if npc.attacking_player == player_index:
         npc.attacking_player = -1
     if npc.aggressive_player == player_index:
@@ -311,7 +311,7 @@ def disengage_on_logout(npc_world, session):
     """Clear references to the departing player before its slot can be reused."""
     st = getattr(session, "combat", None)
     for npc in npc_world.npcs.values():
-        clear_npc_player_combat(npc, st, session.player_index)
+        clear_npc_player_combat(npc, st, session.slot_id)
     if st is not None:
         st.engaged_npcs.clear()
 
@@ -321,10 +321,10 @@ def _npc_start_escape(session, st, npc):
     player, clamped to the spawn +/- NPC_MAX_RANGE box."""
     npc.target_index = None
     npc.escaping = True
-    npc.escape_target_index = session.player_index
+    npc.escape_target_index = session.slot_id
     npc.blocked_ticks = 0
     npc.face_index = FACE_RESET
-    st.engaged_npcs.add(npc.index)
+    st.engaged_npcs.add(npc.slot_id)
 
 
 # ------------------------------------------------------------------
@@ -344,13 +344,13 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc is None or npc.dead:
             st.engaged_npcs.discard(idx)
             continue
-        if npc.escaping and npc.escape_target_index == session.player_index:
+        if npc.escaping and npc.escape_target_index == session.slot_id:
             npc.last_targeted_tick = tick
             _npc_escape_step(server, session, st, npc, tick)
             continue
-        if npc.target_index != session.player_index:
+        if npc.target_index != session.slot_id:
             # Keep scanning while this player's projectile is in flight.
-            if any(owner == session.player_index for owner, _ in npc.retaliate_queue):
+            if any(owner == session.slot_id for owner, _ in npc.retaliate_queue):
                 npc.last_targeted_tick = tick
             else:
                 st.engaged_npcs.discard(idx)
@@ -381,7 +381,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             from api.areas.multiway import npc_in_multiway
             if (not npc_in_multiway(npc, session)
                     and st.aggressive_npc_index >= 0
-                    and st.aggressive_npc_index != npc.index):
+                    and st.aggressive_npc_index != npc.slot_id):
                 _npc_disengage(st, npc)
                 continue
         # Reach — the NPC (size x size) attacking the size-1 player:
@@ -576,13 +576,13 @@ def _npc_swing(equipment, session, st, npc, defs, tick, encounters):
         damage = 0
     # R3 — OpenRune NvPCombat.setAttackVars (before retaliate queue)
     npc.last_attack = tick
-    npc.attacking_player = session.player_index
+    npc.attacking_player = session.slot_id
     st.last_combat = tick
-    st.aggressive_npc_index = npc.index
+    st.aggressive_npc_index = npc.slot_id
     # rsmod NvPCombat: retaliation must be queued BEFORE the hit
-    st.player_retaliate_queue.append([npc.index, tick + 1])
+    st.player_retaliate_queue.append([npc.slot_id, tick + 1])
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, land_tick=tick + 1,
+        source_index=npc.slot_id, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
     _play_player_anim(session, st,
                            _player_block_anim(equipment, session),
@@ -623,7 +623,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
         cast_anim = SEQ_HUMAN_CASTSTRIKE
     _play_npc_anim(st, npc, cast_anim, ANIM_PRIO_ATTACK)
     if magic:
-        _send_npc_spotanim(session, npc.index, SPOT_WINDSTRIKE_CAST,
+        _send_npc_spotanim(session, npc.slot_id, SPOT_WINDSTRIKE_CAST,
                            height=SPOT_CAST_HEIGHT, delay=0)
         _synth_sound(session, SYNTH_WINDSTRIKE_CAST)
     else:
@@ -644,8 +644,8 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
         cfg,
         spotanim=travel,
         end_time=end_time,
-        source_index=npc.index + 1,
-        target_index=-(session.player_index + 1),
+        source_index=npc.slot_id + 1,
+        target_index=-(session.slot_id + 1),
         start_coord=(npc.level, npc.cur_x, npc.cur_z),
         end_coord=(npc.level, session.cur_x, session.cur_z),
     )
@@ -686,16 +686,16 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
         damage = 0
     # R3 — OpenRune NvPCombat.setAttackVars (before retaliate queue)
     npc.last_attack = tick
-    npc.attacking_player = session.player_index
+    npc.attacking_player = session.slot_id
     st.last_combat = tick
-    st.aggressive_npc_index = npc.index
+    st.aggressive_npc_index = npc.slot_id
     # rsmod NvPCombat: retaliation queued BEFORE the hit (delay=1
     # for melee; for projectiles rsmod also uses delay=1 — the
     # retaliate fires next tick, not at hit landing).
-    st.player_retaliate_queue.append([npc.index, tick + 1])
+    st.player_retaliate_queue.append([npc.slot_id, tick + 1])
     hit_type = HitType.MAGIC if magic else HitType.RANGED
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
+        source_index=npc.slot_id, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
 
     # Arrival FX at clientDelay (= endTime): defend anim, impact or

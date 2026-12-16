@@ -36,7 +36,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.player.combat.skill_anim_delay = 101
 
         self.spot = SimpleNamespace(
-            index=1, type_id=42, name="Fishing spot", size=1,
+            slot_id=1, type_id=42, name="Fishing spot", size=1,
             dead=False, level=0, cur_x=3201, cur_z=3200,
             defn=SimpleNamespace(ops={1: "Net", 3: "Bait"}),
         )
@@ -125,13 +125,13 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         payload = JagBuf()
         if op == 1:
             payload.p1_alt3(0)
-            payload.p2_alt3(self.spot.index)
+            payload.p2_alt3(self.spot.slot_id)
             payload.p1_alt1(0)
             prot = ClientProt.OPNPC1_V2
         else:
             payload.p1_alt1(0)
             payload.p1_alt3(0)
-            payload.p2_alt3(self.spot.index)
+            payload.p2_alt3(self.spot.slot_id)
             prot = ClientProt.OPNPC3_V2
         self.player.incoming_packets.append((prot[0], bytes(payload.data[:payload.pos])))
 

@@ -28,7 +28,7 @@ def projected_defence(npc, defs, previous_damage):
 def impact_effect(npc_combat, accurate):
     def on_land(session, npc, splats):
         if accurate:
-            _send_npc_spotanim(session, npc.index, 2731)
+            _send_npc_spotanim(session, npc.slot_id, 2731)
         defs = npc_combat.get(npc.type_id)
         amount = _drain(npc, defs) * sum(damage > 0 for damage in splats)
         if amount:

@@ -57,19 +57,19 @@ class PlayerLogoutProcess:
         for session in self._queue:
             session._logout_processed = True
             # Logout subscribers establish the coordinates to persist.
-            current = self._players.get(session.player_index)
+            current = self._players.get(session.slot_id)
             if current is None or current is session:
                 if self.bus is not None:
                     self.bus.publish_unbound("session_logout", session=session,
                                              players=self._players)
                 if self.saving_service is not None and session.fully_ready:
                     self.saving_service.save(session)
-            current = self._players.get(session.player_index)
+            current = self._players.get(session.slot_id)
             if current is session:
-                self._players.pop(session.player_index, None)
-                self.player_registry.unregister(session.player_index)
+                self._players.pop(session.slot_id, None)
+                self.player_registry.unregister(session.slot_id)
             elif current is None:
-                self.player_registry.unregister(session.player_index)
+                self.player_registry.unregister(session.slot_id)
             # else: slot reused by a live session — leave it alone
             try:
                 session.writer.close()
@@ -77,7 +77,7 @@ class PlayerLogoutProcess:
                 pass
             logger.info(
                 f"Player '{session.username}' removed (index="
-                f"{session.player_index}, reason="
+                f"{session.slot_id}, reason="
                 f"{getattr(session, '_logout_reason', '?')}, "
                 f"ticks_sent={getattr(session, 'ticks_sent', '?')})"
             )

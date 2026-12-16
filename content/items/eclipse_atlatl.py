@@ -20,7 +20,7 @@ def impact_effect(session, burns):
     full_set = has_full_set(session)
 
     def on_land(attacker, _state, target, _damage, tick):
-        _send_npc_spotanim(attacker, target.index, 2796)
+        _send_npc_spotanim(attacker, target.slot_id, 2796)
         if full_set and burns is not None and random.random() < 0.2:
             burns.apply(attacker, target, tick, severity="strong")
 

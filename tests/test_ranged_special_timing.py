@@ -21,10 +21,10 @@ class RangedSpecialTimingTests(unittest.TestCase):
         self.player = SimpleNamespace(
             worn=[None] * 14, combat=CombatState(), cur_x=3200, cur_z=3205, cur_level=0,
             varps=Mock(get_varp=self.varps.get, set_varp=self.varps.__setitem__),
-            stats={STAT_RANGED: (99, 0)}, player_index=3,
+            stats={STAT_RANGED: (99, 0)}, slot_id=3,
         )
         self.npc = SimpleNamespace(
-            index=7, type_id=1, size=3, cur_x=3200, cur_z=3198, level=0, hp=70,
+            slot_id=7, type_id=1, size=3, cur_x=3200, cur_z=3198, level=0, hp=70,
             dead=False, spawn_generation=4, last_combat=0, retaliate_queue=[],
         )
         self.accuracy = Mock(roll_ranged_accuracy=Mock(return_value=True))

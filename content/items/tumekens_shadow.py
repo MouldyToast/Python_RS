@@ -321,7 +321,7 @@ class TumekensShadow(MagicWeapon):
                 return
             graphic = IMPACT_GRAPHIC if accurate else SPOT_FAILEDSPELL_IMPACT
             height = IMPACT_HEIGHT if accurate else SPOT_IMPACT_HEIGHT
-            _send_npc_spotanim(caster, npc.index, graphic, height=height)
+            _send_npc_spotanim(caster, npc.slot_id, graphic, height=height)
             _play_area_sound(caster, npc, IMPACT_SOUND if accurate else SYNTH_SPELLFAIL)
 
         # PoweredStaff.hits uses the travel time in server ticks; CombatFactory

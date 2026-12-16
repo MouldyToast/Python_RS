@@ -363,10 +363,10 @@ class PlayerLoginProcess:
         # naturally); players-dict removal + registry unregister happen
         # during the cycle’s player logout phase.
         for idx, existing in list(self._players.items()):
-            if existing.username == session.username and idx != session.player_index:
+            if existing.username == session.username and idx != session.slot_id:
                 logger.info(
                     f"Soft-killing session for '{existing.username}' "
-                    f"(index={idx}) — replaced by index={session.player_index}"
+                    f"(index={idx}) — replaced by index={session.slot_id}"
                 )
                 self.logout_process.queue_logout(existing)
                 # Persistence (arc S-C): save the replaced session NOW
@@ -379,9 +379,9 @@ class PlayerLoginProcess:
                 if svc is not None and existing.fully_ready:
                     svc.save(existing)
 
-        self._players[session.player_index] = session
+        self._players[session.slot_id] = session
         logger.info(
-            f"Player '{session.username}' added at index {session.player_index} "
+            f"Player '{session.username}' added at index {session.slot_id} "
             f"(visible to tick loop, but gated: rebuild_sent={session.rebuild_sent} "
             f"fully_ready={session.fully_ready})"
         )
@@ -594,13 +594,13 @@ class PlayerLoginProcess:
             session = self._pending_logins.popleft()
             if not session.logged_in:
                 continue
-            if (self._players.get(session.player_index) is not session
+            if (self._players.get(session.slot_id) is not session
                     or session.writer.is_closing() or session.reader.at_eof()):
                 self.logout_process.queue_logout(session, reason="login_closed")
                 continue
 
             session.current_map_clock = self.map_clock.cycle
-            self.player_registry.register(session.player_index, session.player_info_state)
+            self.player_registry.register(session.slot_id, session.player_info_state)
             session.fully_ready = True
             try:
                 self.bus.publish_unbound("session_engine_login",
@@ -613,5 +613,5 @@ class PlayerLoginProcess:
                 asyncio.create_task(self._read_client_packets(session))
                 admitted.append(session)
             else:
-                self.player_registry.unregister(session.player_index)
+                self.player_registry.unregister(session.slot_id)
         return admitted

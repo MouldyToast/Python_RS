@@ -76,7 +76,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         x, z = 3240, 3200
         output = Mock()
         player = SimpleNamespace(
-            logged_in=True, fully_ready=True, username="observer", player_index=1,
+            logged_in=True, fully_ready=True, username="observer", slot_id=1,
             cur_x=x - 1, cur_z=z, cur_level=0, running=False, ticks_sent=0,
             build_center_x=3200, build_center_z=z,
             last_processed_zone=(x >> 3, z >> 3, 0),
@@ -164,16 +164,16 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         def tracker():
             state = NpcInfoState()
-            state.high_res.append(npc.index)
+            state.high_res.append(npc.slot_id)
             return state
 
-        expected = tracker().encode_tick(x, z, 0, world)
+        expected = tracker().encode_tick(x, z, 0, world.prepare_updates())
         players = {}
         for index in (1, 2):
             writer = Mock()
             writer.transport.get_write_buffer_size.return_value = 0
             players[index] = SimpleNamespace(
-                username=f"observer{index}", logged_in=True, fully_ready=True, player_index=index,
+                username=f"observer{index}", logged_in=True, fully_ready=True, slot_id=index,
                 cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
                 build_center_x=x, build_center_z=z, player_info_state=Mock(),
                 npc_info_state=tracker(), writer=writer, packet_writer=Mock(),
@@ -197,7 +197,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         ):
             await cycle.tick()
             self.assertEqual(packets, [expected, expected])
-            idle = tracker().encode_tick(x, z, 0, world)
+            idle = tracker().encode_tick(x, z, 0, world.prepare_updates())
             self.assertNotEqual(idle, expected)
             await cycle.tick()
 
