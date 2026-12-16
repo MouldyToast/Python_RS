@@ -21,6 +21,13 @@ For each dependency, identify the observable API or gameplay contract. Reproduce
 
 This is the sole plan and session handover. Work only on `rev243_testing`. Never push this migration to main, including where repository defaults say otherwise. Preserve working gameplay, current data and readers. Defer gameplay data migration, individual weapons, new features, balance, assets, rendering and unrelated development until architecture sign-off.
 
+## Port traceability
+
+Match the upstream module structure and filenames, using snake_case for
+Python files. At the top of each ported file, add a short comment naming
+the upstream repository and the original file path relative to its root.
+Do not add an automated traceability checker, manifest or other tracking tools.
+
 **Continuation does not imply permission to advance.** At every “continue”, including within a session, recheck the active task and its prerequisites against both repositories. Prior conversations, commits, pushes and passing tests cannot establish parity. Correct drift before migrating more consumers. Keep the server runnable between changes.
 
 ### Session startup and resumption

@@ -1,5 +1,12 @@
 # Python_RS agent instructions
 
+## Port traceability
+
+Match the upstream module structure and filenames, using snake_case for
+Python files. At the top of each ported file, add a short comment naming
+the upstream repository and the original file path relative to its root.
+Do not add an automated traceability checker, manifest or other tracking tools.
+
 <!-- BEGIN TEMPORARY OPENRUNE RESTORATION -->
 ## Temporary instructions for API and engine restoration on `rev243_testing`
 
