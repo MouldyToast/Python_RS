@@ -1,6 +1,5 @@
-"""Refuse the locked door operations catalogued by TSPS LockedDoors.plugin.js."""
-
 from api.player_output.dialogs import mesbox, npc_dialogue
+from api.player_output.ui_api import mes
 from engine.events.event_bus import PluginScript
 from engine.game.loc_world import _send_synth_sound
 from engine.game.player_queue import queue_action
@@ -37,7 +36,7 @@ class LockedDoors(PluginScript):
             elif entry.get("box"):
                 mesbox(player, entry["message"], None)
             else:
-                request["dispatcher"].send_message(player, entry["message"])
+                mes(player, entry["message"])
 
         if entry.get("delay"):
             queue_action(session, entry["delay"], answer)

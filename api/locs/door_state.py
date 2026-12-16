@@ -1,10 +1,3 @@
-"""Shared door state lifecycle and operation entry points.
-
-Content subclasses DoorState to choose which locs may open and which
-sound to use. The API owns live loc lookup, snapshots and restoration;
-LocWorld continues to own collision, packets and revert scheduling.
-"""
-
 from typing import NamedTuple
 
 
@@ -29,14 +22,11 @@ class OpenDoor(NamedTuple):
 
 
 class DoorState:
-    """Live open-door snapshots and world swaps shared by door policies."""
-
     def __init__(self, world):
         self.world = world
         self.open_doors = {}
 
     def _default_sound(self, loc_id, opening):
-        """Resolve the default sound from the content policy."""
         raise NotImplementedError
 
     def _live_loc(self, loc_id, x, z, level):
@@ -80,19 +70,3 @@ class DoorState:
                         (partner.shape, partner.angle) == (clicked.shape, clicked.angle)):
                     return partner
         return None
-
-
-def handle_door_open(session, dispatcher, target):
-    handle_door_operation(session, dispatcher, target, "open")
-
-
-def handle_door_close(session, dispatcher, target):
-    handle_door_operation(session, dispatcher, target, "close")
-
-
-def handle_door_operation(session, dispatcher, target, option):
-    doors = getattr(dispatcher, "door_mechanics", None)
-    if doors is None:
-        dispatcher.send_message(session, "Nothing interesting happens.")
-    elif not doors.operate(session, dispatcher, target, option):
-        dispatcher.send_message(session, "The door doesn't budge.")

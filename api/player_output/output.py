@@ -78,13 +78,14 @@ def _flush_varps(session):
 _SESSIONS = None
 
 
-def _observers_of(x, z, level):
-    """Find ready sessions whose build area covers the tile on this plane."""
-    if _SESSIONS is None:
+def _observers_of(x, z, level, *, sessions=None):
+    if sessions is None:
+        sessions = _SESSIONS
+    if sessions is None:
         return ()
     zone_x, zone_z = x >> 3, z >> 3
     observers = []
-    for observer in _SESSIONS.values():
+    for observer in sessions.values():
         if not getattr(observer, "fully_ready", False):
             continue
         if observer.packet_writer is None or observer.cur_level != level:

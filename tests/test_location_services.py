@@ -6,19 +6,23 @@ import unittest
 from unittest.mock import Mock, patch, call
 
 from api.locs import climb_links, loc_pairs, transport_connections
-from content.generic.locs import doors, ladders, transitions
+from content.generic.locs import ladders, transitions
+from api.parsers.entity_defs import EntityDef, EntityDefs
 from engine.events.event_bus import EventBus
 
 
 class LocationServicesTests(unittest.TestCase):
-    def test_plugins_share_one_pair_discovery_cache(self):
-        expected = loc_pairs.PairSets({1: 2}, {3: 4})
-        server = object()
-        with (patch.object(loc_pairs, "_cache", None),
-              patch.object(loc_pairs, "_build", return_value=expected) as build):
-            self.assertIs(doors.get_pairs(server), expected)
-            self.assertIs(transitions.get_pairs(server), expected)
-            build.assert_called_once_with(server)
+    def test_pair_discovery_is_shared_only_within_the_same_definitions(self):
+        first = EntityDefs(".")
+        second = EntityDefs(".")
+        first.locs = {
+            1: EntityDef(1, "door", {"op1": "Open"}),
+            2: EntityDef(2, "door_open", {"op1": "Close"}),
+        }
+        pairs = first.loc_pairs
+        self.assertEqual(pairs.door_pairs, {1: 2})
+        self.assertIs(first.loc_pairs, pairs)
+        self.assertFalse(second.loc_pairs.door_pairs)
 
     def test_partner_uses_loaded_nearest_placement_before_loading_more_maps(self):
         angles = {(3203, 3200, 0, 42): 0, (3201, 3200, 1, 42): 0}

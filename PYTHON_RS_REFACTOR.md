@@ -6,13 +6,10 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Planning only. The first implementation task is door registration
-and delivery. No runtime changes have been made on this branch.
-
-**Baseline checks at `56fa9268`.** The two commands below passed 30 tests.
-One additional test, `test_catalog_matches_tsps_on_cache_2796`, skipped
-because the extracted cache was unavailable. Repeat with cache 2796 before
-signing off the door change. No interactive client checks yet.
+**Status.** Door registration and delivery are complete. The next action is
+the cave entrance's Toggle-warning option in the existing transition script.
+The separate Wizards' Tower regression below also reproduces on the starting
+commit.
 
 ## Scope and references
 
@@ -100,60 +97,75 @@ Avoid bulk stripping or unrelated changes.
    the original. A passing helper test alone cannot show that gameplay uses it.
    Record the result below and publish as described in AGENTS.md.
 
-## Current implementation and first task
+## Current implementation
 
-The starting branch already discovers scripts. In [game_server.py](game_server.py),
-`GameServer` creates one `PluginScan`, binds modules, then starts discovered
-scripts with the event bus and server. [PluginScan.start](engine/events/event_bus.py)
-constructs the scripts before startup. [script_dsl.py](api/script/script_dsl.py)
-already supports specific, named and generic operations. Preserve this discovery
-path and the rejection of conflicting keyed handlers.
+[GameServer](game_server.py) binds and starts discovered scripts through
+[PluginScan](engine/events/event_bus.py). Keep that path and the rejection of
+conflicting keyed handlers. The dispatcher resolves the visible loc, applies
+route hooks and selects an exact ID, then a transition, then generic text.
+[process_interaction](engine/interact/interaction_processor.py) revalidates
+the placement around movement, publishes the selected action and clears a
+completed interaction.
 
-### Next task · Remove the door service lookup on the dispatcher
+### Complete · Door registration and delivery
 
-**Why start here?** [DoorPairScript](content/generic/locs/doors.py) builds
-`DoorMechanics`, subscribes its route handler and writes the instance onto
-`server.interactions.door_mechanics`. The registered action then calls
-[handle_door_operation](api/locs/door_state.py), which retrieves that instance
-from the dispatcher. Authors have to know about this hidden connection.
-The dispatcher should deliver the input. The door operation should already
-have the dependency it needs.
+- [DoorPairScript](content/generic/locs/doors.py) binds the route hook and
+  Open, Close and Release handlers to one [DoorMechanics](content/generic/locs/door_mechanics.py)
+  per world. [DoorState](api/locs/door_state.py) owns the live snapshots.
+  [LocWorld](engine/game/loc_world.py) applies collision and zone changes
+  and schedules reverts. The dispatcher attachment, service lookup and
+  three forwarding functions are gone. No temporary door paths remain.
+- Register an exact first-option override with `on_door_op1(bus, loc_id, handler)`.
+  The handler receives `session, info, operate`. Call `operate()` to run the
+  generic option on that world's existing bus. Construction uses it outside
+  a house. Inside, the partner moves first and both halves use the existing
+  style pairs, including Fremennik 13107/13109 ↔ 13108/13110. Crafting calls
+  it after level 40 and worn brown apron checks at 14910. The deferred cape
+  perk remains outside this refactor.
+- Locked doors and the Al Kharid toll retain their intercept order and use
+  player messages directly. Area sounds select observers from the owning
+  world's players. Door and transition fallback pairs share the index on
+  `EntityDefs` instead of reusing the first server's definitions globally.
+- Compared OpenRune `bdf9e551` using `DoorScript.kt`, `LocScriptEventExtensions.kt`,
+  `ScriptContext.kt`, `LocInteractions.kt` and `PlayerInteractionProcessor.kt`.
+  Registration supplies the target and binds dependencies before delivery.
+  Python_RS keeps its revision-243 catalogue, text options, local movement,
+  sounds, paired gates, tolls and restoration rules. OpenRune uses content
+  groups, next-stage parameters and a loc repository.
 
-1. Recheck OpenRune's `DoorScript.kt`, `LocScriptEventExtensions.kt`,
-   `ScriptContext.kt` and `PlayerInteractionProcessor.kt` at the reference
-   above. Trace how registration supplies the target and how the script uses
-   its dependencies. Retain the Python door catalogue, pairing and local rules.
-2. Trace `InteractionDispatcher._handle_locobj` →
-   `process_interaction` → keyed publication → the door handler →
-   [DoorMechanics.operate](content/generic/locs/door_mechanics.py) →
-   [LocWorld](engine/game/loc_world.py). Check route selection, generic
-   fallback, exact-ID precedence and the locked-door and toll interceptors.
-3. Cover the indirect callers before deleting anything. Construction's
-   [house door click](content/skills/construction/construction.py) delegates
-   outside a player-owned house. [Crafting](content/skills/crafting/crafting.py)
-   opens the guild door after its level and apron checks. Search again with
-   `git grep -nE 'door_mechanics|handle_door_(open|close|operation)' -- '*.py'`.
-4. Give the registered handlers and legitimate delegates access to the same
-   world-local operation through a narrow dependency. Keep one set of live
-   door snapshots and reverts. Remove the dispatcher attribute, lookup and
-   superseded forwarding code. Avoid another global, server lookup, event
-   bus or parallel door implementation.
-5. Make the house and overworld branches of `_poh_door_click` clear from the
-   code itself. Remove the repeated explanation above the fallback. Check
-   the guild door handler and door registration for similar narration. Aim
-   to complete this change within the existing production files.
-6. Prove discovery and a real dispatched click reach the operation exactly
-   once. Exercise open, close, release, double doors, stale replacements,
-   timed restoration, collision, sound, locked doors, tolls and both delegates.
-   Check that two worlds cannot open or close each other's doors. Update the
-   fixture that currently reads `self.dispatcher.door_mechanics`.
+**Verification.** Cache 2796 passed the reference hashes and door catalogue
+digest. The focused Python suite and JS world-menu and loc tests passed.
+Discovery tests exercise native OPLOC, browser Release through the native
+encoder and packet reader, single delivery, stale targets, two worlds, both
+delegates, locked doors, tolls, collision, sounds and timed restoration.
+An automated Chromium session clicked Lumbridge door 1535 at (3226, 3223)
+and then 1536 at (3227, 3223) through the running WebGL and native servers.
+Both the live world and browser scene restored 1535. Each click operated once.
+No manual client run.
 
-**Done when** an ordinary door action can be registered and executed without
-attaching a service to the dispatcher, all delegates still work, and the
-production path and tests no longer depend on that attachment. A new script
-framework is unnecessary for this task.
+**Separate baseline issue.** With cache 2796, the Wizards' Tower return climb
+in `tests.test_climb_links.PackedClimbTests.test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions`
+reaches the unreachable message at 2148 (3103, 9576). The fixture has no
+`packet_writer`. Reproduced on untouched `c2022803`. Investigate approach
+and landing before changing the fixture when working on climb interactions.
 
-## Order after the first task
+### Next task · Bind transition warning dependencies at startup
+
+1. Trace cave entrance 3650 at (3748, 2973, 0), option 2, through discovery,
+   input, [TransitionScript](content/generic/locs/transitions.py), the choice
+   reply and `cave_horror_warning` (varbit 4331). Check the dump, catalogue,
+   actual registrations and pinned OpenRune loc and choice handling first.
+   No matching named cave script was found at the pin.
+2. Every transition handler currently retains the server for the warning
+   lookup. Resolve the narrow dependency at registration. Keep the current
+   catalogue, exact-ID precedence, approach selection and generic fallback.
+   Remove the server argument and any displaced lookup. Avoid a new registry.
+3. Prove through dispatched input that a valid choice toggles once without
+   travel, decline leaves state unchanged and cancellation or replay cannot
+   apply stale work. Recheck recorded travel and generic door fallback.
+   Keep the separate option 1 warning dialogue gap out of this change.
+
+## Remaining order
 
 Each row is a direction for the next real example. Recheck priorities against
 the preceding result. Avoid building later systems in advance.
@@ -169,17 +181,17 @@ the preceding result. Avoid building later systems in advance.
 
 ## Verification and handover
 
-Run the smallest relevant tests before and after a change. For the first task,
-start from the repository root with the existing test dependencies installed.
+Run the smallest relevant tests before and after a change. Start from the repository
+root with the existing test dependencies installed.
 
 ```bash
 python -m unittest -v tests.test_api_plugin_discovery tests.test_combat_plugin_boot
 python -m unittest -v tests.test_doors_and_gates tests.test_loc_interaction_liveness
+python -m unittest -v tests.test_location_services tests.test_loc_transitions
 ```
 
 Set `PYTHON_RS_TEST_CACHE` to the extracted 2796 cache directory for cache-backed
-checks. Record any skips. The starting door fixture calls plugin startup
-directly, so add coverage through normal discovery. Verify the affected action
+checks. Record any skips. Verify the affected action
 through native and browser input where shared behaviour changes. Distinguish
 synthetic tests, automated client runs and manual observations. Broaden testing
 for shared paths and keep generated data and saves out of commits.

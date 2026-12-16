@@ -91,6 +91,7 @@ from content.skills.construction.construction_defs import (
 )
 
 from api.script.script_dsl import on_if_button_id
+from content.generic.locs.doors import on_door_op1
 from api.config.refs import components as _comps
 
 logger = logging.getLogger("rsprox.construction")
@@ -125,29 +126,14 @@ DOOR_RIGHT = frozenset({
 # portal loc id -> HOUSES key
 PORTAL_TO_HOUSE = {v[2]: k for k, v in HOUSES.items()}
 
-# Build-mode door hotspots (op5 "Build", name "Door hotspot").  One
-# L/R pair per house style plus the six dungeon variants — all present
-# inside the room templates, verified in rev-239 loc.sym.
-DOOR_HOTSPOTS = frozenset({
-    15305, 15306,   # poh_hotspot_doorl/r_brimhaven   (tropical wood)
-    15307, 15308,   # poh_hotspot_doorl/r_lumbridge   (basic stone)
-    15309, 15310,   # poh_hotspot_doorl/r_pollnivneach (whitewashed)
-    15311, 15312,   # poh_hotspot_doorl/r_rellekka    (fremennik)
-    15313, 15314,   # poh_hotspot_doorl/r_rimmington  (basic wood)
-    15315, 15316,   # poh_hotspot_doorl/r_yanille     (fancy stone)
-    15317, 15318, 15319, 15320, 15321, 15322,   # poh_hotspot_door_dungeon 1-6
-    27068, 27069,   # poh_hotspot_doorl/r_deathly
-})
+DOOR_HOTSPOTS = DOOR_LEFT | DOOR_RIGHT
 
-# All POH door loc IDs (closed + open, every style).  Keyed handlers
-# registered on these bypass the generic door_mechanics system and use
-# the Zenyte HouseDoor.java coordinate-based open/close logic instead.
-_POH_DOOR_IDS = frozenset({
-    13100, 13101, 13102, 13103,   # village (basic wood)
-    13107, 13108, 13109, 13110,   # rellekka (fremennik)
-    13118, 13119, 13120, 13121,   # yanille (basic/fancy stone, whitewashed, tropical)
-    27084, 27085, 27086, 27087,   # deathly mansion
-})
+_POH_DOOR_TOGGLE = {
+    current: replacement
+    for style in STYLES
+    for closed, opened in zip(style[_STYLE_DOORS_CLOSED], style[_STYLE_DOORS_OPEN])
+    for current, replacement in ((closed, opened), (opened, closed))
+}
 
 # Zenyte roomPreview filter: on planes above the dungeon only locs
 # carrying a "Build" op are previewed.  We approximate that with the
@@ -175,59 +161,24 @@ WATERING_CANS = (5331, 5333, 5334, 5335, 5336, 5337, 5338, 5339, 5340)
 # bronze 60 — approximation, wiki-exact rates are a masterplan item).
 NAIL_BEND = {nid: max(i * 10, 5) for i, nid in enumerate(NAILS)}
 
-# ── POH door helpers (Zenyte HouseDoor.java) ─────────────────────
-# POH doors sit on room-boundary edges (chunk-local 0 or 7) at
-# positions 3 and 4.  Open/close is determined by rotation vs edge,
-# not by comparing against a closed/open ID table.
 
-def _poh_process_half(loc_world, x, z, level):
-    """Process one door half at (x, z).  Finds the wall-layer loc,
-    checks if it's a POH door, and toggles it."""
-    entry = loc_world._changes.get((x, z, level, 0))   # layer 0 = wall
-    if entry is None or entry.get("deleted"):
+def _toggle_house_door_half(world, x, z, level):
+    for loc_id, shape, angle in world.dynamic_locs_at(x, z, level):
+        if loc_id not in _POH_DOOR_TOGGLE:
+            continue
+        room_x, room_z = x & 7, z & 7
+        if room_z in (0, 7):
+            next_x, next_z = x, z + (1 if room_z == 7 else -1)
+            closed_angle = 3 if room_z == 0 else 1
+            open_angle = 0 if room_x == 3 else 2
+        else:
+            next_x, next_z = x + (1 if room_x == 7 else -1), z
+            closed_angle = 0 if room_x == 0 else 2
+            open_angle = 3 if room_z == 3 else 1
+        next_angle = open_angle if angle == closed_angle else (closed_angle + 2) % 4
+        world.swap_loc(x, z, level, loc_id, shape, angle, _POH_DOOR_TOGGLE[loc_id],
+                       next_x, next_z, to_angle=next_angle)
         return
-    old_id = entry["id"]
-    if old_id not in _POH_DOOR_IDS:
-        return
-    old_angle = entry["angle"]
-    old_shape = entry.get("shape", 0)
-    cx, cz = x & 7, z & 7
-
-    # Zenyte handleDoor: closed when rotation matches the edge's
-    # resting angle.
-    if ((cx == 0 and old_angle == 0) or (cx == 7 and old_angle == 2)
-            or (cz == 0 and old_angle == 3)
-            or (cz == 7 and old_angle == 1)):
-        new_id, new_x, new_z, new_rot = _poh_open(old_id, x, z, cx, cz)
-    else:
-        new_id, new_x, new_z, new_rot = _poh_close(old_id, x, z, cx, cz)
-
-    loc_world.remove_loc(x, z, level, old_id, old_shape, old_angle)
-    loc_world.place_loc(new_x, new_z, level, new_id, old_shape, new_rot)
-
-
-def _poh_open(old_id, x, z, cx, cz):
-    """Zenyte openDoor: move outward from room centre, ID += 2."""
-    if cz == 0 or cz == 7:
-        nz = z + (1 if cz == 7 else -1)
-        rot = 0 if cx == 3 else (2 if cx == 4 else 0)
-        return old_id + 2, x, nz, rot
-    else:
-        nx = x + (1 if cx == 7 else -1)
-        rot = 3 if cz == 3 else (1 if cz == 4 else 0)
-        return old_id + 2, nx, z, rot
-
-
-def _poh_close(old_id, x, z, cx, cz):
-    """Zenyte closeDoor: move inward toward room centre, ID -= 2."""
-    if cz == 0 or cz == 7:
-        nz = z + (1 if cz == 7 else -1)
-        rot = 3 if cz == 7 else 1
-        return old_id - 2, x, nz, rot
-    else:
-        nx = x + (1 if cx == 7 else -1)
-        rot = 0 if cx == 7 else 2
-        return old_id - 2, nx, z, rot
 
 
 # cache level_requirement stat name -> STAT_* id (secondary reqs).
@@ -461,11 +412,8 @@ class ConstructionPlugin(PluginScript):
         # Door hotspots (op5 "Build") — room creation / removal entry.
         for hotspot_id in DOOR_HOTSPOTS:
             bus.subscribe("loc_op5", hotspot_id, self._door_hotspot)
-        # POH door open/close: keyed on each door loc ID so they
-        # fire BEFORE the generic "Open"/"Close" text handlers in
-        # doors.py.  Zenyte HouseDoor.java — coordinate-based logic.
-        for door_id in _POH_DOOR_IDS:
-            bus.subscribe("loc_op1", door_id, self._poh_door_click)
+        for door_id in _POH_DOOR_TOGGLE:
+            on_door_op1(bus, door_id, self._poh_door_click)
 
         # Interface 212 room pick (client cc_resume_pausebutton,
         # sub == poh_room slot) + pending-state clear on close.
@@ -844,45 +792,23 @@ class ConstructionPlugin(PluginScript):
     def _opt_doors_none(self, session, **_):
         self._set_doors_option(session, 2)
 
-    # ── POH door open/close (Zenyte HouseDoor.java) ──────────────
-
-    def _poh_door_click(self, session, info, dispatcher=None, **_):
-        """Op1 on a POH door loc.  If inside a house, use the custom
-        coordinate-based logic.  If outside (the same loc ID placed
-        in the overworld), delegate to the generic door handler."""
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            # Not in a POH — fall back to generic door system.
-            from api.locs.door_state import (
-                handle_door_open, handle_door_close)
-            defn = self.server.entity_defs.locs.get(info["id"])
-            op1 = (defn.ops.get(1, "") if defn else "").lower()
-            if op1 == "open":
-                handle_door_open(session, dispatcher, info)
-            elif op1 == "close":
-                handle_door_close(session, dispatcher, info)
+    def _poh_door_click(self, session, info, operate):
+        if getattr(session, "poh_active", None) is None:
+            operate()
             return
 
-        loc_world = self.server.loc_world
+        world = self.server.loc_world
         x, z = info["x"], info["z"]
         level = session.cur_level
-        cx, cz = x & 7, z & 7
-
-        # Process the PARTNER half first, then the clicked half
-        # (Zenyte order: partner → self).
-        if cz == 0 or cz == 7:
-            if cx == 3:
-                _poh_process_half(loc_world, x + 1, z, level)
-            elif cx == 4:
-                _poh_process_half(loc_world, x - 1, z, level)
-        elif cx == 0 or cx == 7:
-            if cz == 3:
-                _poh_process_half(loc_world, x, z + 1, level)
-            elif cz == 4:
-                _poh_process_half(loc_world, x, z - 1, level)
-
-        _poh_process_half(loc_world, x, z, level)
-        _synth_sound(session, 62)   # SYNTH_DOOR_OPEN
+        room_x, room_z = x & 7, z & 7
+        if room_z in (0, 7) and room_x in (3, 4):
+            partner_x = x + 1 if room_x == 3 else x - 1
+            _toggle_house_door_half(world, partner_x, z, level)
+        elif room_x in (0, 7) and room_z in (3, 4):
+            partner_z = z + 1 if room_z == 3 else z - 1
+            _toggle_house_door_half(world, x, partner_z, level)
+        _toggle_house_door_half(world, x, z, level)
+        _synth_sound(session, 62)
 
     def _opt_tele_inside(self, session, **_):
         active = getattr(session, "poh_active", None)

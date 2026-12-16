@@ -1,6 +1,5 @@
-"""Al Kharid toll gate, following TSPS AlKharidGate.plugin.js at d0aa2a86."""
-
 from api.player_output.dialogs import choice_dialog, npc_dialogue, player_dialogue
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_loc
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, get_inv, inv_has, inv_remove, inv_send
@@ -26,7 +25,8 @@ CLOSE_DELAY = 2
 
 class AlKharidGate(PluginScript):
     def startup(self, bus, server):
-        self.server = server
+        self.world = server.loc_world
+        self.map_loader = server.map_loader
         self.displayed = ()
         bus.subscribe_unbound("door:toggle", self.intercept)
         for loc_id in TOLL_VARIANTS:
@@ -36,19 +36,19 @@ class AlKharidGate(PluginScript):
         if request["handled"] or request["loc"] not in CLOSED:
             return
         request["handled"] = True
-        session, dispatcher, loc = request["session"], request["dispatcher"], request["loc"]
+        session, loc = request["session"], request["loc"]
         if not self._can_cross(session, loc):
             return
         if session.varps.get_varp(PRINCE_QUEST) >= FREE_PASS_STAGE:
             self._cross(session, loc, from_click=True)
         else:
-            self._dialogue(session, dispatcher, loc)
+            self._dialogue(session, loc)
 
-    def pay_toll(self, session, dispatcher, info, **_):
+    def pay_toll(self, session, info, **_):
         loc = next((leaf for leaf in CLOSED if leaf[:3] == (
             info.get("base_id"), info["x"], info["z"])), None)
         if loc is not None:
-            self._pay_and_cross(session, dispatcher, loc, from_click=True)
+            self._pay_and_cross(session, loc, from_click=True)
 
     def _can_cross(self, session, loc):
         combat = getattr(session, "combat", None)
@@ -58,11 +58,10 @@ class AlKharidGate(PluginScript):
         if (session.cur_level != loc.level or abs(session.cur_x - loc.x) > 1
                 or abs(session.cur_z - loc.z) > 1):
             return False
-        world = self.server.loc_world
-        return all(world.live_loc_is(leaf.x, leaf.z, leaf.level, leaf.id) == (leaf.shape, leaf.angle)
+        return all(self.world.live_loc_is(leaf.x, leaf.z, leaf.level, leaf.id) == (leaf.shape, leaf.angle)
                    for leaf in CLOSED)
 
-    def _dialogue(self, session, dispatcher, loc):
+    def _dialogue(self, session, loc):
         guard_id = BORDER_GUARDS[0 if session.cur_x < loc.x else 1]
 
         def guard(text, callback=None):
@@ -77,7 +76,7 @@ class AlKharidGate(PluginScript):
                                 lambda: guard("The money goes to the city of Al-Kharid."))
             elif pick == 3:
                 player_dialogue(session, "Yes, ok.",
-                                lambda: self._pay_and_cross(session, dispatcher, loc, from_click=False))
+                                lambda: self._pay_and_cross(session, loc, from_click=False))
 
         def choices():
             choice_dialog(session, "Select an Option", (
@@ -87,23 +86,23 @@ class AlKharidGate(PluginScript):
         player_dialogue(session, "Can I come through this gate?",
                         lambda: guard("You must pay a toll of 10 gold coins to pass.", choices))
 
-    def _pay_and_cross(self, session, dispatcher, loc, *, from_click):
+    def _pay_and_cross(self, session, loc, *, from_click):
         if not self._can_cross(session, loc):
             return
         backpack = get_inv(session, INV_INVENTORY)
         if not inv_has(backpack, COINS, TOLL):
             if from_click:
-                dispatcher.send_message(session, "You don't have enough coins.")
+                mes(session, "You don't have enough coins.")
             else:
                 player_dialogue(session, "Oh dear, I don't actually seem to have enough money.")
             return
         inv_remove(backpack, COINS, TOLL)
         inv_send(session, backpack)
-        dispatcher.send_message(session, "You pay the guard.")
+        mes(session, "You pay the guard.")
         self._cross(session, loc, from_click=from_click)
 
     def _cross(self, session, clicked, *, from_click):
-        world = self.server.loc_world
+        world = self.world
         if not self.displayed:
             north_clicked = clicked == CLOSED[1]
             blockers = tuple(leaf._replace(id=INVISIBLE_WALL) for leaf in CLOSED)
@@ -128,7 +127,7 @@ class AlKharidGate(PluginScript):
 
         if from_click:
             walk(session)
-            process_movement(session, self.server.map_loader)
+            process_movement(session, self.map_loader)
         else:
             delay(session, 1)
             queue_action(session, 1, walk)

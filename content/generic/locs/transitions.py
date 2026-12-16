@@ -8,9 +8,7 @@ from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
 from api.locs import transport_connections as tc
 from content.generic.locs.ladders import CLIMB_OPTIONS
-from api.locs.loc_pairs import (
-    get_pairs, find_partner_pos, TRANSITION_ONLY_OPS,
-)
+from api.locs.loc_pairs import TRANSITION_ONLY_OPS, find_partner_pos
 from content.skills.agility.agility import ALL_OBSTACLES
 
 logger = logging.getLogger("rsprox.content.transitions")
@@ -22,7 +20,7 @@ class TransitionScript(PluginScript):
         catalog = tc.load_transitions()
         loc_defs = server.entity_defs.locs
         map_loader = server.map_loader
-        pairs = get_pairs(server).transition_pairs
+        pairs = server.entity_defs.loc_pairs.transition_pairs
 
         candidates = set(catalog.placed_options) | set(pairs)
         candidates.update(loc_id for loc_id, _ in catalog.recorded)

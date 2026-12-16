@@ -21,12 +21,10 @@ class LocTransitionTests(unittest.TestCase):
             1814: SimpleNamespace(ops={1: "Pull"}),
         }
         self.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(locs=definitions),
+            entity_defs=SimpleNamespace(locs=definitions, loc_pairs=SimpleNamespace(transition_pairs={})),
             map_loader=SimpleNamespace(loc_angles={}),
         )
-        with patch("content.generic.locs.transitions.get_pairs",
-                   return_value=SimpleNamespace(transition_pairs={})):
-            TransitionScript().startup(self.bus, self.server)
+        TransitionScript().startup(self.bus, self.server)
 
     def _click(self, loc_id, x, z, *, plane=0):
         session = SimpleNamespace(cur_x=x, cur_z=z - 1, cur_level=plane)

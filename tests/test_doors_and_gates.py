@@ -1,35 +1,41 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+import asyncio
+from collections import deque
 from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.cache.cache_store import CacheStore
-from api.parsers.entity_defs import EntityDefs
-from api.parsers.multiloc_builder import build_multiloc_table
-from content.generic.locs.al_kharid_gate import AlKharidGate, CLOSED as AL_KHARID
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
+from api.parsers.dumps_loader import DumpsLoader
+from api.parsers.entity_defs import EntityDefs
+from api.parsers.multiloc_builder import build_multiloc_table
+from api.script import script_dsl
+from api.stats.stats import STAT_CRAFTING
+from content.generic.locs.al_kharid_gate import CLOSED as AL_KHARID
 from content.generic.locs.door_data import DOOR_DATA, DOOR_NAMES
-from content.generic.locs.door_mechanics import VARROCK_CLOSED, VARROCK_OPEN
-from content.generic.locs.doors import DoorPairScript
-from content.generic.locs.locked_doors import LockedDoors
-from engine.events.event_bus import EventBus
-from engine.game.inv import INV_INVENTORY, get_inv, inv_count
+from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, VARROCK_OPEN
+from engine.events.event_bus import EventBus, PluginScan
+from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv, inv_count
 from engine.game.loc_world import LocWorld, _zone_queue
 from engine.game.player_queue import process_queues
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
+from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
-from net.packet_framing import JagBuf
+from net.crypto import IsaacRandom
+from net.native_client_r243 import NativeClientR243
+from net.packet_framing import JagBuf, PacketReader
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 from web.cache_transport import validate_cache
@@ -39,6 +45,8 @@ METAL_GATE = (Loc(1727, 2816, 3182, 0, 0, 0), Loc(1728, 2816, 3183, 0, 0, 0))
 REVERSED_METAL_GATE = (Loc(1728, 2933, 3320, 0, 0, 3), Loc(1727, 2934, 3320, 0, 0, 3))
 WOODEN_GATE = (Loc(12986, 3188, 3279, 0, 0, 1), Loc(12987, 3189, 3279, 0, 0, 1))
 PALACE_DOOR = Loc(32464, 3222, 3479, 0, 0, 3)
+GUILD_DOOR = Loc(14910, 2933, 3289, 0, 0, 3)
+RELEASE_GATE = (Loc(60763, 3262, 3294, 0, 0, 1), Loc(60760, 3263, 3294, 0, 0, 1))
 LOCKED_DOOR = Loc(9563, 3012, 3189, 0, 0, 2)
 
 
@@ -53,8 +61,8 @@ class DoorAndGateTests(unittest.TestCase):
 
     def setUp(self):
         self.bus = EventBus()
-        self.messages = Mock()
-        self.dispatcher = InteractionDispatcher(self.defs, None, send_message=self.messages, players={})
+        self.messages = self.enterContext(patch("api.player_output.ui_api._message"))
+        self.dispatcher = InteractionDispatcher(self.defs, None, players={})
         self.dispatcher.bus = self.bus
         self.map_loader = GameMapLoader(self.cache) if self.cache else None
         if self.map_loader:
@@ -78,11 +86,16 @@ class DoorAndGateTests(unittest.TestCase):
                 loc.id: ("varp", 273, {0: 44052 + index}, 44050 + index)
                 for index, loc in enumerate(AL_KHARID)
             }
-        server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
-                                 interactions=self.dispatcher, map_loader=self.map_loader)
-        for plugin in (AlKharidGate(), DoorPairScript(), LockedDoors()):
-            plugin.startup(self.bus, server)
-        self.doors = self.dispatcher.door_mechanics
+        self.server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
+                                      map_loader=self.map_loader, combat_system=Mock(),
+                                      persistence_registry=Mock(), _players={})
+
+        def create_doors(*args, **kwargs):
+            self.doors = DoorMechanics(*args, **kwargs)
+            return self.doors
+
+        with patch("content.generic.locs.doors.DoorMechanics", create_doors):
+            PluginScan("content.generic.locs").start(self.bus, self.server)
         self.world.begin_cycle(10)
         _zone_queue.clear_pending()
         self.addCleanup(_zone_queue.clear_pending)
@@ -93,9 +106,15 @@ class DoorAndGateTests(unittest.TestCase):
             "content.generic.locs.locked_doors._send_synth_sound",
             "content.generic.locs.al_kharid_gate.inv_send",
         ):
-            patcher = patch(target)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            self.enterContext(patch(target))
+
+    def start_skills(self):
+        with (patch.object(script_dsl, "_resolver", None),
+              patch("content.skills.construction.construction._register_commands"),
+              patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS")):
+            script_dsl.init_resolver(DumpsLoader(self.defs.path), self.defs)
+            PluginScan(("content.skills.construction", "content.skills.crafting")).start(
+                self.bus, self.server)
 
     def place_cached(self, *locs):
         for loc in locs:
@@ -188,6 +207,157 @@ class DoorAndGateTests(unittest.TestCase):
         self.assertEqual(catalog.closed_to_open[closed], override)
         self.assertEqual(catalog.open_to_closed[override], closed)
         self.assertEqual(catalog.open_to_closed[opened], closed)
+
+    def test_browser_release_runs_once_through_native_input_and_tick(self):
+        from net.browser_server import relay_input
+
+        self.place_cached(*RELEASE_GATE)
+        loc = RELEASE_GATE[0]
+        player = self.player(loc.x, loc.z)
+        player.logged_in = True
+        seeds = [1, 2, 3, 4]
+        writer = Mock(drain=AsyncMock())
+        native = NativeClientR243(None, writer, seeds, 1)
+
+        async def messages():
+            yield json.dumps(dict(type="loc_interact", op=1, id=loc.id, x=loc.x, z=loc.z))
+
+        asyncio.run(relay_input(messages(), native, player, self.server))
+        writer.write.assert_called_once()
+        reader = PacketReader(IsaacRandom(seeds), ClientProt)
+        player.incoming_packets = deque(reader.decode_all(writer.write.call_args.args[0]))
+        inputs = PlayerInputProcess({}, self.dispatcher, self.bus, None, Mock())
+        with patch.object(self.doors, "operate", wraps=self.doors.operate) as operate:
+            inputs.process(player)
+            operate.assert_not_called()
+            process_interaction(player, self.map_loader, self.bus, 9)
+            process_interaction(player, self.map_loader, self.bus, 10)
+            operate.assert_called_once()
+            self.assertEqual(operate.call_args.args[-1], "release")
+        self.assertIsNone(player.interaction)
+        self.assertEqual({leaf.id for leaf in self.doors.open_doors}, {60761, 60762})
+        self.assertEqual(len(self.world._revert_queue), 1)
+
+    def test_guild_checks_level_and_worn_apron_before_opening(self):
+        self.start_skills()
+        self.place_cached(GUILD_DOOR)
+        player = self.player(GUILD_DOOR.x, GUILD_DOOR.z)
+        player.stats = {STAT_CRAFTING: [39]}
+        get_inv(player, INV_INVENTORY)[0] = (1757, 1)
+        with patch.object(self.doors, "operate", wraps=self.doors.operate) as operate:
+            self.click(player, GUILD_DOOR)
+            self.assertIn("level of 40", self.messages.call_args.args[1])
+            player.stats[STAT_CRAFTING][0] = 40
+            self.click(player, GUILD_DOOR)
+            self.assertIn("brown apron", self.messages.call_args.args[1])
+            operate.assert_not_called()
+            self.assert_live(GUILD_DOOR)
+            get_inv(player, INV_WORN)[4] = (1757, 1)
+            self.click(player, GUILD_DOOR)
+            operate.assert_called_once()
+        self.assertEqual({leaf.id for leaf in self.doors.open_doors}, {3271})
+        self.world.process_reverts(510, [])
+        self.assert_live(GUILD_DOOR)
+
+    def test_house_uses_room_edges_and_overworld_uses_shared_door_snapshots(self):
+        self.start_skills()
+        left = Loc(13100, 3203, 3200, 0, 0, 3)
+        right = Loc(13101, 3204, 3200, 0, 0, 3)
+        for leaf in (left, right):
+            self.world.place_loc(leaf.x, leaf.z, leaf.level, leaf.id, leaf.shape, leaf.angle)
+        player = self.player(left.x, left.z)
+        player.poh_active = object()
+        with (patch("content.skills.construction.construction._synth_sound") as sound,
+              patch.object(self.doors, "operate", wraps=self.doors.operate) as operate):
+            self.click(player, left)
+            self.assert_live(left.moved(13102, (0, -1), 0), right.moved(13103, (0, -1), 2))
+            sound.assert_called_once_with(player, 62)
+            player.cur_z -= 1
+            self.click(player, left.moved(13102, (0, -1), 0))
+            player.cur_z += 1
+            self.assert_live(left, right)
+            operate.assert_not_called()
+            self.assertFalse(self.world._revert_queue)
+            player.poh_active = None
+            self.click(player, left)
+            opened = next(iter(self.doors.open_doors))
+            self.click(self.player(opened.x, opened.z), opened)
+            self.assertEqual([call.args[-1] for call in operate.call_args_list], ["open", "close"])
+            self.assert_live(left, right)
+            self.assertFalse(self.doors.open_doors)
+            self.assertFalse(self.world._revert_queue)
+
+    def test_fremennik_house_door_uses_both_matching_open_variants(self):
+        self.start_skills()
+        left = Loc(13107, 3200, 3203, 0, 0, 0)
+        right = Loc(13109, 3200, 3204, 0, 0, 0)
+        for leaf in (left, right):
+            self.world.place_loc(leaf.x, leaf.z, leaf.level, leaf.id, leaf.shape, leaf.angle)
+        player = self.player(left.x, left.z)
+        player.poh_active = object()
+        with patch("content.skills.construction.construction._synth_sound"):
+            self.click(player, left)
+            opened = left.moved(13108, (-1, 0), 3), right.moved(13110, (-1, 0), 1)
+            self.assert_live(*opened)
+            player.cur_x, player.cur_z = opened[1].x, opened[1].z
+            self.click(player, opened[1])
+            self.assert_live(left, right)
+
+    def test_two_worlds_keep_independent_snapshots_and_reverts(self):
+        other = DoorAndGateTests()
+        self.addCleanup(other.doCleanups)
+        other.setUp()
+        for world in (self, other):
+            world.place_cached(*METAL_GATE)
+        clicked = METAL_GATE[0]
+        self.click(self.player(clicked.x, clicked.z), clicked)
+        other.assert_live(*METAL_GATE)
+        self.assertFalse(other.world._revert_queue)
+        other.click(other.player(clicked.x, clicked.z), clicked)
+        opened = next(iter(self.doors.open_doors))
+        self.click(self.player(opened.x, opened.z), opened)
+        self.assert_live(*METAL_GATE)
+        self.assertFalse(self.world._revert_queue)
+        other.assert_live(opened)
+        other.world.process_reverts(510, [])
+        other.assert_live(*METAL_GATE)
+        self.assertFalse(other.doors.open_doors)
+
+    def test_manual_gate_sound_reaches_only_observers_in_its_world(self):
+        self.place_cached(*WOODEN_GATE)
+        gate = WOODEN_GATE[0]
+        self.click(self.player(gate.x, gate.z), gate)
+        opened = next(iter(self.doors.open_doors))
+        listener = self.player(gate.x, gate.z)
+        listener.build_center_x, listener.build_center_z = gate.x, gate.z
+        listener.fully_ready = True
+        listener.packet_writer = Mock()
+        self.server._players[1] = listener
+        with (patch("api.player_output.output._SESSIONS", {}),
+              patch("engine.game.loc_world._send_sound_area_to") as sound):
+            self.click(self.player(opened.x, opened.z), opened)
+        sound.assert_called_once()
+        self.assertIs(sound.call_args.args[0], listener)
+
+    def test_queued_click_cannot_toggle_replacement(self):
+        self.place_cached(PALACE_DOOR)
+        loc = PALACE_DOOR
+        player = self.player(loc.x, loc.z)
+        self.click(player, loc, operate=False)
+        self.world.swap_loc(loc.x, loc.z, loc.level, loc.id, loc.shape, loc.angle, LOCKED_DOOR.id)
+        with patch.object(self.doors, "operate", wraps=self.doors.operate) as operate:
+            process_interaction(player, self.map_loader, self.bus, 9)
+            operate.assert_not_called()
+        self.assertIsNone(player.interaction)
+        self.assert_live(loc._replace(id=LOCKED_DOOR.id))
+        self.assertFalse(self.world._revert_queue)
+
+    def test_duplicate_exact_door_registration_is_rejected(self):
+        from content.generic.locs.doors import on_door_op1
+
+        on_door_op1(self.bus, GUILD_DOOR.id, Mock())
+        with self.assertRaises(ValueError):
+            on_door_op1(self.bus, GUILD_DOOR.id, Mock())
 
     def test_stale_open_state_cannot_restore_removed_leaf(self):
         self.place_cached(*METAL_GATE)

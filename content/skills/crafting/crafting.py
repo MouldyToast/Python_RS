@@ -43,7 +43,8 @@ from api.script.script_dsl import on_op_held_u
 from api.stats.stats import STAT_CRAFTING
 from engine.events.event_bus import EventBus, PluginScript
 from api.skills.production_task import register as _reg_task, cancel_others
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
+from content.generic.locs.doors import on_door_op1
+from engine.game.inv import (INV_WORN, _get_inv, get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
 from content.skills.crafting.crafting_defs import (
@@ -485,9 +486,7 @@ class CraftingPlugin(PluginScript):
                     "if_button", packed,
                     self._make_tan_handler(ordinal, qty))
 
-        # Crafting guild door
-        bus.subscribe("loc_op1", CRAFTING_GUILD_DOOR_ID,
-                      self._on_guild_door)
+        on_door_op1(bus, CRAFTING_GUILD_DOOR_ID, self._on_guild_door)
 
     # ════════════════════════════════════════════════════════════
     # GEM CUTTING
@@ -2187,32 +2186,13 @@ class CraftingPlugin(PluginScript):
         inv_add(inv, self.server, tl.product, actual)
         inv_send(session, inv)
 
-    # ════════════════════════════════════════════════════════════
-    # CRAFTING GUILD DOOR
-    # ════════════════════════════════════════════════════════════
-
-    def _on_guild_door(self, session=None, info=None,
-                       dispatcher=None, **_):
-        """loc op1 on the Crafting Guild door (14910)."""
-        level = session.stats[STAT_CRAFTING][0]
-        if level < CRAFTING_GUILD_LEVEL:
-            mes(session,
-                f"You need a Crafting level of {CRAFTING_GUILD_LEVEL} "
-                f"to enter the Crafting Guild.")
+    @staticmethod
+    def _on_guild_door(session, _info, operate):
+        if session.stats[STAT_CRAFTING][0] < CRAFTING_GUILD_LEVEL:
+            mes(session, f"You need a Crafting level of {CRAFTING_GUILD_LEVEL} "
+                         "to enter the Crafting Guild.")
             return
-
-        # Check for brown apron — must be equipped
-        from engine.game.inv import get_inv, INV_WORN
-        worn = get_inv(session, INV_WORN)
-        has_apron = inv_has(worn, BROWN_APRON_ID)
-        # TODO: Also check for crafting cape (perk) — deferred
-
-        if not has_apron:
-            mes(session,
-                "You need to be wearing a brown apron to enter "
-                "the Crafting Guild.")
+        if not inv_has(get_inv(session, INV_WORN), BROWN_APRON_ID):
+            mes(session, "You need to be wearing a brown apron to enter the Crafting Guild.")
             return
-
-        # Passed — open the door normally
-        from api.locs.door_state import handle_door_open
-        handle_door_open(session, dispatcher, info)
+        operate()

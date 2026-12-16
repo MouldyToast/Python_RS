@@ -1,26 +1,7 @@
-"""
-api/locs/loc_pairs.py — loc pair discovery library.
-
-Compatibility pair discovery for two loc plugins:
-
-  doors.py        door bucket      → fallback after the TSPS door catalog
-  transitions.py  transition bucket → keyed Enter/Exit/Pull handlers
-
-get_pairs(server) is memoized, so consumer plugin load order is
-irrelevant — first caller builds, the rest read.
-
-Discovery methods (ported unchanged from paired_transitions.py):
-  1. Internal name matching — suffix pairs like foo_bottom ↔ foo_top.
-  2. Consecutive ID matching — adjacent loc IDs with complementary ops.
-  3. Model fingerprint matching — gates sharing model sets.
-"""
-
 import logging
 from collections import namedtuple
 
 logger = logging.getLogger("rsprox.content.loc_pairs")
-
-# ── Pairing rules (from transition_scanner_v1.py, validated) ─────
 
 NAME_SUFFIX_PAIRS = [
     # ── Level transitions (vertical) ────────────────────────
@@ -67,9 +48,6 @@ NAME_SUFFIX_PAIRS = [
 UP_OPS = {"Climb-up", "Go-up", "Crawl-up"}
 DOWN_OPS = {"Climb-down", "Go-down", "Descend", "Jump-down", "Crawl-down"}
 
-# Ops handled by transitions.py keyed handlers — everything that is a
-# transition but NOT a climb (ladders.py) and NOT Open/Close (doors.py
-# via door_mechanics).
 TRANSITION_ONLY_OPS = {
     "Climb", "Enter", "Exit", "Pull",
     "Crawl-through", "Squeeze-through",
@@ -314,39 +292,15 @@ def _classify_doors(loc_defs, pairs):
     return door_pairs
 
 
-# ── Public entry point ───────────────────────────────────────────
-
-PairSets = namedtuple("PairSets",
-                      ["door_pairs", "transition_pairs"])
-
-_cache = None
+PairSets = namedtuple("PairSets", ["door_pairs", "transition_pairs"])
 
 
-def get_pairs(server):
-    """Build (once) and return the classified pair sets.
-
-    door_pairs:       {closed_id: open_id} — door compatibility fallback
-    transition_pairs: {loc_id: partner_id} for locs with a
-                      TRANSITION_ONLY_OPS op — transitions.py registers
-                      keyed handlers
-
-    Generic climbs resolve live map placements through ClimbLinks.
-    """
-    global _cache
-    if _cache is None:
-        _cache = _build(server)
-    return _cache
-
-
-def _build(server):
-    loc_defs = server.entity_defs.locs
-
+def build_loc_pairs(loc_defs):
     raw = {}
     _build_name_pairs(loc_defs, raw)
     _build_consecutive_pairs(loc_defs, raw)
     _build_model_pairs(loc_defs, raw)
 
-    # Classify into buckets.
     door_pairs = _classify_doors(loc_defs, raw)
     transition_pairs = {}
     for loc_id, partner_id in raw.items():
