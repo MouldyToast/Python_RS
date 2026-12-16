@@ -21,9 +21,7 @@ from api.inv_plugin import combat_equipment_ops as equipment_ops
 from api.parsers.dumps_loader import DumpsLoader
 from api.player.interact.held_interactions import HeldInteractions, HeldEquipOp, HeldDropOp
 from api.player.interact.worn_interactions import WornInteractions, WornUnequipOp
-from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 
-from api.core.module.player_module import PlayerModule
 from api.repo.obj.obj_repository import ObjRepository
 from engine.game.obj_type_decoder import ObjTypeData
 from api.account.character.persistence_registry import PersistenceRegistry
@@ -85,7 +83,6 @@ class GameServerModule:
 
     @staticmethod
     def bind_objects(bindings, server):
-        PlayerModule.bind(bindings)
         bindings.bind(GroundObjRegistry, lambda: server.ground_objs)
         bindings.bind(dict[int, ObjTypeData], lambda: server.obj_types)
         bindings.bind(ObjRepository, ObjRepository)
@@ -104,4 +101,3 @@ class GameServerModule:
                                                     server.combat_system.equip_ctx))
         bindings.bind(HeldInteractions, HeldInteractions)
         bindings.bind(WornInteractions, WornInteractions)
-        bindings.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)

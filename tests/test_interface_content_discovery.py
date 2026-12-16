@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from api.core.core_module import CoreModule
 from api.instances.instance_manager import InstanceManager
 
 from api.account.character.persistence_registry import PersistenceRegistry
@@ -48,6 +49,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             injector = Injector()
             injector.bind_instance(InstanceManager, Mock())
+            CoreModule.bind(injector)
             GameServerModule.bind_inventory(injector, server)
             GameServerModule.bind_objects(injector, server)
             GameServerModule.bind_combat(injector, server)

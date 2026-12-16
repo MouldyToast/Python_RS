@@ -50,7 +50,8 @@ class Injector:
                     (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)]
         if not required:
             return provider()
-        hints = get_type_hints(provider.__init__ if isinstance(provider, type) else provider)
+        constructor = provider.__init__ if isinstance(provider, type) else provider
+        hints = get_type_hints(constructor, include_extras=True)
         return provider(**{p.name: self.get(hints[p.name]) for p in required})
 
     def get(self, key):
