@@ -732,8 +732,7 @@ def _read_schematic(session, slot, *, schematic, **_):
     from api.player_output.output import _synth_sound
 
     if (session.varps.get_varbit(VB_BUSY) or getattr(session, "open_modal_ifaces", ())
-            or any(getattr(session, attr, None) is not None for attr in
-                   ("pending_head_dialogue", "pending_item_statement", "pending_choice_input", "pending_mesbox_callback"))):
+            or getattr(session, "active_coroutine", None) is not None):
         return
     backpack = get_inv(session, INV_INVENTORY)
     result = learn_from_item(backpack, slot, schematic.item_id, schematic.learned_varbit,

@@ -55,7 +55,9 @@ import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, client_scripts, components, varbits
+from api.config.refs import FRAME_TARGETS, client_scripts, components, interfaces, varbits
+from api.player_output.interfaces import IfEvent
+from engine.game.entity.pathing_entity import cancel_active_coroutine
 # _send_now is output._send under its click-handler-context name — the
 # tab_content duplicate body was retired onto the canonical (move #3).
 from api.player_output.output import _send as _send_now
@@ -66,6 +68,8 @@ __all__ = [
     "mes", "run_client_script",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
+    "if_choice", "if_mesbox", "if_objbox", "if_doubleobjbox", "if_confirm_destroy",
+    "if_chat_player", "if_chat_npc_specific",
     "if_open_chat", "if_close_chat", "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_pending_action",
     "if_set_text", "if_set_events",
@@ -184,6 +188,84 @@ def if_open_chat(session, interface_id, width_and_height_mode):
     session.ui.open_modal(interface_id, *target)
 
 
+def _if_set_pause_text(session, component):
+    if_set_events(session, component, -1, -1, IfEvent.PauseButton)
+    if_set_text(session, component, "Click here to continue")
+
+
+def _if_set_text_align(session, component, line_height):
+    run_client_script(session, client_scripts.if_settextalign, 1, 1, line_height, pack_combined(*component))
+
+
+def if_choice(session, title, options):
+    if_open_chat(session, interfaces.chatmenu, 1)
+    _send_now(session, *interface_output.set_hide(*components.chatbox_chatmodal, False), "chatmodal")
+    # The login path does not yet install the chatbox on-sub-change hook.
+    run_client_script(session, client_scripts.chat_onsetupchange)
+    run_client_script(session, client_scripts.chatbox_multi_init, title, "|".join(options))
+    if_set_events(session, components.chatmenu_options, 1, len(options), IfEvent.PauseButton)
+
+
+def if_mesbox(session, text, line_height=31):
+    if_open_chat(session, interfaces.messagebox, 0)
+    _send_now(session, *interface_output.set_hide(*components.chatbox_chatmodal, False), "chatmodal")
+    if_set_text(session, components.messagebox_text, text)
+    _if_set_text_align(session, components.messagebox_text, line_height)
+    _if_set_pause_text(session, components.messagebox_continue)
+    run_client_script(session, client_scripts.mesbox_considerinvisibility, "0")
+
+
+def if_objbox(session, item_id, text, zoom=400):
+    if_open_chat(session, interfaces.objectbox, 0)
+    _send_now(session, *interface_output.set_hide(*components.chatbox_chatmodal, False), "chatmodal")
+    run_client_script(session, client_scripts.objbox_setbuttons, "Click here to continue")
+    if_set_events(session, components.objectbox_universe, 0, 1, IfEvent.PauseButton)
+    _send_now(session, *interface_output.set_object(*components.objectbox_item, item_id, zoom), "objectbox item")
+    if_set_text(session, components.objectbox_text, text)
+
+
+def if_doubleobjbox(session, first, second, text, zoom=400):
+    if_open_chat(session, interfaces.objectbox_double, 0)
+    _send_now(session, *interface_output.set_hide(*components.chatbox_chatmodal, False), "chatmodal")
+    _if_set_pause_text(session, components.objectbox_double_pausebutton)
+    for component, obj in ((components.objectbox_double_model1, first),
+                           (components.objectbox_double_model2, second)):
+        _send_now(session, *interface_output.set_object(*component, obj, zoom), "objectbox model")
+    if_set_text(session, components.objectbox_double_text, text)
+
+
+def if_confirm_destroy(session, header, text, obj, count):
+    if_open_chat(session, interfaces.confirmdestroy, 0)
+    run_client_script(session, client_scripts.chat_onsetupchange)
+    run_client_script(session, client_scripts.confirmdestroy_init, obj, count, header, text)
+    if_set_events(session, components.confirmdestroy_universe, 0, 1, IfEvent.PauseButton)
+
+
+def _chat_head(session, head, packet, name_component, text_component, button,
+               title, text, expression, line_height):
+    if_open_chat(session, head[0], 1)
+    _send_now(session, *packet, "dialogue head")
+    _send_now(session, *interface_output.set_anim(*head, expression), "dialogue expression")
+    if_set_text(session, name_component, title)
+    if_set_text(session, text_component, text)
+    _if_set_text_align(session, text_component, line_height)
+    _if_set_pause_text(session, button)
+
+
+def if_chat_player(session, text, expression, line_height=16):
+    head = components.chat_right_head
+    _chat_head(session, head, interface_output.set_player_head(*head), components.chat_right_name,
+               components.chat_right_text, components.chat_right_continue,
+               session.username, text, expression, line_height)
+
+
+def if_chat_npc_specific(session, npc_id, title, text, expression, line_height=16):
+    head = components.chat_left_head
+    _chat_head(session, head, interface_output.set_npc_head(*head, npc_id), components.chat_left_name,
+               components.chat_left_text, components.chat_left_continue,
+               title, text, expression, line_height)
+
+
 def if_close_chat(session):
     target = components.chatbox_chatmodal
     ui = getattr(session, "ui", None)
@@ -199,7 +281,6 @@ def _interrupt_chat_modal(session, dest_if, dest_child):
         return
     group = ui.modals.get(pack_combined(dest_if, dest_child))
     if group is not None:
-        from api.player.protect.protected_access import cancel_active_coroutine
         ui.close_modal(group)
         cancel_active_coroutine(session)
 
@@ -227,12 +308,12 @@ def close_modals(session, bus=None):
     """Close tracked floating modals and both ordinary modal slots — the CLOSE_MODAL client packet (opcode
     95), sent by the standard steelborder X button (`if_close`) and the
     Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
-    from api.player.protect.protected_access import cancel_active_coroutine
     if_close_chat(session)
     cancel_active_coroutine(session)
     if_close_floating_modal(session, bus)
     for group in getattr(session, "open_modal_ifaces", ()) or ():
         session.ui.close_modal(group)
+    session.open_modal_ifaces = []
     _close_sub(session, *components.toplevel_osrs_stretch_mainmodal,
                "mainmodal")
     _close_sub(session, *components.toplevel_osrs_stretch_sidemodal,
@@ -275,7 +356,6 @@ def _note_open_modal(session, *interface_ids):
     nothing to fire on.  Overlays are deliberately not tracked — only
     what close_modals actually closes.
     """
-    from api.player.protect.protected_access import cancel_active_coroutine
     if_close_chat(session)
     cancel_active_coroutine(session)
     ui = getattr(session, "ui", None)
@@ -440,23 +520,15 @@ def if_set_events(session, comp, start, end, mask):
 #                                → ifCloseModals
 #                      → clearInteraction
 
-# Every session attribute that holds a pending dialog or skillmenu
-# callback. Walking away nulls all of them so stale handlers cannot
-# fire after the interface that set them has been closed.
+# Legacy non-coroutine inputs still cancelled on movement.
 _PENDING_DIALOG_ATTRS = (
     # dialogs.py
-    "pending_choice_input",
-    "pending_head_dialogue",
-    "pending_mesbox_callback",
-    "pending_item_statement",
     "pending_string_input",
     "pending_name_input",
     # ui_api.py (count_dialog / confirm_overlay)
     "pending_count_input",
     # crafting jewellery interface
     "pending_craft_jewellery",
-    # combat equipment (destroy dialog)
-    "pending_destroy",
     # construction build menu
     "poh_pending_build",
     "poh_pending_create",
@@ -485,17 +557,17 @@ def if_close_modals(session, bus=None):
     # chatbox:chatmodal — chatmenu (219), skillmulti (270), mesbox, etc.
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
     # mainmodal (161:16) + sidemodal (161:74)
+    closed = tuple(getattr(session, "open_modal_ifaces", ()) or ())
     close_modals(session, bus)
-    # Fire if_close events for whatever the server remembers as open.
+    # A close listener can open another interface. Only publish the old mounts.
     if bus is not None:
-        for iface in list(getattr(session, "open_modal_ifaces", ()) or ()):
+        for iface in closed:
             try:
                 bus.publish("if_close", iface, session=session)
             except Exception:
                 logger.exception(
                     f"[{getattr(session, 'username', '?')}] "
                     f"if_close handler failed for interface {iface}")
-    session.open_modal_ifaces = []
 
 
 def if_close(session, bus=None):

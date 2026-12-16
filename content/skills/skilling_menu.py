@@ -84,4 +84,4 @@ def open_skill_multi(launcher: ProtectedAccessLauncher, player, config: SkillMul
             player.varps.set_server_varp(config.quantity_varp, remembered)
         on_complete(SkillMultiSelection(entry, amount))
 
-    return launcher.launch_modal(player, menu)
+    return launcher.launch(player, menu)

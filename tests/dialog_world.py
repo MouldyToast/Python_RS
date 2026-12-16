@@ -1,0 +1,41 @@
+"""Isolated world with the revision-243 dialog packet path."""
+from types import SimpleNamespace as NS
+
+from api.config import refs
+from api.player.player import Player
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from api.player_output.dialogs_plugin import DialogsPlugin
+from api.player_output.interfaces import InterfaceState
+from engine.events.event_bus import EventBus
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.plugin.scripts.script_context import script_context
+from engine.process.player_input_process import PlayerInputProcess
+from net.client_encoders import resume_pause_button
+
+
+class World:
+    def __init__(self):
+        self.bus = EventBus()
+        self.packets = PacketHandlerRegistry()
+        self.players = {}
+        self.launcher = ProtectedAccessLauncher()
+        self.input = PlayerInputProcess(None, NS(handles=lambda _: False), self.bus,
+                                        None, None, self.players, self.packets)
+        DialogsPlugin(self.packets).startup(script_context(self.bus))
+
+    def login(self, index):
+        store = VarbitStore()
+        store.defs[10670] = (100, 0, 0)
+        player = Player(username=f"test{index}", player_index=index, varps=PlayerVarps(store))
+        player.ui = InterfaceState()
+        player.logged_in = True
+        player.invs = {}
+        player.player_info_state = NS()
+        self.players[index] = player
+        return player
+
+    def reply(self, player, slot=0, quantity=1, component=None):
+        group, child = component or refs.SKILLMULTI_ITEMS[slot]
+        (opcode, _), payload = resume_pause_button(group << 16 | child, quantity)
+        self.input._handle_client_packet(player, opcode, payload)

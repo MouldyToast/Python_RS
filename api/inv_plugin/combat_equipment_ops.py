@@ -261,95 +261,30 @@ def drop_from_inv(ctx, session, inv_slot):
 def _confirm_destroy(ctx, session, slot, obj_id, count, *,
                      title="Are you sure you want to destroy this item?",
                      note="This action cannot be undone.", confirm=None):
-    """Open the confirmdestroy dialog (interface 584) as a chat modal.
-
-    OpenRune: HeldDropOp.attemptDestroy -> Dialogue.destroyWarning ->
-    ProtectedAccess.confirmDestroy.  The title/desc come from synthetic
-    server-side params (destroy_note_title 65481, destroy_note_desc
-    65482) injected by OpenRune's items.toml.  We use the defaults
-    here; per-item overrides are a data-file addition.
-
-    The confirmdestroy CS2 (814) creates Yes/No buttons that send
-    RESUME_PAUSEBUTTON with sub=1 (Yes) or sub=0 (No).  The handler
-    is registered in dialogs.py via register_pausebutton_handler.
-    """
-    from api.player_output.dialogs import (
-        CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND, CS2_CHAT_ONSETUPCHANGE,
-        EV_PAUSEBUTTON, VARBIT_CHATMODAL_UNCLAMP,
-        register_pausebutton_handler,
-    )
-    from api.player_output.output import _flush_varps
-    from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, if_set_events, run_client_script,
-    )
-
-    IFACE_CONFIRMDESTROY = 584
-    COMP_UNIVERSE = (584, 0)
-    CS2_CONFIRMDESTROY_INIT = 814
-
-    # Stash the pending destroy so the pausebutton handler knows what
-    # to delete.  Replaces any previous pending (only one dialog at a
-    # time).
-    session.pending_destroy = (slot, obj_id, _inv(session)[slot], confirm)
-
-    # Open the chat modal — same sequence as choice_dialog in
-    # dialogs.py.
-    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
-    _flush_varps(session)
-    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-    _open_sub(session, IFACE_CONFIRMDESTROY,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "confirmdestroy")
-    run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-    # CS2 814: confirmdestroy_init(obj, count, header, message)
-    run_client_script(session, CS2_CONFIRMDESTROY_INIT,
-                      obj_id, count, title, note)
-
-    # Grant PauseButton events on universe children 0 (No) and 1 (Yes)
-    if_set_events(session, COMP_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
-
-    # Register the one-shot pausebutton handler (idempotent — same
-    # iface key overwrites).
-    register_pausebutton_handler(
-        IFACE_CONFIRMDESTROY,
-        lambda s, child, sub, _c=ctx: _on_destroy_confirm(s, child, sub, _c))
-
-    logger.info(f"[{session.username}] confirm destroy: "
-                f"{ctx.equipment.name(obj_id)} x{count} slot={slot}")
-
-
-def _on_destroy_confirm(session, child, sub, ctx):
-    """RESUME_PAUSEBUTTON handler for confirmdestroy (interface 584).
-    sub=1 -> Yes (destroy), sub=0 -> No (cancel)."""
+    """Bind the warning to the inventory entry that was shown to this player."""
+    from api.player_output.dialogs import confirm_destroy
     from api.player_output.output import _send_inv
-    from api.player_output.ui_api import _close_sub
-    from api.player_output.dialogs import CHAT_MODAL
 
-    pending = getattr(session, "pending_destroy", None)
-    session.pending_destroy = None
-
-    # Close the chat modal
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "confirmdestroy")
-
-    if sub != 1 or pending is None:
-        return   # No / dismissed / stale
-
-    slot, obj_id, item, confirm = pending
-    inv = _inv(session)
-    if confirm is not None:
-        owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-        if owned_slot is not None:
-            confirm(session, inv, owned_slot, item)
+    item = _inv(session)[slot]
+    if item is None or item[0] != obj_id or item[1] != count:
         return
-    if not (0 <= slot < len(inv)) or inv[slot] is None or inv[slot][0] != obj_id:
-        return
-    _, cur_count = inv[slot]
 
-    # Destroy: remove from inv, NO ground item.
-    inv[slot] = None
-    _send_inv(session, INV_INVENTORY, inv)
-    logger.info(f"[{session.username}] destroyed "
-                f"{ctx.equipment.name(obj_id)} x{cur_count}")
+    def finish(accepted):
+        if not accepted:
+            return
+        inv = _inv(session)
+        if confirm is not None:
+            owned_slot = next((i for i, held in enumerate(inv) if held is item), None)
+            if owned_slot is not None:
+                confirm(session, inv, owned_slot, item)
+            return
+        if not (0 <= slot < len(inv)) or inv[slot] is not item:
+            return
+        inv[slot] = None
+        _send_inv(session, INV_INVENTORY, inv)
+        logger.info("[%s] destroyed %s x%s", session.username, ctx.equipment.name(obj_id), count)
+
+    return confirm_destroy(session, obj_id, count, title, note, finish)
 
 
 # ------------------------------------------------------------------

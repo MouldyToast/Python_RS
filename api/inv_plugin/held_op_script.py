@@ -36,7 +36,7 @@ class HeldOpScript(PluginScript):
         expected = inv[sub]
         ui_api.if_close(session, self.event_bus)
 
-        def interact():
+        def interact(access):
             ui_api.clear_pending_action(session, self.event_bus, close_interfaces=False)
             if inv[sub] != expected:
                 output._send_inv(session, INV_INVENTORY, inv)
@@ -52,7 +52,7 @@ class HeldOpScript(PluginScript):
             return
         ui_api.if_close(session, self.event_bus)
 
-        def move():
+        def move(access):
             source, target = inv[sel_sub], inv[tgt_sub]
             matches = tgt_obj == target[0] if target is not None else tgt_obj in (-1, 6512)
             if source is not None and source[0] == sel_obj and matches:

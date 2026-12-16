@@ -78,7 +78,7 @@ class ToaPartyListScript(PluginScript):
 
     def open_party_list(self, session, **_):
         if self.manager.is_live(session):
-            self.protected_access.launch_modal(session, lambda access: self.party_list_loop(session, access))
+            self.protected_access.launch(session, lambda access: self.party_list_loop(session, access))
 
     def party_list_loop(self, player, access):
         try:

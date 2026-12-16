@@ -348,10 +348,7 @@ class CookingPlugin(SkillPlugin):
             guard=lambda s, r=entry.raw_id: inv_has(_get_inv(s), r)))
 
     def _start_task(self, session, task):
-        """Begin (or replace) this session's run. Per-session state
-        lives in session.cooking_task — PlayerSession routes unknown
-        attrs to the instance __dict__, the same way dialogs'
-        pending_choice_input works (Smithing convention)."""
+        """Start a production run anchored to the current tile."""
         task.anchor = (session.cur_x, session.cur_z)
         session.cooking_task = task
 

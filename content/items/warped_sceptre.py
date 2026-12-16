@@ -127,7 +127,7 @@ class WarpedSceptre(PoweredStaff):
 
         self.close_charging_interface(session)
         count_dialog(session, f"How many charges do you want to add? (0 - {most:,})", submit)
-        self.mark_interface_busy(session, "pending_count_input")
+        self.mark_interface_busy(session, session.pending_count_input)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -155,8 +155,9 @@ class WarpedSceptre(PoweredStaff):
                                 f"{amount * 2:,} chaos runes and {amount * 5:,} earth runes in the process.")
 
         self.close_charging_interface(session)
-        choice_dialog(session, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm)
-        self.mark_interface_busy(session, "pending_choice_input")
+        if choice_dialog(session, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm,
+                         on_close=lambda: self.close_charging_interface(session)):
+            self.mark_interface_busy(session)
 
     @staticmethod
     def find_staff(inv, staff):
@@ -172,12 +173,13 @@ class WarpedSceptre(PoweredStaff):
         self.sync_worn_charges(session)
 
     def item_statement(self, session, item, text):
-        item_statement(session, item[0], text, lambda: self.close_charging_interface(session), announce=False)
-        self.mark_interface_busy(session, "pending_item_statement")
+        if item_statement(session, item[0], text, announce=False,
+                          on_close=lambda: self.close_charging_interface(session)):
+            self.mark_interface_busy(session)
 
     @staticmethod
-    def mark_interface_busy(session, pending_attr):
-        session.warped_sceptre_interface = (pending_attr, getattr(session, pending_attr))
+    def mark_interface_busy(session, count_callback=None):
+        session.warped_sceptre_interface = count_callback or session.active_coroutine
         session.varps.set_varbit(BUSY_VARBIT, 1)
         _flush_varps(session)
 
@@ -187,11 +189,9 @@ class WarpedSceptre(PoweredStaff):
         if interface is None:
             return
         session.warped_sceptre_interface = None
-        pending_attr, pending = interface
-        if getattr(session, pending_attr) is pending:
-            setattr(session, pending_attr, None)
-            if pending_attr == "pending_count_input":
-                _send(session, *trigger_on_dialog_abort(), "abort warped sceptre prompt")
+        if getattr(session, "pending_count_input", None) is interface:
+            session.pending_count_input = None
+            _send(session, *trigger_on_dialog_abort(), "abort warped sceptre prompt")
         session.varps.set_varbit(BUSY_VARBIT, 0)
         _flush_varps(session)
 

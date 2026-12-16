@@ -1,39 +1,72 @@
-"""Suspend an interaction on one player's modal and resume it exactly once."""
+"""Protected interactions that can suspend until the player answers."""
+from api.config.refs import components
 from api.player.input.resume_pause_button_input import ResumePauseButtonInput
+from api.player_output import ui_api
+from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
+from engine.game.player_queue import is_delayed
+from net.interface_codecs import pack_combined
 
 
 class ProtectedAccess:
-    def __init__(self, player, action):
+    def __init__(self, player, coroutine):
         self.player = player
-        self.action = action(self)
-        self.waiting = None
+        self.coroutine = coroutine
 
-    @property
-    def is_suspended(self):
-        return self.waiting is not None
+    def _check_access(self, target, modal):
+        if (is_delayed(self.player) or self.player.active_coroutine is not self.coroutine
+                or self.player.ui.modals.get(target) != modal):
+            raise ProtectedAccessLostException()
 
     def pause_button(self):
-        return (yield ResumePauseButtonInput)
+        target = pack_combined(*ui_api.translate_target(self.player, *ui_api.MAINMODAL))
+        modal = self.player.ui.modals.get(target)
+        reply = yield from self.coroutine.pause(ResumePauseButtonInput)
+        self._check_access(target, modal)
+        return reply
 
-    def resume(self, value=None):
-        if self.waiting is not None and not isinstance(value, self.waiting):
-            return
-        self.player.active_coroutine = None
-        self.waiting = None
+    def _chat_reply(self, component):
+        target = pack_combined(*components.chatbox_chatmodal)
+        modal = component[0]
         try:
-            self.waiting = self.action.send(value)
-        except StopIteration:
-            return
-        self.player.active_coroutine = self
+            reply = yield from self.coroutine.pause(
+                ResumePauseButtonInput, lambda value: value.component == component)
+            self._check_access(target, modal)
+            return reply.subcomponent
+        finally:
+            if self.player.ui.modals.get(target) == modal:
+                if getattr(self.player, "logged_in", False):
+                    ui_api.if_close_chat(self.player)
+                else:
+                    self.player.ui.close_modal(modal)
 
-    def cancel(self):
-        if self.player.active_coroutine is self:
-            self.player.active_coroutine = None
-        self.waiting = None
-        self.action.close()
+    def choice(self, title, options):
+        ui_api.if_choice(self.player, title, options)
+        return (yield from self._chat_reply(components.chatmenu_options))
 
+    def chat_npc(self, npc_id, title, text, expression):
+        ui_api.if_chat_npc_specific(self.player, npc_id, title, text, expression)
+        yield from self._chat_reply(components.chat_left_continue)
 
-def cancel_active_coroutine(player):
-    active = getattr(player, "active_coroutine", None)
-    if isinstance(active, ProtectedAccess):
-        active.cancel()
+    def chat_player(self, text, expression):
+        ui_api.if_chat_player(self.player, text, expression)
+        yield from self._chat_reply(components.chat_right_continue)
+
+    def mesbox(self, text):
+        ui_api.if_mesbox(self.player, text)
+        yield from self._chat_reply(components.messagebox_continue)
+
+    def objbox(self, obj, text, announce=True):
+        if announce:
+            ui_api.mes(self.player, text)
+        ui_api.if_objbox(self.player, obj, text)
+        yield from self._chat_reply(components.objectbox_universe)
+
+    def doubleobjbox(self, first, second, text):
+        ui_api.mes(self.player, text)
+        ui_api.if_doubleobjbox(self.player, first, second, text)
+        yield from self._chat_reply(components.objectbox_double_pausebutton)
+
+    def confirm_destroy(self, obj, count, header, text):
+        ui_api.if_confirm_destroy(self.player, header, text, obj, count)
+        selection = yield from self._chat_reply(components.confirmdestroy_universe)
+        return selection == 1

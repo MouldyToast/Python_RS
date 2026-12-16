@@ -777,7 +777,7 @@ def _xeric_op2(session, **_):
     options = [_XERIC_OP1[k] for k in sorted(_XERIC_OP1)]
     from api.player_output.dialogs import choice_dialog
     choice_dialog(session, "Where would you like to teleport?",
-                  options, _xeric_tele_pick)
+                  options, lambda pick: _xeric_tele_pick(session, pick))
 
 def _xeric_tele_pick(session, pick):
     coords = _XERIC_COORDS.get(pick)
@@ -789,7 +789,7 @@ def _digsite_op2(session, **_):
     options = [_DIGSITE_OP1[k] for k in sorted(_DIGSITE_OP1)]
     from api.player_output.dialogs import choice_dialog
     choice_dialog(session, "Where would you like to teleport?",
-                  options, _digsite_tele_pick)
+                  options, lambda pick: _digsite_tele_pick(session, pick))
 
 def _digsite_tele_pick(session, pick):
     coords = _DIGSITE_COORDS.get(pick)
@@ -805,7 +805,7 @@ def _xeric_op3(session, info=None, **_):
     options = [_XERIC_OP1[k] for k in sorted(_XERIC_OP1)] + ["None"]
     from api.player_output.dialogs import choice_dialog
     choice_dialog(session, "Set left-click destination:",
-                  options, _xeric_config_pick)
+                  options, lambda pick: _xeric_config_pick(session, pick))
 
 def _xeric_config_pick(session, pick):
     n = len(_XERIC_OP1)
@@ -829,7 +829,7 @@ def _digsite_op3(session, info=None, **_):
     options = [_DIGSITE_OP1[k] for k in sorted(_DIGSITE_OP1)] + ["None"]
     from api.player_output.dialogs import choice_dialog
     choice_dialog(session, "Set left-click destination:",
-                  options, _digsite_config_pick)
+                  options, lambda pick: _digsite_config_pick(session, pick))
 
 def _digsite_config_pick(session, pick):
     n = len(_DIGSITE_OP1)

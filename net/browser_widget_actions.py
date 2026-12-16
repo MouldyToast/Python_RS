@@ -3,7 +3,7 @@
 from api.config.refs import components, interfaces
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
-from net.interface_codecs import unpack_combined
+from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
 
 
@@ -12,6 +12,7 @@ SAILING_INTERFACES = frozenset(
     if name.startswith(("sailing_", "port_task_")) and type(value) is int
 )
 
+CHAT_MODAL = pack_combined(*components.chatbox_chatmodal)
 ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings}
 
 
@@ -36,7 +37,7 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in ACTION_INTERFACES or group == interfaces.skillmulti:
+            if group in ACTION_INTERFACES or self.modals.get(CHAT_MODAL) == group:
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
@@ -62,8 +63,8 @@ class BrowserWidgetActions(InterfaceState):
         group, child = unpack_combined(uid)
         if not self.has_event(group, child, slot, IfEvent.PauseButton):
             return False
-        if group == interfaces.skillmulti:
-            return self.contains_modal(group)
+        if self.modals.get(CHAT_MODAL) == group:
+            return True
         return group in SAILING_INTERFACES and self.is_open(group) and group in PAUSEBUTTON_HANDLERS
 
     def is_open(self, group):

@@ -47,7 +47,7 @@ class WornOpScript(PluginScript):
             return
         ui_api.if_close(session, self.event_bus)
         if not self.protected_access.launch(
-                session, lambda: self.interactions.interact(session, worn, slot, op)):
+                session, lambda access: self.interactions.interact(session, worn, slot, op)):
             output._send_inv(session, INV_WORN, worn)
 
     def op_worn_sub_op(self, slot, session, obj, op, subop, **_):

@@ -148,6 +148,9 @@ class interfaces:
     itemsets_side = 430
     notification_display = 660
     objectbox = 193
+    objectbox_double = 11
+    messagebox = 229
+    confirmdestroy = 584
     omnishop_main = 819
     omnishop_side = 806
     poh_add_room = 212
@@ -584,7 +587,14 @@ class components:
     bank_depositbox_popup = Comp(interfaces.bank_depositbox, 40, "bank_depositbox:popup")
     bank_depositbox_depositworn_toggle = Comp(interfaces.bank_depositbox, 42, "bank_depositbox:depositworn_toggle")
 
-    # objectbox
+    messagebox_text = Comp(interfaces.messagebox, 3, "messagebox:text")
+    messagebox_continue = Comp(interfaces.messagebox, 4, "messagebox:continue")
+    confirmdestroy_universe = Comp(interfaces.confirmdestroy, 0, "confirmdestroy:universe")
+    objectbox_double_model1 = Comp(interfaces.objectbox_double, 1, "objectbox_double:model1")
+    objectbox_double_text = Comp(interfaces.objectbox_double, 2, "objectbox_double:text")
+    objectbox_double_model2 = Comp(interfaces.objectbox_double, 3, "objectbox_double:model2")
+    objectbox_double_pausebutton = Comp(interfaces.objectbox_double, 4, "objectbox_double:pausebutton")
+    objectbox_universe = Comp(interfaces.objectbox, 0, "objectbox:universe")
     objectbox_item = Comp(interfaces.objectbox, 1, "objectbox:item")
     objectbox_text = Comp(interfaces.objectbox, 2, "objectbox:text")
 
@@ -1678,6 +1688,11 @@ class client_scripts:
     highlighting_off = 5485
     highlighting_on = 5487
     if_settextalign = 600
+    chatbox_multi_init = 58
+    confirmdestroy_init = 814
+    chat_onsetupchange = 924
+    mesbox_considerinvisibility = 1508
+    objbox_setbuttons = 2868
     interface_inv_init = 149
     meslayer_close = 101
     meslayer_mode14 = 750

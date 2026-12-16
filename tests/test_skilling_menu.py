@@ -5,11 +5,7 @@ from unittest.mock import Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
 from api.config import refs
-from api.player.player import Player
-from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS, choice_dialog
-from api.player_output.dialogs_plugin import DialogsPlugin
-from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import if_close, if_open_main_modal
 from content.skills.cooking.cooking import COOK_QUANTITY_VARP, CookingPlugin
 from content.skills.cooking.cooking_combo import CookingComboPlugin
@@ -24,39 +20,10 @@ from content.skills.skilling_menu import (
     PREVIOUS_SELECTION_VARP, SkillMultiConfig, SkillMultiEntry, open_skill_multi,
 )
 from content.skills.smithing.smithing import SmithingPlugin
-from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
-from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.packet_handler_registry import PacketHandlerRegistry
-from engine.plugin.scripts.script_context import script_context
 from engine.process.player_input_process import PlayerInputProcess
 from net.browser_widget_actions import BrowserWidgetActions
-from net.client_encoders import resume_pause_button
-
-
-class World:
-    def __init__(self):
-        self.bus = EventBus()
-        self.packets = PacketHandlerRegistry()
-        self.players = {}
-        self.launcher = ProtectedAccessLauncher()
-        DialogsPlugin(self.packets).startup(script_context(self.bus))
-
-    def login(self, index):
-        store = VarbitStore()
-        store.defs[10670] = (100, 0, 0)
-        player = Player(username=f"test{index}", player_index=index, varps=PlayerVarps(store))
-        player.ui = InterfaceState()
-        player.logged_in = True
-        player.invs = {}
-        player.player_info_state = NS()
-        self.players[index] = player
-        return player
-
-    def reply(self, player, slot=0, quantity=1, component=None):
-        group, child = component or refs.SKILLMULTI_ITEMS[slot]
-        (opcode, _), payload = resume_pause_button(group << 16 | child, quantity)
-        self.packets.get(opcode)(player, payload, self.players)
+from tests.dialog_world import World
 
 
 class SkillingMenuTests(TestCase):
@@ -134,7 +101,6 @@ class SkillingMenuTests(TestCase):
         actions = (
             lambda: if_close(self.p, self.world.bus),
             lambda: process._apply_move_click(self.p, NS(x=3210, z=3211, key_combination=0), "walk"),
-            lambda: choice_dialog(self.p, "Another", ["One", "Two"], Mock()),
             lambda: if_open_main_modal(self.p, 312),
         )
         for interrupt in actions:
@@ -144,6 +110,19 @@ class SkillingMenuTests(TestCase):
             self.world.reply(self.p)
             self.complete.assert_not_called()
             if_close(self.p, self.world.bus)
+
+    def test_choice_replaces_skill_menu_and_keeps_its_own_continuation(self):
+        self.open()
+        original = self.p.active_coroutine
+        next_page = Mock()
+        choice_dialog(self.p, "Another", ["One", "Two"], next_page)
+        self.assertFalse(original.is_suspended)
+        self.assertNotIn(270, self.p.ui.events)
+        self.world.reply(self.p)
+        self.complete.assert_not_called()
+        self.world.reply(self.p, component=refs.components.chatmenu_options, quantity=2)
+        next_page.assert_called_once_with(2)
+        self.assert_closed(self.p)
 
     def test_logout_and_reconnect_do_not_share_a_suspension(self):
         self.open()
