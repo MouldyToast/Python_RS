@@ -65,6 +65,7 @@ class Injector:
         self._bindings = {}
         self._instances = {}
         self._sets = {}
+        self._set_instances = {}
         self._contributions = set()
         self._resolution_lock = RLock()
         self._resolving = []
@@ -96,11 +97,11 @@ class Injector:
     def new_set_binding(self, key):
         if Set[key] not in self._sets:
             self._check(Set[key])
-            self._sets[Set[key]] = []
+            self._sets[Set[key]] = {}
 
-    def add_set_binding(self, key, implementation):
+    def add_set_binding(self, key, implementation, *, singleton=True):
         self.new_set_binding(key)
-        if Set[key] in self._instances:
+        if Set[key] in self._set_instances:
             raise ValueError(f"Already resolved contributions for {key}")
         members = self._sets[Set[key]]
         if implementation in members:
@@ -108,7 +109,7 @@ class Injector:
         # A contribution scopes one link in one set. Direct requests keep
         # the implementation's own scope, even when another set also uses it.
         self._contributions.add(implementation)
-        members.append(implementation)
+        members[implementation] = singleton
 
     def construct(self, factory):
         return factory(**{name: self.get(dep) for name, dep in _dependencies(factory).items()})
@@ -167,24 +168,29 @@ class Injector:
         self._resolving.append(key)
         try:
             if key in self._sets:
-                members = {}
-                for cls in self._sets[key]:
-                    member = self.get(cls)
-                    if member is None or member in members:
-                        raise ValueError(f"Null or duplicate contribution to {key} from {cls}")
-                    members[member] = None
-                # The key view is a read-only Set in binding order. Its backing
-                # dictionary is local and is never exposed for mutation.
-                value = members.keys()
+                return self._resolve_set(key)
+            binding = self._binding(key)
+            if binding.provider:
+                value = self.get(binding.factory).get()
             else:
-                binding = self._binding(key)
-                if binding.provider:
-                    value = self.get(binding.factory).get()
-                else:
-                    value = self.construct(binding.factory)
-                if not binding.singleton:
-                    return value
-            self._instances[key] = value
+                value = self.construct(binding.factory)
+            if binding.singleton:
+                self._instances[key] = value
             return value
         finally:
             self._resolving.pop()
+
+    def _resolve_set(self, key):
+        scoped = self._set_instances.setdefault(key, {})
+        members = {}
+        for cls, singleton in self._sets[key].items():
+            if cls in scoped:
+                member = scoped[cls]
+            else:
+                member = self.get(cls)
+                if singleton:
+                    scoped[cls] = member
+            if member is None or member in members:
+                raise ValueError(f"Null or duplicate contribution to {key} from {cls}")
+            members[member] = None
+        return members.keys()

@@ -12,7 +12,7 @@ from api.random.game_random import GameRandom
 from engine.events.event_bus import EventBus
 from engine.game.entity.player_list import PlayerList
 from engine.game.entity.util.shuffled_player_list import ShuffledPlayerList
-from engine.module.injector import Injector, Provider, singleton
+from engine.module.injector import Injector, Provider, inject, singleton
 from engine.plugin.module.plugin_module import PluginModule
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from engine.plugin.scripts.plugin_script import PluginScript
@@ -193,6 +193,69 @@ class SetBindingTests(TestCase):
             previous = scoped
             again = graph.get(Provider[Set[Service]]).get()
             self.assertEqual(tuple(services), tuple(again))
+
+    def test_mixed_set_scopes_in_qualified_singleton_providers(self):
+        class Module:
+            pass
+
+        class Codecs(Module):
+            pass
+
+        class Hook(Module):
+            pass
+
+        @singleton
+        class Shared(Module):
+            pass
+
+        class MapperProvider:
+            def __init__(self, modules: Set[Module]):
+                self.modules = modules
+
+            def get(self):
+                return tuple(self.modules)
+
+        @inject
+        class JsonProvider(MapperProvider):
+            pass
+
+        @inject
+        class TomlProvider(MapperProvider):
+            pass
+
+        json_key = Annotated[tuple, "json"]
+        toml_key = Annotated[tuple, "toml"]
+
+        class Parsers(PluginModule):
+            def bind(self, bindings):
+                bindings.add_set_binding(Module, Codecs, singleton=False)
+                bindings.add_set_binding(Module, Hook)
+                bindings.add_set_binding(Module, Shared, singleton=False)
+                bindings.bind_provider(json_key, JsonProvider)
+                bindings.bind_provider(toml_key, TomlProvider)
+
+        scan = SimpleNamespace(implementations=lambda base: [Parsers])
+        previous = None
+        for _ in range(2):
+            graph = GameServerModule.create_injector(None, scan)
+            first = graph.get(json_key)
+            second = graph.get(toml_key)
+            self.assertIs(first, graph.get(json_key))
+            self.assertIs(second, graph.get(toml_key))
+            self.assertEqual(list(map(type, first)), [Codecs, Hook, Shared])
+            self.assertIsNot(first[0], second[0])
+            self.assertIs(first[1], second[1])
+            self.assertIsNot(first[1], graph.get(Hook))
+            self.assertIs(first[2], second[2])
+            self.assertIs(first[2], graph.get(Shared))
+            lazy = graph.get(Provider[Set[Module]])
+            self.assertIsNot(next(iter(lazy.get())), next(iter(lazy.get())))
+            with self.assertRaisesRegex(ValueError, "Already resolved"):
+                graph.add_set_binding(Module, Module, singleton=False)
+            if previous:
+                for old, new in zip(previous, first):
+                    self.assertIsNot(old, new)
+            previous = first
 
     def test_duplicate_types_and_equal_or_null_results_fail(self):
         class Service:
