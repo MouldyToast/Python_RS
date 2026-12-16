@@ -537,7 +537,7 @@ class ToaInstanceScript(InstanceScript):
             bus.subscribe_if_absent("loc_op1", loc_id,
                                     self._on_fill_container)
         # Inventory item ops (bus-first hook published by
-        # handle_inventory_click before its equip/drop defaults):
+        # HeldInteractions.interact before its equip/drop defaults):
         # iop1 = Check, iop2 = Empty.
         bus.subscribe_if_absent("held_op1", CRONDIS_CONTAINER,
                                 self._on_check_container)

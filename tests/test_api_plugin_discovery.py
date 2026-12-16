@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.social.social import get_social
 from engine.events.event_bus import EventBus
+from server.app.game_server_module import GameServerModule
 from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.module.injector import Injector
@@ -17,21 +18,24 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
     def test_shared_plugins_start_and_dispatch_existing_handlers(self):
         bus = EventBus()
         combat = SimpleNamespace(
-            equip_ctx=object(), inv_comp=(149, 0), worn_slot_comps={3: (387, 19)},
+            equip_ctx=object(),
             npc_combat=object(), equipment=object(), autocast_slot_to_child={},
             seq_durations=object(),
         )
         spell = SimpleNamespace(component=(218 << 16) | 1)
         server = SimpleNamespace(
             bus=bus, combat_system=combat, tick=17, npc_world=object(),
-            dumps_loader=SimpleNamespace(path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
+            dumps_loader=SimpleNamespace(enums={2775: {"values": {3: "slot3"}}},
+                                         component_ids={"slot3": (387, 18)},
+                                         path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
             packet_registry=PacketHandlerRegistry(),
             persistence_registry=PersistenceRegistry(),
         )
         with (
-            patch("api.inv_plugin.combat_equipment_ops.handle_inventory_click") as held,
-            patch("api.inv_plugin.combat_equipment_ops.handle_worn_click") as worn,
+            patch("api.player.interact.held_interactions.HeldInteractions.interact") as held,
+            patch("api.player.interact.worn_interactions.WornInteractions.interact") as worn,
+            patch("api.player_output.ui_api.if_close"),
             patch("api.combat.combat_scripts.combat_pvn.handle_attack_click") as attack,
             patch("api.combat.combat_scripts.combat_pvn.handle_cast_click") as cast,
             patch("api.combat.combat_scripts.combat_nvp.disengage_on_logout") as disengage,
@@ -39,18 +43,20 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
             injector = Injector()
+            GameServerModule.bind_inventory(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)
 
-            session = SimpleNamespace(username="test")
+            session = SimpleNamespace(username="test", invs={93: [None]*5 + [(1323, 1)]},
+                                      worn=[None]*3 + [(1323, 1)])
             npc, info, interaction = object(), {}, object()
             self.assertTrue(bus.publish("if_button", 149 << 16,
                                         session=session, op=2, sub=5))
-            held.assert_called_once_with(combat.equip_ctx, session, 2, 5)
-            self.assertTrue(bus.publish("if_button", (387 << 16) | 19,
+            held.assert_called_once_with(session, session.invs[93], 5, 1)
+            self.assertTrue(bus.publish("if_button", (387 << 16) | 18,
                                         session=session, op=1))
-            worn.assert_called_once_with(combat.equip_ctx, session, 3, 1)
+            worn.assert_called_once_with(session, session.worn, 3, 1)
 
             for op in range(1, 6):
                 self.assertTrue(bus.publish(f"npc_op{op}_text", hash("attack"),

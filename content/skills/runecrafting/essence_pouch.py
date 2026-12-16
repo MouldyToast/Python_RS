@@ -220,7 +220,7 @@ class EssencePouchPlugin(PluginScript):
 
         # Cache iops: iop1/iop3 are CONTEXTUAL (the client swap — see
         # the v2 docstring section), iop2=Check. Bus-first in
-        # handle_inventory_click, so these win over the engine's
+        # HeldInteractions.interact, so these win over the engine's
         # held-op defaults.
         for pouch_id in self._by_obj:
             on_op_held(bus, 1, pouch_id, self._op_primary)

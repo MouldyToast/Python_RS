@@ -17,6 +17,7 @@ from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_
                                     group_storage, slot_locks)
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus
+from server.app.game_server_module import GameServerModule
 from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.module.injector import Injector
@@ -31,7 +32,6 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
                 equipment=object(), equip_ctx=object(), npc_combat=object(),
-                inv_comp=components.inventory_items[:2], worn_slot_comps={},
                 autocast_slot_to_child={}, seq_durations=object(),
             ),
             gameframe=object(),
@@ -44,6 +44,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             injector = Injector()
+            GameServerModule.bind_inventory(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)

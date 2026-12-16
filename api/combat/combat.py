@@ -114,7 +114,6 @@ from api.stats.stats import STAT_HITPOINTS
 from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, EQUIPMENT_STATS_ENUM_ID,
     EQUIPMENT_STATS_SLOT_COMPONENTS_FALLBACK,
-    WORN_ENUM_ID, WORN_SLOT_COMPONENTS_FALLBACK,
     inventory_events_mask,
 )
 from api.npc.combat_npc_defs import NpcCombatDefs, SeqDurations
@@ -318,10 +317,6 @@ class CombatSystem:
         self.varbit_weapon_category = varbits.combat_weapon_category   # 357
         self.comp_combat_title = components.combat_interface_title
         self.comp_combat_category = components.combat_interface_category
-        # worn slots stay cache-driven — enum 2775 is a bulk content
-        # enum, the same split rsmod makes with EnumTypeMapResolver.
-        self.worn_slot_comps = self._resolve_slot_comps(
-            WORN_ENUM_ID, 387, WORN_SLOT_COMPONENTS_FALLBACK)
         # The equipment-stats screen (84) draws its OWN worn slots,
         # mapped by the parallel enum 2776. content/interfaces/equipment_tab.py
         # registers the Remove/Examine handlers against these — the 387
@@ -344,11 +339,7 @@ class CombatSystem:
         enum; falls back to the verified literal table if the enum or
         its components are missing.
 
-        Two callers, both bulk content enums — the same split rsmod
-        makes with EnumTypeMapResolver:
-          2775 equipment_tab_to_slots_map    -> wornitems (387)
-          2776 equipment_stats_to_slots_map  -> equipment (84)
-        """
+        Resolves the equipment stats modal (enum 2776)."""
         out = {}
         enum = (self.loader.enums.get(enum_id)
                 if self.loader is not None else None)
@@ -367,10 +358,7 @@ class CombatSystem:
         return out
 
     def _install_data(self):
-        """COMPONENT_EVENTS + shared combat data builds ONLY. All
-        click/op handler registrations moved to
-        the API inventory and PvN combat plugins, which read self.equip_ctx,
-        self.inv_comp, self.worn_slot_comps and self.npc_combat at startup."""
+        """Install combat data and inventory event masks."""
         from api.parsers.component_names import COMPONENT_EVENTS
         from api.player_output.interfaces import IfEvent
 
@@ -378,7 +366,6 @@ class CombatSystem:
         # IF_SETEVENTS for subs 0..27 (rsmod InvOpenScript, exact mask).
         # IF_SETEVENTS data is orthogonal to click dispatch — it stays.
         inv_comp = components.inventory_items
-        self.inv_comp = inv_comp        # read by HeldOpScript
         COMPONENT_EVENTS[inv_comp] = (
             0, 27, inventory_events_mask(IfEvent))
 
@@ -418,9 +405,7 @@ class CombatSystem:
         logger.info(f"Autocast: mapped {len(self._autocast_slot_to_child)}"
                     f" spell slots → component children")
 
-        logger.info(f"combat: data installed (inv={inv_comp}, "
-                    f"{len(self.worn_slot_comps)} worn slots — click "
-                    f"handlers live in the API plugins)")
+        logger.info("combat: inventory events installed for %s", inv_comp)
 
     # ------------------------------------------------------------------
     # per-session init (call BEFORE send_login_packets — the stat loop

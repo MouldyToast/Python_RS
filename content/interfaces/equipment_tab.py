@@ -111,8 +111,7 @@ def _update_bonuses(session, combat_system):
 class EquipmentTabPlugin(PluginScript):
     def startup(self, context, server):
         bus = context.event_bus
-        from api.inv_plugin.combat_equipment_ops import (
-            handle_equip_side_click, handle_worn_click)
+        from api.inv_plugin.combat_equipment_ops import handle_equip_side_click
 
         combat_system = getattr(server, "combat_system", None)
 
@@ -192,7 +191,10 @@ class EquipmentTabPlugin(PluginScript):
             def on_worn(session, op, sub=-1, _wp=wearpos, **_):
                 before = (session.worn[_wp]
                           if _wp < len(session.worn) else None)
-                handle_worn_click(equip_ctx, session, _wp, op)
+                if op == 10:
+                    server.worn_interactions.examine(session, session.worn, _wp)
+                else:
+                    server.worn_interactions.interact(session, session.worn, _wp, op)
                 # rsmod: cheap "was it unequipped" check on op1 only.
                 after = (session.worn[_wp]
                          if _wp < len(session.worn) else None)

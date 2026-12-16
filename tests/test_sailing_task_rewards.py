@@ -13,7 +13,7 @@ from api.account.character.persistence_registry import PersistenceRegistry
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
-from api.inv_plugin.combat_equipment_ops import handle_inventory_click
+from api.player.interact.held_interactions import HeldInteractions
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
 from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
@@ -76,7 +76,8 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.session.player_info_state = Mock()
 
     def click(self, slot, session=None):
-        handle_inventory_click(SimpleNamespace(server=self.server), session or self.session, 2, slot)
+        player = session or self.session
+        HeldInteractions(self.bus, Mock(), Mock(), Mock()).interact(player, player.invs[93], slot, 1)
 
     def save_and_load(self):
         snapshot = json.loads(json.dumps({**self.session.to_save_dict(), **self.registry.save_all(self.session)}))

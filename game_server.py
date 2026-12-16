@@ -746,6 +746,8 @@ class GameServer:
         # for inventory:items, and the OPNPC "Attack" route.
         from api.combat.combat import CombatSystem
         self.combat_system = CombatSystem(self)
+        from api.player.interact.worn_interactions import WornInteractions
+        self.worn_interactions = injector.get(WornInteractions)
         from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
         self.special_attack_registry = injector.get(SpecialAttackRegistry)
         self.combat_system.equipment.special_attack_registry = self.special_attack_registry

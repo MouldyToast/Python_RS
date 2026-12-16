@@ -294,7 +294,8 @@ class PlayerInputProcess:
         """IF_SUBOP — submenu option click (rsprot IfSubOp: interface/
         component/sub/obj/op + subop).
 
-        Dispatches to the "if_subop" bus event keyed on (obj, iop).
+        Overlay handlers receive the raw submenu index. Legacy held
+        handlers use "if_subop" keyed on (obj, iop) and count from one.
         The packet's ``op`` field uses button-op numbering (same as
         IF_BUTTONX), not iop numbering.  Convert via
         BUTTON_OP_TO_HELD_OP so handlers always see iop numbers.
@@ -307,13 +308,21 @@ class PlayerInputProcess:
         from engine.events.event_bus import EventBus
         obj_id = info.get("obj", -1)
         button_op = info.get("op", -1)
-        if obj_id < 0 or button_op < 0:
+        packed = (info["interface_id"] << 16) | info["component_id"]
+        if not 0 <= info["subop"] < 20 or not 1 <= button_op <= 10:
+            return
+        if (info["interface_id"], info["component_id"]) != (149, 0):
+            if self.bus.publish("if_overlay_subop", packed, session=session, obj=obj_id,
+                                op=button_op, subop=info["subop"], sub=info["sub"]):
+                _flush_varps(session)
+                return
+        if obj_id < 0:
             return
         slot, subop = info["sub"], info["subop"]
         if (info["interface_id"], info["component_id"]) == (149, 0):
             inventory = session.invs.get(INV_INVENTORY)
             item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-            if item is None or item[0] != obj_id or not 0 <= subop < 20:
+            if item is None or item[0] != obj_id:
                 return
         iop = BUTTON_OP_TO_HELD_OP.get(button_op, -1)
         if iop < 0:
@@ -324,16 +333,7 @@ class PlayerInputProcess:
             subop=subop + 1, sub=slot)
 
     def _handle_if_buttond(self, session, info):
-        """Inventory drag reorder (rsmod IfButtonD -> InvButtonDrag).
-
-        Keyed "if_drag" subscribers get first refusal (content plugins
-        register their own component pairs — e.g. equipment_side:items
-        in content/interfaces/equipment_tab.py). The inventory:items path below is
-        the fallback; any other unregistered component pair stays
-        decode-log-only, same policy as IF_SUBOP.
-        Swap semantics: inv 93 has no insert mode. Check both item
-        IDs and resend the authoritative inventory even if a move
-        raced a server-side inventory change."""
+        """Dispatch the selected and target components to their owning script."""
         from engine.events.event_bus import EventBus
         sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
         tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
@@ -347,30 +347,6 @@ class PlayerInputProcess:
             # _handle_if_buttont do — a bank drag moves tab sizes.
             _flush_varps(session)
             return
-
-        inv_items = None
-        if self.dumps_loader is not None:
-            inv_items = self.dumps_loader.component_ids.get(
-                "inventory:items")
-        if inv_items is None:
-            inv_items = (149, 0)
-        if ((info["sel_interface"], info["sel_component"]) != inv_items
-                or (info["tgt_interface"], info["tgt_component"])
-                != inv_items):
-            return
-        from engine.game.inv import INV_INVENTORY, _get_inv
-        from api.player_output.output import _send_inv
-        inv = _get_inv(session)
-        sel, tgt = info["sel_sub"], info["tgt_sub"]
-        if not (0 <= sel < len(inv) and 0 <= tgt < len(inv)) \
-                or sel == tgt:
-            return
-        source, target = inv[sel], inv[tgt]
-        target_matches = info["tgt_obj"] == target[0] if target is not None else info["tgt_obj"] in (-1, 6512)
-        if source is not None and info["sel_obj"] == source[0] and target_matches:
-            inv[sel], inv[tgt] = target, source
-            logger.debug(f"[{session.username}] inv drag: slot {sel} <-> {tgt}")
-        _send_inv(session, INV_INVENTORY, inv)
 
     def _handle_if_buttont(self, session, info):
         """Route IF_BUTTONT (use component on component — spell/item

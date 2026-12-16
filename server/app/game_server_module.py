@@ -1,4 +1,12 @@
+from functools import partial
 from typing import Callable
+
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.inv_plugin import combat_equipment_ops as equipment_ops
+from api.parsers.dumps_loader import DumpsLoader
+from api.player.interact.held_interactions import HeldInteractions, HeldEquipOp, HeldDropOp
+from api.player.interact.worn_interactions import WornInteractions, WornUnequipOp
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
@@ -20,6 +28,7 @@ class GameServerModule:
     def create_injector(server, scan):
         bindings = Injector()
         GameModule.bind(bindings)
+        GameServerModule.bind_inventory(bindings, server)
         bindings.bind(PacketHandlerRegistry, PacketHandlerRegistry)
         bindings.bind(PersistenceRegistry, PersistenceRegistry)
         bindings.bind(SpecialAttackRegistry, SpecialAttackRegistry)
@@ -35,3 +44,18 @@ class GameServerModule:
         for module in PluginModuleLoader.load(scan):
             module.bind(bindings)
         return bindings
+
+    @staticmethod
+    def bind_inventory(bindings, server):
+        # The combat data is installed after module binding and before script construction.
+        bindings.bind(DumpsLoader, lambda: server.dumps_loader)
+        bindings.bind(EquipmentDefs, lambda: server.combat_system.equipment)
+        bindings.bind(HeldEquipOp, lambda: partial(equipment_ops.equip_from_inv,
+                                                  server.combat_system.equip_ctx))
+        bindings.bind(HeldDropOp, lambda: partial(equipment_ops.drop_or_destroy,
+                                                 server.combat_system.equip_ctx))
+        bindings.bind(WornUnequipOp, lambda: partial(equipment_ops.unequip,
+                                                    server.combat_system.equip_ctx))
+        bindings.bind(HeldInteractions, HeldInteractions)
+        bindings.bind(WornInteractions, WornInteractions)
+        bindings.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)

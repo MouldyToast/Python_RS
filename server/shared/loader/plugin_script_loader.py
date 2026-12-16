@@ -1,6 +1,7 @@
 import inspect
 import logging
 
+from engine.events.event_bus import EventBus
 from engine.module.injector import Injector
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from engine.plugin.scripts.plugin_script import PluginScript
@@ -30,5 +31,6 @@ class PluginScriptLoader:
 def load_plugins(package_name, bus, server, *, plugin_type=PluginScript, injector=None):
     """Scoped discovery for standalone tools and tests."""
     injector = injector or Injector()
+    injector.bind_instance(EventBus, bus)
     injector.bind_instance(ScriptContext, script_context(bus))
     return PluginScriptLoader.start(PluginClasspathScan(package_name), injector, server, plugin_type)

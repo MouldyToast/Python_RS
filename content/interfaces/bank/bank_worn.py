@@ -192,7 +192,7 @@ def on_worn_slot_op(session, server, equip_ctx, wearpos, op, *, refresh_side_ops
     """[rsmod BankInvScript.wornOp]
 
     Op1 removes to the backpack and Op10 examines — both of which
-    combat_equipment_ops.handle_worn_click already does for the
+    WornInteractions already does for the
     equipment tab, including the worn-op bus dispatch.  Op2 is the
     bank-only one: straight from the worn slot into the bank.
     """
@@ -220,8 +220,10 @@ def on_worn_slot_op(session, server, equip_ctx, wearpos, op, *, refresh_side_ops
         logger.warning(f"[{session.username}] bank worn op {op}: no "
                        f"EquipCtx")
         return
-    from api.inv_plugin.combat_equipment_ops import handle_worn_click
-    handle_worn_click(equip_ctx, session, wearpos, op)
+    if op == 10:
+        server.worn_interactions.examine(session, worn, wearpos)
+    else:
+        server.worn_interactions.interact(session, worn, wearpos, op)
     if op != _OP_EXAMINE_SIDE:
         send_bonuses(session, equip_ctx)
         refresh_side_ops(session, server)

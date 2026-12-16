@@ -4,6 +4,10 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from engine.plugin.scripts.script_context import script_context
+from engine.events.event_bus import EventBus
 from unittest.mock import Mock, AsyncMock, patch
 
 from api.player_output import dialogs
@@ -157,7 +161,10 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
         self.player.invs[93].append((995, 1))
         self.player.logged_in = True
         self.player.cur_x = self.player.cur_z = 3200
-        self.bus.publish.return_value = False
+        bus = EventBus()
+        HeldOpScript(bus, Mock(), ProtectedAccessLauncher()).startup(script_context(bus))
+        self.enterContext(patch("api.player_output.ui_api.if_close"))
+        self.bus.publish.side_effect = bus.publish
         seeds = [1, 2, 3, 4]
         writer = Mock(drain=AsyncMock())
         client = NativeClientR243(None, writer, seeds, 1)

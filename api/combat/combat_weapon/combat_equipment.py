@@ -54,7 +54,6 @@ __all__ = [
     "WEARPOS_TORSO",
     "WORN_CAPACITY",
     "WORN_ENUM_ID",
-    "WORN_SLOT_COMPONENTS_FALLBACK",
     "WeaponFx",
     "worn_bonuses",
     "inventory_events_mask",
@@ -227,16 +226,11 @@ def inventory_events_mask(IfEvent):
             | IfEvent.TgtPlayer | IfEvent.TgtInv | IfEvent.TgtCom
             | IfEvent.Depth1 | IfEvent.DragTarget | IfEvent.Target)
 
-# wornitems (387) wearpos -> component child, from cache enum 2775:
-WORN_SLOT_COMPONENTS_FALLBACK = {
-    0: 15, 1: 16, 2: 17, 3: 18, 4: 19, 5: 20,
-    7: 21, 9: 22, 10: 23, 12: 24, 13: 25,
-}
 WORN_ENUM_ID = 2775
 
 # equipment (84) wearpos -> component child, from cache enum 2776
 # (equipment.if3 [slot0] onload=wear_initslots(enum_2776, true) — the
-# parallel of enum 2775 for wornitems). Same wearpos set as above;
+# parallel of enum 2775 for wornitems). Both use the same slots.
 # wearpos 6/8/11 are CLIENT_ONLY_WEARPOS and have no layer. Verified
 # against symbols/component.sym equipment:slot0..slot13 = 84:10..84:20.
 EQUIPMENT_STATS_SLOT_COMPONENTS_FALLBACK = {

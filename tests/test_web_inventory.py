@@ -6,6 +6,10 @@ import os
 import struct
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
+from engine.plugin.scripts.script_context import script_context
+from engine.events.event_bus import EventBus
 from unittest.mock import AsyncMock, Mock, patch
 
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
@@ -43,8 +47,11 @@ class InventoryInputTests(TestCase):
     @patch("api.player_output.output._send_inv")
     def test_native_drag_rechecks_source_and_target_then_resends_snapshot(self, send_inv):
         inventory = [(1323, 1), (995, 700)]
-        session = SimpleNamespace(username="test", invs={93: inventory})
-        dispatcher = PlayerInputProcess(None, None, Mock(publish=lambda *args, **kwargs: False), None, None)
+        session = SimpleNamespace(username="test", invs={93: inventory}, varps=Mock(flush_changed=lambda: ()))
+        bus = EventBus()
+        HeldOpScript(bus, Mock(), ProtectedAccessLauncher()).startup(script_context(bus))
+        self.enterContext(patch("api.player_output.ui_api.if_close"))
+        dispatcher = PlayerInputProcess(None, None, bus, None, None)
         fields = {
             "sel_interface": 149, "sel_component": 0, "sel_sub": 0, "sel_obj": 1323,
             "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 1, "tgt_obj": -1,

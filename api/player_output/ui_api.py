@@ -480,11 +480,12 @@ def if_close(session, bus=None):
     if_close_modals(session, bus)
 
 
-def clear_pending_action(session, bus=None):
+def clear_pending_action(session, bus=None, *, close_interfaces=True):
     """OpenRune: Player.clearPendingAction(eventBus) — called on walk
     clicks and at the start of every new interaction.
 
     Closes modals, cancels dialogs, and clears the interaction."""
-    if_close(session, bus)
+    if close_interfaces:
+        if_close(session, bus)
     session.interaction = None
     session.follow_target = None

@@ -195,7 +195,7 @@ def on_side_extra_op(session, server, equip_ctx, slot):
     rsmod: wearable -> opHeld2(slot), consumable -> opHeld1(slot).
 
     equip_from_inv is the same entry point the normal inventory "Wear"
-    click uses (combat_plugin -> handle_inventory_click ->
+    click uses (HeldOpScript -> HeldInteractions.interact ->
     equip_from_inv) and calls after_equipment_change itself
     (combat_equipment_ops.py:210), so appearance, bonuses, combat tab
     and autocast are all handled.

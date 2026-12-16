@@ -1,15 +1,4 @@
-"""
-combat_equipment_ops.py — inventory/worn equipment operations.
-
-Methods extracted from CombatSystem Phase 2b: handle_inventory_click,
-equip_from_inv, handle_worn_click, unequip, drop_from_inv,
-after_equipment_change, _send_both_invs, _first_free,
-_update_appearance, _update_combat_tab, equipment_bonus_texts.
-
-Every function takes an EquipCtx (built once in _install_data)
-carrying the instance attrs it needs — equipment, server, and the
-three combat-tab UI refs.
-"""
+"""Equipment changes, drops and combat interface updates."""
 
 __all__ = [
     "EquipCtx",
@@ -22,8 +11,7 @@ __all__ = [
     "equip_from_inv",
     "equipment_bonus_texts",
     "handle_equip_side_click",
-    "handle_inventory_click",
-    "handle_worn_click",
+    "drop_or_destroy",
     "unequip",
 ]
 
@@ -55,7 +43,7 @@ from api.player_output.output import _flush_varps, _msg, _send
 from engine.game.inv import INV_INVENTORY
 from engine.game.item import item_meta
 from api.combat.combat_weapon.combat_equipment import (
-    BUTTON_OP_EXAMINE, BUTTON_OP_TO_HELD_OP,
+    BUTTON_OP_EXAMINE,
     WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
 )
 
@@ -91,69 +79,16 @@ def _first_free(inv):
 
 
 # ------------------------------------------------------------------
-# inventory click (IF_BUTTONX on inventory:items)
+# Drop operation used by HeldInteractions
 # ------------------------------------------------------------------
 
-def handle_inventory_click(ctx, session, op, sub):
-    """IF_BUTTONX on inventory:items. `sub` = inventory slot, `op` =
-    client button op (SHIFTED — rsmod HeldOpScript.toHeldOp)."""
-    inv = _inv(session)
-    if not (0 <= sub < len(inv)) or inv[sub] is None:
-        return
-    obj_id, count = inv[sub]
-    if op == BUTTON_OP_EXAMINE:
-        _msg(session, ctx.equipment.examine(obj_id))
-        return
-    held_op = BUTTON_OP_TO_HELD_OP.get(op)
-    if held_op is None:
-        logger.info(f"[{session.username}] inv click op={op} "
-                    f"(unmapped) on {ctx.equipment.name(obj_id)}")
-        return
-    from engine.interact.interaction_state import cancel_interaction_action
-    cancel_interaction_action(session)
-    # Bus-first (rsmod HeldOpScript typed events): a plugin handler
-    # for (held_op, obj) overrides the engine defaults below — e.g.
-    # tumekens_charging blocks Wield on the uncharged shadow.
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
-            f"held_op{held_op}", obj_id,
-            session=session, slot=sub, obj_id=obj_id, op=held_op):
-        return
-    iop_text = ctx.equipment.iops(obj_id).get(held_op, "")
-    # rsmod opHeld2: default action for held op 2 is equip whenever
-    # the obj is equipable — regardless of the iop label.
-    equipable = ctx.equipment.wearpos(obj_id)[0] is not None
-    if held_op == 2 and equipable:
-        equip_from_inv(ctx, session, sub)
-        return
-    # The op2 rule above is rsmod's opHeld2 default and covers 5249 of the
-    # 5378 equipable objs in dump.obj. The remaining 129 carry the label on
-    # another slot — 126 on iop1, 3 on iop4 — and had no way to be equipped
-    # at all. Mostly the pre-2020 degradable crystal gear (crystal bow
-    # 4213-4224, crystal halberd 13091-13102, the nzone copies 13080-13090).
-    # Equip on the label wherever it sits.
-    if equipable and iop_text.strip().lower() in ("wear", "wield", "equip"):
-        equip_from_inv(ctx, session, sub)
-        return
-    # iop5 default: client ObjType initializes inventory ops to
-    # {null, null, null, null, "Drop"} before decode — the dump
-    # omits it, so default-Drop items resolve ''. Explicit non-Drop
-    # iop5 labels (Destroy, Release) open the confirmdestroy dialog.
-    if iop_text.lower() == "drop" or (held_op == 5 and not iop_text):
-        drop_from_inv(ctx, session, sub)
-        return
-    if iop_text.lower() in ("destroy", "release"):
-        _confirm_destroy(ctx, session, sub, obj_id, count)
-        return
-    logger.info(f"[{session.username}] held op {held_op} "
-                f"'{iop_text}' on {ctx.equipment.name(obj_id)} — "
-                f"unhandled")
-    _msg(session, "Nothing interesting happens.")
+def drop_or_destroy(ctx, session, slot, *, destroy=False):
+    if destroy:
+        obj_id, count = _inv(session)[slot]
+        _confirm_destroy(ctx, session, slot, obj_id, count)
+    else:
+        drop_from_inv(ctx, session, slot)
 
-
-# ------------------------------------------------------------------
-# equip / unequip / drop
-# ------------------------------------------------------------------
 
 def equip_from_inv(ctx, session, inv_slot):
     """rsmod HeldEquipOp.equip — swap into the primary wearpos,
@@ -233,31 +168,6 @@ def equip_from_inv(ctx, session, inv_slot):
     logger.info(f"[{session.username}] equip {name} -> wearpos {wp1}"
                 + (f" (unequipped {[w for w in extra]})" if extra else ""))
     after_equipment_change(ctx, session)
-
-
-def handle_worn_click(ctx, session, wearpos, op):
-    """IF_BUTTON on a wornitems slot. op1 = Remove (rsmod
-    WornInteractions.wornOp1 -> unequip), op10 = Examine."""
-    item = session.worn[wearpos] if wearpos < len(session.worn) else None
-    if item is None:
-        return
-    if op == BUTTON_OP_EXAMINE:
-        _msg(session, ctx.equipment.examine(item[0]))
-        return
-    # Bus-first (rsmod WornOpScript typed events). Worn op indexing:
-    # op1=Remove; obj worn ops assumed to arrive at their raw index
-    # (op2 = the item's first custom worn op, e.g. Tumeken Check) —
-    # flagged for live verification.
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
-            f"worn_op{op}", item[0],
-            session=session, wearpos=wearpos, obj_id=item[0], op=op):
-        return
-    if op == 1:
-        unequip(ctx, session, wearpos)
-        return
-    logger.info(f"[{session.username}] worn op {op} on wearpos "
-                f"{wearpos} ({ctx.equipment.name(item[0])}) — unhandled")
 
 
 def handle_equip_side_click(ctx, session, sub, op):

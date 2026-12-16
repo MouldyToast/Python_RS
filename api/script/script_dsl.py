@@ -104,7 +104,6 @@ __all__ = [
     # Hits
     "on_modify_npc_hit", "on_npc_hit",
     # Commands
-    "on_command",
 ]
 
 

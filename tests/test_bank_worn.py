@@ -1,5 +1,7 @@
 """Revision-243 bank worn panel and shared deposit-box equipment entry points."""
 from engine.plugin.scripts.script_context import script_context
+from functools import partial
+from api.player.interact.worn_interactions import WornInteractions
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -8,7 +10,7 @@ from unittest.mock import Mock, patch
 from api.bank import bank_storage, bank_transactions
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.config import refs
-from api.inv_plugin.combat_equipment_ops import EquipCtx, equipment_bonus_texts
+from api.inv_plugin.combat_equipment_ops import EquipCtx, equipment_bonus_texts, unequip
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
@@ -62,6 +64,7 @@ class BankEquipmentFixture:
         self.server = SimpleNamespace(entity_defs=self.defs, bus=self.bus)
         self.ctx = EquipCtx(EquipmentDefs(self.defs), self.server, None, None, None)
         self.server.combat_system = SimpleNamespace(equip_ctx=self.ctx)
+        self.server.worn_interactions = WornInteractions(self.bus, self.ctx.equipment, partial(unequip, self.ctx))
         self.changes = []
         self.bus.subscribe_unbound("wearpos_change", lambda **_: self.changes.append("changed"))
         bank.BankOpenScript().startup(script_context(self.bus), self.server)
