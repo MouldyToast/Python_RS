@@ -1,17 +1,20 @@
 """Roll NPC loot using this world's resolved tables and hook contributions."""
 import logging
 import random
+from collections.abc import Set
 
 from api.combat.death.npc_death_hooks import NpcDeathDropHook, NpcDeathKillHook, NpcKillExtraDrops
 from api.npc.drop_roll import DropTableRegistry
 from content.drops.loot_delivery import LootDelivery
+from engine.module.injector import singleton
 
 logger = logging.getLogger("rsprox.combat")
 
 
+@singleton
 class NpcDropTableKillHook(NpcDeathKillHook):
-    def __init__(self, registry: DropTableRegistry, death_drop_hooks: list[NpcDeathDropHook],
-                 extra_drops: list[NpcKillExtraDrops], loot: LootDelivery):
+    def __init__(self, registry: DropTableRegistry, death_drop_hooks: Set[NpcDeathDropHook],
+                 extra_drops: Set[NpcKillExtraDrops], loot: LootDelivery):
         self.registry = registry
         self.death_drop_hooks = death_drop_hooks
         self.extra_drops = extra_drops

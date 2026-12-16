@@ -147,7 +147,7 @@ class InstanceLifecycleTest(TestCase):
         npc, = manager.npcs_for_instance(room.id)
         npc.hp = 0
         server = SimpleNamespace(bus=manager.event_bus, npc_world=manager.npc_world,
-                                 npc_death_hooks=NpcDeathHooks([InstanceBossDeathHook(manager, manager.world_clock)]))
+                                 npc_death_hooks=NpcDeathHooks(frozenset({InstanceBossDeathHook(manager, manager.world_clock)})))
         process_deaths(server, {npc.type_id: SimpleNamespace(respawn_ticks=2)}, player,
                        SimpleNamespace(deaths=[[npc, 1]]))
         self.assertEqual(room.state, GRACE)

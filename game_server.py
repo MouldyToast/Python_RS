@@ -1,6 +1,7 @@
 """
 Game server for revision 243 and OpenRS2 cache 2796.
 """
+from collections.abc import Set
 from net.session_output import send as send_packet
 import asyncio
 import struct
@@ -745,8 +746,8 @@ class GameServer:
         from api.npc.hit.npc_damage_contributor import NpcDamageContributor
         self.instance_manager = injector.get(InstanceManager)
         self.npc_death_hooks = injector.get(NpcDeathHooks)
-        self.player_death_cleanup_hooks = injector.get(list[PlayerDeathCleanupHook])
-        self.combat_system.npc_combat.damage_contributors = injector.get(list[NpcDamageContributor])
+        self.player_death_cleanup_hooks = injector.get(Set[PlayerDeathCleanupHook])
+        self.combat_system.npc_combat.damage_contributors = injector.get(Set[NpcDamageContributor])
         # Zone processor — per-player zone delivery (transient flush,
         # visibility-tracked resets + persistent replay). Owns what
         # used to be LocWorld.flush_zone_updates /
