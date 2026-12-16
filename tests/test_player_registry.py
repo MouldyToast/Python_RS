@@ -162,7 +162,7 @@ class PlayerRegistryTests(TestCase):
 
     def test_collision_footprint_crosses_zone_boundaries_on_one_plane(self):
         player = self.player
-        player.size = 2
+        player.avatar.size = 2
         player.add_block_walk_collision(self.collision, player.coords)
         for x in (2807, 2808):
             for z in (2807, 2808):

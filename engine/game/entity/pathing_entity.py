@@ -2,19 +2,45 @@
 from dataclasses import dataclass, field
 
 from engine.coroutine.game_coroutine import GameCoroutine
+from engine.game.entity.pathing_entity_avatar import PathingEntityAvatar
 from engine.map.coord_grid import CoordGrid
+from engine.map.util.bounds import Bounds
 from engine.map.zone.zone_key import ZoneKey
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.utils_bits.bits import int32
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 
 
+class AvatarCoordinate:
+    """Keep the scalar dataclass constructor and save fields backed by one avatar."""
+
+    def __init__(self, axis: str, default: int, *, previous=False):
+        self.axis = axis
+        self.default = default
+        self.previous = previous
+
+    def __get__(self, entity, owner):
+        if entity is None:
+            return self.default
+        coords = entity.previous_coords if self.previous else entity.coords
+        return getattr(coords, self.axis)
+
+    def __set__(self, entity, value):
+        if self.previous:
+            entity.previous_coords = entity.previous_coords.copy(**{self.axis: value})
+        else:
+            setattr(entity.avatar, self.axis, value)
+
+
 @dataclass
 class PathingEntity:
     INVALID_SLOT = -1
+    DEFAULT_AP_RANGE = 10
     block_walk_collision_flag = None
 
     slot_id: int = INVALID_SLOT
+    avatar: PathingEntityAvatar = field(default_factory=lambda: PathingEntityAvatar(1),
+                                         init=False, repr=False)
     # Input schedules against the current cycle, but cannot release a delay
     # until the entity reaches its own main phase.
     current_map_clock: int = field(default=-1, init=False, compare=False)
@@ -23,6 +49,41 @@ class PathingEntity:
     last_processed_zone: ZoneKey = field(default=ZoneKey.NULL, init=False, compare=False)
     hidden: bool = field(default=False, init=False, compare=False)
     active_coroutine: GameCoroutine | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def size(self) -> int:
+        return self.avatar.size
+
+    @property
+    def coords(self) -> CoordGrid:
+        return self.avatar.coords
+
+    @coords.setter
+    def coords(self, value: CoordGrid):
+        self.avatar.coords = value
+
+    @property
+    def previous_coords(self) -> CoordGrid:
+        return self.avatar.previous_coords
+
+    @previous_coords.setter
+    def previous_coords(self, value: CoordGrid):
+        self.avatar.previous_coords = value
+
+    x = AvatarCoordinate("x", 0)
+    z = AvatarCoordinate("z", 0)
+    level = AvatarCoordinate("level", 0)
+
+    def bounds(self) -> Bounds:
+        return self.avatar.bounds()
+
+    def distance_to(self, target, width: int = 1, length: int = 1) -> int:
+        bounds = Bounds.from_coord_grid(target, width, length) if isinstance(target, CoordGrid) else target.bounds()
+        return self.avatar.distance_to(bounds)
+
+    def is_within_distance(self, target, distance: int, width: int = 1, length: int = 1) -> bool:
+        bounds = Bounds.from_coord_grid(target, width, length) if isinstance(target, CoordGrid) else target.bounds()
+        return self.avatar.is_within_distance(bounds, distance)
 
     @property
     def is_slot_assigned(self) -> bool:

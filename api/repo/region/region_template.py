@@ -59,8 +59,8 @@ class RegionStaticTemplate(RegionTemplate):
         for x in range(zone_width):
             for z in range(zone_length):
                 source = ZoneKey.from_zone(copy_zone_x + x, copy_zone_z + z, copy_level)
-                dx, dz = RegionRotations.translate_zone(rotation, x, z, zone_width, zone_length)
-                self[region_zone_x + dx, region_zone_z + dz, copy_level] = RegionZoneCopy.from_zone(
+                delta = RegionRotations.translate_zone(rotation, x, z, zone_width, zone_length)
+                self[region_zone_x + delta.x, region_zone_z + delta.z, copy_level] = RegionZoneCopy.from_zone(
                     source, rotation
                 )
 

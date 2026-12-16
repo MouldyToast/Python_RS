@@ -5,7 +5,7 @@ import logging
 from engine.game.movement import process_movement, set_route
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
-from engine.routefinder.reach_strategy import bounds_collide
+from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 
 logger = logging.getLogger("rsprox.interact")
 

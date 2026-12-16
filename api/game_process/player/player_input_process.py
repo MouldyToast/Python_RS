@@ -3,6 +3,7 @@ import asyncio
 import logging
 from collections import deque
 
+from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.map_clock import MapClock
 
 from net import input_codecs, protocol
@@ -47,8 +48,12 @@ class PlayerInputProcess:
     def process(self, session):
         """Snapshot previous coordinates and process this cycle's input in order."""
         session.current_map_clock = self.map_clock.cycle
-        session.prev_x = session.cur_x
-        session.prev_z = session.cur_z
+        player = getattr(session, "player", session)
+        if isinstance(player, PathingEntity):
+            player.previous_coords = player.coords
+        else:
+            session.prev_x = session.cur_x
+            session.prev_z = session.cur_z
 
         pending = getattr(session, "incoming_packets", None)
         if pending is None:

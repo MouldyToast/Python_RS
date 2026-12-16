@@ -31,7 +31,7 @@ class NormalRegionZoneMap:
             return CoordGrid.NULL
         base = ZoneKey(packed & self.ZONE_MASK).to_coords()
         delta = RegionRotations.translate_coords(packed >> self.ZONE_BITS, ZoneGrid.from_coords(coords))
-        return base.translate(*delta)
+        return base.translate(delta)
 
     class ReadOnly:
         def __init__(self, zones: "NormalRegionZoneMap"):

@@ -69,7 +69,8 @@ from api.combat.combat_formulas.combat_formulas import (
 )
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
-from engine.routefinder.reach_strategy import bounds_collide, melee_reached
+from engine.routefinder.reach_strategy import melee_reached
+from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 from api.combat.combat_formulas.prayer_bonuses import (
     defence_prayer_pct, magic_attack_prayer_pct,
 )

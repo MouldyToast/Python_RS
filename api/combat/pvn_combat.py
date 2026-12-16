@@ -15,7 +15,8 @@ from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
 from engine.game.step_validator import can_travel
 from engine.routefinder.line_validator import has_line_of_sight
-from engine.routefinder.reach_strategy import bounds_collide, melee_reached
+from engine.routefinder.reach_strategy import melee_reached
+from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 
 
 @dataclass

@@ -344,7 +344,8 @@ class BotScript(PluginScript):
     def _add_combatants(self, participants):
         for bot in _BOTS:
             # Snapshot movement coordinates and clear last tick's output before NPC swings.
-            bot.prev_x, bot.prev_z = bot.cur_x, bot.cur_z
+            player = getattr(bot, "player", bot)
+            player.previous_coords = player.coords
             bot.player_info_state.clear_pending()
             participants.append(bot)
 

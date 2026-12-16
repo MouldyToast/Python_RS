@@ -15,8 +15,7 @@ OpenRune's ``interacted && !apRangeCalled`` semantics.
 from dataclasses import dataclass, field
 from typing import Callable
 
-# OpenRune PathingEntity.DEFAULT_AP_RANGE = 10
-DEFAULT_AP_RANGE = 10
+from engine.game.entity.pathing_entity import PathingEntity
 
 
 @dataclass
@@ -52,7 +51,7 @@ class InteractionState:
     has_ap_trigger: bool = False   # handler fires at ap range (distance)
 
     # ── Ap range (mutable — set by handler via set_ap_range) ──
-    ap_range: int = DEFAULT_AP_RANGE
+    ap_range: int = PathingEntity.DEFAULT_AP_RANGE
     ap_range_called: bool = False
 
     # ── Per-tick state (reset by the processor each tick) ──

@@ -41,13 +41,13 @@ Persistence
 
 from dataclasses import dataclass, field
 
-from engine.game.entity.pathing_entity import PathingEntity
+from engine.game.entity.pathing_entity import AvatarCoordinate, PathingEntity
+from engine.game.entity.player_avatar import PlayerAvatar
 from engine.game.entity.player.player_uid import PlayerUid
 from engine.game.queue.engine_queue_list import EngineQueueList
 from engine.game.queue.engine_queue_type import EngineQueueType
 from engine.game.stat.player_stat_map import PlayerStatMap
 from engine.game.stat.stat_advance import StatAdvance
-from engine.map.coord_grid import CoordGrid
 from engine.map.square.map_square_key import MapSquareKey
 from engine.map.zone.zone_key import ZoneKey
 from engine.routefinder.collision_flags import BLOCK_NPCS
@@ -77,18 +77,16 @@ class Player(PathingEntity, _PlayerIdentity):
     comments moved verbatim from PlayerSession (Phase 6)."""
 
     block_walk_collision_flag = BLOCK_NPCS
-    size = 1
+    avatar: PlayerAvatar = field(default_factory=PlayerAvatar, init=False, repr=False)
 
     spawn_x: int = 3222
     spawn_z: int = 3218
     spawn_level: int = 0
-    cur_level: int = 0        # current floor plane (updated on telejump)
-    cur_x: int = 3222         # current position (updated on walk)
-    cur_z: int = 3218
-    prev_x: int = -1          # previousCoords (OpenRune PathingEntity) —
-    prev_z: int = -1          # snapshot of cur_x/cur_z taken at the start
-                              # of each tick BEFORE game logic moves the
-                              # player. -1 until the first tick runs.
+    cur_level: int = AvatarCoordinate("level", 0)
+    cur_x: int = AvatarCoordinate("x", 3222)
+    cur_z: int = AvatarCoordinate("z", 3218)
+    prev_x: int = AvatarCoordinate("x", 0, previous=True)
+    prev_z: int = AvatarCoordinate("z", 0, previous=True)
     target_x: int = -1        # click destination (-1 = none)
     target_z: int = -1
     running: bool = False     # persistent run mode (orb toggle)
@@ -144,8 +142,12 @@ class Player(PathingEntity, _PlayerIdentity):
         return self.stat_map
 
     @property
-    def coords(self) -> CoordGrid:
-        return CoordGrid.from_coords(self.cur_x, self.cur_z, self.cur_level)
+    def display_name(self) -> str:
+        return self.avatar.name
+
+    @display_name.setter
+    def display_name(self, value: str):
+        self.avatar.name = value
 
     @property
     def uid(self) -> PlayerUid:

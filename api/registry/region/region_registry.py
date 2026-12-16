@@ -5,6 +5,7 @@ import logging
 from api.registry.loc.loc_registry_normal import LocRegistryNormal
 from api.registry.region.region_registry_result import RegionRegistryResult as Result
 from api.registry.zone.zone_activity_bit_set import ZonePlayerActivityBitSet
+from engine.game.loc.bound_loc_info import BoundLocInfo
 from engine.game.loc.loc_info import LocInfo
 from engine.game.map.collision.collision_flag_map_extensions import add_loc
 from engine.game.map.loc_zone_storage import LocZoneStorage
@@ -201,7 +202,7 @@ class RegionRegistry:
         if copy == RegionZoneCopy.NULL:
             return CoordGrid.NULL
         delta = RegionRotations.translate_coords(copy.inverse_rotation, ZoneGrid.from_coords(region_coords))
-        return copy.normal_zone().to_coords().translate(*delta)
+        return copy.normal_zone().to_coords().translate(delta)
 
     def zone_copy_at(self, zone_x, zone_z, level):
         """Unpack for the existing revision-243 rebuild and preview callers."""
@@ -264,23 +265,22 @@ class RegionRegistry:
             for z in range(ZoneGrid.LENGTH):
                 flags = collision.get(normal.x + x, normal.z + z, normal.level) & (BLOCK_WALK | ROOF)
                 if flags:
-                    dx, dz = RegionRotations.translate_coords(rotation, ZoneGrid.from_local(x, z))
-                    collision.add(base.x + dx, base.z + dz, base.level, flags)
+                    delta = RegionRotations.translate_coords(rotation, ZoneGrid.from_local(x, z))
+                    collision.add(base.x + delta.x, base.z + delta.z, base.level, flags)
 
         loc_collision = _RegionCollision(collision, region)
         for loc in self._normal_loc_reg.find_all(source):
             loc_type = self._map_loader.get_loc_type(loc.id)
             if loc_type is None:
                 raise ValueError(f"Missing scenery definition {loc.id} while copying {source}")
-            width, length = loc_type["width"], loc_type["length"]
-            if loc.angle_id & 1:
-                width, length = length, width
-            dx, dz = RegionRotations.translate_loc(rotation, ZoneGrid.from_coords(loc.coords),
-                                                    width, length)
-            dest = base.translate(dx, dz)
+            bound = BoundLocInfo.from_type(loc, loc_type)
+            delta = RegionRotations.translate_loc(
+                rotation, ZoneGrid.from_coords(loc.coords), bound.adjusted_width, bound.adjusted_length
+            )
+            dest = base.translate(delta)
             entity = loc.entity.copy(angle=loc.turn_angle(rotation).id)
             add_loc(loc_collision, LocInfo(loc.layer, dest, entity), loc_type)
-            if dx < 0 or dz < 0:
+            if delta.x < 0 or delta.z < 0:
                 region.remap_loc_coords(dest, loc.coords)
             if region.encloses(dest.x, dest.z):
                 self._map_loader.loc_angles[dest.x, dest.z, dest.level, loc.id] = (entity.shape, entity.angle)

@@ -5,6 +5,7 @@ from api.core.module.game_map_module import GameMapModule
 from api.core.module.player_module import PlayerModule
 from api.core.module.registry_module import RegistryModule
 from api.random.random_module import RandomModule
+from api.route.route_module import RouteModule
 
 
 class CoreModule:
@@ -17,3 +18,4 @@ class CoreModule:
         PlayerModule.bind(bindings)
         RandomModule.bind(bindings)
         RegistryModule.bind(bindings)
+        RouteModule.bind(bindings)

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from api.player.hook.player_loc_op_hook import PlayerLocOpHook
 from api.player.hook.player_post_tick_hook import PlayerPostTickHook
 from api.player.hook.ground_item_hooks import PlayerObjTakeValidator, PlayerObjTakeValidateHook
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
@@ -13,6 +14,7 @@ class PlayerModule:
     def bind(bindings):
         bindings.new_set_binding(PlayerPostTickHook)
         bindings.new_set_binding(PlayerObjTakeValidateHook)
+        bindings.new_set_binding(PlayerLocOpHook)
         bindings.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)
         bindings.bind(PlayerObjTakeValidator, PlayerObjTakeValidator)
         bindings.bind_provider(ShuffledPlayerList, ShuffledPlayerListProvider)

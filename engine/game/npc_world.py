@@ -37,7 +37,9 @@ from time import monotonic
 from dataclasses import dataclass, field
 
 from engine.game.entity.npc.npc_uid import NpcUid
-from engine.game.entity.pathing_entity import PathingEntity, advance_active_coroutine
+from engine.game.entity.npc_avatar import NpcAvatar
+from engine.game.entity.pathing_entity import AvatarCoordinate, PathingEntity, advance_active_coroutine
+from engine.map.coord_grid import CoordGrid
 from engine.game.step_validator import can_travel
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
@@ -94,22 +96,36 @@ def decode_npc_spawn_file(data, mx, mz):
     return spawns
 
 
+class _NpcDefinition:
+    """Keep type replacements and the active avatar footprint together."""
+
+    def __get__(self, npc, owner):
+        if npc is None:
+            raise AttributeError("Npc requires a definition argument")
+        return npc._definition
+
+    def __set__(self, npc, definition):
+        npc._definition = definition
+        npc.avatar.size = getattr(definition, "size", 1)
+
+
 @dataclass
 class Npc(PathingEntity):
     slot_id: int = field()      # Require the inherited slot as the first spawn argument.
+    avatar: NpcAvatar = field(default_factory=lambda: NpcAvatar(1), init=False, repr=False)
     type_id: int                # dump.npc id
-    defn: object                # EntityDef from entity_defs (may be None)
+    defn: object = _NpcDefinition()  # EntityDef from entity_defs (may be None)
     spawn_x: int
     spawn_z: int
-    level: int
+    level: int = field()  # Required spawn argument, stored through PathingEntity.level.
     wander_radius: int = 5
     movement_locked: bool = False   # stationary boss - no chase, no step-away
     no_face_target: bool = False    # True = combat never face-locks this NPC
                                     # onto a player (stationary bosses like
                                     # Zebak that must face a fixed direction)
 
-    cur_x: int = 0
-    cur_z: int = 0
+    cur_x: int = AvatarCoordinate("x", 0)
+    cur_z: int = AvatarCoordinate("z", 0)
     # per-tick outputs consumed by npc_info
     moved: int = MOVE_NONE      # MOVE_NONE | MOVE_WALK this tick
     move_dir: int = 0           # 3-bit dir opcode when moved
@@ -212,16 +228,11 @@ class Npc(PathingEntity):
         return self.is_not_delayed and self.is_visible
 
     def __post_init__(self):
-        self.cur_x = self.spawn_x
-        self.cur_z = self.spawn_z
+        self.coords = CoordGrid.from_coords(self.spawn_x, self.spawn_z, self.level)
 
     @property
     def name(self):
         return self.defn.name if self.defn is not None else f"npc_{self.type_id}"
-
-    @property
-    def size(self):
-        return self.defn.size if self.defn is not None else 1
 
     def face_tile(self, x, z):
         """Turn once towards an absolute world tile."""
@@ -639,7 +650,7 @@ class NpcWorld:
     def _relocate(self, npc, x, z, *, jump):
         npc.teleport_jump = jump
         npc.pending_exact_move = None
-        npc.cur_x, npc.cur_z = x, z
+        npc.coords = npc.coords.copy(x=x, z=z)
         npc.moved = MOVE_NONE
         self._zone_move(npc)
 
@@ -649,8 +660,7 @@ class NpcWorld:
         the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
         if npc.teleport_jump is not None:
             return
-        npc.cur_x += dx
-        npc.cur_z += dz
+        npc.coords = npc.coords.translate(dx, dz)
         npc.moved = MOVE_WALK
         npc.move_dir = DIR_OPCODE[(dx, dz)]
         npc.last_direction = npc.move_dir
@@ -681,6 +691,7 @@ class NpcWorld:
             if self.get(npc.slot_id) is not npc:
                 continue
             npc.processed_map_clock = self.tick
+            npc.previous_coords = npc.coords
             if npc.can_process and npc.active_coroutine is not None:
                 try:
                     advance_active_coroutine(npc)
