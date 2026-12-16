@@ -2,11 +2,12 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from api.core.core_module import CoreModule
 from api.instances.boss_instance_registry import BossInstanceRegistry
+from api.instances.region.instance_placement import InstancePlacement
 from api.registry.loc.loc_registry_normal import LocRegistryNormal
 from api.registry.loc.loc_registry_result import LocRegistryResult
 from api.registry.region.region_registry import RegionRegistry
+from api.registry.region.region_registry_result import RegionRegistryResult as Result
 from api.registry.zone.zone_update_transformer import ZoneUpdateTransformer
 from api.repo.region.region_repository import RegionRepository
 from content.bosses.kbd.instance import KbdInstanceScript
@@ -15,6 +16,7 @@ from engine.game.loc.loc_info import LocInfo
 from engine.game.map.loc_zone_storage import LocZoneStorage
 from engine.game.map_clock import MapClock
 from engine.game.region.zone.region_zone_copy import RegionZoneCopy
+from engine.game.region.zone.region_zone_flag import RegionZoneFlag
 from engine.map.coord_grid import CoordGrid
 from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_key import ZoneKey
@@ -22,11 +24,13 @@ from engine.module.injector import Injector
 from engine.plugin.scripts.script_context import script_context
 from engine.routefinder.collision_flags import BLOCK_WALK, ROOF, LOC, LOC_PROJ_BLOCKER
 from engine.routefinder.collision_map import CollisionFlagMap
+from server.app.modules.game_module import GameModule
+from tests.zone_fixture import template_for
 
 
 def world():
     graph = Injector()
-    CoreModule.bind(graph)
+    GameModule.bind(graph)
     loader = SimpleNamespace(collision=graph.get(CollisionFlagMap), load_square=Mock(),
                              loc_zones=graph.get(LocZoneStorage), loc_angles={}, get_loc_type=Mock())
     graph.bind_instance(GameMapLoader, loader)
@@ -42,8 +46,8 @@ class RegionIsolationTests(TestCase):
         second, b = world()
         first.collision.set(800, 800, 0, BLOCK_WALK)
         second.collision.set(1600, 800, 0, ROOF)
-        left = a.add_zoned([(0, 0, 0, 100, 100, 0, 0)], 1, 1)
-        right = b.add_zoned([(0, 0, 0, 200, 100, 0, 0)], 1, 1)
+        left = a.add(template_for([(0, 0, 0, 100, 100, 0, 0)]))
+        right = b.add(template_for([(0, 0, 0, 200, 100, 0, 0)]))
         self.assertEqual((left.uid, left.slot), (right.uid, right.slot))
         self.assertFalse(a.is_valid(right))
         x, z = left.base_x, left.base_z
@@ -52,15 +56,14 @@ class RegionIsolationTests(TestCase):
         self.assertEqual(first.collision.get(x, z, 0), BLOCK_WALK)
         with self.assertLogs("rsprox.instances.region", level="WARNING"):
             b.registry.unregister(left)
-        left.release()
+        self.assertIs(a.registry.unregister(left), Result.Delete.RemoveSmall)
         self.assertFalse(first.collision.is_zone_allocated(x, z, 0))
         self.assertIsNone(a.registry.zone_copy_at(*key))
-        replacement = a.add_zoned([(0, 0, 0, 101, 101, 0, 1)], 1, 1)
-        self.assertEqual(left.slot, replacement.slot)
-        with self.assertLogs("rsprox.instances.region", level="WARNING"):
-            left.release()
+        replacement = a.add(template_for([(0, 0, 0, 101, 101, 0, 1)]))
+        self.assertEqual((left.slot, replacement.slot), (-1, 1))
+        self.assertIs(a.registry.unregister(left), Result.Delete.UnexpectedSlot)
         self.assertTrue(a.is_valid(replacement))
-        self.assertEqual(a.registry.zone_copy_at(*key), (101, 101, 0, 1))
+        self.assertEqual(a.registry.zone_copy_at(*replacement.south_west_zone), (101, 101, 0, 1))
         self.assertTrue(b.is_valid(right))
         self.assertEqual(b.registry.zone_copy_at(*key), (200, 100, 0, 0))
         self.assertEqual(second.collision.get(x, z, 0), ROOF)
@@ -77,19 +80,20 @@ class RegionIsolationTests(TestCase):
 
         with patch.object(repo.registry, "register_zone", side_effect=copy_then_fail):
             with self.assertRaisesRegex(RuntimeError, "abort copy"):
-                repo.add_zoned([(0, 0, 0, 100, 100, 0, 0)], 1, 1)
+                repo.add(template_for([(0, 0, 0, 100, 100, 0, 0)]))
         region, = copied
         self.assertEqual(repo.registry.region_count, 0)
         self.assertFalse(loader.collision.is_zone_allocated(region.base_x, region.base_z, 0))
         self.assertIsNone(repo.registry.zone_copy_at(region.base_x >> 3, region.base_z >> 3, 0))
-        self.assertEqual(repo.add([9033]).slot, region.slot)
+        self.assertEqual(region.slot, -1)
+        self.assertEqual(repo.add(InstancePlacement.from_squares([9033]).region_template).slot, 1)
 
     def test_preview_swap_rejects_stale_handle_and_clears_new_zone(self):
         _, repo = world()
-        room = repo.add_zoned([(0, 0, 0, 100, 100, 0, 0)], 2, 1)
+        room = repo.add(template_for([(0, 0, 0, 100, 100, 0, 0)]))
         key = (1 + (room.base_x >> 3), room.base_z >> 3, 0)
         self.assertIsNone(repo.registry.replace_zone(room, key, (10, 20, 0, 3)))
-        room.release()
+        repo.registry.unregister(room)
         self.assertIsNone(repo.registry.zone_copy_at(*key))
         with self.assertRaises(ValueError):
             repo.registry.replace_zone(room, key, (20, 30, 0, 0))
@@ -155,9 +159,9 @@ class RegionIsolationTests(TestCase):
         with self.assertRaises(ValueError):
             repo.registry._normal_loc_reg.add(LocInfo.from_parts(coords, 42, 10, 0))
         source = ZoneKey.from_zone(1023, 2047, 3)
-        copy = RegionZoneCopy.from_zone(source, 3, 7)
-        self.assertEqual(copy.packed, (1 << 29) - 2)
-        self.assertEqual((copy.normal_zone(), copy.inverse_rotation, copy.unique_flag), (source, 1, 7))
+        copy = RegionZoneCopy.from_zone(source, 3, RegionZoneFlag.Flag3)
+        self.assertEqual(copy.packed, (5 << 26) - 2)
+        self.assertEqual((copy.normal_zone(), copy.inverse_rotation, copy.unique_flag), (source, 1, 4))
         self.assertEqual(repo.registry[source], RegionZoneCopy.NULL)
         for invalid, rot in ((ZoneKey.from_zone(1024, 0, 0), 0), (source, 4), (source, -1)):
             with self.assertRaises(ValueError):
@@ -176,7 +180,7 @@ class RegionIsolationTests(TestCase):
         normal.add(LocInfo.from_parts(source, 43, 9, 0))
         loader.collision.set(808, 800, 1, 0)
         placements = [(0, 0, 2, 101, 100, 1, 0), (0, 1, 2, 100, 100, 1, 1)]
-        region = repo.add_zoned(placements, 1, 2)
+        region = repo.add(template_for(placements))
         x, z = region.base_x + 2, region.base_z + 7
         dest = CoordGrid.from_coords(x, z, 2)
         self.assertIs(repo.registry[dest], region)
@@ -187,14 +191,14 @@ class RegionIsolationTests(TestCase):
         self.assertEqual(loader.collision.get(x, z, 2), LOC)
         self.assertEqual(loader.collision.get(x, z + 1, 2), LOC)
         loader.loc_zones.spawned_locs.put(LocInfo.from_parts(dest, 44, 10, 0))
-        region.release()
+        repo.registry.unregister(region)
         self.assertIsNone(repo.registry[dest])
         self.assertIsNone(region.remapped_loc_coords(dest))
         self.assertEqual(loader.loc_zones.spawned_loc_count(), 1)
         self.assertNotIn((x, z, 2, 43), loader.loc_angles)
         self.assertFalse(loader.collision.is_zone_allocated(x, z, 2))
-        other = repo.add_zoned(placements[:1], 1, 1)
-        self.assertEqual(region.slot, other.slot)
+        other = repo.add(template_for(placements[:1]))
+        self.assertEqual((region.slot, other.slot), (-1, 1))
         self.assertFalse(repo.registry.is_valid(region.slot, region.uid))
         self.assertIsNone(other.remapped_loc_coords(dest))
         self.assertTrue(repo.registry.is_valid(other.slot, other.uid))
@@ -204,14 +208,14 @@ class RegionIsolationTests(TestCase):
         placement = (0, 0, 0, 100, 100, 0, 0)
         for rows in ([placement, placement], [(*placement[:-1], 4)]):
             with self.assertRaises(ValueError):
-                repo.add_zoned(rows, 1, 1)
+                repo.add(template_for(rows))
             self.assertEqual(repo.registry.region_count, 0)
             self.assertEqual(loader.collision.zone_count, 0)
-        self.assertEqual(repo.add_zoned([placement], 1, 1).slot, 0)
+        self.assertEqual(repo.add(template_for([placement])).slot, 0)
 
     def test_border_and_missing_zone_cleanup_do_not_clear_an_occupied_zone(self):
         loader, repo = world()
-        region = repo.add_zoned([(0, 0, 0, 100, 100, 0, 0)], 1, 2)
+        region = repo.add(template_for([(0, 0, 0, 100, 100, 0, 0)]))
         x, z = region.base_x, region.base_z
         empty = ((x, z + 8), (x, z - 8), (x - 8, z), (x + 8, z + 8), (x, z + 16))
         for level in (0, 1):
@@ -224,6 +228,6 @@ class RegionIsolationTests(TestCase):
             self.assertFalse(loader.collision.is_zone_allocated(sx, sz, 0))
             self.assertTrue(loader.collision.is_zone_allocated(sx, sz, 1))
         self.assertEqual(loader.collision.get(x, z, 0), ROOF)
-        region.release()
+        repo.registry.unregister(region)
         for sx, sz in empty:
             self.assertFalse(loader.collision.is_zone_allocated(sx, sz, 1))

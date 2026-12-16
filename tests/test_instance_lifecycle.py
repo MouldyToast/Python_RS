@@ -22,7 +22,7 @@ def world():
                              fully_ready=True, writer=Mock(), cur_level=0)
     bus = EventBus()
     backend = Mock()
-    backend.add.return_value = SimpleNamespace(uid=1, to_instance=lambda x, z: (x + 6400, z))
+    backend.add.return_value = SimpleNamespace(uid=1, base_x=10304, base_z=64)
     manager = InstanceManager(backend, {1: player}, bus, MapClock(10), NpcWorld(),
                               Mock(), Mock(), mes=Mock(), do_telejump=Mock(),
                               take_fee=Mock(return_value=True), give_coins=Mock())
@@ -154,3 +154,29 @@ class InstanceLifecycleTest(TestCase):
         manager.npc_world.tick = 20
         manager.npc_world._process_respawns()
         self.assertFalse(manager.npc_world.npcs)
+
+    def test_room_swap_protects_new_placement_and_rolls_back_failed_copy(self):
+        from tests.test_region_registry import world as region_world
+
+        manager, _ = world()
+        loader, repo = region_world()
+        manager.region_repo = repo
+        room = manager.create_server_owned("kbd", KbdInstanceScript.build_spec())
+        original = room.region
+        self.assertEqual(repo.registry._pinned_uids, {original.uid})
+        loader.load_square.side_effect = ValueError("missing map")
+        with self.assertRaisesRegex(ValueError, "missing map"):
+            manager.swap_region(room, [14160], (3522, 5124), src_levels=[0, 1])
+        self.assertIs(room.region, original)
+        self.assertTrue(repo.is_valid(original))
+        self.assertEqual(repo.registry.region_count, 1)
+        self.assertEqual(repo.registry._pinned_uids, {original.uid})
+        loader.load_square.side_effect = None
+        manager.swap_region(room, [14160], (3522, 5124), src_levels=[0, 1])
+        self.assertFalse(repo.is_valid(original))
+        self.assertTrue(repo.is_valid(room.region))
+        self.assertEqual(repo.registry._pinned_uids, {room.region.uid})
+        self.assertEqual(manager._enter_coord(room), (room.region.base_x + 2, room.region.base_z + 4, 0))
+        manager.destroy(room)
+        self.assertEqual(repo.registry.region_count, 0)
+        self.assertFalse(repo.registry._pinned_uids)

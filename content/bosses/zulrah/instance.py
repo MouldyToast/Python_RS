@@ -112,7 +112,7 @@ class ZulrahInstanceScript(InstanceScript):
             if (player.hp <= 0
                     or self.manager.session_for_player(player) is not instance):
                 return
-            if (player.cur_x, player.cur_z) == instance.region.to_instance(*LANDING):
+            if (player.cur_x, player.cur_z) == instance.placement.to_instance(instance.region, *LANDING):
                 self.manager.schedule(1, await_movement)
                 return
             npc = self.manager.spawn_in_instance(instance, FORMS["green"], *POSITIONS["middle"])

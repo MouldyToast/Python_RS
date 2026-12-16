@@ -37,10 +37,11 @@ class Shrine:
             slot_id=1, combat=CombatState(), interaction=None,
         )
         self.region = SimpleNamespace(
-            to_instance=lambda x, z: (x, z), to_source=lambda x, z: (x, z),
             contains=lambda x, z: 2250 <= x < 2290 and 3060 <= z < 3090,
         )
-        self.instance = SimpleNamespace(id=1, region=self.region)
+        placement = SimpleNamespace(to_instance=lambda region, x, z: (x, z),
+                                    to_source=lambda region, x, z: (x, z))
+        self.instance = SimpleNamespace(id=1, region=self.region, placement=placement)
         self.manager = Mock(spec=InstanceManager)
         self.manager._scheduled = []
         self.manager.world_clock = MapClock()

@@ -7,6 +7,7 @@ from engine.game.entity.npc_list import NpcList
 from engine.game.entity.player_list import PlayerList
 from engine.game.map_clock import MapClock
 from engine.game.queue.engine_queue_cache import EngineQueueCache
+from engine.game.region.region_list import RegionListSmall, RegionListLarge, RegionListWorldEntity
 from server.shared.module.event_module import EventModule
 
 
@@ -19,6 +20,9 @@ class GameModule:
         bindings.bind(NpcList, NpcList)
         bindings.bind(PlayerList, PlayerList)
         bindings.bind(ControllerList, ControllerList)
+        bindings.bind(RegionListSmall, RegionListSmall)
+        bindings.bind(RegionListLarge, RegionListLarge)
+        bindings.bind(RegionListWorldEntity, RegionListWorldEntity)
         bindings.bind(KeyedEventMap, KeyedEventMap)
         bindings.bind(SuspendEventMap, SuspendEventMap)
         bindings.bind(UnboundEventMap, UnboundEventMap)

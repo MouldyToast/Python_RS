@@ -33,7 +33,10 @@ from engine.game.map.collision.collision_flag_map_extensions import toggle_loc
 from engine.map.coord_grid import CoordGrid
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
+from api.registry.region.region_registry_result import is_success
 from api.repo.region.region_repository import RegionRepository
+from api.repo.region.region_template import RegionStaticTemplate
+from engine.map.zone.zone_grid import ZoneGrid
 from api.instances.world_entity_scene import WorldEntityScene
 from api.instances.zone_snapshot import encode_zone_snapshot
 from api.sailing.boat import BoatState
@@ -91,28 +94,21 @@ def next_we_index():
 # ═══════════════════════════════════════════════════════════════════
 
 def alloc_boat_instance(boat_type, regions: RegionRepository):
-    """Allocate an instance copying the boat type's template zone(s).
-
-    Returns an InstanceRegion handle.  The boat model from the cache is
-    baked into the zone(s) — REBUILD_REGION_V2 loads it automatically.
-
-    Multi-zone support: subscene_size=(1,2) copies two zones vertically
-    (sloop 3x8 deck spans zones 804 and 805).
-    """
-    src_zx, src_zz = boat_type.template_zone
-    sz_x, sz_z = boat_type.subscene_size
-    # Copy template zone(s) at all 4 levels (rsmod copyAllLevels).
-    # For multi-zone boats (sloop), each zone offset gets its own
-    # placement entry: (dest_dx, dest_dz, level, src_zx, src_zz+dz, level, rot=0)
-    placements = []
-    for level in range(4):
-        for dx in range(sz_x):
-            for dz in range(sz_z):
-                placements.append((dx, dz, level,
-                                   src_zx + dx, src_zz + dz,
-                                   level, 0))
-    return regions.add_zoned(placements,
-                              width_zones=sz_x, length_zones=sz_z)
+    """Build the deck in the dedicated unpadded world entity band."""
+    registry = regions.registry
+    template = RegionStaticTemplate(registry.WORLDENTITY_REGION_SQUARE_LENGTH // ZoneGrid.LENGTH)
+    width, length = boat_type.subscene_size
+    template.copy_all_levels(*boat_type.template_zone, zone_width=width, zone_length=length)
+    result = registry.register_world_entity()
+    if not is_success(result):
+        raise RuntimeError("Instance working area exhausted")
+    region = result.region
+    try:
+        registry.build(region, template.build(region.south_west_zone))
+    except Exception:
+        registry.unregister(region)
+        raise
+    return region
 
 
 def instance_coord(boat_type, region, template_x, template_z):
@@ -336,7 +332,8 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, world_entity_types, pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *,
+                               acceleration, base_speed, world_entity_types, region_registry, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -407,7 +404,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
         scene.type_id, scene.size_x, scene.size_z,
         rebuild_payload=we_rebuild,
         npc_payload=we_npc,
-        encode_deck_locs=deck_snapshot, scene=scene,
+        encode_deck_locs=deck_snapshot, scene=scene, region_registry=region_registry,
     ))
 
     logger.info(f"[{session.username}] WorldEntity: prepared embark "

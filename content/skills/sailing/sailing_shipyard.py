@@ -37,6 +37,7 @@ from engine.game.player_queue import queue_action
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.placement_edit import PlacementEdit
+from api.repo.region.region_repository import RegionRepository
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
@@ -987,7 +988,7 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     _handle_customisation_close(session)
     _fade_to_black(session)
     if hull_preview is not None:
-        region = _replace_hull_preview(session, region, hull_preview)
+        region = _replace_hull_preview(session, region, hull_preview, server.region_repo)
 
     def update_preview(rider):
         if (getattr(rider, "_shipyard_region", None) is not region
@@ -1045,11 +1046,11 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions, reg
         packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
         return region, packets
     except Exception:
-        region.release()
+        regions.registry.unregister(region)
         raise
 
 
-def _replace_hull_preview(session, previous, preview):
+def _replace_hull_preview(session, previous, preview, regions):
     from api.sailing.boat_scene import send_we_zone_block
 
     region, packets = preview
@@ -1057,7 +1058,7 @@ def _replace_hull_preview(session, previous, preview):
     if previous.contains(session.cur_x, session.cur_z):
         telejump(session, region.base_x + session.cur_x - previous.base_x,
                  region.base_z + session.cur_z - previous.base_z, session.cur_level)
-    previous.release()
+    regions.registry.unregister(previous)
     send_we_zone_block(session, packets)
     return region
 
@@ -2175,10 +2176,10 @@ def _clear_shipyard_projection(session):
         _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 0)
         _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
 
-def _release_shipyard_region(session):
+def _release_shipyard_region(session, regions):
     region = getattr(session, "_shipyard_region", None)
     if region is not None:
-        region.release()
+        regions.registry.unregister(region)
         session._shipyard_region = None
 
 
@@ -2215,9 +2216,9 @@ def normalize_shipyard_save(session):
     _set_varbit(session, VB_MINIMAP_STATE, 0)
 
 
-def _logout_shipyard(session, **_):
+def _logout_shipyard(session, regions, **_):
     if getattr(session, "_shipyard_return_coords", None) is not None:
-        _release_shipyard_region(session)
+        _release_shipyard_region(session, regions)
         _forget_shipyard_visit(session)
 
 
@@ -2266,7 +2267,7 @@ def _exit_shipyard_tick1(session, server):
         we_del = remove_shipyard_boat()
         session.player_info_state._we_pending = (
             we_del, None, None, None, [])
-    _release_shipyard_region(session)
+    _release_shipyard_region(session, server.region_repo)
     session.worldentity_ride = None
 
     destination = _shipyard_exit_tile(server, origin)
@@ -2322,10 +2323,16 @@ def _exit_shipyard_tick2(session):
 class SailingShipyardScript(PluginScript):
     """Shipwright OPNPC4 → boat selection → shipyard teleport."""
 
+    def __init__(self, regions: RegionRepository):
+        self.regions = regions
+
+    def _logout(self, session, **kwargs):
+        _logout_shipyard(session, self.regions, **kwargs)
+
     def startup(self, context, server):
         bus = context.event_bus
         self.server = server
-        on_player_logout(bus, _logout_shipyard)
+        on_player_logout(bus, self._logout)
         bus.subscribe_unbound("dialog_close", _cancel_pending_facility_build)
         for schematic in server.sailing_content.schematics.by_item.values():
             on_op_held(bus, 1, schematic.item_id,

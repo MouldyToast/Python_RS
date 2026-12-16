@@ -210,15 +210,20 @@ def cmd_inst(session, server, args):
     rid = _int(args[0], "region_id") if args else 9033
     src_level = _int(args[1], "src_level") if len(args) >= 2 else 0
 
-    region = mgr.add([rid], src_level=src_level)
+    from api.instances.region.instance_placement import InstancePlacement
+
+    placement = InstancePlacement.from_squares([rid], src_level)
+    region = mgr.add(placement.region_template)
+    if region is None:
+        raise CommandError("Instance working area exhausted")
 
     # Landing tile: known-good lever landing for the KBD lair,
     # otherwise the centre of the copied square.
     if rid == 9033:
-        ix, iz = region.to_instance(2271, 4680)
+        ix, iz = placement.to_instance(region, 2271, 4680)
     else:
-        ix = region.base_x + region.width_tiles // 2
-        iz = region.base_z + region.length_tiles // 2
+        ix = region.base_x + 32
+        iz = region.base_z + 32
 
     session._debug_instance = region
     session._inst_return = (session.cur_x, session.cur_z, session.cur_level)

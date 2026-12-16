@@ -90,7 +90,7 @@ class VorkathSpecial:
         region = self.instance.region
         for x in range(2261, 2284):
             for z in range(4054, 4077):
-                tile = region.to_instance(x, z)
+                tile = self.instance.placement.to_instance(region, x, z)
                 if (collision.get(*tile, self.boss.level) == 0
                         and npc_bounds_distance(self.boss, *tile) > 0):
                     yield tile

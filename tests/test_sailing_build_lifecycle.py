@@ -13,7 +13,7 @@ from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.db_repository import DbRepository
-from api.instances.instance_region import InstanceRegion
+from tests.zone_fixture import deck
 from api.player.player import Player
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
@@ -52,7 +52,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         s._shipyard_active = True
         s._shipyard_boat_type = SLOOP_TYPE
         s._shipyard_boat_slot = 2
-        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        s._shipyard_region = deck(6400, 64, 1)
         s.cur_x, s.cur_z, s.cur_level = 6403, 67, 1
         s.open_modal_ifaces = [939]
         s.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)

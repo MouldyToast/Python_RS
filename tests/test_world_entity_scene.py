@@ -1,7 +1,7 @@
 """Synthetic scene descriptors exercise existing packet plumbing without game data."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.cache.world_entity_repository import WorldEntityType
 from api.instances.world_entity_scene import WorldEntityScene
@@ -57,7 +57,7 @@ class WorldEntitySceneTests(unittest.TestCase):
                 with self.subTest(pose=pose):
                     boat_scene.prepare_worldentity_embark(self.session, self.region, self.boat_type,
                                                           dock, object(), acceleration=1, base_speed=2,
-                                                          pose=pose, world_entity_types=self.repository)
+                                                          pose=pose, region_registry=Mock(), world_entity_types=self.repository)
                     record = register.call_args.args[0]
                     self.assertIs(record.scene.definition, self.definition)
                     self.assertEqual(record.state.hull, BoatHull(700, 900, 64, -128))
@@ -84,7 +84,7 @@ class WorldEntitySceneTests(unittest.TestCase):
               patch.object(static_ships, "get_live_boat", return_value=None),
               patch.object(static_ships, "register_live_boat"),
               patch.object(static_ships, "_ships", {})):
-            ship = static_ships.spawn(spec, 1000, 2000, regions=object(), world_entity_types=self.repository)
+            ship = static_ships.spawn(spec, 1000, 2000, regions=Mock(), world_entity_types=self.repository)
         self.assertEqual(ship.boat.scene, scene)
         self.assertFalse(hasattr(ship.boat.state, "hull"))
 
@@ -157,7 +157,7 @@ class WorldEntitySceneTests(unittest.TestCase):
               patch.object(boat_scene, "register_live_boat")):
             boat_scene.prepare_worldentity_embark(self.session, self.region, self.boat_type,
                 SimpleNamespace(level=0), object(), acceleration=1, base_speed=2,
-                pose=(10240, 10300, 600), world_entity_types=self.repository)
+                pose=(10240, 10300, 600), region_registry=Mock(), world_entity_types=self.repository)
         pending = self.session.player_info_state._we_pending
         packets = []
 

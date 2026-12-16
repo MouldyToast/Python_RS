@@ -58,6 +58,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.fitted = parts.fitted
         self.fitted.return_value.stats.return_value = self.part_stats
         self.server = SimpleNamespace(
+            region_repo=Mock(),
             sailing_content=SimpleNamespace(
                 boat_parts={0: parts},
                 shops=SimpleNamespace(boat_stock=(
@@ -195,7 +196,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session._shipyard_active = False
         bus = EventBus()
         with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            shop.SailingShipyardScript().startup(script_context(bus), self.server)
+            shop.SailingShipyardScript(self.server.region_repo).startup(script_context(bus), self.server)
         for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
             with self.subTest(dock=dock.name), patch("api.sailing.boat_lifecycle.open_boat_selection") as select:
                 npc = SimpleNamespace(type_id=npc_id)
@@ -225,7 +226,7 @@ class ShipyardServiceTests(unittest.TestCase):
             self.session.cur_x, self.session.cur_z = 100, 200
             shop._exit_shipyard_tick1(self.session, self.server)
             move.assert_called_once_with(self.session, *origin)
-            self.region.release.assert_called_once_with()
+            self.server.region_repo.registry.unregister.assert_called_once_with(self.region)
             self.assertFalse(self.session._shipyard_active)
             self.assertIsNone(self.session._shipyard_return_coords)
             self.assertEqual(state.boats[2].location, BoatLocation("docked", dock.name))
@@ -248,9 +249,9 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(state.boats[2].location, location)
         self.assertEqual(self.bits[shop.VB_BUSY], 0)
         self.assertEqual(self.bits[shop.VB_MINIMAP_STATE], 0)
-        shop._logout_shipyard(self.session)
-        shop._logout_shipyard(self.session)
-        self.region.release.assert_called_once_with()
+        shop._logout_shipyard(self.session, self.server.region_repo)
+        shop._logout_shipyard(self.session, self.server.region_repo)
+        self.server.region_repo.registry.unregister.assert_called_once_with(self.region)
         self.assertFalse(self.session._shipyard_active)
         self.assertIsNone(self.session._shipyard_return_coords)
 

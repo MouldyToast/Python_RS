@@ -23,9 +23,7 @@ Adaptations from the Kotlin:
     one deadline int either way).
   - owner / occupants are lowercase-username strings; SERVER_OWNER_ID
     ("@server") marks server-owned public rooms.
-  - `spec` is an InstanceSettings row; `region` is the Wave 1
-    InstanceRegion handle (their placement + Region collapsed — our
-    region already knows its coords).
+  - InstanceSettings supplies the source squares for InstancePlacement.
 """
 from api.instances.damage_contributions import DamageContributions
 
@@ -36,12 +34,13 @@ GRACE = "grace"
 
 class InstanceSession:
     def __init__(self, inst_id, owner, key, spec, region, access="private",
-                 access_code=None, is_server_owned=False):
+                 access_code=None, is_server_owned=False, *, placement):
         self.id = inst_id
         self.owner = owner                  # lowercase username or "@server"
         self.key = key                      # settings key ("kbd", ...)
         self.spec = spec                    # InstanceSettings
-        self.region = region                # InstanceRegion (Wave 1)
+        self.region = region
+        self.placement = placement
         self.access = access                # "private" | "friends" | "code"
         self.access_code = access_code      # str when access == "code"
         self.is_server_owned = is_server_owned

@@ -578,10 +578,11 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.override === null && loc.seqId === 478 && loc.frame >= 0;
         }""", timeout=30000)
 
-        region = regions.add_zoned([
+        from tests.zone_fixture import template_for
+        region = regions.add(template_for([
             (0, 0, 0, 401, 400, 0, 1),  # Flower 1187, rotated SW anchor (3, 1).
             (1, 0, 0, 400, 402, 0, 1),  # Fireplace 24970, rotated SW anchor (5, 2).
-        ], 2, 1)
+        ]))
         # Persistent replay follows the instance rebuild in the native update batch.
         loc_world.place_loc(region.base_x + 6, region.base_z + 3, 0, 1187, 10, 2)
         telejump(session, region.base_x + 7, region.base_z + 4, 0)

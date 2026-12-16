@@ -549,7 +549,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                              build_loc_add_change(hs.loc_id, x, z, 10, hs.rotation))
 
     def test_shipyard_build_and_remove_resolve_the_cache_facility(self):
-        from api.instances.instance_region import InstanceRegion
+        from tests.zone_fixture import deck
         from api.sailing.boat_scene import instance_coord
 
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
@@ -562,7 +562,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             username="Owner", invs={}, open_modal_ifaces=[939], player_info_state=Mock(), _shipyard_active=True,
             _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
             stats={STAT_SAILING: (99, xp_for_level(99)*100), STAT_CONSTRUCTION: (99, xp_for_level(99)*100)},
-            _shipyard_region=InstanceRegion(0, 0, 6432, 32, 0, 0, 0, 8, 8),
+            _shipyard_region=deck(6432, 32, 1),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),
         )
@@ -662,7 +662,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.bus = EventBus()
         with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            shipyard.SailingShipyardScript().startup(script_context(dispatcher.bus), server)
+            shipyard.SailingShipyardScript(RegionRepository(manager)).startup(script_context(dispatcher.bus), server)
 
         def click(op, loc_id, target_x=x, target_z=z):
             packet, payload = oploc(op, loc_id, target_x, target_z)
@@ -865,7 +865,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         restored._shipyard_dock = dock
         restored._shipyard_boat_slot = 2
         server = SimpleNamespace(
-            region_repo=object(),
+            region_repo=Mock(),
             sailing_content=SimpleNamespace(
                 boats=boats,
                 appearance=appearance,
@@ -1292,8 +1292,8 @@ class SailingPackedCacheTests(unittest.TestCase):
         )
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
         server.region_repo = Mock()
-        old = SimpleNamespace(release=Mock(), base_x=6432, base_z=32, contains=lambda x, z: True)
-        rebuilt = SimpleNamespace(release=Mock(), base_x=6688, base_z=32, contains=lambda x, z: True)
+        old = SimpleNamespace(base_x=6432, base_z=32, contains=lambda x, z: True)
+        rebuilt = SimpleNamespace(base_x=6688, base_z=32, contains=lambda x, z: True)
         new = SimpleNamespace(base_x=6944, base_z=32)
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
@@ -1379,8 +1379,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertEqual(zone.call_args.args[1][1][2], "REBUILD_WORLDENTITY")
 
         self.assertEqual(allocate.call_args.args[0].template_zone, (482, 806))
-        old.release.assert_called_once_with()
-        rebuilt.release.assert_called_once_with()
+        self.assertEqual([entry.args[0] for entry in server.region_repo.registry.unregister.call_args_list],
+                         [old, rebuilt])
         self.assertEqual([item.args[1:] for item in move.call_args_list], [(6692, 36, 1), (6948, 36, 1)])
         self.assertIs(session._shipyard_region, new)
         self.assertEqual(values[shipyard.VB_SIDEPANEL_FACILITY_HELM], 1)

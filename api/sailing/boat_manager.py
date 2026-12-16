@@ -27,17 +27,18 @@ class BoatRecord:
     __slots__ = ("we_index", "state", "rider_session", "region",
                  "scene", "sail_op_flags",
                  "rebuild_payload", "npc_payload", "_encode_deck_locs",
-                 "events_pending", "events_ready", "allocation", "visibility_owner", "guests")
+                 "events_pending", "events_ready", "allocation", "visibility_owner", "guests", "region_registry")
 
     def __init__(self, we_index, state, rider_session, region,
                  type_id, size_x, size_z,
-                 rebuild_payload, npc_payload, encode_deck_locs, *, visibility_owner=None, scene=None):
+                 rebuild_payload, npc_payload, encode_deck_locs, *, visibility_owner=None, scene=None, region_registry=None):
         self.allocation = object()
         self.we_index = we_index
         self.state = state
         self.rider_session = rider_session
         self.visibility_owner = visibility_owner
-        self.region = region              # InstanceRegion (contains())
+        self.region = region
+        self.region_registry = region_registry
         self.scene = scene if scene is not None else WorldEntityScene(type_id, size_x, size_z)
         self.scene.require_layout(type_id, (size_x, size_z))
         self.sail_op_flags = None         # Use the deck loc default until the first change.
@@ -87,8 +88,8 @@ def unregister_live_boat(we_index):
         ground_objs = get_ground_objs()
         region = getattr(record, "region", None)
         if ground_objs is not None and region is not None:
-            ground_objs.clear_area(region.base_x, region.base_z, region.base_x + region.width_tiles - 1,
-                                   region.base_z + region.length_tiles - 1)
+            ground_objs.clear_area(region.base_x, region.base_z, region.base_x + record.size_x * 8 - 1,
+                                   region.base_z + record.size_z * 8 - 1)
         logger.info(f"WorldEntity: live boat unregistered "
                     f"index={we_index}")
 
@@ -98,8 +99,8 @@ def dispose_boat(record):
     if get_live_boat(record.we_index) is not record:
         return
     unregister_live_boat(record.we_index)
-    if record.region is not None:
-        record.region.release()
+    if record.region is not None and record.region_registry is not None:
+        record.region_registry.unregister(record.region)
 
 
 def get_live_boat(we_index):

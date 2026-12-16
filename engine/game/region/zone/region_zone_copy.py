@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from engine.game.region.zone.region_zone_flag import RegionZoneFlag
 from engine.map.zone.zone_key import ZoneKey
 
 
@@ -20,14 +21,15 @@ class RegionZoneCopy:
     UNIQUE_FLAG_BIT_MASK = 7
 
     @classmethod
-    def from_zone(cls, normal_key: ZoneKey, rotation: int, flag: int = 0) -> "RegionZoneCopy":
-        if not 0 <= rotation <= cls.ROTATION_BIT_MASK or not 0 <= flag <= cls.UNIQUE_FLAG_BIT_MASK:
+    def from_zone(cls, normal_key: ZoneKey, rotation: int, flag: RegionZoneFlag | None = None) -> "RegionZoneCopy":
+        mask = flag.bitmask if flag is not None else 0
+        if not 0 <= rotation <= cls.ROTATION_BIT_MASK or not 0 <= mask <= cls.UNIQUE_FLAG_BIT_MASK:
             raise ValueError("Invalid zone rotation or unique flag")
-        if normal_key.x > cls.X_BIT_MASK:
+        if normal_key == ZoneKey.NULL or normal_key.x > cls.X_BIT_MASK:
             raise ValueError("Source zone x exceeds ten bits")
         return cls((rotation << cls.ROTATION_BIT_OFFSET) | (normal_key.z << cls.Z_BIT_OFFSET)
                    | (normal_key.x << cls.X_BIT_OFFSET) | (normal_key.level << cls.LEVEL_BIT_OFFSET)
-                   | (flag << cls.UNIQUE_FLAG_BIT_OFFSET))
+                   | (mask << cls.UNIQUE_FLAG_BIT_OFFSET))
 
     @property
     def normal_x(self) -> int:

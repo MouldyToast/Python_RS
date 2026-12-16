@@ -80,7 +80,7 @@ class VorkathInstanceScript(InstanceScript):
         instance = manager.session_for_player(player)
         if instance is not None:
             if instance.key == self.key:
-                landing = instance.region.to_instance(*OUTSIDE_TILE[:2])
+                landing = instance.placement.to_instance(instance.region, *OUTSIDE_TILE[:2])
                 self._climb(
                     player, landing, SOUTH,
                     lambda: self._finish_exit(player, instance),
@@ -206,8 +206,8 @@ class VorkathInstanceScript(InstanceScript):
         if region is None:
             return
         x, z = region.base_x, region.base_z
-        east = x + region.width_tiles
-        north = z + region.length_tiles
+        east = region.north_east.x
+        north = region.north_east.z
         self.manager.loc_world.clear_rect(x, z, east, north)
         self.ground_objs.clear_area(x, z, east - 1, north - 1)
 

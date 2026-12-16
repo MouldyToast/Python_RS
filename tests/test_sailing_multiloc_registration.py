@@ -49,7 +49,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         self.assertEqual(digest, "780a2781430732fbf02b956d3ce94f38ac8f23df23123667a7634c12e7cb9726")
 
     def test_all_fitted_tiers_and_both_states_are_registered_from_packed_data(self):
-        from api.instances.instance_region import InstanceRegion
+        from tests.zone_fixture import deck
         from api.sailing.boat_scene import hotspot_loc
         from api.sailing.sailing_state import hotspot_varbit
         from content.skills.sailing.sailing_defs import BOAT_TYPES
@@ -71,7 +71,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
-        region = InstanceRegion(1, 0, 6432, 32, 0, 0, 0, 8, 16)
+        region = deck(6432, 32, 2)
         session = SimpleNamespace(
             username="Fixture", player_info_state=Mock(_known_face_entity=None),
             sailing_boat=object(), sailing_region=region, sailing_data_slot=2, varps=Mock(),

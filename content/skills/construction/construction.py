@@ -10,7 +10,7 @@ Port of Zenyte `construction/Construction.java` enterHouse/leaveHouse/
 createLandscape/createRooms/addRoof/fillRooms onto rsprox-py
 infrastructure:
 
-    Zenyte MapBuilder.copySquare(...)   -> RegionRepository.add_zoned
+    Zenyte MapBuilder.copySquare(...)   -> RegionTemplate
     Zenyte World.spawnObject overlay    -> LocWorld swap/remove (persistent
                                            scenery replay survives rebuilds)
     Zenyte region-load poll + unlock    -> MAP_BUILD_COMPLETE handshake
@@ -59,6 +59,9 @@ from engine.game.movement import telejump
 from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
 from api.repo.region.region_repository import RegionRepository
+from api.repo.region.region_template import RegionTemplate
+from engine.game.region.zone.region_zone_copy import RegionZoneCopy
+from engine.map.zone.zone_key import ZoneKey
 from api.instances.instance_region import in_instance_area
 from engine.game.region.util.region_rotations import RegionRotations
 from engine.map.zone.zone_grid import ZoneGrid
@@ -633,8 +636,10 @@ class ConstructionPlugin(PluginScript):
         yard = 9 if level >= 75 else 5 + level // 15
         off = (10 - yard) // 2
 
-        placements = self._build_placements(house, yard, off)
-        region = self.regions.add_zoned(placements, yard, yard)
+        region = self.regions.add(self._build_placements(house, yard, off))
+        if region is None:
+            mes(session, "There is no room to build your house right now.")
+            return
 
         active = ActiveHouse(session.username, house, region, yard, off)
         self._active[session.username] = active
@@ -703,10 +708,10 @@ class ConstructionPlugin(PluginScript):
         if loc_world is not None:
             loc_world.clear_rect(
                 region.base_x, region.base_z,
-                region.base_x + region.width_tiles,
-                region.base_z + region.length_tiles)
+                region.base_x + active.yard * 8,
+                region.base_z + active.yard * 8)
         if self.regions.is_valid(region):
-            region.release()
+            self.regions.registry.unregister(region)
 
     # ── engine events ────────────────────────────────────────────
 
@@ -900,9 +905,7 @@ class ConstructionPlugin(PluginScript):
     # ── map composition (masterplan §4) ──────────────────────────
 
     def _build_placements(self, house, yard, off):
-        """(dest_dx, dest_dz, dest_level, src_zx, src_zz, src_level,
-        rot) list for allocate_zoned — Zenyte createLandscape +
-        createRooms + addRoof."""
+        """Resolve land, rooms and roofs before assigning each template zone once."""
         style = STYLES[house.style]
         bank_dx = 8 if style[_STYLE_BANK] else 0
         src_lvl = style[_STYLE_SRC_LEVEL]
@@ -940,9 +943,10 @@ class ConstructionPlugin(PluginScript):
             plc[(ax, az, room.plane + 1)] = (
                 roofs[0], roofs[1], src_lvl, room.rot & 3)
 
-        return [(dx, dz, lvl, szx, szz, slvl, rot)
-                for (dx, dz, lvl), (szx, szz, slvl, rot)
-                in sorted(plc.items())]
+        template = RegionTemplate.create()
+        for dest, (x, z, level, rotation) in plc.items():
+            template[dest] = RegionZoneCopy.from_zone(ZoneKey.from_zone(x, z, level), rotation)
+        return template
 
     # ── furniture overlay (Zenyte fillRooms, S2: built swaps) ────
 

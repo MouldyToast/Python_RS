@@ -901,7 +901,7 @@ class ToaInstanceScript(InstanceScript):
         # Convert instance coords to source coords for the check
         region = self.manager.regions.get(inst_session.id)
         if region is not None:
-            src_x, src_z = region.to_source(session.cur_x, session.cur_z)
+            src_x, src_z = inst_session.placement.to_source(region, session.cur_x, session.cur_z)
         else:
             src_x, src_z = session.cur_x, session.cur_z
         is_inside = toa_scaling.inside_challenge_area(
@@ -1005,7 +1005,7 @@ class ToaInstanceScript(InstanceScript):
             return
         players = self.manager._players_in(session)
         for sx, sz in CRONDIS_CONTAINER_SPAWNS:
-            ix, iz = region.to_instance(sx, sz)
+            ix, iz = session.placement.to_instance(region, sx, sz)
             get_ground_objs().spawn_and_send(
                 players, CRONDIS_CONTAINER, 1, ix, iz,
                 despawn_ticks=-1, tick=self.world_clock.cycle)
@@ -1506,7 +1506,7 @@ class ToaInstanceScript(InstanceScript):
             spawn = toa_scaling.CHALLENGE_SPAWNS.get(room_key)
             if spawn is not None:
                 from engine.game.movement import telejump
-                ix, iz = region.to_instance(spawn[0], spawn[1])
+                ix, iz = inst_session.placement.to_instance(region, spawn[0], spawn[1])
                 telejump(session, ix, iz, spawn[2] if len(spawn) > 2 else 0)
 
             # Dispatch to per-room boss spawner
@@ -1842,7 +1842,7 @@ class ToaInstanceScript(InstanceScript):
             attempts += 1
             sx = _rng.randint(ARENA_X_MIN, ARENA_X_MAX)
             sz = _rng.randint(ARENA_Z_MIN, ARENA_Z_MAX)
-            ix, iz = region.to_instance(sx, sz)
+            ix, iz = session.placement.to_instance(region, sx, sz)
             if (ix, iz) in boss_tiles or (ix, iz) in existing:
                 continue
             existing.add((ix, iz))
@@ -2397,7 +2397,7 @@ class ToaInstanceScript(InstanceScript):
         # Check if player is inside the challenge area
         region = self.manager.regions.get(inst_session.id)
         if region is not None:
-            src_x, src_z = region.to_source(
+            src_x, src_z = inst_session.placement.to_source(region,
                 session.cur_x, session.cur_z)
         else:
             src_x, src_z = session.cur_x, session.cur_z
@@ -2508,7 +2508,7 @@ class ToaInstanceScript(InstanceScript):
             ps = raid.get_player(player.username.lower())
             is_ghost = ps.is_ghost if ps else False
             if region is not None:
-                src_x, src_z = region.to_source(
+                src_x, src_z = session.placement.to_source(region,
                     player.cur_x, player.cur_z)
             else:
                 src_x, src_z = player.cur_x, player.cur_z
@@ -2530,7 +2530,7 @@ class ToaInstanceScript(InstanceScript):
             if effects["teleport_to_spawn"] and effects["spawn_coord"]:
                 coord = effects["spawn_coord"]
                 if region is not None:
-                    ix, iz = region.to_instance(coord[0], coord[1])
+                    ix, iz = session.placement.to_instance(region, coord[0], coord[1])
                     from engine.game.movement import telejump
                     telejump(player, ix, iz, coord[2] if len(coord) > 2 else 0)
 
@@ -2573,7 +2573,7 @@ class ToaInstanceScript(InstanceScript):
             if di.spawn is not None:
                 region = self.manager.regions.get(session.id)
                 if region is not None:
-                    ix, iz = region.to_instance(di.spawn[0], di.spawn[1])
+                    ix, iz = session.placement.to_instance(region, di.spawn[0], di.spawn[1])
                     player.cur_x, player.cur_z = ix, iz
                     player.cur_level = di.spawn[2] if len(di.spawn) > 2 else 0
                     player.player_info_state.teleported = True
@@ -2607,7 +2607,7 @@ class ToaInstanceScript(InstanceScript):
             if ps is None:
                 continue
             if region is not None:
-                src_x, src_z = region.to_source(p.cur_x, p.cur_z)
+                src_x, src_z = session.placement.to_source(region, p.cur_x, p.cur_z)
             else:
                 src_x, src_z = p.cur_x, p.cur_z
             in_area = toa_scaling.inside_challenge_area(

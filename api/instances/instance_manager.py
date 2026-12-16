@@ -2,6 +2,7 @@
 import logging
 from copy import deepcopy
 
+from api.instances.region.instance_placement import InstancePlacement
 from api.repo.region.region_repository import RegionRepository
 from api.npc.combat_npc_defs import NpcCombatDefs
 from api.player.player import Player
@@ -139,7 +140,7 @@ class InstanceManager:
         self._telejump = do_telejump
         self._next_id = 1
         self.sessions = {}              # inst_id -> InstanceSession
-        self.regions = {}               # inst_id -> InstanceRegion
+        self.regions = {}               # inst_id -> Region
         self.region_to_instance = {}    # region.uid -> inst_id
         self.owner_index = {}           # username -> inst_id
         self.player_index = {}          # username -> inst_id
@@ -162,15 +163,16 @@ class InstanceManager:
             return ("failed", f"Unknown instance type '{key}'.")
         # Room swaps and controller edits must not mutate the registered template.
         spec = deepcopy(spec)
-        # Fee (Wave 5) - OpenRune order: charge, then resolve/allocate,
-        # refund if the region can't be created.
+        # Retain the existing charge/refund path until inventory fee transactions are available.
         if spec.fee > 0 and not self._take_fee(owner, spec.fee):
             return ("failed", f"You need {spec.fee:,} coins to create "
                               f"this instance.")
 
         try:
-            region = self.region_repo.add(
-                spec.region_ids, src_level=spec.src_level)
+            placement = InstancePlacement.from_squares(spec.region_ids, spec.src_level)
+            region = self.region_repo.add(placement.region_template)
+            if region is None:
+                raise RuntimeError("Instance working area exhausted")
         except (ValueError, RuntimeError) as e:
             logger.warning(f"instance allocate failed ({key}): {e}")
             if spec.fee > 0:
@@ -181,10 +183,11 @@ class InstanceManager:
         self._next_id += 1
         session = InstanceSession(
             inst_id=inst_id, owner=owner_id, key=key, spec=spec,
-            region=region, access=access, access_code=code)
+            region=region, placement=placement, access=access, access_code=code)
         self.sessions[inst_id] = session
         self.regions[inst_id] = region
         self.region_to_instance[region.uid] = inst_id
+        self.region_repo.protect(region)
         self.owner_index[owner_id] = inst_id
 
         self._start_session(session, current_tick)
@@ -205,18 +208,21 @@ class InstanceManager:
             return None
         spec = deepcopy(spec)
         try:
-            region = self.region_repo.add(
-                spec.region_ids, src_level=spec.src_level)
+            placement = InstancePlacement.from_squares(spec.region_ids, spec.src_level)
+            region = self.region_repo.add(placement.region_template)
+            if region is None:
+                raise RuntimeError("Instance working area exhausted")
         except (ValueError, RuntimeError):
             return None
         inst_id = self._next_id
         self._next_id += 1
         session = InstanceSession(
             inst_id=inst_id, owner=SERVER_OWNER_ID, key=key, spec=spec,
-            region=region, access=access, is_server_owned=True)
+            region=region, placement=placement, access=access, is_server_owned=True)
         self.sessions[inst_id] = session
         self.regions[inst_id] = region
         self.region_to_instance[region.uid] = inst_id
+        self.region_repo.protect(region)
         self.spawned_npcs[inst_id] = []
         logger.info(f"server-owned instance created: id={inst_id} key={key}")
         return session
@@ -266,7 +272,7 @@ class InstanceManager:
 
     def npc_spawner(self, session, region, current_tick):
         for type_id, x, z in session.spec.npc_spawns:
-            npc = self.npc_spawn_one(type_id, *region.to_instance(x, z))
+            npc = self.npc_spawn_one(type_id, *session.placement.to_instance(region, x, z))
             if npc is not None:
                 yield npc
 
@@ -412,8 +418,11 @@ class InstanceManager:
         controller raid state) persists untouched.
         """
         # 1 - allocate the new region (raises on failure)
-        new_region = self.region_repo.add(
-            new_region_ids, src_level=src_level, src_levels=src_levels)
+        placement = InstancePlacement.from_squares(new_region_ids, src_level, src_levels)
+        new_region = self.region_repo.add(placement.region_template)
+        if new_region is None:
+            raise RuntimeError("Instance working area exhausted")
+        self.region_repo.protect(new_region)
 
         # 2 - despawn old NPCs
         self._despawn_session_npcs(session)
@@ -422,6 +431,7 @@ class InstanceManager:
         old_region = self.regions.pop(session.id, None)
         if old_region is not None:
             self.region_to_instance.pop(old_region.uid, None)
+            self.region_repo.unprotect(old_region)
             self.region_repo.registry.unregister(old_region)
 
         # 4 - store new region
@@ -430,12 +440,13 @@ class InstanceManager:
 
         # 5 - patch session handle + spec
         session.region = new_region
+        session.placement = placement
         session.spec.enter_coord = new_enter_coord
         session.spec.region_ids = list(new_region_ids)
         session.spec.src_level = src_level
 
         # 6 - telejump all occupants to the new enter coord
-        ix, iz = new_region.to_instance(*new_enter_coord)
+        ix, iz = placement.to_instance(new_region, *new_enter_coord)
         for player in self._players_in(session):
             self._telejump(player, ix, iz, 0)
 
@@ -582,6 +593,7 @@ class InstanceManager:
         region = self.regions.pop(session.id, None)
         if region is not None:
             self.region_to_instance.pop(region.uid, None)
+            self.region_repo.unprotect(region)
             self.region_repo.registry.unregister(region)
         self.owner_index.pop(session.owner, None)
         for username in [u for u, i in self.player_index.items()
@@ -746,7 +758,7 @@ class InstanceManager:
     # Plumbing
     # ------------------------------------------------------------------
     def _enter_coord(self, session):
-        x, z = session.region.to_instance(*session.spec.enter_coord)
+        x, z = session.placement.to_instance(session.region, *session.spec.enter_coord)
         return (x, z, 0)                 # instances live at level 0
 
     def _start_session(self, session, current_tick):
@@ -814,7 +826,7 @@ class InstanceManager:
         region = self.regions.get(session.id)
         if region is None:
             return None
-        ix, iz = region.to_instance(static_x, static_z)
+        ix, iz = session.placement.to_instance(region, static_x, static_z)
         return self.spawn_npc_raw(session, type_id, ix, iz)
 
     def spawn_npc_raw(self, session, type_id, ix, iz):

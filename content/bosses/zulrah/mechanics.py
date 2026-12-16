@@ -105,7 +105,7 @@ class ZulrahFight:
         npc = self.npc
         npc.type_id = FORMS[next_phase.form]
         npc.defn = self.manager.npc_world.entity_defs.npcs.get(npc.type_id)
-        tile = self.region.to_instance(*POSITIONS[next_phase.place])
+        tile = self.instance.placement.to_instance(self.region, *POSITIONS[next_phase.place])
         self.manager.npc_world.telejump(npc, *tile)
         npc.anim_id = 5073
         npc.face_index = self.player.slot_id
@@ -138,8 +138,8 @@ class ZulrahFight:
         player, npc = self.player, self.npc
         self.tail_target = (player.cur_x, player.cur_z)
         npc.face_tile(*self.tail_target)
-        x, z = self.region.to_source(*self.tail_target)
-        boss_x, _ = self.region.to_source(npc.cur_x, npc.cur_z)
+        x, z = self.instance.placement.to_source(self.region, *self.tail_target)
+        boss_x, _ = self.instance.placement.to_source(self.region, npc.cur_x, npc.cur_z)
         north = z >= 3074
         anim = None
         if x < boss_x - 1:
@@ -156,7 +156,7 @@ class ZulrahFight:
         player = self.player
         x, z = player.cur_x, player.cur_z
         tx, tz = self.tail_target
-        static_tile = self.region.to_source(x, z)
+        static_tile = self.instance.placement.to_source(self.region, x, z)
         first_swing_safe = not second and self.rotation < 2 and static_tile == (2274, 3077)
         _synth_sound(player, 2720)
         if (max(abs(x - tx), abs(z - tz)) <= 1 and static_tile not in SAFE_TILES
@@ -191,7 +191,7 @@ class ZulrahFight:
         _synth_sound(self.player, 790 if kind == "clouds" else 788)
         for index in range(0, len(coords), 2):
             sx, sz = coords[index:index + 2]
-            x, z = self.region.to_instance(sx, sz)
+            x, z = self.instance.placement.to_instance(self.region, sx, sz)
             cloud = kind == "clouds"
             start = 45 if cloud and index else 40
             end = 90 if cloud and index == 0 else 120

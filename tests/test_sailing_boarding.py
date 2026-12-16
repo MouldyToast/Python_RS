@@ -173,10 +173,10 @@ class SailingBoardingTests(unittest.TestCase):
             shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
 
     def test_placeholder_click_requires_the_current_empty_hotspot_and_owner(self):
-        from api.instances.instance_region import InstanceRegion
+        from tests.zone_fixture import deck
         from api.sailing.facility_definitions import SailingFacilityDefinitions, SailingHotspotDefinition
 
-        region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        region = deck(6400, 64, 1)
         x, z = SKIFF_TYPE.subscene_base
         hotspot = SailingHotspotDefinition(0, 123, x + 3, z + 3, 1, 1, 0, 1, 199, ())
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
@@ -210,7 +210,7 @@ class SailingBoardingTests(unittest.TestCase):
             open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 0, 1, server)
             queue.assert_called_once()
             # An old preview must not set busy on a new one.
-            session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 0, 8, 8)
+            session._shipyard_region = deck(6400, 64, 1)
             queue.call_args.args[2](session)
             set_varbit.assert_not_called()
 
@@ -327,7 +327,7 @@ class SailingBoardingTests(unittest.TestCase):
                                       "sails": (wooden,) * 4 + (camphor,), "trim": (), "flag": (), "brazier": ()})
             server = SimpleNamespace(
                 world_id=387, world_entity_types=object(),
-                region_repo=object(),
+                region_repo=Mock(),
                 sailing_content=SimpleNamespace(
                     boats=self.boats,
                     facilities=object(),
@@ -365,6 +365,7 @@ class SailingBoardingTests(unittest.TestCase):
             embark.assert_called_once_with(
                 owner, alloc.return_value, fitted, self.dock, server.sailing_content.facilities,
                 acceleration=128, base_speed=256, pose=None, world_entity_types=server.world_entity_types,
+                region_registry=server.region_repo.registry,
             )
 
             rimmington = DOCK_BY_NAME["Rimmington"]

@@ -51,7 +51,8 @@ def spawn(spec, fine_x, fine_z, level=0, angle=0, *, regions, owner=None, world_
     rebuild = scene.rebuild(region, make_zone_lookup(spec, region))
     state = SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=level, angle=angle)
     record = BoatRecord(index, state, None, region, scene.type_id, scene.size_x, scene.size_z,
-                        rebuild, None, lambda _: (), visibility_owner=owner, scene=scene)
+                        rebuild, None, lambda _: (), visibility_owner=owner, scene=scene,
+                        region_registry=regions.registry)
     ship = StaticShip(spec, record)
     _ships[index] = ship
     register_live_boat(record)

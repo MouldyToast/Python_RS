@@ -120,6 +120,7 @@ class BoatObserverTests(unittest.TestCase):
         ])
         with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
             prepare_worldentity_embark(owner, region, boat, dock, definitions, acceleration=128, base_speed=256,
+                                       region_registry=Mock(),
                                        world_entity_types={boat.we_type_id: WorldEntityType(boat.we_type_id, bounds_width=128, bounds_height=384)})
             definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)

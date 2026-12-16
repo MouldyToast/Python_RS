@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from api.instances.instance_region import InstanceRegion
+from tests.zone_fixture import deck
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
 from content.skills.sailing import sailing_shipyard as shop
@@ -16,7 +16,7 @@ class PlacementEditTests(unittest.TestCase):
     def setUp(self):
         self.model = SimpleNamespace(key="fixture", subscene_base=(100, 200), stats={})
         hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
-        self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        self.region = deck(6400, 64, 1)
         self.key = hotspot_varbit(2, 0)
         self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1,
                        shop.VB_CUST_HOTSPOT_ID: 0, shop.VB_CUST_TYPE: 1, shop.VB_CUST_BOAT_SLOT: 2}
@@ -68,7 +68,7 @@ class PlacementEditTests(unittest.TestCase):
         commit = self.queue_build()
         changes = (("_shipyard_active", False), ("_shipyard_boat_slot", 1),
                    ("_shipyard_boat_type", SimpleNamespace(**vars(self.model))),
-                   ("_shipyard_region", SimpleNamespace(**vars(self.region))))
+                   ("_shipyard_region", deck(6400, 64)))
         for field, replacement in changes:
             with self.subTest(field=field):
                 old = getattr(self.session, field)

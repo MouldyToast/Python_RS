@@ -553,7 +553,7 @@ def _board_tick1(session, server):
     if reused is None:
         _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
                                     acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=pose,
-                                    world_entity_types=server.world_entity_types)
+                                    world_entity_types=server.world_entity_types, region_registry=server.region_repo.registry)
     else:
         reused.state.acceleration = part_stats.acceleration
         reused.state.max_speed = part_stats.base_speed
@@ -1102,7 +1102,7 @@ def _login_embark_tick1(session, server):
                                 dock.level)
     _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
                                 acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=(pose_fx, pose_fz, pose_ang),
-                                world_entity_types=server.world_entity_types)
+                                world_entity_types=server.world_entity_types, region_registry=server.region_repo.registry)
     # Real game always restores to board_dest, not the saved deck
     # position — same tile as a fresh gangplank board.
     bx, bz = _instance_coord(boat_type, region, dest_x, dest_z)
