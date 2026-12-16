@@ -1,12 +1,9 @@
-"""
-Game map loader — terrain decoders, loc decoders, LocType config, and the
-GameMapLoader orchestrator.
-
-Ported from rsmod GameMapDecoder.kt, MapTileDecoder.kt, MapLocListDecoder.kt,
-LocTypeDecoder.kt.
-"""
-import struct
+# OpenRune-Server: or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt
+# OpenRune-Server: or-cache/src/main/kotlin/dev/openrune/map/tile/MapTileDecoder.kt
+# OpenRune-Server: or-cache/src/main/kotlin/dev/openrune/map/loc/MapLocListDecoder.kt
+"""Load revision 243 terrain, scenery placements and server types for one world."""
 import logging
+import struct
 
 from api.cache.cache_store import (
     ArchiveIndex, decompress, split_group_files,
@@ -28,6 +25,8 @@ from engine.routefinder.collision_map import CollisionFlagMap
 from engine.game.map.collision.collision_flag_map_extensions import add_loc
 from engine.game.step_validator import can_travel
 from engine.routefinder.route_finding import find_route
+from or_cache.codec.osrs.impl.object_server_codec import ObjectServerCodec
+from or_cache.types.object_server_type import ObjectServerType
 
 logger = logging.getLogger("rsprox.maploader")
 
@@ -132,195 +131,7 @@ def decode_locs(data):
     return locs
 
 
-# ============================================================================
-# LocType config loader — ported from rsmod LocTypeDecoder.kt
-# ============================================================================
-
-def _decode_loc_type(data, selectors=None):
-    """
-    Decode collision fields, standard operations and multiloc transforms
-    from the configured revision-243 loc definition.
-    """
-    # Defaults from rsmod LocTypeBuilder.kt
-    width = 1
-    length = 1
-    block_walk = 2       # DEFAULT_BLOCK_WALK
-    block_range = True   # DEFAULT_BLOCK_RANGE
-    break_route_finding = False
-    force_approach_flags = 0
-    name = None
-    models = None
-    ops = {}
-    multiloc = None
-
-    pos = 0
-    while pos < len(data):
-        code = data[pos]; pos += 1
-        if code == 0:
-            break
-        elif code in (1, 5, 6, 7):
-            count = data[pos]; pos += 1
-            wide = code in (6, 7)
-            model_id_size = 4 if wide else 2
-            typed = code in (1, 6)
-            stride = model_id_size + typed
-            end = pos + count * stride
-            # TSPS LocType keeps the first short model list. Wide opcodes
-            # replace it. Preserve the model grouping for catalog matching.
-            if count and (wide or models is None):
-                ids = tuple(int.from_bytes(data[i:i + model_id_size], "big", signed=wide)
-                            for i in range(pos, end, stride))
-                models = tuple((model_id,) for model_id in ids) if typed else (ids,)
-            pos = end
-        elif code == 2:
-            end = data.index(0, pos)
-            name = data[pos:end].decode("cp1252", errors="replace")
-            pos = end + 1
-        elif code == 3:
-            # desc: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1
-        elif code == 14:
-            width = data[pos]; pos += 1
-        elif code == 15:
-            length = data[pos]; pos += 1
-        elif code == 17:
-            block_walk = 0
-            block_range = False
-        elif code == 18:
-            block_range = False
-        elif code == 19:
-            pos += 1  # active
-        elif code in (21, 22, 23):
-            pass  # hillSkew, shareLight, occlude — no data
-        elif code == 24:
-            pos += 2  # anim (unsigned short or null)
-        elif code == 27:
-            block_walk = 1
-        elif code == 28:
-            pos += 1  # wallWidth
-        elif code == 29:
-            pos += 1  # ambient (signed byte)
-        elif 30 <= code < 35:
-            end = data.index(0, pos)
-            op = data[pos:end].decode("cp1252", errors="replace")
-            if op and op.casefold() != "hidden":
-                ops[code - 29] = op
-            pos = end + 1
-        elif code == 39:
-            pos += 1  # contrast
-        elif code in (40, 41):
-            count = data[pos]; pos += 1
-            pos += count * 4  # src (u2) + dest (u2) each
-        elif code == 61:
-            pos += 2  # category
-        elif code == 62:
-            pass  # mirror
-        elif code == 64:
-            pass  # shadow
-        elif code in (65, 66, 67):
-            pos += 2  # resizeX/Y/Z
-        elif code == 68:
-            pos += 2  # mapscene
-        elif code == 69:
-            # Mask to 4 bits: the rev-239 cache byte carries a fifth
-            # bit (observed 0x1E/0x1B/0x1D — always 0x10 | blocked-
-            # sides mask, exactly one open side). The reach rotation
-            # formula (client transcription, rsmod Rotations.rotate)
-            # is a 4-bit rotate: an unmasked 0x10 leaks through the
-            # `flags >> (4 - angle)` wrap term and corrupts the low
-            # nibble (0x1E @ angle 1 -> 0xF = ALL sides blocked; the
-            # Lumbridge climb-down bug). rsmod stores the raw byte
-            # and would corrupt identically — verified against its
-            # LocTypeDecoder/Rotations; the mask here is deliberate
-            # divergence justified by live-game behaviour.
-            force_approach_flags = data[pos] & 0xF; pos += 1
-        elif code in (70, 71, 72):
-            pos += 2  # offsetX/Y/Z (signed short)
-        elif code == 73:
-            pass  # forceDecor
-        elif code == 74:
-            break_route_finding = True
-        elif code == 75:
-            pos += 1  # raiseObject
-        elif code in (77, 92, 97, 98):
-            # TSPS LocType (62775a1694d0): 97/98 use signed 24-bit
-            # loc IDs; 92/98 have an explicit out-of-range fallback.
-            varbit, varp = struct.unpack_from(">HH", data, pos)
-            pos += 4
-            varbit = None if varbit == 65535 else varbit
-            varp = None if varp == 65535 else varp
-            if selectors is not None:
-                if varbit is not None:
-                    selectors[0].add(varbit)
-                elif varp is not None:
-                    selectors[1].add(varp)
-            loc_id_size = 3 if code in (97, 98) else 2
-
-            def transform_id():
-                nonlocal pos
-                value = int.from_bytes(data[pos:pos + loc_id_size], "big",
-                                       signed=loc_id_size == 3)
-                pos += loc_id_size
-                return None if value == (-1 if loc_id_size == 3 else 65535) else value
-
-            fallback = transform_id() if code in (92, 98) else None
-            count = data[pos]; pos += 1
-            variants = tuple(transform_id() for _ in range(count + 1))
-            multiloc = {"varbit": varbit, "varp": varp,
-                        "variants": variants, "fallback": fallback}
-        elif code == 78:
-            pos += 2 + 1 + 1  # bgsoundSound + range + size
-        elif code == 79:
-            pos += 2 + 2 + 1 + 1  # delays + range + size
-            count = data[pos]; pos += 1
-            pos += count * 2  # randomSounds
-        elif code == 81:
-            pos += 1  # treeSkew
-        elif code == 82:
-            pos += 2  # mapIcon
-        elif code in (89, 90):
-            pass  # randomAnimFrame, fixLocAnimAfterLocChange
-        elif code == 93:
-            pos += 6  # sound fade-in and fade-out curve and duration
-        elif code in (95, 96):
-            pos += 1  # cross-world sound or thickness
-        elif code in (100, 101, 102):
-            pos += {100: 2, 101: 13, 102: 14}[code]
-            pos = data.index(0, pos) + 1  # entity operation name
-        elif code == 200:
-            pos += 2  # contentGroup
-        elif code == 249:
-            # paramMap
-            count = data[pos]; pos += 1
-            for _ in range(count):
-                is_string = data[pos]; pos += 1
-                _key = ((data[pos] & 0xFF) << 16) | ((data[pos + 1] & 0xFF) << 8) | (data[pos + 2] & 0xFF)
-                pos += 3
-                if is_string:
-                    while pos < len(data) and data[pos] != 0:
-                        pos += 1
-                    pos += 1
-                else:
-                    pos += 4
-        else:
-            # Unknown opcode — can't safely skip, bail out with defaults
-            logger.debug(f"Unknown loc type opcode {code} at pos {pos-1}")
-            break
-
-    return {
-        "width": width,
-        "length": length,
-        "block_walk": block_walk,
-        "block_range": block_range,
-        "break_route_finding": break_route_finding,
-        "force_approach_flags": force_approach_flags,
-        "name": name, "models": models, "ops": ops, "multiloc": multiloc,
-    }
-
-
-def load_loc_types(cache, selectors=None):
+def load_loc_types(cache, selectors=None, *, custom=None) -> dict[int, ObjectServerType]:
     """
     Load all LocType configs from cache archive 2, group 6.
     Returns {loc_id: decoded loc fields}.
@@ -347,10 +158,17 @@ def load_loc_types(cache, selectors=None):
     files = split_group_files(data, file_ids)
     logger.info(f"Splitting loc type group: {len(files)} files from {len(file_ids)} IDs")
 
+    codec = ObjectServerCodec(custom)
     loc_types = {}
     for file_id, file_data in files.items():
         if file_data:
-            loc_types[file_id] = _decode_loc_type(file_data, selectors)
+            loc = codec.decode(file_id, file_data)
+            loc_types[file_id] = loc
+            if selectors is not None and loc.transforms is not None:
+                if loc.multi_var_bit != -1:
+                    selectors[0].add(loc.multi_var_bit)
+                elif loc.multi_varp != -1:
+                    selectors[1].add(loc.multi_varp)
 
     logger.info(f"Loaded {len(loc_types)} loc type configs")
     return loc_types
@@ -366,9 +184,10 @@ class GameMapLoader:
     Follows rsmod GameMapDecoder.decodeAll() pattern.
     """
 
-    def __init__(self, cache, *, collision=None, loc_zones=None):
+    def __init__(self, cache, *, collision=None, loc_zones=None, custom_locs=None):
         self._cache = cache
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
+        self._custom_locs = custom_locs
         self._loc_types = None  # lazy load
         self._scenery_selectors = set(), set()
         self._loaded_squares = set()
@@ -393,7 +212,9 @@ class GameMapLoader:
 
     def _ensure_loc_types(self):
         if self._loc_types is None:
-            self._loc_types = load_loc_types(self._cache, self._scenery_selectors)
+            self._loc_types = load_loc_types(
+                self._cache, self._scenery_selectors, custom=self._custom_locs,
+            )
         return self._loc_types
 
     @property
@@ -402,7 +223,7 @@ class GameMapLoader:
         varbits, varps = self._scenery_selectors
         return sorted(varbits), sorted(varps)
 
-    def get_loc_type(self, loc_id):
+    def get_loc_type(self, loc_id: int) -> ObjectServerType | None:
         types = self._ensure_loc_types()
         return types.get(loc_id)
 

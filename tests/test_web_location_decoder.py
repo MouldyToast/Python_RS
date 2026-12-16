@@ -1,6 +1,6 @@
 import unittest
 
-from engine.map.map_loader import _decode_loc_type
+from or_cache.codec.osrs.impl.object_server_codec import ObjectServerCodec
 
 
 class LocationCollisionDecoderTests(unittest.TestCase):
@@ -20,20 +20,20 @@ class LocationCollisionDecoderTests(unittest.TestCase):
         collision_fields = bytes([14, 3, 15, 2, 18, 27, 69, 0x1D, 74, 0])
         for opcode, payload in payloads.items():
             with self.subTest(opcode=opcode):
-                loc = _decode_loc_type(bytes([opcode]) + payload + collision_fields)
-                self.assertEqual({key: loc[key] for key in ("width", "length", "block_walk",
+                loc = ObjectServerCodec().decode(1, bytes([opcode]) + payload + collision_fields)
+                self.assertEqual({key: getattr(loc, key) for key in ("width", "length", "block_walk",
                     "block_range", "break_route_finding", "force_approach_flags")}, {
                     "width": 3, "length": 2, "block_walk": 1, "block_range": False,
-                    "break_route_finding": True, "force_approach_flags": 13,
+                    "break_route_finding": True, "force_approach_flags": 0x1D,
                 })
 
     def test_model_groups_follow_tsps_precedence(self):
         typed = b"\x01\x02\x00\x02\x00\x00\x03\x04"
         untyped = b"\x05\x02\x00\x03\x00\x04"
         wide = b"\x07\x02\x00\x01\x00\x03\x00\x00\x00\x04"
-        self.assertEqual(_decode_loc_type(typed + untyped + b"\x00")["models"], ((2,), (3,)))
-        self.assertEqual(_decode_loc_type(untyped + typed + b"\x00")["models"], ((3, 4),))
-        self.assertEqual(_decode_loc_type(typed + wide + b"\x00")["models"], ((65539, 4),))
+        self.assertEqual(ObjectServerCodec().decode(1, typed + untyped + b"\x00").models, ((2,), (3,)))
+        self.assertEqual(ObjectServerCodec().decode(1, untyped + typed + b"\x00").models, ((3, 4),))
+        self.assertEqual(ObjectServerCodec().decode(1, typed + wide + b"\x00").models, ((65539, 4),))
 
     def test_multiloc_widths_explicit_defaults_and_null_variants(self):
         from api.parsers.multiloc_builder import build_multiloc_table
@@ -49,10 +49,9 @@ class LocationCollisionDecoderTests(unittest.TestCase):
                 payload = (bytes([opcode]) + b"\x00\x11\xff\xff"
                            + ((first + 1).to_bytes(width, "big") if explicit else b"")
                            + b"\x01" + first.to_bytes(width, "big") + null + b"\x00")
-                selectors = (set(), set())
-                decoded = _decode_loc_type(payload, selectors)
-                self.assertEqual(selectors, ({17}, set()))
-                self.assertEqual(decoded["multiloc"]["variants"], (first, None))
+                decoded = ObjectServerCodec().decode(1, payload)
+                self.assertEqual((decoded.multi_var_bit, decoded.multi_varp), (17, -1))
+                self.assertEqual(decoded.transforms, (first, -1))
                 table = build_multiloc_table({1: decoded})
                 fallback = first + 1 if explicit else None
                 self.assertEqual(table, {1: ("varbit", 17, {0: first}, fallback)})

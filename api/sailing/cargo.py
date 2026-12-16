@@ -63,7 +63,7 @@ def resolve_carrying_loc_ids(base_ids, loc_types, multiloc_table, operations):
             loc_id = variants[state]
             definition = loc_types.get(loc_id)
             for index, op in ops.items():
-                if definition is None or definition["ops"].get(index) != op:
+                if definition is None or definition.actions.get(index) != op:
                     raise ValueError(f"Cargo loc {base_id}: loc {loc_id} missing {op} operation")
             result.add(loc_id)
     if not result:

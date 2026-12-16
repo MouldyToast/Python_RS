@@ -59,7 +59,7 @@ def toggle_facility_collision(session, loc, add=True):
     if collision is None or loc_types is None:
         return
     lt = loc_types.get(loc.loc_id)
-    if lt is None or lt["block_walk"] == 0:
+    if lt is None or lt.block_walk == 0:
         return
     placement = LocInfo.from_parts(CoordGrid.from_coords(loc.x, loc.z, loc.level),
                                    loc.loc_id, loc.shape, loc.rotation)

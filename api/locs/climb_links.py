@@ -78,16 +78,22 @@ class ClimbLinks:
         return None
 
     def _type(self, loc):
-        return self.world.loc_types.get(loc.id, {})
+        return self.world.loc_types.get(loc.id)
+
+    def _name(self, loc):
+        definition = self._type(loc)
+        return definition.name if definition else None
 
     def _climbs(self, loc, direction):
         wanted = UP_OPTIONS if direction == UP else DOWN_OPTIONS
-        return any(op.lower() in wanted or op.lower() == "climb"
-                   for op in self._type(loc).get("ops", {}).values())
+        definition = self._type(loc)
+        if definition is None:
+            return False
+        return any(op.lower() in wanted or op.lower() == "climb" for op in definition.actions.values())
 
     def _footprint(self, loc):
         definition = self._type(loc)
-        width, length = definition.get("width", 1), definition.get("length", 1)
+        width, length = (definition.width, definition.length) if definition else (1, 1)
         if loc.angle & 1:
             width, length = length, width
         return loc.x, loc.z, max(1, width), max(1, length)
@@ -121,10 +127,10 @@ class ClimbLinks:
                 yield from self._around(lx, lz, plane, 0)
 
     def _inert_segment(self, loc, plane):
-        name = self._type(loc).get("name")
+        name = self._name(loc)
         if not name:
             return False
-        return any(self._type(candidate).get("name") == name
+        return any(self._name(candidate) == name
                    and not self._climbs(candidate, UP) and not self._climbs(candidate, DOWN)
                    for candidate in self._on_footprint(loc, plane))
 
@@ -164,6 +170,8 @@ class ClimbLinks:
 
     def _landing(self, loc, hint_x, hint_z):
         definition = self._type(loc)
+        if definition is None:
+            return None
         area = self._footprint(loc)
         x, z, width, length = area
         plane = loc.plane
@@ -177,9 +185,9 @@ class ClimbLinks:
                     continue
                 if collision.get(lx, lz, plane) & (BLOCK_WALK | GROUND_DECOR | LOC):
                     continue
-                if not reached(collision, plane, lx, lz, x, z, definition.get("width", 1),
-                               definition.get("length", 1), 1, loc.angle, loc.shape,
-                               definition.get("force_approach_flags", 0)):
+                if not reached(collision, plane, lx, lz, x, z, definition.width,
+                               definition.length, 1, loc.angle, loc.shape,
+                               definition.force_approach_flags):
                     continue
                 open_tile = any(self.map_loader.can_travel(plane, lx, lz, dx, dz) for dx, dz in CARDINAL)
                 candidates.append((not open_tile, abs(lx - hint_x) + abs(lz - hint_z), lx, lz))
@@ -210,6 +218,6 @@ class ClimbLinks:
 
     def adjacent_floor(self, loc, direction, name, start):
         plane = loc.plane + direction
-        if any(self._type(end).get("name") == name for end in self._around(loc.x, loc.z, plane, 1)):
+        if any(self._name(end) == name for end in self._around(loc.x, loc.z, plane, 1)):
             return start[0], start[1], plane
         return None

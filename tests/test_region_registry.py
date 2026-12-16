@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.region.instance_placement import InstancePlacement
 from api.registry.loc.loc_registry_normal import LocRegistryNormal
@@ -110,8 +111,7 @@ class RegionIsolationTests(TestCase):
         loader, repo = world()
         other_loader, other = world()
         normal = repo.registry._normal_loc_reg
-        loader.get_loc_type.return_value = dict(width=2, length=1, block_walk=2, block_range=True,
-                                                  break_route_finding=False)
+        loader.get_loc_type.return_value = ObjectServerType(42, width=2, block_walk=2, block_range=True)
         tile = CoordGrid.from_coords(3201, 3201, 2)
         zone = ZoneKey.from_coords(tile)
         original = LocInfo.from_parts(tile, 42, 10, 1)
@@ -169,8 +169,7 @@ class RegionIsolationTests(TestCase):
 
     def test_rotated_live_footprint_remaps_and_releases_on_slot_reuse(self):
         loader, repo = world()
-        loader.get_loc_type.return_value = dict(width=2, length=1, block_walk=2, block_range=False,
-                                                  break_route_finding=False)
+        loader.get_loc_type.return_value = ObjectServerType(42, width=2, block_walk=2, block_range=False)
         normal = repo.registry._normal_loc_reg
         source = CoordGrid.from_coords(807, 802, 1)
         original = LocInfo.from_parts(source, 42, 10, 0)

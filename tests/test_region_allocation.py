@@ -8,6 +8,7 @@ from api.repo.region.region_template import RegionTemplate
 from api.sailing.boat_scene import alloc_boat_instance
 from engine.game.loc.loc_info import LocInfo
 from engine.game.region.region import Region
+from or_cache.types.object_server_type import ObjectServerType
 from engine.game.region.region_list import RegionListLarge, RegionListSmall, RegionListWorldEntity
 from engine.game.region.zone.region_zone_copy import RegionZoneCopy
 from engine.game.region.zone.region_zone_flag import RegionZoneFlag
@@ -109,7 +110,7 @@ class RegionAllocationTests(TestCase):
         x, z = first.base_x + 63, first.base_z
         loader.collision.set(x, z, 0, ROOF)
         loader.collision.set(1600, 800, 0, 0)
-        loader.get_loc_type.return_value = dict(width=1, length=1, block_walk=1, block_range=False)
+        loader.get_loc_type.return_value = ObjectServerType(10, block_walk=1, block_range=False)
         wall = LocInfo.from_parts(CoordGrid.from_coords(1600, 800), 10, 0, 0)
         loader.loc_zones.map_locs.put(wall)
         second = alloc_boat_instance(SimpleNamespace(template_zone=(200, 100), subscene_size=(1, 2)), repo)

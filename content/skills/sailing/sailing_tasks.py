@@ -1209,7 +1209,7 @@ def register_tasks(bus, server):
 
     # Register only the operations exposed by each packed visible variant.
     for loc_id in sorted(server.sailing_content.ledger_loc_ids):
-        for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
+        for op, operation in server.loc_world.loc_types[loc_id].actions.items():
             if operation in ("Take-cargo", "Take-last-cargo", "Take-any-cargo", "Deposit-cargo"):
                 bus.subscribe_keyed(f"loc_op{op}", loc_id,
                               partial(_on_ledger_click, server=server, operation=operation))

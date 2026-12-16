@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, Mock, call, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from api.account.character.character_data import parse_invs
 from api.sailing.boarding import attach_deck
 from api.sailing.cargo import (
@@ -40,8 +41,8 @@ class SailingCargoTests(unittest.TestCase):
         whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
         self.server = SimpleNamespace(
             loc_world=SimpleNamespace(loc_types={
-                1234: {"ops": {1: "Open", 2: "Deposit-all"}},
-                1235: {"ops": {1: "Deposit-held", 2: "Deposit-all"}},
+                1234: ObjectServerType(1234, actions={1: "Open", 2: "Deposit-all"}),
+                1235: ObjectServerType(1235, actions={1: "Deposit-held", 2: "Deposit-all"}),
             }),
             sailing_content=SimpleNamespace(
                 cargo_hold_loc_ids=frozenset({1234, 1235}),

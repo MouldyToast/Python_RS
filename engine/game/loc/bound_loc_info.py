@@ -1,5 +1,7 @@
+# OpenRune-Server: or-cache/src/main/kotlin/org/rsmod/game/loc/BoundLocInfo.kt
 from dataclasses import dataclass
 
+from or_cache.types.object_server_type import ObjectServerType
 from engine.game.loc.loc_angle import LocAngle
 from engine.game.loc.loc_entity import LocEntity
 from engine.game.loc.loc_info import LocInfo
@@ -23,9 +25,9 @@ class BoundLocInfo:
         return cls(info.coords, info.entity, info.layer, width, length, force_approach_flags)
 
     @classmethod
-    def from_type(cls, info: LocInfo, loc_type: dict) -> "BoundLocInfo":
-        return cls.from_info(info, loc_type["width"], loc_type["length"],
-                             loc_type.get("force_approach_flags", 0))
+    def from_type(cls, info: LocInfo, loc_type: ObjectServerType) -> "BoundLocInfo":
+        return cls.from_info(info, loc_type.width, loc_type.length,
+                             loc_type.force_approach_flags)
 
     @property
     def id(self) -> int:

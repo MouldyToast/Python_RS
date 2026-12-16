@@ -84,8 +84,8 @@ class Cache2796MapTests(unittest.TestCase):
         self.assertEqual(occupied, conflicts)
         loc_types = load_loc_types(cache)
         for _, entry in conflicts:
-            self.assertEqual(loc_types[entry[0]]["block_walk"], 0)
-            self.assertFalse(loc_types[entry[0]]["block_range"])
+            self.assertEqual(loc_types[entry[0]].block_walk, 0)
+            self.assertFalse(loc_types[entry[0]].block_range)
         for chart in generic:
             interaction = chart.interaction
             x, z = interaction.location

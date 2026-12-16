@@ -56,8 +56,8 @@ class DoorCatalog:
 
     def _build(self, loc_types, symbol_ids, data, door_names):
         names = {loc_id: name for name, loc_id in symbol_ids.items()}
-        actions = {loc_id: frozenset(option.lower() for option in loc["ops"].values() if option)
-                   for loc_id, loc in loc_types.items() if loc["ops"]}
+        actions = {loc_id: frozenset(option.lower() for option in loc.actions.values() if option)
+                   for loc_id, loc in loc_types.items() if loc.actions}
         self_opening = set(data["selfOpening"])
         single_open = dict(data["singleOpen"])
         wooden_ids = {loc_id for gate in data["wooden"] for loc_id in gate}
@@ -74,7 +74,10 @@ class DoorCatalog:
             return "open" in options and "close" not in options
 
         def models(loc_id):
-            return loc_types.get(loc_id, {}).get("models")
+            return loc_types[loc_id].models if loc_id in loc_types else None
+
+        def loc_name(loc_id):
+            return loc_types[loc_id].name if loc_id in loc_types else None
 
         def named_open(loc_id):
             name = names.get(loc_id)
@@ -89,7 +92,7 @@ class DoorCatalog:
 
         def is_named_mirrored_pair(left, right):
             a, b = loc_types.get(left), loc_types.get(right)
-            return (a is not None and b is not None and a["name"] == b["name"]
+            return (a is not None and b is not None and a.name == b.name
                     and models(left) and models(left) == models(right)
                     and open_only(left) and open_only(right)
                     and _is_mirrored_leaf_name(names.get(left), names.get(right))
@@ -100,7 +103,7 @@ class DoorCatalog:
         consecutive_leaves = []
         for loc_id in sorted(loc_types):
             definition = loc_types[loc_id]
-            name = definition["name"]
+            name = definition.name
             if name not in door_names or not is_open(loc_id) or loc_id in wooden_ids:
                 continue
             if loc_id in self_opening:
@@ -109,7 +112,7 @@ class DoorCatalog:
             next_id = named_open(loc_id)
             if names.get(loc_id, "").endswith("_reverse"):
                 self.own_tile.add(loc_id)
-            if (next_id is not None and loc_types.get(next_id, {}).get("name") == name
+            if (next_id is not None and loc_name(next_id) == name
                     and close_only(next_id) and loc_id not in double_ids and next_id not in double_ids
                     and not is_named_mirrored_pair(loc_id, loc_id + 1)
                     and not is_named_mirrored_pair(loc_id - 1, loc_id)):
@@ -118,7 +121,7 @@ class DoorCatalog:
                 continue
 
             neighbour = loc_id + 1
-            if loc_types.get(neighbour, {}).get("name") != name:
+            if loc_name(neighbour) != name:
                 continue
             if "close" in actions.get(neighbour, ()):
                 if not is_open(neighbour):
@@ -134,7 +137,7 @@ class DoorCatalog:
                 consecutive_leaves.append((loc_id, neighbour))
 
             inner, outer = loc_id + 2, loc_id + 3
-            inner_matches = loc_types.get(inner, {}).get("name") == name and close_only(inner)
+            inner_matches = loc_name(inner) == name and close_only(inner)
             if (not actions.get(neighbour) and inner_matches and models(inner) == models(loc_id)
                     and loc_id not in double_ids and inner not in double_ids
                     and loc_id not in reverse and loc_id not in forward):
@@ -142,7 +145,7 @@ class DoorCatalog:
                 reverse[inner] = loc_id
             if (loc_id not in forward and outer not in reverse and models(loc_id) and models(neighbour)
                     and open_only(neighbour) and inner_matches and models(inner) == models(neighbour)
-                    and loc_types.get(outer, {}).get("name") == name and close_only(outer)
+                    and loc_name(outer) == name and close_only(outer)
                     and models(outer) == models(loc_id)
                     and not any(p in double_ids for p in (loc_id, neighbour, inner, outer))):
                 forward[loc_id] = outer
@@ -175,7 +178,7 @@ class DoorCatalog:
             family = (left, right, left_open, right_open)
             if any(loc_id is None or loc_id in double_ids or loc_id in single_open for loc_id in family):
                 continue
-            if (not all(loc_types.get(loc_id, {}).get("name") in door_names for loc_id in family)
+            if (not all(loc_name(loc_id) in door_names for loc_id in family)
                     or not all(open_only(loc_id) for loc_id in (left, right))
                     or not all(close_only(loc_id) for loc_id in (left_open, right_open))
                     or not models(left) or len({models(loc_id) for loc_id in family}) != 1):

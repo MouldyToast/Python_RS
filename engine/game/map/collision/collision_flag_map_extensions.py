@@ -1,4 +1,6 @@
+# OpenRune-Server: or-cache/src/main/kotlin/org/rsmod/game/map/collision/CollisionFlagMapExtensions.kt
 """Apply scenery collision to a world using its decoded cache types."""
+from or_cache.types.object_server_type import ObjectServerType
 from engine.game.loc.loc_info import LocInfo
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.collision_flags import (
@@ -126,18 +128,18 @@ def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
                 _toggle_flag(collision, x - 1, z, level, WALL_EAST_PROJ_BLOCKER, add)
 
 
-def add_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict) -> None:
+def add_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: ObjectServerType) -> None:
     toggle_loc(collision, loc, loc_type, add=True)
 
 
-def remove_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict) -> None:
+def remove_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: ObjectServerType) -> None:
     toggle_loc(collision, loc, loc_type, add=False)
 
 
-def toggle_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict, *, add: bool) -> None:
+def toggle_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: ObjectServerType, *, add: bool) -> None:
     x, z, level = loc.coords.x, loc.coords.z, loc.coords.level
     shape, angle = loc.shape_id, loc.angle_id
-    block_walk, block_range = loc_type["block_walk"], loc_type["block_range"]
+    block_walk, block_range = loc_type.block_walk, loc_type.block_range
     if shape == Shapes.GROUND_DECOR:
         if block_walk == 1:
             _toggle_flag(collision, x, z, level, GROUND_DECOR, add)
@@ -148,8 +150,8 @@ def toggle_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict, *, add
                  Shapes.WALL_L, Shapes.WALL_SQUARE_CORNER):
         _toggle_wall(collision, x, z, level, angle, shape, block_range, add)
     elif shape >= Shapes.WALL_DIAGONAL:
-        width, length = loc_type["width"], loc_type["length"]
+        width, length = loc_type.width, loc_type.length
         if angle in (Angles.NORTH, Angles.SOUTH):
             width, length = length, width
         _toggle_ground(collision, x, z, level, width, length,
-                       loc_type["break_route_finding"], block_range, add)
+                       loc_type.break_route_finding, block_range, add)

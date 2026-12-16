@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from tests.account_fixture import account_loader
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
@@ -42,8 +43,8 @@ class TaskLifecycleTests(unittest.TestCase):
         self.reward_catalog = PortTaskRewards((34377, 34379, 34381, 34383, 34385), {}, {},
                                                {34377: 1}, 995, 32090)
         self.server = SimpleNamespace(loc_world=SimpleNamespace(loc_types={
-            1234: {"ops": {1: "Take-cargo", 2: "Take-last-cargo", 3: "Take-any-cargo"}},
-            1235: {"ops": {1: "Deposit-cargo"}},
+            1234: ObjectServerType(1234, actions={1: "Take-cargo", 2: "Take-last-cargo", 3: "Take-any-cargo"}),
+            1235: ObjectServerType(1235, actions={1: "Deposit-cargo"}),
         }), sailing_content=SimpleNamespace(
             port_tasks=self.catalog, port_task_rewards=self.reward_catalog, ledger_loc_ids=frozenset({1234, 1235}), docks={30: self.dock},
         ))

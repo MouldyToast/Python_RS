@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from engine.map.zone.zone_key import ZoneKey
 from engine.game.map_clock import MapClock
 from api.cache.cache_store import ArchiveIndex
@@ -139,8 +140,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
         with patch("engine.map.map_loader.ArchiveIndex.parse",
                    return_value=ArchiveIndex({}, {group: [0, 1]})):
             loader = GameMapLoader(cache)
-        loader._loc_types = {123: {"width": 1, "length": 1, "block_walk": 1,
-                                   "block_range": False, "break_route_finding": False}}
+        loader._loc_types = {123: ObjectServerType(123, block_walk=1, block_range=False)}
         loader.load_square(50, 100)
         self.assertEqual(loader.loc_angles[(3201, 6402, 0, 123)], (10, 3))
         self.assertTrue(loader.collision.get(3201, 6402, 0) & LOC)

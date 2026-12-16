@@ -1,5 +1,6 @@
 """Packed rev243 cargo hold registration and interaction dispatch regressions."""
 
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -207,7 +208,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         locs = dict(self.locs)
         parent = next(d.ledger_loc_id for d in DOCK_LIST if d.ledger_loc_id > 0)
         variant = self.transforms[parent][2][0]
-        locs[variant] = dict(locs[variant], ops={1: "Open"})
+        locs[variant] = replace(locs[variant], actions={1: "Open"})
         with self.assertRaisesRegex(ValueError, "missing Take-cargo operation"):
             load_ledger_loc_ids(DOCK_LIST, locs, self.transforms)
 
@@ -216,12 +217,12 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         visible = self.transforms[parent][2][0]
         for op in (2, 3):
             locs = dict(self.locs)
-            locs[visible] = dict(locs[visible], ops={k: v for k, v in locs[visible]["ops"].items() if k != op})
+            locs[visible] = replace(locs[visible], actions={k: v for k, v in locs[visible].actions.items() if k != op})
             with self.assertRaisesRegex(ValueError, "missing Take-"):
                 load_ledger_loc_ids(DOCK_LIST, locs, self.transforms)
         visible = next(iter(self.hold_ids))
         locs = dict(self.locs)
-        locs[visible] = dict(locs[visible], ops={k: v for k, v in locs[visible]["ops"].items() if k != 2})
+        locs[visible] = replace(locs[visible], actions={k: v for k, v in locs[visible].actions.items() if k != 2})
         with self.assertRaisesRegex(ValueError, "missing Deposit-all operation"):
             load_cargo_hold_loc_ids(self.facilities, locs, self.transforms)
 

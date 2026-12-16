@@ -648,7 +648,7 @@ def register_cargo_hold(bus, server):
 
     # Bind packed visible loc operations, avoiding the generic door Open.
     for loc_id in sorted(server.sailing_content.cargo_hold_loc_ids):
-        for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
+        for op, operation in server.loc_world.loc_types[loc_id].actions.items():
             if operation in ("Open", "Deposit-held", "Deposit-all"):
                 bus.subscribe_keyed(f"loc_op{op}", loc_id,
                               partial(_on_hold_loc, server=server, operation=operation))

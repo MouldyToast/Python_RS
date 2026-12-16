@@ -406,9 +406,9 @@ class InteractionDispatcher:
                 loc_shape, loc_angle = placed_shape, placed_angle
             placed_loc_type = self.loc_world.loc_types.get(placed_target_id)
             if placed_loc_type is not None:
-                target_width = placed_loc_type.get("width", target_width)
-                target_length = placed_loc_type.get("length", target_length)
-                block_access_flags = placed_loc_type.get("force_approach_flags", 0)
+                target_width = placed_loc_type.width
+                target_length = placed_loc_type.length
+                block_access_flags = placed_loc_type.force_approach_flags
 
         exact_goal = None
         if kind == "loc":

@@ -421,11 +421,11 @@ class SailingPackedCacheTests(unittest.TestCase):
 
         def mask(loc_id):
             lt = loc_types[loc_id]
-            self.assertEqual((lt["width"], lt["length"]), (1, 1))
-            if not lt["block_walk"]:
+            self.assertEqual((lt.width, lt.length), (1, 1))
+            if not lt.block_walk:
                 return 0
-            return (LOC | (LOC_PROJ_BLOCKER if lt["block_range"] else 0)
-                    | (LOC_ROUTE_BLOCKER if lt["break_route_finding"] else 0))
+            return (LOC | (LOC_PROJ_BLOCKER if lt.block_range else 0)
+                    | (LOC_ROUTE_BLOCKER if lt.break_route_finding else 0))
 
         for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
             region = alloc_boat_instance(boat, RegionRepository(manager))

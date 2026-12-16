@@ -52,6 +52,7 @@ class VarbitStore:
     def __init__(self, cache=None):
         # {varbit_id: (varp_id, start_bit, end_bit)}
         self.defs = {}
+        self.varp_ids = frozenset()
 
         if cache is not None:
             self._load(cache)
@@ -60,6 +61,7 @@ class VarbitStore:
         from api.cache.cache_store import decompress, ArchiveIndex, split_group_files
 
         idx2 = ArchiveIndex.parse(cache, 2)
+        self.varp_ids = frozenset(idx2.group_file_ids.get(16, ()))
         group_data = cache.read_group(2, 14)
         if group_data is None:
             logger.warning("Cannot read archive 2 group 14 (VARBIT)")

@@ -40,8 +40,8 @@ class LadderScript(PluginScript):
         for loc_id, definition in server.loc_world.loc_types.items():
             if loc_id in _AGILITY_LOCS:
                 continue
-            name = definition.get("name")
-            for slot, action in definition.get("ops", {}).items():
+            name = definition.name
+            for slot, action in definition.actions.items():
                 action = action.lower()
                 if action not in CLIMB_OPTIONS:
                     continue

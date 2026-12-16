@@ -1,5 +1,6 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from or_cache.types.object_server_type import ObjectServerType
 from engine.plugin.scripts.script_context import script_context
 from copy import deepcopy
 from hashlib import sha256
@@ -67,10 +68,8 @@ class DoorAndGateTests(unittest.TestCase):
             self.world.loc_angles = self.map_loader.loc_angles
         else:
             palace_locs = {
-                loc_id: {"name": self.defs.locs[loc_id].name, "models": ((15236,),),
-                         "ops": self.defs.locs[loc_id].ops,
-                         "width": 1, "length": 1, "block_walk": 2, "block_range": True,
-                         "break_route_finding": False}
+                loc_id: ObjectServerType(loc_id, name=self.defs.locs[loc_id].name, models=((15236,),),
+                                         actions=self.defs.locs[loc_id].ops)
                 for loc_id in (PALACE_DOOR.id, PALACE_DOOR.id + 1)
             }
             self.world = LocWorld(CollisionFlagMap(), palace_locs, updates=ZoneUpdateMap())
@@ -92,8 +91,7 @@ class DoorAndGateTests(unittest.TestCase):
             # Cache 2796 wall types used by the clipping assertions.
             for loc_id, walk, ranged in ((24560, 2, False), (24561, 2, False), (24562, 1, True),
                                          (44598, 2, True), (44599, 2, True)):
-                self.world.loc_types[loc_id] = dict(width=1, length=1, block_walk=walk,
-                                                    block_range=ranged, break_route_finding=False)
+                self.world.loc_types[loc_id] = ObjectServerType(loc_id, block_walk=walk, block_range=ranged)
         self.world.begin_cycle(10)
         for target in (
             "api.player_output.ui_api.clear_pending_action",
@@ -187,9 +185,9 @@ class DoorAndGateTests(unittest.TestCase):
     def test_catalog_named_pair_and_explicit_override_precedence(self):
         closed, opened, override = 900001, 900002, 900003
         loc_types = {
-            closed: {"name": "Door", "models": ((100,),), "ops": {1: "Open"}},
-            opened: {"name": "Door", "models": ((100,),), "ops": {1: "Close"}},
-            override: {"name": "Door", "models": ((200,),), "ops": {1: "Close"}},
+            closed: ObjectServerType(closed, name="Door", models=((100,),), actions={1: "Open"}),
+            opened: ObjectServerType(opened, name="Door", models=((100,),), actions={1: "Close"}),
+            override: ObjectServerType(override, name="Door", models=((200,),), actions={1: "Close"}),
         }
         symbols = {"test_closed": closed, "test_open": opened}
         data = deepcopy(DOOR_DATA)

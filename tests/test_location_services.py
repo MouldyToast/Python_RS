@@ -1,5 +1,6 @@
 """Location service coverage without requiring a packed game cache."""
 
+from or_cache.types.object_server_type import ObjectServerType
 from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,8 +52,8 @@ class LocationServicesTests(unittest.TestCase):
 
     def make_staircase(self):
         types = {
-            900001: {"name": "Staircase", "ops": {1: "Climb-up"}},
-            900002: {"name": "Staircase", "ops": {1: "Climb-down"}},
+            900001: ObjectServerType(900001, name="Staircase", actions={1: "Climb-up"}),
+            900002: ObjectServerType(900002, name="Staircase", actions={1: "Climb-down"}),
         }
         placements = {(3200, 3200, 0, 900001): (10, 0),
                       (3200, 3200, 1, 900002): (10, 0)}

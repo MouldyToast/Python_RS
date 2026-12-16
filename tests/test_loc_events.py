@@ -1,7 +1,7 @@
 from collections.abc import Set
 from unittest import TestCase
 
-from api.parsers.entity_defs import EntityDef
+from or_cache.types.object_server_type import ObjectServerType
 from api.player.events.interact.interact_events import ApEvent, OpEvent
 from api.player.events.interact.loc_events import (
     LocCategoryEvents, LocContentEvents, LocDefaultEvents, LocEvents, LocUnimplementedEvents,
@@ -23,7 +23,7 @@ class LocEventsTests(TestCase):
         coords = CoordGrid.from_coords(3200, 3200)
         self.base = BoundLocInfo.from_info(LocInfo.from_parts(coords, 100, 10, 1), 1, 2, 4)
         self.vis = BoundLocInfo.from_info(LocInfo.from_parts(coords, 101, 10, 1), 1, 2, 4)
-        self.definition = EntityDef(101, "test_variant")
+        self.definition = ObjectServerType(101, name="test_variant")
 
     def test_op_intent_and_injected_hook_order(self):
         graph = world()

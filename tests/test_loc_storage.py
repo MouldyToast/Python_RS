@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from api.core.core_module import CoreModule
 from engine.game.loc.loc_angle import LocAngle
 from engine.game.loc.loc_entity import LocEntity
@@ -77,8 +78,7 @@ class LocStorageTest(TestCase):
         with patch('engine.map.map_loader.ArchiveIndex.parse'):
             loader = GameMapLoader(Mock(), collision=bindings.get(CollisionFlagMap),
                                    loc_zones=bindings.get(LocZoneStorage))
-        loader._loc_types = {i: dict(width=2, length=1, block_walk=1, block_range=False,
-                                     break_route_finding=False) for i in (0, 42, 65536)}
+        loader._loc_types = {i: ObjectServerType(i, width=2, block_walk=1, block_range=False) for i in (0, 42, 65536)}
         return loader
 
     def test_bridge_column_collision_static_and_spawned_layers_across_worlds(self):
@@ -191,7 +191,7 @@ class LocStorageTest(TestCase):
         from engine.routefinder.collision_flags import LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
 
         tile = CoordGrid.from_coords(3207, 3207, 3)
-        loc_type = dict(width=3, length=2, block_walk=2, block_range=True, break_route_finding=True)
+        loc_type = ObjectServerType(42, width=3, length=2, break_route_finding=True)
         for shape, angle in product((9, 10, 11, 12, 21), range(4)):
             loc = LocInfo.from_parts(tile, 42, shape, angle)
             collision = CollisionFlagMap()

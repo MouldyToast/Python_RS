@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from or_cache.types.object_server_type import ObjectServerType
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType, SpyglassShot, SpyglassView
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
@@ -229,8 +230,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
                             ChartType.DRINK_CRATE: (4,), ChartType.GENERIC: (5,)},
         )
         world = LocWorld(CollisionFlagMap(), {
-            loc: {"width": 1, "length": 1, "block_walk": 0, "block_range": False,
-                  "break_route_finding": False}
+            loc: ObjectServerType(loc, block_walk=0, block_range=False)
             for loc in (59281, 59282, 59283)
         }, updates=ZoneUpdateMap())
         place_markers(world, tables)

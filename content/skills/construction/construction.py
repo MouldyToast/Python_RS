@@ -1319,7 +1319,7 @@ class ConstructionPlugin(PluginScript):
             if plane != 0 and loc_id not in PREVIEW_LOCS:
                 continue
             lt = loader.get_loc_type(loc_id)
-            w, l = lt["width"], lt["length"]
+            w, l = lt.width, lt.length
             if angle & 1:
                 w, l = l, w
             rx, rz = RegionRotations.translate_loc(rot, ZoneGrid.from_local(lx, lz), w, l)
