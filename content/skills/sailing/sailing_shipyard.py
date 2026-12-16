@@ -2224,7 +2224,7 @@ def _logout_shipyard(session, regions, **_):
 
 def _shipyard_exit_tile(server, origin):
     """Prefer the actual entry tile; use the existing collision map if it is blocked."""
-    from engine.routefinder.collision_flags import LOC, BLOCK_WALK, GROUND_DECOR, BLOCK_PLAYERS, BLOCK_NPCS
+    from engine.routefinder.flag.collision_flag import LOC, BLOCK_WALK, GROUND_DECOR, BLOCK_PLAYERS, BLOCK_NPCS
 
     loader = getattr(server, "map_loader", None)
     if loader is None:

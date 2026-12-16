@@ -189,10 +189,10 @@ class PvNCombatScriptTest(TestCase):
         self.bus.subscribe_keyed("npc_t", self.spell.component, handler)
         self.player._collision_ref = Mock()
         self.click("t")
-        with patch("engine.interact.interaction_processor.has_line_of_sight", return_value=False):
+        with patch("engine.interact.interaction_processor.LineValidator.has_line_of_sight", return_value=False):
             self.step()
             handler.assert_not_called()
-        with patch("engine.interact.interaction_processor.has_line_of_sight", return_value=True):
+        with patch("engine.interact.interaction_processor.LineValidator.has_line_of_sight", return_value=True):
             self.step(101)
         handler.assert_called_once()
         self.spell_impl.attack.assert_not_called()

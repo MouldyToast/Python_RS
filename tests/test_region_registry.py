@@ -23,8 +23,8 @@ from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_key import ZoneKey
 from engine.module.injector import Injector
 from engine.plugin.scripts.script_context import script_context
-from engine.routefinder.collision_flags import BLOCK_WALK, ROOF, LOC, LOC_PROJ_BLOCKER
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, ROOF, LOC, LOC_PROJ_BLOCKER
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from server.app.modules.game_module import GameModule
 from tests.zone_fixture import template_for
 

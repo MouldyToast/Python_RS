@@ -25,6 +25,11 @@ from engine.game.interact.interaction_op import InteractionOp
 from engine.game.loc.bound_loc_info import BoundLocInfo
 from engine.game.loc.loc_info import LocInfo
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interactions import Interactions
+from engine.interact.interaction_step import InteractionStep
+from engine.interact.interaction_target import InteractionTarget
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS
 from engine.map.coord_grid import CoordGrid
 from engine.map.map_loader import GameMapLoader
 from engine.plugin.scripts.plugin_script import PluginScript
@@ -105,6 +110,57 @@ class LocInteractionTests(TestCase):
         self.assertIsNone(selected())
         self.types[0x10066] = ObjectServerType(0x10066)
         self.assertEqual(selected(), 0x10066)
+
+    def test_rotated_approach_uses_nearest_tile_and_defers_static_ops_on_movement(self):
+        processor = self.graph.get(PlayerInteractionProcessor)
+        flags = self.graph.get(CollisionFlagMap)
+        flags.allocate_if_absent(*self.loc.coords)
+        player, intent = self.player, self.intent
+        # The 2 by 1 base is rotated into a 1 by 2 footprint.
+        player.coords = self.loc.coords.translate_z(4)
+        intent.ap_range = 3
+        self.assertIs(processor.pre_movement_step(player, intent), InteractionStep.TriggerScriptAp)
+        flags.add(3200, 3202, 0, BLOCK_PLAYERS)
+        self.assertIs(processor.pre_movement_step(player, intent), InteractionStep.Continue)
+        player.coords = self.loc.coords.translate_z(2)
+        player.coords = player.coords.translate_level(1)
+        self.assertFalse(processor.is_within_ap_range(player, intent))
+        player.coords = self.loc.coords
+        player.last_movement = player.processed_map_clock = 5
+        self.assertIs(processor.post_movement_step(player, intent), InteractionStep.TriggerScriptAp)
+        player.processed_map_clock += 1
+        self.assertIs(processor.post_movement_step(player, intent), InteractionStep.TriggerScriptOp)
+        intent.has_ap_trigger = intent.has_op_trigger = False
+        self.assertIs(processor.post_movement_step(player, intent), InteractionStep.TriggerEngineAp)
+        intent.ap_range = -1
+        self.assertIs(processor.post_movement_step(player, intent), InteractionStep.TriggerEngineOp)
+        self.assertIs(processor.pre_movement_step(player, intent), InteractionStep.Continue)
+
+    def test_pathing_operation_precedes_approach_even_after_moving(self):
+        target = InteractionTarget.Pathing
+        self.assertIs(Interactions.early_step(target, True, True, True, True), InteractionStep.TriggerScriptOp)
+        self.assertIs(Interactions.late_step(target, True, True, True, True, True), InteractionStep.TriggerScriptOp)
+        self.assertIs(Interactions.early_step(target, False, True, False, False), InteractionStep.TriggerEngineOp)
+
+    def test_protected_range_request_marks_only_the_active_interaction_on_a_miss(self):
+        player = self.player
+        player.interaction = self.intent
+        player.coords = self.loc.coords.translate_z(7)
+        results = []
+
+        def approach(access, event):
+            results.append(access.is_within_ap_range(self.loc, 5))
+
+        scripts.on_ap_loc1(self.graph.get(ScriptContext), self.base, approach)
+        processor = self.graph.get(PlayerInteractionProcessor)
+        processor.trigger_ap(player, self.intent)
+        self.assertEqual(results, [False])
+        self.assertEqual((self.intent.ap_range, self.intent.ap_range_called), (5, True))
+        player.coords = player.coords.translate_z(-1)
+        self.intent.ap_range_called = False
+        processor.trigger_ap(player, self.intent)
+        self.assertEqual(results, [False, True])
+        self.assertFalse(self.intent.ap_range_called)
 
     def test_validation_uses_one_transform_and_retains_base_reach(self):
         service = self.graph.get(LocInteractions)

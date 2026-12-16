@@ -18,7 +18,7 @@ from engine.game.loc_world import LocWorld
 from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_key import ZoneKey
 from engine.module.injector import Injector
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from net import zone_codecs as zones
 from net.protocol_defs_r243 import ServerProt
 

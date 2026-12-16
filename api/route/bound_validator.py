@@ -3,7 +3,7 @@ from engine.game.loc.bound_loc_info import BoundLocInfo
 from engine.game.loc.loc_info import LocInfo
 from engine.game.obj.obj import Obj
 from engine.map.coord_grid import CoordGrid
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.routefinder.loc.loc_shape_constants import LocShapeConstants
 from engine.routefinder.reach import reach_strategy, rectangular_bounds
 

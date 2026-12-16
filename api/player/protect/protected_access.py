@@ -20,6 +20,21 @@ class ProtectedAccess:
     def is_busy2(self) -> bool:
         return self.player.is_busy2
 
+    def is_within_distance(self, target, distance: int, width: int = 1, length: int = 1) -> bool:
+        return self.player.is_within_distance(target, distance, width, length)
+
+    def ap_range(self, distance: int) -> None:
+        interaction = self.player.interaction
+        if interaction is not None:
+            interaction.ap_range = distance
+            interaction.ap_range_called = True
+
+    def is_within_ap_range(self, target, distance: int) -> bool:
+        if self.is_within_distance(target, distance):
+            return True
+        self.ap_range(distance)
+        return False
+
     def walk(self, dest: CoordGrid) -> None:
         self.player.walk(dest)
 

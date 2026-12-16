@@ -18,8 +18,8 @@ from engine.game.obj.obj_scope import ObjScope
 from engine.map.coord_grid import CoordGrid
 from or_cache.codec.osrs.impl.object_server_codec import ObjectServerCodec
 from engine.map.util.bounds import Bounds
-from engine.routefinder.collision_flags import LOC, WALL_EAST, WALL_WEST
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import LOC, WALL_EAST, WALL_WEST
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.routefinder.util.rotations import Rotations
 from game_server import PlayerSession
 from tests.test_zone_player_map import world

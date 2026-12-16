@@ -27,13 +27,13 @@ from engine.game.inv import INV_INVENTORY, get_inv, inv_count
 from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.game.player_queue import process_queues
-from engine.routefinder.step_validator import can_travel
+from engine.routefinder.step_validator import StepValidator
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_key import ZoneKey
 from tests.zone_fixture import zone_processor
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
@@ -306,7 +306,7 @@ class DoorAndGateTests(unittest.TestCase):
         player = self.player(clicked.x, clicked.z)
         self.click(player, clicked)
         self.assert_live(*VARROCK_OPEN)
-        self.assertFalse(can_travel(self.world.collision, 0, clicked.x, clicked.z, -1, 0))
+        self.assertFalse(StepValidator(self.world.collision).can_travel(0, clicked.x, clicked.z, -1, 0))
         self.assertEqual(player.cur_x, clicked.x)
         self.world.process_reverts(11, [])
         process_interaction(player, movement_processor(self.map_loader.collision), self.bus, 10)
@@ -326,7 +326,7 @@ class DoorAndGateTests(unittest.TestCase):
         player.player_info_state.set_walk.assert_called_once_with(-1, 0)
         self.assert_live(*AL_KHARID)
         self.assertEqual(self.world.collision.get(north.x, north.z, 0), clipping)
-        self.assertFalse(can_travel(self.world.collision, 0, north.x, north.z, -1, 0))
+        self.assertFalse(StepValidator(self.world.collision).can_travel(0, north.x, north.z, -1, 0))
         visuals = self.visuals()
         self.assertEqual(visuals[north.x, north.z, 0, 0].id, 38848)
         self.assertEqual(visuals[south.x - 1, south.z, 0, 0].id, 1573)

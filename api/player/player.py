@@ -53,7 +53,8 @@ from engine.game.stat.player_stat_map import PlayerStatMap
 from engine.game.stat.stat_advance import StatAdvance
 from engine.map.square.map_square_key import MapSquareKey
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_flags import BLOCK_NPCS
+from engine.routefinder.flag.collision_flag import BLOCK_NPCS
+from engine.routefinder.collision.collision_strategy import CollisionStrategy
 
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), not as constants here.
@@ -79,6 +80,7 @@ class Player(PathingEntity, _PlayerIdentity):
     the connection carrying them. Field declarations, defaults, and
     comments moved verbatim from PlayerSession (Phase 6)."""
 
+    collision_strategy = CollisionStrategy.Normal
     block_walk_collision_flag = BLOCK_NPCS
     avatar: PlayerAvatar = field(default_factory=PlayerAvatar, init=False, repr=False)
 

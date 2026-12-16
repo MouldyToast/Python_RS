@@ -6,7 +6,7 @@ from api.locs.door_state import DoorState, Loc
 from engine.game.loc_world import _send_synth_sound
 from api.player.protect.forced_walk import force_walk
 from engine.game.entity.util.pathing_entity_common import telejump
-from engine.routefinder.step_validator import can_travel
+from engine.routefinder.step_validator import StepValidator
 
 from .door_data import DOOR_DATA, DOOR_NAMES
 from .legacy_door_pairs import DOUBLE_DOOR_PAIRS, OPEN_VARIANTS, PICKET_GATE_PAIRS
@@ -285,10 +285,12 @@ class DoorMechanics(DoorState):
         value = side(*(approach or (session.cur_x, session.cur_z))) or side(session.cur_x, session.cur_z) or 1
         sign = 1 if value > 0 else -1
         turn = -1 if sign * (dx * nx + dz * nz) < 0 else 1
+        validator = StepValidator(self.world.collision)
         for dx, dz in ((dx * turn, dz * turn), (nx * sign, 0), (0, nz * sign)):
             x, z = next_loc.x + dx, next_loc.z + dz
-            if side(x, z) * sign > 0 and can_travel(self.world.collision, clicked.level,
-                                                   next_loc.x, next_loc.z, dx, dz):
+            if side(x, z) * sign > 0 and validator.can_travel(
+                clicked.level, next_loc.x, next_loc.z, dx, dz,
+            ):
                 telejump(session, x, z)
                 return True
         return False

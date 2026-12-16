@@ -12,7 +12,7 @@ from engine.game.map.loc_zone_storage import LocZoneStorage
 from engine.map.coord_grid import CoordGrid
 from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 
 
 class LocRegistryNormal:

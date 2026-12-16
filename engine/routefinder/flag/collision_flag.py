@@ -1,11 +1,4 @@
-"""
-Collision flag constants — ported from rsmod CollisionFlag.kt,
-DirectionFlag.kt, LocShapeConstants.kt, LocAngleConstants.kt.
-
-This file contains ONLY constants (no logic, no classes).
-"""
-
-# --- CollisionFlag (rsmod CollisionFlag.kt) ---
+# OpenRune-Server: engine/routefinder/src/main/kotlin/org/rsmod/routefinder/flag/CollisionFlag.kt
 WALL_NORTH_WEST = 0x1
 WALL_NORTH = 0x2
 WALL_NORTH_EAST = 0x4
@@ -28,7 +21,15 @@ GROUND_DECOR = 0x40000
 BLOCK_NPCS = 0x80000
 BLOCK_PLAYERS = 0x100000
 BLOCK_WALK = 0x200000
-LOC_ROUTE_BLOCKER = 0x40000000
+WALL_NORTH_WEST_ROUTE_BLOCKER = WALL_NORTH_WEST << 22
+WALL_NORTH_ROUTE_BLOCKER = WALL_NORTH << 22
+WALL_NORTH_EAST_ROUTE_BLOCKER = WALL_NORTH_EAST << 22
+WALL_EAST_ROUTE_BLOCKER = WALL_EAST << 22
+WALL_SOUTH_EAST_ROUTE_BLOCKER = WALL_SOUTH_EAST << 22
+WALL_SOUTH_ROUTE_BLOCKER = WALL_SOUTH << 22
+WALL_SOUTH_WEST_ROUTE_BLOCKER = WALL_SOUTH_WEST << 22
+WALL_WEST_ROUTE_BLOCKER = WALL_WEST << 22
+LOC_ROUTE_BLOCKER = LOC << 22
 ROOF = 0x80000000
 
 _FLOOR_BLOCKED = BLOCK_WALK | GROUND_DECOR
@@ -60,29 +61,21 @@ BLOCK_SOUTH_EAST_AND_WEST = (
     WALL_SOUTH_WEST | WALL_WEST | LOC | _FLOOR_BLOCKED
 )
 
-# --- DirectionFlag (rsmod DirectionFlag.kt) ---
-DIR_NORTH = 0x1
-DIR_EAST = 0x2
-DIR_SOUTH = 0x4
-DIR_WEST = 0x8
-DIR_SOUTH_WEST = DIR_WEST | DIR_SOUTH
-DIR_NORTH_WEST = DIR_WEST | DIR_NORTH
-DIR_SOUTH_EAST = DIR_EAST | DIR_SOUTH
-DIR_NORTH_EAST = DIR_EAST | DIR_NORTH
 
-# --- Tile flags from terrain decoder ---
-TILE_BLOCK_MAP_SQUARE = 0x1
-TILE_LINK_BELOW = 0x2
-TILE_REMOVE_ROOFS = 0x4
-TILE_COLOURED = 0x8  # tile has overlay/underlay — used to trigger zone allocation
+def route_blocker(mask: int) -> int:
+    """Use the route layer for walls and scenery, retaining the floor bits."""
+    return ((mask & 0x1FF) << 22) | (mask & _FLOOR_BLOCKED)
 
-# Map dimensions
-MAP_SQUARE_SIZE = 64   # 64x64 tiles per mapsquare
-LEVEL_COUNT = 4
 
-# BFS constants
-SEARCH_MAP_SIZE = 128
-RING_BUFFER_SIZE = 4096
-DEFAULT_DISTANCE = 99_999_999
-DEFAULT_SRC_DIR = 99
-DEFAULT_COLLISION_FLAG = -1  # all bits set = fully blocked
+BLOCK_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_WEST)
+BLOCK_EAST_ROUTE_BLOCKER = route_blocker(BLOCK_EAST)
+BLOCK_SOUTH_ROUTE_BLOCKER = route_blocker(BLOCK_SOUTH)
+BLOCK_NORTH_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH)
+BLOCK_SOUTH_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_SOUTH_WEST)
+BLOCK_SOUTH_EAST_ROUTE_BLOCKER = route_blocker(BLOCK_SOUTH_EAST)
+BLOCK_NORTH_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH_WEST)
+BLOCK_NORTH_EAST_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH_EAST)
+BLOCK_NORTH_AND_SOUTH_EAST_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH_AND_SOUTH_EAST)
+BLOCK_NORTH_AND_SOUTH_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH_AND_SOUTH_WEST)
+BLOCK_NORTH_EAST_AND_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_NORTH_EAST_AND_WEST)
+BLOCK_SOUTH_EAST_AND_WEST_ROUTE_BLOCKER = route_blocker(BLOCK_SOUTH_EAST_AND_WEST)

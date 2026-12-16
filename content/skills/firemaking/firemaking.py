@@ -185,11 +185,11 @@ class FiremakingPlugin(PluginScript):
         # Tile must not be fully blocked for walk
         collision = self.server.loc_world.collision
         flag = collision.get(x, z, level)
-        # Full block = 0x200000 (BLOCK_WALK in collision_flags).
+        # Full block = 0x200000 (BLOCK_WALK in collision_flag).
         # But fires have blockwalk=no, so we just need the tile itself
         # to be reachable.  If the tile has a full-walk block the player
         # can't even be standing on it, so this is a sanity guard.
-        from engine.routefinder.collision_flags import BLOCK_WALK
+        from engine.routefinder.flag.collision_flag import BLOCK_WALK
         if flag & BLOCK_WALK:
             return False
         return True
@@ -197,13 +197,13 @@ class FiremakingPlugin(PluginScript):
     def _walk_away(self, session, x, z, level):
         """Try to walk the player 1 tile from (x, z). OpenRune order:
         west, east, north, south. Request a one-tile walk."""
-        from engine.routefinder.step_validator import can_travel
+        from engine.routefinder.step_validator import StepValidator
         from engine.interact.interaction_state import request_route
         from engine.game.movement.route_request import RouteRequestCoord
         from engine.map.coord_grid import CoordGrid
         collision = self.server.loc_world.collision
         for dx, dz in ((-1, 0), (1, 0), (0, 1), (0, -1)):
-            if can_travel(collision, level, x, z, dx, dz):
+            if StepValidator(collision).can_travel(level, x, z, dx, dz):
                 request_route(session, RouteRequestCoord(CoordGrid.from_coords(x + dx, z + dz, session.cur_level)))
                 return True
         return False

@@ -117,7 +117,7 @@ from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
 from engine.game.teleport import TeleportType, validate_teleport
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.routefinder.line_validator import LineValidator
 
 from content.skills.magic import (
     ancient_defs, arceuus_defs, lunar_defs, standard_defs,
@@ -1121,9 +1121,7 @@ class MagicPlugin(PluginScript):
         dist = max(abs(session.cur_x - tx), abs(session.cur_z - tz))
         coll = getattr(session, "_collision_ref", None)
         los = (dist == 0 or coll is None
-               or has_line_of_sight(coll, session.cur_level,
-                                    session.cur_x, session.cur_z,
-                                    tx, tz))
+               or LineValidator(coll).has_line_of_sight(session.cur_level, session.cur_x, session.cur_z, tx, tz))
         if dist <= p["rng"] and los:
             session.magic_pursuit = None
             clear_route(session)

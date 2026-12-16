@@ -16,16 +16,22 @@ from engine.map.area.map_area_definitions import MapAreaDefinitions
 from engine.map.square.map_square_grid import MapSquareGrid
 from engine.map.square.map_square_key import MapSquareKey
 from engine.map.terrain_water import is_water_overlay_id
-from engine.routefinder.collision_flags import (
-    TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, TILE_COLOURED,
-    BLOCK_WALK, ROOF,
-    MAP_SQUARE_SIZE, LEVEL_COUNT,
-)
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, ROOF
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.game.map.collision.collision_flag_map_extensions import add_loc
-from engine.routefinder.step_validator import can_travel
+from engine.routefinder.step_validator import StepValidator
 from or_cache.codec.osrs.impl.object_server_codec import ObjectServerCodec
 from or_cache.types.object_server_type import ObjectServerType
+
+# --- Tile flags from terrain decoder ---
+TILE_BLOCK_MAP_SQUARE = 0x1
+TILE_LINK_BELOW = 0x2
+TILE_REMOVE_ROOFS = 0x4
+TILE_COLOURED = 0x8  # tile has overlay/underlay — used to trigger zone allocation
+
+# Map dimensions
+MAP_SQUARE_SIZE = 64   # 64x64 tiles per mapsquare
+LEVEL_COUNT = 4
 
 logger = logging.getLogger("rsprox.maploader")
 
@@ -378,4 +384,4 @@ class GameMapLoader:
 
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
         """Check if a size-1 entity can step from (x,z) by (dx,dz)."""
-        return can_travel(self.collision, level, x, z, dx, dz, extra_flag)
+        return StepValidator(self.collision).can_travel(level, x, z, dx, dz, extra_flag=extra_flag)

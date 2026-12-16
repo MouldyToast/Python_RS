@@ -4,8 +4,11 @@ import logging
 
 from api.player.player_extensions import clear_interaction_route
 from engine.game.movement.route_request import RouteRequestPathingEntity
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.interact.interactions import Interactions
+from engine.interact.interaction_step import InteractionStep
+from engine.interact.interaction_target import InteractionTarget
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS
+from engine.routefinder.line_validator import LineValidator
 from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 
 logger = logging.getLogger("rsprox.interact")
@@ -27,12 +30,12 @@ def process_interaction(session, movement, bus, tick):
     interaction.persist = False
 
     interaction_step = _early_step(session, interaction)
-    if interaction_step == "fire_op":
+    if interaction_step is InteractionStep.TriggerScriptOp:
         _fire_op(session, interaction, bus, tick)
-    elif interaction_step == "fire_ap":
+    elif interaction_step is InteractionStep.TriggerScriptAp:
         _fire_ap(session, interaction, bus, tick)
 
-    if interaction_step in ("fire_op", "fire_ap"):
+    if interaction_step in (InteractionStep.TriggerScriptOp, InteractionStep.TriggerScriptAp):
         if session.interaction is not interaction:
             # A replacement interaction starts on the next tick.
             return
@@ -57,11 +60,11 @@ def process_interaction(session, movement, bus, tick):
             clear_interaction_route(session)
             return
         interaction_step = _late_step(session, interaction)
-        if interaction_step == "fire_op":
+        if interaction_step is InteractionStep.TriggerScriptOp:
             _fire_op(session, interaction, bus, tick)
-        elif interaction_step == "fire_ap":
+        elif interaction_step is InteractionStep.TriggerScriptAp:
             _fire_ap(session, interaction, bus, tick)
-        elif interaction_step == "unreachable":
+        elif not _has_moved(session) and _route_empty(session):
             from api.player_output.output import _msg
             _msg(session, "I can't reach that!")
             _clear(session)
@@ -75,46 +78,23 @@ def process_interaction(session, movement, bus, tick):
 def _early_step(session, interaction):
     """Check triggers before movement. Static target ops wait for the late step."""
     in_operation_range = _in_op_range(session, interaction)
-    in_approach_range = _in_ap_range(session, interaction)
-
-    # A suspended static operation can resume only while its target remains in reach.
+    # A legacy suspended static action may resume only while its target remains in reach.
     if (not interaction.is_pathing and interaction.action_state is not None
             and interaction.has_op_trigger and in_operation_range):
-        return "fire_op"
-
-    if interaction.is_pathing:
-        if in_operation_range and interaction.has_op_trigger:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-    else:
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-
-    return "continue"
+        return InteractionStep.TriggerScriptOp
+    return Interactions.early_step(
+        InteractionTarget.Pathing if interaction.is_pathing else InteractionTarget.Static,
+        interaction.has_op_trigger, in_operation_range,
+        interaction.has_ap_trigger, _in_ap_range(session, interaction),
+    )
 
 
 def _late_step(session, interaction):
-    """Check triggers after movement and report exhausted routes."""
-    in_operation_range = _in_op_range(session, interaction)
-    in_approach_range = _in_ap_range(session, interaction)
-    player_moved = _has_moved(session)
-
-    if interaction.is_pathing:
-        if in_operation_range and interaction.has_op_trigger:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-    else:
-        if in_operation_range and interaction.has_op_trigger and not player_moved:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-
-    if not player_moved and _route_empty(session):
-        return "unreachable"
-
-    return "continue"
+    return Interactions.late_step(
+        InteractionTarget.Pathing if interaction.is_pathing else InteractionTarget.Static,
+        _has_moved(session), interaction.has_op_trigger, _in_op_range(session, interaction),
+        interaction.has_ap_trigger, _in_ap_range(session, interaction),
+    )
 
 
 def _in_op_range(session, interaction):
@@ -198,9 +178,10 @@ def _in_ap_range(session, interaction):
     collision = getattr(session, '_collision_ref', None)
     if collision is None:
         return True
-    return has_line_of_sight(collision, session.cur_level,
-                             session.cur_x, session.cur_z, target_x, target_z,
-                             1, 1, target_width, target_length, extra_flag=BLOCK_PLAYERS)
+    return LineValidator(collision).has_line_of_sight(
+        session.cur_level, session.cur_x, session.cur_z, target_x, target_z,
+        1, 1, target_width, target_length, extra_flag=BLOCK_PLAYERS,
+    )
 
 
 def _reroute(session, interaction):

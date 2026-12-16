@@ -19,7 +19,7 @@ from api.player_output.ui_api import mes
 from .mechanics import FORMS, POSITIONS, ZulrahFight
 from engine.game.entity.pathing_entity import delay
 from engine.game.teleport import standard_teleport
-from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, GROUND_DECOR, LOC
 from net.social_codecs import game_message
 
 

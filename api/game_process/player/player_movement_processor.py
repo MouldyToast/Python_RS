@@ -9,7 +9,7 @@ from engine.game.movement.move_speed import MoveSpeed
 from engine.game.movement.route_request import RouteRequest
 from engine.map.coord_grid import CoordGrid
 from engine.module.injector import inject
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS
 
 
 @inject

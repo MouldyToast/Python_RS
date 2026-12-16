@@ -87,7 +87,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         )
         cycle.bus = EventBus()
         manager = InstanceManager(Mock(), {1: player}, cycle.bus, cycle.map_clock,
-                                  npc_world, Mock(), Mock())
+                                  npc_world, Mock(), Mock(), Mock())
         InstanceTickScript(cycle.map_clock, manager).startup(script_context(cycle.bus))
         expiring_instance = Mock()
         expiring_instance.is_expired.side_effect = lambda tick: tick == 1

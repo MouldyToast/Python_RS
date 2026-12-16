@@ -84,11 +84,11 @@ class Shrine:
         patches.enter_context(patch.object(zulrah_mechanics, "random", return_value=0.6))
         patches.enter_context(patch.object(zulrah_mechanics, "randrange", return_value=0))
         patches.enter_context(patch.object(zulrah_mechanics, "randint", side_effect=lambda low, high: low))
-        patches.enter_context(patch.object(zulrah_mechanics, "has_line_of_walk", return_value=False))
+        patches.enter_context(patch.object(zulrah_mechanics.LineValidator, "has_line_of_walk", return_value=False))
         patches.enter_context(patch.object(zulrah_mechanics, "clear_route"))
         patches.enter_context(patch.object(zulrah_mechanics, "delay"))
         self.player.player_info_state = Mock()
-        patches.enter_context(patch.object(zulrah_mechanics, "has_line_of_sight",
+        patches.enter_context(patch.object(zulrah_mechanics.LineValidator, "has_line_of_sight",
                                           side_effect=self.line_of_sight))
         patches.enter_context(patch.object(zulrah_mechanics, "try_venom",
                                           side_effect=lambda *_: self.record("venom")))

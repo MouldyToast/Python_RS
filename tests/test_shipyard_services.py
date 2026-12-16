@@ -266,7 +266,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual((self.session.cur_x, self.session.cur_z, self.session.cur_level), elsewhere)
 
     def test_shipyard_return_uses_reachable_neighbour_only_if_origin_blocked(self):
-        from engine.routefinder.collision_flags import LOC
+        from engine.routefinder.flag.collision_flag import LOC
         origin = (10, 20, 0)
         loader = SimpleNamespace(collision=Mock(), can_travel=Mock())
         loader.collision.get.return_value = 0

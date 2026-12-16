@@ -18,8 +18,8 @@ from engine.map.coord_grid import CoordGrid
 from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, ROOF
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 
 logger = logging.getLogger("rsprox.instances.region")
 
@@ -292,7 +292,7 @@ class RegionRegistry:
         for zone in region.to_zone_list(level):
             if zone not in self._zones:
                 base = zone.to_coords()
-                self._collision.clear_zone(base.x, base.z, base.level)
+                self._collision.deallocate_if_present(base.x, base.z, base.level)
 
     def clear_null_border_zones(self, region: Region, level=None):
         size = ZoneGrid.LENGTH
@@ -311,13 +311,13 @@ class RegionRegistry:
             return
         owner = self[CoordGrid.from_coords(x, z, level)]
         if owner is None or not owner.encloses(x, z):
-            self._collision.clear_zone(x, z, level)
+            self._collision.deallocate_if_present(x, z, level)
 
     def _clear_all_zones(self, region: Region):
         for zone in region.to_zone_list():
             if self._zones.remove(zone):
                 self._loc_zones.spawned_locs.clear_zone(zone)
-            self._collision.clear_zone(zone.x << 3, zone.z << 3, zone.level)
+            self._collision.deallocate_if_present(zone.x << 3, zone.z << 3, zone.level)
         self.clear_null_border_zones(region)
         region.clear_zones()
         angles = self._map_loader.loc_angles

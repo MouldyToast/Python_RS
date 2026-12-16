@@ -86,7 +86,7 @@ sources — cite them when extending):
           delivered as combat_data_v1.zip -> D:\\rsprox-py\\data\\)
 
 Wire-up (see combat_patch_v1.md):
-    GameServer.__init__ : self.combat_system = CombatSystem(self)
+    GameServer assembles CombatSystem with the world route services.
     add_player          : combat_system.init_session(session)   (before
                           send_login_packets — stats must exist)
     _process_tick       : combat_system.process_tick(session, tick)
@@ -283,7 +283,9 @@ class CombatSystem:
     (session.stats/worn/hp/combat) via init_session().
     """
 
-    def __init__(self, server):
+    def __init__(self, server, step_factory, ray_cast_validator):
+        self.step_factory = step_factory
+        self.ray_cast_validator = ray_cast_validator
         self.server = server
         self.npc_toxins = NpcToxins()
         self.burns = NpcBurns()
@@ -495,7 +497,7 @@ class CombatSystem:
                 continue
             try:
                 npc_combat_tick(self.server, self.equipment, self.npc_combat,
-                                session, st, tick)
+                                session, st, tick, self.step_factory, self.ray_cast_validator)
             except Exception:
                 logger.exception("NPC combat turn failed for %s", session.username)
 

@@ -43,6 +43,8 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.combat = CombatSystem.__new__(CombatSystem)
         self.combat.npc_toxins = NpcToxins()
         self.combat.burns = NpcBurns()
+        self.combat.step_factory = Mock()
+        self.combat.ray_cast_validator = Mock()
         self.combat.server = SimpleNamespace(
             npc_world=self.npc_world, combat_system=self.combat, bus=self.bus,
         )

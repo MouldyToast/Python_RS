@@ -14,7 +14,7 @@ from engine.game.region.zone.region_zone_copy import RegionZoneCopy
 from engine.game.region.zone.region_zone_flag import RegionZoneFlag
 from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_flags import ROOF, WALL_WEST
+from engine.routefinder.flag.collision_flag import ROOF, WALL_WEST
 from tests.test_region_registry import world
 
 

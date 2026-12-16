@@ -27,8 +27,8 @@ from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_processor import process_interaction
 from engine.interact.interaction_state import InteractionState
 from engine.map.coord_grid import CoordGrid
-from engine.routefinder.collision_flags import BLOCK_PLAYERS, LOC
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS, LOC
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from game_server import PlayerSession
 from or_cache.types.object_server_type import ObjectServerType
 from tests.test_zone_player_map import world

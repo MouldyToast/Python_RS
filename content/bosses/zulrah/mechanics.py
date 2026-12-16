@@ -10,7 +10,7 @@ from api.player_output.output import _send_proj_anim, _synth_sound
 from api.player.player_extensions import clear_route
 from engine.game.entity.util.pathing_entity_common import exact_move
 from engine.game.entity.pathing_entity import delay
-from engine.routefinder.line_validator import has_line_of_sight, has_line_of_walk
+from engine.routefinder.line_validator import LineValidator
 
 from .rotations import ROTATIONS, ROTATION_PHASES
 
@@ -132,8 +132,9 @@ class ZulrahFight:
 
     def can_see(self, x, z):
         npc = self.npc
-        return has_line_of_sight(self.manager.npc_world.collision, npc.level,
-                                 npc.cur_x, npc.cur_z, x, z, npc.size, npc.size)
+        return LineValidator(self.manager.npc_world.collision).has_line_of_sight(
+            npc.level, npc.cur_x, npc.cur_z, x, z, npc.size, npc.size,
+        )
 
     def aim_tail(self):
         player, npc = self.player, self.npc
@@ -174,7 +175,7 @@ class ZulrahFight:
         distance = 2 if self.tail_animation == 5806 else 1
         collision = self.manager.npc_world.collision
         for _ in range(distance):
-            if not has_line_of_walk(collision, self.npc.level, target, z, target + 1, z):
+            if not LineValidator(collision).has_line_of_walk(self.npc.level, target, z, target + 1, z):
                 break
             target += 1
         if target != x:

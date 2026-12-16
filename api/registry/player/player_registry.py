@@ -9,7 +9,7 @@ from engine.events.event_bus import EventBus
 from engine.game.entity.player.session_state_event import SessionStateEvent
 from engine.game.entity.player_list import PlayerList
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 
 
 class PlayerRegistry:

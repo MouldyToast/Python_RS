@@ -16,8 +16,8 @@ from engine.interact.interaction_state import request_route
 from engine.game.movement.route_request import RouteRequestCoord
 from engine.map.coord_grid import CoordGrid
 from engine.game.npc_world import NpcWorld
-from engine.routefinder.step_validator import can_travel
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.routefinder.step_validator import StepValidator
+from api.route.ray_cast_validator import RayCastValidator
 from engine.routefinder.reach_strategy import melee_reached
 from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 
@@ -35,6 +35,7 @@ class PvNCombat:
     magic_spell_registry: MagicSpellRegistry
     magic_rune_manager: MagicRuneManager
     autocast_weapons: AutocastWeapons
+    ray_cast_validator: RayCastValidator
 
     def attack_mode(self, player):
         return swings._player_attack_mode(self.equipment, player, player.combat, self.weapon_registry)
@@ -81,7 +82,7 @@ class PvNCombat:
         collision = self.npc_world.collision
         if bounds_collide(px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size):
             for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                if collision is None or can_travel(collision, session.cur_level, px, pz, dx, dz):
+                if collision is None or StepValidator(collision).can_travel(session.cur_level, px, pz, dx, dz):
                     request_route(session, RouteRequestCoord(CoordGrid.from_coords(px + dx, pz + dz, session.cur_level)))
                     break
             return False
@@ -91,8 +92,9 @@ class PvNCombat:
         nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
         if max(abs(px - nx), abs(pz - nz)) > attack_range:
             return False
-        return mode != "melee" or collision is None or has_line_of_sight(
-            collision, session.cur_level, px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size)
+        return mode != "melee" or collision is None or self.ray_cast_validator.has_line_of_sight(
+            session.coords, npc.coords, dest_width=size, dest_length=size,
+        )
 
     def swing(self, session, npc, mode, tick):
         st = session.combat

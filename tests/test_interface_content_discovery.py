@@ -20,7 +20,8 @@ from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_
 from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus
 from server.app.game_server_module import GameServerModule
-from server.shared.loader.plugin_script_loader import load_plugins
+from server.shared.loader.plugin_script_loader import PluginScriptLoader, load_plugins
+from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.game.map_clock import MapClock
 from engine.module.injector import Injector
@@ -62,7 +63,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         follower = (387 << 16) | 7
         self.assertFalse(bus.keyed.contains("if_button", follower))
         with patch("content.pets.pet.call_follower") as call:
-            self.assertEqual(load_plugins("content.pets", bus, server), 1)
+            pets = PluginClasspathScan("content.pets")
+            self.assertEqual(PluginScriptLoader.start(pets, injector, server), 1)
             player = object()
             self.assertTrue(bus.publish("if_button", follower, session=player, op=1))
             call.assert_called_once_with(player, server)

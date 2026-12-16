@@ -213,7 +213,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
         from engine.game.loc_world import LocWorld
         from tests.zone_fixture import zone_processor
         from net.zone_codecs import build_loc_add_change
-        from engine.routefinder.collision_map import CollisionFlagMap
+        from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 
         def task(uid, loc, position, marker=False):
             return SimpleNamespace(interaction=ChartInteraction(loc, None, position, None, 1, marker))

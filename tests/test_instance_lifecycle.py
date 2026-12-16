@@ -24,7 +24,7 @@ def world():
     backend = Mock()
     backend.add.return_value = SimpleNamespace(uid=1, base_x=10304, base_z=64)
     manager = InstanceManager(backend, {1: player}, bus, MapClock(10), NpcWorld(),
-                              Mock(), Mock(), mes=Mock(), do_telejump=Mock(),
+                              Mock(), Mock(), Mock(), mes=Mock(), do_telejump=Mock(),
                               take_fee=Mock(return_value=True), give_coins=Mock())
     for script in (InstanceTickScript(manager.world_clock, manager),
                    InstanceLifecycleScript(manager, manager.world_clock)):

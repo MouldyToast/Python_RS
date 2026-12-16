@@ -14,7 +14,7 @@ from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
 from api.cache.world_entity_repository import WorldEntityType
 from engine.game.map_clock import MapClock
 from engine.map.map_loader import GameMapLoader
-from engine.routefinder.collision_flags import LOC
+from engine.routefinder.flag.collision_flag import LOC
 
 
 def terrain_group(mx, mz, tiles):

@@ -18,7 +18,7 @@ from engine.map.square.map_square_key import MapSquareKey
 from engine.map.util.local_map_square_zone import LocalMapSquareZone
 from engine.map.zone.zone_key import ZoneKey
 from engine.module.injector import Injector
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from server.app.modules.game_module import GameModule
 from tests.zone_fixture import template_for
 

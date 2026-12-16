@@ -57,7 +57,7 @@ from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_THIEVING
 from engine.game.inv import (_get_inv, inv_add, inv_count,
                              inv_has_space, inv_remove, inv_send)
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.routefinder.line_validator import LineValidator
 
 from content.skills.thieving.thieving_defs import (
     COIN_POUCHES, MAX_POUCHES_PER_STACK, PICKPOCKETS,
@@ -267,11 +267,9 @@ class ThievingStallsPlugin(SkillPlugin):
             ops = npc.defn.ops if npc.defn is not None else {}
             if not any(v == "Attack" for v in ops.values()):
                 continue
-            if collision is not None and not has_line_of_sight(
-                    collision, session.cur_level,
-                    npc.cur_x, npc.cur_z,
-                    session.cur_x, session.cur_z,
-                    npc.size, npc.size, 1, 1):
+            if collision is not None and not LineValidator(collision).has_line_of_sight(
+                session.cur_level, npc.cur_x, npc.cur_z, session.cur_x, session.cur_z, npc.size, npc.size,
+            ):
                 continue
             npc.aggressive_player = session.slot_id
             npc.retaliate_queue.append(

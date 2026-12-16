@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from api.player.player_extensions import clear_route
 from engine.game.npc_world import NpcWorld
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
 from api.game_process.player.player_input_process import PlayerInputProcess

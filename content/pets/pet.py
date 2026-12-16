@@ -45,6 +45,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Union
 
 from engine.plugin.scripts.plugin_script import PluginScript
+from engine.map.coord_grid import CoordGrid
+from api.route.step_factory import StepFactory
 
 logger = logging.getLogger("rsprox.content.pets")
 
@@ -112,7 +114,7 @@ def _adjacent_spawn_tile(session, collision, behind=False):
     adjacent tiles.  Falls back to the player's tile if every adjacent
     tile is collision-blocked (e.g. single-tile island).
     """
-    from engine.routefinder.step_validator import can_travel
+    from engine.routefinder.step_validator import StepValidator
 
     pi = getattr(session, "player_info_state", None)
     angle = pi.active_face_angle if pi is not None else 0
@@ -129,7 +131,7 @@ def _adjacent_spawn_tile(session, collision, behind=False):
         d = (octant + i) % 8
         dx, dz = _DIR_DX[d], _DIR_DZ[d]
         if collision is not None:
-            if not can_travel(collision, level, px, pz, dx, dz, size=1):
+            if not StepValidator(collision).can_travel(level, px, pz, dx, dz, size=1):
                 continue
         return (px + dx, pz + dz)
 
@@ -376,7 +378,7 @@ def dismiss_pet(session, server):
 
 # ── Tick processing — follower movement ────────────────────────────────
 
-def process_follower(session, server):
+def process_follower(session, server, steps: StepFactory):
     """Called once per tick for sessions with an active pet.
     One validated step toward the owner, or teleport if too far."""
     st = _pet(session)
@@ -411,19 +413,12 @@ def process_follower(session, server):
             _set_follower_varp(session, new_npc.slot_id)
         return
 
-    # One validated step toward owner
-    collision = server.npc_world.collision
-    if collision is None:
+    if server.npc_world.collision is None or npc.collision_strategy is None:
         return
-    from api.route.step_factory import validated_step
-    step = validated_step(
-        collision, npc.level, npc.cur_x, npc.cur_z,
-        session.cur_x, session.cur_z,
-        size=npc.size,
-    )
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    target = CoordGrid.from_coords(session.cur_x, session.cur_z, npc.level)
+    step = steps.validated_npc(npc, npc.coords, target, npc.collision_strategy)
+    if step != CoordGrid.NULL:
+        server.npc_world.step_npc(npc, step.x - npc.cur_x, step.z - npc.cur_z)
 
 
 # ── Persistence ────────────────────────────────────────────────────────
@@ -802,6 +797,9 @@ def try_soup_port_task(session, server, sailing_level: int) -> bool:
 # ── PluginScript ───────────────────────────────────────────────────────
 
 class PetScript(PluginScript):
+    def __init__(self, steps: StepFactory):
+        self.steps = steps
+
     def startup(self, context, server):
         bus = context.event_bus
         from api.script.script_event_extensions import register_commands
@@ -892,7 +890,7 @@ class PetScript(PluginScript):
         if st.varp_pending:
             _set_follower_varp(session, st.npc_index)
             st.varp_pending = False
-        process_follower(session, self.server)
+        process_follower(session, self.server, self.steps)
 
     def _on_death(self, session=None, **_):
         """Player died — dismiss the pet. Insurance check is deferred

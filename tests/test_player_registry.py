@@ -15,8 +15,8 @@ from engine.game.entity.player.session_state_event import SessionStateEvent
 from engine.game.entity.player_list import PlayerList
 from engine.game.entity.util.shuffled_player_list import ShuffledPlayerList
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_flags import BLOCK_NPCS, ROOF
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import BLOCK_NPCS, ROOF
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from tests.test_zone_player_map import world
 
 

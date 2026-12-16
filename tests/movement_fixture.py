@@ -3,7 +3,7 @@ from api.game_process.player.player_movement_processor import PlayerMovementProc
 from api.player.player import Player
 from api.route.route_factory import RouteFactory
 from api.route.step_factory import StepFactory
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 
 
 def movement_processor(collision=None):

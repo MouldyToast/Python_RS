@@ -10,6 +10,8 @@ from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, g
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, _swing, swing_ranged
 from api.combat.pvn_combat import PvNCombat
+from api.route.ray_cast_validator import RayCastValidator
+from engine.map.coord_grid import CoordGrid
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
 from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, PARAM_ATTACK_SLASH, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER,
@@ -393,7 +395,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
     def combat_service(self, server, npc_combat=None):
         return PvNCombat(self.equipment, npc_combat, server.npc_world, None, None,
-                         getattr(server, "weapon_registry", None), None, None, None, None, None)
+                         getattr(server, "weapon_registry", None), None, None, None, None, None,
+                         RayCastValidator(server.npc_world.collision))
 
     def test_halberd_reach_checks_projectile_clipping_and_target_size(self):
         session = session_player(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
@@ -408,11 +411,12 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             self.assertEqual(self.equipment.combat_tab_category(item), "Polearm")
         for x, clear, reaches in ((97, True, True), (97, False, False), (96, True, False)):
             npc.cur_x = x
+            npc.coords = CoordGrid.from_coords(x, npc.cur_z)
             interaction = Mock()
-            with patch("api.combat.pvn_combat.has_line_of_sight", return_value=clear) as sight:
+            with patch.object(RayCastValidator, "has_line_of_sight", return_value=clear) as sight:
                 self.combat_service(server).attack(session, npc, 1, interaction)
                 if x == 97:
-                    sight.assert_called_once_with(server.npc_world.collision, 0, 100, 100, 97, 97, 1, 1, 2, 2)
+                    sight.assert_called_once_with(session.coords, npc.coords, dest_width=2, dest_length=2)
                 else:
                     sight.assert_not_called()
             if reaches:

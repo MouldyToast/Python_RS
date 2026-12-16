@@ -191,6 +191,8 @@ import logging
 import random
 
 from engine.plugin.scripts.plugin_script import PluginScript
+from api.route.step_factory import StepFactory
+from engine.map.coord_grid import CoordGrid
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
                                    on_player_logout, resolve_sym)
@@ -358,7 +360,8 @@ class _BuildTask:
 
 class HunterPlugin(PluginScript):
 
-    def __init__(self):
+    def __init__(self, steps: StepFactory):
+        self.steps = steps
         self.server = None
         self.rng = random.Random()
         self._kinds = {}            # {key: _RKind} (portable)
@@ -1166,7 +1169,7 @@ class HunterPlugin(PluginScript):
             if self._at_target(npc, trap):
                 self._dive(trap, npc, eng)
                 return
-            if not self._step_toward(npc, trap):
+            if not self._step_toward(npc, *trap.scan_tile):
                 eng["blocked"] += 1
                 if eng["blocked"] >= hd.ENGAGE_BLOCK_LIMIT:
                     self._clear_engagement(trap)
@@ -1313,22 +1316,16 @@ class HunterPlugin(PluginScript):
             return ids[0] if npc.cur_x > trap.x else ids[1]
         return ids[0] if npc.cur_x < trap.x else ids[1]
 
-    def _step_toward(self, npc, trap):
-        """One greedy validated step toward the scan tile."""
-        from engine.routefinder.step_validator import can_travel
-        collision = self.server.loc_world.collision
-        nw = self.server.npc_world
-        tx, tz = trap.scan_tile
-        dx = (tx > npc.cur_x) - (tx < npc.cur_x)
-        dz = (tz > npc.cur_z) - (tz < npc.cur_z)
-        for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-            if sx == 0 and sz == 0:
-                continue
-            if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
-                          sx, sz, size=npc.size):
-                nw.step_npc(npc, sx, sz)
-                return True
-        return False
+    def _step_toward(self, npc, x, z):
+        """Use the same validated step for trap scans and pit approaches."""
+        target = CoordGrid.from_coords(x, z, npc.level)
+        if npc.coords == target or npc.collision_strategy is None:
+            return False
+        step = self.steps.validated_npc(npc, npc.coords, target, npc.collision_strategy)
+        if step == CoordGrid.NULL:
+            return False
+        self.server.npc_world.step_npc(npc, step.x - npc.cur_x, step.z - npc.cur_z)
+        return True
 
     def _clear_engagement(self, trap, flee=False):
         from content.skills.hunter.hunter_defs import ANIM_BIRD_RISE
@@ -1637,18 +1634,7 @@ class HunterPlugin(PluginScript):
                     pur["phase"] = "leaping"
                     self._beast_leap_start(session, npc, rp, d)
                 return
-            # greedy validated walk toward the edge
-            dx = (ex > npc.cur_x) - (ex < npc.cur_x)
-            dz = (ez > npc.cur_z) - (ez < npc.cur_z)
-            from engine.routefinder.step_validator import can_travel
-            collision = self.server.loc_world.collision
-            for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-                if sx == 0 and sz == 0:
-                    continue
-                if can_travel(collision, npc.level, npc.cur_x,
-                              npc.cur_z, sx, sz, size=npc.size):
-                    nw.step_npc(npc, sx, sz)
-                    return
+            self._step_toward(npc, ex, ez)
             return
 
         if phase == "falling":
@@ -2113,20 +2099,19 @@ class HunterPlugin(PluginScript):
         entry = lworld.spawned_at(x, z, level, layer)
         if entry is not None:
             return False
-        from engine.routefinder.collision_flags import BLOCK_WALK
+        from engine.routefinder.flag.collision_flag import BLOCK_WALK
         if lworld.collision.get(x, z, level) & BLOCK_WALK:
             return False
         return True
 
     def _walk_away(self, session, x, z, level):
         """HunterUtils.walkAway order: west, east, south, north."""
-        from engine.routefinder.step_validator import can_travel
+        from engine.routefinder.step_validator import StepValidator
         from engine.interact.interaction_state import request_route
         from engine.game.movement.route_request import RouteRequestCoord
-        from engine.map.coord_grid import CoordGrid
-        collision = self.server.loc_world.collision
+        validator = StepValidator(self.server.loc_world.collision)
         for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            if can_travel(collision, level, x, z, dx, dz):
+            if validator.can_travel(level, x, z, dx, dz):
                 request_route(session, RouteRequestCoord(CoordGrid.from_coords(x + dx, z + dz, session.cur_level)))
                 return
 

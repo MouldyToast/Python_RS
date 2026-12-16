@@ -27,6 +27,8 @@ from api.cache.cache_store import CacheStore, container_size
 from engine.game.area.area_index import AreaIndex
 from engine.map.map_loader import GameMapLoader
 from api.game_process.player.player_movement_processor import PlayerMovementProcessor
+from api.route.step_factory import StepFactory
+from api.route.ray_cast_validator import RayCastValidator
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
 from api.registry.zone.zone_update_map import ZoneUpdateMap
@@ -56,7 +58,7 @@ from server.shared.loader.plugin_script_loader import PluginScriptLoader
 from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
 from engine.game.loc_world import LocWorld
 from engine.game.map.loc_zone_storage import LocZoneStorage
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from api.music.music_defs import MusicDefs
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
@@ -711,7 +713,7 @@ class GameServer:
         # the inventory/worn-slot button handlers, the IF_SETEVENTS entry
         # for inventory:items, and the OPNPC "Attack" route.
         from api.combat.combat import CombatSystem
-        self.combat_system = CombatSystem(self)
+        self.combat_system = CombatSystem(self, injector.get(StepFactory), injector.get(RayCastValidator))
         from api.player.interact.worn_interactions import WornInteractions
         self.worn_interactions = injector.get(WornInteractions)
         from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry

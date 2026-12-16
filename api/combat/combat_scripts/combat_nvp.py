@@ -35,7 +35,8 @@ __all__ = [
 import logging
 import random
 
-from api.route.step_factory import validated_step
+from api.route.step_factory import StepFactory
+from engine.map.coord_grid import CoordGrid
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
 
@@ -67,8 +68,8 @@ from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_attack_roll,
     npc_max_hit, player_defence_roll, player_magic_defence_roll,
 )
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS
+from api.route.ray_cast_validator import RayCastValidator
 from engine.routefinder.reach_strategy import melee_reached
 from engine.routefinder.reach.rectangular_bounds import collides as bounds_collide
 from api.combat.combat_formulas.prayer_bonuses import (
@@ -332,7 +333,7 @@ def _npc_start_escape(session, st, npc):
 # NPC combat tick
 # ------------------------------------------------------------------
 
-def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
+def npc_combat_tick(server, equipment, npc_combat, session, st, tick, steps: StepFactory, rays: RayCastValidator):
     """Per-tick drive for every engaged NPC: escape steps, the
     spawn leash, chasing (rsmod StepFactory naive single steps),
     and swinging when adjacent with the timer expired."""
@@ -347,7 +348,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             continue
         if npc.escaping and npc.escape_target_index == session.slot_id:
             npc.last_targeted_tick = tick
-            _npc_escape_step(server, session, st, npc, tick)
+            _npc_escape_step(server, session, st, npc, tick, steps)
             continue
         if npc.target_index != session.slot_id:
             # Keep scanning while this player's projectile is in flight.
@@ -396,7 +397,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
                 if not npc.under_player:
                     npc.under_player = True
                     continue
-                _npc_step_away(server, npc, tick)
+                _npc_step_away(server, npc, tick, steps)
                 continue
         npc.under_player = False
         if npc.movement_locked:
@@ -408,7 +409,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
             nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
             if max(abs(px - nx), abs(pz - nz)) > defs.attack_range:
-                _npc_chase_step(server, session, npc, tick)
+                _npc_chase_step(server, session, npc, tick, steps)
                 continue
             # Line of sight (move #21). rsmod
             # NpcInteractionProcessor.isValidApRange: distance first,
@@ -417,15 +418,14 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             # source and the npc its destination. Failing it is
             # treated exactly like being out of range: chase.
             # collision None is boot-edge only (§60).
-            if collision is not None and not has_line_of_sight(
-                    collision, npc.level, px, pz,
-                    npc.cur_x, npc.cur_z, 1, 1, size, size,
+            if collision is not None and not rays.has_line_of_sight(
+                    CoordGrid.from_coords(px, pz, session.cur_level), npc.coords, 1, 1, size, size,
                     extra_flag=BLOCK_PLAYERS):
-                _npc_chase_step(server, session, npc, tick)
+                _npc_chase_step(server, session, npc, tick, steps)
                 continue
         elif not melee_reached(collision, npc.level,
                                npc.cur_x, npc.cur_z, size, px, pz, 1):
-            _npc_chase_step(server, session, npc, tick)
+            _npc_chase_step(server, session, npc, tick, steps)
             continue
         if st.dying_ticks >= 0:
             continue    # no swings at a dying player (Session C)
@@ -440,30 +440,19 @@ _npc_combat_tick = npc_combat_tick
 # chase / escape steps
 # ------------------------------------------------------------------
 
-def _npc_chase_step(server, session, npc, tick):
-    """One naive validated step toward the player (rsmod
-    NpcMovementProcessor: stepFactory.validated per cycle —
-    diagonal, then horizontal, then vertical). Session C: the size
-    parameter flows into the swept-perimeter step validation, and
-    `avoid` keeps the NPC footprint off the player's tile (rsmod
-    parity: players carry BLOCK_NPCS occupancy — engine Player.kt:68
-    — and NPC steps validate with extraFlag=BLOCK_NPCS, api/route
-    StepFactory.kt:165; see step_factory.validated_step)."""
-    if is_npc_frozen(npc, tick):
-        return                  # held by magic — no chase steps
-    collision = server.npc_world.collision
-    if collision is None:
+def _npc_chase_step(server, session, npc, tick, steps):
+    """Advance toward the target while the live registry lacks occupancy flags."""
+    if is_npc_frozen(npc, tick) or npc.collision_strategy is None or server.npc_world.collision is None:
         return
-    step = validated_step(collision, npc.level, npc.cur_x, npc.cur_z,
-                          session.cur_x, session.cur_z,
-                          size=npc.size,
-                          avoid=(session.cur_x, session.cur_z, 1, 1))
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    target = CoordGrid.from_coords(session.cur_x, session.cur_z, npc.level)
+    if npc.coords == target:
+        return
+    step = steps.validated_npc(npc, npc.coords, target, npc.collision_strategy, avoid=target)
+    if step != CoordGrid.NULL:
+        server.npc_world.step_npc(npc, step.x - npc.cur_x, step.z - npc.cur_z)
 
 
-def _npc_step_away(server, npc, tick):
+def _npc_step_away(server, npc, tick, steps):
     """OpenRune NpcInteractionProcessor.stepAwayFromTarget: try one
     random cardinal step.  The movement itself is validated via
     can_travel; if the direction is blocked the NPC stays put and
@@ -472,16 +461,14 @@ def _npc_step_away(server, npc, tick):
         return                  # held by magic — no step-away nudge
     dirs = [(0, -1), (0, 1), (-1, 0), (1, 0)]  # S, N, W, E
     dx, dz = random.choice(dirs)
-    collision = server.npc_world.collision
-    if collision is None:
+    if server.npc_world.collision is None or npc.collision_strategy is None:
         return
-    from engine.routefinder.step_validator import can_travel
-    if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
-                  dx, dz, size=npc.size):
+    target = npc.coords.translate(dx, dz)
+    if steps.validated_npc(npc, npc.coords, target, npc.collision_strategy) != CoordGrid.NULL:
         server.npc_world.step_npc(npc, dx, dz)
 
 
-def _npc_escape_step(server, session, st, npc, tick):
+def _npc_escape_step(server, session, st, npc, tick, steps):
     """rsmod NpcPlayerEscapeModeProcessor: retreat one validated
     step per tick in the quadrant direction away from the player,
     clamped to the spawn +/- NPC_MAX_RANGE box; stand at the box
@@ -504,14 +491,14 @@ def _npc_escape_step(server, session, st, npc, tick):
                  npc.spawn_z + NPC_MAX_RANGE)
     if (dest_x, dest_z) == (npc.cur_x, npc.cur_z):
         return                          # at the leash boundary — stand
-    collision = server.npc_world.collision
-    step = (validated_step(collision, npc.level, npc.cur_x, npc.cur_z,
-                           dest_x, dest_z, size=npc.size,
-                           avoid=(px, pz, 1, 1))
-            if collision is not None else None)
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    step = CoordGrid.NULL
+    if server.npc_world.collision is not None and npc.collision_strategy is not None:
+        step = steps.validated_npc(
+            npc, npc.coords, CoordGrid.from_coords(dest_x, dest_z, npc.level),
+            npc.collision_strategy, avoid=CoordGrid.from_coords(px, pz, npc.level),
+        )
+    if step != CoordGrid.NULL:
+        server.npc_world.step_npc(npc, step.x - npc.cur_x, step.z - npc.cur_z)
         npc.blocked_ticks = 0
     else:
         npc.blocked_ticks += 1

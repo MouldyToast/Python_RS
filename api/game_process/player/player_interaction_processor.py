@@ -7,6 +7,11 @@ from api.player.interact.loc_interactions import LocInteractions
 from api.player.player import Player
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.route.bound_validator import BoundValidator
+from api.route.ray_cast_validator import RayCastValidator
+from engine.interact.interactions import Interactions
+from engine.interact.interaction_step import InteractionStep
+from engine.interact.interaction_target import InteractionTarget
+from engine.routefinder.flag.collision_flag import BLOCK_PLAYERS
 from engine.events.event_bus import EventBus
 from engine.game.interact.interaction import InteractionLocOp
 from engine.game.loc.bound_loc_info import BoundLocInfo
@@ -18,13 +23,37 @@ from engine.module.injector import inject
 class PlayerInteractionProcessor:
     MAX_MULTI_DEPTH = 8
 
-    def __init__(self, event_bus: EventBus, bound_validator: BoundValidator, loc_interactions: LocInteractions,
+    def __init__(self, event_bus: EventBus, bound_validator: BoundValidator,
+                 ray_cast_validator: RayCastValidator, loc_interactions: LocInteractions,
                  protected_access: ProtectedAccessLauncher, map_loader: GameMapLoader):
         self.event_bus = event_bus
         self.bound_validator = bound_validator
+        self.ray_cast_validator = ray_cast_validator
         self.loc_interactions = loc_interactions
         self.protected_access = protected_access
         self.map_loader = map_loader
+
+    def pre_movement_step(self, player: Player, interaction: InteractionLocOp) -> InteractionStep:
+        return Interactions.early_step(
+            InteractionTarget.Static, interaction.has_op_trigger, self.is_within_op_range(player, interaction),
+            interaction.has_ap_trigger, self.is_within_ap_range(player, interaction),
+        )
+
+    def post_movement_step(self, player: Player, interaction: InteractionLocOp) -> InteractionStep:
+        return Interactions.late_step(
+            InteractionTarget.Static, player.has_moved_this_cycle,
+            interaction.has_op_trigger, self.is_within_op_range(player, interaction),
+            interaction.has_ap_trigger, self.is_within_ap_range(player, interaction),
+        )
+
+    def is_within_ap_range(self, player: Player, interaction: InteractionLocOp) -> bool:
+        target = interaction.target
+        width, length = target.adjusted_width, target.adjusted_length
+        if not player.is_within_distance(target.coords, interaction.ap_range, width, length):
+            return False
+        return self.ray_cast_validator.has_line_of_sight(
+            player.coords, target.coords, dest_width=width, dest_length=length, extra_flag=BLOCK_PLAYERS,
+        )
 
     def is_within_op_range(self, player: Player, interaction: InteractionLocOp) -> bool:
         return (self.bound_validator.collides(player.avatar, interaction.target)

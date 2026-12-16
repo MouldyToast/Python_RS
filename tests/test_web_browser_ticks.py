@@ -17,7 +17,7 @@ from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _
 from net.social_codecs import game_message
 from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks, visible_browser_obj, visible_ground_items
 from net.input_codecs import decode_set_heading
 from net.native_client_r243 import NativeClientR243

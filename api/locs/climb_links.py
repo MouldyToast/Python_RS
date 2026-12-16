@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.instances.instance_region import in_instance_area
-from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, GROUND_DECOR, LOC
 from engine.routefinder.reach_strategy import reached
 
 UP, DOWN = 1, -1

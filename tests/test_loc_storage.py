@@ -21,10 +21,11 @@ from engine.map.square.map_square_key import MapSquareKey
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
 from engine.module.injector import Injector
-from engine.routefinder.collision_flags import (
-    BLOCK_WALK, LOC, ROOF, TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, WALL_WEST,
+from engine.map.map_loader import TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS
+from engine.routefinder.flag.collision_flag import (
+    BLOCK_WALK, LOC, ROOF, WALL_WEST,
 )
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 
 
@@ -188,7 +189,7 @@ class LocStorageTest(TestCase):
 
     def test_collision_footprints_and_removing_from_an_absent_zone(self):
         from engine.game.map.collision.collision_flag_map_extensions import add_loc, remove_loc
-        from engine.routefinder.collision_flags import LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
+        from engine.routefinder.flag.collision_flag import LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
 
         tile = CoordGrid.from_coords(3207, 3207, 3)
         loc_type = ObjectServerType(42, width=3, length=2, break_route_finding=True)

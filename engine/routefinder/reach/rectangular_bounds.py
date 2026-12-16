@@ -1,5 +1,5 @@
 """Overlap and shared-edge checks for tile rectangles."""
-from engine.routefinder.collision_flags import WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST
+from engine.routefinder.flag.collision_flag import WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST
 from engine.routefinder.flag.block_access_flag import BlockAccessFlag
 
 

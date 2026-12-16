@@ -17,6 +17,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.npc_world = SimpleNamespace(npcs={17: self.npc}, collision=None)
         self.npc_world.get = self.npc_world.npcs.get
         self.server = SimpleNamespace(npc_world=self.npc_world)
+        self.steps = Mock()
         self.defs = SimpleNamespace(attackrate=4, retreat_hp=0, attack_range=1)
         self.npc_combat = SimpleNamespace(get=lambda _: self.defs)
         self.first = self.make_player(1)
@@ -32,7 +33,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
 
     def advance_attack(self, player, tick):
         combat_nvp.npc_combat_tick(
-            self.server, None, self.npc_combat, player, player.combat, tick,
+            self.server, None, self.npc_combat, player, player.combat, tick, self.steps, Mock(),
         )
 
     def advance_retaliation(self, player, tick):
@@ -89,7 +90,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
             escape.assert_not_called()
             self.advance_attack(self.second, 100)
             escape.assert_called_once_with(
-                self.server, self.second, self.second.combat, self.npc, 100,
+                self.server, self.second, self.second.combat, self.npc, 100, self.steps,
             )
 
         combat_nvp.disengage_on_logout(self.npc_world, self.first)

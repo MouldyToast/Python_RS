@@ -9,7 +9,7 @@ from api.instances.instance_region import in_instance_area
 from api.instances.world_entity_scene import WorldEntityScene
 from api.player_output.output import _flush_varps
 from api.sailing.boat_movement import tick_boat
-from engine.routefinder.collision_flags import BLOCK_WALK, LOC
+from engine.routefinder.flag.collision_flag import BLOCK_WALK, LOC
 
 logger = logging.getLogger("rsprox.sailing.boat_manager")
 

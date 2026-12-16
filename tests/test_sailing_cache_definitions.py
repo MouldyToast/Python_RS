@@ -401,7 +401,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             _place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
         )
         from engine.map.map_loader import GameMapLoader
-        from engine.routefinder.collision_flags import LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
+        from engine.routefinder.flag.collision_flag import LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
         from net.zone_codecs import build_loc_add_change
 
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
@@ -487,7 +487,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         from api.repo.region.region_repository import RegionRepository
         from api.sailing.boat_scene import alloc_boat_instance, instance_coord
         from engine.map.map_loader import GameMapLoader
-        from engine.routefinder.collision_flags import LOC
+        from engine.routefinder.flag.collision_flag import LOC
         from net.zone_codecs import build_loc_add_change
 
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

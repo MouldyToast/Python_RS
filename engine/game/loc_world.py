@@ -129,7 +129,7 @@ def _lookup_loc(loc_world, x, z, level, loc_id=None):
 
 def _infer_wall_angle(collision, x, z, level):
     """Infer wall angle from collision flags. Fallback when the placement index misses."""
-    from engine.routefinder.collision_flags import WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST
+    from engine.routefinder.flag.collision_flag import WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST
     flags = collision.get(x, z, level)
     if flags & WALL_WEST:  return LocAngle.West.id
     if flags & WALL_NORTH: return LocAngle.North.id

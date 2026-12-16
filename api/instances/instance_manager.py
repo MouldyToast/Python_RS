@@ -6,6 +6,7 @@ from api.instances.region.instance_placement import InstancePlacement
 from api.repo.region.region_repository import RegionRepository
 from api.npc.combat_npc_defs import NpcCombatDefs
 from api.player.player import Player
+from api.route.step_factory import StepFactory
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
 from engine.game.map_clock import MapClock
@@ -124,7 +125,7 @@ class InstanceManager:
     def __init__(self, region_repo: RegionRepository, players: dict[int, Player],
                  event_bus: EventBus, world_clock: MapClock,
                  npc_world: NpcWorld, npc_combat: NpcCombatDefs, loc_world: LocWorld,
-                 mes=_default_mes, do_telejump=_default_telejump,
+                 step_factory: StepFactory, mes=_default_mes, do_telejump=_default_telejump,
                  take_fee=_default_take_fee,
                  give_coins=_default_give_coins):
         self._take_fee = take_fee
@@ -134,6 +135,7 @@ class InstanceManager:
         self.event_bus = event_bus
         self.world_clock = world_clock
         self.npc_world = npc_world
+        self.step_factory = step_factory
         self.npc_combat = npc_combat
         self.loc_world = loc_world
         self._mes = mes

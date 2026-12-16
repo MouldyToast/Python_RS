@@ -1,15 +1,8 @@
 # OpenRune-Server: engine/routefinder/src/main/kotlin/org/rsmod/routefinder/StepValidator.kt
-"""
-Step validator — exact port of rsmod StepValidator.kt (Session C: full
-size parameter; the size-1 branches are byte-for-byte the pre-Session-C
-behavior).
-
-canTravel dispatches on the step direction to a per-direction isBlocked*
-function; each one checks every collision tile swept by moving a
-size x size footprint one step (rsmod engine/routefinder/StepValidator.kt,
-CollisionStrategy.Normal: canMove(flag, block) = (flag & block) == 0).
-"""
-from engine.routefinder.collision_flags import (
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
+from engine.routefinder.collision.collision_strategy import CollisionStrategy
+from engine.routefinder.flag.collision_flag import (
+    route_blocker,
     BLOCK_WEST, BLOCK_EAST, BLOCK_SOUTH, BLOCK_NORTH,
     BLOCK_SOUTH_WEST, BLOCK_SOUTH_EAST, BLOCK_NORTH_WEST, BLOCK_NORTH_EAST,
     BLOCK_NORTH_AND_SOUTH_EAST, BLOCK_NORTH_AND_SOUTH_WEST,
@@ -17,34 +10,36 @@ from engine.routefinder.collision_flags import (
 )
 
 
-def can_travel(collision, level, x, z, offset_x, offset_z, size=1,
-               extra_flag=0):
-    """
-    Check if a size x size entity at south-west corner (x,z) can move by
-    (offset_x, offset_z). Returns True if the step is allowed.
-    Exact port of rsmod StepValidator.canTravel (Normal strategy).
-    """
-    def can_move(tx, tz, block_flag):
-        tile_flag = collision.get(tx, tz, level)
-        return (tile_flag & (block_flag | extra_flag)) == 0
+class StepValidator:
+    def __init__(self, flags: CollisionFlagMap, *, use_route_blocker_flags: bool = False):
+        self._flags = flags
+        self._route_blockers = use_route_blocker_flags
 
-    if offset_x == 0 and offset_z == -1:  # south
-        return not _blocked_south(can_move, x, z, size)
-    elif offset_x == 0 and offset_z == 1:  # north
-        return not _blocked_north(can_move, x, z, size)
-    elif offset_x == -1 and offset_z == 0:  # west
-        return not _blocked_west(can_move, x, z, size)
-    elif offset_x == 1 and offset_z == 0:  # east
-        return not _blocked_east(can_move, x, z, size)
-    elif offset_x == -1 and offset_z == -1:  # south-west
-        return not _blocked_south_west(can_move, x, z, size)
-    elif offset_x == -1 and offset_z == 1:  # north-west
-        return not _blocked_north_west(can_move, x, z, size)
-    elif offset_x == 1 and offset_z == -1:  # south-east
-        return not _blocked_south_east(can_move, x, z, size)
-    elif offset_x == 1 and offset_z == 1:  # north-east
-        return not _blocked_north_east(can_move, x, z, size)
-    return False
+    def can_travel(self, level: int, x: int, z: int, offset_x: int, offset_z: int,
+                   size: int = 1, extra_flag: int = 0,
+                   collision: CollisionStrategy = CollisionStrategy.Normal) -> bool:
+        def can_move(tx, tz, block_flag):
+            if self._route_blockers:
+                block_flag = route_blocker(block_flag)
+            return collision.can_move(self._flags.get(tx, tz, level), block_flag | extra_flag)
+
+        if offset_x == 0 and offset_z == -1:  # south
+            return not _blocked_south(can_move, x, z, size)
+        elif offset_x == 0 and offset_z == 1:  # north
+            return not _blocked_north(can_move, x, z, size)
+        elif offset_x == -1 and offset_z == 0:  # west
+            return not _blocked_west(can_move, x, z, size)
+        elif offset_x == 1 and offset_z == 0:  # east
+            return not _blocked_east(can_move, x, z, size)
+        elif offset_x == -1 and offset_z == -1:  # south-west
+            return not _blocked_south_west(can_move, x, z, size)
+        elif offset_x == -1 and offset_z == 1:  # north-west
+            return not _blocked_north_west(can_move, x, z, size)
+        elif offset_x == 1 and offset_z == -1:  # south-east
+            return not _blocked_south_east(can_move, x, z, size)
+        elif offset_x == 1 and offset_z == 1:  # north-east
+            return not _blocked_north_east(can_move, x, z, size)
+        raise ValueError(f"Invalid step tile offset: {offset_x}, {offset_z}")
 
 
 # Each _blocked_* below transcribes the same-named isBlocked* function

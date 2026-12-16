@@ -223,7 +223,7 @@ class VorkathSpecial:
                         finish(add, explode=True)
                         return
                     add.face_index = self.player.slot_id
-                    _npc_chase_step(self.manager, self.player, add, self._tick())
+                    _npc_chase_step(self.manager, self.player, add, self._tick(), self.manager.step_factory)
                     self.manager.schedule(1, chase)
 
                 self.manager.schedule(1, chase)

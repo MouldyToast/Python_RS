@@ -11,7 +11,7 @@ from api.sailing.charting_tables import ChartType, load_sailing_charting_tables
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 from engine.map.map_loader import GameMapLoader, _tile_at, decode_locs, decode_terrain, load_loc_types
-from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW
+from engine.map.map_loader import LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW
 from web.cache_transport import validate_cache
 
 

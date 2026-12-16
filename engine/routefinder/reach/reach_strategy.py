@@ -1,5 +1,5 @@
 """Reach rules shared by the routefinder and BoundValidator."""
-from engine.routefinder.collision_flags import (
+from engine.routefinder.flag.collision_flag import (
     BLOCK_NORTH, BLOCK_SOUTH, BLOCK_EAST, BLOCK_WEST,
     WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST,
 )

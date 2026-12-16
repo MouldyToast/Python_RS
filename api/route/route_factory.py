@@ -4,7 +4,8 @@ from engine.game.movement.route_request import (
     RouteRequest, RouteRequestCoord, RouteRequestLoc, RouteRequestPathingEntity,
 )
 from engine.map.coord_grid import CoordGrid
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
+from engine.routefinder.collision.collision_strategy import CollisionStrategy
 from engine.routefinder.route import Route
 from engine.routefinder.route_finding import RouteFinding
 
@@ -16,7 +17,8 @@ class RouteFactory:
         self._route_finding = RouteFinding(flags)
 
     def create(self, source: PathingEntityAvatar,
-               request: RouteRequest | CoordGrid | PathingEntityAvatar) -> Route:
+               request: RouteRequest | CoordGrid | PathingEntityAvatar,
+               collision: CollisionStrategy = CollisionStrategy.Normal) -> Route:
         # The standalone BFS allocates its search buffers per call.
         if isinstance(request, (RouteRequestCoord, RouteRequestPathingEntity)):
             request = request.destination
@@ -37,5 +39,5 @@ class RouteFactory:
         return self._route_finding.find_route(
             source.level, source.x, source.z, dest.x, dest.z, src_size=source.size,
             dest_width=width, dest_length=length, loc_shape=shape, loc_angle=angle,
-            block_access_flags=flags,
+            block_access_flags=flags, collision=collision,
         )

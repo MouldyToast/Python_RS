@@ -2281,7 +2281,7 @@ class ToaInstanceScript(InstanceScript):
         """Add LOC collision to a stationary NPC's footprint so
         players path around it instead of walking through."""
         cmap = self.manager.npc_world.collision
-        from engine.routefinder.collision_flags import LOC
+        from engine.routefinder.flag.collision_flag import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
                 cmap.add(npc.cur_x + dx, npc.cur_z + dz, npc.level, LOC)
@@ -2289,7 +2289,7 @@ class ToaInstanceScript(InstanceScript):
     def _clear_npc_collision(self, npc):
         """Remove LOC collision from a stationary NPC's footprint."""
         cmap = self.manager.npc_world.collision
-        from engine.routefinder.collision_flags import LOC
+        from engine.routefinder.flag.collision_flag import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
                 cmap.remove(npc.cur_x + dx, npc.cur_z + dz, npc.level, LOC)

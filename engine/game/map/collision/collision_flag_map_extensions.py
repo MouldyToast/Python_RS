@@ -2,8 +2,8 @@
 """Apply scenery collision to a world using its decoded cache types."""
 from or_cache.types.object_server_type import ObjectServerType
 from engine.game.loc.loc_info import LocInfo
-from engine.routefinder.collision_map import CollisionFlagMap
-from engine.routefinder.collision_flags import (
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
+from engine.routefinder.flag.collision_flag import (
     WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST,
     WALL_NORTH_WEST, WALL_NORTH_EAST, WALL_SOUTH_WEST, WALL_SOUTH_EAST,
     WALL_NORTH_PROJ_BLOCKER, WALL_SOUTH_PROJ_BLOCKER,

@@ -1,3 +1,4 @@
+# OpenRune-Server: engine/game/src/main/kotlin/org/rsmod/game/entity/Npc.kt (movement restrictions)
 """
 npc_world.py - world NPC registry: spawn loading, wander movement,
 per-tick state used by npc_info.py and interaction_dispatcher.py.
@@ -21,7 +22,7 @@ the protocol terminator so it's never assigned.
 Movement (rsmod NpcMovementProcessor / wander mode, simplified): each
 tick, an idle NPC has a small chance to take one walk step to a random
 adjacent tile, constrained to its spawn wander radius and validated
-against the shared CollisionFlagMap via step_validator.can_travel - the
+against the shared CollisionFlagMap via StepValidator.can_travel - the
 same collision the player pathfinder uses. The step is recorded as
 (moved_dir, WALK) for npc_info to encode that tick.
 
@@ -40,7 +41,9 @@ from engine.game.entity.npc.npc_uid import NpcUid
 from engine.game.entity.npc_avatar import NpcAvatar
 from engine.game.entity.pathing_entity import AvatarCoordinate, PathingEntity, advance_active_coroutine
 from engine.map.coord_grid import CoordGrid
-from engine.routefinder.step_validator import can_travel
+from engine.routefinder.step_validator import StepValidator
+from engine.game.movement.move_restrict import collision_strategy
+from or_cache.types.move_restrict import MoveRestrict
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
 
@@ -119,6 +122,7 @@ class Npc(PathingEntity):
     spawn_z: int
     level: int = field()  # Required spawn argument, stored through PathingEntity.level.
     wander_radius: int = 5
+    move_restrict: MoveRestrict = field(default=MoveRestrict.Normal, kw_only=True)
     movement_locked: bool = False   # stationary boss - no chase, no step-away
     no_face_target: bool = False    # True = combat never face-locks this NPC
                                     # onto a player (stationary bosses like
@@ -226,6 +230,10 @@ class Npc(PathingEntity):
     @property
     def can_process(self) -> bool:
         return self.is_not_delayed and self.is_visible
+
+    @property
+    def collision_strategy(self):
+        return collision_strategy(self.move_restrict)
 
     def __post_init__(self):
         self.coords = CoordGrid.from_coords(self.spawn_x, self.spawn_z, self.level)
@@ -486,6 +494,9 @@ class NpcWorld:
                   spawn_x=x, spawn_z=z, level=level)
         # Apply binary-cache-derived movement data
         npc_type = self.npc_types.get(npc_id)
+        restriction = getattr(npc_type, "move_restrict", -1)
+        if restriction != -1:
+            npc.move_restrict = MoveRestrict(restriction)
         if npc_type is not None and npc_type.stationary:
             npc.wander_radius = 0
         # JSON-captured overrides (from npc_spawns plugin)
@@ -761,14 +772,13 @@ class NpcWorld:
         if (abs(nx - npc.spawn_x) > npc.wander_radius
                 or abs(nz - npc.spawn_z) > npc.wander_radius):
             return
-        if self.collision is not None:
-            # Session C rev3: the size parameter (rsmod StepValidator's
-            # swept-perimeter checks) unlocks multi-tile wander - the
-            # old size != 1 stationary guard is gone.
-            if not can_travel(self.collision, npc.level,
-                              npc.cur_x, npc.cur_z, dx, dz,
-                              size=npc.size):
-                return
+        strategy = npc.collision_strategy
+        if strategy is None or npc.movement_locked:
+            return
+        if self.collision is not None and not StepValidator(self.collision).can_travel(
+            npc.level, npc.cur_x, npc.cur_z, dx, dz, size=npc.size, collision=strategy,
+        ):
+            return
         npc.cur_x, npc.cur_z = nx, nz
         npc.moved = MOVE_WALK
         npc.move_dir = DIR_OPCODE[(dx, dz)]

@@ -10,7 +10,7 @@ from engine.game.movement.route_request import RouteRequest
 from engine.map.coord_grid import CoordGrid
 from engine.map.util.bounds import Bounds
 from engine.map.zone.zone_key import ZoneKey
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision.collision_flag_map import CollisionFlagMap
 from engine.utils_bits.bits import int32
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 

@@ -10,7 +10,7 @@ from or_cache.types.object_server_type import ObjectServerType
 from engine.map.zone.zone_key import ZoneKey
 from engine.game.map_clock import MapClock
 from api.cache.cache_store import ArchiveIndex
-from engine.routefinder.collision_flags import LOC
+from engine.routefinder.flag.collision_flag import LOC
 from engine.map.map_loader import GameMapLoader
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from game_server import GameServer
