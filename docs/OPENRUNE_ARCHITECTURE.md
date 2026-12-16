@@ -4,7 +4,19 @@
 
 This is the sole plan and session handover. Work only on `rev243_testing`. Never push this migration to main, including where repository defaults say otherwise. Preserve working gameplay, current data and readers. Defer gameplay data migration, individual weapons, new features, balance, assets, rendering and unrelated development until architecture sign-off.
 
-Start each session by reading this file and applicable AGENTS.md files. Check the branch, working tree, recent commits, remote changes and pinned upstream. Verify the implementation behind each claim and correct stale guidance. Continue at the earliest open dependency. Implement and verify changes in runnable stages. An audit alone cannot close a task.
+**Continuation does not imply permission to advance.** At every “continue”, including within a session, recheck the active task and its prerequisites against both repositories. Prior conversations, commits, pushes and passing tests cannot establish parity. Correct drift before migrating more consumers. Keep the server runnable between changes.
+
+### Session startup and resumption
+
+- [ ] Read this entire plan and applicable `AGENTS.md` files. Repeat after a context reset. Use repository evidence to recover the work.
+- [ ] Confirm `rev243_testing`, inspect the working tree, recent commits and remote head, and verify the pinned OpenRune checkout. Review changes since the commit carrying this plan. Preserve concurrent work.
+- [ ] Verify Current State, Next Immediate Task, open differences, temporary mechanisms and outstanding tests against the code. Correct stale guidance. Select the earliest unresolved dependency.
+
+### Before each implementation
+
+- [ ] Trace the OpenRune entry point through discovery, registration, construction, injection, lifetime, callers, state changes, processing phases, cancellation and cleanup. Trace the same path in Python_RS, including indirect consumers. Identify the files, symbols, owners and observable order that must match.
+- [ ] Check every required contract and service. If one is missing or temporary, put the prerequisite ahead of its dependants in this plan and implement it first. Preserve the displaced task and its acceptance checks. Update callers needed to exercise the restored contract.
+- [ ] Choose a focused regression and a normal entry point that can expose the difference. Use the stage completion checklist below before advancing.
 
 ## Mandatory Architectural Parity
 
@@ -54,7 +66,16 @@ engine/coroutine/game_coroutine.py holds typed suspensions. engine/game/entity/p
 
 ## Next Immediate Task
 
-**A1 · Migrate the bank tutorial overlay (664).** Trace upstream BankOpenScript and BankTutorialScript.begin/selectTutorial through PlayerInterfaceExtensions, InterfaceEvents, ProtectedAccess.pauseButton, ProtectedAccessLauncher.launchBeside, ResumePauseButtonHandler and the queued UI close phase. Compare content/interfaces/bank/{bank,bank_tutorial}, api/player_output/{dialogs,interfaces,ui_api}, api/player/protect, api/net/rsprot/handlers, engine/game/entity/pathing_entity.py and net/browser_widget_actions.py. The tutorial opens a bank main modal and screenhighlight overlay. Track the overlay and masks, allow page navigation on Op1 sub 9 while suspended, and resume only on enabled 664:9 sub -1. Verify page bounds, Finish, X, Esc, movement, disconnect and replay. Ensure the bank reopens once with inventory actions and tab state intact. Exercise two isolated banks through encoded packets in tests/test_bank_tutorial.py and tests/test_protocol_interfaces.py.
+**A1 is open. Revalidate service contracts before migrating another consumer.** Start at `game_server.py` and trace script construction through `server/app/game_server_module.py`, `server/app/modules/game_module.py`, `server/shared/loader/plugin_script_loader.py` and `engine/plugin/scripts/script_context.py`. Compare OpenRune `GameServer.loadScripts`, `GameModule`, `ParserModule`, `ServiceModule`, `PluginScriptLoader` and `ScriptContext`. Check the A1 bindings below, including dependencies of suspended actions against `ProtectedAccessContextFactory`. Correct missing prerequisites at their owning layer. Prove construction before startup, service isolation and registration counts in two worlds using the startup checks, `tests/test_script_context.py` and `tests/test_api_plugin_discovery.py`.
+
+**Prerequisites for the bank tutorial, in dependency order.** Resolve earlier API and injection requirements first. Restore the specific B1, B2 and C1 dependencies below without marking those wider stages complete.
+
+1. **Entity and coroutine lifecycle.** Compare `GameCoroutine`, `GameCoroutineSuspension`, resume conditions and `PathingEntity` with `engine/coroutine/game_coroutine.py` and `engine/game/entity/pathing_entity.py`. Verify entity ownership, typed and predicate suspension, delayed tick advancement, replacement, cancellation and logout. A side action launched beside a suspended action must preserve the original action and delay.
+2. **Interface ownership and close order.** Trace `UserInterfaceMap` and `PlayerMainProcess` against `api/player_output/interfaces.py`, `api/player_output/ui_api.py` and `engine/process/player_main_process.py`. Verify modal and overlay mounts, component permissions and queued closure after coroutine advancement and face refresh, before modal closure and engine queues. Check replacement and duplicate close requests.
+3. **Protected access and input.** Compare `ProtectedAccessLauncher`, `ProtectedAccess.pauseButton`, `MessageConsumerProvider`, `InterfaceEvents` and `ResumePauseButtonHandler` with `api/player/protect/`, `api/player_output/dialogs.py`, `api/net/rsprot/handlers/` and `net/browser_widget_actions.py`. Check launch, launchBeside and launchLenient. OpenRune queues the enabled modal or overlay target **before** resuming. Python currently checks only modals in the new handler and closes chat in `_chat_reply` cleanup. Prove the order through encoded input and the player tick. Reject stale, disabled and replayed replies.
+4. **Recheck existing consumers.** Exercise ToA, skill menus, chat and confirmations through their normal entry points. Compare registration, ownership, timing and cleanup again. Record remaining gaps under their owning stages. Do not extend a temporary callback path to new consumers.
+
+**Blocked until the prerequisites above pass · Bank tutorial overlay (664).** Trace upstream BankOpenScript and BankTutorialScript.begin/selectTutorial through PlayerInterfaceExtensions, InterfaceEvents, ProtectedAccess.pauseButton, ProtectedAccessLauncher.launchBeside, ResumePauseButtonHandler and the queued UI close phase. Compare content/interfaces/bank/{bank,bank_tutorial}, api/player_output/{dialogs,interfaces,ui_api}, api/player/protect, api/net/rsprot/handlers, engine/game/entity/pathing_entity.py and net/browser_widget_actions.py. The tutorial opens a bank main modal and screenhighlight overlay. Track the overlay and masks, allow page navigation on Op1 sub 9 while suspended, and resume only on enabled 664:9 sub -1. Verify page bounds, Finish, X, Esc, movement, disconnect and replay. Ensure the bank reopens once with inventory actions and tab state intact. Exercise two isolated banks through encoded packets in tests/test_bank_tutorial.py and tests/test_protocol_interfaces.py.
 
 Then migrate content/skills/construction/construction.py (212, 458), rooms/portal_nexus.py (17) and api/sailing/boat_lifecycle.py (934). Trace cache-defined permissions for room selection, furniture slots, nexus rows, boat selection and friend boarding. Remove _PURPOSE_CALLBACKS world captures. Locate all consumers with `git grep -nE 'PAUSEBUTTON_HANDLERS|register_pausebutton_handler|handle_resume_pausebutton' -- '*.py'`. Require current player, mounted target and event checks through both clients before deleting the remaining global fallback.
 
@@ -63,6 +84,8 @@ Continue through skills, commands and remaining content. Locate remaining consum
 ## Remaining Ordered Work
 
 Work in order, resolving discovered prerequisites before dependants. Recheck each slice against upstream after testing.
+
+Establish API contracts and ownership, then injection and composition, then discovery, registration and events. Follow with engine and world lifecycle, networking and sessions, remaining API systems, content integration and final verification. If an earlier task requires a later primitive, trace and restore that specific prerequisite before resuming the task.
 
 - **A0, ongoing inventory control.** Expand each group above as touched, mapping callers, binding, lifetime, counterpart and test. Keep tests/test_architecture.py strict. Delete resolved exceptions, never accept new ones. Trace dynamic lookups and callbacks separately.
 - **A1, remaining service contracts.** Compare api/death and death-plugin, api/drop-table and drop-table-plugin, api/bosses/runtime/EncounterRegistry, content/drops DropsModule, NpcDropTableKillHook, LootDelivery and PetRewards. Finish typed scopes, provider sets, area and random services, repository, receive hooks, loot events and tracker. Verify no service lookup or duplicate delivery, including pet, suppression, extras, empty rolls, death charge, instance drops and slot reuse.
@@ -191,12 +214,25 @@ python -m unittest discover -s tests
 git diff --check
 ```
 
-Inspect remote changes again before publishing. Commit related verified changes with this document. Push only to rev243_testing without overwriting concurrent work. Verify the remote SHA. Leave no completed implementation uncommitted or unpushed.
+### Post-implementation comparison and stage completion
+
+Apply these checks to each stage, including work resumed from an earlier commit. Reuse the checklist. Record evidence for open work in the relevant sections and completed work in the commit message.
+
+- [ ] Exercise the normal entry point and focused architectural and behavioural regressions. Check startup, service isolation, registration counts, lifecycle and execution order where affected. Distinguish automated, simulated and live checks. Record failures, skips and outstanding in-game verification.
+- [ ] After testing, reopen the pinned OpenRune sources and retrace both paths. Compare module placement, symbols, ownership, dependency direction, bindings, lifetimes, event order, cancellation and cleanup. Inspect existing consumers for drift, including code outside the diff. Explain any unavoidable language difference.
+- [ ] Confirm all prerequisites and acceptance checks for the stage pass. Remove its superseded implementations, temporary bridges and redundant dependencies. If a difference or required check remains, keep the stage open and name the first unresolved prerequisite. Fix it and repeat the comparison before advancing.
+- [ ] Refresh this plan with the change. Inspect remote changes again, commit related work together, push only to `rev243_testing` without overwriting concurrent work and verify the remote SHA and changed files. Publish verified, runnable partial work with its unfinished scope clearly recorded. Leave no completed implementation uncommitted or unpushed.
 
 ## Session Continuity Requirements
 
 After each stage and before ending each session, refresh current state, reference commits, exact next task, files, owners, dependencies, acceptance checks, regressions, skips and in-game gaps. Remove finished tasks and obsolete guidance. Retain standing instructions and every open discrepancy and bridge. Use Git for history. No separate handover is needed.
 
+Read the resulting Next Immediate Task as a fresh session would. Check that its first action is unblocked, every known prerequisite precedes its consumers, and the files, upstream symbols and checks are sufficient to resume without chat history. If the task is blocked, put the blocking work first.
+
 ## Final Completion Criteria
 
 Every server module must match its verified upstream structure, naming, boundaries, injection, lifecycle, registration, event order, ownership and behaviour. Remove all temporary and superseded paths. Resolve every discrepancy except inherent language differences. Require the full suite, startup, isolation and end-to-end verification on both transports. A developer familiar with OpenRune must be able to navigate the same execution flow. Only then resume gameplay data migration as a separate stage.
+
+### After verified parity, before integration into main
+
+On `rev243_testing`, remove the entire marked temporary OpenRune block from the root `AGENTS.md`, preserving all unrelated instructions and concurrent edits. Check the proposed integration diff for leftover restoration-only directives. Retire active migration instructions in this plan and retain the verified references and final evidence. Commit and verify that cleanup on `rev243_testing`. Removing the override does not authorize a push or merge to `main`. Integration is a separate decision.
