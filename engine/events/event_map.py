@@ -1,10 +1,11 @@
 from functools import partial
-from inspect import getmodule
+from inspect import getmodule, unwrap
 
 
 def handler_module(action):
+    action = unwrap(action)
     while isinstance(action, partial):
-        action = action.func
+        action = unwrap(action.func)
     return getmodule(action)
 
 

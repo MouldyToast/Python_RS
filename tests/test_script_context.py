@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from api.cheat.commands import CommandScript
 from api.net.rsprot.handlers.client_cheat_handler import ClientCheatHandler
 from api.script.script_event_extensions import on_command
-from api.script_advanced.engine_queue_script_event_extensions import on_engine_queue
+from api.script_advanced.engine_queue_script_event_extensions import on_change_stat
 from engine.events.event_bus import EventBus
 from engine.game.cheat.cheat_command_map import CheatCommandMap
 from engine.game.cheat.cheat_handler import CheatHandler
@@ -48,10 +48,10 @@ class ScriptContextTests(TestCase):
         first, second = graph(), graph()
         context = first.get(ScriptContext)
         cache = context.engine_queue_cache
-        kind = EngineQueueType.Area
+        kind = EngineQueueType.ChangeStat
         labelled = lambda **kw: None
-        on_engine_queue(context, kind, labelled, label=0)
-        on_engine_queue(context, kind, labelled)
+        on_change_stat(context, labelled, stat=0)
+        on_change_stat(context, labelled)
         queue = NS(type=kind.value, label=0)
         self.assertTrue(cache.has_label_script(queue))
         self.assertTrue(cache.has_default_script(queue))
@@ -59,7 +59,7 @@ class ScriptContextTests(TestCase):
         self.assertFalse(second.get(EngineQueueCache).has_label_script(queue))
         self.assertFalse(second.get(EngineQueueCache).has_default_script(queue))
         with self.assertRaises(ValueError):
-            on_engine_queue(context, kind, labelled, label=0)
+            on_change_stat(context, labelled, stat=0)
         import sys
         self.assertEqual(cache.remove_by_loader(sys.modules[__name__]), 2)
         self.assertFalse(cache.has_script(kind))

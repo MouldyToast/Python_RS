@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from api.player.player import Player
 from api.player.events.engine_queue_events import EngineQueueEvents
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
-from api.script_advanced.engine_queue_script_event_extensions import on_engine_queue
+from api.script_advanced.engine_queue_script_event_extensions import on_change_stat
 from engine.events.event import KeyedEvent, SuspendEvent, UnboundEvent
 from engine.events.event_bus import EventBus
 from engine.events.event_id_map import KeyedEventMap, SuspendEventMap
@@ -113,7 +113,7 @@ class EventBusTests(TestCase):
     def test_unload_and_reregister_default_and_label_zero(self):
         context = graph().get(ScriptContext)
         bus, cache = context.event_bus, context.engine_queue_cache
-        kind = EngineQueueType.Area
+        kind = EngineQueueType.ChangeStat
         seen = []
         loader = sys.modules[__name__]
 
@@ -121,8 +121,8 @@ class EventBusTests(TestCase):
             seen.append((label, receiver, event))
 
         def register():
-            on_engine_queue(context, kind, partial(handle, "default"))
-            on_engine_queue(context, kind, partial(handle, "label"), label=0)
+            on_change_stat(context, partial(handle, "default"))
+            on_change_stat(context, partial(handle, "label"), stat=0)
 
         register()
         bus.subscribe_unbound(Broadcast, seen.append)
