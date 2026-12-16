@@ -41,7 +41,6 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             ),
             gameframe=object(), npc_world=Mock(),
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: []),
-            persistence_registry=PersistenceRegistry(),
         )
         self.enterContext(patch.object(script_dsl, "_resolver", None))
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
@@ -56,7 +55,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             GameServerModule.bind_objects(injector, server)
             GameServerModule.bind_combat(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
-            injector.bind_instance(PersistenceRegistry, server.persistence_registry)
+            server.persistence_registry = injector.get(PersistenceRegistry)
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 14)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 

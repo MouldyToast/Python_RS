@@ -1,33 +1,16 @@
-"""api/account/character/character_repository.py — storage boundary.
+"""One atomic JSON file per normalized character name.
 
-rsmod equivalent: CharacterAccountRepository.kt — minus everything the
-offline single-player case doesn't have (accounts table, password
-hashes, realms, connection pooling). Backend DECIDED (persistence arc,
-2026-07-17): one JSON file per player. Rationale recorded in the arc
-session: single reader/writer, no cross-character queries, the
-segment-shaped Player.to_save_dict() serializes directly, saves stay
-hand-inspectable, and even rsmod's SQLite stores the irregular part
-(varps) as JSON TEXT. Swapping to a sqlite3 mirror later is a
-contained rewrite of THIS file only — nothing above the repository
-knows the backend.
-
-Layout: <save_dir>/<sanitized_username>.json
-  - username is the save key (settled contract); sanitized to a safe
-    filename (lowercased, spaces → _, [a-z0-9_-] kept). OSRS-legal
-    names collide only if they differ by case/spacing — same account
-    in practice.
-  - writes are atomic: dump to <name>.json.tmp then os.replace(), so
-    a crash mid-save leaves the previous save intact, never a torn
-    file.
-
-JSON key coercion (the repository owns it — settled in player.py's
-contract notes): JSON stringifies int dict keys, so load() coerces
-varps back to {int: int}. The other maps are immune: stats/worn are
-row LISTS, obj_charges and saved_autocast keys are already strings.
+A repository owns a standalone save directory. It indexes numeric identities
+once, including persisted IDs from earlier boots. New and legacy accounts
+acquire an ID in memory and persist it on their first successful save.
+JSON stringifies integer varp keys, so load converts them back to integers.
 """
 
 import json
 import os
+from pathlib import Path
+
+from api.account.character.character_data import CharacterAccountLoginSegment
 
 _SAFE_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_-")
 
@@ -46,6 +29,53 @@ class CharacterRepository:
 
     def __init__(self, save_dir):
         self.save_dir = save_dir
+        self._character_ids: dict[str, int] = {}
+        self._allocated: set[int] | None = None
+        self._next_id = 1
+
+    def _index_character_ids(self):
+        """Read existing allocations once per standalone save directory owner."""
+        owners = {}
+        for path in Path(self.save_dir).glob("*.json"):
+            try:
+                with path.open() as source:
+                    data = json.load(source)
+            except (OSError, ValueError):
+                # A broken save still fails on its own normal load.
+                continue
+            if not isinstance(data, dict) or "character_id" not in data:
+                continue
+            number = data["character_id"]
+            if type(number) is not int or not 0 < number <= 0x7FFFFFFF:
+                continue
+            # Quarantine both owners of a duplicate without blocking other accounts.
+            owners[number] = path.stem if number not in owners else None
+        self._character_ids = {key: number for number, key in owners.items() if key is not None}
+        self._allocated = set(owners)
+
+    def account_segment(self, username, save_dict) -> CharacterAccountLoginSegment:
+        """Reserve an ID for new and legacy characters until the normal atomic save."""
+        key = _sanitize(username)
+        if self._allocated is None:
+            self._index_character_ids()
+        number = self._character_ids.get(key)
+        if save_dict is not None:
+            if "character_id" in save_dict:
+                stored = save_dict["character_id"]
+                if type(stored) is not int or stored != number:
+                    raise ValueError("Invalid or changed saved character ID")
+            saved_name = save_dict.get("username")
+            if isinstance(saved_name, str) and saved_name and _sanitize(saved_name) == key:
+                username = saved_name
+        if number is None:
+            while self._next_id in self._allocated:
+                self._next_id += 1
+            if self._next_id > 0x7FFFFFFF:
+                raise OverflowError("No available character ID")
+            number = self._next_id
+            self._allocated.add(number)
+            self._character_ids[key] = number
+        return CharacterAccountLoginSegment(username, number)
 
     def _path(self, username):
         return os.path.join(self.save_dir, _sanitize(username) + ".json")

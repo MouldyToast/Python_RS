@@ -22,7 +22,6 @@ from api.player.interact.worn_interactions import WornInteractions, WornUnequipO
 
 from api.repo.obj.obj_repository import ObjRepository
 from engine.game.obj_type_decoder import ObjTypeData
-from api.account.character.persistence_registry import PersistenceRegistry
 from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
 from engine.packet_handler_registry import PacketHandlerRegistry
 
@@ -45,7 +44,6 @@ class GameServerModule:
         bindings.bind(GameMapLoader, lambda: server.map_loader)
         GameServerModule.bind_inventory(bindings, server)
         bindings.bind(PacketHandlerRegistry, PacketHandlerRegistry)
-        bindings.bind(PersistenceRegistry, PersistenceRegistry)
         GameServerModule.bind_combat(bindings, server)
         bindings.bind(ClientCheatHandler, ClientCheatHandler)
         bindings.bind(XpModifiers, XpModifiers)

@@ -1,43 +1,31 @@
-"""api/account/loader/account_loader.py — load-or-create at login.
+"""Apply account identity before LOGIN_OK, then gameplay and plugin state.
 
-rsmod equivalent: the AccountLoaderService/pipeline `append` (existing
-character) vs `create` (new character) split — collapsed to the
-offline shape: one repository read, one applier, no async service.
-
-Login flow (persistence_arc_plan_v1.md, Sitting S-C):
-  hook 1 — after combat_system.init_session, BEFORE send_login_packets:
-      loaded = loader.load(session.username)
-      loader.apply_entity(session, loaded)
-    Entity segments (coords/hp/stats/worn/music_mode/autocast/charges)
-    land before send_login_packets so its packet builders read the
-    restored state. The varp segment is deliberately skipped:
-    send_login_packets opens with pv.reset() + the login varp template
-    (UI defaults, music unlocks, clientcode varps, quest template) and
-    would wipe anything applied earlier.
-  hook 2 — AFTER send_login_packets + sync_run_varp_login:
-      loader.apply_varps(session, loaded)
-    Loaded values overwrite the just-applied template in the live
-    PlayerVarps; set_varp's change detection means only the player's
-    diffs from the template are dirtied for the follow-up flush.
-
-New characters: load() returns None, both apply calls no-op, and the
-login defaults stand — init_session containers plus the varp template,
-whose quest_completion_varps block is thereby the new-character varp
-defaults (returning characters overwrite it with their saved diffs).
+The initial rebuild uses the same snapshot as the account identity. Restore
+containers after their defaults exist. Restore varps after login packets set
+the client template, then reconcile the dependent plugin state.
 """
 
 import logging
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.character_repository import CharacterRepository
+from api.account.character.main.character_account_applier import CharacterAccountApplier
+from api.account.character.persistence_registry import PersistenceRegistry
 
 logger = logging.getLogger("rsprox.account")
 
 
 class AccountLoader:
-    def __init__(self, repository, applier=None, persistence_registry=None):
+    def __init__(self, repository: CharacterRepository, applier: CharacterApplier,
+                 account_applier: CharacterAccountApplier, persistence_registry: PersistenceRegistry):
         self.repository = repository
-        self.applier = applier if applier is not None else CharacterApplier()
+        self.account_applier = account_applier
+        self.applier = applier
         self.persistence_registry = persistence_registry
+
+    def apply_account(self, player, username, save_dict):
+        segment = self.repository.account_segment(username, save_dict)
+        self.account_applier.apply(player, segment)
 
     def load(self, username):
         """Save dict for username, or None (new character)."""
@@ -60,8 +48,7 @@ class AccountLoader:
         # segments, still inside hook 1 — BEFORE send_login_packets —
         # so segment state (e.g. SocialState) is restored before the
         # login packet builders / session_login subscribers read it.
-        if self.persistence_registry is not None:
-            self.persistence_registry.load_all(session, save_dict)
+        self.persistence_registry.load_all(session, save_dict)
         if applied:
             logger.info(f"'{getattr(session, 'username', '?')}': applied "
                         f"{', '.join(applied)}")
@@ -72,6 +59,5 @@ class AccountLoader:
         if save_dict is None:
             return False
         applied = self.applier.apply_varps(session, save_dict)
-        if self.persistence_registry is not None:
-            self.persistence_registry.after_varps(session, save_dict)
+        self.persistence_registry.after_varps(session, save_dict)
         return applied

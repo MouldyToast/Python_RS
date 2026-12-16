@@ -22,11 +22,14 @@ torn write can't destroy it.
 
 import logging
 
+from api.account.character.character_repository import CharacterRepository
+from api.account.character.persistence_registry import PersistenceRegistry
+
 logger = logging.getLogger("rsprox.account")
 
 
 class AccountSavingService:
-    def __init__(self, repository, persistence_registry=None):
+    def __init__(self, repository: CharacterRepository, persistence_registry: PersistenceRegistry):
         self.repository = repository
         self.persistence_registry = persistence_registry
 
@@ -45,15 +48,13 @@ class AccountSavingService:
             # a segment may normalize entity state for saving (sailing
             # rewrites aboard instance coords to the dock anchor so the
             # core dict never holds instance space). Safe: save() runs
-            # only at logout/soft-kill — no autosave exists — so the
+            # only at logout or shutdown — no autosave exists — so the
             # session is being torn down. save_all is exception-safe
             # per segment (never breaks the logout drain); merged in
             # alongside the core Group P fields, one top-level key per
             # segment. parse_save_dict ignores unknown keys, so core
             # loading is unaffected.
-            seg_data = {}
-            if self.persistence_registry is not None:
-                seg_data = self.persistence_registry.save_all(session)
+            seg_data = self.persistence_registry.save_all(session)
             d = player.to_save_dict()
             d.update(seg_data)
             baseline = getattr(session, "_login_varp_baseline", None)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.account.character.character_repository import CharacterRepository
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.config import refs
@@ -839,7 +839,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
         repository.save(owner.username, {"varps": owner.varps.varps})
         restored = SimpleNamespace(username="Owner", varps=PlayerVarps(varbits))
-        loader = AccountLoader(repository)
+        loader = account_loader(repository)
         self.assertTrue(loader.apply_varps(restored, loader.load(restored.username)))
         for slot, expected, hp in ((2, other, 11), (1, original, 20)):
             board(restored, slot)

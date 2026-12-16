@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry, PersistenceSegment
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.sailing.sailing_state import (
     BoatLocation, get_sailing_state, _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
 )
@@ -30,7 +30,7 @@ class SailingPersistenceTests(unittest.TestCase):
         self.registry = PersistenceRegistry()
         self.segment = flow.SailingPersistence()
         self.registry.register(self.segment)
-        self.loader = AccountLoader(None, persistence_registry=self.registry)
+        self.loader = account_loader(None, persistence_registry=self.registry)
         self.saved_varps = {self.owners[0]: 1, self.owners[1]: 1,
                             self.types[1]: 1, VB_LAST_PERSONAL_BOAT: 2}
 

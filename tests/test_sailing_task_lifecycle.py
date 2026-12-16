@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
 from api.sailing.cargo import INV_CARGO_HOLD
@@ -521,7 +521,7 @@ class TaskLifecycleTests(unittest.TestCase):
         get_inv(player, INV_CARGO_HOLD[1])[0] = (task.cargo_item_id, 1)
         snapshot = player.to_save_dict()
         session = SimpleNamespace(username="Courier", player_info_state=Mock(), invs={}, varps=PlayerVarps(store))
-        loader = AccountLoader(None)
+        loader = account_loader(None)
         loader.apply_entity(session, snapshot)
         loader.apply_varps(session, snapshot)
         bus = EventBus()

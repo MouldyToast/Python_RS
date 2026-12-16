@@ -7,6 +7,7 @@ import logging
 from collections import deque
 
 from engine.game.map_clock import MapClock
+from engine.game.entity.player_list import PlayerList
 
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
@@ -345,39 +346,20 @@ class PlayerLoginProcess:
         self._next_index = 1
         self._pending_logins = deque()
 
-    def allocate_player_index(self) -> int:
-        idx = self._next_index
-        self._next_index += 1
-        if self._next_index > 2047:
-            self._next_index = 1
-        return idx
+    def is_online(self, user_id: int) -> bool:
+        # Include pending admission and logout until the final save completes.
+        return any(session.player.user_id == user_id for session in self._players.values())
 
-    async def add_player(self, session):  # session: game_server.PlayerSession
-        """Add a player and send initial game data."""
-        # Soft-kill any existing session for the same username.
-        # DON'T close the writer — that sends a TCP RST which makes
-        # the client think the server died and kills the reconnect too.
-        # Routed through the logout process (Phase 3): logged_in goes
-        # False immediately (tick loop skips it, its read loop exits
-        # naturally); players-dict removal + registry unregister happen
-        # during the cycle’s player logout phase.
-        for idx, existing in list(self._players.items()):
-            if existing.username == session.username and idx != session.slot_id:
-                logger.info(
-                    f"Soft-killing session for '{existing.username}' "
-                    f"(index={idx}) — replaced by index={session.slot_id}"
-                )
-                self.logout_process.queue_logout(existing)
-                # Persistence (arc S-C): save the replaced session NOW
-                # so this login's load (hook 1 below) reads its final
-                # state — the drain save at next preTick would land
-                # after the load. Drain saves it again identically
-                # (session inert once logged_in=False). fully_ready
-                # guard as in the drain: never save a default entity.
-                svc = getattr(self.logout_process, "saving_service", None)
-                if svc is not None and existing.fully_ready:
-                    svc.save(existing)
+    def allocate_player_index(self) -> int | None:
+        for _ in range(PlayerList.CAPACITY - 1):
+            idx = self._next_index
+            self._next_index = 1 if idx + 1 == PlayerList.CAPACITY else idx + 1
+            if idx not in self._players:
+                return idx
+        return None
 
+    async def add_player(self, session, loaded_save=None):
+        """Prepare the authenticated session using the same snapshot as LOGIN_OK."""
         self._players[session.slot_id] = session
         logger.info(
             f"Player '{session.username}' added at index {session.slot_id} "
@@ -385,15 +367,7 @@ class PlayerLoginProcess:
             f"fully_ready={session.fully_ready})"
         )
 
-        # Persistence (arc S-C fix): load BEFORE the rebuild — the
-        # rebuild embeds the player's absolute position in the GPI
-        # init block and sets cur/spawn/build_center, so a restored
-        # position must be known HERE. Entity segments still apply at
-        # hook 1 (after init_session builds the default containers);
-        # this early read only decides the map center + login coords.
-        loaded_save = None
-        if self.account_loader is not None:
-            loaded_save = self.account_loader.load(session.username)
+        # The rebuild needs coordinates before the container and varp appliers run.
         session.login_is_new = loaded_save is None
         if loaded_save is not None:
             login_x = loaded_save.get("cur_x", 3222)

@@ -1,17 +1,8 @@
-"""api/account/character/character_data.py — character save segments.
+"""Character login identity and JSON gameplay segments.
 
-rsmod equivalent: CharacterDataStage.kt (Segment marker) +
-CharacterStatData.kt (per-segment data classes).
-
-Each Segment is one component of a character's saved state, parsed out
-of the segment-shaped dict produced by Player.to_save_dict()
-(api/player/player.py — the Group P contract). Segments are pure data;
-CharacterApplier (character_applier.py) owns all mutation of the live
-session — the rsmod Segment/Applier split.
-
-parse_save_dict() is the single dict→segments boundary: it returns
-only the segments present in the dict, so a partial or old save
-applies what it has and leaves login defaults standing for the rest.
+CharacterRepository resolves the login segment before the response. The
+gameplay applier uses parse_save_dict for partial and legacy saves, leaving
+defaults intact for any missing fields.
 
 Units/caveats carried from the entity contract (do not re-derive):
   - stat rows: vis_level == base_level until stat boosts exist;
@@ -37,6 +28,12 @@ from engine.game.inv import INV_INVENTORY, INV_SIZES, INV_WORN
 
 class Segment:
     """Marker base for character save segments (CharacterDataStage.Segment)."""
+
+
+@dataclass(frozen=True, slots=True)
+class CharacterAccountLoginSegment(Segment):
+    account_name: str
+    character_id: int
 
 
 @dataclass

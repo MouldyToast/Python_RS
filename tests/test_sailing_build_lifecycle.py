@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.character_repository import CharacterRepository
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.db_repository import DbRepository
 from tests.zone_fixture import deck
@@ -138,7 +138,7 @@ console.log(JSON.stringify(gates));'''
             repo = CharacterRepository(directory)
             repo.save(self.session.username, self.session.to_save_dict())
             restored = Player(username=self.session.username, varps=PlayerVarps(self.store))
-            loader = AccountLoader(repo)
+            loader = account_loader(repo)
             snapshot = loader.load(restored.username)
             loader.apply_entity(restored, snapshot)
             loader.apply_varps(restored, snapshot)

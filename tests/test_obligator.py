@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
@@ -141,7 +141,7 @@ class ObligatorTests(unittest.TestCase):
                            "meta": {CHARGES_KEY: 65}}],
             "obj_charges": {LEGACY_CHARGES_KEY: 29, "other_weapon": 88},
         }
-        loader = AccountLoader(None)
+        loader = account_loader(None)
         player = Player()
         self.bus.publish_unbound("player_login", session=player)
         loader.apply_entity(player, saved)

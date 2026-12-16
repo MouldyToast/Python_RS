@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
-from api.account.loader.account_loader import AccountLoader
+from tests.account_fixture import account_loader
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
 from api.player.interact.held_interactions import HeldInteractions
@@ -82,7 +82,7 @@ class PackedTaskRewardTests(unittest.TestCase):
     def save_and_load(self):
         snapshot = json.loads(json.dumps({**self.session.to_save_dict(), **self.registry.save_all(self.session)}))
         target = Player(username="Courier", varps=PlayerVarps(self.store))
-        loader = AccountLoader(None, persistence_registry=self.registry)
+        loader = account_loader(None, persistence_registry=self.registry)
         loader.apply_entity(target, snapshot)
         loader.apply_varps(target, snapshot)
         target.player_info_state = Mock()

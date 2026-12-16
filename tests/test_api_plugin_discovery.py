@@ -36,7 +36,6 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
                                          path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
             packet_registry=PacketHandlerRegistry(),
-            persistence_registry=PersistenceRegistry(),
         )
         with (
             patch("api.player.interact.held_interactions.HeldInteractions.interact") as held,
@@ -56,7 +55,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             GameServerModule.bind_objects(injector, server)
             GameServerModule.bind_combat(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
-            injector.bind_instance(PersistenceRegistry, server.persistence_registry)
+            server.persistence_registry = injector.get(PersistenceRegistry)
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 14)
 
             session = Player(username="test", invs={93: [None]*5 + [(1323, 1)]},

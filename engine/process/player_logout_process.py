@@ -1,25 +1,8 @@
-"""Player logout — OpenRune PlayerLogoutProcess.kt.
+"""Drain pending disconnects after player main and before new admissions.
 
-Phase 3 of the game_server.py decomposition (decomposition_plan_v3.md).
-Consolidates the disconnect handling that was inlined in three places:
-the read loop's ``finally`` block (pop + unregister + close), the
-tick-encode error paths (bare ``logged_in = False``), and add_player's
-duplicate-username soft-kill (``logged_in = False`` + pop, with NO
-registry unregister — observers kept a stale registry entry until the
-slot was reused).
-
-Model: ``queue_logout(session)`` is the single entry point. It marks
-the session not-logged-in immediately (the tick loop's active filter
-skips it from that moment, and its read loop exits naturally), then
-the queue drains after player main and before observer updates. This
-ensures each observer encodes against a consistent player registry.
-
-Cleanup per session: players-dict removal (identity-guarded, in case
-the index was reused by a new login), registry unregister (observers'
-``_p_high_to_low`` then fires naturally on their next encode), and a
-best-effort writer close. All steps are idempotent — a soft-killed
-session whose read loop later exits will queue itself a second time
-via the finally block, harmlessly.
+Queueing stops input and output immediately. Logout subscribers establish the
+final save position before saving, transport removal and connection close.
+Repeated disconnects and stale sessions cannot remove a replacement.
 """
 import logging
 

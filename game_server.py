@@ -374,20 +374,8 @@ async def handle_game_login(
     username_end = xtea_plaintext.index(0)
     username = xtea_plaintext[:username_end].decode("latin-1")
 
-    logger.info(f"Login accepted: '{username}' rev={client_revision}.{sub_revision}")
-
-    # Reject duplicate login — response code 5 (DUPLICATE) shows
-    # "Your account is already logged in." on the client.
-    for existing in game_server._players.values():
-        if existing.username == username and existing.logged_in:
-            logger.info(f"Rejected duplicate login: '{username}'")
-            writer.write(bytes([5]))
-            await writer.drain()
-            writer.close()
-            return
-
     # --- Password authentication -------------------------------------
-    # rsprot osrs-239 LoginBlockDecoder: after magic(1) + 4 XTEA seeds
+    # rsprot LoginBlockDecoder: after magic(1) + 4 XTEA seeds
     # the RSA plaintext continues with sessionId(g8), the OTP block
     # (g1 type + 4 bytes), the auth type (g1), then the password (gjstr,
     # null-terminated). rsa_idx is at 17 (past magic + seeds); advance
@@ -432,9 +420,62 @@ async def handle_game_login(
             None, hash_password, password)
         logger.info(f"Registered password for new account '{username}'")
 
-    # Step 5: Send LOGIN_OK response
-    # Response code 2 = success
+    # Build ISAAC cipher pair
+    # The seed names are from the CLIENT's perspective:
+    #   encode_seed = what the client uses to encode (client→server)
+    #   decode_seed = encode_seed + 50 = what the client uses to decode (server→client)
+    # The SERVER must mirror:
+    #   Server encoder (server→client) = decode_seed (seeds+50) → matches client decoder
+    #   Server decoder (client→server) = encode_seed (raw seeds) → matches client encoder
+    encode_cipher = IsaacRandom(list(decode_seed), label=f"{username}:encode")    # seeds+50 for server→client
+    decode_cipher = IsaacRandom(list(encode_seed), label=f"{username}:decode")    # raw seeds for client→server
+    logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
+
+    # Create protocol handlers with the ISAAC ciphers
+    pkt_reader, pkt_writer = game_streams(decode_cipher, encode_cipher)
+
+    # Create player session
+    session = PlayerSession(
+        username=username,
+        slot_id=Player.INVALID_SLOT,
+        encode_cipher=encode_cipher,
+        decode_cipher=decode_cipher,
+        reader=reader,
+        writer=writer,
+        packet_writer=pkt_writer,
+        packet_reader=pkt_reader,
+    )
+
+    # Persist the verified/registered password hash for this account.
+    # Stored on the session (net role), read back by AccountSavingService
+    # at save time — kept out of Player.to_save_dict() (game state).
+    session.password_hash = password_hash_to_store
+
+    # Password work yields to other connections. Recheck the authenticated
+    # snapshot and identity before assigning a slot or writing LOGIN_OK.
+    login = game_server.login_process
+    loaded_save = login.account_loader.load(username)
+    if (loaded_save or {}).get("password_hash") != stored_hash:
+        writer.write(bytes([3]))
+        await writer.drain()
+        writer.close()
+        return
+    login.account_loader.apply_account(session.player, username, loaded_save)
+    player = session.player
+    if login.is_online(player.user_id):
+        writer.write(bytes([5]))
+        await writer.drain()
+        writer.close()
+        return
+
     player_index = game_server.allocate_player_index()
+    if player_index is None:
+        writer.write(bytes([7]))  # World full
+        await writer.drain()
+        writer.close()
+        return
+    session.player_info_state = PlayerInfoState(
+        player_index, username=player.username, registry=game_server.player_registry)
 
     # Build login data block first, then prepend its length
     login_data = bytearray()
@@ -451,9 +492,7 @@ async def handle_game_login(
     login_data.append(0)                                    # player mod (false)
     login_data.extend(struct.pack(">H", player_index))      # local player index
     login_data.append(1)                                    # members (true) 0 = false, 1 = true
-    login_data.extend(struct.pack(">q", hash(username) & 0x7FFFFFFFFFFFFFFF))       # account hash
-    login_data.extend(struct.pack(">q", abs(hash(username + "uid")) & 0x7FFFFFFFFFFFFFFF))   # user ID
-    login_data.extend(struct.pack(">q", abs(hash(username + "hash")) & 0x7FFFFFFFFFFFFFFF))  # user hash
+    login_data.extend(struct.pack(">qqq", player.account_hash, player.user_id, player.user_hash))
 
     response = bytearray()
     response.append(2)                  # LOGIN_OK
@@ -468,46 +507,13 @@ async def handle_game_login(
                                          # entire packet; do not pad to 37.
 
     writer.write(bytes(response))
-    await writer.drain()
     logger.info(f"Sent LOGIN_OK: player_index={player_index} data_len={len(login_data)}")
     logger.info(f"  LOGIN_OK hex ({len(response)}B): {bytes(response).hex()}")
 
-    # Step 6: Build ISAAC cipher pair
-    # The seed names are from the CLIENT's perspective:
-    #   encode_seed = what the client uses to encode (client→server)
-    #   decode_seed = encode_seed + 50 = what the client uses to decode (server→client)
-    # The SERVER must mirror:
-    #   Server encoder (server→client) = decode_seed (seeds+50) → matches client decoder
-    #   Server decoder (client→server) = encode_seed (raw seeds) → matches client encoder
-    encode_cipher = IsaacRandom(list(decode_seed), label=f"{username}:encode")    # seeds+50 for server→client
-    decode_cipher = IsaacRandom(list(encode_seed), label=f"{username}:decode")    # raw seeds for client→server
-    logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
-
-    # Create protocol handlers with the ISAAC ciphers
-    pkt_reader, pkt_writer = game_streams(decode_cipher, encode_cipher)
-    pi_state = PlayerInfoState(player_index, username=username,
-                                 registry=game_server.player_registry)
-
-    # Create player session
-    session = PlayerSession(
-        username=username,
-        slot_id=player_index,
-        encode_cipher=encode_cipher,
-        decode_cipher=decode_cipher,
-        reader=reader,
-        writer=writer,
-        packet_writer=pkt_writer,
-        packet_reader=pkt_reader,
-        player_info_state=pi_state,
-    )
-
-    # Persist the verified/registered password hash for this account.
-    # Stored on the session (net role), read back by AccountSavingService
-    # at save time — kept out of Player.to_save_dict() (game state).
-    session.password_hash = password_hash_to_store
-
-    # Hand off to the game server
-    await game_server.add_player(session)
+    # Publish the pending session before yielding. REBUILD_LOGIN drains
+    # both writes, so a concurrent login cannot claim the same account.
+    session.slot_id = player_index
+    await game_server.add_player(session, loaded_save)
 
 
 # ---------------------------------------------------------------------------
@@ -749,23 +755,11 @@ class GameServer:
         self.npc_death_hooks = injector.get(NpcDeathHooks)
         self.player_death_cleanup_hooks = injector.get(Set[PlayerDeathCleanupHook])
         self.combat_system.npc_combat.damage_contributors = injector.get(Set[NpcDamageContributor])
-        # Login/logout processes (Phase 3). Logout drains at the top of
-        # each preTick; login keeps GameServer shims below so the
-        # handshake path is unchanged.
-        # Persistence (api/account, arc S-B): JSON-per-player
-        # repository behind the storage boundary + saving service;
-        # the logout drain saves fully_ready sessions before slot
-        # cleanup. Local config import matches the existing
-        # `from config import RSA_KEY_FILE` use-site pattern.
-        from config import SAVES_DIR
-        from api.account.character.character_repository import (
-            CharacterRepository)
-        from api.account.saver.account_saving_service import (
-            AccountSavingService)
-        self.character_repository = CharacterRepository(str(SAVES_DIR))
-        self.account_saving_service = AccountSavingService(
-            self.character_repository,
-            persistence_registry=self.persistence_registry)
+        from api.account.character.character_repository import CharacterRepository
+        from api.account.loader.account_loader import AccountLoader
+        from api.account.saver.account_saving_service import AccountSavingService
+        self.character_repository = injector.get(CharacterRepository)
+        self.account_saving_service = injector.get(AccountSavingService)
         self.logout_process = PlayerLogoutProcess(
             players=self._players,
             player_registry=self.player_registry,
@@ -783,9 +777,6 @@ class GameServer:
             packet_registry=self.packet_registry,
             client_cheat_handler=injector.get(ClientCheatHandler),
         )
-        # Persistence (arc S-C): loader over the S-B repository —
-        # add_player's two hooks restore the entity + varps.
-        from api.account.loader.account_loader import AccountLoader
         self.login_process = PlayerLoginProcess(
             map_clock=self.map_clock,
             players=self._players,
@@ -797,9 +788,7 @@ class GameServer:
             logout_process=self.logout_process,
             send_rebuild_login=self._send_rebuild_login,
             read_client_packets=self.input_process._read_client_packets,
-            account_loader=AccountLoader(
-                self.character_repository,
-                persistence_registry=self.persistence_registry),
+            account_loader=injector.get(AccountLoader),
         )
 
         # Multiloc resolution table — resolves multiloc base locs to
@@ -1016,15 +1005,15 @@ class GameServer:
             bus=self.bus,
         )
 
-    def allocate_player_index(self) -> int:
+    def allocate_player_index(self) -> int | None:
         return self.login_process.allocate_player_index()
 
-    async def add_player(self, session: PlayerSession):
+    async def add_player(self, session: PlayerSession, loaded_save):
         """Delegates to PlayerLoginProcess (Phase 3)."""
         try:
             session.xp_modifiers = self.xp_modifiers
             session.invisible_levels = self.invisible_levels
-            await self.login_process.add_player(session)
+            await self.login_process.add_player(session, loaded_save)
         except (Exception, asyncio.CancelledError):
             self.logout_process.queue_logout(session, reason="login_setup_failed")
             raise

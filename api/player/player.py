@@ -75,7 +75,13 @@ class _PlayerIdentity:
     # Dataclasses collect fields in reverse MRO. Keep the positional name
     # before the inherited slot without declaring a second slot on Player.
     username: str = ""
+    account_id: int | None = field(default=None, init=False, compare=False)
+    character_id: int | None = field(default=None, init=False, compare=False)
+    user_id: int | None = field(default=None, init=False, compare=False)
+    account_hash: int | None = field(default=None, init=False, compare=False)
+    user_hash: int | None = field(default=None, init=False, compare=False)
     uuid: int | None = field(default=None, init=False, compare=False)
+    observer_uuid: int | None = field(default=None, init=False, compare=False)
 
 
 @dataclass
@@ -198,6 +204,7 @@ class Player(PathingEntity, _PlayerIdentity):
             autocast = {k: list(v) for k, v in self.saved_autocast.items()}
         return {
             "username": self.username,
+            **({"character_id": self.character_id} if self.character_id is not None else {}),
             "spawn_x": self.spawn_x,
             "spawn_z": self.spawn_z,
             "spawn_level": self.spawn_level,
