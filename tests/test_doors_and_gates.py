@@ -87,6 +87,7 @@ class DoorAndGateTests(unittest.TestCase):
                 for index, loc in enumerate(AL_KHARID)
             }
         self.server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
+                                      dumps_loader=DumpsLoader(self.defs.path),
                                       map_loader=self.map_loader, combat_system=Mock(),
                                       persistence_registry=Mock(), _players={})
 
@@ -112,7 +113,7 @@ class DoorAndGateTests(unittest.TestCase):
         with (patch.object(script_dsl, "_resolver", None),
               patch("content.skills.construction.construction._register_commands"),
               patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS")):
-            script_dsl.init_resolver(DumpsLoader(self.defs.path), self.defs)
+            script_dsl.init_resolver(self.server.dumps_loader, self.defs)
             PluginScan(("content.skills.construction", "content.skills.crafting")).start(
                 self.bus, self.server)
 

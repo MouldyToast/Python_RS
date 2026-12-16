@@ -1,32 +1,10 @@
-"""
-api/player_output/dialogs.py — chatbox choice menus + string input.
-
-Ports rsmod's ifChoice (PlayerInterfaceExtensions.kt) and stringDialog
-(ProtectedAccess.kt → ClientScripts.mesLayerMode9) to the pending-
-callback pattern already used by ui_api.count_dialog — no coroutines,
-one pending dialog of each kind per session; a new dialog replaces it.
-
-Choice menu wire (rsmod ifChoice, verified against rev-239 symbols):
-  1. RUNCLIENTSCRIPT 2379            — topLevelChatboxResetBackground
-  2. IF_OPENSUB 219 → (162,568)      — chatmenu into chatbox:chatmodal,
-                                       Modal
-  3. RUNCLIENTSCRIPT 58              — chatboxMultiInit(title, "a|b|c")
-  4. IF_SETEVENTS 219:1 subs 1..N    — PauseButton (bit 0)
-  5. reply RESUME_PAUSEBUTTON (12)   — g4Alt1 combinedId + g2Alt3 sub
-                                       (sub = 1-based pick)
-  6. close (162,568), invoke callback(sub)
-
-String input wire (rsmod stringDialog):
-  1. RUNCLIENTSCRIPT 110             — mesLayerMode9(title, 0)
-  2. reply RESUME_P_STRINGDIALOG (11)— gjstr
-  (the meslayer closes itself client-side on submit)
-
-The dialogues plugin registers both reply handlers on their 243 opcodes.
-"""
-from net import interface_output
 import logging
 
 from api.config.refs import components, interfaces
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps, _send
+from engine.game.player_queue import is_delayed
+from net import interface_output
 from net.protocol import register_interface_handler
 
 logger = logging.getLogger("rsprox.dialogs")
@@ -37,59 +15,41 @@ CHAT_MODAL = components.chatbox_chatmodal
 CS2_CHATBOX_RESET_BACKGROUND = 2379
 CS2_CHATBOX_MULTI_INIT = 58
 CS2_MESLAYER_MODE9 = 110
-EV_PAUSEBUTTON = 1 << 0             # IfEvent.PauseButton
-VARBIT_CHATMODAL_UNCLAMP = 10670    # varbit.sym: chatmodal_unclamp
-CS2_CHAT_ONSETUPCHANGE = 924        # wrapper: ~chat_onsetupchange
+EV_PAUSEBUTTON = IfEvent.PauseButton
+VARBIT_CHATMODAL_UNCLAMP = 10670
+CS2_CHAT_ONSETUPCHANGE = 924
 
-
-# _flush_varps: canonical body lives in api/player_output/output.py
-# (batch 1, move #3b).
-from api.player_output.output import _flush_varps
-
-
-# ----------------------------------------------------------------------
-# Openers
-# ----------------------------------------------------------------------
 
 def _show_chatmodal(session):
-    from api.player_output.output import _send
-
     _send(session, *interface_output.set_hide(*CHAT_MODAL, False), "chatmodal")
 
 
 def choice_dialog(session, title, options, callback):
-    """Chatbox choice menu.  callback(pick) with pick 1-based, matching
-    the client's sub index (and OpenRune's choiceN return values)."""
-    from api.player_output.ui_api import _open_sub, SUB_MODAL
-    from api.player_output.ui_api import run_client_script, if_set_events
+    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
 
-    # Unclamp the chat modal slot (rsmod ifOpenChat:
-    # chatModalUnclamp = modal_infinitewidthandheight). Varbit 10670;
-    # client proc chat_onsetupchange resizes 162:568 from the clamped
-    # 479x96 to the full chatbox, so the menu centers and 5 options
-    # fit. Without it the menu renders low/right and overflows.
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
     _flush_varps(session)
-
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
     _show_chatmodal(session)
-    _open_sub(session, CHATMENU_INTERFACE, CHAT_MODAL[0], CHAT_MODAL[1],
-              SUB_MODAL, "chatmenu")
-    # Force the chat-layout proc (cs2 924 = ~chat_onsetupchange). On
-    # live this fires via chatbox_init's onsubchange hook; our login
-    # sequence never runs chatbox_init (cs2 925), so the hook is never
-    # installed and the modal slot stays at its .if3 default (479x96,
-    # centre-anchored) — the unclamp varbit was set but never read.
-    # Must run AFTER the open: the proc gates the unclamped resize on
-    # if_hassub(chatbox:chatmodal).
+    _open_sub(session, CHATMENU_INTERFACE, *CHAT_MODAL, SUB_MODAL, "chatmenu")
     run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-    run_client_script(session, CS2_CHATBOX_MULTI_INIT,
-                      title, "|".join(options))
-    if_set_events(session, CHATMENU_OPTIONS,
-                  start=1, end=len(options), mask=EV_PAUSEBUTTON)
+    run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
+    if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
     session.pending_choice_input = (callback, len(options))
-    logger.info(f"[{session.username}] choice_dialog '{title}' "
-                f"({len(options)} options)")
+
+
+def _chatmenu_continue(session, child, sub):
+    from api.player_output.ui_api import _close_sub
+
+    pending = getattr(session, "pending_choice_input", None)
+    if pending is None or child != CHATMENU_OPTIONS[1]:
+        return
+    callback, count = pending
+    if not 1 <= sub <= count:
+        return
+    _close_sub(session, *CHAT_MODAL, "chatmenu")
+    if not is_delayed(session):
+        callback(sub)
 
 
 def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
@@ -110,7 +70,6 @@ def player_dialogue(session, text, callback=None, *, expression=567):
 
 def _head_dialogue(session, iface, head, name_component, text_component, continue_component,
                    head_packet, name, text, callback, expression):
-    from api.player_output.output import _send
     from api.player_output.ui_api import _open_sub, SUB_MODAL, if_set_events, if_set_text, run_client_script
 
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
@@ -144,26 +103,20 @@ def _head_dialogue_continue(session, iface, child):
             logger.exception("[%s] head dialogue callback failed", session.username)
 
 
-# Messagebox (229) — text + "Click here to continue" button.
-# The continue click arrives as RESUME_PAUSEBUTTON for interface 229;
-# the handler below fires the per-session callback stored by mesbox().
 MESSAGEBOX_INTERFACE = 229
 MESSAGEBOX_TEXT = (229, 3)
 MESSAGEBOX_CONTINUE = (229, 4)
 CS2_IF_SETTEXTALIGN = 600
 
+
 def mesbox(session, text, callback):
-    """Messagebox with continue button.  callback() fires when the
-    player clicks continue.  Used by construction for the
-    ClimbEmptyStaircaseD mesbox → choice flow."""
     from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                           if_set_text, if_set_events,
                                           run_client_script)
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
     _flush_varps(session)
     _show_chatmodal(session)
-    _open_sub(session, MESSAGEBOX_INTERFACE,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "messagebox")
+    _open_sub(session, MESSAGEBOX_INTERFACE, *CHAT_MODAL, SUB_MODAL, "messagebox")
     if_set_text(session, MESSAGEBOX_TEXT, text)
     run_client_script(session, CS2_IF_SETTEXTALIGN,
                       1, 1, 31, (229 << 16) | 3)
@@ -176,7 +129,7 @@ def mesbox(session, text, callback):
 
 def _mesbox_continue(session, child, sub):
     from api.player_output.ui_api import _close_sub
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "messagebox")
+    _close_sub(session, *CHAT_MODAL, "messagebox")
     cb = getattr(session, "pending_mesbox_callback", None)
     session.pending_mesbox_callback = None
     if cb is not None:
@@ -196,7 +149,6 @@ ITEM_STATEMENT_ZOOM = 400
 
 def item_statement(session, item_id, text, callback=None, *, announce=True):
     """Open TSPS ItemStatementDialogue's revision-243 item and text box."""
-    from api.player_output.output import _send
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script
 
     if announce:
@@ -214,7 +166,6 @@ def item_statement(session, item_id, text, callback=None, *, announce=True):
 
 def double_item_statement(session, first, second, text, callback=None):
     """Revision-243 objectbox_double (11), from the shared TSPS dialogue."""
-    from api.player_output.output import _send
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes
 
     mes(session, text)
@@ -263,21 +214,14 @@ def string_dialog(session, title, callback):
     logger.info(f"[{session.username}] string_dialog '{title}'")
 
 
-# ----------------------------------------------------------------------
-# RESUME handlers (packet_registry fallback signatures)
-# ----------------------------------------------------------------------
-
-# Non-chatmenu pausebutton interfaces (e.g. ToA partylist 772 /
-# partydetails 774) register a handler here instead of extending the
-# if-chain below.  handler(session, child, sub).
-PAUSEBUTTON_HANDLERS = {}
-PAUSEBUTTON_HANDLERS[MESSAGEBOX_INTERFACE] = _mesbox_continue
-PAUSEBUTTON_HANDLERS[OBJECTBOX_INTERFACE] = _item_statement_continue
-PAUSEBUTTON_HANDLERS[11] = _double_item_statement_continue
-PAUSEBUTTON_HANDLERS[interfaces.chat_left] = lambda session, child, sub: _head_dialogue_continue(
-    session, interfaces.chat_left, child)
-PAUSEBUTTON_HANDLERS[interfaces.chat_right] = lambda session, child, sub: _head_dialogue_continue(
-    session, interfaces.chat_right, child)
+PAUSEBUTTON_HANDLERS = {
+    CHATMENU_INTERFACE: _chatmenu_continue,
+    MESSAGEBOX_INTERFACE: _mesbox_continue,
+    OBJECTBOX_INTERFACE: _item_statement_continue,
+    11: _double_item_statement_continue,
+    interfaces.chat_left: lambda session, child, sub: _head_dialogue_continue(session, interfaces.chat_left, child),
+    interfaces.chat_right: lambda session, child, sub: _head_dialogue_continue(session, interfaces.chat_right, child),
+}
 
 
 def register_pausebutton_handler(iface_id, handler):
@@ -285,35 +229,14 @@ def register_pausebutton_handler(iface_id, handler):
 
 
 def handle_resume_pausebutton(session, message, players):
-    """Dispatch the pause button by interface."""
-    from api.player_output.ui_api import _close_sub
-
     iface, component, sub = message
-    logger.info(f"[{session.username}] RESUME_PAUSEBUTTON "
-                f"{iface}:{component} sub={sub}")
-
-    if iface != CHATMENU_INTERFACE:
-        handler = PAUSEBUTTON_HANDLERS.get(iface)
-        if handler is not None:
-            try:
-                handler(session, component, sub)
-            except Exception:
-                logger.exception(f"[{session.username}] pausebutton "
-                                 f"handler failed iface={iface}")
-        return
-
-    pending = getattr(session, "pending_choice_input", None)
-    if pending is None:
-        return
-    session.pending_choice_input = None
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "chatmenu")
-    callback, count = pending
-    if not (1 <= sub <= count):
+    handler = PAUSEBUTTON_HANDLERS.get(iface)
+    if handler is None:
         return
     try:
-        callback(sub)
+        handler(session, component, sub)
     except Exception:
-        logger.exception(f"[{session.username}] choice callback failed")
+        logger.exception("[%s] pausebutton handler failed iface=%s", session.username, iface)
 
 
 def handle_resume_stringdialog(session, text, players):

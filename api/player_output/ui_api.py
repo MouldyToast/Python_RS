@@ -173,12 +173,16 @@ def _runclientscript(session, script_id, *args):
 
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
+    if (dest_if, dest_child) == components.chatbox_chatmodal:
+        session.pending_choice_input = None
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
               f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
+    if (dest_if, dest_child) == components.chatbox_chatmodal:
+        session.pending_choice_input = None
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
