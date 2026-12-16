@@ -29,15 +29,18 @@ Units/caveats carried from the entity contract (do not re-derive):
 
 from dataclasses import dataclass, field
 
-from api.account.character.character_data_stage import CharacterDataStage
 from engine.game.inv import INV_INVENTORY, INV_SIZES, INV_WORN
 
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), sourced from dump.inv. Row validation below reads them.
 
 
+class Segment:
+    """Marker base for character save segments (CharacterDataStage.Segment)."""
+
+
 @dataclass
-class CharacterCoreData(CharacterDataStage.Segment):
+class CharacterCoreData(Segment):
     """Core character row: coords, hp, toggles — the rsmod `characters`
     table columns we carry (x, z, level, run mode, music mode).
     Every field optional (None = absent from the save; applier leaves
@@ -64,7 +67,7 @@ class StatRow:
 
 
 @dataclass
-class CharacterStatData(CharacterDataStage.Segment):
+class CharacterStatData(Segment):
     rows: list = field(default_factory=list)
 
 
@@ -87,7 +90,7 @@ class InvData:
 
 
 @dataclass
-class CharacterInvsData(CharacterDataStage.Segment):
+class CharacterInvsData(Segment):
     """Every persisted container, in one segment.
     [rsmod CharacterInventoryData]
 
@@ -100,7 +103,7 @@ class CharacterInvsData(CharacterDataStage.Segment):
 
 
 @dataclass
-class CharacterVarpData(CharacterDataStage.Segment):
+class CharacterVarpData(Segment):
     """Raw {varp_id: int} value map (rsmod: varps JSON TEXT column).
     Full-map for now — filtering to persistent-lifetime varps lands
     with the PlayerVarps lifetime notion (Sitting S-D)."""
@@ -109,7 +112,7 @@ class CharacterVarpData(CharacterDataStage.Segment):
 
 
 @dataclass
-class CharacterAutocastData(CharacterDataStage.Segment):
+class CharacterAutocastData(Segment):
     """saved_autocast selections + the varbit-backed defensive mode.
     Either field may be None independently (to_save_dict always emits
     _autocast_defensive; saved_autocast only once a staff was used)."""
@@ -118,7 +121,7 @@ class CharacterAutocastData(CharacterDataStage.Segment):
 
 
 @dataclass
-class CharacterObjChargesData(CharacterDataStage.Segment):
+class CharacterObjChargesData(Segment):
     charges: dict = field(default_factory=dict)   # {varobj name: charges}
 
 

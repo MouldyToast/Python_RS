@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.browser_test_config import requires_websockets
+from websockets.datastructures import Headers
+
 from net.browser_server import CacheScenes
 from web.cache_transport import CACHE_ID
 
@@ -49,10 +50,7 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(calls, ["map", "npc"])
         self.assertEqual(scenes.inflight, {})
 
-    @requires_websockets
     async def test_identity_response_decompresses_on_worker(self):
-        from websockets.datastructures import Headers
-
         scenes = self.make_scenes()
         scenes.build_slots = asyncio.Semaphore(1)
         scenes.inflight = {}
@@ -87,10 +85,7 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(threads), 1)
         self.assertNotEqual(threads[0], get_ident())
 
-    @requires_websockets
     async def test_retired_json_asset_requests_do_not_start_builds(self):
-        from websockets.datastructures import Headers
-
         scenes = self.make_scenes()
         connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(status_code=status))
         for path in ("/scene/50/50.json", "/scene/renderer-assets.json", "/scene/floor-materials.json",

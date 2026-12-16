@@ -9,7 +9,7 @@ Run the browser launcher from the Python_RS repository root, alongside `main.py`
 Use the same Python environment you normally run Python_RS with. Stop any previous Python_RS process using port 43594 and any older browser service using port 8080 before starting browser mode.
 
 ```powershell
-python -m pip install cryptography "websockets>=15,<17"
+python -m pip install "websockets>=15,<17"
 python -m web --cache "C:\path\to\cache-2796" --browser-port 8080
 ```
 

@@ -1,6 +1,6 @@
 """Verify cache-2796 square and instance tile draws through the production renderer."""
 import argparse
-from api.server_config.server_config import CURRENT_REVISION
+from config import CURRENT_REVISION
 from web.cache_transport import CACHE_ID
 import asyncio
 import base64

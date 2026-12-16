@@ -13,6 +13,6 @@ class InstancesModule(PluginModule):
     def bind(self, bindings):
         bindings.bind(BossInstanceRegistry, BossInstanceRegistry)
         bindings.bind(InstanceManager, InstanceManager)
-        bindings.add_set_binding(NpcDamageContributor, InstanceNpcDamageContributor)
-        bindings.add_set_binding(PlayerDeathCleanupHook, InstanceDeathCleanupHook)
         bindings.add_set_binding(NpcDeathKillHook, InstanceBossDeathHook)
+        bindings.add_set_binding(PlayerDeathCleanupHook, InstanceDeathCleanupHook)
+        bindings.add_set_binding(NpcDamageContributor, InstanceNpcDamageContributor)

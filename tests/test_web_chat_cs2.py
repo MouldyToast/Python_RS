@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser, requires_pillow
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from api.cache.cache_store import CacheStore, decompress
 
@@ -45,7 +45,6 @@ assert.equal(vm.popInt(), latest);
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(scripts)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
-    @requires_browser
     def test_chatbox_init_and_rebuild_from_cache(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
@@ -151,8 +150,6 @@ assert.equal(vm.popInt(), latest);
             finally:
                 browser.close()
 
-    @requires_browser
-    @requires_pillow
     def test_chatbox_scrollbar_pointer_input_from_cache(self):
         from PIL import Image
         from playwright.sync_api import sync_playwright

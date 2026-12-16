@@ -13,7 +13,7 @@ from engine.plugin.scripts.script_context import script_context
 from engine.events.event_bus import EventBus
 from unittest.mock import AsyncMock, Mock, patch
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
 from api.player_output.interfaces import IfEvent
@@ -127,7 +127,6 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
 
 
 @skipUnless(TEST_CACHE, CACHE_REQUIRED)
-@requires_browser
 class InventoryTests(TestCase):
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright

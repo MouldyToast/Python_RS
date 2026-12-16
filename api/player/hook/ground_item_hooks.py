@@ -1,4 +1,3 @@
-from collections.abc import Set
 from typing import Protocol
 
 
@@ -7,7 +6,7 @@ class PlayerObjTakeValidateHook(Protocol):
 
 
 class PlayerObjTakeValidator:
-    def __init__(self, hooks: Set[PlayerObjTakeValidateHook]):
+    def __init__(self, hooks: list[PlayerObjTakeValidateHook]):
         self.hooks = hooks
 
     def validate(self, player, obj, obj_type):

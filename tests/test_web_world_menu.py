@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from net.interaction_codecs_r243 import INTERACTION_PACKETS
 from net.native_client_r243 import NativeClientR243
@@ -81,7 +81,6 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
 
 
 @skipUnless(TEST_CACHE, CACHE_REQUIRED)
-@requires_browser
 class CacheMouseoverTests(TestCase):
     def test_mouseover_script_builds_both_labels_and_respects_menu_and_settings(self):
         from playwright.sync_api import sync_playwright

@@ -1,6 +1,6 @@
 """Check the live revision-243 login renderer through desktop viewport changes."""
 import argparse
-from api.server_config.server_config import CURRENT_REVISION
+from config import CURRENT_REVISION
 from web.cache_transport import CACHE_ID
 import json
 from pathlib import Path

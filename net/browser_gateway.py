@@ -13,8 +13,7 @@ import time
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from config import RSPROX_HOME
-from api.server_config.server_config import CURRENT_REVISION
+from config import CURRENT_REVISION, RSPROX_HOME
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt

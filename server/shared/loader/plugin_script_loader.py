@@ -2,13 +2,12 @@ import inspect
 import logging
 
 from engine.events.event_bus import EventBus
-from engine.module.injector import Injector, inject
+from engine.module.injector import Injector
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from engine.plugin.scripts.plugin_script import PluginScript
 from engine.plugin.scripts.script_context import ScriptContext, script_context
 
 
-@inject
 class PluginScriptLoader:
     @staticmethod
     def load(scan, injector, plugin_type):
@@ -17,10 +16,7 @@ class PluginScriptLoader:
     @classmethod
     def start(cls, scan, injector, server, plugin_type=PluginScript):
         scripts = cls.load(scan, injector, plugin_type)
-        return cls.start_scripts(scripts, injector.get(ScriptContext), server)
-
-    @staticmethod
-    def start_scripts(scripts, context, server):
+        context = injector.get(ScriptContext)
         for script in scripts:
             # Temporary until each remaining script has constructor dependencies.
             if "server" in inspect.signature(script.startup).parameters:

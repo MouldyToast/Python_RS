@@ -1,7 +1,7 @@
 """Verify the TSPS sidebar lifecycle, input, and viewport against cache 2796."""
 import argparse
 import base64
-from api.server_config.server_config import CURRENT_REVISION
+from config import CURRENT_REVISION
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect

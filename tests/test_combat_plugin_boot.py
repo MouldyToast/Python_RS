@@ -72,6 +72,7 @@ class CombatBootTests(unittest.TestCase):
         self.server = NS(bus=EventBus(), tick=100, ground_objs=self.ground, npc_world=Mock())
         scan = PluginClasspathScan(("api.death_plugin", "content.drops", "content.skills.magic"))
         self.injector = GameServerModule.create_injector(self.server, scan)
+        self.server.npc_death_hooks = self.injector.get(NpcDeathHooks)
         self.server.drop_table_registry = self.injector.get(DropTableRegistry)
         self.server.npc_world.despawn.side_effect = lambda *_: self.order.append("despawn")
         self.server.bus.subscribe_unbound("npc_death", lambda **kw: self.order.append("death"))
@@ -94,7 +95,6 @@ class CombatBootTests(unittest.TestCase):
         self.end_gfx = self.enterContext(patch.object(death_charge, "_send_player_spotanim"))
 
     def kill(self):
-        self.server.npc_death_hooks = self.injector.get(NpcDeathHooks)
         state = NS(deaths=[[self.npc, 1]])
         process_deaths(self.server, {42: self.defs}, self.hero, state)
         self.assertEqual(state.deaths, [])
@@ -116,64 +116,31 @@ class CombatBootTests(unittest.TestCase):
 
     def test_extra_loot_pet_and_consumption(self):
         pet = next(iter(loot_delivery.BY_ITEM_ID))
-
-        class Extra:
-            def drops(self, player, npc):
-                return [(pet, 1), (995, 7)]
+        self.injector.get(list[NpcKillExtraDrops]).append(NS(drops=lambda *_: [(pet, 1), (995, 7)]))
 
         class Bones(NpcDeathDropHook):
             def try_consume(self, context):
                 return context.drop_type == 526
 
-        self.injector.add_set_binding(NpcKillExtraDrops, Extra)
-        self.injector.add_set_binding(NpcDeathDropHook, Bones)
+        self.injector.get(list[NpcDeathDropHook]).append(Bones())
         with patch.object(loot_delivery.PetRewards, "award", return_value="inventory") as award:
             self.kill()
             award.assert_called_once_with(self.hero, pet)
         self.ground.spawn_and_send.assert_called_once_with(self.hero, 995, 7, 11, 12)
 
     def test_suppression_and_priority(self):
-        order = self.order
-
-        class Suppress(NpcDeathDropHook):
-            def suppresses_drop_table(self, context):
-                return True
-
-        class Extra:
-            drops = Mock()
-
-        class Low:
-            priority = 1
-
-            def on_kill(self, context):
-                order.append(self.priority)
-
-        class High(Low):
-            priority = 9
-
-        self.injector.add_set_binding(NpcDeathDropHook, Suppress)
-        self.injector.add_set_binding(NpcKillExtraDrops, Extra)
-        self.injector.add_set_binding(NpcDeathKillHook, Low)
-        self.injector.add_set_binding(NpcDeathKillHook, High)
+        self.injector.get(list[NpcDeathDropHook]).append(NS(suppresses_drop_table=lambda _: True))
+        self.injector.get(list[NpcKillExtraDrops]).append(Mock())
+        contributions = [
+            NS(priority=priority, on_kill=lambda _, p=priority: self.order.append(p))
+            for priority in (1, 9)
+        ]
+        self.server.npc_death_hooks = NpcDeathHooks(
+            [*self.injector.get(list[NpcDeathKillHook]), *contributions]
+        )
         self.kill()
         self.assertEqual(self.order, [9, 1, "despawn", "death"])
-        Extra.drops.assert_not_called()
-
-    def test_drop_hook_can_depend_on_its_own_worlds_loot_delivery(self):
-        calls = []
-
-        class Consume(NpcDeathDropHook):
-            def __init__(self, loot: loot_delivery.LootDelivery):
-                self.loot = loot
-
-            def try_consume(self, context):
-                calls.append((self.loot, context.drop_type))
-                return True
-
-        self.injector.add_set_binding(NpcDeathDropHook, Consume)
-        self.kill()
-        self.assertEqual(calls, [(self.injector.get(loot_delivery.LootDelivery), 526)])
-        self.ground.spawn_and_send.assert_not_called()
+        self.injector.get(list[NpcKillExtraDrops])[0].drops.assert_not_called()
 
     def test_charge_restores_real_bar_once_and_preserves_cooldown(self):
         self.cast()

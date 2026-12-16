@@ -1,9 +1,7 @@
 """One application graph per world. Resolve constructors only after all modules bind."""
-from collections.abc import Set
 from dataclasses import dataclass
 from functools import partial
 from inspect import Parameter, signature
-from threading import RLock
 from typing import Annotated, Callable, Generic, Protocol, TypeVar, get_args, get_origin, get_type_hints
 
 
@@ -30,12 +28,6 @@ def inject(cls):
     """Allow unscoped constructor injection unless a module binds a specific lifetime."""
     cls.__inject__ = True
     return cls
-
-
-def singleton(cls):
-    """Scope an injectable implementation itself, including direct resolution."""
-    cls.__singleton__ = True
-    return inject(cls)
 
 
 def _provider_target(key):
@@ -65,9 +57,6 @@ class Injector:
         self._bindings = {}
         self._instances = {}
         self._sets = {}
-        self._set_instances = {}
-        self._contributions = set()
-        self._resolution_lock = RLock()
         self._resolving = []
 
     def _check(self, key):
@@ -95,21 +84,21 @@ class Injector:
         self._links[base] = implementation
 
     def new_set_binding(self, key):
-        if Set[key] not in self._sets:
-            self._check(Set[key])
-            self._sets[Set[key]] = {}
+        if list[key] not in self._sets:
+            self._check(list[key])
+            self._sets[list[key]] = []
 
-    def add_set_binding(self, key, implementation, *, singleton=True):
+    def add_set_binding(self, key, implementation):
         self.new_set_binding(key)
-        if Set[key] in self._set_instances:
+        if list[key] in self._instances:
             raise ValueError(f"Already resolved contributions for {key}")
-        members = self._sets[Set[key]]
+        members = self._sets[list[key]]
         if implementation in members:
             raise ValueError(f"Duplicate contribution to {key}: {implementation}")
-        # A contribution scopes one link in one set. Direct requests keep
-        # the implementation's own scope, even when another set also uses it.
-        self._contributions.add(implementation)
-        members[implementation] = singleton
+        if (implementation not in self._bindings and implementation not in self._instances
+                and implementation not in self._links):
+            self.bind(implementation, implementation)
+        members.append(implementation)
 
     def construct(self, factory):
         return factory(**{name: self.get(dep) for name, dep in _dependencies(factory).items()})
@@ -117,14 +106,9 @@ class Injector:
     def _binding(self, key):
         if key in self._bindings:
             return self._bindings[key]
-        if isinstance(key, type) and (vars(key).get("__inject__") or key in self._contributions):
-            return _Binding(key, singleton=bool(vars(key).get("__singleton__")))
+        if isinstance(key, type) and vars(key).get("__inject__"):
+            return _Binding(key, singleton=False)
         raise LookupError(f"Missing binding for {key}")
-
-    def validate(self):
-        """Check all declared bindings after module installation, before startup."""
-        for key in (*self._bindings, *self._sets):
-            self._validate(key, set())
 
     def _validate(self, key, seen, path=()):
         """Check lazy constructor dependencies without constructing the target."""
@@ -150,12 +134,6 @@ class Injector:
                     self._validate(dep, seen, path)
 
     def get(self, key):
-        # Lazy providers can be called by different scheduled service threads.
-        # Construction is recursive, so the lock belongs to this injector.
-        with self._resolution_lock:
-            return self._resolve(key)
-
-    def _resolve(self, key):
         key = self._links.get(key, key)
         if key in self._instances:
             return self._instances[key]
@@ -168,29 +146,16 @@ class Injector:
         self._resolving.append(key)
         try:
             if key in self._sets:
-                return self._resolve_set(key)
-            binding = self._binding(key)
-            if binding.provider:
-                value = self.get(binding.factory).get()
+                value = [self.get(cls) for cls in self._sets[key]]
             else:
-                value = self.construct(binding.factory)
-            if binding.singleton:
-                self._instances[key] = value
+                binding = self._binding(key)
+                if binding.provider:
+                    value = self.get(binding.factory).get()
+                else:
+                    value = self.construct(binding.factory)
+                if not binding.singleton:
+                    return value
+            self._instances[key] = value
             return value
         finally:
             self._resolving.pop()
-
-    def _resolve_set(self, key):
-        scoped = self._set_instances.setdefault(key, {})
-        members = {}
-        for cls, singleton in self._sets[key].items():
-            if cls in scoped:
-                member = scoped[cls]
-            else:
-                member = self.get(cls)
-                if singleton:
-                    scoped[cls] = member
-            if member is None or member in members:
-                raise ValueError(f"Null or duplicate contribution to {key} from {cls}")
-            members[member] = None
-        return members.keys()

@@ -25,14 +25,12 @@ class GroundObjInteractionTest(unittest.TestCase):
             SimpleNamespace(objs={}), None, ground_objs=self.registry,
         )
         self.dispatcher.bus = EventBus()
-        self.hooks = [Mock(), Mock()]
-        for hook in self.hooks:
-            hook.validate_take.return_value = None
+        self.hooks = []
         self.obj_type = ObjTypeData(42, stackable=True)
         self.interceptor = InvChangeInterceptor()
         self.interceptor.event_bus = self.dispatcher.bus
         self.plugin = ObjTakePlugin(ObjRepository(self.registry),
-                                    PlayerObjTakeValidator(dict.fromkeys(self.hooks).keys()), {42: self.obj_type}, self.interceptor)
+                                    PlayerObjTakeValidator(self.hooks), {42: self.obj_type}, self.interceptor)
         self.plugin.startup(script_context(self.dispatcher.bus))
         self.send = self.enterContext(patch("api.obj_plugin.obj_take.inv_send"))
         self.remove = self.enterContext(patch.object(self.registry, "send_obj_del"))
@@ -178,6 +176,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.message.assert_called_once()
 
     def test_first_denial_stops_validation_before_space_check(self):
+        self.hooks.extend([Mock(), Mock()])
         self.hooks[0].validate_take.return_value = "Denied"
         obj = self.drop()
         self.queue_take()

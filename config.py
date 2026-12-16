@@ -1,6 +1,7 @@
 """
 Configuration: paths and jav_config parsing for the offline game server.
 """
+import json
 import os
 from pathlib import Path
 from dataclasses import dataclass
@@ -30,6 +31,15 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
 
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
+with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="utf-8") as cache_config:
+    GAME_CACHE = json.load(cache_config)
+
+CURRENT_REVISION = GAME_CACHE["revision"]
+
+
+def require_current_revision(revision: int) -> None:
+    if revision != CURRENT_REVISION:
+        raise ValueError(f"Only game revision {CURRENT_REVISION} is supported (got {revision})")
 HTTP_SERVER_PORT = 43600
 
 # ── XP rates ───────────────────────────────────────────────────────

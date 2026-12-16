@@ -1,7 +1,6 @@
 """
 Game server for revision 243 and OpenRS2 cache 2796.
 """
-from collections.abc import Set
 from net.session_output import send as send_packet
 import asyncio
 import struct
@@ -46,12 +45,7 @@ from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
-from engine.plugin.scripts.plugin_script import PluginScript
-from engine.plugin.scripts.script_context import ScriptContext
-from engine.game.world.world_type_gate import WorldTypeGate
 from server.app.game_server_module import GameServerModule
-from api.server_config.server_config import CURRENT_REVISION, ServerConfig, require_current_revision
-from engine.game.world.world_type import WorldType
 from api.net.rsprot.handlers.client_cheat_handler import ClientCheatHandler
 from engine.game.cheat.cheat_command_map import CheatCommandMap
 from server.shared.loader.plugin_script_loader import PluginScriptLoader
@@ -60,7 +54,7 @@ from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
-from config import RUNELITE_HOME
+from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
 from engine.game.varbits import VarbitStore, PlayerVarps, _to_i32
 from api.parsers.component_names import ComponentNames
@@ -526,9 +520,6 @@ class GameServer:
 
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
-        plugins = PluginClasspathScan()
-        injector = GameServerModule.create_injector(self, plugins)
-        self.server_config = self.load_config(injector)
         self.cache = cache
         from api.cache.db_repository import DbRepository
         from api.cache.catalog_tables import read_catalog_tables
@@ -538,7 +529,7 @@ class GameServer:
         validate_sailing_boat_scenes(self.world_entity_types)
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
-        self.revision = self.server_config.revision
+        self.revision = revision
         self._players: dict[int, PlayerSession] = {}
         # World-visible FX (projectiles/spotanims): output.py filters
         # broadcast recipients from the live session dict. Module
@@ -566,6 +557,8 @@ class GameServer:
         # Varbit store — load varbit→varp mappings from cache
         self.varbit_store = VarbitStore(cache)
 
+        plugins = PluginClasspathScan()
+        injector = GameServerModule.create_injector(self, plugins)
         self.bus = injector.get(EventBus)
         self.map_clock = injector.get(MapClock)
         from api.repo.region.region_repository import RegionRepository
@@ -746,8 +739,8 @@ class GameServer:
         from api.npc.hit.npc_damage_contributor import NpcDamageContributor
         self.instance_manager = injector.get(InstanceManager)
         self.npc_death_hooks = injector.get(NpcDeathHooks)
-        self.player_death_cleanup_hooks = injector.get(Set[PlayerDeathCleanupHook])
-        self.combat_system.npc_combat.damage_contributors = injector.get(Set[NpcDamageContributor])
+        self.player_death_cleanup_hooks = injector.get(list[PlayerDeathCleanupHook])
+        self.combat_system.npc_combat.damage_contributors = injector.get(list[NpcDamageContributor])
         # Zone processor — per-player zone delivery (transient flush,
         # visibility-tracked resets + persistent replay). Owns what
         # used to be LocWorld.flush_zone_updates /
@@ -959,7 +952,7 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        self.load_scripts(plugins, injector)
+        PluginScriptLoader.start(plugins, injector, self)
         self.special_attack_registry.validate()
 
         # Verify every declared UI id against osrs-dumps before anything
@@ -1019,20 +1012,6 @@ class GameServer:
             build_area=self.build_area_processor,
             bus=self.bus,
         )
-
-    @staticmethod
-    def load_config(injector) -> ServerConfig:
-        config = injector.get(ServerConfig)
-        logger.info("Loaded server config %s", config)
-        return config
-
-    def load_scripts(self, plugins, injector):
-        loader = injector.get(PluginScriptLoader)
-        scripts = loader.load(plugins, injector, PluginScript)
-        context = injector.get(ScriptContext)
-        served = WorldType.supported_from(self.server_config.world_types)
-        active = [script for script in scripts if WorldTypeGate.served_by(served, script.world_types)]
-        loader.start_scripts(active, context, self)
 
     def allocate_player_index(self) -> int:
         return self.login_process.allocate_player_index()
@@ -1149,20 +1128,16 @@ class OsrsServer:
         self,
         cache_dir: Path,
         host: str = "0.0.0.0",
-        port: int | None = None,
+        port: int = 43594,
         revision: int = CURRENT_REVISION,
         rsa_key_path: Optional[Path] = None,
     ):
         require_current_revision(revision)
         self.host = host
+        self.port = port
         self.revision = revision
         self.cache = CacheStore(cache_dir)
-        try:
-            self.game = GameServer(self.cache, revision)
-        except Exception:
-            self.cache.close()
-            raise
-        self.port = self.game.server_config.game_port if port is None else port
+        self.game = GameServer(self.cache, revision)
         self._server: Optional[asyncio.AbstractServer] = None
 
         # Load RSA key
@@ -1240,7 +1215,7 @@ class OsrsServer:
 # Standalone entry point
 # ---------------------------------------------------------------------------
 
-async def run_server(cache_dir: str, port: int | None = None, revision: int = CURRENT_REVISION):
+async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_REVISION):
     """Run the server standalone."""
     server = OsrsServer(
         cache_dir=Path(cache_dir),
@@ -1263,7 +1238,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="OSRS Game Server")
     parser.add_argument("--cache", required=True, help="Path to cache directory (contains main_file_cache.*)")
-    parser.add_argument("--port", type=int, help="Override game-port in game.yml")
+    parser.add_argument("--port", type=int, default=43594, help="Server port (default 43594)")
     parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION, help="Game revision")
     args = parser.parse_args()
 

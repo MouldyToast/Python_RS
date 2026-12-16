@@ -1,20 +1,35 @@
 # Python_RS agent instructions
 
 <!-- BEGIN TEMPORARY OPENRUNE RESTORATION -->
-## Temporary instructions for OpenRune restoration on `rev243_testing`
+## Temporary instructions for API and engine restoration on `rev243_testing`
 
 These instructions override conflicting defaults below, including the instruction
 to push to `main`. Verify the branch before editing. Publish restoration work
-only to `rev243_testing`.
+only to `rev243_testing`. Check remote changes first, push verified work and
+verify the remote commit and files. Never force-push over concurrent work.
 
 Read [the restoration plan](docs/OPENRUNE_ARCHITECTURE.md) in full at session
 start and before resuming, including “continue” in the same session. It is the
-sole plan and handover. Use the pinned OpenRune-Server source for server
-architecture and execution. Trace both implementations before editing, resolve
-missing dependencies first and compare again after testing. Keep incomplete
-stages open even when changes have been pushed.
+sole plan and handover. Trace both implementations before editing, resolve
+in-scope prerequisites first and compare again after testing. Keep incomplete
+stages open even after publishing.
 
-After verified parity, follow the plan's final cleanup step on `rev243_testing`.
+Use the pinned OpenRune-Server source for API and engine structure, names,
+ownership, injection, automatic plugins, scripts, events, entity state,
+interactions, queues, timing, cancellation and network responsibilities.
+Match gameplay execution order in idiomatic Python. TSPS remains the reference
+for client rendering and gameplay data.
+
+Keep Python_RS standalone. Preserve `config.py`, `web/game-cache.json`, the
+existing launch and shutdown paths, JSON saves, cache handling and lightweight
+dependencies. Preserve existing data readers, including TOML content. Do not
+port YAML settings, new parser frameworks, PostgreSQL, Central, JVM bridges
+or deployment services. Keep those systems outside the restoration scope.
+Trace a dependency to the gameplay behaviour it serves and use the existing
+Python owner for any configuration, storage or runtime needs.
+
+After verified API and engine parity, follow the plan's final cleanup step
+on `rev243_testing`.
 Remove this entire marked block, including both markers, before integration
 into `main`. Integration requires separate authorization.
 <!-- END TEMPORARY OPENRUNE RESTORATION -->

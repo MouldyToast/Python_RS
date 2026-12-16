@@ -30,7 +30,6 @@ from engine.packet_handler_registry import PacketHandlerRegistry
 
 from api.net.rsprot.handlers.client_cheat_handler import ClientCheatHandler
 from server.app.modules.game_module import GameModule
-from server.app.modules.parser_module import ParserModule
 from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.skills.skill_xp import XpModifiers, InvisibleLevels
 from engine.game.ground_obj import GroundObjRegistry
@@ -45,7 +44,6 @@ class GameServerModule:
     def create_injector(server, scan):
         bindings = Injector()
         GameModule.bind(bindings)
-        ParserModule.bind(bindings)
         bindings.bind(GameMapLoader, lambda: server.map_loader)
         bindings.bind(RegionRegistry, RegionRegistry)
         bindings.bind(RegionRepository, RegionRepository)
@@ -63,7 +61,6 @@ class GameServerModule:
                                lambda inv, item: inv_add(inv, server, item, 1))
         for module in PluginModuleLoader.load(scan):
             module.bind(bindings)
-        bindings.validate()
         return bindings
 
     @staticmethod

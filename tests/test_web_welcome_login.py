@@ -11,12 +11,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser, requires_pillow
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
-@requires_browser
-@requires_pillow
 class WelcomeLoginTests(unittest.TestCase):
     def test_live_login_play_escape_and_bypasses(self):
         asyncio.run(self.verify_login())

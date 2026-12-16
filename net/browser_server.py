@@ -17,12 +17,16 @@ from time import monotonic, perf_counter
 from urllib.parse import parse_qs, urlsplit
 import zlib
 
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+from websockets.datastructures import Headers
+from websockets.http11 import Response
+
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from api.config.refs import components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
-from config import RSPROX_HOME
-from api.server_config.server_config import CURRENT_REVISION
+from config import CURRENT_REVISION, RSPROX_HOME
 from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
@@ -1158,8 +1162,6 @@ async def relay_input(ws, native, session, game, widget_actions=None):
 
 
 async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
-    from websockets.exceptions import ConnectionClosed
-
     session = None
     native = None
     tasks = set()
@@ -1320,9 +1322,6 @@ class CacheScenes:
         await asyncio.to_thread(self.executor.shutdown, cancel_futures=True)
 
     async def respond_cache_file(self, connection, request, filename):
-        from websockets.datastructures import Headers
-        from websockets.http11 import Response
-
         from web.cache_transport import InvalidDat2Range, read_cache_file
 
         try:
@@ -1355,9 +1354,6 @@ class CacheScenes:
         return Response(status, status.phrase, headers, body)
 
     async def respond(self, connection, request):
-        from websockets.datastructures import Headers
-        from websockets.http11 import Response
-
         url = urlsplit(request.path)
         path = url.path
         cache_id = self.cache_metadata["cache"]
@@ -1403,9 +1399,6 @@ class CacheScenes:
 
 
 def handle_http(connection, request, scene_dir=None, cache_scenes=None):
-    from websockets.datastructures import Headers
-    from websockets.http11 import Response
-
     try:
         path = urlsplit(request.path).path
     except ValueError:
@@ -1453,8 +1446,6 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
                         cache_dir=None, asset_workers=2, cache_only=False):
-    from websockets.asyncio.server import serve
-
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
