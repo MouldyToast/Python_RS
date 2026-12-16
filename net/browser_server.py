@@ -36,6 +36,7 @@ from api.sailing.boat_manager import boat_at, can_see_boat
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.rebuild import npc_build_base
+from net.zone_codecs import enclosed_scenery
 from net.protocol_defs_r243 import ServerProt
 from net.session_codecs import decode_active_world
 
@@ -724,17 +725,20 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = decode_active_world(payload)
-        elif opcode in _SCENERY_PACKET_TYPES:
+        elif opcode in _SCENERY_PACKET_TYPES or opcode == ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED_V2[0]:
             build_base = deck_bases.get(world) if world else base
             if build_base is not None:
                 packets = world_entity_scenery if world else server_packets
-                packets.append({
-                    "type": _SCENERY_PACKET_TYPES[opcode],
-                    "bytes": base64.b64encode(payload).decode("ascii"),
-                    "buildBase": build_base,
-                    **({"level": level} if opcode == ServerProt.MAP_ANIM_SPECIFIC[0] else {}),
-                    **({"worldViewId": world} if world else {}),
-                })
+                frames = (enclosed_scenery(payload) if opcode == ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED_V2[0]
+                          else ((opcode, payload),))
+                for op, body in frames:
+                    packets.append({
+                        "type": _SCENERY_PACKET_TYPES[op],
+                        "bytes": base64.b64encode(body).decode("ascii"),
+                        "buildBase": build_base,
+                        **({"level": level} if op == ServerProt.MAP_ANIM_SPECIFIC[0] else {}),
+                        **({"worldViewId": world} if world else {}),
+                    })
         elif opcode in _UI_PACKET_TYPES:
             if opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.all_settings:
                 if catalog := send_settings_catalog():

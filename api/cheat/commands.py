@@ -693,7 +693,7 @@ def cmd_rawsound(session, server, args):
 def cmd_playareasound(session, server, args):
     """Isolation tool for the woodcutting disconnect.
 
-    Sends direct to the caller's session, bypassing ZoneUpdateQueue and
+    Sends direct to the caller's session, bypassing ZoneUpdateMap and
     PlayerZoneUpdateProcessor, so a crash here indicts the packet rather
     than the delivery path. Expect to lose the client - run it with one
     account, not two.

@@ -176,7 +176,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
             state._we_pending = (b"add", b"deck", 7, None, [])
 
         process = PlayerLoginProcess(MapClock(23), {}, Mock(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
-                                     SimpleNamespace(defs={}), Mock(), Mock(), login, AsyncMock())
+                                     SimpleNamespace(defs={}), Mock(), login, AsyncMock())
         with patch("api.game_process.player.player_login_process.send_login_packets", side_effect=board):
             await process.add_player(session)
         self.assertEqual([op for op, _ in sent[:2]], [25, 114])

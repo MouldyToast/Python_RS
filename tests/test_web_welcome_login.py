@@ -514,7 +514,8 @@ class WelcomeLoginTests(unittest.TestCase):
         await self.assert_loc_use(page, trace, loc["point"], hit["interactId"], hit["tileX"], hit["tileY"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
-        from engine.game.loc_world import send_loc_anim
+        from engine.game.loc.loc_info import LocInfo
+        from engine.map.coord_grid import CoordGrid
         from engine.game.teleport import telejump
 
         # Native loc add/delete updates replace the installed tile metadata and pickable model.
@@ -542,7 +543,8 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.prepared && loc.frame === -1 && loc;
         }""", timeout=35000)
         resting = await resting.json_value()
-        send_loc_anim(3208, 3219, 0, 10, 0, 497)
+        loc = LocInfo.from_parts(CoordGrid.from_coords(3208, 3219, 0), 23131, 10, 0)
+        loc_world.updates.loc_anim(loc, 497)
         playing = await page.wait_for_function("""() => {
             const loc = window.testCurrentScene()?.testLocAnimation(23131, 3208, 3219);
             return loc?.seqId === 497 && loc.frame > 0 && loc;
@@ -565,7 +567,8 @@ class WelcomeLoginTests(unittest.TestCase):
         # The normal rebuild path can stop a default animation and restore it.
         shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
-        send_loc_anim(3205, 3221, 0, packed & 63, packed >> 6, -1)
+        loc = LocInfo.from_parts(CoordGrid.from_coords(3205, 3221, 0), 24970, packed & 63, packed >> 6)
+        loc_world.updates.loc_anim(loc, -1)
         await page.wait_for_function("""() => {
             const loc = window.testCurrentScene()?.testLocAnimation(24970, 3205, 3221);
             return loc?.override === -1 && loc.frame === -1;
@@ -606,7 +609,8 @@ class WelcomeLoginTests(unittest.TestCase):
         x, z = region.base_x + 13, region.base_z + 2
         shapes = await page.evaluate("([x, z]) => window.testCurrentScene().testLocAnchors(x, z).base", [x, z])
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
-        send_loc_anim(x, z, 0, packed & 63, packed >> 6, 478)
+        loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, 0), 24970, packed & 63, packed >> 6)
+        loc_world.updates.loc_anim(loc, 478)
         await page.wait_for_function("""([x, z]) => {
             const loc = window.testCurrentScene()?.testLocAnimation(24970, x, z);
             return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;

@@ -13,19 +13,12 @@ from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_key import ZoneKey
 from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 from engine.routefinder.loc_collision import toggle_loc
-from engine.game.zone_updates import ZoneUpdateQueue
 # Canonical packet-send body (batch 1, move #3) — engine ->
 # api.player_output is the one blessed upward import direction.
 from api.player_output.output import _send
 
 logger = logging.getLogger("rsprox.locworld")
 
-
-# Per-tick zone update queue (OpenRune ZoneUpdateMap). Game logic
-# queues events here; GameServer flushes once per player in post-tick
-# via LocWorld.flush_zone_updates(), then clears via
-# LocWorld.clear_pending_zone_updates().
-_zone_queue = ZoneUpdateQueue()
 
 # Default audible radius for area sounds, in tiles. CHOSEN, not
 # extracted — the client's ceiling is 31 (it masks the top 4 bits of the
@@ -63,40 +56,10 @@ def send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
 def _send_loc_anim_to(session, x, z, level, shape, angle, seq_id):
     """Send LOC_ANIM (with zone header) to ONE session. Same
     single-session pattern as _send_loc_add_to; route through
-    ZoneUpdateQueue instead if multi-player broadcast ever matters."""
+    ZoneUpdateMap instead if multi-player broadcast ever matters."""
     _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, *zones.loc_anim(x, z, shape, angle, seq_id),
           f"LOC_ANIM(seq={seq_id}@{x},{z})")
-
-
-def send_loc_anim(x, z, level, shape, angle, seq_id):
-    """Queue a LOC_ANIM zone event for end-of-tick flush to every
-    observer (Pattern 2 — same delivery as loc del/add).  Rope swings
-    and other loc one-shot animations.  Transient by design: never
-    touches _changes."""
-    _zone_queue.queue_loc_anim(x=x, z=z, level=level,
-                               shape=shape, angle=angle, seq_id=seq_id)
-
-
-def _send_zone_loc_del(session, x, z, level, shape, angle):
-    """Queue a LOC_DEL zone event for end-of-tick flush.
-
-    Pattern 2: no longer broadcasts immediately. GameServer flushes the
-    queue to every ready session in post-tick (after PLAYER_INFO
-    encoding), so every observer — including one processed earlier in
-    the same tick — receives the update exactly once. The `session`
-    parameter is vestigial (all callers now pass None): since move
-    #19 the only callers are the LocWorld remove_loc/place_loc
-    primitives."""
-    _zone_queue.queue_loc_del(x=x, z=z, level=level,
-                              shape=shape, angle=angle)
-
-
-def _send_zone_loc_add(session, loc_id, x, z, level, shape, angle):
-    """Queue a location add/change for end-of-tick flush.
-    See _send_zone_loc_del for the Pattern 2 rationale."""
-    _zone_queue.queue_loc_add(loc_id=loc_id, x=x, z=z, level=level,
-                              shape=shape, angle=angle)
 
 
 def _send_sound_area_to(session, synth_id, x, z, level,
@@ -119,15 +82,6 @@ def _send_loc_del_to(session, x, z, level, shape, angle):
     _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, *zones.loc_del(x, z, shape, angle),
           f"LOC_DEL({x},{z} s={shape} a={angle})")
-
-
-def _send_zone_reset_to(session, x, z, level):
-    """Send an UPDATE_ZONE_FULL_FOLLOWS_V2 to ONE session — clears every
-    modification in the 8x8 zone containing (x, z) client-side and sets
-    the current-zone pointer, so persistent replay can follow.
-    Caller is responsible for the build-area check."""
-    _send(session, *zones.full_header(*_build_origin(session), x, z, level),
-          f"ZONE_RESET({x},{z})")
 
 
 def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
@@ -202,7 +156,8 @@ class LocWorld:
 
     REVERT_TICKS = 500   # auto-close after 5 min (same as rsmod)
 
-    def __init__(self, collision, loc_types, *, loc_zones=None):
+    def __init__(self, collision, loc_types, *, updates, loc_zones=None):
+        self.updates = updates
         self.collision = collision
         self.loc_types = loc_types
         self.loc_zones = loc_zones if loc_zones is not None else LocZoneStorage()
@@ -272,6 +227,7 @@ class LocWorld:
         else:
             self.loc_zones.spawned_locs.put(loc)
         self._toggle_collision(loc, True)
+        return loc
 
     def begin_cycle(self, tick):
         self._current_tick = tick
@@ -316,23 +272,25 @@ class LocWorld:
         for _, x, z, level, shape, angle in removed:
             loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), DELETED_LOC_ID, shape, angle)
             self._overlays.put(loc)
-            _send_zone_loc_del(None, x, z, level, shape, angle)
+            self.updates.loc_del(loc)
         for loc_id, x, z, level, shape, angle in displayed:
             loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
             self._overlays.put(loc)
-            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+            self.updates.loc_add(loc)
 
     def end_loc_overlay(self, restored, displayed):
         restored_slots = {(x, z, level, LocLayerConstants.of(shape))
                           for _, x, z, level, shape, _ in restored}
         for _, x, z, level, shape, angle in displayed:
             layer = LocLayerConstants.of(shape)
-            self._overlays.remove(CoordGrid.from_coords(x, z, level), layer)
+            coords = CoordGrid.from_coords(x, z, level)
+            self._overlays.remove(coords, layer)
             if (x, z, level, layer) not in restored_slots:
-                _send_zone_loc_del(None, x, z, level, shape, angle)
+                self.updates.loc_del(LocInfo.from_parts(coords, DELETED_LOC_ID, shape, angle))
         for loc_id, x, z, level, shape, angle in restored:
-            self._overlays.remove(CoordGrid.from_coords(x, z, level), LocLayerConstants.of(shape))
-            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+            loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
+            self._overlays.remove(loc.coords, loc.layer)
+            self.updates.loc_add(loc)
 
     @staticmethod
     def play_loc_sound(x, z, level, sound_id, viewers, radius=0):
@@ -349,14 +307,14 @@ class LocWorld:
         layer = LocLayerConstants.of(shape)
         original = self.loc_zones.map_locs.find_layer(coords, layer)
         if original is not None and self.loc_zones.spawned_locs.find_layer(coords, layer) is None:
-            _send_zone_loc_add(None, original.id, x, z, level, original.shape_id, original.angle_id)
+            self.updates.loc_add(original)
         else:
-            _send_zone_loc_del(None, x, z, level, shape, angle)
+            self.updates.loc_del(LocInfo.from_parts(coords, loc_id, shape, angle))
         return True
 
     def place_loc(self, x, z, level, loc_id, shape, angle):
-        self.loc_add(x, z, level, loc_id, shape, angle)
-        _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+        loc = self.loc_add(x, z, level, loc_id, shape, angle)
+        self.updates.loc_add(loc)
 
     def clear_rect(self, x0, z0, x1, z1):
         """Clear instance placements across all levels before releasing the region."""

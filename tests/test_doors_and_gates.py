@@ -22,14 +22,15 @@ from content.generic.locs.doors import DoorPairScript
 from content.generic.locs.locked_doors import LockedDoors
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv, inv_count
-from engine.game.loc_world import LocWorld, _zone_queue
+from api.registry.zone.zone_update_map import ZoneUpdateMap
+from engine.game.loc_world import LocWorld
 from engine.game.player_queue import process_queues
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
 from engine.map.zone.zone_key import ZoneKey
-from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+from tests.zone_fixture import zone_processor
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
 from net.packet_framing import JagBuf
@@ -62,7 +63,7 @@ class DoorAndGateTests(unittest.TestCase):
         self.map_loader = GameMapLoader(self.cache) if self.cache else None
         if self.map_loader:
             self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types(),
-                                  loc_zones=self.map_loader.loc_zones)
+                                  updates=ZoneUpdateMap(), loc_zones=self.map_loader.loc_zones)
             self.world.loc_angles = self.map_loader.loc_angles
         else:
             palace_locs = {
@@ -72,7 +73,7 @@ class DoorAndGateTests(unittest.TestCase):
                          "break_route_finding": False}
                 for loc_id in (PALACE_DOOR.id, PALACE_DOOR.id + 1)
             }
-            self.world = LocWorld(CollisionFlagMap(), palace_locs)
+            self.world = LocWorld(CollisionFlagMap(), palace_locs, updates=ZoneUpdateMap())
             self.map_loader = SimpleNamespace(collision=self.world.collision, find_path=Mock(return_value=[]))
         self.dispatcher.loc_world = self.world
         if self.cache:
@@ -88,8 +89,6 @@ class DoorAndGateTests(unittest.TestCase):
             plugin.startup(script_context(self.bus), server)
         self.doors = self.dispatcher.door_mechanics
         self.world.begin_cycle(10)
-        _zone_queue.clear_pending()
-        self.addCleanup(_zone_queue.clear_pending)
         for target in (
             "api.player_output.ui_api.clear_pending_action",
             "content.generic.locs.door_mechanics._send_synth_sound",
@@ -328,10 +327,10 @@ class DoorAndGateTests(unittest.TestCase):
         self.assertEqual(visuals[north.x - 1, north.z, 0, 0].id, 1573)
 
         # A player entering the zone after the initial packets sees the same swing.
-        processor = PlayerZoneUpdateProcessor(self.world)
-        with patch("engine.game.loc_world._send_loc_add_to") as send:
+        processor = zone_processor(self.world)
+        with patch("api.game_process.player.player_zone_update_processor.send") as send:
             processor._send_zone_persistent(player, ZoneKey.from_absolute(north.x, north.z, 0))
-        self.assertEqual([call.args[1] for call in send.call_args_list], [38848, 38848, 1573, 1573])
+        self.assertEqual([int.from_bytes(call.args[2][2:4], "little") for call in send.call_args_list], [38848, 38848, 1573, 1573])
         self.world.process_reverts(11, [])
         self.assertEqual(self.visuals(), visuals)
         self.world.process_reverts(12, [])

@@ -3,13 +3,13 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from api.player.player import Player
+from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game import loc_world
 from engine.game.npc_world import NpcWorld
-from engine.game.zone_updates import ZoneUpdateQueue
 from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_grid import ZoneGrid
 from engine.map.zone.zone_key import ZoneKey
-from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+from tests.zone_fixture import zone_processor
 
 
 class ZoneKeyTest(TestCase):
@@ -93,7 +93,7 @@ class ZoneKeyTest(TestCase):
             self.assertEqual(world.npcs_in_range(40, 40, 0), [current])
 
     def test_player_view_clips_to_map_and_build_area(self):
-        processor = PlayerZoneUpdateProcessor(Mock())
+        processor = zone_processor(Mock())
         for tile, first in ((0, 0), (16383, 2044)):
             player = Player("edge", build_center_x=tile, build_center_z=tile)
             center = ZoneKey.from_absolute(tile, tile, 3)
@@ -110,18 +110,16 @@ class ZoneKeyTest(TestCase):
         self.assertEqual(player.last_processed_zone, ZoneKey.NULL)
         self.assertNotIn("last_processed_zone", player.to_save_dict())
         self.assertNotIn("visible_zone_keys", player.to_save_dict())
-        terrain = loc_world.LocWorld(Mock(), {})
-        terrain.loc_add(3200, 3200, 0, 42, 10, 0)
-        processor = PlayerZoneUpdateProcessor(terrain)
-        queue = ZoneUpdateQueue()
-        queue.queue_loc_add(42, 3200, 3200, 0, 10, 0)
-        with (patch.object(loc_world, "_zone_queue", queue),
-              patch.object(loc_world, "_send_zone_reset_to") as reset,
-              patch.object(loc_world, "_send_loc_add_to") as send):
+        terrain = loc_world.LocWorld(Mock(), {}, updates=ZoneUpdateMap())
+        terrain.place_loc(3200, 3200, 0, 42, 10, 0)
+        processor = zone_processor(terrain)
+        processor.compute_enclosed_buffers()
+        with (patch.object(processor, "_send_zone_reset") as reset,
+              patch("api.game_process.player.player_zone_update_processor.send") as send):
             processor.process(player)
             self.assertEqual(reset.call_count, 49)
             self.assertEqual(player.visible_zone_keys, sorted(set(player.visible_zone_keys)))
-            send.assert_called_once_with(player, 42, 3200, 3200, 0, 10, 0)
+            send.assert_called_once_with(player, (4, -2), bytes.fromhex("61802a000028"), "ZONE_PERSISTENT_LOC")
             reset.reset_mock()
             send.reset_mock()
             player.cur_x += 8
@@ -135,7 +133,7 @@ class ZoneKeyTest(TestCase):
             other.visible_zone_keys.append(other.last_processed_zone.packed)
             processor.process(other)
             self.assertEqual(send.call_count, 2)
-            send.assert_called_with(other, 42, 3200, 3200, 0, 10, 0)
+            send.assert_called_with(other, (40, -2), bytes.fromhex("d0d0000961802a000028"), "ZONE_ENCLOSED")
             send.reset_mock()
             player.worldentity_ride = (1024, 3200, 3200, 1)
             player.cur_x, player.cur_z = 6435, 35
@@ -143,7 +141,8 @@ class ZoneKeyTest(TestCase):
             self.assertEqual(player.last_processed_zone, ZoneKey.from_zone(400, 400, 1))
             self.assertEqual({ZoneKey(key).level for key in player.visible_zone_keys}, {1})
             send.assert_not_called()
+            processor.clear_enclosed_buffers()
             processor.clear_pending_zone_updates()
             processor.process(other)
             send.assert_not_called()
-            self.assertFalse(queue.pending)
+            self.assertFalse(terrain.updates.updated_zones)

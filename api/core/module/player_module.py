@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from api.player.hook.player_post_tick_hook import PlayerPostTickHook
 from api.player.hook.ground_item_hooks import PlayerObjTakeValidator, PlayerObjTakeValidateHook
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from engine.game.entity.player_list import PlayerList
@@ -10,6 +11,7 @@ from engine.module.injector import Provider, inject
 class PlayerModule:
     @staticmethod
     def bind(bindings):
+        bindings.new_set_binding(PlayerPostTickHook)
         bindings.new_set_binding(PlayerObjTakeValidateHook)
         bindings.bind(ProtectedAccessLauncher, ProtectedAccessLauncher)
         bindings.bind(PlayerObjTakeValidator, PlayerObjTakeValidator)

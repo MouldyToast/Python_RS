@@ -208,8 +208,10 @@ class ChartingStartupReplayTests(unittest.TestCase):
     def test_startup_markers_and_crates_are_replayed_but_generic_is_native(self):
         from content.skills.sailing.charting.markers import place_markers
         from content.skills.sailing.charting.drink_crate import place_crates
+        from api.registry.zone.zone_update_map import ZoneUpdateMap
         from engine.game.loc_world import LocWorld
-        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        from tests.zone_fixture import zone_processor
+        from net.zone_codecs import build_loc_add_change
         from engine.routefinder.collision_map import CollisionFlagMap
 
         def task(uid, loc, position, marker=False):
@@ -230,13 +232,13 @@ class ChartingStartupReplayTests(unittest.TestCase):
             loc: {"width": 1, "length": 1, "block_walk": 0, "block_range": False,
                   "break_route_finding": False}
             for loc in (59281, 59282, 59283)
-        })
+        }, updates=ZoneUpdateMap())
         place_markers(world, tables)
         place_crates(world, tables)
         self.assertEqual(world.loc_zones.spawned_loc_count(), 3)
-        processor = PlayerZoneUpdateProcessor(world)
+        processor = zone_processor(world)
         player = Mock()
-        with patch("engine.game.loc_world._send_loc_add_to") as send:
+        with patch("api.game_process.player.player_zone_update_processor.send") as send:
             for uid in (2, 3, 4, 5, 231):
                 interaction = tables.by_id[uid].interaction
                 x, z = interaction.location
@@ -246,4 +248,5 @@ class ChartingStartupReplayTests(unittest.TestCase):
             for uid in (2, 3, 4):
                 interaction = tables.by_id[uid].interaction
                 x, z = interaction.location
-                send.assert_any_call(player, interaction.loc_id, x, z, 0, 10, 0)
+                send.assert_any_call(player, *build_loc_add_change(interaction.loc_id, x, z, 10, 0),
+                                     "ZONE_PERSISTENT_LOC")

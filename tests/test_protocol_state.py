@@ -142,7 +142,9 @@ assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array
         from engine.game import loc_world as world
         s = self.session
         s.build_center_x = s.build_center_z = 3200
-        world._send_zone_reset_to(s, 3211, 3221, 2)
+        from api.game_process.player.player_zone_update_processor import PlayerZoneUpdateProcessor
+        from engine.map.zone.zone_key import ZoneKey
+        PlayerZoneUpdateProcessor._send_zone_reset(s, ZoneKey.from_absolute(3211, 3221, 2))
         world._send_loc_add_to(s, 70000, 3211, 3221, 2, 10, 1)
         world._send_loc_anim_to(s, 3211, 3221, 2, 10, 1, 0x1234)
         world._send_loc_del_to(s, 3211, 3221, 2, 10, 1)

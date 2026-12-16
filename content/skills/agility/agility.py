@@ -52,7 +52,10 @@ from api.stats.stats import STAT_AGILITY
 from engine.game.movement import exact_move, force_walk, set_route, telejump
 from engine.game.entity.pathing_entity import delay
 from engine.game.player_queue import queue_action
-from engine.game.loc_world import send_loc_anim
+from functools import partial
+from api.registry.zone.zone_update_map import ZoneUpdateMap
+from engine.game.loc.loc_info import LocInfo
+from engine.map.coord_grid import CoordGrid
 
 from content.skills.agility.agility_defs import (
     ANIM_CLIMB, ANIM_CLIMB_ROCKS, ANIM_CLIMB_LOW,
@@ -134,6 +137,10 @@ class AgilityPlugin(SkillPlugin):
 
     # ── startup ─────────────────────────────────────────────────
 
+    def __init__(self, updates: ZoneUpdateMap):
+        super().__init__()
+        self.updates = updates
+
     def _resolve_nodes(self, server):
         nodes = {}
         for ob in self.NODES:
@@ -157,7 +164,7 @@ class AgilityPlugin(SkillPlugin):
             seen.add(hook)
             self.registry.bind_verb(bus, self.TABLE_KIND, op,
                                     verb, self)
-        self._scripts = _build_script_registry()
+        self._scripts = _build_script_registry(self.updates)
         missing = [ob.key for ob in self.NODES
                    if ob.script and ob.script not in self._scripts]
         if missing:
@@ -598,7 +605,7 @@ def _s_taverley_jumprock(session, ob, info):
 # A4 scripts — new patterns for the 20 unported shortcuts.
 # ════════════════════════════════════════════════════════════════════
 
-def _s_rope_swing(session, ob, info):
+def _s_rope_swing(updates, session, ob, info):
     """Moss Giant rope swing — player swings (751) + rope obj anim (497).
     ForceMovement from start → dest over cc=30/60 (Zenyte MossGiantRopeSwing)."""
     p = ob.p
@@ -608,9 +615,9 @@ def _s_rope_swing(session, ob, info):
     direction = p.get("dir", _face_dir(dest[0] - sx, dest[1] - sz))
     _face_square(session, dest[0], dest[1])
     _anim(session, ANIM_ROPESWING)
-    # Send rope object animation (shape 10 = wall, angle from loc placement)
-    send_loc_anim(lx, lz, 0, info.get("loc_shape", 10),
-                  info.get("loc_angle", 0), ANIM_ROPESWING_OBJ)
+    loc = LocInfo.from_parts(CoordGrid.from_coords(lx, lz, 0), info["id"],
+                             info.get("loc_shape", 10), info.get("loc_angle", 0))
+    updates.loc_anim(loc, ANIM_ROPESWING_OBJ)
     exact_move(session, sx, sz, dest[0], dest[1],
                p.get("cc1", 30), p.get("cc2", 60), direction)
 
@@ -1044,7 +1051,7 @@ def _s_rooftop_descent(session, ob, info):
 # with per-course SCRIPTS dicts from course modules.
 # ════════════════════════════════════════════════════════════════════
 
-def _build_script_registry():
+def _build_script_registry(updates):
     reg = {
         "hop": _s_hop,
         "auto_hop": _s_auto_hop,
@@ -1054,7 +1061,7 @@ def _build_script_registry():
         "pipe_x": _s_pipe_x,
         "taverley_jumprock": _s_taverley_jumprock,
         # ── A4 scripts ──
-        "rope_swing": _s_rope_swing,
+        "rope_swing": partial(_s_rope_swing, updates),
         "run_leap": _s_run_leap,
         "crevice": _s_crevice,
         "plane_climb": _s_plane_climb,

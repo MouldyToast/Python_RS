@@ -15,7 +15,8 @@ from api.locs.climb_links import DECLARED_LINKS, UP
 from content.generic.locs.ladders import LadderScript
 from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
-from engine.game.loc_world import LocWorld, _zone_queue
+from api.registry.zone.zone_update_map import ZoneUpdateMap
+from engine.game.loc_world import LocWorld
 from engine.game.multiway_areas import MultiwayAreaIndex
 from engine.game.player_queue import process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -40,7 +41,7 @@ class PackedClimbTests(unittest.TestCase):
     def setUp(self):
         self.map_loader = GameMapLoader(self.cache)
         self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types(),
-                                  loc_zones=self.map_loader.loc_zones)
+                                  updates=ZoneUpdateMap(), loc_zones=self.map_loader.loc_zones)
         self.world.loc_angles = self.map_loader.loc_angles
         self.dispatcher = InteractionDispatcher(self.defs, None)
         self.dispatcher.loc_world = self.world
@@ -48,8 +49,6 @@ class PackedClimbTests(unittest.TestCase):
         self.dispatcher.bus = self.bus
         self.script = LadderScript()
         self.script.startup(script_context(self.bus), SimpleNamespace(loc_world=self.world, map_loader=self.map_loader))
-        _zone_queue.clear_pending()
-        self.addCleanup(_zone_queue.clear_pending)
         for target, replacement in (
             ("api.player_output.ui_api.clear_pending_action", Mock()),
             ("engine.game.multiway_areas._index", self.multiway),

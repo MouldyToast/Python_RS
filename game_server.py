@@ -28,7 +28,9 @@ from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
 from engine.game.map_clock import MapClock
 from api.game_process.game_cycle import GameCycle
-from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+from api.registry.zone.zone_update_map import ZoneUpdateMap
+from api.player.hook.player_post_tick_hook import PlayerPostTickHook
+from api.game_process.player.player_zone_update_processor import PlayerZoneUpdateProcessor
 from api.game_process.player.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from api.game_process.player.player_input_process import PlayerInputProcess, send_message_game
@@ -734,6 +736,7 @@ class GameServer:
             collision=self.map_loader.collision,
             loc_types=self.map_loader._ensure_loc_types(),
             loc_zones=injector.get(LocZoneStorage),
+            updates=injector.get(ZoneUpdateMap),
         )
         # Share the static loc index from map_loader with loc_world
         self.loc_world.loc_angles = self.map_loader.loc_angles
@@ -746,11 +749,6 @@ class GameServer:
         self.npc_death_hooks = injector.get(NpcDeathHooks)
         self.player_death_cleanup_hooks = injector.get(Set[PlayerDeathCleanupHook])
         self.combat_system.npc_combat.damage_contributors = injector.get(Set[NpcDamageContributor])
-        # Zone processor — per-player zone delivery (transient flush,
-        # visibility-tracked resets + persistent replay). Owns what
-        # used to be LocWorld.flush_zone_updates /
-        # send_persistent_zone_state / clear_pending_zone_updates.
-        self.zone_processor = PlayerZoneUpdateProcessor(self.loc_world)
         # Login/logout processes (Phase 3). Logout drains at the top of
         # each preTick; login keeps GameServer shims below so the
         # handshake path is unchanged.
@@ -796,7 +794,6 @@ class GameServer:
             combat_system=self.combat_system,
             gameframe=self.gameframe,
             varbit_store=self.varbit_store,
-            zone_processor=self.zone_processor,
             logout_process=self.logout_process,
             send_rebuild_login=self._send_rebuild_login,
             read_client_packets=self.input_process._read_client_packets,
@@ -1011,7 +1008,8 @@ class GameServer:
             music=self.music,
         )
         self.post_tick_process = PlayerPostTickProcess(
-            zone_processor=self.zone_processor,
+            zone_processor=injector.get(PlayerZoneUpdateProcessor),
+            post_tick_hooks=injector.get(Set[PlayerPostTickHook]),
             player_registry=self.player_registry,
             logout_process=self.logout_process,
             build_area=self.build_area_processor,

@@ -11,6 +11,7 @@ from engine.game.loc.loc_info import LocInfo
 from engine.game.loc.loc_layer import LocLayer
 from engine.game.loc.loc_shape import LocShape
 from engine.game.loc.loc_zone_key import LocZoneKey
+from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld, _lookup_loc
 from engine.game.map.loc_zone_storage import LocZoneStorage
 from engine.map.coord_grid import CoordGrid
@@ -100,7 +101,7 @@ class LocStorageTest(TestCase):
         self.assertEqual(loader.loc_zones.map_loc_count(), 2)
         coords = CoordGrid.from_coords(3203, 3205, 1)
         self.assertIn(LocInfo.from_parts(coords, 0, 0, 0), loader.loc_zones.map_locs)
-        world = LocWorld(loader.collision, loader._loc_types, loc_zones=loader.loc_zones)
+        world = LocWorld(loader.collision, loader._loc_types, updates=ZoneUpdateMap(), loc_zones=loader.loc_zones)
         world.loc_angles = loader.loc_angles
         zone = ZoneKey.from_coords(coords)
         world.loc_del(3203, 3205, 1, 65536, 9, 1)
@@ -117,7 +118,7 @@ class LocStorageTest(TestCase):
         self.assertEqual(other.collision.zone_count, 0)
 
     def test_cleanup_preserves_adjacent_tile_on_every_level(self):
-        world = LocWorld(CollisionFlagMap(), {})
+        world = LocWorld(CollisionFlagMap(), {}, updates=ZoneUpdateMap())
         for level in range(4):
             world.loc_add(7, 2, level, 70000, 9, 2)
             world.loc_add(7, 3, level, 42, 0, 0)
@@ -133,7 +134,7 @@ class LocStorageTest(TestCase):
         loader = self.loader()
         loader._apply_locs(MapSquareKey.from_coords(50, 50), bytearray(16384),
                            [(42, 3, 5, 0, 10, 1)])
-        world = LocWorld(loader.collision, loader._loc_types, loc_zones=loader.loc_zones)
+        world = LocWorld(loader.collision, loader._loc_types, updates=ZoneUpdateMap(), loc_zones=loader.loc_zones)
         world.loc_angles = loader.loc_angles
         self.assertTrue(world.loc_del(3203, 3205, 0, 42, 10, 1))
         world.loc_add(3203, 3205, 0, 65536, 9, 0)

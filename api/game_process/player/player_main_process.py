@@ -1,6 +1,8 @@
 """Per-player gameplay simulation before protocol preparation."""
 import logging
 
+from engine.game.entity.player_persistence_hints import PlayerPersistenceHints
+
 from api.player_output.output import _flush_varps
 from engine.game.entity.pathing_entity import advance_active_coroutine
 from engine.game.map_clock import MapClock
@@ -22,7 +24,11 @@ class PlayerMainProcess:
 
         Runs for ALL players before any encoding begins, so every
         observer sees the same NPC effects this tick."""
-        tick = session.processed_map_clock = self.map_clock.cycle
+        session.processed_map_clock = self.map_clock.cycle
+        with PlayerPersistenceHints.enter(session.player):
+            self._process_player(session, session.processed_map_clock)
+
+    def _process_player(self, session, tick):
         if session.is_not_delayed:
             advance_active_coroutine(session)
 

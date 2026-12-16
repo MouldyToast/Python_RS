@@ -1,10 +1,31 @@
 """Revision 243 zone payloads. Origins are supplied in world tiles."""
+from collections.abc import Iterable
+from typing import NamedTuple
+
 from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net.protocol_defs_r243 import ServerPacket, ServerProt
 
 
-# Zero-based ordinal in UpdateZonePartialEnclosedV2Encoder.
-_SOUND_AREA = 15
+class ZoneProt(NamedTuple):
+    prot: ServerPacket
+    payload: bytes
+
+
+# Zero-based ordinals in revision 243 UpdateZonePartialEnclosedV2Encoder.
+_ENCLOSED = {
+    7: ServerProt.LOC_ADD_CHANGE_V4,
+    9: ServerProt.LOC_ADD_CHANGE_V3,
+    11: ServerProt.LOC_DEL,
+    14: ServerProt.LOC_ANIM,
+    15: ServerProt.SOUND_AREA,
+}
+_ORDINAL = {prot: bytes([index]) for index, prot in _ENCLOSED.items()}
+
+
+class ZonePartialEnclosedCacheBuffer:
+    @staticmethod
+    def compute_zone(updates: Iterable[ZoneProt]) -> bytes:
+        return b"".join(_ORDINAL[update.prot] + update.payload for update in updates)
 
 
 def _pack_coord_in_zone(x, z):
@@ -88,14 +109,55 @@ def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None):
     return ServerProt.LOC_ADD_CHANGE_V4, buf.to_bytes()
 
 
-def enclosed_sound(base_x, base_z, abs_x, abs_z, level, sound):
+def partial_enclosed(base_x, base_z, abs_x, abs_z, level, payload):
     dx = ((abs_x >> 3) << 3) - base_x
     dz = ((abs_z >> 3) << 3) - base_z
     buf = JagBuf(capacity=3)
     buf.p1_alt2(dz)
     buf.p1_alt2(dx)
     buf.p1(level)
-    return ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED_V2, buf.to_bytes() + bytes([_SOUND_AREA]) + sound
+    return ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED_V2, buf.to_bytes() + payload
+
+
+def enclosed_sound(base_x, base_z, abs_x, abs_z, level, sound):
+    return partial_enclosed(base_x, base_z, abs_x, abs_z, level, _ORDINAL[ServerProt.SOUND_AREA] + sound)
+
+
+def enclosed_scenery(payload: bytes):
+    """Expose enclosed scenery to the browser's existing follows decoder."""
+    if len(payload) < 3:
+        raise ValueError("Truncated enclosed zone header")
+    offset = 3
+    sent_header = False
+    while offset < len(payload):
+        prot = _ENCLOSED.get(payload[offset])
+        if prot is None:
+            raise ValueError(f"Unknown enclosed zone ordinal {payload[offset]}")
+        offset += 1
+        start = offset
+        if prot in (ServerProt.LOC_ADD_CHANGE_V3, ServerProt.LOC_ADD_CHANGE_V4):
+            wide = prot == ServerProt.LOC_ADD_CHANGE_V4
+            offset += 3 if wide else 2
+            if offset > len(payload):
+                raise ValueError("Truncated loc operation count")
+            raw = payload[offset - 1]
+            count = (-raw if wide else raw - 128) & 255
+            for _ in range(count):
+                # One operation index followed by a NUL-terminated string.
+                offset = payload.index(b"\x00", offset + 1) + 1
+            offset += 4
+        else:
+            offset += prot[1]
+        if offset > len(payload):
+            raise ValueError("Truncated enclosed zone update")
+        if prot == ServerProt.SOUND_AREA:
+            continue
+        if not sent_header:
+            dx, dz = -payload[1] & 255, -payload[0] & 255
+            header, body = partial_header(0, 0, dx, dz, payload[2])
+            yield header[0], body
+            sent_header = True
+        yield prot[0], payload[start:offset]
 
 
 def area_sound(synth_id, abs_x, abs_z, range_tiles, drop_off, loops, delay):

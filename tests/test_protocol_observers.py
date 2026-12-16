@@ -254,14 +254,14 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         from net.crypto import IsaacRandom
         from net.packet_framing import PacketWriter
 
-        self.post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
+        self.post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock(), post_tick_hooks=())
         self.player = PlayerInfoState(1, "Test", PlayerRegistry())
         self.player._cur_x, self.player._cur_z, self.player._cur_level = 3200, 3200, 0
         self.player.prepare_tick()
         self.session = SimpleNamespace(
             cur_x=3200, cur_z=3200, cur_level=0, build_center_x=3200, build_center_z=3200,
             player_info_state=self.player, npc_info_state=NpcInfoState(), ticks_sent=0,
-            username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
+            player=object(), username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
             packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
         boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
         rec = boat_manager.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])

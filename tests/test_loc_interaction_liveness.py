@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
+from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -11,7 +12,7 @@ from engine.interact.interaction_processor import process_interaction
 class LocInteractionLivenessTest(unittest.TestCase):
     def setUp(self):
         self.x, self.z, self.level = 3201, 3200, 0
-        self.world = LocWorld(Mock(), {})
+        self.world = LocWorld(Mock(), {}, updates=ZoneUpdateMap())
         self.dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         self.dispatcher.loc_world = self.world
         self.dispatcher.bus = Mock()

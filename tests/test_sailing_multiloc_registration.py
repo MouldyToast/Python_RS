@@ -19,6 +19,7 @@ from api.sailing.dock_definitions import DOCK_LIST
 from api.sailing.port_task_tables import load_ledger_loc_ids, load_sailing_port_task_tables
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_tasks as tasks
 from engine.events.event_bus import EventBus
+from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -66,7 +67,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                          {loc for parent in parents for loc in self.transforms[parent][2].values()})
         # Like a live embarked deck, fitted locs are sent in its zone
         # snapshot and are not registered in LocWorld's static index.
-        world = LocWorld(Mock(), self.locs)
+        world = LocWorld(Mock(), self.locs, updates=ZoneUpdateMap())
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
@@ -160,7 +161,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         for loc in self.ledger_ids:
             self.assertTrue(bus.keyed.contains("loc_op1", loc))
         # Each configured dock's placed parent shares the two visible IDs.
-        world = LocWorld(Mock(), self.locs)
+        world = LocWorld(Mock(), self.locs, updates=ZoneUpdateMap())
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
@@ -232,7 +233,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         tasks.register_tasks(bus, server)
         parent = next(d.ledger_loc_id for d in DOCK_LIST if d.ledger_loc_id > 0)
         visible = self.transforms[parent][2][0]
-        world = LocWorld(Mock(), self.locs)
+        world = LocWorld(Mock(), self.locs, updates=ZoneUpdateMap())
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms

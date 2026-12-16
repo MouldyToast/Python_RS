@@ -1,26 +1,12 @@
-"""Per-player post-tick — OpenRune PlayerPostTickProcess.kt.
-
-Phase 5 of the game_server.py decomposition (decomposition_plan_v3.md).
-Runs four player phases after world post-tick:
-
-  update_protocol_info(active)   — positions into PlayerInfoState +
-                                   registry, per-player protocol prep,
-                                   registry.prepare()
-  process_post_tick(active, t, npc_updates)   — per player: encode & send (the
-                                   moved GameServer._process_tick_encode,
-                                   now ``_encode_player``), then the zone
-                                   processor (transient flush + newly-
-                                   visible reset/replay)
-  clean_up_pending_updates(active) — clear one-shot player-info state.
-  finalize_post_tick()           — drop the consumed zone queue, roll
-                                   registry positions for next tick's
-                                   delta computation
-
-"""
-from api.game_process.game_lifecycle import GameLifecycle
-from net.session_output import send as send_packet
+"""Prepare all players, run callbacks, freeze shared updates and deliver to all observers."""
 import logging
 
+from collections.abc import Set
+
+from api.game_process.game_lifecycle import GameLifecycle
+from api.player.hook.player_post_tick_hook import PlayerPostTickHook
+from engine.game.entity.player_persistence_hints import PlayerPersistenceHints
+from net.session_output import send as send_packet
 from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.session_codecs import server_tick_end
@@ -34,7 +20,8 @@ MAX_PENDING_OUTPUT_BYTES = 256 * 1024
 
 class PlayerPostTickProcess:
     def __init__(self, zone_processor, player_registry,
-                 logout_process, build_area, bus=None):
+                 logout_process, build_area, bus=None, *, post_tick_hooks: Set[PlayerPostTickHook]):
+        self.post_tick_hooks = post_tick_hooks
         self.zone_processor = zone_processor
         self.player_registry = player_registry
         self.logout_process = logout_process
@@ -45,6 +32,8 @@ class PlayerPostTickProcess:
         self.update_protocol_info(active)
         if self.bus is not None:
             self.bus.publish(GameLifecycle.UpdateInfo())
+        self.process_player_hooks(active)
+        self.zone_processor.compute_enclosed_buffers()
         await self.process_post_tick(active, tick, npc_updates)
         self.clean_up_pending_updates(active)
         self.finalize_post_tick()
@@ -97,6 +86,18 @@ class PlayerPostTickProcess:
     # Step 2 — processPostTick
     # ------------------------------------------------------------------
 
+    def process_player_hooks(self, active):
+        for session in active:
+            if not session.logged_in:
+                continue
+            try:
+                with PlayerPersistenceHints.enter(session.player):
+                    for hook in self.post_tick_hooks:
+                        hook.on_post_tick(session.player)
+            except Exception:
+                logger.exception("Post-tick hook failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="post_tick_hook_error")
+
     async def process_post_tick(self, active, tick, npc_updates):
         """Encode & send for each session, then run the zone processor:
         transient flush to tracked visible zones, plus reset+persistent
@@ -106,15 +107,16 @@ class PlayerPostTickProcess:
             if not session.logged_in:
                 continue
             try:
-                await self._encode_player(session, tick, npc_updates)
-                if not session.logged_in:
-                    continue
-                self.zone_processor.process(session)
-                send_packet(session, *server_tick_end(), f"LOOP_TICK#{tick}:TICK_END")
-                transport = session.writer.transport
-                if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
-                    self.logout_process.queue_logout(session, reason="output_buffer_full")
-                    transport.abort()
+                with PlayerPersistenceHints.enter(session.player):
+                    await self._encode_player(session, tick, npc_updates)
+                    if not session.logged_in:
+                        continue
+                    self.zone_processor.process(session)
+                    send_packet(session, *server_tick_end(), f"LOOP_TICK#{tick}:TICK_END")
+                    transport = session.writer.transport
+                    if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
+                        self.logout_process.queue_logout(session, reason="output_buffer_full")
+                        transport.abort()
             except Exception:
                 logger.exception("Tick output failed for %s", session.username)
                 self.logout_process.queue_logout(session, reason="tick_output_error")
@@ -191,5 +193,6 @@ class PlayerPostTickProcess:
     def finalize_post_tick(self):
         """Drop the consumed zone queue and roll registry positions for
         next tick's delta computation."""
+        self.zone_processor.clear_enclosed_buffers()
         self.zone_processor.clear_pending_zone_updates()
         self.player_registry.post_update()

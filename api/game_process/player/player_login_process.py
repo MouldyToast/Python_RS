@@ -327,7 +327,7 @@ class PlayerLoginProcess:
     the moved body is byte-identical (see module docstring)."""
 
     def __init__(self, map_clock: MapClock, players, player_registry, bus, combat_system,
-                 gameframe, varbit_store, zone_processor, logout_process,
+                 gameframe, varbit_store, logout_process,
                  send_rebuild_login, read_client_packets,
                  account_loader=None):
         self.map_clock = map_clock
@@ -339,7 +339,6 @@ class PlayerLoginProcess:
         self.combat_system = combat_system
         self.gameframe = gameframe
         self.varbit_store = varbit_store
-        self.zone_processor = zone_processor
         self.logout_process = logout_process
         self._send_rebuild_login = send_rebuild_login
         self._read_client_packets = read_client_packets

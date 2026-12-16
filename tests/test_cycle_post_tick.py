@@ -6,10 +6,11 @@ from api.npc.npc_info import NpcInfoState
 from engine.map.zone.zone_key import ZoneKey
 from engine.game.npc_world import NpcWorld
 from engine.events.event_bus import EventBus
+from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_logout_process import PlayerLogoutProcess
-from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+from tests.zone_fixture import zone_processor
 from net.protocol_defs_r243 import ServerProt
 from api.game_process.game_lifecycle import GameLifecycle
 from engine.game.map_clock import MapClock
@@ -39,11 +40,15 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             post_tick=lambda: calls.append("npc_cleanup"),
         )
         zone_updates = Mock(
+            compute_enclosed_buffers=lambda: calls.append("freeze"),
             process=lambda session: calls.append("zone_output"),
+            clear_enclosed_buffers=lambda: calls.append("release"),
             clear_pending_zone_updates=lambda: calls.append("zone_cleanup"),
         )
         registry = Mock(post_update=lambda: calls.append("registry_cleanup"))
-        player_post = PlayerPostTickProcess(zone_updates, registry, Mock(), Mock(), bus)
+        player.player = object()
+        hook = Mock(on_post_tick=lambda entity: calls.append(("hook", entity)))
+        player_post = PlayerPostTickProcess(zone_updates, registry, Mock(), Mock(), bus, post_tick_hooks=(hook,))
         player_post.update_protocol_info = Mock(side_effect=lambda active: calls.append(
             "prepare_protocol"))
 
@@ -67,9 +72,9 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [
             ("start_cycle", 0), ("late_cycle", 1),
             "prepare_npcs", "npc_cleanup", ("loc_expiry", 1), ("obj_expiry", 1),
-            "prepare_protocol", ("update_info", 1),
+            "prepare_protocol", ("update_info", 1), ("hook", player.player), "freeze",
             ("actor_output", 1), "zone_output",
-            "player_cleanup", "zone_cleanup", "registry_cleanup",
+            "player_cleanup", "release", "zone_cleanup", "registry_cleanup",
             ("end_cycle", 1),
         ])
 
@@ -77,7 +82,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         x, z = 3240, 3200
         output = Mock()
         player = SimpleNamespace(
-            logged_in=True, fully_ready=True, username="observer", slot_id=1,
+            player=object(), logged_in=True, fully_ready=True, username="observer", slot_id=1,
             cur_x=x - 1, cur_z=z, cur_level=0, running=False, ticks_sent=0,
             build_center_x=3200, build_center_z=z,
             last_processed_zone=ZoneKey.from_absolute(x, z, 0),
@@ -91,18 +96,18 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         player.packet_writer.send_raw.side_effect = encode_packet
 
-        loc_world = LocWorld(Mock(), {})
+        loc_world = LocWorld(Mock(), {}, updates=ZoneUpdateMap())
         loc_world.schedule_revert(
             (x, z, 0), lambda players: loc_world.loc_add(x, z, 0, 42, 10, 0), ticks=1,
         )
-        zone_updates = PlayerZoneUpdateProcessor(loc_world)
+        zone_updates = zone_processor(loc_world)
         registry = Mock()
         npc_world = Mock()
         players = {1: player}
         logout = PlayerLogoutProcess(players, registry)
         map_loader = Mock()
         player_post = PlayerPostTickProcess(
-            zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader, Mock()),
+            zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader, Mock()), post_tick_hooks=(),
         )
 
         async def main(session):
@@ -125,8 +130,8 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             patch(f"{post_tick}.encode_npc_info_for", side_effect=actors),
             patch(f"{post_tick}.build_tick_packets", return_value=b"actors") as build_tick,
             patch(f"{post_tick}.build_worldentity_packets"),
-            patch("engine.game.loc_world._send_zone_reset_to", output.zone_reset),
-            patch("engine.game.loc_world._send_loc_add_to", output.loc_replay),
+            patch.object(zone_updates, "_send_zone_reset", output.zone_reset),
+            patch("api.game_process.player.player_zone_update_processor.send", output.loc_replay),
         ):
             await cycle.tick()
 
@@ -139,11 +144,11 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(calls.index(call.writer.write(b"rebuild")),
                         calls.index(call.player_info.prepare_tick()))
         self.assertLess(calls.index(call.writer.write(b"actors")),
-                        calls.index(call.zone_reset(player, x, z, 0)))
-        output.loc_replay.assert_called_once_with(player, 42, x, z, 0, 10, 0)
-        self.assertLess(calls.index(call.zone_reset(player, x, z, 0)),
-                        calls.index(call.loc_replay(player, 42, x, z, 0, 10, 0)))
-        self.assertLess(calls.index(call.loc_replay(player, 42, x, z, 0, 10, 0)),
+                        calls.index(call.zone_reset(player, ZoneKey.from_absolute(x, z, 0))))
+        output.loc_replay.assert_called_once_with(player, (4, -2), bytes.fromhex("61802a000028"), "ZONE_PERSISTENT_LOC")
+        self.assertLess(calls.index(call.zone_reset(player, ZoneKey.from_absolute(x, z, 0))),
+                        calls.index(call.loc_replay(player, (4, -2), bytes.fromhex("61802a000028"), "ZONE_PERSISTENT_LOC")))
+        self.assertLess(calls.index(call.loc_replay(player, (4, -2), bytes.fromhex("61802a000028"), "ZONE_PERSISTENT_LOC")),
                         calls.index(call.writer.write(b"tick-end")))
 
     async def test_observers_share_prepared_npc_updates_for_one_cycle(self):
@@ -172,13 +177,13 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             writer = Mock()
             writer.transport.get_write_buffer_size.return_value = 0
             players[index] = SimpleNamespace(
-                username=f"observer{index}", logged_in=True, fully_ready=True, slot_id=index,
+                player=object(), username=f"observer{index}", logged_in=True, fully_ready=True, slot_id=index,
                 cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
                 build_center_x=x, build_center_z=z, player_info_state=Mock(),
                 npc_info_state=tracker(), writer=writer, packet_writer=Mock(),
             )
 
-        post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
+        post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock(), post_tick_hooks=())
         cycle = GameCycle(MapClock(), world, Mock(), Mock(), Mock(), Mock(process=AsyncMock()), post, players)
         packets = []
 

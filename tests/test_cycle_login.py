@@ -32,7 +32,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         bus = Mock()
         reader = AsyncMock()
         clock = MapClock(17)
-        login = PlayerLoginProcess(clock, players, registry, bus, None, None, None, None,
+        login = PlayerLoginProcess(clock, players, registry, bus, None, None, None,
                                    logout, None, reader)
         login._pending_logins.extend((arriving, closed))
 
