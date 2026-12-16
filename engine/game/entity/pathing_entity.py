@@ -2,7 +2,9 @@
 from dataclasses import dataclass, field
 
 from engine.coroutine.game_coroutine import GameCoroutine
+from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_key import ZoneKey
+from engine.routefinder.collision_map import CollisionFlagMap
 from engine.utils_bits.bits import int32
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 
@@ -10,6 +12,7 @@ from engine.game.entity.player.protected_access_lost_exception import ProtectedA
 @dataclass
 class PathingEntity:
     INVALID_SLOT = -1
+    block_walk_collision_flag = None
 
     slot_id: int = INVALID_SLOT
     # Input schedules against the current cycle, but cannot release a delay
@@ -40,6 +43,20 @@ class PathingEntity:
     @property
     def is_not_delayed(self) -> bool:
         return not self.is_delayed
+
+    def add_block_walk_collision(self, collision: CollisionFlagMap, base: CoordGrid) -> None:
+        self._change_block_walk_collision(collision.add, base)
+
+    def remove_block_walk_collision(self, collision: CollisionFlagMap, base: CoordGrid) -> None:
+        self._change_block_walk_collision(collision.remove, base)
+
+    def _change_block_walk_collision(self, change, base: CoordGrid) -> None:
+        flag = self.block_walk_collision_flag
+        if flag is None:
+            return
+        for z in range(self.size):
+            for x in range(self.size):
+                change(base.x + x, base.z + z, base.level, flag)
 
     def destroy(self):
         cancel_active_coroutine(self)

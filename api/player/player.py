@@ -65,6 +65,8 @@ from dataclasses import dataclass, field
 
 from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.entity.player.player_uid import PlayerUid
+from engine.map.coord_grid import CoordGrid
+from engine.routefinder.collision_flags import BLOCK_NPCS
 
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), not as constants here.
@@ -89,6 +91,9 @@ class Player(PathingEntity, _PlayerIdentity):
     """Pure entity state — everything that IS the player rather than
     the connection carrying them. Field declarations, defaults, and
     comments moved verbatim from PlayerSession (Phase 6)."""
+
+    block_walk_collision_flag = BLOCK_NPCS
+    size = 1
 
     spawn_x: int = 3222
     spawn_z: int = 3218
@@ -146,6 +151,10 @@ class Player(PathingEntity, _PlayerIdentity):
                                      # (lazily created by inv._get_inv; name is
                                      # legacy — persistence arc contract change)
     saved_autocast: object = None    # {StaffVarBits.key: (autocast_id, defensive)}
+
+    @property
+    def coords(self) -> CoordGrid:
+        return CoordGrid.from_coords(self.cur_x, self.cur_z, self.cur_level)
 
     @property
     def uid(self) -> PlayerUid:

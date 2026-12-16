@@ -42,7 +42,7 @@ class ZonePlayerMapTests(TestCase):
         self.assertEqual(zones.player_count(), 2)
 
     def test_null_missing_duplicate_and_same_zone_change(self):
-        registry = world().construct(PlayerRegistry)
+        registry = world().get(PlayerRegistry)
         key = ZoneKey.from_zone(0, 0, 0)
         first, second = Player(), Player()
         registry.change(first, key, ZoneKey.NULL)
@@ -65,7 +65,7 @@ class ZonePlayerMapTests(TestCase):
         bits = graph.get(ZonePlayerActivityBitSet)
         bits.flag = Mock(wraps=bits.flag)
         bits.unflag = Mock(wraps=bits.unflag)
-        registry = graph.construct(PlayerRegistry)
+        registry = graph.get(PlayerRegistry)
         zone = ZoneKey.from_zone(350, 350, 0)
         first, second = Player(), Player()
         registry.change(first, ZoneKey.NULL, zone)
@@ -87,7 +87,7 @@ class ZonePlayerMapTests(TestCase):
 
     def test_region_emptiness_observes_all_planes_only_in_its_world(self):
         a, b = world(), world()
-        players = a.construct(PlayerRegistry)
+        players = a.get(PlayerRegistry)
         regions = a.get(RegionRegistry)
         other = b.get(RegionRegistry)
         left = regions.register_small().region
@@ -106,7 +106,7 @@ class ZonePlayerMapTests(TestCase):
         players.change(first, start.translate_level(2), end)
         self.assertFalse(regions.is_empty(left))
         self.assertTrue(other.is_empty(right))
-        self.assertEqual(b.construct(PlayerRegistry).count(), 0)
+        self.assertEqual(b.get(PlayerRegistry).count(), 0)
         players.change(first, end, end.translate_x(1))
         self.assertTrue(regions.is_empty(left))
         self.assertEqual(players.count(), 1)
