@@ -6,7 +6,7 @@ import os
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser
 
 from net import interface_output, interface_codecs
 from net.player_codecs import update_stat
@@ -32,6 +32,7 @@ def varp(id, value):
 
 
 @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+@requires_browser
 class CombatOptionsTests(TestCase):
     def test_resizable_combat_mount_and_weapon_changes(self):
         from playwright.sync_api import sync_playwright

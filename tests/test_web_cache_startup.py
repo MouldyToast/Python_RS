@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from tools import browser_test_config
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_websockets
 
 from web import __main__ as launcher
 from web.cache_transport import CACHE_ID, MAX_DAT2_RANGE_BYTES
@@ -74,12 +74,14 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stages, ["cache", "native", "browser"])
         server.stop.assert_awaited_once()
 
+    @requires_websockets
     async def test_browser_serves_startup_module_graph(self):
         async with launcher.serve_browser(0, 43594, 1) as endpoint:
             port = endpoint.sockets[0].getsockname()[1]
             await asyncio.to_thread(self.check_startup_modules, f"http://127.0.0.1:{port}")
 
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    @requires_websockets
     async def test_browser_serves_dat2_sector_ranges(self):
         cache = TEST_CACHE
         async with launcher.serve_browser(0, 43594, 1, cache_dir=cache, cache_only=True) as endpoint:

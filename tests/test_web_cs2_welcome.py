@@ -1,7 +1,7 @@
 """Run the revision-243 welcome scripts in Chromium against a local cache 2796."""
 from api.server_config.server_config import GAME_CACHE
 
-from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE, requires_browser
 
 from base64 import b64encode
 import logging
@@ -25,6 +25,7 @@ def varp_small(id, value):
 
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+@requires_browser
 class WelcomeScriptTests(unittest.TestCase):
     def test_welcome_scripts_from_cache(self):
         from playwright.sync_api import sync_playwright
