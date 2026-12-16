@@ -28,6 +28,7 @@ from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
+from engine.map.zone.zone_key import ZoneKey
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
@@ -323,7 +324,7 @@ class DoorAndGateTests(unittest.TestCase):
         # A player entering the zone after the initial packets sees the same swing.
         processor = PlayerZoneUpdateProcessor(self.world)
         with patch("engine.game.loc_world._send_loc_add_to") as send:
-            processor._send_zone_persistent(player, (north.x >> 3, north.z >> 3, 0))
+            processor._send_zone_persistent(player, ZoneKey.from_absolute(north.x, north.z, 0))
         self.assertEqual([call.args[1] for call in send.call_args_list], [38848, 38848, 1573, 1573])
         self.world.process_reverts(11, [])
         self.assertEqual(dict(self.world.visual_changes()), visuals)

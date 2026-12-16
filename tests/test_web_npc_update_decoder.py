@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from api.npc.npc_info import NpcInfoState
 from net.npc_codecs import _write_add
 from net.packet_framing import JagBuf
+from engine.map.zone.zone_key import ZoneKey
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld, NpcUpdateSnapshot, MOVE_WALK
 from net.browser_server import resolve_npc_type
@@ -20,7 +21,7 @@ class NpcUpdateDecoderTests(unittest.TestCase):
         ticks = []
 
         def capture(origins):
-            snapshot = NpcUpdateSnapshot({42: npc}, {(npc.cur_x >> 3, 400, 0): {42}})
+            snapshot = NpcUpdateSnapshot({42: npc}, {ZoneKey.from_absolute(npc.cur_x, npc.cur_z, npc.level).packed: {42}})
             npc.clear_tick_state()
             packets = []
             for state, x in zip(observers, origins):
@@ -89,7 +90,7 @@ assert.equal(replacement.spawns[0].typeId, 2791);
         state = NpcInfoState(64)
 
         def packet(npcs):
-            snapshot = NpcUpdateSnapshot(npcs, {(400, 400, 0): set(npcs)})
+            snapshot = NpcUpdateSnapshot(npcs, {ZoneKey.from_zone(400, 400, 0).packed: set(npcs)})
             npc.clear_tick_state()
             payload, prot = state.encode_tick(3200, 3200, 0, snapshot)
             self.assertEqual(prot, ServerProt.NPC_INFO_SMALL_V6)

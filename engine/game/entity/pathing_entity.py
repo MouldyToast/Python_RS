@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 
 from engine.coroutine.game_coroutine import GameCoroutine
+from engine.map.zone.zone_key import ZoneKey
 from engine.utils_bits.bits import int32
 from engine.game.entity.player.protected_access_lost_exception import ProtectedAccessLostException
 
@@ -16,6 +17,7 @@ class PathingEntity:
     current_map_clock: int = field(default=-1, init=False, compare=False)
     processed_map_clock: int = field(default=-1, init=False, compare=False)
     delay: int = field(default=-(1 << 31), init=False, compare=False)
+    last_processed_zone: ZoneKey = field(default=ZoneKey.NULL, init=False, compare=False)
     hidden: bool = field(default=False, init=False, compare=False)
     active_coroutine: GameCoroutine | None = field(default=None, init=False, repr=False, compare=False)
 

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from engine.map.zone.zone_key import ZoneKey
 from engine.game.movement import process_movement
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
@@ -29,6 +30,21 @@ from net.worldentity_codecs import decode_world_entity_option
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_root_ground_items_require_a_visible_zone_on_the_observer_plane(self):
+        registry = GroundObjRegistry()
+        game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
+        item = registry.add(995, 17, 3207, 3240, 1)
+        adjacent = registry.add(995, 1, 3208, 3240, 1)
+        upstairs = registry.add(995, 1, 3207, 3240, 2)
+        observer = SimpleNamespace(cur_level=1, username="observer",
+                                   visible_zone_keys=[ZoneKey.from_absolute(3200, 3240, 1).packed])
+        self.assertEqual([row["uid"] for row in visible_ground_items(game, observer)], [item.uid])
+        self.assertIs(visible_browser_obj(observer, game, item.uid, for_action=True), item)
+        for other in (adjacent, upstairs):
+            self.assertIsNone(visible_browser_obj(observer, game, other.uid, for_action=True))
+        observer.cur_level = 2
+        self.assertEqual(list(visible_ground_items(game, observer)), [])
+
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
@@ -36,7 +52,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
         item = registry.add(995, 17, 6435, 35, 1)
         tracker = WorldEntityTracker()
-        observer = SimpleNamespace(cur_level=0, username="observer", visible_zone_keys=set(), we_tracker=tracker)
+        observer = SimpleNamespace(cur_level=0, username="observer", visible_zone_keys=[], we_tracker=tracker)
         region = SimpleNamespace(contains=lambda x, z: (x, z) == (6435, 35))
         deck = BoatRecord(1024, None, None, region, 1, 1, 1, b"", None, lambda _: ())
         with patch("api.sailing.boat_manager._live_boats", {1024: deck}):

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from engine.game.entity.npc.npc_uid import NpcUid
 from engine.game.entity.pathing_entity import PathingEntity, advance_active_coroutine
 from engine.game.step_validator import can_travel
+from engine.map.zone.zone_grid import ZoneGrid
+from engine.map.zone.zone_key import ZoneKey
 
 logger = logging.getLogger("rsprox.npcworld")
 
@@ -347,11 +349,14 @@ def unfreeze_npc(npc, tick):
 
 def _npcs_in_range(npcs, zone_index, x, z, level, distance):
     out = []
-    zmin_x, zmax_x = (x - distance) >> 3, (x + distance) >> 3
-    zmin_z, zmax_z = (z - distance) >> 3, (z + distance) >> 3
-    for zx in range(zmin_x, zmax_x + 1):
-        for zz in range(zmin_z, zmax_z + 1):
-            for idx in zone_index.get((zx, zz, level), ()):
+    min_x = max(0, (x - distance) // ZoneGrid.LENGTH)
+    max_x = min(ZoneKey.X_BIT_MASK, (x + distance) // ZoneGrid.LENGTH)
+    min_z = max(0, (z - distance) // ZoneGrid.LENGTH)
+    max_z = min(ZoneKey.Z_BIT_MASK, (z + distance) // ZoneGrid.LENGTH)
+    for zx in range(min_x, max_x + 1):
+        for zz in range(min_z, max_z + 1):
+            zone = ZoneKey.from_zone(zx, zz, level)
+            for idx in zone_index.get(zone.packed, ()):
                 npc = npcs.get(idx)
                 if npc is None:
                     continue
@@ -431,7 +436,7 @@ class NpcWorld:
         self.npcs = {}                      # {index: Npc}
         self._next_index = 1
         self._spawned_squares = set()       # dedupe map squares
-        self._zone_index = {}               # {(zx, zz, level): set(index)}
+        self._zone_index: dict[int, set[int]] = {}
         self.tick = 0                       # map clock for the current cycle
         self._respawn_queue = []            # [(npc, due_tick), ...]
 
@@ -480,9 +485,10 @@ class NpcWorld:
                                                    DEFAULT_ADD_DIRECTION)
             if npc_type is not None and npc_type.turn_speed == 0 and npc.wander_radius == 0:
                 npc.set_face_angle(face_direction)
+        zone = ZoneKey.from_absolute(x, z, level)
         self._next_index += 1
         self.npcs[npc.slot_id] = npc
-        self._zone_add(npc)
+        self._zone_add(npc, zone)
         return 1
 
     def load_spawn_json(self, path):
@@ -511,21 +517,25 @@ class NpcWorld:
     # ------------------------------------------------------------------
     # Zone index for range queries
     # ------------------------------------------------------------------
-    @staticmethod
-    def _zone_key(x, z, level):
-        return (x >> 3, z >> 3, level)
+    def _zone_add(self, npc, zone: ZoneKey):
+        self._zone_index.setdefault(zone.packed, set()).add(npc.slot_id)
+        npc.last_processed_zone = zone
 
-    def _zone_add(self, npc):
-        self._zone_index.setdefault(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).add(npc.slot_id)
+    def _zone_del(self, npc):
+        zone = npc.last_processed_zone
+        indices = self._zone_index.get(zone.packed)
+        if indices is not None:
+            indices.discard(npc.slot_id)
+            if not indices:
+                del self._zone_index[zone.packed]
 
-    def _zone_move(self, npc, old_x, old_z):
-        old_key = self._zone_key(old_x, old_z, npc.level)
-        new_key = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
-        if old_key != new_key:
-            self._zone_index.get(old_key, set()).discard(npc.slot_id)
-            self._zone_index.setdefault(new_key, set()).add(npc.slot_id)
+    def _zone_move(self, npc):
+        if self.get(npc.slot_id) is not npc:
+            return
+        zone = ZoneKey.from_absolute(npc.cur_x, npc.cur_z, npc.level)
+        if zone != npc.last_processed_zone:
+            self._zone_del(npc)
+            self._zone_add(npc, zone)
 
     def npcs_in_range(self, x, z, level, distance=15):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
@@ -548,9 +558,7 @@ class NpcWorld:
         # A kill hook may already have released the room and this slot.
         if self.get(npc.slot_id) is not npc:
             return
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.slot_id)
+        self._zone_del(npc)
         self.npcs.pop(npc.slot_id, None)
         npc.hidden = True
         self._respawn_queue.append((npc, self.tick + respawn_ticks))
@@ -561,14 +569,16 @@ class NpcWorld:
         sitting in the queue; deleting the instance must not let it
         respawn into freed coordinate space).  Used by instance
         teardown (Wave 3+)."""
+        live = self.get(npc.slot_id)
+        if live is not npc and not any(queued is npc for queued, _ in self._respawn_queue):
+            return
+        self._respawn_queue = [e for e in self._respawn_queue if e[0] is not npc]
+        if live is not None and live is not npc:
+            return
         if self.on_delete is not None:
             self.on_delete(npc.slot_id)
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.slot_id)
+        self._zone_del(npc)
         self.npcs.pop(npc.slot_id, None)
-        self._respawn_queue = [e for e in self._respawn_queue
-                               if e[0].slot_id != npc.slot_id]
 
     def _process_respawns(self):
         if not self._respawn_queue:
@@ -579,6 +589,8 @@ class NpcWorld:
         self._respawn_queue = [e for e in self._respawn_queue
                                if e[1] > self.tick]
         for npc, _ in due:
+            if self.get(npc.slot_id) is not None:
+                continue
             npc.cur_x = npc.spawn_x
             npc.cur_z = npc.spawn_z
             npc.hidden = False
@@ -601,8 +613,9 @@ class NpcWorld:
             npc.last_direction = DEFAULT_ADD_DIRECTION
                                         # respawn facing south (no per-type
                                         # respawnDir from the cache yet)
+            zone = ZoneKey.from_absolute(npc.cur_x, npc.cur_z, npc.level)
             self.npcs[npc.slot_id] = npc
-            self._zone_add(npc)
+            self._zone_add(npc, zone)
 
     def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):
         """Relocate the NPC and send its glide relative to the new tile."""
@@ -624,12 +637,11 @@ class NpcWorld:
         self._relocate(npc, x, z, jump=False)
 
     def _relocate(self, npc, x, z, *, jump):
-        old_x, old_z = npc.cur_x, npc.cur_z
         npc.teleport_jump = jump
         npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
         npc.moved = MOVE_NONE
-        self._zone_move(npc, old_x, old_z)
+        self._zone_move(npc)
 
     def step_npc(self, npc, dx, dz):
         """Take one already-VALIDATED walk step (combat.py chase/escape).
@@ -637,13 +649,12 @@ class NpcWorld:
         the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
         if npc.teleport_jump is not None:
             return
-        old_x, old_z = npc.cur_x, npc.cur_z
         npc.cur_x += dx
         npc.cur_z += dz
         npc.moved = MOVE_WALK
         npc.move_dir = DIR_OPCODE[(dx, dz)]
         npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
+        self._zone_move(npc)
 
     # ------------------------------------------------------------------
     # Tick processing - call ONCE per global tick, before any player
@@ -747,12 +758,11 @@ class NpcWorld:
                               npc.cur_x, npc.cur_z, dx, dz,
                               size=npc.size):
                 return
-        old_x, old_z = npc.cur_x, npc.cur_z
         npc.cur_x, npc.cur_z = nx, nz
         npc.moved = MOVE_WALK
         npc.move_dir = DIR_OPCODE[(dx, dz)]
         npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
+        self._zone_move(npc)
 
 
 if __name__ == "__main__":

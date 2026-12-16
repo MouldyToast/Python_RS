@@ -10,6 +10,7 @@ from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType, SpyglassShot, SpyglassView
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
 from content.skills.sailing.sailing_gangplank import SailingPersistence
+from engine.map.zone.zone_key import ZoneKey
 
 
 class ChartingLifecycleTests(unittest.TestCase):
@@ -239,7 +240,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
             for uid in (2, 3, 4, 5, 231):
                 interaction = tables.by_id[uid].interaction
                 x, z = interaction.location
-                zone = (x >> 3, z >> 3, 0)
+                zone = ZoneKey.from_absolute(x, z, 0)
                 processor._send_zone_persistent(player, zone)
             self.assertEqual(send.call_count, 3)
             for uid in (2, 3, 4):

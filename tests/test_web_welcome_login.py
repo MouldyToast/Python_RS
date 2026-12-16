@@ -587,6 +587,13 @@ class WelcomeLoginTests(unittest.TestCase):
             arg=[region.base_x + 6, region.base_z + 3], timeout=40000)
         for loc_id, local_x, local_z in ((1187, 3, 1), (24970, 13, 2)):
             x, z = region.base_x + local_x, region.base_z + local_z
+            # The previous use may still be walking to the flower. A moving camera
+            # invalidates the projected fireplace pixel before the click is consumed.
+            async with asyncio.timeout(15):
+                while session.target_x >= 0:
+                    await asyncio.sleep(0.1)
+            await page.wait_for_function("""([x, z]) => window.testCurrentScene()?.testCameraAt(x, z)""",
+                                         arg=[session.cur_x, session.cur_z], timeout=20000)
             await page.mouse.click(*points["946"], button="right")
             await page.mouse.click(*use)
             await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
@@ -623,8 +630,8 @@ class WelcomeLoginTests(unittest.TestCase):
                 if handled(logs.output) and expected in trace["itemUses"][start:]:
                     break
                 await asyncio.sleep(0.1)
+            self.assertIn(expected, trace["itemUses"][start:], f"Click {point} sent {trace['itemUses'][start:]}")
         self.assertTrue(handled(logs.output), logs.output)
-        self.assertIn(expected, trace["itemUses"][start:])
 
     async def wait_for_scenery(self, page, expression, args, timeout):
         async with asyncio.timeout(timeout):
@@ -716,6 +723,10 @@ class WelcomeLoginTests(unittest.TestCase):
             return {frame: track?.frame ?? -1, seqId: track?.locsAnimated[0].seqId ?? -1,
                 prepared: !!track?.preparedOrigin, override: override?.seqId ?? null, variantKey: square.variantKey};
         },
+        testCameraAt(x, z) {
+            return Math.abs(renderer.followCamFocalXSub - (x + 0.5) * 128) < 1 &&
+                   Math.abs(renderer.followCamFocalZSub - (z + 0.5) * 128) < 1;
+        },
         testLocRaycaster() { return renderer.sceneRaycaster; },
         async testLocPoint(id, worldX, worldZ) {
             if (!view) return;
@@ -742,7 +753,8 @@ class WelcomeLoginTests(unittest.TestCase):
                         groundY - mean(verticesY) / 128,
                         (entityZ + mean(verticesZ)) / 128 - baseZ - 32, width, height);
                     if (!point) continue;
-                    const x = point[0] + left, y = point[1] + top;
+                    // Raycast the same CSS pixel the browser will click, even on thin faces.
+                    const x = Math.round(point[0] + left), y = Math.round(point[1] + top);
                     if (document.elementFromPoint(x, y) !== canvas) continue;
                     const [hit] = await this.testLocsAt(x, y);
                     if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];

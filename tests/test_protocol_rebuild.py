@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from engine.map.zone.zone_key import ZoneKey
 from engine.game.map_clock import MapClock
 from api.cache.cache_store import ArchiveIndex
 from engine.routefinder.collision_flags import LOC
@@ -68,7 +69,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         process = PlayerBuildAreaProcessor(loader, manager)
         session = SimpleNamespace(username="test", cur_x=6432, cur_z=32,
                                   build_center_x=3200, build_center_z=3200,
-                                  visible_zone_keys={1}, last_processed_zone=1,
+                                  visible_zone_keys=[1], last_processed_zone=ZoneKey(1),
                                   npc_info_state=Mock(), packet_writer=Mock(), writer=Mock(),
                                   worldentity_ride=(17, 3200, 3200, 0))
         process.process(session)
@@ -80,8 +81,8 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         manager.zone_copy_at.assert_any_call(798, -2, 0)
         self.assertEqual(manager.zone_copy_at.call_count, 676)
         self.assertEqual(session.packet_writer.send_raw.call_args.args[0], (99, -2))
-        self.assertEqual(session.visible_zone_keys, set())
-        self.assertIsNone(session.last_processed_zone)
+        self.assertEqual(session.visible_zone_keys, [])
+        self.assertEqual(session.last_processed_zone, ZoneKey.NULL)
         session.npc_info_state.reset.assert_called_once()
         loader.load_area.assert_not_called()
         session.cur_x, session.cur_z = 3200, 3200

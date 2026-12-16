@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from api.npc.npc_info import NpcInfoState
+from engine.map.zone.zone_key import ZoneKey
 from engine.game.npc_world import NpcWorld
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
@@ -79,8 +80,8 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             logged_in=True, fully_ready=True, username="observer", slot_id=1,
             cur_x=x - 1, cur_z=z, cur_level=0, running=False, ticks_sent=0,
             build_center_x=3200, build_center_z=z,
-            last_processed_zone=(x >> 3, z >> 3, 0),
-            visible_zone_keys={(x >> 3, z >> 3, 0)},
+            last_processed_zone=ZoneKey.from_absolute(x, z, 0),
+            visible_zone_keys=[ZoneKey.from_absolute(x, z, 0).packed],
             player_info_state=output.player_info, npc_info_state=output.npc_tracking,
             writer=output.writer, packet_writer=Mock(),
         )

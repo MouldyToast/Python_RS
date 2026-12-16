@@ -2,13 +2,14 @@
 import unittest
 
 from api.npc.npc_info import NpcInfoState
+from engine.map.zone.zone_key import ZoneKey
 from engine.game.npc_world import Npc, NpcUpdateSnapshot
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
 
 
 def snapshot(npc):
-    return NpcUpdateSnapshot({42: npc}, {(400, 400, 0): {42}})
+    return NpcUpdateSnapshot({42: npc}, {ZoneKey.from_zone(400, 400, 0).packed: {42}})
 
 
 class ObserverTests(unittest.TestCase):

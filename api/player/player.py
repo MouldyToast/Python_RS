@@ -102,8 +102,7 @@ class Player(PathingEntity, _PlayerIdentity):
     build_center_z: int = 3218
     # Zone visibility tracking (PlayerZoneUpdateProcessor, Phase 2).
     # Cleared on any mid-session rebuild.
-    visible_zone_keys: set = field(default_factory=set)
-    last_processed_zone: object = None  # (zx, zz, level) or None
+    visible_zone_keys: list[int] = field(default_factory=list)
     varps: object = None        # PlayerVarps — set in add_player
     music_mode: int = 2          # 0=Area, 1=Shuffle, 2=Single
     music_track: object = None   # current MusicTrack or None

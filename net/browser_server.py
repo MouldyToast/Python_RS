@@ -30,7 +30,7 @@ from config import CURRENT_REVISION, RSPROX_HOME
 from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
-from engine.game.zone_updates import zone_key
+from engine.map.zone.zone_key import ZoneKey
 from net.worldentity_codecs import tracked_world_views
 from api.sailing.boat_manager import boat_at, can_see_boat
 from net.player_info import PlayerInfoState
@@ -540,7 +540,7 @@ def ground_item_view(registry, item, session):
     if deck is None:
         plane = ride[3] if ride else session.cur_level
         return (registry.is_visible(item, plane, session.username)
-                and zone_key(item.x, item.z, item.level) in session.visible_zone_keys), None
+                and ZoneKey.from_absolute(item.x, item.z, item.level).packed in session.visible_zone_keys), None
     tracker = getattr(session, "we_tracker", None)
     tracked = tracker is not None and tracker.allocations.get(deck.we_index) is deck.allocation
     aboard = ride is not None and ride[0] == deck.we_index

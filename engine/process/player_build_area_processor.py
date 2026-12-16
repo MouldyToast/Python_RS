@@ -2,6 +2,7 @@
 from net.session_output import send as send_packet
 import logging
 
+from engine.map.zone.zone_key import ZoneKey
 from net.rebuild import rebuild_normal, rebuild_region
 from api.instances.instance_region import in_instance_area
 from api.registry.region.region_registry import RegionRegistry
@@ -54,7 +55,7 @@ class PlayerBuildAreaProcessor:
             # re-resets and replays persistent state (opened doors)
             # for every visible zone in the NEW build area.
             session.visible_zone_keys.clear()
-            session.last_processed_zone = None
+            session.last_processed_zone = ZoneKey.NULL
             # The client rebuild wipes its NPC slot array — the next
             # NPC_INFO must start from zero tracked NPCs or the count
             # field mismatches and the client overruns its array.
