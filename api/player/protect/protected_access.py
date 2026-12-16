@@ -28,8 +28,9 @@ class ProtectedAccess:
         target = pack_combined(*components.chatbox_chatmodal)
         modal = component[0]
         try:
-            reply = yield from self.coroutine.pause(
-                ResumePauseButtonInput, lambda value: value.component == component)
+            reply = yield from self.coroutine.pause(ResumePauseButtonInput)
+            if reply.component != component:
+                raise ProtectedAccessLostException()
             self._check_access(target, modal)
             return reply.subcomponent
         finally:

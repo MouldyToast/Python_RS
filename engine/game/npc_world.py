@@ -36,6 +36,7 @@ import struct
 from time import monotonic
 from dataclasses import dataclass, field
 
+from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.step_validator import can_travel
 
 logger = logging.getLogger("rsprox.npcworld")
@@ -91,7 +92,7 @@ def decode_npc_spawn_file(data, mx, mz):
 
 
 @dataclass
-class Npc:
+class Npc(PathingEntity):
     index: int                  # world slot (1..65534)
     type_id: int                # dump.npc id
     defn: object                # EntityDef from entity_defs (may be None)

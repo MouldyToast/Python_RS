@@ -273,6 +273,13 @@ def if_close_chat(session):
         _close_sub(session, *target, "chatmodal")
 
 
+def _interrupt_suspended_script(session):
+    # A running script can close its own page before pausing on the next one.
+    active = getattr(session, "active_coroutine", None)
+    if active is not None and active.is_suspended:
+        cancel_active_coroutine(session)
+
+
 def _interrupt_chat_modal(session, dest_if, dest_child):
     if (dest_if, dest_child) != tuple(components.chatbox_chatmodal):
         return
@@ -282,7 +289,7 @@ def _interrupt_chat_modal(session, dest_if, dest_child):
     group = ui.modals.get(pack_combined(dest_if, dest_child))
     if group is not None:
         ui.close_modal(group)
-        cancel_active_coroutine(session)
+        _interrupt_suspended_script(session)
 
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
@@ -309,7 +316,7 @@ def close_modals(session, bus=None):
     95), sent by the standard steelborder X button (`if_close`) and the
     Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
     if_close_chat(session)
-    cancel_active_coroutine(session)
+    _interrupt_suspended_script(session)
     if_close_floating_modal(session, bus)
     for group in getattr(session, "open_modal_ifaces", ()) or ():
         session.ui.close_modal(group)
@@ -357,7 +364,7 @@ def _note_open_modal(session, *interface_ids):
     what close_modals actually closes.
     """
     if_close_chat(session)
-    cancel_active_coroutine(session)
+    _interrupt_suspended_script(session)
     ui = getattr(session, "ui", None)
     if ui is not None:
         for old in getattr(session, "open_modal_ifaces", ()) or ():

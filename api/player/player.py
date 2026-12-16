@@ -3,8 +3,8 @@
 OpenRune/rsmod equivalent: Player.kt + PathingEntity.kt.
 
 Pure entity state moved verbatim out of PlayerSession (game_server.py):
-the 41 fields classified entity_persistent / entity_transient in
-tools/field_manifest.json (20 + 21). PlayerSession keeps the network
+the fields classified entity_persistent / entity_transient in
+tools/field_manifest.json. PlayerSession keeps the network
 role (reader/writer/ciphers/packet plumbing/protocol states) and
 delegates every entity attribute here via __getattr__/__setattr__, so
 all existing call sites (session.cur_x etc.) work unchanged.
@@ -63,12 +63,14 @@ segment-shaped, plain-JSON-serializable dict serves either. Notes:
 
 from dataclasses import dataclass, field
 
+from engine.game.entity.pathing_entity import PathingEntity
+
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), not as constants here.
 
 
 @dataclass
-class Player:
+class Player(PathingEntity):
     """Pure entity state — everything that IS the player rather than
     the connection carrying them. Field declarations, defaults, and
     comments moved verbatim from PlayerSession (Phase 6)."""

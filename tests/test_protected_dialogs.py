@@ -60,10 +60,14 @@ class ProtectedDialogTests(TestCase):
                 self.assertTrue(self.browser.allows_resume(uid, valid))
                 self.assertFalse(self.browser.allows_resume(uid, invalid))
                 self.answer(component, invalid)
-                # Even an independently enabled sibling cannot answer this interaction.
+                self.assertTrue(p.active_coroutine.is_suspended)
+                # ProtectedAccess loses the page on an enabled but unexpected component.
                 p.ui.set_events(group, child + 1, valid, valid, IfEvent.PauseButton)
                 self.answer((group, child + 1), valid)
+                self.assert_closed(p)
+                self.answer(component, valid)
                 callback.assert_not_called()
+                self.assertTrue(show(p, *args, callback))
                 self.answer(component, valid)
                 self.answer(component, valid)
                 callback.assert_called_once_with()

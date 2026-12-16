@@ -234,7 +234,7 @@ class PlayerSession:
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",
         "_path", "_route", "alchemy_pending", "pending_count_input",
-        "regen_clock", "interaction",
+        "regen_clock", "interaction", "active_coroutine",
     ))
 
     def _ensure_player(self):
