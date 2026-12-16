@@ -724,8 +724,7 @@ class GameServer:
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
-        # OBJ_DEL wire. Before load_plugins so api/obj_plugin/obj_take.py
-        # can read server.ground_objs at startup.
+        # OBJ_DEL wire. Initialise before resolving ObjRepository.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
 

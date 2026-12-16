@@ -24,6 +24,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         )
         spell = SimpleNamespace(component=(218 << 16) | 1)
         server = SimpleNamespace(
+            ground_objs=Mock(), obj_types={},
             bus=bus, combat_system=combat, tick=17, npc_world=object(),
             dumps_loader=SimpleNamespace(enums={2775: {"values": {3: "slot3"}}},
                                          component_ids={"slot3": (387, 18)},
@@ -39,14 +40,15 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.combat.combat_scripts.combat_pvn.handle_attack_click") as attack,
             patch("api.combat.combat_scripts.combat_pvn.handle_cast_click") as cast,
             patch("api.combat.combat_scripts.combat_nvp.disengage_on_logout") as disengage,
-            patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
+            patch("api.obj_plugin.obj_take.ObjTakePlugin.trigger_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
             injector = Injector()
             GameServerModule.bind_inventory(injector, server)
+            GameServerModule.bind_objects(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
-            self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 11)
 
             session = SimpleNamespace(username="test", invs={93: [None]*5 + [(1323, 1)]},
                                       worn=[None]*3 + [(1323, 1)])
@@ -62,13 +64,14 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
                 self.assertTrue(bus.publish(f"npc_op{op}_text", hash("attack"),
                                             session=session, npc=npc, info=info,
                                             interaction=interaction, tick=22))
-                self.assertTrue(bus.publish(f"obj_op{op}_text", hash("take"),
-                                            session=session, info=info))
+                self.assertFalse(bus.contains(f"obj_op{op}_text", hash("take")))
+            self.assertTrue(bus.publish("obj_op3_default", -1, session=session, info=info,
+                                        interaction=interaction, tick=22))
             self.assertEqual(attack.call_count, 5)
             attack.assert_called_with(combat.npc_combat, combat.equipment,
                                       combat.autocast_slot_to_child, combat.seq_durations,
                                       server, session, info, tick=22, interaction=interaction)
-            self.assertEqual(take.call_count, 5)
+            take.assert_called_once_with(session=session, info=info, interaction=interaction, tick=22)
             self.assertTrue(bus.publish("npc_t", spell.component, session=session,
                                         npc=npc, info=info))
             cast.assert_called_once_with(combat.npc_combat, session, info,

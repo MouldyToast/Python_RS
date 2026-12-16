@@ -32,18 +32,8 @@ doesn't:
       individually and failures become the bad product. The
       transform is silent (live changes the jug with no chat line).
 
-  FLOOR WINE — the reference OVERRIDES Take for the two unfermented
-      ids: floor wine is inert (the timer firing while it lies there
-      does nothing to it), and picking it up re-schedules the full
-      20 ticks. That is the whole anti-drop-reset mechanic — you
-      cannot dodge bad wine by dropping, because pickup restarts the
-      clock. NOTE the roadmap's 3b line about floor wine
-      "transforming in-place" describes behaviour the reference does
-      not contain; the reschedule-on-pickup in its FloorItemPlugin
-      only makes sense if floor wine does NOT ferment, so this port
-      follows the code. The take override mirrors content/
-      obj_take.py's flow step for step (verify -> space -> remove ->
-      add -> pick2 synth), plus the schedule.
+  FLOOR WINE — picking up an unfermented jug restarts its 20-tick
+      timer after the inventory transaction succeeds.
 
 Approximations, flagged for a live capture to true up (the Zenyte
 completion handler — the TickVariable expiry side — is NOT in the
@@ -71,7 +61,7 @@ patched to keep this phase's patch surface at zero.
 
 Server-side trust: held_u ids are slot-verified by the dispatcher;
 every squeeze re-checks both inputs; the pausebutton sub is clamped
-1..28; the take handler re-verifies the ground item exists.
+1..28.
 """
 
 __all__ = ["WineCreationPlugin"]
@@ -83,18 +73,17 @@ from dataclasses import dataclass
 from api.config import refs
 from api.player_output.output import (_flush_varps, _msg,
                                       _play_player_anim,
-                                      _send_player_spotanim,
-                                      _synth_sound)
+                                      _send_player_spotanim)
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
-from api.script.script_dsl import on_op_held_u, on_op_obj, resolve_sym
+from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
 from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_has_space, inv_remove, inv_send)
+                             inv_remove, inv_send)
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -116,14 +105,6 @@ SQUEEZE_MSG = ("You squeeze the grapes into the jug. The wine "
                "begins to ferment.")
 LEVEL_MSG = ("You need a Cooking level of at least {level} to "
              "ferment this wine.")
-
-# obj_take.py's constants, mirrored (the override must feel identical
-# to the default Take it replaces).
-SYNTH_PICK2 = 2582
-MSG_TAKEN = "Too late - it's gone!"
-MSG_INVSPACE = ("You don't have enough inventory space to hold "
-                "that item.")
-
 
 @dataclass(frozen=True)
 class WineDef:
@@ -199,11 +180,7 @@ class WineCreationPlugin(PluginScript):
             on_op_held_u(bus, rt.grapes_id, jug_id,
                          lambda session=None, _rt=rt, **kw:
                          self._on_pair(session, _rt))
-            # Take override for fermenting floor wine (module doc).
-            # Specific obj_op{n} handlers by id win over obj_take's
-            # generic text handler; 1-5 mirrors obj_take's own span.
-            for op in range(1, 6):
-                on_op_obj(bus, op, rt.unfermented_id, self._on_take)
+        bus.subscribe_unbound("player_inv_changed", self._on_inventory_change)
         bus.subscribe_unbound("player_tick", self._on_tick)
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
 
@@ -394,32 +371,6 @@ class WineCreationPlugin(PluginScript):
         if changed:
             inv_send(session, inv)
 
-    # ── the Take override for fermenting floor wine ─────────────
-
-    def _on_take(self, session, info, **_):
-        """obj_take.py's default Take flow, step for step, plus the
-        20-tick reschedule when the jug actually lands in the
-        inventory (Zenyte FermentingWineItemTakePlugin: floor wine is
-        inert; pickup restarts the clock — the anti-drop-reset)."""
-        x, z = info["x"], info["z"]
-        level = session.cur_level
-        reg = self.server.ground_objs
-        gobj = info.get("ground_obj")
-        if gobj is None or not reg.is_visible(gobj, level, session.username):
-            _msg(session, MSG_TAKEN)
-            return
-        inv = _get_inv(session)
-        if not inv_has_space(inv, self.server, gobj.obj_id,
-                             gobj.count):
-            _msg(session, MSG_INVSPACE)
-            return
-        if not reg.remove_and_send(session, gobj):
-            _msg(session, MSG_TAKEN)
-            return
-        inv_add(inv, self.server, gobj.obj_id, gobj.count)
-        inv_send(session, inv)
-        _synth_sound(session, SYNTH_PICK2)
-        session.wine_ferment_tick = FERMENT_TICKS
-        logger.info(f"[{session.username}] took fermenting wine "
-                    f"{gobj.obj_id} @ ({x},{z},{level}) — timer "
-                    f"rescheduled")
+    def _on_inventory_change(self, event):
+        if any(obj in self._by_unfermented for obj in event.acquired):
+            event.player.wine_ferment_tick = FERMENT_TICKS

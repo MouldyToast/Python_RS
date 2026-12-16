@@ -443,6 +443,11 @@ class InteractionDispatcher:
                 bus_event, bus_key = event, info["id"]
             elif kind == "loc" and self.bus.contains(f"loc_transition_op{op}", info["id"]):
                 bus_event, bus_key = f"loc_transition_op{op}", info["id"]
+            elif kind == "obj":
+                # A nonstandard Take option (e.g. giant bones op4) has the
+                # same default as op3. Never treat Bury on op3 as Take.
+                if op_text.lower() == "take" and self.bus.contains("obj_op3_default", -1):
+                    bus_event, bus_key = "obj_op3_default", -1
             else:
                 text_event = f"{kind}_op{op}_text"
                 text_key = hash(op_text.lower())

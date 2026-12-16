@@ -366,6 +366,12 @@ def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
     InvStackType.Always, and Inventory.count() reads
     `singleStack = type.stack == Always || objType.isStackable`.
     Inert until INV_STACK has an entry."""
+    stackable = not meta and inv.stack != "always" and obj_id in _stackable_ids(server)
+    return place_items(inv, obj_id, count, stackable, meta=meta, slot_limit=slot_limit)
+
+
+def place_items(inv, obj_id, count, stackable, *, meta=None, slot_limit=None):
+    """Shared slot placement for direct and prepared writes."""
     limit = inv.size if slot_limit is None else min(inv.size, slot_limit)
     if limit <= 0:
         return 0
@@ -375,7 +381,7 @@ def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
             return 0
         inv[free] = item_stack(obj_id, count, meta)
         return count
-    if inv.stack == "always" or obj_id in _stackable_ids(server):
+    if inv.stack == "always" or stackable:
         for i in range(limit):
             slot = inv[i]
             if slot is not None and slot[0] == obj_id and not item_meta(slot):

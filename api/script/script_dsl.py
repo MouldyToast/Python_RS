@@ -44,10 +44,10 @@ event succeeds silently and never fires — a handler that looks correct
 and does nothing. Functions marked NOT WIRED below are safe to write
 against, but wire the publish side first.
 
-  LIVE   npc_op{N}[_text], loc_op{N}[_text], obj_op{N}[_text]
+  LIVE   npc_op{N}[_text], loc_op{N}[_text], obj_op{N}, obj_op3_default
              — interaction_ops.resolve_npc_op_event +
                interaction_dispatcher (deferred until adjacent)
-         held_op{N}, worn_op{N}   — combat_equipment_ops (:113, :227)
+         held_op{N}, worn_op{N}   — HeldInteractions, WornInteractions
          if_button                — player_input_process:246
          if_button_t, held_u      — player_input_process:308, :358
          npc_t, npc_t_specific    — interaction_dispatcher:222, :228
@@ -85,7 +85,7 @@ __all__ = [
     # Loc ops
     "on_op_loc", "on_op_loc_named", "on_op_loc_generic",
     # Obj (ground item) ops
-    "on_op_obj", "on_op_obj_generic",
+    "on_op_obj",
     # Held (inventory item) ops
     "on_op_held", "on_op_held_named",
     # Worn item ops
@@ -355,12 +355,6 @@ def on_op_obj(bus, op, obj_id, handler):
     """OPOBJ{op} for a specific ground item type.
     OpenRune: onOpObj1(type: ItemServerType, action)"""
     bus.subscribe(f"obj_op{op}", obj_id, handler)
-
-
-def on_op_obj_generic(bus, op, op_text, handler):
-    """Handler for ALL ground items with a given op text.
-    Replaces: register_generic("obj", "take", fn)."""
-    bus.subscribe(f"obj_op{op}_text", hash(op_text.lower()), handler)
 
 
 # ───────────────────────────────────────────────────────────────

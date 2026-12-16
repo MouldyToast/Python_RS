@@ -77,6 +77,11 @@ def _early_step(session, interaction):
     in_operation_range = _in_op_range(session, interaction)
     in_approach_range = _in_ap_range(session, interaction)
 
+    # A suspended static operation can resume only while its target remains in reach.
+    if (not interaction.is_pathing and interaction.action_state is not None
+            and interaction.has_op_trigger and in_operation_range):
+        return "fire_op"
+
     if interaction.is_pathing:
         if in_operation_range and interaction.has_op_trigger:
             return "fire_op"

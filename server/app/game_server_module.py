@@ -2,12 +2,16 @@ from functools import partial
 from typing import Callable
 
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.invtx.player_inv_changed_event import InvChangeInterceptor
 from api.inv_plugin import combat_equipment_ops as equipment_ops
 from api.parsers.dumps_loader import DumpsLoader
 from api.player.interact.held_interactions import HeldInteractions, HeldEquipOp, HeldDropOp
 from api.player.interact.worn_interactions import WornInteractions, WornUnequipOp
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 
+from api.core.module.player_module import PlayerModule
+from api.repo.obj.obj_repository import ObjRepository
+from engine.game.obj_type_decoder import ObjTypeData
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -36,7 +40,7 @@ class GameServerModule:
         bindings.bind(XpModifiers, XpModifiers)
         bindings.bind(InvisibleLevels, InvisibleLevels)
         bindings.bind(EncounterRegistry, EncounterRegistry)
-        bindings.bind(GroundObjRegistry, lambda: server.ground_objs)
+        GameServerModule.bind_objects(bindings, server)
         bindings.bind(NpcWorld, lambda: server.npc_world)
         bindings.bind_instance(Callable[[], int], lambda: server.tick)
         bindings.bind_instance(Callable[[object, int], int],
@@ -46,8 +50,16 @@ class GameServerModule:
         return bindings
 
     @staticmethod
+    def bind_objects(bindings, server):
+        PlayerModule.bind(bindings)
+        bindings.bind(GroundObjRegistry, lambda: server.ground_objs)
+        bindings.bind(dict[int, ObjTypeData], lambda: server.obj_types)
+        bindings.bind(ObjRepository, ObjRepository)
+
+    @staticmethod
     def bind_inventory(bindings, server):
         # The combat data is installed after module binding and before script construction.
+        bindings.bind(InvChangeInterceptor, InvChangeInterceptor)
         bindings.bind(DumpsLoader, lambda: server.dumps_loader)
         bindings.bind(EquipmentDefs, lambda: server.combat_system.equipment)
         bindings.bind(HeldEquipOp, lambda: partial(equipment_ops.equip_from_inv,

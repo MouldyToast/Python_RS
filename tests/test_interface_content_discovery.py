@@ -28,6 +28,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
     def test_interface_plugins_register_their_handlers(self):
         dumps_path = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
         server = SimpleNamespace(
+            ground_objs=Mock(), obj_types={},
             dumps_loader=DumpsLoader(dumps_path).load(),
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
@@ -45,9 +46,10 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             injector = Injector()
             GameServerModule.bind_inventory(injector, server)
+            GameServerModule.bind_objects(injector, server)
             injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
             injector.bind_instance(PersistenceRegistry, server.persistence_registry)
-            self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 11)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (
