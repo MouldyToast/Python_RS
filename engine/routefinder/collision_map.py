@@ -48,8 +48,9 @@ class CollisionFlagMap:
         zone[ti] = zone[ti] | mask
 
     def remove(self, x, z, level, mask):
-        current = self.get(x, z, level)
-        self.set(x, z, level, current & ~mask)
+        zone = self._zones.get(self._zone_index(x, z, level))
+        if zone is not None:
+            zone[self._tile_index(x, z)] &= ~mask
 
     def is_zone_allocated(self, x, z, level):
         return self._zone_index(x, z, level) in self._zones

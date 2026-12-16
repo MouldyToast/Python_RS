@@ -23,7 +23,7 @@ from engine.routefinder.collision_flags import (
     MAP_SQUARE_SIZE, LEVEL_COUNT,
 )
 from engine.routefinder.collision_map import CollisionFlagMap
-from engine.routefinder.loc_collision import toggle_loc
+from engine.game.map.collision.collision_flag_map_extensions import add_loc
 from engine.game.step_validator import can_travel
 from engine.routefinder.route_finding import find_route
 
@@ -513,17 +513,7 @@ class GameMapLoader:
             loc = LocInfo.from_parts(coords, loc_id, shape, angle)
             self.loc_zones.map_locs.put(loc)
             abs_x, abs_z = coords.x, coords.z
-            toggle_loc(
-                self.collision, abs_x, abs_z, visual_level,
-                width=loc_type["width"],
-                length=loc_type["length"],
-                shape=shape,
-                angle=angle,
-                block_walk=loc_type["block_walk"],
-                block_range=loc_type["block_range"],
-                break_route_finding=loc_type["break_route_finding"],
-                add=True,
-            )
+            add_loc(self.collision, loc, loc_type)
             key = (abs_x, abs_z, visual_level, loc_id)
             if key not in self.loc_angles:
                 keys.append(key)

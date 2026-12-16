@@ -1,9 +1,6 @@
-"""
-Loc collision flag application — ported from rsmod CollisionFlagMapExtensions.kt.
-
-Applies directional wall flags and ground/centrepiece collision based on
-loc shape, angle, and blockWalk type.
-"""
+"""Apply scenery collision to a world using its decoded cache types."""
+from engine.game.loc.loc_info import LocInfo
+from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.collision_flags import (
     WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST,
     WALL_NORTH_WEST, WALL_NORTH_EAST, WALL_SOUTH_WEST, WALL_SOUTH_EAST,
@@ -129,34 +126,30 @@ def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
                 _toggle_flag(collision, x - 1, z, level, WALL_EAST_PROJ_BLOCKER, add)
 
 
-def toggle_loc(collision, x, z, level, width, length, shape, angle,
-               block_walk, block_range, break_route_finding, add=True):
-    """
-    Apply or remove collision flags for a loc placement.
-    Matches rsmod CollisionFlagMapExtensions.toggleLoc().
-    """
-    # Rotate width/length for north/south angles
-    rot_width = width
-    rot_length = length
-    if angle == Angles.NORTH or angle == Angles.SOUTH:
-        rot_width = length
-        rot_length = width
+def add_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict) -> None:
+    toggle_loc(collision, loc, loc_type, add=True)
 
+
+def remove_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict) -> None:
+    toggle_loc(collision, loc, loc_type, add=False)
+
+
+def toggle_loc(collision: CollisionFlagMap, loc: LocInfo, loc_type: dict, *, add: bool) -> None:
+    x, z, level = loc.coords.x, loc.coords.z, loc.coords.level
+    shape, angle = loc.shape_id, loc.angle_id
+    block_walk, block_range = loc_type["block_walk"], loc_type["block_range"]
     if shape == Shapes.GROUND_DECOR:
         if block_walk == 1:
             _toggle_flag(collision, x, z, level, GROUND_DECOR, add)
-    elif shape != Shapes.CENTREPIECE_STRAIGHT and shape != Shapes.CENTREPIECE_DIAGONAL:
-        # Roof shapes (>=12), wall diagonal (9)
-        is_primary = shape >= Shapes.ROOF_STRAIGHT or shape == Shapes.WALL_DIAGONAL
-        is_wall = shape in (Shapes.WALL_STRAIGHT, Shapes.WALL_DIAGONAL_CORNER,
-                            Shapes.WALL_L, Shapes.WALL_SQUARE_CORNER)
-        if is_primary and block_walk != 0:
-            _toggle_ground(collision, x, z, level, rot_width, rot_length,
-                           break_route_finding, block_range, add)
-        elif is_wall and block_walk != 0:
-            _toggle_wall(collision, x, z, level, angle, shape, block_range, add)
-    else:
-        # Centrepiece (shapes 10, 11)
-        if block_walk != 0:
-            _toggle_ground(collision, x, z, level, rot_width, rot_length,
-                           break_route_finding, block_range, add)
+        return
+    if not block_walk:
+        return
+    if shape in (Shapes.WALL_STRAIGHT, Shapes.WALL_DIAGONAL_CORNER,
+                 Shapes.WALL_L, Shapes.WALL_SQUARE_CORNER):
+        _toggle_wall(collision, x, z, level, angle, shape, block_range, add)
+    elif shape >= Shapes.WALL_DIAGONAL:
+        width, length = loc_type["width"], loc_type["length"]
+        if angle in (Angles.NORTH, Angles.SOUTH):
+            width, length = length, width
+        _toggle_ground(collision, x, z, level, width, length,
+                       loc_type["break_route_finding"], block_range, add)

@@ -6,9 +6,11 @@ from api.instances.instance_region import (
     SLOT_TILES, START_COORD_X, START_COORD_Z, ZONES_PER_SQUARE, region_msx,
     region_msz, rotate_zone_local,
 )
+from engine.game.loc.loc_info import LocInfo
+from engine.map.coord_grid import CoordGrid
 from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
-from engine.routefinder.loc_collision import toggle_loc
+from engine.game.map.collision.collision_flag_map_extensions import add_loc
 
 logger = logging.getLogger("rsprox.instances.region")
 
@@ -382,15 +384,8 @@ class RegionRegistry:
             rx, rz = rotate_zone_local(x - sx0, z - sz0, rot, width, length)
             nx, nz = dx0 + rx, dz0 + rz
             n_angle = (angle + rot) & 3
-            toggle_loc(
-                collision, nx, nz, dest_level,
-                width=loc_type["width"], length=loc_type["length"],
-                shape=shape, angle=n_angle,
-                block_walk=loc_type["block_walk"],
-                block_range=loc_type["block_range"],
-                break_route_finding=loc_type["break_route_finding"],
-                add=True,
-            )
+            coords = CoordGrid.from_coords(nx, nz, dest_level)
+            add_loc(collision, LocInfo.from_parts(coords, loc_id, shape, n_angle), loc_type)
             loader.loc_angles[(nx, nz, dest_level, loc_id)] = (shape, n_angle)
             placed += 1
         return placed

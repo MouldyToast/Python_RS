@@ -28,6 +28,9 @@ from dataclasses import replace
 from functools import partial
 import logging
 
+from engine.game.loc.loc_info import LocInfo
+from engine.game.map.collision.collision_flag_map_extensions import toggle_loc
+from engine.map.coord_grid import CoordGrid
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.repo.region.region_repository import RegionRepository
@@ -55,14 +58,9 @@ def toggle_facility_collision(session, loc, add=True):
     lt = loc_types.get(loc.loc_id)
     if lt is None or lt["block_walk"] == 0:
         return
-    from engine.routefinder.loc_collision import toggle_loc
-    toggle_loc(collision, loc.x, loc.z, loc.level,
-               width=lt["width"], length=lt["length"],
-               shape=loc.shape, angle=loc.rotation,
-               block_walk=lt["block_walk"],
-               block_range=lt["block_range"],
-               break_route_finding=lt["break_route_finding"],
-               add=add)
+    placement = LocInfo.from_parts(CoordGrid.from_coords(loc.x, loc.z, loc.level),
+                                   loc.loc_id, loc.shape, loc.rotation)
+    toggle_loc(collision, placement, lt, add=add)
 
 
 # ═══════════════════════════════════════════════════════════════════

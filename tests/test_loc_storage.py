@@ -147,3 +147,71 @@ class LocStorageTest(TestCase):
         self.assertEqual(loader.collision.get(3204, 3205, 0), 0)
         self.assertEqual(loader.collision.get(3203, 3206, 0), LOC)
         self.assertEqual(world.loc_zones.spawned_loc_count(), 0)
+
+    def test_raw_lookup_matches_tile_plane_layer_and_exact_shape(self):
+        from api.registry.loc.internal_extensions import (
+            find_layer, find_shape, find_type, to_loc_zone_grid_key,
+        )
+        locs = LocZoneStorage().map_locs
+        tile = CoordGrid.from_coords(3207, 3207, 2)
+        wall = LocInfo.from_parts(tile, 0, 0, 0)
+        ground = LocInfo.from_parts(tile, 65536, 9, 1)
+        for loc in (LocInfo.from_parts(tile.translate(-1, 0), 65536, 10, 2), wall, ground):
+            locs.put(loc)
+        self.assertEqual(to_loc_zone_grid_key(ground).packed, -65)
+        self.assertEqual(find_layer(locs, tile, LocLayer.Wall), wall)
+        self.assertEqual(find_type(locs, tile, 0), wall)
+        self.assertEqual(find_type(locs, tile, 65536), ground)
+        self.assertEqual(find_shape(locs, tile, 9), ground)
+        self.assertIsNone(find_shape(locs, tile, 10))
+        self.assertIsNone(find_type(locs, tile.translate(0, -1), 65536))
+        self.assertIsNone(find_type(locs, tile.translate(0, 0, -1), 65536))
+        self.assertIsNone(find_layer(locs, tile, LocLayer.GroundDecor))
+        self.assertEqual(locs.zone_count, 1)
+
+    def test_region_results_distinguish_add_delete_and_capture_slot_lifetime(self):
+        from api.registry.loc.loc_registry_result import LocRegistryResult, is_success
+        add, delete = LocRegistryResult.Add, LocRegistryResult.Delete
+        for action in (add, delete):
+            self.assertFalse(is_success(action.RegionNotRegistered))
+            self.assertFalse(is_success(action.RegionZoneNotRegistered))
+            self.assertTrue(is_success(action.NormalMapLoc))
+            self.assertTrue(is_success(action.NormalSpawned))
+            result = action.RegionSpawned(7, 19)
+            self.assertTrue(is_success(result))
+            self.assertIsInstance(result, action.RegionSuccess)
+            self.assertEqual((result.region_slot, result.region_uid), (7, 19))
+        self.assertFalse(is_success(delete.LocNotFound))
+        self.assertTrue(is_success(delete.RegionMapLoc(7, 19)))
+        self.assertNotEqual(add.NormalSpawned, delete.NormalSpawned)
+        self.assertNotEqual(add.RegionSpawned(7, 19), delete.RegionSpawned(7, 19))
+
+    def test_collision_footprints_and_removing_from_an_absent_zone(self):
+        from engine.game.map.collision.collision_flag_map_extensions import add_loc, remove_loc
+        from engine.routefinder.collision_flags import LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
+
+        tile = CoordGrid.from_coords(3207, 3207, 3)
+        loc_type = dict(width=3, length=2, block_walk=2, block_range=True, break_route_finding=True)
+        for shape, angle in product((9, 10, 11, 12, 21), range(4)):
+            loc = LocInfo.from_parts(tile, 42, shape, angle)
+            collision = CollisionFlagMap()
+            remove_loc(collision, loc, loc_type)
+            self.assertEqual(collision.zone_count, 0)
+            width, length = (2, 3) if angle & 1 else (3, 2)
+            for x, z in product(range(3), repeat=2):
+                collision.set(tile.x + x, tile.z + z, tile.level, ROOF)
+            add_loc(collision, loc, loc_type)
+            for x, z in product(range(3), repeat=2):
+                mask = LOC | LOC_PROJ_BLOCKER | LOC_ROUTE_BLOCKER if x < width and z < length else 0
+                self.assertEqual(collision.get(tile.x + x, tile.z + z, tile.level), mask | ROOF)
+            remove_loc(collision, loc, loc_type)
+            for x, z in product(range(3), repeat=2):
+                self.assertEqual(collision.get(tile.x + x, tile.z + z, tile.level), ROOF)
+
+    def test_unknown_type_does_not_fabricate_collision(self):
+        world = LocWorld(CollisionFlagMap(), {}, updates=ZoneUpdateMap())
+        world.place_loc(3207, 3207, 1, 70000, 0, 2)
+        self.assertEqual(world.live_loc_is(3207, 3207, 1, 70000), (0, 2))
+        self.assertEqual(world.collision.zone_count, 0)
+        self.assertTrue(world.remove_loc(3207, 3207, 1, 70000, 0, 2))
+        self.assertEqual(world.collision.zone_count, 0)

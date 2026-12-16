@@ -88,6 +88,12 @@ class DoorAndGateTests(unittest.TestCase):
         for plugin in (AlKharidGate(), DoorPairScript(), LockedDoors()):
             plugin.startup(script_context(self.bus), server)
         self.doors = self.dispatcher.door_mechanics
+        if not self.cache:
+            # Cache 2796 wall types used by the clipping assertions.
+            for loc_id, walk, ranged in ((24560, 2, False), (24561, 2, False), (24562, 1, True),
+                                         (44598, 2, True), (44599, 2, True)):
+                self.world.loc_types[loc_id] = dict(width=1, length=1, block_walk=walk,
+                                                    block_range=ranged, break_route_finding=False)
         self.world.begin_cycle(10)
         for target in (
             "api.player_output.ui_api.clear_pending_action",

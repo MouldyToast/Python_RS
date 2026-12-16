@@ -39,10 +39,10 @@ class ZoneLocMap:
         key = LocZoneKey.from_grid(ZoneGrid.from_coords(loc.coords), loc.layer)
         return self[ZoneKey.from_coords(loc.coords), key] == loc.entity.packed
 
-    def find_layer(self, coords: CoordGrid, layer: int) -> LocInfo | None:
+    def get_entity(self, coords: CoordGrid, layer: int) -> LocEntity | None:
         key = LocZoneKey.from_grid(ZoneGrid.from_coords(coords), layer)
         value = self[ZoneKey.from_coords(coords), key]
-        return LocInfo(layer, coords, LocEntity(value)) if value is not None else None
+        return LocEntity(value) if value is not None else None
 
     def put(self, loc: LocInfo):
         key = LocZoneKey.from_grid(ZoneGrid.from_coords(loc.coords), loc.layer)

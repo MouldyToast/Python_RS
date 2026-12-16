@@ -12,7 +12,7 @@ from engine.game.map.zone_loc_map import ZoneLocMap
 from engine.map.coord_grid import CoordGrid
 from engine.map.zone.zone_key import ZoneKey
 from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
-from engine.routefinder.loc_collision import toggle_loc
+from engine.game.map.collision.collision_flag_map_extensions import add_loc, remove_loc
 # Canonical packet-send body (batch 1, move #3) — engine ->
 # api.player_output is the one blessed upward import direction.
 from api.player_output.output import _send
@@ -121,9 +121,9 @@ def _lookup_loc(loc_world, x, z, level, loc_id=None):
         return loc_world.loc_angles.get((x, z, level, loc_id), (None, None))
     coords = CoordGrid.from_coords(x, z, level)
     for layer in (LocLayerConstants.WALL, LocLayerConstants.GROUND):
-        loc = loc_world.loc_zones.map_locs.find_layer(coords, layer)
-        if loc is not None:
-            return loc.shape_id, loc.angle_id
+        entity = loc_world.loc_zones.map_locs.get_entity(coords, layer)
+        if entity is not None:
+            return entity.shape, entity.angle
     return (None, None)
 
 
@@ -176,35 +176,29 @@ class LocWorld:
         if not (0 <= x < CoordGrid.MAP_WIDTH and 0 <= z < CoordGrid.MAP_LENGTH):
             return None
         coords = CoordGrid.from_coords(x, z, level)
-        loc = self.loc_zones.spawned_locs.find_layer(coords, layer)
-        return loc if loc is not None and loc.id != DELETED_LOC_ID else None
-
-    def _get_loc_type(self, loc_id):
-        return self.loc_types.get(loc_id, {
-            "width": 1, "length": 1, "block_walk": 1,
-            "block_range": False, "break_route_finding": False,
-        })
+        entity = self.loc_zones.spawned_locs.get_entity(coords, layer)
+        if entity is None or entity.id == DELETED_LOC_ID:
+            return None
+        return LocInfo(layer, coords, entity)
 
     def _toggle_collision(self, loc, add):
-        lt = self._get_loc_type(loc.id)
-        toggle_loc(self.collision, loc.coords.x, loc.coords.z, loc.coords.level,
-                   width=lt["width"], length=lt["length"],
-                   shape=loc.shape_id, angle=loc.angle_id,
-                   block_walk=lt["block_walk"], block_range=lt["block_range"],
-                   break_route_finding=lt["break_route_finding"], add=add)
+        loc_type = self.loc_types.get(loc.id)
+        if loc_type is not None:
+            operation = add_loc if add else remove_loc
+            operation(self.collision, loc, loc_type)
 
     def loc_del(self, x, z, level, loc_id, shape, angle):
         loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
         spawned = self.loc_zones.spawned_locs
-        previous = spawned.find_layer(loc.coords, loc.layer)
+        previous = spawned.get_entity(loc.coords, loc.layer)
         if previous is not None:
-            if previous != loc:
+            if previous != loc.entity:
                 return False
             spawned.remove(loc.coords, loc.layer)
             self._toggle_collision(loc, False)
-            original = self.loc_zones.map_locs.find_layer(loc.coords, loc.layer)
+            original = self.loc_zones.map_locs.get_entity(loc.coords, loc.layer)
             if original is not None:
-                self._toggle_collision(original, True)
+                self._toggle_collision(LocInfo(loc.layer, loc.coords, original), True)
             elif self.loc_angles.get((x, z, level, loc_id)) == (shape, angle):
                 # Region copies still use the exact-id placement index.
                 spawned.put(LocInfo(loc.layer, loc.coords, loc.entity.copy(id=DELETED_LOC_ID)))
@@ -305,9 +299,9 @@ class LocWorld:
             return False
         coords = CoordGrid.from_coords(x, z, level)
         layer = LocLayerConstants.of(shape)
-        original = self.loc_zones.map_locs.find_layer(coords, layer)
-        if original is not None and self.loc_zones.spawned_locs.find_layer(coords, layer) is None:
-            self.updates.loc_add(original)
+        original = self.loc_zones.map_locs.get_entity(coords, layer)
+        if original is not None and self.loc_zones.spawned_locs.get_entity(coords, layer) is None:
+            self.updates.loc_add(LocInfo(layer, coords, original))
         else:
             self.updates.loc_del(LocInfo.from_parts(coords, loc_id, shape, angle))
         return True
@@ -369,6 +363,6 @@ class LocWorld:
             return None, None
         layer = LocLayerConstants.of(placed[0])
         coords = CoordGrid.from_coords(x, z, level)
-        if self.loc_zones.spawned_locs.find_layer(coords, layer) is not None:
+        if self.loc_zones.spawned_locs.get_entity(coords, layer) is not None:
             return None, None
         return placed
