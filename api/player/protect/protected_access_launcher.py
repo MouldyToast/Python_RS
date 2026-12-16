@@ -1,4 +1,4 @@
-"""Synchronous player access checks for overlay operations."""
+"""Protected access to player actions and modal input."""
 
 from engine.game.player_queue import is_delayed
 
@@ -12,3 +12,11 @@ class ProtectedAccessLauncher:
                 return False
         block()
         return True
+
+    def launch_modal(self, player, action):
+        from api.player.protect.protected_access import ProtectedAccess
+
+        def start():
+            ProtectedAccess(player, action).resume()
+
+        return self.launch(player, start)

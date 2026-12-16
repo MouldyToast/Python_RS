@@ -23,6 +23,7 @@ String input wire (rsmod stringDialog):
 
 The dialogues plugin registers both reply handlers on their 243 opcodes.
 """
+from api.net.rsprot.handlers.resume_pause_button_handler import ResumePauseButtonHandler
 from net import interface_output
 import logging
 
@@ -267,9 +268,7 @@ def string_dialog(session, title, callback):
 # RESUME handlers (packet_registry fallback signatures)
 # ----------------------------------------------------------------------
 
-# Non-chatmenu pausebutton interfaces (e.g. ToA partylist 772 /
-# partydetails 774) register a handler here instead of extending the
-# if-chain below.  handler(session, child, sub).
+# Legacy handlers for interfaces still awaiting protected access migration.
 PAUSEBUTTON_HANDLERS = {}
 PAUSEBUTTON_HANDLERS[MESSAGEBOX_INTERFACE] = _mesbox_continue
 PAUSEBUTTON_HANDLERS[OBJECTBOX_INTERFACE] = _item_statement_continue
@@ -292,6 +291,8 @@ def handle_resume_pausebutton(session, message, players):
     logger.info(f"[{session.username}] RESUME_PAUSEBUTTON "
                 f"{iface}:{component} sub={sub}")
 
+    if ResumePauseButtonHandler.handle(session, message, players):
+        return
     if iface != CHATMENU_INTERFACE:
         handler = PAUSEBUTTON_HANDLERS.get(iface)
         if handler is not None:

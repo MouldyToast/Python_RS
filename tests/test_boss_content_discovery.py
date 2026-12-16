@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
+from content.raids.toa.party.toa_party_manager import ToaPartyManager
 from api.instances.boss_instance_registry import BossInstanceRegistry
 from api.instances.instance_manager import InstanceManager
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
@@ -43,6 +44,7 @@ class BossContentDiscoveryTest(unittest.TestCase):
         )
         bus = EventBus()
         injector = Injector()
+        injector.bind_instance(ToaPartyManager, Mock())
         injector.bind(BossInstanceRegistry, BossInstanceRegistry)
         injector.bind_instance(NpcDropTableKillHook, object())
         injector.bind_instance(InstanceManager, Mock(players={}))

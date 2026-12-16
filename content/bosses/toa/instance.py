@@ -19,7 +19,9 @@ import logging
 from api.config import refs
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings
-from content.bosses.toa import toa_party
+from api.instances.boss_instance_registry import BossInstanceRegistry
+from api.instances.instance_manager import InstanceManager
+from content.raids.toa.party.toa_party_manager import ToaPartyManager
 from content.bosses.toa import toa_scaling
 from content.bosses.toa import toa_mechanics
 
@@ -100,8 +102,6 @@ PATH_ROOMS = {
 # Overworld lobby entrance
 LOC_LOBBY_ENTRY = 46089             # toa_lobby_raid_entry
 
-# Grouping Obelisk — opens the party finder (46069 is the no-op variant)
-LOC_GROUPING_OBELISK = 46068        # toa_grouping_board
 
 # Nexus path doors — each path has 3 variants (open / unselected / closed)
 LOC_SCABARAS_DOOR       = 46155     # toa_nexus_scabaras_door
@@ -467,6 +467,11 @@ class ToaInstanceScript(InstanceScript):
             exit_objects=(),                 # exit handled by in-room loc wiring
         )
 
+    def __init__(self, manager: InstanceManager, registry: BossInstanceRegistry,
+                 parties: ToaPartyManager):
+        super().__init__(manager, registry)
+        self.parties = parties
+
     def configure(self, bus):
         self._raids = {}            # inst_id -> raid state dict
 
@@ -508,11 +513,6 @@ class ToaInstanceScript(InstanceScript):
                                 self._on_boss_crystal)
         bus.subscribe_if_absent("loc_op1", LOC_CONTINUE_CRYSTAL,
                                 self._on_boss_crystal)
-
-        # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
-        toa_party.init(bus, self.manager.players)
-        bus.subscribe_if_absent("loc_op1", LOC_GROUPING_OBELISK,
-                                self._on_obelisk_click)
 
         # --- NPC interactions ---
         for npc_id in PALM_WATERABLE:
@@ -570,7 +570,7 @@ class ToaInstanceScript(InstanceScript):
             mgr._mes(player, "You are already inside an instance.")
             return
 
-        party = toa_party.get_party(player.username.lower())
+        party = self.parties.current_party(player)
         if party is None:
             # --- Solo: unchanged behavior + solo HUD ---
             owned = mgr.session_owned_by(self.key, mgr._pid(player))
@@ -581,7 +581,7 @@ class ToaInstanceScript(InstanceScript):
                 result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
-                toa_party.open_raid_hud(
+                self.parties.open_raid_hud(
                     player,
                     elapsed_ticks=result[1].elapsed_ticks(self._tick()))
                 raid = self._raids.get(result[1].id)
@@ -591,7 +591,7 @@ class ToaInstanceScript(InstanceScript):
                         f"({raid.mode} Mode)...")
             return
 
-        if player.username.lower() == party.leader:
+        if player is party.leader and not party.inside_raid:
             # --- Leader: create, then pull in all online members ---
             result = mgr.create(player, self.key, self.registry.get(self.key), self._tick())
             if result[0] == "failed":
@@ -599,9 +599,9 @@ class ToaInstanceScript(InstanceScript):
                 return
             _, inst_session, _ = result
             self.complete_instance_entry(player, result)
-            toa_party.set_party_entered(party)      # Step Inside Now!
+            self.parties.set_party_entered(party, inst_session.id)      # Step Inside Now!
             elapsed = inst_session.elapsed_ticks(self._tick())
-            toa_party.open_raid_hud(player, party, elapsed_ticks=elapsed)
+            self.parties.open_raid_hud(player, party, elapsed_ticks=elapsed)
             raid = self._raids.get(inst_session.id)
             if raid is not None:
                 self.manager._mes(player,
@@ -613,21 +613,18 @@ class ToaInstanceScript(InstanceScript):
                         f"<col=ef1020>{raid.time_limit_minutes}:00"
                         f"</col>. The timer starts upon choosing "
                         f"your first path.")
-            for member_name in party.members:
-                if member_name == player.username.lower():
-                    continue
-                member = toa_party._resolve(member_name)
-                if member is None:
+            for member in tuple(party.members):
+                if member is player or not self.parties.is_live(member):
                     continue
                 join_result = mgr.join(member, inst_session,
                                        self._tick(), force_access=True)
                 self.complete_instance_entry(member, join_result)
                 if join_result[0] != "failed":
-                    toa_party.open_raid_hud(member, party,
+                    self.parties.open_raid_hud(member, party,
                                             elapsed_ticks=elapsed)
         else:
             # --- Member: join the leader's instance if it exists ---
-            leader_session = mgr.session_owned_by(self.key, party.leader)
+            leader_session = self.parties.room_for_party(party, mgr)
             if leader_session is None:
                 mgr._mes(player, "Your party leader has not entered yet.")
                 return
@@ -635,15 +632,10 @@ class ToaInstanceScript(InstanceScript):
                               force_access=True)
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
-                toa_party.open_raid_hud(
+                self.parties.open_raid_hud(
                     player, party,
                     elapsed_ticks=leader_session.elapsed_ticks(
                         self._tick()))
-
-    def _on_obelisk_click(self, session, info, **_):
-        """Grouping Obelisk (46068): party details if in a party,
-        else the party finder list."""
-        toa_party.on_obelisk_click(session)
 
     # ------------------------------------------------------------------
     # Raid state lifecycle
@@ -657,11 +649,11 @@ class ToaInstanceScript(InstanceScript):
         raid_level = 0
         player_names = []
         if session is not None:
-            party = toa_party.get_party(session.owner)
+            party = self.parties.party_for_owner(session.owner)
             if party is not None:
-                invocations = list(party.invocations)
-                raid_level = party.raid_level
-                player_names = list(party.members)
+                invocations = list(party.settings.invocations)
+                raid_level = party.settings.raid_level
+                player_names = [member.username.lower() for member in party.members]
             else:
                 player_names = [session.owner]
 
@@ -684,13 +676,7 @@ class ToaInstanceScript(InstanceScript):
         if key != self.key:
             return
         self._raids.pop(instance_id, None)
-        # Reset the party's entered flag so members can re-enter
-        if owner_id is not None:
-            try:
-                toa_party.reset_party_entered(owner_id)
-            except Exception:
-                logger.exception(f"toa: reset_party_entered failed "
-                                 f"owner={owner_id}")
+        self.parties.reset_party_entered(instance_id)
         logger.info(f"toa: raid ended, session={instance_id}")
 
     def _on_player_leave(self, player=None, key=None,
@@ -700,7 +686,7 @@ class ToaInstanceScript(InstanceScript):
         if key != self.key or player is None:
             return
         try:
-            toa_party.close_raid_hud(player)
+            self.parties.close_raid_hud(player)
         except Exception:
             logger.exception(f"toa: close_raid_hud failed for "
                              f"{player.username}")
@@ -727,7 +713,7 @@ class ToaInstanceScript(InstanceScript):
             if session is None:
                 return                  # instance gone — stop
             try:
-                toa_party.sync_hp_orbs(session, self.manager)
+                self.parties.sync_hp_orbs(session, self.manager)
             except Exception:
                 logger.exception("toa: hp sync tick failed")
             self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)

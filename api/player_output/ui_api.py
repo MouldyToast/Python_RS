@@ -193,7 +193,11 @@ def close_modals(session, bus=None):
     """Close tracked floating modals and both ordinary modal slots — the CLOSE_MODAL client packet (opcode
     95), sent by the standard steelborder X button (`if_close`) and the
     Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
+    from api.player.protect.protected_access import cancel_active_coroutine
+    cancel_active_coroutine(session)
     if_close_floating_modal(session, bus)
+    for group in getattr(session, "open_modal_ifaces", ()) or ():
+        session.ui.close_modal(group)
     _close_sub(session, *components.toplevel_osrs_stretch_mainmodal,
                "mainmodal")
     _close_sub(session, *components.toplevel_osrs_stretch_sidemodal,
@@ -236,6 +240,15 @@ def _note_open_modal(session, *interface_ids):
     nothing to fire on.  Overlays are deliberately not tracked — only
     what close_modals actually closes.
     """
+    from api.player.protect.protected_access import cancel_active_coroutine
+    cancel_active_coroutine(session)
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        for old in getattr(session, "open_modal_ifaces", ()) or ():
+            ui.close_modal(old)
+        for group, target in zip(interface_ids, (MAINMODAL, SIDEMODAL)):
+            if group:
+                ui.open_modal(group, *translate_target(session, *target))
     session.open_modal_ifaces = [i for i in interface_ids if i]
 
 
@@ -376,6 +389,9 @@ def if_set_events(session, comp, start, end, mask):
     context). For LOGIN-time authorization use COMPONENT_EVENTS instead
     (send_login_packets iterates it).
     OpenRune: Player.ifSetEvents(internal, range, *events)."""
+    ui = getattr(session, "ui", None)
+    if ui is not None and ui.contains_modal(comp[0]):
+        ui.set_events(*comp, start, end, mask)
     _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 

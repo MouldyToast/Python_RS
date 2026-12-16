@@ -18,7 +18,7 @@ Use idiomatic Python equivalents for Kotlin interfaces, annotations, extension f
 
 ## Reference Repositories and Revisions
 
-- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `5aeec658050266e003a34a6c58f4b3ba049d5ebb`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) comparison base `f7651f0cb05f7f22e669793ae8ef606935d04c3d`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
 - [OpenRune-Server](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5) pinned to `bdf9e5514d7e318223038d85ce466e652d4e9ac5`. Record any reference change before comparison. Follow bound libraries such as RSProt to their integration boundary.
 - Revision **243**, OpenRS2 **2796** exclusively. [TSPS](https://github.com/RSPSApp/tsps) remains authoritative for client rendering and gameplay data only.
 
@@ -30,13 +30,13 @@ Scope inventory from tracked Python sources. Each row is open for per-file compa
 |---|---|---|
 | Six root files including main, start, config and GameServer, plus server/app and server/shared (4) | server/app GameServer, GameServerModule, server/shared loaders per boot, api/server-config | A1 startup, C2 session, D5 shutdown |
 | engine/module, plugin, events (7), called from composition and script startup | engine/module, plugin, events and server/shared per injector | A1 discovery and conflict tests |
-| api (249) including script, player, npc, inv_plugin, obj_plugin, player_output, cheat and skills called from scripts and input | api/script, registry, repo, player, npc, invtx and player-output per world or player | A1–A3 discovery, fishing, packet fixtures |
+| api (252) including script, player, npc, inv_plugin, obj_plugin, player_output, cheat and skills called from scripts and input | api/script, registry, repo, player, npc, invtx and player-output per world or player | A1–A3 discovery, fishing, packet fixtures |
 | engine/game, map, routefinder, interact, objtx, process, game_cycle and packet_handler_registry (56) | engine/game, map, routefinder, interact, api/game-process and api/net per world, tick or connection | B1–C1 cycle and protocol tests |
 | net (38) called by native and browser connections | api/net/rsprot, engine/game and api/player-output per connection and observer | C1–C4 protocol and browser suites |
 | Remaining api families called by game processes, actions and scripts | D1–D5 below, server services per world, transient state per entity, action or instance | Verify every family with its normal callers |
-| content (2,461) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
+| content (2,466) discovered by scan, data package initializers and auxiliary tools | corresponding content plugins and definitions, server/install and tools where applicable | D6 discovery and E lifecycle |
 
-GameServer creates an injector from the shared PluginClasspathScan and four discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 132 scripts, 70 command names including aliases, 95 unbound and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
+GameServer creates an injector from the shared PluginClasspathScan and five discovered modules. GameModule owns the EventBus, CheatCommandMap and EngineQueueCache in each ScriptContext. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 133 scripts, 70 command names including aliases, 96 unbound and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
 
 HeldOpScript and WornOpScript receive world-local interaction services and register from ScriptContext. Enum 2775 resolves 11 equipment components. Worn submenu dispatch uses the item ID, raw operation and zero-based submenu index. Legacy held submenu consumers expect a shifted operation and one-based submenu index. Inventory drag runs through the script event bus.
 
@@ -48,11 +48,13 @@ InstancesModule supplies a world-local InstanceManager and kill, damage and deat
 
 Each world binds RegionRepository and RegionRegistry to its GameMapLoader. PlayerBuildAreaProcessor reads zone copies from the same registry. Dynamic handles release through the allocating registry. BossInstanceRegistry receives five specs from InstanceScript.startup. Room creation copies the spec before controller edits.
 
+ToaPartyListScript owns the grouping board and party interfaces in content/raids/toa/party. The injected ToaPartyManager holds the world lobby and raid links. Current, viewed and applied parties are player state. InterfaceState records modal events. ResumePauseButtonHandler checks the live player, modal and slot before resuming a suspended party interaction.
+
 ## Next Immediate Task
 
-**A1 · ToA party and interface ownership.** Trace OpenRune content/raids/toa/party/{ToaPartyManager,ToaLobbyParty,ToaPartySettings,ToaInvocation,ToaPartyListScript}. Follow ProtectedAccessLauncher, interface resume handlers, player attributes, creation, applications, acceptance, kick, exit, disband, logout, raid entry and HUD updates. Compare content/bosses/toa/{instance,toa_party,toa_scaling}.py and api/player_output/dialogs.py. Locate all PAUSEBUTTON_HANDLERS, register_pausebutton_handler and RESUME_PAUSEBUTTON callers before changing dispatch. Preserve shared interface routes in cooking, bank, sailing, construction and equipment.
+**A1 · Finish protected interface resume ownership.** Trace OpenRune ResumePauseButtonHandler, MessageConsumerProvider, InterfaceEvents, PlayerInterfaceExtensions, ProtectedAccess.pauseButton, ProtectedAccessLauncher and active coroutine cancellation. Compare api/player/protect, api/player/input, api/player_output/{dialogs,dialogs_plugin,ui_api,interfaces}, api/net/rsprot/handlers, net/protocol, net/browser_widget_actions and engine/process/player_input_process. Locate every caller with `git grep -nE 'PAUSEBUTTON_HANDLERS|register_pausebutton_handler|handle_resume_pausebutton|_prior_270|_claim_pausebutton' -- '*.py'`.
 
-Replace mutable party module state and manual toa_party.init with corresponding services, player state and discovered scripts. Test simultaneous worlds with matching usernames and party IDs, correct UI dispatch, stale callbacks, leader disconnect, raid logout before removal and reconnect. Verify all party references and callbacks are cleared on teardown. Keep gameplay data unchanged.
+Start with interface 270. Follow menu open, mask, selection, quantity, cancel and logout through smithing, cooking variants, crafting, fletching, herblore, magic and sailing workbench. Replace the shared mutable chain with the current player’s suspended interaction. Test two worlds and simultaneous players opening different menus, invalid components, repeated replies, movement, interruption and reconnect. Migrate chat dialogs, equipment destruction, construction, portal nexus, bank tutorial and sailing selection. Verify overlays, native and browser routing before deleting the last global handler and fallback.
 
 Continue through skills, commands and remaining content. Locate remaining consumers with `git grep 'def startup(self, context, server)' -- api content`. Require startup(context) everywhere and delete signature inspection in server/shared/loader/plugin_script_loader.py. Recheck upstream GameServer.loadScripts, PluginScriptLoader, ScriptContext, GameModule, ParserModule and ServiceModule before closing A1. Require no broad server injection, isolated registries, no duplicate callbacks and failed construction before any script starts.
 
@@ -106,8 +108,8 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 ## Unresolved Architectural Discrepancies
 
 - 28 direct content imports across 13 files remain. tests/test_architecture.py records symbols and multiplicity including local imports, plus two computed imports in the scanner. api/bosses/spec/effect.py imports PlayerSession under TYPE_CHECKING. Keep type-only boundaries distinct from runtime edges.
-- Static absolute-import inspection of the 360 root/API/engine/network/server files found no unconditional top-level cycle. Including local runtime imports yields four cyclic groups. Start at api/bosses/runtime/boss_combat.py (6 modules), api/combat/combat_formulas/combat_attributes.py (9), api/config/refs.py and api/player_output/interfaces.py (2), and api/player_output/output.py, boat_manager, ground_obj and loc_world (4). Check relative imports, hidden dependencies and callbacks during each migration.
-- Existing process globals include ground objects outside loot delivery, ToA party state, pausebutton handlers, live boats and static ships, DSL resolution, stackability and production task registration. Two successful boots only establish the paths tested. Trace all reads and cleanup in A1–B3.
+- Static absolute-import inspection of the 363 root/API/engine/network/server files found no unconditional top-level cycle. Including local runtime imports yields four cyclic groups. Start at api/bosses/runtime/boss_combat.py (6 modules), api/combat/combat_formulas/combat_attributes.py (9), api/config/refs.py and api/player_output/interfaces.py (2), and api/player_output/output.py, boat_manager, ground_obj and loc_world (4). Check relative imports, hidden dependencies and callbacks during each migration.
+- Existing process globals include ground objects outside loot delivery, legacy pausebutton handlers, live boats and static ships, DSL resolution, stackability and production task registration. Two successful boots only establish the paths tested. Trace all reads and cleanup in A1–B3.
 - A1/D1 must replace skill startup mutations and session modifier references with upstream api/stats xpmod and levelmod contributions, including MiningModule. B1 must compare custom route goals with upstream interaction and route requests. Preserve duplicate checks and exact-tile precedence.
 
 - A1 · Complete server/app script activation against upstream world type filtering, context decoration and external plugin unload. The world metadata and shutdown hook alone do not implement lifecycle enforcement.
@@ -125,7 +127,11 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 - A1/B3 · RegionRegistry still uses a single fixed-size slot pool. Trace small-to-large fallback, world entity slots, protect/unprotect, inactive cleanup, border collision, placement failure, and rebuild scheduling against RegionRepository, RegionRegistry and BuildAreaUtils. Complete RegionTemplate and Region ownership, including construction preview and sailing cleanup. Remove direct server.region_repo reads and handle back-references when switching callers.
 - A1/D3 · Compare instance_menus, instance_settings and instance_session with InstanceCreateScript, InstanceObjectHookRegistry, settings rows, InstanceSpec, InstanceAreaResolver and InstanceSession. Restore the settings and area split. Check owner rejoin, code and friend access, fees and refunds, timers, room swap, grace and respawns. Audit the player.instance_manager lookup in ToA and multiway checks.
 
+- A1/D6 · Complete ToA parity against ToaPartyManager, ToaLobbyParty, ToaPartySettings, ToaInvocation and ToaPartyListScript. Trace saved personal settings and presets, friend and completion filters, confirmation on changing parties, viewer refresh, blocked applications, and lobby HUD visibility. Compare raid entry, party lock, member departure and disposal with ToaRaidManager. Migrate the controller still in content/bosses/toa and check delayed callbacks on teardown.
+
 ## Temporary Migration Mechanisms Awaiting Removal
+
+- A1/C1 · ProtectedAccess currently suspends only for modal pause buttons, with launch_modal and a call from dialogs.py before legacy dispatch. Complete general suspension, interruption and queue-close order, remove the parallel open_modal_ifaces list and use upstream packet registration. Validate permissions for overlays and all modal families.
 
 - A1/B2 · Replace the controller_main and instance_player_logout event bridges, player.instance_manager reference, private NpcWorld spawning, GameServer hook assignments, post-despawn wave cleanup and manager clock accessor with corresponding upstream services and execution paths. Check clock and collision injection on lifecycle hooks. Keep controller timing, ToA pre-exit processing and disconnected kills covered.
 
@@ -139,6 +145,8 @@ For each row, trace the OpenRune owner first, migrate one responsibility, switch
 - Server-held hook dispatcher, mutable hook lists, legacy drop fallback, optional encounter lookups, NPC deletion callback and direct encounter registration. Move these to corresponding services, events and plugins while retaining data and behaviour. No stage closes with a temporary mechanism.
 
 ## Outstanding Verification
+
+- ToA tests use encoded replies through packet 12. Two 2796 worlds exercised matching player names, party creation, application, acceptance, entry, leader disconnect, exit coordinates and final cleanup with synthetic sessions and mocked writers. Verify a live grouping board, settings, raid HUD, party roster changes and reconnect on both clients. Browser pause-button forwarding still restricts eligible interfaces.
 
 - Two cache-backed worlds created and freed separate KBD rooms and different rotated zone copies at the same coordinates. Still verify native and browser entry, collision, raid logout, exit saves, private fees, NPC death and delayed encounter transitions across clients and world shutdown.
 
@@ -164,6 +172,7 @@ python -m unittest tests.test_pvn_combat_script tests.test_npc_combat_ownership 
 python -m unittest tests.test_ground_obj_interaction tests.test_inv_transactions
 python -m unittest tests.test_inventory_scripts tests.test_bank_worn tests.test_deposit_box_interface tests.test_web_inventory tests.test_fishing_action
 python -m unittest tests.test_architecture tests.test_script_context tests.test_protocol_inputs tests.test_api_plugin_discovery tests.test_combat_plugin_boot tests.test_combat_content_discovery
+python -m unittest tests.test_toa_party tests.test_protocol_input tests.test_bank_tutorial tests.test_sailing_workbench
 python -m unittest tests.test_region_registry tests.test_protocol_rebuild tests.test_sailing_cache_definitions tests.test_shipyard_services tests.test_sailing_boarding
 python -m unittest tests.test_instance_lifecycle tests.test_boss_content_discovery tests.test_zulrah_encounter
 python -m unittest tests.test_cycle_clock_and_logout tests.test_cycle_login tests.test_cycle_npc_combat tests.test_cycle_post_tick tests.test_zone_snapshot
