@@ -15,6 +15,7 @@ overlay-table data stays in api/config/gameframe_loader.py.
 from net import interface_output
 import logging
 
+from api.player.ui.player_interface_extensions import set_gameframe
 from api.config import refs
 from api.config.refs import FRAME_TARGETS
 from api.player_output.ui_api import (
@@ -150,7 +151,7 @@ def _switch_gameframe(session, mode, vb_arrangement):
         move_frame(intermediate, dest)
     else:
         move_frame(cur, dest)
-    session.current_toplevel = dest
+    set_gameframe(session, dest)
 
     # Re-open orbs on the new frame (rsmod changeGameframe tail).
     orbs_child = FRAME_TARGETS.get(dest, {}).get("orbs")
@@ -227,7 +228,7 @@ def move_gameframe(session, dest, orb_interface=160):
         _send_now(session, *interface_output.move_sub(cur, src, dest, dst),
                   f"IF_MOVESUB({name} {cur}:{src}→{dest}:{dst})")
 
-    session.current_toplevel = dest
+    set_gameframe(session, dest)
 
     # Re-open orbs on the new frame. Unlike _switch_gameframe this takes
     # the interface id from the caller, so a minimised minimap (895

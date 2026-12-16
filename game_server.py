@@ -217,7 +217,6 @@ class PlayerSession:
     rebuild_sent: bool = False
     fully_ready: bool = False   # Set by the cycle after initial login packets drain.
     ticks_sent: int = 0
-    ui: object = None           # InterfaceState — set in add_player
     npc_info_state: object = None  # NpcInfoState — set in add_player
 
     # Entity attribute names delegated to self.player (Phase 6). Must
@@ -234,7 +233,9 @@ class PlayerSession:
         "route_destination", "route_request", "forced_route", "temp_move_speed",
         "move_speed", "cached_move_speed", "last_processed_coord", "pending_step_count",
         "last_movement", "has_moved_previous_cycle", "has_moved_this_cycle",
-        "abort_route", "walk", "is_busy2",
+        "abort_route", "walk", "is_busy2", "ui",
+        "is_busy", "is_access_protected", "is_modal_button_protected", "can_process_movement",
+        "queue_list", "weak_queue_list", "engine_queue_list",
         "build_center_x", "build_center_z",
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",

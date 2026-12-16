@@ -11,7 +11,6 @@ from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
 from content.interfaces.bank import bank_item_ops
@@ -69,7 +68,6 @@ class BankSettingsPopupTests(unittest.TestCase):
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
         self.player = Player(username="SettingsTester", varps=PlayerVarps(self.store))
         self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
         self.player.current_toplevel = 161
         self.output = []
         self.player.packet_writer = Mock()
@@ -242,8 +240,8 @@ class BankSettingsPopupTests(unittest.TestCase):
         self.flush()
         self.click(POPUP_OUT, op=2)
         self.assertFalse(bank.is_bank_open(self.player))
-        self.assertIn(group_storage.IFACE_SHARED_BANK, self.player.open_modal_ifaces)
-        self.assertIn(group_storage.IFACE_SHARED_BANK_SIDE, self.player.open_modal_ifaces)
+        self.assertIn(group_storage.IFACE_SHARED_BANK, list(self.player.ui.modals.values()))
+        self.assertIn(group_storage.IFACE_SHARED_BANK_SIDE, list(self.player.ui.modals.values()))
         self.click((group_storage.IFACE_SHARED_BANK, group_storage.COMP_GROUP_MAIN_BANK))
         self.assertTrue(bank.is_bank_open(self.player))
         self.assertEqual(self.bank[0], COINS)

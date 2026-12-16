@@ -9,7 +9,6 @@ from api.game_process.player.player_route_request_process import PlayerRouteRequ
 from api.player.player import Player
 from api.player.protect.forced_walk import forced_walk, start_forced_walk
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
-from api.player_output.interfaces import InterfaceState
 from engine.game.entity.pathing_entity import advance_active_coroutine, cancel_active_coroutine
 from api.player.vars.player_common_var_extensions import ctrl_move_speed
 from api.route.bound_validator import BoundValidator
@@ -263,7 +262,6 @@ class MovementTests(TestCase):
 
     def test_protected_walk_delay_and_short_run(self):
         p = self.player
-        p.ui = InterfaceState()
         launcher = ProtectedAccessLauncher()
         launcher.launch(p, lambda access: access.player_run(self.start.translate_x(3)))
         self.assertIsNone(p.active_coroutine)
@@ -280,7 +278,7 @@ class MovementTests(TestCase):
 
     def test_protected_crossing_cleanup_on_cancel_and_timeout(self):
         p = self.player
-        p.ui, p.player_info_state = InterfaceState(), Mock()
+        p.player_info_state = Mock()
         dest = self.start.translate_x(5)
         launcher = ProtectedAccessLauncher()
         launcher.launch(p, lambda access: forced_walk(access, dest, 5))

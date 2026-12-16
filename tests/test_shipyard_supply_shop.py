@@ -4,6 +4,7 @@ from engine.plugin.scripts.script_context import script_context
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 import os
@@ -131,11 +132,11 @@ class SupplyShopTests(TestCase):
         old[0] = (4819, 99999)
         bits = {}
         session = SimpleNamespace(username="buyer", invs={INV_SHIPYARD_SHOP: old},
-                                  open_modal_ifaces=[], picker_objs=[4819],
+                                  ui=modal_ui(), picker_objs=[4819],
                                   varps=SimpleNamespace(
                                       get_varbit=lambda key: bits.get(key, 0),
                                       set_varbit=bits.__setitem__))
-        viewer = SimpleNamespace(username="viewer", invs={}, open_modal_ifaces=[300, 301])
+        viewer = SimpleNamespace(username="viewer", invs={}, ui=modal_ui(300, 301))
         self.server._players = {1: session, 2: viewer}
         backpack = get_inv(session, INV_INVENTORY)
         backpack[0] = (995, 100)
@@ -143,7 +144,7 @@ class SupplyShopTests(TestCase):
         self.enterContext(patch.object(shop, "_if_setevents"))
         self.enterContext(patch.object(shop, "run_client_script"))
         self.enterContext(patch.object(shop, "if_open_main_side_pair",
-            side_effect=lambda s, main, side: setattr(s, "open_modal_ifaces", [main, side])))
+            side_effect=lambda s, main, side: setattr(s, "ui", modal_ui(main, side))))
         send = self.enterContext(patch.object(shop, "inv_send"))
         self.enterContext(patch("api.game_process.player.player_input_process._flush_varps"))
         picker_give = self.enterContext(patch.object(item_picker, "_give"))
@@ -154,7 +155,7 @@ class SupplyShopTests(TestCase):
             input_process._handle_client_packet(session, prot[0], payload)
 
         self.assertTrue(bus.publish("npc_op3", shop.NPC_SHIPYARD_MANAGER_VIS, session=session))
-        self.assertEqual(session.open_modal_ifaces, [300, 301])
+        self.assertEqual(list(session.ui.modals.values()), [300, 301])
         self.assertEqual(old[0], (4819, 99999))
         self.assertEqual(send.call_args_list[0].args[1][0], (4819, 1000))
         click(300, 16, 2, 1, 4820)  # stale item id
@@ -170,9 +171,9 @@ class SupplyShopTests(TestCase):
         self.assertEqual(inv_count(backpack, 4819), 0)
         self.assertEqual(inv_count(backpack, 995), 99)
         picker_give.assert_not_called()
-        session.open_modal_ifaces = []
+        session.ui = modal_ui()
         click(300, 16, 2, 0, 4819)
         picker_give.assert_not_called()
-        session.open_modal_ifaces = [300]
+        session.ui = modal_ui(300)
         click(300, 16, 1, 0, 4819)
         picker_give.assert_called_once_with(session, self.server, 4819, 1)

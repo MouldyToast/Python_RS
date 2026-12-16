@@ -61,7 +61,7 @@ against, but wire the publish side first.
 
   NOT WIRED (no publisher anywhere in the tree)
          player_init, game_startup, wearpos_change,
-         if_open, if_close, if_drag,
+         if_drag,
          player_timer, player_soft_timer, npc_timer, npc_timer_type,
          npc_hit_modify, npc_hit_impact,
          player_queue, npc_queue, command,
@@ -93,7 +93,6 @@ __all__ = [
     "on_op_worn",
     # Interface events
     "on_if_button", "on_if_button_id",
-    "on_if_open", "on_if_close",
     "on_if_button_t", "on_if_drag", "on_if_drag_id",
     # Player lifecycle
     "on_player_login", "on_player_logout", "on_player_init",
@@ -430,37 +429,6 @@ def on_if_button_id_if_absent(bus, iface, child, handler):
     Replaces: BUTTON_HANDLERS.setdefault((iface, child), fn)."""
     return bus.subscribe_if_absent(
         "if_button", (iface << 16) | child, handler)
-
-
-def on_if_open(bus, interface_name, handler):
-    """Interface opened (sub opened on an overlay/modal target).
-    OpenRune: onIfOpen(type: String, action)
-
-    NOT WIRED: nothing publishes "if_open".
-    """
-    _check_resolver()
-    iface_id = _resolver.interface(interface_name)
-    bus.subscribe_keyed("if_open", iface_id, handler)
-
-
-def on_if_open_id(bus, interface_id, handler):
-    """Same with raw interface ID."""
-    bus.subscribe_keyed("if_open", interface_id, handler)
-
-
-def on_if_close(bus, interface_name, handler):
-    """Interface closed.
-    OpenRune: onIfClose(type: String, action)
-
-    NOT WIRED: nothing publishes "if_close".
-    """
-    _check_resolver()
-    iface_id = _resolver.interface(interface_name)
-    bus.subscribe_keyed("if_close", iface_id, handler)
-
-
-def on_if_close_id(bus, interface_id, handler):
-    bus.subscribe_keyed("if_close", interface_id, handler)
 
 
 def on_if_button_t(bus, sel_comp, tgt_comp, handler):

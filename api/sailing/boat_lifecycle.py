@@ -92,7 +92,7 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
     hands (session, dock, data_slot, server) to the purpose callback."""
     from engine.game.inv import get_inv, inv_send
     from api.player_output.ui_api import (
-        run_client_script, _open_sub, _note_open_modal, if_set_events,
+        run_client_script, _open_sub, if_set_events,
     )
     from api.player_output.output import _flush_varps
     from api.player_output.interfaces import IfEvent
@@ -119,7 +119,6 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
     run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
     _open_sub(session, IF_BOAT_SELECTION, *SLOT_MAINMODAL, 0,
               "sailing_boat_selection")
-    _note_open_modal(session, IF_BOAT_SELECTION)
     run_client_script(session, CS2_BOAT_SELECTION_INIT)
     if_set_events(session, COMP_BOAT_SEL_CLICK_LAYER, 1, 5,
                   IfEvent.PauseButton | IfEvent.Op1)
@@ -131,12 +130,16 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
                 f"purpose={purpose}, dock={dock.name}")
 
 
-def register_boarding_buttons(bus):
-    from api.script.script_dsl import on_if_button_id, on_if_close_id
+def register_boarding_buttons(context):
+    from api.script.interface_script_event_extensions import on_if_close
+    from api.script.script_dsl import on_if_button_id
+
     from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
+
+    bus = context.event_bus
     on_if_button_id(bus, IF_BOAT_SELECTION, 8, _on_board_friend)
     on_if_button_id(bus, IF_BOAT_SELECTION, 5, _on_boat_slot)
-    on_if_close_id(bus, IF_BOAT_SELECTION, _forget_selection)
+    on_if_close(context, IF_BOAT_SELECTION, lambda event: _forget_selection(event.player))
 
 
 def _forget_selection(session, **_):
@@ -156,7 +159,7 @@ def _on_board_friend(session, op, **_):
     if op != 1 or selection is None or selection.on_board_friend is None:
         return
     from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    if IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
+    if not session.ui.contains_modal(IF_BOAT_SELECTION):
         return
     session._boat_selection = None
     _teardown_selection(session)
@@ -167,7 +170,7 @@ def _on_boat_selected(session, child, sub):
     """RESUME_PAUSEBUTTON on IF 934 — the only registered handler.
     sub = data slot 1-5 (boats_click_layer 934:5)."""
     from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    if child != 5 or IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
+    if child != 5 or not session.ui.contains_modal(IF_BOAT_SELECTION):
         return
     sel = getattr(session, "_boat_selection", None)
     if sel is None:
@@ -214,6 +217,4 @@ def _teardown_selection(session, *, close=True):
     _flush_varps(session)
     run_client_script(session, CS2_CHAT_RESTORE_INPUT)
     if close:
-        session.open_modal_ifaces = [group for group in getattr(session, "open_modal_ifaces", ())
-                                     if group != IF_BOAT_SELECTION]
         _close_sub(session, *SLOT_MAINMODAL, "sailing_boat_selection")

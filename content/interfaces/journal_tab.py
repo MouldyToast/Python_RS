@@ -90,7 +90,7 @@ class JournalTabPlugin(PluginScript):
             # the side_journal shell that the gameframe put in the
             # side2 slot.
             session.varps.set_varbit(vb_tab, 1)
-            session.ui.open_overlay(IFACE_QUESTLIST, *tab_container)
+            session.ui.mount(_packed(tab_container), IFACE_QUESTLIST, overlay=True)
             send(*encode_if_open_sub(IFACE_QUESTLIST, tab_container[0], tab_container[1], SUB_OVERLAY),
                  f"IF_OPENSUB({IFACE_QUESTLIST}→629:"
                  f"{tab_container[1]} questlist)")

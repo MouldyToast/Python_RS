@@ -14,10 +14,7 @@ Deliberately NOT here (tagged for later moves — see HANDOFF):
   - PlayerInfoState.active_face_angle, Npc.last_direction — entity
     state living inside protocol objects; they move at the rsp_cycle
     split, not before.
-  - ui / current_toplevel / _gameframe — InterfaceState / UI, stays
-    session-side. (debug_inv moved HERE in the persistence arc — it is
-    the inv-93 backpack, player-owned item state like worn; the ui
-    classification dated from its cheat-command display origin.)
+  - current_toplevel / _gameframe remain session-side for gameframe output.
 
 Persistence
   - CharacterApplier applies JSON segments to the entity. PlayerStatMap
@@ -48,6 +45,9 @@ from engine.game.entity.player.player_uid import PlayerUid
 from engine.game.movement.move_speed import MoveSpeed
 from engine.map.coord_grid import CoordGrid
 from engine.game.queue.engine_queue_list import EngineQueueList
+from engine.game.queue.player_queue_list import PlayerQueueList
+from engine.game.queue.queue_category import QueueCategory
+from engine.game.ui.user_interface_map import UserInterfaceMap
 from engine.game.queue.engine_queue_type import EngineQueueType
 from engine.game.stat.player_stat_map import PlayerStatMap
 from engine.game.stat.stat_advance import StatAdvance
@@ -123,9 +123,12 @@ class Player(PathingEntity, _PlayerIdentity):
     alchemy_pending: object = None   # alchemy.py cast-in-progress
     pending_count_input: object = None  # dialog resume callback
     _uid: PlayerUid = field(default=PlayerUid.NULL, init=False, repr=False, compare=False)
+    queue_list: PlayerQueueList = field(default_factory=PlayerQueueList, init=False, repr=False, compare=False)
+    weak_queue_list: PlayerQueueList = field(default_factory=PlayerQueueList, init=False, repr=False, compare=False)
     engine_queue_list: EngineQueueList = field(
         default_factory=EngineQueueList, init=False, repr=False, compare=False
     )
+    ui: UserInterfaceMap = field(default_factory=UserInterfaceMap, init=False, repr=False, compare=False)
     pending_shutdown: bool = field(default=False, init=False, compare=False)
     regen_clock: object = None       # combat_nvp health-regen countdown
     interaction: object = None       # Typed intent or live InteractionState, never saved
@@ -175,6 +178,62 @@ class Player(PathingEntity, _PlayerIdentity):
     @property
     def is_delayed(self) -> bool:
         return super().is_delayed and not self.pending_shutdown
+
+    @property
+    def is_busy(self) -> bool:
+        return self.is_delayed or bool(self.ui.modals)
+
+    @property
+    def is_access_protected(self) -> bool:
+        suspended = self.active_coroutine is not None and self.active_coroutine.is_suspended
+        return (self.is_busy or suspended) and not self.pending_shutdown
+
+    @property
+    def is_modal_button_protected(self) -> bool:
+        return self.is_delayed or (self.active_coroutine is not None and self.active_coroutine.is_suspended)
+
+    @property
+    def _has_pending_queue(self) -> bool:
+        return (self.queue_list.is_not_empty or self.weak_queue_list.is_not_empty
+                or self.engine_queue_list.is_not_empty)
+
+    @property
+    def can_process_movement(self) -> bool:
+        return not self._is_halt_movement_required()
+
+    def _is_halt_movement_required(self) -> bool:
+        ongoing = self.interaction is not None and self.has_moved_previous_cycle
+        return not ongoing and bool(self.ui.modals) and self._has_pending_queue
+
+    def _enqueue(self, queue: int, category: QueueCategory, cycles: int, args) -> None:
+        if cycles <= 0:
+            raise ValueError("cycles must be greater than 0")
+        target = self.weak_queue_list if category is QueueCategory.Weak else self.queue_list
+        target.add(queue, category, cycles, args)
+
+    def weak_queue(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.Weak, cycles, args)
+
+    def clear_weak_queue(self, queue: int) -> None:
+        self.weak_queue_list.remove_all(queue)
+
+    def soft_queue(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.Soft, cycles, args)
+
+    def queue(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.Normal, cycles, args)
+
+    def strong_queue(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.Strong, cycles, args)
+
+    def long_queue_accelerate(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.LongAccelerate, cycles, args)
+
+    def long_queue_discard(self, queue: int, cycles: int, args=None) -> None:
+        self._enqueue(queue, QueueCategory.LongDiscard, cycles, args)
+
+    def clear_queue(self, queue: int) -> None:
+        self.queue_list.remove_all(queue)
 
     def engine_queue_change_stat(self, stat: int) -> None:
         self.engine_queue_list.add(EngineQueueType.ChangeStat, stat, stat)

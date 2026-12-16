@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 from unittest.mock import DEFAULT, Mock, call, patch
 
 from or_cache.types.object_server_type import ObjectServerType
@@ -30,7 +31,7 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_boat = object()
         self.session.sailing_region = SimpleNamespace(contains=lambda x, z: x == 6401 and z == 20)
         self.session.cur_x, self.session.cur_z = 6401, 20
-        self.session.open_modal_ifaces = [hold.IF_CARGOHOLD, hold.IF_CARGOHOLD_SIDE]
+        self.session.ui = modal_ui(hold.IF_CARGOHOLD, hold.IF_CARGOHOLD_SIDE)
         self.session.varps.get_varp.return_value = 964
         self.loc_info = {"x": 6401, "z": 20}
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
@@ -265,7 +266,7 @@ class SailingCargoTests(unittest.TestCase):
         back[:4] = [(377, 2), (32847, 1), (995, 10), (378, 2)]
         bus = EventBus()
         hold.register_cargo_hold(bus, self.server)
-        self.session.open_modal_ifaces = []
+        self.session.ui = modal_ui()
         with (patch.object(hold, "inv_send"), patch("engine.game.inv._stackable_ids", return_value=set()),
               patch.object(hold, "open_cargo_hold") as opened,
               patch.object(tasks, "deposit_carried_cargo") as held):
@@ -314,7 +315,7 @@ class SailingCargoTests(unittest.TestCase):
             self.session.sailing_data_slot = 1
             bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_INVENTORY), session=self.session)
             self.session.sailing_data_slot = 2
-            self.session.open_modal_ifaces = []
+            self.session.ui = modal_ui()
             bus.publish("if_button", pack_combined(*hold.COMP_ITEMS), session=self.session, op=1, sub=1)
         self.assertEqual(self.hold[1], (32435, 2))
         self.assertEqual(back[0], (377, 2))

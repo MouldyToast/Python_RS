@@ -16,13 +16,12 @@ import logging
 from dataclasses import dataclass
 from functools import partial
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
-    run_client_script, _open_sub, SUB_OVERLAY, mes,
+    run_client_script, _open_sub, SUB_OVERLAY, mes, if_set_events, if_close_sub,
 )
 from api.player_output.interfaces import IfEvent
 from net import effect_codecs as effects
@@ -174,15 +173,12 @@ def _if_set_hide(session, comp, hidden):
 
 def _if_close(session, parent_child):
     """Close a sub-interface at toplevel_child."""
-    _pkt(session, *interface_output.close_sub(161, parent_child),
-         f"IF_CLOSESUB(161:{parent_child})")
+    if_close_sub(session, (161, parent_child), "spyglass")
 
 
-def _if_open(session, sub_if, parent_child, sub_type=0):
-    """Open a sub-interface on toplevel slot.
-    sub_type: 0=normal, 1=overlay."""
-    _pkt(session, *encode_if_open_sub(sub_if, 161, parent_child, sub_type),
-         f"IF_OPENSUB({sub_if}→161:{parent_child})")
+def _if_open(session, sub_if, parent_child):
+    # Tabs, orbs and XP drops retain their login overlay type.
+    _open_sub(session, sub_if, 161, parent_child, SUB_OVERLAY, "spyglass")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -215,16 +211,14 @@ def _close_cutscene_tabs(session):
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, *encode_if_set_events(161, stone, -1, -1, 0),
-             f"STONE_DISABLE({stone})")
+        if_set_events(session, (161, stone), -1, -1, 0)
 
     # Restricted-event tabs: close + reopen with limited events
     for side_idx, (sub_if, events) in _TABS_KEEP.items():
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_open(session, sub_if, child)
-            _pkt(session, *encode_if_set_events(161, child, 0, 0, events),
-                 f"STONE_RESTRICT({side_idx})")
+            if_set_events(session, (161, child), 0, 0, events)
 
     # Close XP drops
     _if_close(session, COMP_XP_DROPS[1])
@@ -278,7 +272,6 @@ def _reopen_all_tabs(session):
     try:
         # Trigger a tab-events refresh through the normal login path
         # by calling the same if_set_events for inventory that login does.
-        from api.player_output.ui_api import if_set_events
         if_set_events(session, refs.components.inventory_items, 0, 27,
                       IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 |
                       IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10 |

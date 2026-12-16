@@ -1203,7 +1203,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
                    buildBase=getattr(native, "npc_build_base", None),
                    walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
         from net.browser_widget_actions import BrowserWidgetActions
-        widget_actions = BrowserWidgetActions()
+        widget_actions = BrowserWidgetActions(game.dumps_loader if game is not None else None)
         tick_relay = asyncio.create_task(relay_ticks(
             ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive,
             widget_actions=widget_actions))

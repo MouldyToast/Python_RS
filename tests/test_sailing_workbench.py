@@ -12,7 +12,6 @@ from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.cache.cache_store import CacheStore
 from api.config import refs
 from api.player_output.dialogs import handle_resume_pausebutton
-from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import if_close
 from api.sailing.workbench_definitions import load_workbench_definitions
 from api.stats.stats import STAT_CONSTRUCTION
@@ -48,7 +47,6 @@ class WorkbenchTests(TestCase):
         )
         self.session.stat_map.set_base_level(STAT_CONSTRUCTION, 99)
         self.session.stat_map.set_current_level(STAT_CONSTRUCTION, 99)
-        self.session.ui = InterfaceState()
         self.session.logged_in = True
         self.inv = get_inv(self.session, INV_INVENTORY)
         self.worn = get_inv(self.session, INV_WORN)
@@ -59,6 +57,7 @@ class WorkbenchTests(TestCase):
         self.enterContext(patch.object(wb, "mes"))
         self.enterContext(patch.object(wb, "mesbox"))
         self.enterContext(patch("api.player_output.ui_api._send_now"))
+        self.enterContext(patch("api.player_output.output._send"))
         self.scripts = self.enterContext(patch("content.skills.skilling_menu.run_client_script"))
         self.enterContext(patch("api.player_output.output._play_player_anim"))
         self.enterContext(patch("api.player_output.output._synth_sound"))

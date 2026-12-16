@@ -1,5 +1,6 @@
 """Revision-243 chat pages through the native input and browser event paths."""
 from unittest import TestCase
+from api.player.ui.interface_events import IfCloseSub
 from unittest.mock import Mock, patch
 
 from api.config.refs import components, interfaces
@@ -22,8 +23,8 @@ class ProtectedDialogTests(TestCase):
         self.world = World()
         self.player = self.world.login(1)
         self.browser = BrowserWidgetActions()
-        self.enterContext(patch("api.player_output.output._send"))
         self.send = self.enterContext(patch("api.player_output.ui_api._send_now", side_effect=self.record))
+        self.enterContext(patch("api.player_output.output._send", self.send))
 
     def record(self, player, prot, payload, label):
         if player is self.player:
@@ -62,7 +63,7 @@ class ProtectedDialogTests(TestCase):
                 self.answer(component, invalid)
                 self.assertTrue(p.active_coroutine.is_suspended)
                 # ProtectedAccess loses the page on an enabled but unexpected component.
-                p.ui.set_events(group, child + 1, valid, valid, IfEvent.PauseButton)
+                p.ui.events.add(group, child + 1, valid, valid, IfEvent.PauseButton)
                 self.answer((group, child + 1), valid)
                 self.assert_closed(p)
                 self.answer(component, valid)
@@ -125,13 +126,14 @@ class ProtectedDialogTests(TestCase):
         self.answer(components.messagebox_continue)
         self.assert_closed(p)
 
-    def test_close_listener_can_mount_a_replacement(self):
+    def test_close_all_rejects_a_listener_mounting_a_replacement(self):
         p = self.player
         ui_api.if_open_main_modal(p, 212)
-        self.world.bus.subscribe_keyed("if_close", 212, lambda session: ui_api.if_open_main_modal(session, 312))
-        ui_api.if_close_modals(p, self.world.bus)
+        self.world.bus.subscribe_keyed(IfCloseSub, 212, lambda event: ui_api.if_open_main_modal(event.player, 312))
+        with self.assertRaisesRegex(RuntimeError, "Could not close all modals"):
+            ui_api.if_close_modals(p, self.world.bus)
         self.assertTrue(p.ui.contains_modal(312))
-        self.assertEqual(p.open_modal_ifaces, [312])
+        self.assertEqual(list(p.ui.modals.values()), [312])
 
     def test_logout_reconnect_movement_and_delayed_continuations(self):
         old = self.player

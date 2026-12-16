@@ -39,7 +39,6 @@ from api.player_output.output import _msg
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.player.player import Player
-from api.player_output.interfaces import InterfaceState
 from api.parsers.sym_resolve import _load_seq_ids
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
 from engine.plugin.scripts.plugin_script import PluginScript
@@ -103,7 +102,6 @@ _NULL = _Null()
 
 def _init_combat(server, bot, level):
     bot.varps = PlayerVarps(server.varbit_store)
-    bot.ui = InterfaceState()
     server.combat_system.init_session(bot)
 
     for stat_id in bot.stats:

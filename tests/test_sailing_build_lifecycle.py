@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
 from unittest.mock import Mock, patch
 
@@ -56,7 +57,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         s._shipyard_boat_slot = 2
         s._shipyard_region = deck(6400, 64, 1)
         s.cur_x, s.cur_z, s.cur_level = 6403, 67, 1
-        s.open_modal_ifaces = [939]
+        s.ui = modal_ui(939)
         s.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
         s.varps.set_varbit(yard.VB_CUST_BOAT_SLOT, 2)
         s.varps.set_varbit(yard.VB_CUST_TYPE, 1)
@@ -76,7 +77,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.zones = stack.enter_context(patch("api.sailing.boat_scene.send_we_zone_block"))
         stack.enter_context(patch("api.sailing.boat_scene.toggle_facility_collision"))
         stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
-        stack.enter_context(patch("api.player_output.ui_api.close_modals"))
+        stack.enter_context(patch("api.player_output.output._send"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
         self.box = stack.enter_context(patch("api.player_output.dialogs.double_item_statement"))
         self.read_box = stack.enter_context(patch("api.player_output.dialogs.item_statement"))
@@ -125,7 +126,7 @@ console.log(JSON.stringify(gates));'''
         self.assertTrue(all(self.store.get(varbit) is not None for varbit in raw.values()))
 
     def test_all_read_items_consume_clicked_slot_once_and_survive_repository_roundtrip(self):
-        self.session.open_modal_ifaces = []
+        self.session.ui = modal_ui()
         for schematic in self.schematics.by_item.values():
             with self.subTest(item=schematic.item_id):
                 self.pack[0], self.pack[1] = (schematic.item_id, 2), (schematic.item_id, 1)
@@ -179,7 +180,7 @@ console.log(JSON.stringify(gates));'''
         self.submit(gale.dbrow_id)
         self.box.assert_called_once()
         self.assertEqual(self.box.call_args.args[1:3], (8794, 2347))
-        self.assertFalse(self.session.open_modal_ifaces)
+        self.assertFalse(list(self.session.ui.modals.values()))
         self.queue.assert_not_called()
         self.box.call_args.args[4]()
         self.queue.call_args.args[2](self.session)
@@ -207,9 +208,9 @@ console.log(JSON.stringify(gates));'''
     def test_closed_wrong_mode_and_wrong_slot_refuse_and_cancel_pending(self):
         hs, cannon = self.select(8427)
         self.fill(cannon)
-        self.session.open_modal_ifaces = []
+        self.session.ui = modal_ui()
         self.submit(8427)
-        self.session.open_modal_ifaces = [939]
+        self.session.ui = modal_ui(939)
         self.session.varps.set_varbit(yard.VB_CUST_TYPE, 0)
         self.submit(8427)
         self.session.varps.set_varbit(yard.VB_CUST_TYPE, 1)

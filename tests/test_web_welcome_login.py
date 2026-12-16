@@ -176,9 +176,7 @@ class WelcomeLoginTests(unittest.TestCase):
 
     async def verify_side_frame(self, page, session):
         from api.player_output.interfaces import IF_MODAL
-        from net import interface_output, interface_codecs
-        from api.player_output.ui_api import _send_now
-        from net.protocol_defs_r243 import ServerProt
+        from api.player_output.ui_api import _send_now, _open_sub, if_close_sub
 
         groups = [593, 320, 629, 149, 387, 541, 218, 7, 109, 429, 182, 116, 216, 239]
         stones = [*range(59, 66), *range(43, 50)]
@@ -240,10 +238,11 @@ class WelcomeLoginTests(unittest.TestCase):
         await assert_selected(3)
 
         def mount(group, child, mode=1):
-            _send_now(session, ServerProt.IF_OPENSUB, interface_codecs.open_sub(group, 161, child, mode), "side frame test")
+            _open_sub(session, group, 161, child, mode, "side frame test")
+            self.assertIn(group, session.ui)
 
         def unmount(child):
-            _send_now(session, ServerProt.IF_CLOSESUB, interface_output.close_sub(161, child)[1], "side frame test")
+            if_close_sub(session, (161, child), "side frame test")
 
         session.varps.set_varbit(4681, 1)  # Esc closes current interface.
         for packet_type, payload, description in session.varps.flush_changed():
@@ -259,6 +258,7 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.wait_for_function("""() =>
             !window.testWidgetsOverlay().client.widgetManager.interfaceParents.has((161 << 16) | 74)
         """, timeout=10000)
+        self.assertFalse(session.ui.contains_modal(201))
         await assert_selected(3)
         await page.mouse.click(*points[1])
         await assert_selected(1)

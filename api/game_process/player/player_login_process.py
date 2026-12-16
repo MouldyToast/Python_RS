@@ -19,7 +19,9 @@ from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
-from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
+from api.player.ui.player_interface_extensions import set_gameframe
+from net.interface_codecs import pack_combined
+from api.player_output.interfaces import IfEvent, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, _to_i32
 from api.player.vars.player_common_var_extensions import sync_run_varp_login, sync_run_varp
 
@@ -184,7 +186,8 @@ def send_login_packets(session, bus=None, *, write=None):
     for sub_if, child, desc in gf.overlays:
         packet, payload = encode_if_open_sub(sub_if, toplevel, child, 1)
         _send(packet, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
-        session.ui.open_overlay(sub_if, toplevel, child)
+        wire = pack_combined(toplevel, child)
+        session.ui.mount(session.ui.gameframe_sources.get(wire, wire), sub_if, overlay=True)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
     #     Music jukebox (239:11): track rows are created by CS2 script9290
@@ -195,7 +198,8 @@ def send_login_packets(session, bus=None, *, write=None):
     _send(packet, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. Component grants follow the interface mounts, as at welcome restore.
-    for packet, payload, description in gameframe_flag_packets():
+    # This table also owns the music grant sent early in the login batch.
+    for packet, payload, description in gameframe_flag_packets(session.ui):
         _send(packet, payload, description)
 
     # 4d. player_login event — combat tab title texts + special
@@ -420,12 +424,10 @@ class PlayerLoginProcess:
 
         # Attach gameframe to session for login packet builder
         session._gameframe = self.gameframe
-        session.ui = InterfaceState()
-        session.ui.set_top_level(interface_id)
         # Seed the frame that ui_api.translate_target resolves
         # against. IF_OPENTOP above is what the client is now rendering;
         # content/interfaces/gameframe.py's _switch_gameframe takes over from here.
-        session.current_toplevel = interface_id
+        set_gameframe(session, interface_id)
         session.varps = PlayerVarps(self.varbit_store)
         session.npc_info_state = NpcInfoState()
 

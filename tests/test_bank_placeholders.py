@@ -10,7 +10,6 @@ from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from api.script import script_dsl
@@ -67,7 +66,6 @@ class BankPlaceholderTests(unittest.TestCase):
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
         self.player = Player(username="PlaceholderTester", varps=PlayerVarps(self.store))
         self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
         self.player.current_toplevel = 161
         self.output = []
         self.player.packet_writer = Mock()

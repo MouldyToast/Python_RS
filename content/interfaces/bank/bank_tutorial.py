@@ -286,9 +286,8 @@ def _end_bank_tutorial(session, server, open_bank):
     [clientscript,highlight_close_op] fires the same for the X.
 
     rsmod splits this — onIfClose(tutorial_overlay) does the two clear
-    scripts, selectTutorial's tail does ifClose + openBank.  Nothing
-    publishes "if_close" for an OVERLAY here (ui_api._note_open_modal
-    records modal slots only), so both halves run in one place.
+    scripts, selectTutorial's tail does ifClose + openBank. The legacy
+    pause-button callback still performs both steps here.
 
     The two clear scripts act on 12:108 and 15:58, which live inside
     bankmain and bankside — so they must go out BEFORE close_modals

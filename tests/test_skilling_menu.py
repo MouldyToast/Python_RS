@@ -31,7 +31,7 @@ from tests.dialog_world import World
 class SkillingMenuTests(TestCase):
     def setUp(self):
         self.send = self.enterContext(patch("api.player_output.ui_api._send_now"))
-        self.enterContext(patch("api.player_output.output._send"))
+        self.enterContext(patch("api.player_output.output._send", self.send))
         self.world = World()
         self.p = self.world.login(1)
         self.config = SkillMultiConfig(22, "Make", (

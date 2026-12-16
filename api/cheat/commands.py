@@ -15,7 +15,7 @@ class CommandScript(PluginScript):
         register_commands(context, server, globals())
 
 
-from net.protocol import encode_if_set_events
+from api.player_output.ui_api import if_set_events
 from api.player_output.output import _flush_varps, _msg, _send
 
 
@@ -605,9 +605,7 @@ def cmd_events(session, server, args):
     start = _int(args[2]) if len(args) > 2 else 0
     end = _int(args[3]) if len(args) > 3 else start
     mask = _int(args[4]) if len(args) > 4 else 2   # IfEvent.Op1
-    packet, payload = encode_if_set_events(iface, comp, start, end, mask)
-    _send(session, packet, payload,
-          f"IF_SETEVENTS({iface}:{comp})")
+    if_set_events(session, (iface, comp), start, end, mask)
     _msg(session, f"Events {iface}:{comp} subs {start}..{end} "
                   f"mask {hex(mask)}.")
 

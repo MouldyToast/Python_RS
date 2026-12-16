@@ -8,13 +8,14 @@ from api.config.refs import components, interfaces, varbits, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
-    _note_open_modal, current_toplevel, if_close_modals, if_open_floating_modal, if_open_main,
+    current_toplevel, if_close_modals, if_open_floating_modal, if_open_main,
     if_set_events, run_client_script,
 )
 from content.interfaces import worldmap
 from content.interfaces.gameframe import _switch_gameframe
 from engine.plugin.scripts.plugin_script import PluginScript
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
+from api.script.interface_script_event_extensions import on_if_close
+from api.script.script_dsl import on_if_button_id, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
 run_logger = logging.getLogger("rsprox.settings")
@@ -249,15 +250,14 @@ def resolve(session, sub):
 # Plugin
 # ---------------------------------------------------------------------------
 
-def open_all_settings(session, op, sub=-1, **_):
+def open_all_settings(session, op, sub=-1, *, bus=None, **_):
     if current_toplevel(session) in (interfaces.toplevel_osrs_stretch, interfaces.toplevel_osrs_modern):
         # Script 3831 sizes Settings from the host, so use the viewport-sized floater.
         if worldmap.is_open(session):
             worldmap.close_map(session)
-        if_open_floating_modal(session, IFACE)
+        if_open_floating_modal(session, IFACE, bus=bus)
     else:
-        if_open_main(session, IFACE)
-        _note_open_modal(session, IFACE)
+        if_open_main(session, IFACE, bus=bus)
     if_set_events(session, components.settings_categories_clickzone, 0, 15, IfEvent.Op1)
     _, rows = catalog(session)
     if rows:
@@ -294,9 +294,10 @@ class SettingsPlugin(PluginScript):
         def close_all_settings(session, op, sub=-1, **_):
             if_close_modals(session, bus)
 
-        on_if_button_id(bus, *components.settings_side_settings_open, open_all_settings)
+        on_if_button_id(bus, *components.settings_side_settings_open,
+                        lambda **kwargs: open_all_settings(bus=bus, **kwargs))
         on_if_button_id(bus, *components.settings_close, close_all_settings)
-        on_if_close_id(bus, IFACE, end_settings_search)
+        on_if_close(context, IFACE, lambda event: end_settings_search(event.player))
         self.register_all_settings(bus, server)
         self.register_settings_side(bus)
 

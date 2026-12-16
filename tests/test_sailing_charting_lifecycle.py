@@ -201,10 +201,6 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.complete.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ChartingStartupReplayTests(unittest.TestCase):
     def test_startup_markers_and_crates_are_replayed_but_generic_is_native(self):
         from content.skills.sailing.charting.markers import place_markers
@@ -250,3 +246,38 @@ class ChartingStartupReplayTests(unittest.TestCase):
                 x, z = interaction.location
                 send.assert_any_call(player, *build_loc_add_change(interaction.loc_id, x, z, 10, 0),
                                      "ZONE_PERSISTENT_LOC")
+
+
+class SpyglassMountTests(unittest.TestCase):
+    def test_cutscene_restores_overlay_tabs_without_blocking_access(self):
+        from api.player.player import Player
+        from api.player_output.interfaces import IfEvent
+        from net.interface_codecs import pack_combined
+        from net.protocol_defs_r243 import ServerProt
+
+        send = self.enterContext(patch("api.player_output.output._send"))
+        self.enterContext(patch("api.player_output.ui_api._send_now", send))
+        self.enterContext(patch.object(spy, "_pkt", send))
+        side0 = pack_combined(161, spy.SIDE_SLOTS[0])
+        for ride, tab in ((None, 593), ((9, 100, 200, 0), 937)):
+            with self.subTest(tab=tab):
+                player = Player()
+                player.worldentity_ride = ride
+                player.ui.mount(side0, tab, overlay=True)
+                spy._close_cutscene_tabs(player)
+                self.assertNotIn(side0, player.ui.overlays)
+                self.assertFalse(player.is_busy)
+                send.reset_mock()
+                spy._reopen_all_tabs(player)
+                self.assertEqual(player.ui.overlays[side0], tab)
+                self.assertTrue(player.ui.contains_overlay(160))
+                self.assertTrue(player.ui.contains_overlay(122))
+                self.assertFalse(player.is_access_protected)
+                self.assertTrue(player.ui.has_event(*spy.refs.components.inventory_items, 27, IfEvent.Op1))
+                opens = [c.args[2] for c in send.call_args_list if c.args[1] == ServerProt.IF_OPENSUB]
+                self.assertEqual(len(opens), len(player.ui.overlays))
+                self.assertTrue(all(packet[-1] == 0x7f for packet in opens))
+
+
+if __name__ == "__main__":
+    unittest.main()

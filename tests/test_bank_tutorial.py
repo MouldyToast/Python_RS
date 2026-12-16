@@ -9,7 +9,7 @@ from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS, handle_resume_pausebutton
-from api.player_output.interfaces import InterfaceState, IfEvent
+from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from api.script import script_dsl
@@ -64,7 +64,6 @@ class BankTutorialTests(unittest.TestCase):
 
     def new_player(self, name):
         player = Player(username=name, varps=PlayerVarps(self.store))
-        player.ui = InterfaceState()
         player.current_toplevel = 161
         output = []
         player.packet_writer = Mock()
@@ -114,7 +113,7 @@ class BankTutorialTests(unittest.TestCase):
         self.assertEqual(self.output, [])
         self.start()
         self.assertEqual(self.player.bank_tutorial_page, 0)
-        self.assertEqual(self.player.open_modal_ifaces, [12, 15])
+        self.assertEqual(list(self.player.ui.modals.values()), [12, 15])
         self.assertEqual(self.player.varps.get_varbit(tutorial.VARBIT_HINT_MAX_STEP), PAGE_COUNT)
         self.assertEqual(self.output, [
             interface_output.close_sub(161, 16),
@@ -213,7 +212,7 @@ class BankTutorialTests(unittest.TestCase):
         self.output.clear()
         if_close(self.player, self.bus)
         self.assertIsNone(self.player.bank_tutorial_page)
-        self.assertEqual(self.player.open_modal_ifaces, [])
+        self.assertEqual(list(self.player.ui.modals.values()), [])
         self.assertNotIn(encode_if_open_sub(12, 161, 16, 0), self.output)
         self.assertIn(script_codecs.run_client_script(
             bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH), self.output)

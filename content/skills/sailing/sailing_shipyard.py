@@ -21,11 +21,11 @@ Schematic unlock gates are the packed CS2 9078 rows; learned through Read.
 
 import logging
 
-from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.plugin.scripts.plugin_script import PluginScript
+from api.script.interface_script_event_extensions import on_if_close
 from api.script.script_dsl import (
-    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
+    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_player_logout,
 )
 from api.player_output.ui_api import (
     run_client_script, if_open_main_modal,
@@ -99,7 +99,7 @@ from api.sailing.boat_part_definitions import (
 )
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
+    _set_varbit, _set_varp, _if_sethide, _if_settext,
     _minimap_toggle, _play_music, _if_setevents, supplemental_defence_varps,
 )
 
@@ -564,15 +564,13 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
 
 def _open_sidepanel(session):
     """Open sailing_sidepanel (937) at side0 with all events."""
-    from api.player_output.ui_api import translate_target, _open_sub, SUB_OVERLAY
+    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
 
     # Switch side tab indicator to tab 0
     run_client_script(session, CS2_SIDEBUTTON_SWITCH, 0)
 
     # Open sidepanel
-    dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, *encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
-         f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
+    _open_sub(session, IF_SIDEPANEL, *SLOT_SIDE0, SUB_OVERLAY, "sailing_sidepanel")
 
     # Tab button event on stone0
     _if_setevents(session, *SLOT_STONE0, -1, -1, IfEvent.Op1)
@@ -693,7 +691,7 @@ def _handle_placeholder_click(session, info, server):
 
     def _set_busy(s):
         if (_facility_edit_current(s, edit, server)
-                and IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
+                and s.ui.contains_modal(IF_CUSTOMISATION)
                 and s.varps.get_varbit(VB_CUST_TYPE) == 1
                 and s.varps.get_varbit(VB_CUST_HOTSPOT_ID) == edit.index):
             _set_varbit(s, VB_BUSY, 1)
@@ -718,7 +716,7 @@ def _handle_schematics_open(session, info, server):
     _open_customisation(session, boat_type, boat_slot, 0, 0, server)
 
     def _set_busy(s):
-        if (IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
+        if (s.ui.contains_modal(IF_CUSTOMISATION)
                 and s.varps.get_varbit(VB_CUST_TYPE) == 0
                 and s.varps.get_varbit(VB_CUST_BOAT_SLOT) == boat_slot):
             _set_varbit(s, VB_BUSY, 1)
@@ -733,7 +731,7 @@ def _read_schematic(session, slot, *, schematic, **_):
     from api.player_output.dialogs import item_statement
     from api.player_output.output import _synth_sound
 
-    if (session.varps.get_varbit(VB_BUSY) or getattr(session, "open_modal_ifaces", ())
+    if (session.varps.get_varbit(VB_BUSY) or session.ui.modals
             or getattr(session, "active_coroutine", None) is not None):
         return
     backpack = get_inv(session, INV_INVENTORY)
@@ -838,7 +836,6 @@ def _facility_tools_box(session, edit, server):
     from api.player_output.ui_api import close_modals
 
     close_modals(session)
-    session.open_modal_ifaces = []
     _handle_customisation_close(session)
 
     def reopen():
@@ -848,7 +845,7 @@ def _facility_tools_box(session, edit, server):
             if (_facility_edit_current(s, edit, server)
                     and edit.region.contains(s.cur_x, s.cur_z)
                     and (s.cur_x, s.cur_z, s.cur_level) == position
-                    and not getattr(s, "open_modal_ifaces", ())):
+                    and not s.ui.modals):
                 _open_customisation(s, edit.model, edit.slot, edit.index, 1, server)
         queue_action(session, 1, next_tick)
 
@@ -862,7 +859,7 @@ def _handle_facility_build_trigger(session, info, server):
     if (info["interface_id"], info["component_id"]) != (IF_CUSTOMISATION, 17):
         return
     if (not getattr(session, "_shipyard_active", False)
-            or IF_CUSTOMISATION not in getattr(session, "open_modal_ifaces", ())
+            or not session.ui.contains_modal(IF_CUSTOMISATION)
             or getattr(session, "_shipyard_pending_build", None) is not None):
         return
 
@@ -984,7 +981,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     if option.construction_xp:
         stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
     close_modals(session)
-    session.open_modal_ifaces = []
     _handle_customisation_close(session)
     _fade_to_black(session)
     if hull_preview is not None:
@@ -1138,7 +1134,6 @@ def _facility_build_close(session):
 
     session.player_info_state.set_sequence(SEQ_BUILD)
     close_modals(session)
-    session.open_modal_ifaces = []
     _synth_sound(session, SYNTH_BUILD)
 
 
@@ -1495,7 +1490,7 @@ def _omnishop_send_info(session, stock_index):
 
 
 def _boat_shop_is_open(session):
-    interfaces = getattr(session, "open_modal_ifaces", ()) or ()
+    interfaces = session.ui.modals.values()
     return (getattr(session, "_boat_shop_open", False)
             and getattr(session, "_boat_shop_dock", None) is not None
             and IF_OMNISHOP_MAIN in interfaces and IF_OMNISHOP_SIDE in interfaces)
@@ -1699,7 +1694,7 @@ def _handle_manager_shop(session, info, server):
 
 
 def _supply_shop_open(session):
-    return getattr(session, "open_modal_ifaces", None) == [IF_SHOPMAIN, IF_SHOPSIDE]
+    return list(session.ui.modals.values()) == [IF_SHOPMAIN, IF_SHOPSIDE]
 
 
 def _send_supply_stock(session, stock):
@@ -2353,7 +2348,7 @@ class SailingShipyardScript(PluginScript):
         register_selection_purpose("shipyard", _shipyard_boat_selected)
 
         # Register OPLOC1 on schematics table (customisation interface)
-        from api.script.script_dsl import on_op_loc, on_if_close_id
+        from api.script.script_dsl import on_op_loc
         on_op_loc(bus, 1, LOC_SHIPYARD_SCHEMATICS,
             lambda session, dispatcher=None, info=None, _s=server, **kw:
                 _handle_schematics_open(session, info or kw, _s))
@@ -2392,8 +2387,7 @@ class SailingShipyardScript(PluginScript):
                     _handle_shipyard_gangplank(session, info or kw, _s))
 
         # Register IF_CLOSE for customisation interface (IF 939)
-        on_if_close_id(bus, IF_CUSTOMISATION,
-            lambda session, **kw: _handle_customisation_close(session))
+        on_if_close(context, IF_CUSTOMISATION, lambda event: _handle_customisation_close(event.player))
 
         # IF_SCRIPT_TRIGGER — facility build from 939:17
         from net.protocol import register_interface_handler
@@ -2435,8 +2429,7 @@ class SailingShipyardScript(PluginScript):
             lambda session, **kw: None)
 
         # Close cleanup
-        on_if_close_id(bus, IF_OMNISHOP_MAIN,
-            lambda session, **kw: _handle_omnishop_close(session, **kw))
+        on_if_close(context, IF_OMNISHOP_MAIN, lambda event: _handle_omnishop_close(event.player))
 
         logger.info("Sailing shipyard: shipwright OPNPC3 (omnishop) + "
                      "OPNPC4 + boat selection (IF 934) + schematics "

@@ -5,6 +5,8 @@ import logging
 from engine.game.entity.player_persistence_hints import PlayerPersistenceHints
 
 from api.player_output.output import _flush_varps
+from api.player.ui.player_interface_extensions import close_subs
+from api.player_output.ui_api import if_close
 from api.player.vars.player_common_var_extensions import var_move_speed
 from engine.game.entity.pathing_entity import advance_active_coroutine
 from engine.game.map_clock import MapClock
@@ -30,9 +32,29 @@ class PlayerMainProcess:
         with PlayerPersistenceHints.enter(session.player):
             self._process_player(session, session.processed_map_clock)
 
+    def _process_if_close_queue(self, session):
+        ui = session.ui
+        for target in tuple(ui.close_queue):
+            if target in ui.close_queue:
+                close_subs(session, target, self.bus)
+        ui.close_queue.clear()
+
+    def _process_if_close_modal(self, session):
+        if session.ui.close_modal:
+            session.ui.close_modal = False
+            if_close(session, self.bus)
+            _flush_varps(session)
+
     def _process_player(self, session, tick):
         if session.is_not_delayed:
             advance_active_coroutine(session)
+
+        if session.interaction is None:
+            info = session.player_info_state
+            if info is not None and info.active_face_entity is not None:
+                info.set_face_entity(-1)
+        self._process_if_close_queue(session)
+        self._process_if_close_modal(session)
 
         logger.debug(
             f"[{session.username}] _process_tick_logic(global_tick={tick}) called "

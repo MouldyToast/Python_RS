@@ -4,6 +4,7 @@ from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from api.player.ui.interface_events import IfCloseSub
 from unittest.mock import Mock, call, patch
 
 from api.bank import bank_transactions
@@ -293,7 +294,7 @@ class GroupStorageTests(unittest.TestCase):
         self.assert_refreshed()
         self.effects.reset_mock()
         with patch.object(banking, "run_client_script", self.effects.script):
-            self.assertTrue(bus.publish("if_close", banking.IFACE_SHARED_BANK, session=self.player))
+            self.assertTrue(bus.publish(IfCloseSub(self.player, banking.IFACE_SHARED_BANK, 161 << 16 | 16)))
         self.assertEqual(self.effects.mock_calls, [
             call.script(self.player, bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH),
         ])

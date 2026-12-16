@@ -2,11 +2,11 @@ from typing import Callable
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from api.parsers.dumps_loader import DumpsLoader
 from api.player.player import Player
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.player_output.dialogs_plugin import DialogsPlugin
 from engine.plugin.scripts.script_context import script_context
-from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import if_close, if_open_main_modal
 from content.raids.toa.party.toa_party_manager import ToaPartyManager
 from content.raids.toa.party import toa_party_list_script as ui
@@ -23,7 +23,7 @@ class World:
     def __init__(self):
         self.bus = EventBus()
         self.packets = PacketHandlerRegistry()
-        DialogsPlugin(self.packets).startup(script_context(self.bus))
+        DialogsPlugin(self.packets, DumpsLoader(".")).startup(script_context(self.bus))
         self.players = {}
         injector = Injector()
         injector.bind_instance(dict[int, Player], self.players)
@@ -40,9 +40,7 @@ class World:
         for stat in range(24):
             player.stat_map.set_base_level(stat, 90)
             player.stat_map.set_current_level(stat, 90)
-        player.ui = InterfaceState()
         player.logged_in = True
-        player.open_modal_ifaces = []
         player.varps.flush_changed.return_value = []
         self.players[index] = player
         self.bus.publish_unbound("player_login", session=player)
@@ -77,6 +75,7 @@ class World:
 class ToaPartyTests(TestCase):
     def setUp(self):
         self.enterContext(patch("api.player_output.ui_api._send_now"))
+        self.enterContext(patch("api.player_output.output._send"))
         self.enterContext(patch("api.player_output.ui_api._message"))
         self.world = World()
         self.leader = self.world.login(1, "Leader")

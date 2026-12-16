@@ -259,7 +259,7 @@ def _show_objectbox(session, obj_id, text, callback=None):
 def open_task_board(session, dock: DockDef, tables: PortTaskTables):
     """Open the task notice board for a dock."""
     from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, run_client_script, if_set_events, _note_open_modal,
+        _open_sub, SUB_MODAL, run_client_script, if_set_events,
     )
     from api.player_output.interfaces import IfEvent
 
@@ -280,7 +280,6 @@ def open_task_board(session, dock: DockDef, tables: PortTaskTables):
 
     run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
     _open_sub(session, IF_NOTICEBOARD, 161, 16, SUB_MODAL, "task_board")
-    _note_open_modal(session, IF_NOTICEBOARD)
     run_client_script(session, CS2_TASK_BOARD_INIT, *board_dbrows)
     if_set_events(session, COMP_NOTICEBOARD_LIST,
                   0, TASK_BOARD_EVENTS_END, IfEvent.Op1)
@@ -303,7 +302,7 @@ def _forget_task_board(session, **_):
 
 
 def _task_board_open(session):
-    return IF_NOTICEBOARD in (getattr(session, "open_modal_ifaces", ()) or ())
+    return session.ui.contains_modal(IF_NOTICEBOARD)
 
 
 def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
@@ -411,8 +410,6 @@ def _show_cancel_confirm(session, task_id, task, slot_idx, server):
     _close_sub(session, 161, 16, "task_board")
     dock = getattr(session, "_task_board_dock", None)
     _forget_task_board(session)
-    session.open_modal_ifaces = [iface for iface in session.open_modal_ifaces
-                                 if iface != IF_NOTICEBOARD]
     token = session._task_cancel_token = object()
     expected = TaskSlot.read(session.varps, TASK_SLOTS[slot_idx])
 
@@ -424,7 +421,7 @@ def _show_cancel_confirm(session, task_id, task, slot_idx, server):
         if getattr(session, "_task_cancel_token", None) is not token:
             return
         session._task_cancel_token = None
-        if getattr(session, "open_modal_ifaces", ()):
+        if session.ui.modals:
             return
         _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server)
 
@@ -659,9 +656,6 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
 
     _close_sub(session, 161, 74, "cargo_side")
     _close_sub(session, 161, 16, "cargo_main")
-    from content.skills.sailing.sailing_cargo_hold import IF_CARGOHOLD, IF_CARGOHOLD_SIDE
-    session.open_modal_ifaces = [iface for iface in getattr(session, "open_modal_ifaces", ())
-                                 if iface not in (IF_CARGOHOLD, IF_CARGOHOLD_SIDE)]
 
     tables = server.sailing_content.port_tasks
     slot_idx = next(_cargo_task_slots(session, tables, obj_id), None)
@@ -923,7 +917,7 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     backpack = get_inv(session, INV_INVENTORY)
     catalog = server.sailing_content.port_task_rewards
     if (obj_id not in catalog.open_ops or not 0 <= slot < backpack.size
-            or getattr(session, "open_modal_ifaces", ())
+            or session.ui.modals
             or session.varps.get_varbit(VB_BUSY)
             or getattr(session, "_port_master_action", None) is not None
             or getattr(session, "active_coroutine", None) is not None):
@@ -1191,9 +1185,12 @@ def _npc_display_name(server, npc_id: int) -> str:
 # REGISTRATION
 # ═══════════════════════════════════════════════════════════════════
 
-def register_tasks(bus, server):
+def register_tasks(context, server):
     """Wire all task handlers onto the event bus."""
-    from api.script.script_dsl import on_if_button_id, on_if_close_id
+    from api.script.interface_script_event_extensions import on_if_close
+    from api.script.script_dsl import on_if_button_id
+
+    bus = context.event_bus
 
     tables = server.sailing_content.port_tasks
 
@@ -1205,7 +1202,7 @@ def register_tasks(bus, server):
     # Task list clicks: if_button 941:3
     on_if_button_id(bus, IF_NOTICEBOARD, COMP_NOTICEBOARD_LIST[1],
                     partial(_on_task_board_click, server=server))
-    on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
+    on_if_close(context, IF_NOTICEBOARD, lambda event: _forget_task_board(event.player))
 
     # Register only the operations exposed by each packed visible variant.
     for loc_id in sorted(server.sailing_content.ledger_loc_ids):

@@ -82,7 +82,8 @@ from api.player_output.interfaces import pack_combined
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (if_open_main_side_pair, if_set_text,
                                       run_client_script)
-from api.script.script_dsl import (on_if_close_id,
+from api.script.interface_script_event_extensions import on_if_close
+from api.script.script_dsl import (
                                    on_op_loc_generic,
                                    on_op_npc_generic)
 
@@ -148,7 +149,7 @@ def _grant_bank_events(session, bank, backpack):
 
 
 def is_bank_open(session):
-    return IFACE_BANKMAIN in (getattr(session, "open_modal_ifaces", None) or ())
+    return session.ui.contains_modal(IFACE_BANKMAIN)
 
 
 def _send_capacity(session):
@@ -313,10 +314,8 @@ class BankOpenScript(PluginScript):
 
         bank_tabs.register_search_handler(bus)
 
-        # rsmod onIfClose(bank_main).  Fired from the CLOSE_MODAL
-        # branch in player_input_process.
-        on_if_close_id(bus, IFACE_BANKMAIN,
-                       lambda session, **_: _on_bank_close(session))
+        # The queued client close reaches this hook in player main.
+        on_if_close(context, IFACE_BANKMAIN, lambda event: _on_bank_close(event.player))
 
         bank_item_ops.register_deposit_handler(bus, server)
         bank_worn.register_deposit_handler(bus, server, equip_ctx,
@@ -329,7 +328,7 @@ class BankOpenScript(PluginScript):
         # and overlay registrations.
         bank_tutorial.register_open_handler(bus, server)
         bank_storage_popup.register_popup_handlers(bus, server)
-        group_storage.register_handlers(bus, server, open_bank)
+        group_storage.register_handlers(context, server, open_bank)
         bank_storage_popup.register_potionstore_handler(bus)
 
         bank_tutorial.register_overlay_handlers(bus, server, open_bank)

@@ -20,7 +20,8 @@ from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (close_modals, count_dialog,
                                       if_open_main_side_pair, if_set_events,
                                       mes, run_client_script)
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_if_drag
+from api.script.interface_script_event_extensions import on_if_close
+from api.script.script_dsl import on_if_button_id, on_if_drag
 from engine.game.inv import (INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv,
                              get_inv, inv_send)
 from .bank_controls import (
@@ -435,8 +436,9 @@ def _on_group_unlocks(session, op):
                  f"already unlocked.")
 
 
-def register_handlers(bus, server, open_bank):
+def register_handlers(context, server, open_bank):
     """Register in the original BankOpenScript startup order."""
+    bus = context.event_bus
     on_if_button_id(bus, IFACE_BANKMAIN, COMP_GIM_STORAGE,
                     lambda session, op=1, _s=server, **_:
                         _on_gim_storage(session, _s, op))
@@ -513,8 +515,7 @@ def register_handlers(bus, server, open_bank):
                    _on_group_drag_side(session, _s, sel_sub,
                                        tgt_sub, sel_obj))
 
-    on_if_close_id(bus, IFACE_SHARED_BANK,
-                   lambda session, **_: _on_group_close(session))
+    on_if_close(context, IFACE_SHARED_BANK, lambda event: _on_group_close(event.player))
 
     # 724:8 countdown gets no code.  It is a bare type=layer with
     # no events, no onload and no op, and shared_bank_init never

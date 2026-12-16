@@ -148,6 +148,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
 
     async def test_login_aboard_first_observer_order(self):
         from api.game_process.player.player_login_process import PlayerLoginProcess
+        from tests.ui_fixture import modal_ui
 
         sent = []
 
@@ -157,7 +158,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
 
         state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"actors", lambda: None),
                                 set_move_speed=Mock(), clear_pending=Mock())
-        session = SimpleNamespace(slot_id=1, username="test", ticks_sent=0, fully_ready=False,
+        session = SimpleNamespace(ui=modal_ui(), slot_id=1, username="test", ticks_sent=0, fully_ready=False,
                                   rebuild_sent=False, writer=Mock(drain=AsyncMock()),
                                   packet_writer=Mock(send_raw=record, packet_count=0),
                                   player_info_state=state)

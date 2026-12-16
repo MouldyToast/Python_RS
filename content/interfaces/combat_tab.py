@@ -31,14 +31,13 @@ from net import interface_output
 from net import script_codecs as script_packets
 import logging
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
 from api.player_output.interfaces import IfEvent
-from api.player_output.ui_api import _send_now, SUB_OVERLAY
+from api.player_output.ui_api import _send_now, if_open_overlay, if_set_events
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND
 from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
 from api.combat.combat_commons import Spellbook
@@ -262,15 +261,12 @@ class CombatTabPlugin(PluginScript):
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
             session.varps.set_varp(VARP_SPITFIRE_COORD, spitfire_obj)
             _flush_varps(session)
-            session.ui.open_overlay(interfaces.autocast, toplevel, side0)
-            _send_now(session, *encode_if_open_sub(interfaces.autocast, toplevel, side0, SUB_OVERLAY),
-                      "IF_OPENSUB(autocast→side0)")
+            if_open_overlay(session, interfaces.autocast, (toplevel, side0))
             _send_now(session, *script_packets.run_client_script(CS2_AUTOCAST_INIT,
                                              _AC_UNIVERSE, _AC_SPELLS,
                                              _AC_INFO),
                       "RUNCLIENTSCRIPT(autocast_init)")
-            _send_now(session, *encode_if_set_events(*components.autocast_spells, start=0, end=58, mask=IfEvent.Op1),
-                      "IF_SETEVENTS(autocast:spells ops)")
+            if_set_events(session, components.autocast_spells, 0, 58, IfEvent.Op1)
 
         def _restore_combat_tab(session):
             """CombatTabScript.restoreCombatTabOverlay — reopen the
@@ -280,9 +276,7 @@ class CombatTabPlugin(PluginScript):
             toplevel = (gf.toplevel_id if gf
                         else interfaces.toplevel_osrs_stretch)
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
-            session.ui.open_overlay(interfaces.combat_interface, toplevel, side0)
-            _send_now(session, *encode_if_open_sub(interfaces.combat_interface, toplevel, side0, SUB_OVERLAY),
-                      "IF_OPENSUB(combat_interface→side0 restore)")
+            if_open_overlay(session, interfaces.combat_interface, (toplevel, side0))
 
         def _autocast_open(session, op, sub=-1, *, defensive=False):
             """CombatTabScript.openAutocastSelection."""

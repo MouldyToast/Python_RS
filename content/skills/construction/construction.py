@@ -95,6 +95,7 @@ from content.skills.construction.construction_defs import (
     VARBIT_BUILDING_MODE, VARBIT_DOORS_OPTION, VARBIT_TELE_INSIDE,
 )
 
+from api.script.interface_script_event_extensions import on_if_close
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components as _comps
 
@@ -473,7 +474,7 @@ class ConstructionPlugin(PluginScript):
         # Interface 212 room pick (client cc_resume_pausebutton,
         # sub == poh_room slot) + pending-state clear on close.
         register_pausebutton_handler(IF_ADD_ROOM, self._room_menu_pick)
-        bus.subscribe_keyed("if_close", IF_ADD_ROOM, self._on_add_room_close)
+        on_if_close(context, IF_ADD_ROOM, lambda event: self._on_add_room_close(event.player))
 
         # Furniture hotspots (op5 "Build") -> the 458 build menu.
         # Hotspot and built loc-id universes are disjoint (verified),
@@ -486,7 +487,7 @@ class ConstructionPlugin(PluginScript):
         for upg_id in UPGRADE_LOCS:
             bus.subscribe_keyed("loc_op4", upg_id, self._upgrade_clicked)
         register_pausebutton_handler(IF_BUILD_MENU, self._build_menu_pick)
-        bus.subscribe_keyed("if_close", IF_BUILD_MENU, self._on_build_menu_close)
+        on_if_close(context, IF_BUILD_MENU, lambda event: self._on_build_menu_close(event.player))
 
         # Hammer loop rides the shared production driver.
         production_task.register("poh_build_task")
@@ -518,7 +519,7 @@ class ConstructionPlugin(PluginScript):
         on_if_button_id(bus, 370, 8, self._opt_tele_inside)     # tele_on
         on_if_button_id(bus, 370, 9, self._opt_tele_outside)    # tele_off
         # Persist tele on interface close (doors handled by re-enter).
-        bus.subscribe_keyed("if_close", IF_HOUSE_OPTIONS, self._on_house_options_close)
+        on_if_close(context, IF_HOUSE_OPTIONS, lambda event: self._on_house_options_close(event.player))
 
         _register_commands(context, self, server)
 

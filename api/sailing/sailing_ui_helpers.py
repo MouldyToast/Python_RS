@@ -22,9 +22,8 @@ login buffer instead).
 from net import interface_output
 import logging
 
-from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
-    run_client_script, _send_now, _open_sub, SUB_OVERLAY,
+    if_set_events, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
 from net.effect_codecs import midi_song
 from net import player_codecs as player_packets
@@ -101,8 +100,8 @@ def _if_setevents(session, iface, child, start, end, *ops):
     mask = 0
     for op in ops:
         mask |= op
-    _pkt(session, *encode_if_set_events(iface, child, start, end, mask),
-         f"IF_SETEVENTS({iface}:{child})")
+    if_set_events(session, (iface, child), start, end, mask)
+
 
 def _fade_to_black(session):
     """Tick 32: disable minimap, open fade overlay, fade to black."""

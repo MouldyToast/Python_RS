@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import call, patch
 
 from api.player_output.interfaces import IfEvent
+from tests.ui_fixture import modal_ui
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_sidepanel as panel
 from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, BoatSupplementalStats
 
@@ -70,14 +71,14 @@ class SailingSidepanelTests(TestCase):
 
     def test_initial_preview_uses_selected_hull_not_raft_range(self):
         for boat, end in ((RAFT_TYPE, 16), (SKIFF_TYPE, 40), (SLOOP_TYPE, 52)):
-            session = SimpleNamespace(_shipyard_boat_type=boat)
+            session = SimpleNamespace(_shipyard_boat_type=boat, ui=modal_ui())
             with (self.subTest(boat=boat.key),
-                  patch.object(shipyard, "_pkt"),
+                  patch("api.player_output.output._send"),
                   patch.object(shipyard, "_if_setevents"),
                   patch.object(shipyard, "run_client_script"),
-                  patch("api.player_output.ui_api.translate_target", return_value=(100, 1)),
                   patch.object(panel, "if_set_events") as events):
                 shipyard._open_sidepanel(session)
+                self.assertTrue(session.ui.contains_overlay(shipyard.IF_SIDEPANEL))
                 self.assertEqual(events.call_args_list, self.expected(session, end, preview=True))
 
     def test_disembark_narrow_mask_and_exit_capture_range(self):

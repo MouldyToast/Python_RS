@@ -138,7 +138,7 @@ def open_picker(session, server, query):
 def _configure(session, server):
     """Runs a tick after the open. Interface 300 has no onload, but the
     deferred path is uniform and costs one tick."""
-    if getattr(session, "open_modal_ifaces", None) != [IFACE]:
+    if list(session.ui.modals.values()) != [IFACE]:
         return
     inv = getattr(session, "picker_inv", None)
     if inv is None:
@@ -202,7 +202,7 @@ def _examine(session, server, obj_id):
 
 
 def _on_slot_op(session, server, op, sub):
-    if getattr(session, "open_modal_ifaces", None) != [IFACE]:
+    if list(session.ui.modals.values()) != [IFACE]:
         return
     objs = getattr(session, "picker_objs", None) or []
     slot = sub - SUB_OFFSET

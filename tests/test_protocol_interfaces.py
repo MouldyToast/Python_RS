@@ -4,11 +4,13 @@ from pathlib import Path
 import json
 import subprocess
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
+from api.player.ui.interface_events import IfCloseSub
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.player_output import ui_api
-from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.interfaces import IfEvent
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output
@@ -35,7 +37,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
             self.packets.append((packet, payload))
             return b""
 
-        self.session = SimpleNamespace(ui=InterfaceState(), writer=Mock(),
+        self.session = SimpleNamespace(ui=modal_ui(), writer=Mock(),
                                        packet_writer=SimpleNamespace(send_raw=record, byte_offset=0))
 
     def test_payload_helpers(self):
@@ -140,6 +142,8 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui_api.if_close_modals(session, bus)  # Escape and world interaction use this path.
         self.assertIn(interface_output.close_sub(161, 18), self.packets)
         self.assertFalse(session.ui.contains_modal(134))
+        from api.config.refs import interfaces
+        ui_api.if_open_overlay(session, interfaces.worldmap)
         session._worldmap_open = True
         await click(116, 32)
         self.assertEqual(self.packets[0], interface_output.close_sub(161, 18))
@@ -243,9 +247,10 @@ assert.deepEqual(decoded, [
             send_login_packets(session, SimpleNamespace(publish_unbound=stop_after_mounts))
         self.assertEqual(self.packets[-3:], [((1, 7), OPEN), ((46, 16), MUSIC), ((46, 16), FLAGS)])
         self.assertEqual(session.ui.overlays, {0x23450189: 0x12ab})
-        session.ui.open_modal(0x1234, 0x2345, 0x190)
-        session.ui.set_events(0x2345, 0x189, 0x183, 0x183, MASK)
-        session.ui.set_top_level(welcome_screen.ROOT)
+        self.assertEqual(session.ui.events.get(0x2345, 0x189, 0x456).events, MASK)
+        session.ui.mount(0x23450190, 0x1234, overlay=False)
+        session.ui.events.add(0x2345, 0x189, 0x183, 0x183, MASK)
+        session.ui.top_level = welcome_screen.ROOT
         session.browser_welcome_root = 0x2345
         self.packets.clear()
         self.assertTrue(welcome_screen.play(session, welcome_screen.PLAY, 1, -1))
@@ -256,22 +261,25 @@ assert.deepEqual(decoded, [
             ((1, 7), OPEN), ((1, 7), bytes.fromhex("12 34 23 45 01 90 80")),
             ((46, 16), FLAGS), ((46, 16), FLAGS[:10] + b"\x83\x01" + FLAGS[12:]),
         ])
+        self.assertEqual(len(session.ui.events.interfaces[0x2345]), 2)
+        grants.assert_called_once()
         self.assertFalse(welcome_screen.play(session, welcome_screen.PLAY, 1, -1))
 
     def test_modal_tracking_and_close_order(self):
         session = self.session
         bus = Mock()
         ui_api.if_open_main_side_pair(session, 0x1234, 0x5678)
-        self.assertEqual(session.open_modal_ifaces, [0x1234, 0x5678])
+        self.assertEqual(list(session.ui.modals.values()), [0x1234, 0x5678])
         self.assertEqual(self.packets[0][0], ServerProt.RUNCLIENTSCRIPT)
         self.assertEqual(self.packets[1:], [
             ((1, 7), bytes.fromhex("12 34 00 a1 00 10 80")),
             ((1, 7), bytes.fromhex("56 78 00 a1 00 4a 80")),
         ])
         ui_api.if_close_modals(session, bus)
-        self.assertEqual(session.open_modal_ifaces, [])
+        self.assertEqual(list(session.ui.modals.values()), [])
         self.assertEqual([call.args for call in bus.publish.call_args_list],
-                         [("if_close", 0x1234), ("if_close", 0x5678)])
+                         [(IfCloseSub(session, 0x1234, 161 << 16 | 16),),
+                          (IfCloseSub(session, 0x5678, 161 << 16 | 74),)])
         self.assertEqual(self.packets[-2:], [
             (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 10")),
             (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 4a")),

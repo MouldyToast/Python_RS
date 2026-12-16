@@ -1156,6 +1156,10 @@ def _login_restore(session, send, server):
          "IF_SETTEXT(fade_msg)")
 
     # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
+    from net.interface_codecs import pack_combined
+    target = pack_combined(*SLOT_OVERLAY_ATMO)
+    session.ui.remove(target)
+    session.ui.mount(target, IF_FADE_OVERLAY, overlay=True)
     atmo_if, atmo_child = translate_target(session, *SLOT_OVERLAY_ATMO)
     send(*encode_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child, SUB_OVERLAY),
          f"IF_OPENSUB(fade_overlay -> {atmo_if}:{atmo_child})")
@@ -1274,7 +1278,7 @@ class SailingGangplankScript(PluginScript):
         # (_resolve_and_start_board already has the callback shape).
         from api.sailing.boat_lifecycle import register_boarding_buttons, register_selection_purpose
         register_selection_purpose("board", _resolve_and_start_board)
-        register_boarding_buttons(bus)
+        register_boarding_buttons(context)
 
         from content.skills.sailing.sailing_helm import (
             _navigate, _stop_navigating,
@@ -1356,7 +1360,7 @@ class SailingGangplankScript(PluginScript):
 
         # ── Task system ──────────────────────────────────────────────
         from content.skills.sailing.sailing_tasks import register_tasks, register_task_rewards
-        register_tasks(bus, server)
+        register_tasks(context, server)
         register_task_rewards(bus, server)
 
         # ── Captain's log + sea chart charting ────────────────────

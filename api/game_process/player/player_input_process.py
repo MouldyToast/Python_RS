@@ -218,14 +218,8 @@ class PlayerInputProcess:
             logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
             self._handle_resume_countdialog(session, count)
         elif name == "CLOSE_MODAL":
-            # Sent by the client's `if_close` op — the standard steelborder
-            # X button (equipment stats, deathkeep, price checker, XP
-            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
-            # ifClose — cancel dialogs, clear weak queues, close modals.
-            from api.player_output.ui_api import if_close
-            logger.info(f"[{session.username}] CLOSE_MODAL")
-            if_close(session, self.bus)
-            _flush_varps(session)
+            from api.net.rsprot.handlers.close_modal_handler import CloseModalHandler
+            CloseModalHandler.handle(session)
 
     def _handle_move_click(self, session, payload, packet_name, message_type):
         _boat = getattr(session, "sailing_boat", None)

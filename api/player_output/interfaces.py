@@ -1,10 +1,7 @@
-"""Server-side interface mounts, modal state and component permissions."""
-import logging
+"""Revision-243 interface event masks and gameframe output."""
 
 from net.interface_codecs import pack_combined, unpack_combined
 from net.protocol import encode_if_set_events
-
-logger = logging.getLogger("rsprox.interfaces")
 
 
 # ---------------------------------------------------------------------------
@@ -100,126 +97,15 @@ class IfEvent:
         return (events1, events2)
 
 
-# ---------------------------------------------------------------------------
-# InterfaceState — per-player server-side UI state
-# Source: rsmod engine/game/.../ui/UserInterfaceMap.kt
-# ---------------------------------------------------------------------------
-
-class InterfaceState:
-    """Tracks which interfaces are open for a single player.
-
-    Mirrors rsmod's UserInterfaceMap:
-      - top_level:  int — the root interface id (e.g. 161 for resizable)
-      - overlays:   {packed_target: interface_id} — non-blocking sub-interfaces
-      - modals:     {packed_target: interface_id} — blocking sub-interfaces
-      - events:     {(interface_id, component_id): {slot: mask}} — active events
-
-    packed_target = pack_combined(dest_interface_id, dest_component_id)
-    """
-
-    def __init__(self):
-        self.top_level = -1
-        self.overlays = {}      # {packed_target: sub_interface_id}
-        self.modals = {}        # {packed_target: sub_interface_id}
-        self.events = {}        # {sub_interface_id: {packed_component: {slot: mask}}}
-
-    # --- queries ---
-
-    def contains_overlay(self, interface_id: int) -> bool:
-        return interface_id in self.overlays.values()
-
-    def contains_modal(self, interface_id: int) -> bool:
-        return interface_id in self.modals.values()
-
-    def get_overlay_target(self, interface_id: int) -> int | None:
-        """Find the packed target where this overlay is opened, or None."""
-        for packed, iface in self.overlays.items():
-            if iface == interface_id:
-                return packed
-        return None
-
-    def get_modal_target(self, interface_id: int) -> int | None:
-        for packed, iface in self.modals.items():
-            if iface == interface_id:
-                return packed
-        return None
-
-    # --- mutations ---
-
-    def set_top_level(self, interface_id: int):
-        self.top_level = interface_id
-
-    def open_overlay(self, interface_id: int, dest_interface: int, dest_component: int):
-        packed = pack_combined(dest_interface, dest_component)
-        self._close_at_target(packed)
-        self.overlays[packed] = interface_id
-
-    def open_modal(self, interface_id: int, dest_interface: int, dest_component: int):
-        packed = pack_combined(dest_interface, dest_component)
-        self._close_at_target(packed)
-        self.modals[packed] = interface_id
-
-    def close_overlay(self, interface_id: int) -> int | None:
-        """Close an overlay by interface id. Returns packed target or None."""
-        packed = self.get_overlay_target(interface_id)
-        if packed is not None:
-            del self.overlays[packed]
-            self._clear_events(interface_id)
-        return packed
-
-    def close_modal(self, interface_id: int) -> int | None:
-        packed = self.get_modal_target(interface_id)
-        if packed is not None:
-            del self.modals[packed]
-            self._clear_events(interface_id)
-        return packed
-
-    def close_all_modals(self) -> list:
-        """Close all modals. Returns list of (packed_target, interface_id)."""
-        closed = list(self.modals.items())
-        for _, iface in closed:
-            self._clear_events(iface)
-        self.modals.clear()
-        return closed
-
-    def set_events(self, interface_id: int, component_id: int,
-                   start: int, end: int, mask: int):
-        """Record active events for a component range."""
-        packed = pack_combined(interface_id, component_id)
-        if interface_id not in self.events:
-            self.events[interface_id] = {}
-        for slot in range(start, end + 1):
-            self.events[interface_id][(packed, slot)] = mask
-
-    def has_event(self, interface_id: int, component_id: int,
-                  slot: int, event_bit: int) -> bool:
-        iface_events = self.events.get(interface_id, {})
-        packed = pack_combined(interface_id, component_id)
-        mask = iface_events.get((packed, slot), 0)
-        return (mask & event_bit) != 0
-
-    # --- internals ---
-
-    def _close_at_target(self, packed_target: int):
-        """Close whatever is at a target slot (overlay or modal)."""
-        if packed_target in self.overlays:
-            iface = self.overlays.pop(packed_target)
-            self._clear_events(iface)
-        if packed_target in self.modals:
-            iface = self.modals.pop(packed_target)
-            self._clear_events(iface)
-
-    def _clear_events(self, interface_id: int):
-        self.events.pop(interface_id, None)
-
-
-def gameframe_flag_packets():
-    """Yield packet, payload and context for login and gameframe restoration."""
+def gameframe_flag_packets(ui):
+    """Record the canonical login grants once and encode their client targets."""
     from api.config.refs import build_component_events
     from api.parsers.component_names import COMPONENT_EVENTS
 
     for (interface, component), (start, end, mask) in sorted(
             build_component_events(extra=COMPONENT_EVENTS).items()):
-        component_name = f"{interface}:{component}"
-        yield (*encode_if_set_events(interface, component, start, end, mask),
-               f"IF_SETEVENTS({component_name} {component_name})")
+        ui.events.add(interface, component, start, end, mask)
+        key = pack_combined(interface, component)
+        target = unpack_combined(ui.gameframe.get(key, key))
+        yield (*encode_if_set_events(*target, start, end, mask),
+               f"IF_SETEVENTS({interface}:{component})")

@@ -45,6 +45,8 @@ class PlayerMovementProcessor:
                 finish_forced_walk(player)
 
     def _process_move_speed(self, player) -> None:
+        if not player.can_process_movement:
+            return
         if getattr(player.combat, "frozen_until", 0) > max(0, player.current_map_clock):
             return
         if player.move_speed is MoveSpeed.Run and walk_only(player):

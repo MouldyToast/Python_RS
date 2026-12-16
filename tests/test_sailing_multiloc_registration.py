@@ -21,6 +21,7 @@ from api.sailing.dock_definitions import DOCK_LIST
 from api.sailing.port_task_tables import load_ledger_loc_ids, load_sailing_port_task_tables
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_tasks as tasks
 from engine.events.event_bus import EventBus
+from engine.plugin.scripts.script_context import script_context
 from api.registry.zone.zone_update_map import ZoneUpdateMap
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -154,7 +155,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
             port_tasks=self.task_tables, ledger_loc_ids=self.ledger_ids,
         ))
         bus = EventBus()
-        tasks.register_tasks(bus, server)
+        tasks.register_tasks(script_context(bus), server)
         docks = [d for d in DOCK_LIST if d.ledger_loc_id > 0]
         self.assertEqual(len(docks), 30)
         self.assertEqual(len(self.ledger_ids), 2)
@@ -229,7 +230,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                                  sailing_content=SimpleNamespace(port_tasks=self.task_tables,
                                                                  ledger_loc_ids=self.ledger_ids))
         bus = EventBus()
-        tasks.register_tasks(bus, server)
+        tasks.register_tasks(script_context(bus), server)
         parent = next(d.ledger_loc_id for d in DOCK_LIST if d.ledger_loc_id > 0)
         visible = self.transforms[parent][2][0]
         world = LocWorld(Mock(), self.locs, updates=ZoneUpdateMap())

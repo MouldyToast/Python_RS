@@ -1,5 +1,6 @@
 """Protected chatbox continuations and revision-243 dialog input."""
 import logging
+from functools import partial
 
 from api.net.rsprot.handlers.resume_pause_button_handler import ResumePauseButtonHandler
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
@@ -74,8 +75,8 @@ def register_pausebutton_handler(iface_id, handler):
     PAUSEBUTTON_HANDLERS[iface_id] = handler
 
 
-def handle_resume_pausebutton(session, message, players):
-    if ResumePauseButtonHandler.handle(session, message, players):
+def handle_resume_pausebutton(session, message, players, *, dumps=None):
+    if ResumePauseButtonHandler.handle(session, message, players, dumps):
         return
     iface, component, sub = message
     handler = PAUSEBUTTON_HANDLERS.get(iface)
@@ -111,8 +112,8 @@ def handle_resume_namedialog(session, text, players):
         callback(text)
 
 
-def register_dialog_packets(reg):
-    register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
+def register_dialog_packets(reg, dumps):
+    register_interface_handler(reg, "RESUME_PAUSEBUTTON", partial(handle_resume_pausebutton, dumps=dumps))
     register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
     register_interface_handler(reg, "RESUME_P_NAMEDIALOG", handle_resume_namedialog)
     logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "

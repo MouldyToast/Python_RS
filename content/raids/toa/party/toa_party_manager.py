@@ -5,7 +5,7 @@ from api.config import refs
 from api.config.refs import components
 from api.player.player import Player
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close_modals, mes
+from api.player_output.ui_api import if_close, mes
 from content.raids.toa.party.toa_lobby_party import ToaLobbyParty
 
 VARP_MYCONTROLLER = refs.varps.toa_mycontroller
@@ -107,7 +107,7 @@ class ToaPartyManager:
         for viewer in tuple(self.players.values()):
             if getattr(viewer, "viewing_party", None) is party:
                 if self.is_live(viewer) and getattr(viewer, "active_coroutine", None):
-                    if_close_modals(viewer)
+                    if_close(viewer)
                 viewer.viewing_party = None
 
     def on_logout(self, player):
@@ -124,7 +124,7 @@ class ToaPartyManager:
         self.raids[instance_id] = party
         for member in party.members:
             if getattr(member, "viewing_party", None) is not None:
-                if_close_modals(member)
+                if_close(member)
         self.release_applicants(party)
         self.sync_party(party)
 

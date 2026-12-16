@@ -76,14 +76,14 @@ class ProtectedAccess:
     def delay(self, cycles: int = 1):
         if cycles <= 0:
             raise ValueError("cycles must be greater than 0")
-        target = pack_combined(*ui_api.translate_target(self.player, *ui_api.MAINMODAL))
+        target = pack_combined(*ui_api.MAINMODAL)
         modal = self.player.ui.modals.get(target)
         delay(self.player, cycles)
         yield from self.coroutine.pause(lambda: self.player.is_not_delayed)
         self._check_access(target, modal)
 
     def pause_button(self):
-        target = pack_combined(*ui_api.translate_target(self.player, *ui_api.MAINMODAL))
+        target = pack_combined(*ui_api.MAINMODAL)
         modal = self.player.ui.modals.get(target)
         reply = yield from self.coroutine.pause(ResumePauseButtonInput)
         self._check_access(target, modal)
@@ -91,19 +91,12 @@ class ProtectedAccess:
 
     def _chat_reply(self, component):
         target = pack_combined(*components.chatbox_chatmodal)
-        modal = component[0]
-        try:
-            reply = yield from self.coroutine.pause(ResumePauseButtonInput)
-            if reply.component != component:
-                raise ProtectedAccessLostException()
-            self._check_access(target, modal)
-            return reply.subcomponent
-        finally:
-            if self.player.ui.modals.get(target) == modal:
-                if getattr(self.player, "logged_in", False):
-                    ui_api.if_close_chat(self.player)
-                else:
-                    self.player.ui.close_modal(modal)
+        modal = self.player.ui.modals.get(target)
+        reply = yield from self.coroutine.pause(ResumePauseButtonInput)
+        if reply.component != component:
+            raise ProtectedAccessLostException()
+        self._check_access(target, modal)
+        return reply.subcomponent
 
     def choice(self, title, options):
         ui_api.if_choice(self.player, title, options)

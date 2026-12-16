@@ -8,7 +8,6 @@ from api.game_process.game_cycle import GameCycle
 from api.game_process.player.player_input_process import PlayerInputProcess
 from api.game_process.player.player_main_process import PlayerMainProcess
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
-from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import MAINMODAL
 from engine.events.event_bus import EventBus
 from engine.game.entity.pathing_entity import delay, launch, launch_beside
@@ -23,7 +22,7 @@ from net.protocol_defs_r243 import ClientProt
 
 def world(cycle):
     player = PlayerSession("guest", 1, None, None, None, Mock(), fully_ready=True,
-                           ui=InterfaceState(), player_info_state=Mock())
+                           player_info_state=Mock())
     player.incoming_packets = deque()
     player.multiway_active = False
     player.varps = PlayerVarps(VarbitStore())
@@ -124,7 +123,7 @@ class EntityClockTests(IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             launcher.launch(player, lambda access: access.delay(0))
         self.assertTrue(launcher.launch(player, script))
-        player.ui.open_modal(123, *MAINMODAL)
+        player.ui.mount(pack_combined(*MAINMODAL), 123, overlay=False)
         self.assertIn(pack_combined(*MAINMODAL), player.ui.modals)
         await game.tick()
         self.assertTrue(player.active_coroutine.is_suspended)

@@ -3,7 +3,7 @@ from api.config import refs
 from api.config.refs import components, interfaces
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close_modals, mes
+from api.player_output.ui_api import if_close, mes
 from api.script.script_dsl import on_player_login, on_player_logout
 from content.raids.toa.party.toa_invocation import INVOCATIONS
 from content.raids.toa.party.toa_party_manager import (
@@ -86,7 +86,7 @@ class ToaPartyListScript(PluginScript):
                 player.viewing_party = None
                 listed = self.populate_list(player)
                 reply = yield from access.pause_button()
-                if_close_modals(player)
+                if_close(player)
                 sub = reply.subcomponent
                 if reply.component == PARTYLIST_CONTENTS:
                     if sub != 1:
@@ -123,7 +123,7 @@ class ToaPartyListScript(PluginScript):
             members = tuple(party.members)
             applicants = tuple(party.applicants)
             reply = yield from access.pause_button()
-            if_close_modals(player)
+            if_close(player)
             if party not in self.manager.lobby_parties or player.viewing_party is not party:
                 return
             sub = reply.subcomponent
@@ -223,7 +223,7 @@ class ToaPartyListScript(PluginScript):
     def on_preset_slot_button(self, session, op=1, sub=-1, **_):
         party = self.manager.current_party(session)
         if (not self.manager.is_live(session) or not party or session is not party.leader or party.inside_raid
-                or session.viewing_party is not party or IF_PARTYDETAILS not in session.open_modal_ifaces
+                or session.viewing_party is not party or not session.ui.contains_modal(IF_PARTYDETAILS)
                 or not 0 <= sub < PRESET_SLOTS):
             return
         if op == 1:

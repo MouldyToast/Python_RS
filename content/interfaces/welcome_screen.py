@@ -1,10 +1,9 @@
 """Browser welcome root, ported from TSPS WelcomeScreen.plugin.js."""
 from net import interface_output
-from itertools import groupby
-
-from net.protocol import encode_if_open_sub
+from api.player.ui.player_interface_extensions import translate_target
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
-from api.player_output.interfaces import IF_MODAL, IF_OVERLAY, IfEvent, gameframe_flag_packets, unpack_combined
+from api.player_output.interfaces import IF_MODAL, IF_OVERLAY, IfEvent, unpack_combined
 from api.player_output.ui_api import _send_now, _set_text, if_set_events, run_client_script
 
 ROOT = refs.interfaces.welcome_screen
@@ -36,7 +35,7 @@ def should_show(session, position, mobile):
 
 def _open_root(session, root):
     _send_now(session, *interface_output.open_top(root), f"IF_OPENTOP({root})")
-    session.ui.set_top_level(root)
+    session.ui.top_level = root
 
 
 def show_welcome_screen(session):
@@ -69,27 +68,16 @@ def play(session, component, op, sub):
     ui = session.ui
     for mount_type, mounts in ((IF_OVERLAY, ui.overlays), (IF_MODAL, ui.modals)):
         for uid, group in mounts.items():
-            parent, child = unpack_combined(uid)
+            parent, child = translate_target(session, *unpack_combined(uid))
             _send_now(session, *encode_if_open_sub(group, parent, child, mount_type),
                       f"IF_OPENSUB({group} -> {parent}:{child})")
 
-    # TSPS encodeGameframeBootstrap sends encodeGameframeFlags after the mounts.
-    for packet, payload, description in gameframe_flag_packets():
-        _send_now(session, packet, payload, description)
-
-    for group_events in ui.events.values():
-        ordered = sorted(group_events.items())
-        ranges = groupby(ordered, key=lambda entry: (entry[0][0], entry[1]))
-        for (uid, mask), entries in ranges:
-            group, child = unpack_combined(uid)
-            start = end = None
-            for (_, slot), _ in entries:
-                if end is not None and slot != end + 1:
-                    if_set_events(session, (group, child), start, end, mask)
-                    start = None
-                if start is None:
-                    start = slot
-                end = slot
-            if start is not None:
-                if_set_events(session, (group, child), start, end, mask)
+    # Replay the surviving login and script grants without registering them twice.
+    ui.events.clear(ROOT)
+    for group, events in ui.events.interfaces.items():
+        for event in events:
+            target = translate_target(session, group, event.component)
+            end = -1 if event.end == (1 << 31) - 1 else event.end
+            _send_now(session, *encode_if_set_events(*target, event.start, end, event.events),
+                      f"IF_SETEVENTS({group}:{event.component})")
     return True

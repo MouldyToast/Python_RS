@@ -59,18 +59,14 @@ def open_skill_multi(launcher: ProtectedAccessLauncher, player, config: SkillMul
 
         group = refs.interfaces.skillmulti
         if_open_chat(player, group, 1)
-        try:
-            if config.events_after_setup:
-                run_client_script(player, refs.client_scripts.skillmulti_setup, *args)
-            for button in buttons:
-                if_set_events(player, button, 0, end, IfEvent.PauseButton)
-            if not config.events_after_setup:
-                run_client_script(player, refs.client_scripts.skillmulti_setup, *args)
-            reply = yield from access.pause_button()
-            if_close_chat(player)
-        finally:
-            # Logout cancels the generator without sending to a closed connection.
-            player.ui.close_modal(group)
+        if config.events_after_setup:
+            run_client_script(player, refs.client_scripts.skillmulti_setup, *args)
+        for button in buttons:
+            if_set_events(player, button, 0, end, IfEvent.PauseButton)
+        if not config.events_after_setup:
+            run_client_script(player, refs.client_scripts.skillmulti_setup, *args)
+        reply = yield from access.pause_button()
+        if_close_chat(player)
 
         index = refs.SKILLMULTI_ITEM_INDEX.get(reply.component[1])
         if reply.component[0] != group or index is None or index >= len(entries):

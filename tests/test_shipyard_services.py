@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
 from unittest.mock import Mock, patch
 
@@ -44,7 +45,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session = SimpleNamespace(
             username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
-            _shipyard_region=self.region, open_modal_ifaces=[],
+            _shipyard_region=self.region, ui=modal_ui(),
             stats={shop.STAT_SAILING: (15, xp_for_level(15) * 100)},
             varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
@@ -79,7 +80,7 @@ class ShipyardServiceTests(unittest.TestCase):
         stack.enter_context(patch("api.player_output.output._synth_sound"))
         stack.enter_context(patch.object(shop, "if_open_main_side_pair",
             side_effect=lambda session, main, side, **kw:
-                setattr(session, "open_modal_ifaces", [main, side])))
+                setattr(session, "ui", modal_ui(main, side))))
 
     def open_shop(self):
         shop._handle_shipwright_buy(self.session, {}, self.server,
@@ -129,7 +130,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session.stats[shop.STAT_SAILING] = (99, xp_for_level(10) * 100 - 1)
         self.buy()
         self.session.stats[shop.STAT_SAILING] = (15, xp_for_level(15) * 100)
-        self.session.open_modal_ifaces = []
+        self.session.ui = modal_ui()
         self.buy()
         self.open_shop()
         self.select()

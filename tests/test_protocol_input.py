@@ -3,6 +3,7 @@ from collections import deque
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.player.protect.protected_access_launcher import ProtectedAccessLauncher
@@ -66,7 +67,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.flush.call_count, 2)
 
     def test_registered_dialog_callbacks_and_count(self):
-        dialogs.register_dialog_packets(self.registry)
+        dialogs.register_dialog_packets(self.registry, None)
         pause = Mock()
         with patch.dict(dialogs.PAUSEBUTTON_HANDLERS, {291: pause}):
             self.send(12, "56042301 0301")
@@ -79,13 +80,14 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         count.assert_called_once_with(128)
         string.assert_called_once_with("café")
         with self.assertRaises(ValueError):
-            dialogs.register_dialog_packets(self.registry)
+            dialogs.register_dialog_packets(self.registry, None)
 
     def test_modal_and_unknown_registry_fallback(self):
-        with patch("api.player_output.ui_api.if_close") as close:
-            self.send(7, "")
-            close.assert_called_once_with(self.player, self.bus)
-            self.flush.assert_called_once_with(self.player)
+        self.player.ui = modal_ui(12, 15)
+        self.send(7, "")
+        self.assertTrue(self.player.ui.close_modal)
+        self.assertTrue(self.player.ui.contains_modal(12))
+        self.flush.assert_not_called()
         fallback = Mock()
         self.registry.register(250, fallback)
         self.send(250, "dead")
@@ -158,7 +160,9 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
             for line in messages.splitlines():
                 yield line
 
-        self.player.ui = Mock(contains_overlay=lambda group: group == 149)
+        from api.player.player import Player
+        self.player = Player(username="test", invs=self.player.invs)
+        self.player.ui.mount(161 << 16 | 65, 149, overlay=True)
         self.player.invs[93].append((995, 1))
         self.player.logged_in = True
         self.player.cur_x = self.player.cur_z = 3200

@@ -1,6 +1,7 @@
 """Synthetic facility edits exercise the delayed mutation boundary."""
 from contextlib import ExitStack
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,7 +23,7 @@ class PlacementEditTests(unittest.TestCase):
                        shop.VB_CUST_HOTSPOT_ID: 0, shop.VB_CUST_TYPE: 1, shop.VB_CUST_BOAT_SLOT: 2}
         self.session = SimpleNamespace(username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2, _shipyard_region=self.region,
-            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), open_modal_ifaces=[939], stats={STAT_SAILING: [30, xp_for_level(30)*100], STAT_CONSTRUCTION: [30, xp_for_level(30)*100]},
+            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), ui=modal_ui(939), stats={STAT_SAILING: [30, xp_for_level(30)*100], STAT_CONSTRUCTION: [30, xp_for_level(30)*100]},
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),
                                  set_varbit=self.values.__setitem__))
         self.old = SailingFacilityDefinition(200, (124,), (), 1, 1, "Old fixture", 0)

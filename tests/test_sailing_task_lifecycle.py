@@ -5,6 +5,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from tests.ui_fixture import modal_ui
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,7 @@ from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor, P
 from content.skills.sailing import sailing_tasks as tasks
 from engine.game.inv import INV_INVENTORY, get_inv
 from engine.events.event_bus import EventBus
+from engine.plugin.scripts.script_context import script_context
 from engine.game.varbits import PlayerVarps, VarbitStore
 
 
@@ -30,7 +32,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.other = PortTaskDescriptor(102, 11, "Other fixture", 0, 2, 30, 30, 30,
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
-        self.session = SimpleNamespace(username="Fixture", invs={}, open_modal_ifaces=[],
+        self.session = SimpleNamespace(username="Fixture", invs={}, ui=modal_ui(),
             player_info_state=Mock(), varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
@@ -52,7 +54,8 @@ class TaskLifecycleTests(unittest.TestCase):
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
         stack = self.enterContext(ExitStack())
-        for name in ("_open_sub", "_close_sub", "run_client_script", "if_set_events", "if_set_text", "mes"):
+        stack.enter_context(patch("api.player_output.output._send"))
+        for name in ("run_client_script", "if_set_events", "if_set_text", "mes"):
             stack.enter_context(patch("api.player_output.ui_api." + name))
         for name in ("_flush_varps", "_synth_sound"):
             stack.enter_context(patch("api.player_output.output." + name))
@@ -79,7 +82,7 @@ class TaskLifecycleTests(unittest.TestCase):
 
     def board(self):
         tasks.open_task_board(self.session, self.dock, self.catalog)
-        self.assertIn(tasks.IF_NOTICEBOARD, self.session.open_modal_ifaces)
+        self.assertIn(tasks.IF_NOTICEBOARD, list(self.session.ui.modals.values()))
 
     def select(self, dbrow=101):
         index = self.session._task_board_dbrows.index(dbrow)
@@ -98,11 +101,11 @@ class TaskLifecycleTests(unittest.TestCase):
     def test_registered_noticeboard_consumes_server_catalog(self):
         bus = EventBus()
         with patch.object(tasks, "_DOCK_BY_NOTICEBOARD", {77: self.dock}):
-            tasks.register_tasks(bus, self.server)
+            tasks.register_tasks(script_context(bus), self.server)
             other_server = SimpleNamespace(sailing_content=SimpleNamespace(
                 port_tasks=SimpleNamespace(rows_by_starting_port={}), ledger_loc_ids=(),
             ))
-            tasks.register_tasks(EventBus(), other_server)
+            tasks.register_tasks(script_context(EventBus()), other_server)
             self.assertTrue(bus.publish("loc_op1", 77, session=self.session,
                                         dispatcher=None, info={"id": 77}))
             self.assertEqual(set(self.session._task_board_dbrows) - {0}, {101, 102})
@@ -140,7 +143,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.slot().task_id, 0)
         self.board()
         current = self.select()
-        self.session.open_modal_ifaces = []
+        self.session.ui = modal_ui()
         current(1)
         self.assertEqual(self.slot().task_id, 0)
 
@@ -162,7 +165,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start(task_id=11, taken=1)
         cancel(1)
         self.assertEqual(self.slot(), TaskSlot(11, 1, 0, 0))
-        self.assertEqual(self.session.open_modal_ifaces, [])
+        self.assertEqual(list(self.session.ui.modals.values()), [])
 
     def test_cancel_clears_all_progress(self):
         self.start(taken=1)
@@ -296,7 +299,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start(index=1, task_id=11, taken=1)
         with patch.dict(tasks._DOCK_BY_LEDGER, {100: destination}), patch.object(tasks, "active_cargo_capacity", return_value=20):
             bus = EventBus()
-            tasks.register_tasks(bus, self.server)
+            tasks.register_tasks(script_context(bus), self.server)
 
             def ledger(parent):
                 self.assertTrue(bus.publish("loc_op1", 1234 if parent == 99 else 1235,
@@ -370,7 +373,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start()
         self.start(index=1, task_id=11)
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
 
         def ledger(op):
             self.assertTrue(bus.publish(f"loc_op{op}", 1234, session=self.session,
@@ -416,7 +419,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start(index=3, task_id=13)
         self.session._last_cargo_slot = 2
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
         args = dict(session=self.session, dispatcher=None, info={"id": 1234, "base_id": 99})
         bus.publish("loc_op2", 1234, **args)
         self.assertEqual(len(self.choice.call_args.args[2]), 2)
@@ -430,7 +433,7 @@ class TaskLifecycleTests(unittest.TestCase):
     def test_last_and_any_reject_full_hands_and_stale_operations(self):
         self.start()
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
         args = dict(session=self.session, dispatcher=None, info={"id": 1234, "base_id": 99})
         self.worn[tasks.WEARPOS_LEFTHAND] = (800, 1)
         for op in (1, 2, 3):
@@ -481,7 +484,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.start(taken=1)
         self.carry()
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
         self.deliver()
         old = self.queue.call_args.args[2]
         bus.publish_unbound("dialog_close", session=self.session)
@@ -495,7 +498,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.carry()
         self.bits[tasks.VB_BUSY] = 1
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
         bus.publish_unbound("session_engine_login", session=self.session)
         self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
         self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
@@ -521,12 +524,12 @@ class TaskLifecycleTests(unittest.TestCase):
         player.varps.set_varbit(self.fields["delivered"], 1)
         get_inv(player, INV_CARGO_HOLD[1])[0] = (task.cargo_item_id, 1)
         snapshot = player.to_save_dict()
-        session = SimpleNamespace(username="Courier", player_info_state=Mock(), invs={}, varps=PlayerVarps(store))
+        session = SimpleNamespace(username="Courier", ui=modal_ui(), player_info_state=Mock(), invs={}, varps=PlayerVarps(store))
         loader = account_loader(None)
         loader.apply_entity(session, snapshot)
         loader.apply_varps(session, snapshot)
         bus = EventBus()
-        tasks.register_tasks(bus, self.server)
+        tasks.register_tasks(script_context(bus), self.server)
         bus.publish_unbound("session_engine_login", session=session)
         self.assertEqual(TaskSlot.read(session.varps, self.fields), TaskSlot(task.task_id, 2, 1, 0))
         cargo = get_inv(session, INV_CARGO_HOLD[1])

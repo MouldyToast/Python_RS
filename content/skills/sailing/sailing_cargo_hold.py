@@ -623,7 +623,7 @@ def _on_hold_loc(session, dispatcher, info, server, *, operation, **_):
 
 def _hold_is_open(session):
     return (getattr(session, "sailing_boat", None) is not None
-            and IF_CARGOHOLD in getattr(session, "open_modal_ifaces", ())
+            and session.ui.contains_modal(IF_CARGOHOLD)
             and session.varps.get_varp(VARP_CARGOHOLD_INV) == cargo_inventory_id(session))
 
 
