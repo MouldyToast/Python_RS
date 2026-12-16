@@ -24,7 +24,7 @@ OpenRune-Server controls directories, filenames, symbols, contracts, ownership, 
 
 Trace source, tests, Gradle dependencies, modules, constructors, bindings, callers and consumers before editing. Compare the full execution path. Move misplaced logic, separate combined responsibilities, restore shared infrastructure, switch all callers, verify, and delete superseded code and dependencies. Keep every difference open until corrected. Working behaviour, difficulty and written explanations confer no exemption.
 
-**Server installation constraint.** Keep startup, login, saves, logout and default test discovery working with the existing server dependencies (cryptography and PyYAML). PostgreSQL is opt-in. Keep the default JSON repository usable without database binaries, drivers, process utilities or automatic downloads. Apply this constraint when porting OpenRune bootstrap and account services.
+**Server installation constraint.** Keep startup, login, saves, logout and default test discovery working with cryptography as the only server install. Browser mode also uses websockets. PostgreSQL is opt-in. Keep the default JSON repository usable without database binaries, drivers, process utilities or automatic downloads. Apply this constraint when porting OpenRune bootstrap and account services.
 
 ## Python Implementation Requirements
 
@@ -32,7 +32,7 @@ Use idiomatic Python equivalents for Kotlin interfaces, annotations, extension f
 
 ## Reference Repositories and Revisions
 
-- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) server comparison base `234cc3454891560a8a012f37c93f966ea415a623`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/rev243_testing) server comparison base `9b6ead28f030e853b7a28805b73f3dcc56da3b44`. Use `git log -1 --format=%H -- docs/OPENRUNE_ARCHITECTURE.md` for the implementation commit carrying this plan. Check subsequent changes.
 - [OpenRune-Server](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5) pinned to `bdf9e5514d7e318223038d85ce466e652d4e9ac5`. Record any reference change before comparison. Follow bound libraries such as RSProt to their integration boundary.
 - OpenRune pins dev.or2 central-common 2.0.2. [OpenRune-Central-Server](https://github.com/OpenRune/OpenRune-Central-Server/tree/d694191b12a4d491a2a82d3c9df1e6d32c6d4136) at `d694191b12a4d491a2a82d3c9df1e6d32c6d4136` declares that default build number. Check the published dependency against source when restoring its boundary.
 - Revision **243**, OpenRS2 **2796** exclusively. [TSPS](https://github.com/RSPSApp/tsps) remains authoritative for client rendering and gameplay data only.
@@ -59,7 +59,7 @@ server/services/ServiceManager.create accepts injected Set[Service]. Standard si
 
 api/db/jdbc/EmbeddedSameInstancePostgres is an injector singleton. It uses ForeignPostmasterPid and central_common/db/embedded for lock checks, reuse and termination. Only the optional integration suite exercises the PostgreSQL 16 binaries, driver and process utilities. No package exit hook or automatic live database startup. Local trust applies on loopback. Use private temporary test directories. Preserve existing JSON data.
 
-CoreModule installs api/server_config/ServerConfigModule. Each injector loads one typed game.yml through ServerConfigProvider before map construction. PyYAML 6 is required. First boot creates local defaults. Same-instance Central migrates legacy world 1 using game.example.yml before validation. Configuration logs redact credentials. OsrsServer uses game-port unless overridden. GameServer.load_scripts resolves WorldType after constructing scripts and context, then filters startup via WorldTypeGate. tests/test_server_config.py covers this boundary.
+CoreModule installs api/server_config/ServerConfigModule. Each injector loads one typed game.yml through ServerConfigProvider before map construction. The loader uses the bundled pure Python PyYAML 6.0.3 in third_party/yaml. Verify both first startup and existing YAML files without an installed yaml module using tests/test_server_config.py. First boot creates local defaults. Same-instance Central migrates legacy world 1 using game.example.yml before validation. Configuration logs redact credentials. OsrsServer uses game-port unless overridden. GameServer.load_scripts resolves WorldType after constructing scripts and context, then filters startup via WorldTypeGate. tests/test_server_config.py covers this boundary.
 
 GameServer creates an injector from the shared PluginClasspathScan and five discovered modules. GameModule binds three world-local maps for the shared EventModule provider. Each injected ScriptContext shares that world’s EventBus, CheatCommandMap and EngineQueueCache. Constructor resolution precedes startup. Revision 243 / cache 2796 reference per world is 133 scripts, 70 command names including aliases, 97 unbound, zero suspend and 9,764 keyed handlers including five generated settings handlers and 74 route goals. Expect 3,959 NPC spec IDs and 2,896 drop IDs. NPC loot runs before despawn. Zulrah relocates drops separately.
 

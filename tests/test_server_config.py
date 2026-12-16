@@ -1,12 +1,14 @@
 """ServerConfigModule, ServerConfigLoader and WorldType at the world boundary."""
 from contextlib import chdir
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-import yaml
+from third_party import yaml
 
 from api.server_config.server_config import (
     GAME_CACHE, OpenRuneCentralGameConfig, PostgresDbYaml, ServerConfig,
@@ -37,6 +39,25 @@ class ServerConfigTests(TestCase):
 
     def write(self, values):
         self.file.write_text(yaml.safe_dump(values), encoding="utf-8")
+
+    def test_game_server_loads_yaml_without_a_system_package(self):
+        # Use a fresh interpreter so an earlier import cannot hide a dependency.
+        root = Path(__file__).resolve().parents[1]
+        check = """
+import sys
+from pathlib import Path
+sys.modules["yaml"] = None
+sys.path.insert(0, sys.argv[1])
+from game_server import OsrsServer
+from api.server_config.server_config_loader import ServerConfigLoader
+loader = ServerConfigLoader()
+path = Path("game.yml")
+created = loader.load_or_create(path)
+assert loader.load(path) == created
+assert loader.load(Path("game.example.yml")).revision == 243
+"""
+        self.file.with_name("game.example.yml").write_bytes((root / "game.example.yml").read_bytes())
+        subprocess.run([sys.executable, "-c", check, str(root)], check=True)
 
     def test_creation_is_lazy_and_configuration_belongs_to_one_world(self):
         first = self.graph()

@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import get_args, get_origin
 
-import yaml
+from third_party import yaml
 
 from api.server_config.same_instance_central_config_validation import SameInstanceCentralConfigValidation
 from api.server_config.same_instance_central_world_migrator import SameInstanceCentralWorldMigrator
