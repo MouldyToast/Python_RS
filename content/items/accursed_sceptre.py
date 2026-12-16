@@ -13,7 +13,7 @@ from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_logout
 from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.items.powered_staff import PRESET_TEXT, PoweredStaff, refund_resources, restricted
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import PROJ_MAGIC_SPELL
@@ -279,7 +279,8 @@ class AccursedSceptre(PoweredStaff):
 
 
 class AccursedSceptrePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         sceptre = AccursedSceptre(server)
         for obj_id in BUILT_IN.keys() | BUILT_IN.values():
             server.weapon_repo.register(obj_id, sceptre)

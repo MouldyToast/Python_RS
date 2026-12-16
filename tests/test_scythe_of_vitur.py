@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -31,7 +32,7 @@ class ScytheOfViturTests(unittest.TestCase):
             npc_world=Mock(),
         )
         self.plugin = scythe.ScytheOfViturPlugin()
-        self.plugin.startup(self.bus, self.server)
+        self.plugin.startup(script_context(self.bus), self.server)
         varbits = {scythe.WELL_VARBIT: 0}
         self.player = SimpleNamespace(
             worn=[None] * 14, invs={}, varps=Mock(get_varp=Mock(return_value=0),

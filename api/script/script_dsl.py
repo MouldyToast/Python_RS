@@ -13,11 +13,12 @@ Name resolution:
   and EntityDefs for the same purpose.  init_resolver() wires these at boot.
 
 Usage in a content script:
-    from engine.events.event_bus import PluginScript
+    from engine.plugin.scripts.plugin_script import PluginScript
     from api.script.script_dsl import on_if_button, on_op_npc_generic
 
     class CombatPlugin(PluginScript):
-        def startup(self, bus, server):
+        def startup(self, context):
+            bus = context.event_bus
             on_op_npc_generic(bus, 2, "attack",
                 lambda session, npc, info: handle_attack(session, info))
             on_if_button(bus, "combat_interface:retaliate",
@@ -671,21 +672,6 @@ def on_npc_queue(bus, queue_name, handler):
     NOT WIRED: nothing publishes "npc_queue".
     """
     bus.subscribe("npc_queue", hash(queue_name), handler)
-
-
-# ───────────────────────────────────────────────────────────────
-# Commands (ScriptEventExtensions.kt onCommand)
-# ───────────────────────────────────────────────────────────────
-
-def on_command(bus, name, handler):
-    """Chat command (::name).
-    OpenRune: onCommand(command: String, build)
-    This supplements commands.py — both systems can coexist.
-    Handler signature: handler(session=, server=, args=)
-
-    NOT WIRED: nothing publishes "command" — use commands.py.
-    """
-    bus.subscribe("command", hash(name.lower()), handler)
 
 
 # ───────────────────────────────────────────────────────────────

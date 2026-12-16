@@ -1,4 +1,5 @@
 """Bank placeholder controls, through normal rev243 button/count dispatch."""
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -62,7 +63,7 @@ class BankPlaceholderTests(unittest.TestCase):
         script_dsl.init_resolver(self.loader, None)
         self.bus = EventBus()
         self.server = SimpleNamespace(**vars(self.__class__.server), bus=self.bus)
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
         self.player = Player(username="PlaceholderTester", varps=PlayerVarps(self.store))
         self.player.bank_capacity = 62

@@ -32,7 +32,7 @@ instead of a wrong melee number.
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_loc
 
 logger = logging.getLogger("rsprox.content.dummy")
@@ -42,7 +42,8 @@ DUMMY_LOC = 1764                 # fai_varrock_sword_dummy
 
 class TrainingDummyScript(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.equipment = server.combat_system.equipment
         self.server = server
         on_op_loc(bus, 1, DUMMY_LOC, self._attack)

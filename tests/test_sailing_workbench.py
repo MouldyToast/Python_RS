@@ -1,5 +1,6 @@
 """Workbench runtime tests over genuine packed revision-243 item definitions."""
 
+from engine.plugin.scripts.script_context import script_context
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ class WorkbenchTests(TestCase):
                                       sailing_content=SimpleNamespace(workbench=self.definitions))
         self.bus = EventBus()
         self.plugin = wb.SailingWorkbenchPlugin()
-        self.plugin.startup(self.bus, self.server)
+        self.plugin.startup(script_context(self.bus), self.server)
         self.session = SimpleNamespace(
             username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
             varps=Mock(), cur_x=100, cur_z=200, combat=Mock(),

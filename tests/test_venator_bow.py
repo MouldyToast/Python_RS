@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -46,7 +47,7 @@ class VenatorBowTests(unittest.TestCase):
         )
         self.bus = EventBus()
         self.server.bus = self.bus
-        venator.VenatorBowPlugin().startup(self.bus, self.server)
+        venator.VenatorBowPlugin().startup(script_context(self.bus), self.server)
 
     @staticmethod
     def npc(index, max_hit, x, z, *, size=1, level=0):

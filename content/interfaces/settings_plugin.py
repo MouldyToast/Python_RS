@@ -13,7 +13,7 @@ from api.player_output.ui_api import (
 )
 from content.interfaces import worldmap
 from content.interfaces.gameframe import _switch_gameframe
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
@@ -288,7 +288,8 @@ def close_dropdown(session, op, sub=-1, **_):
 
 
 class SettingsPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.register_run_toggle(bus)
         def close_all_settings(session, op, sub=-1, **_):
             if_close_modals(session, bus)

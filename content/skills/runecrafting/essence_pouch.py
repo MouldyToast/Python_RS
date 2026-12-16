@@ -118,7 +118,7 @@ from api.script.script_dsl import on_op_held, on_op_held_u, resolve_sym
 from content.skills.runecrafting.runecrafting_defs import (PURE_ESSENCE,
                                                            RC_CAPES,
                                                            RUNE_ESSENCE)
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_remove,
                              inv_send)
 
@@ -196,7 +196,8 @@ STAT_RUNECRAFT = 20     # api.stats.stats — kept literal so this file
 
 
 class EssencePouchPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self.rng = random.Random()
         self._essence_ids = {sym: resolve_sym("obj", sym)

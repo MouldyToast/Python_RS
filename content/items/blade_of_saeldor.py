@@ -2,7 +2,7 @@
 
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from content.items.crystal_weapon import CrystalWeapon
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 BLADE = CrystalWeapon(
     name="blade of Saeldor",
@@ -20,7 +20,8 @@ def start_swing(session, slot, weapon):
 
 
 class BladeOfSaeldorPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context):
+        bus = context.event_bus
         BLADE.attach(bus)
 
 

@@ -1,5 +1,6 @@
 """Synthetic purchases and repair confirmations through the service handlers."""
 
+from engine.plugin.scripts.script_context import script_context
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -194,7 +195,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session._shipyard_active = False
         bus = EventBus()
         with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            shop.SailingShipyardScript().startup(bus, self.server)
+            shop.SailingShipyardScript().startup(script_context(bus), self.server)
         for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
             with self.subTest(dock=dock.name), patch("api.sailing.boat_lifecycle.open_boat_selection") as select:
                 npc = SimpleNamespace(type_id=npc_id)

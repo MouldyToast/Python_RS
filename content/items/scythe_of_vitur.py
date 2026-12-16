@@ -18,7 +18,7 @@ from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_loc, on_op_loc_u, on_op_worn
 from api.stats.stats import add_combat_xp
 from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, take_plain
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 
@@ -179,7 +179,8 @@ def scythe_room(item):
 
 
 class ScytheOfViturPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         method = ScytheOfVitur(server)
         for obj_id in SCYTHES:

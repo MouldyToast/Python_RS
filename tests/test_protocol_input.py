@@ -61,7 +61,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.flush.call_count, 2)
 
     def test_registered_dialog_callbacks_and_count(self):
-        dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+        dialogs.register_dialog_packets(self.registry)
         pause = Mock()
         with patch.dict(dialogs.PAUSEBUTTON_HANDLERS, {291: pause}):
             self.send(12, "56042301 0301")
@@ -74,7 +74,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         count.assert_called_once_with(128)
         string.assert_called_once_with("café")
         with self.assertRaises(ValueError):
-            dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+            dialogs.register_dialog_packets(self.registry)
 
     def test_modal_and_unknown_registry_fallback(self):
         with patch("api.player_output.ui_api.if_close") as close:

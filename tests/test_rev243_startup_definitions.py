@@ -1,5 +1,6 @@
 """Regression coverage for revision 243 startup definition mismatches."""
 
+from engine.plugin.scripts.script_context import script_context
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -102,7 +103,7 @@ class StartupDefinitionTests(unittest.TestCase):
         plugin = ConsumablesPlugin()
         with patch.object(plugin, "_eat") as eat:
             with self.assertNoLogs("rsprox.consumables", level="WARNING"):
-                plugin.startup(bus, SimpleNamespace(entity_defs=self.defs))
+                plugin.startup(script_context(bus), SimpleNamespace(entity_defs=self.defs))
             for obj_id in (4620, 17831, 24782, 24783, 24784, 24786, 24787):
                 for op in range(1, 6):
                     self.assertFalse(bus.publish(f"held_op{op}", obj_id))

@@ -50,7 +50,7 @@ import logging
 from api.player_output.ui_api import mes
 from api.script.script_dsl import (on_op_held, on_op_loc_u_obj,
                                    resolve_sym)
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
@@ -125,7 +125,8 @@ SOURCES = (
 
 class ContainerPlugin(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self._sources = {resolve_sym("loc", s) for s in SOURCES}
         self._fill = {}

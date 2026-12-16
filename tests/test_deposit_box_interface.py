@@ -1,5 +1,6 @@
 """Revision-243 deposit-box handlers through the normal event-bus entry points."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -79,7 +80,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
         self.bus = EventBus()
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
 
     def click(self, child, **kwargs):
         self.assertTrue(self.bus.publish("if_button", (deposit_box.IFACE_DEPOSITBOX << 16) | child,

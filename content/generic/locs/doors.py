@@ -6,14 +6,15 @@ from api.locs.loc_pairs import get_pairs
 from api.parsers.sym_resolve import load_sym_names
 from api.player_output.output import _observers_of
 from api.script.script_dsl import on_op_loc_generic
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 from .door_data import DOOR_DATA, DOOR_NAMES
 from .door_mechanics import DoorMechanics
 
 
 class DoorPairScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         def play_area_sound(loc, sound, radius):
             viewers = _observers_of(loc.x, loc.z, loc.level)
             server.loc_world.play_loc_sound(loc.x, loc.z, loc.level, sound, viewers, radius)

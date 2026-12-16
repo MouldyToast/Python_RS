@@ -6,14 +6,15 @@ Retains the existing op1-5 attack coverage and per-component spell bindings.
 import logging
 
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_npc_generic, on_op_npc_t_id
 
 logger = logging.getLogger("rsprox.combat")
 
 
 class PvNCombatScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         from api.combat.combat_scripts.combat_pvn import (
             handle_attack_click, handle_cast_click)
 

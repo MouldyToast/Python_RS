@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -38,10 +39,10 @@ class PoweredStaffTests(unittest.TestCase):
             weapon_attack_manager=self.manager, combat_system=Mock(),
         )
         self.bus = EventBus()
-        TridentPlugin().startup(self.bus, self.server)
-        SanguinestiStaffPlugin().startup(self.bus, self.server)
-        WarpedSceptrePlugin().startup(self.bus, self.server)
-        eye.EyeOfAyakPlugin().startup(self.bus, self.server)
+        TridentPlugin().startup(script_context(self.bus), self.server)
+        SanguinestiStaffPlugin().startup(script_context(self.bus), self.server)
+        WarpedSceptrePlugin().startup(script_context(self.bus), self.server)
+        eye.EyeOfAyakPlugin().startup(script_context(self.bus), self.server)
         self.player = SimpleNamespace(
             combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
             stats={STAT_MAGIC: (99, 0)}, player_index=1, cur_x=3210, cur_z=3200, cur_level=0,

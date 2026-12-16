@@ -164,7 +164,7 @@ def _add_xp(session, stat_id, centi):
     bonuses and (eventually) the level-up presentation live. This
     remains the low-level accrual primitive.
     """
-    from api.cheat.commands import _msg
+    from api.player_output.output import _msg
     from api.combat.combat_formulas.combat_formulas import combat_level
     level, cx = session.stats[stat_id]
     cx += centi

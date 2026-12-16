@@ -8,8 +8,11 @@ Each feature defines a PersistenceSegment subclass that knows how to
 save and load its own data, registered during PluginScript.startup():
 
     class SocialPlugin(PluginScript):
-        def startup(self, bus, server):
-            server.persistence_registry.register(SocialPersistence())
+        def __init__(self, persistence: PersistenceRegistry):
+            self.persistence = persistence
+
+        def startup(self, context):
+            self.persistence.register(SocialPersistence())
 
 Save files gain one top-level key per segment. Existing core keys
 (stats, worn, debug_inv, varps, obj_charges, saved_autocast, ...)

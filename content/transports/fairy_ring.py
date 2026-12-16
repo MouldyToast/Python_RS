@@ -42,7 +42,7 @@ Reference: FairyRing.java, FairyRingObject.java,
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import telejump
 from engine.game.player_queue import queue_action
 from api.player_output.output import (
@@ -555,10 +555,11 @@ def _handle_fave_icon(session, child):
 # ══════════════════════════════════════════════════════════════
 
 class FairyRingScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context):
         # ── Loc handlers: world fairy rings ────────────────────
         # Handler kwargs from interaction_processor._publish:
         #   session=, tick=, interaction=, plus bus_kwargs
+        bus = context.event_bus
         for loc_id in (LOC_MINORHUB, LOC_HOMEHUB):
             # Op1 = Zanaris (direct teleport)
             on_op_loc(bus, 1, loc_id,

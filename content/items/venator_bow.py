@@ -15,7 +15,8 @@ from api.player_output.dialogs import choice_dialog, item_statement, mesbox
 from api.player_output.output import _broadcast_proj_anim, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import EventBus
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import ProjAnimType
@@ -161,7 +162,8 @@ class VenatorBow(RangedWeapon):
 
 
 class VenatorBowPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         from content.interfaces.bank.bank_item_ops import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
 
         self.server = server

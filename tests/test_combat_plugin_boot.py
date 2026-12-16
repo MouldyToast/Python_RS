@@ -32,7 +32,7 @@ class DiscoveryTests(unittest.TestCase):
                 (folder / "integration").mkdir()
                 (folder / "integration" / "ignore.py").write_text("raise AssertionError")
                 (folder / "example.py").write_text("""
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.plugin.module.plugin_module import PluginModule
 class Abstract(PluginScript):
     pass
@@ -40,7 +40,8 @@ class Module(PluginModule):
     def bind(self, server):
         server.append(__name__)
 class Script(Abstract):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         if len(server) != 2:
             raise ValueError("missing bindings")
         bus.subscribe_unbound("probe", lambda: server.append(__name__))
@@ -50,13 +51,15 @@ Alias = Script
                     self.addCleanup(sys.modules.pop, root + suffix, None)
             scan = PluginClasspathScan(roots)
             injector = Injector()
-            bus = EventBus()
+            from server.app.modules.game_module import GameModule
+            GameModule.bind(injector)
+            bus = injector.get(EventBus)
             with self.assertRaisesRegex(ValueError, "missing bindings"):
-                PluginScriptLoader.start(scan, injector, bus, [])
+                PluginScriptLoader.start(scan, injector, [])
             server = []
             for module in PluginModuleLoader.load(scan):
                 module.bind(server)
-            self.assertEqual(PluginScriptLoader.start(scan, injector, bus, server), 2)
+            self.assertEqual(PluginScriptLoader.start(scan, injector, server), 2)
             bus.publish_unbound("probe")
             self.assertEqual(server, [r + ".nested.example" for r in roots] * 2)
 

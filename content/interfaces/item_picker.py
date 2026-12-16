@@ -11,7 +11,7 @@ import logging
 import math
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import Inv, _get_inv, inv_add, inv_send
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.ui_api import _send_now
@@ -227,7 +227,10 @@ def _on_slot_op(session, server, op, sub):
 
 
 class ItemPickerScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())
         on_if_button_id(bus, CANVAS[0], CANVAS[1],
                         lambda session, op=1, sub=-1, _s=server, **_:
                             _on_slot_op(session, _s, op, sub))
@@ -240,15 +243,12 @@ class ItemPickerScript(PluginScript):
 
 # ::item / ::give / ::spawn / ::itemui / ::pick — all route here.
 # The old cmd_item in commands.py has been removed.
-try:
-    from api.cheat.commands import CommandError, command
+from api.cheat.cheat_handler_builder import CommandError, command
 
-    @command("item", usage="<name>",
-             aliases=("give", "spawn", "itemui", "pick"),
-             help="Open a searchable item spawner")
-    def cmd_item(session, server, args):
-        if not args:
-            raise CommandError("Usage: ::item <name>")
-        open_picker(session, server, " ".join(args))
-except ImportError:      # pragma: no cover
-    logger.warning("item picker: command registry unavailable")
+@command("item", usage="<name>",
+         aliases=("give", "spawn", "itemui", "pick"),
+         help="Open a searchable item spawner")
+def cmd_item(session, server, args):
+    if not args:
+        raise CommandError("Usage: ::item <name>")
+    open_picker(session, server, " ".join(args))

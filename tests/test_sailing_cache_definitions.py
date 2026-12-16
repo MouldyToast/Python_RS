@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 import json
 import os
 import unittest
@@ -661,7 +662,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.bus = EventBus()
         with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            shipyard.SailingShipyardScript().startup(dispatcher.bus, server)
+            shipyard.SailingShipyardScript().startup(script_context(dispatcher.bus), server)
 
         def click(op, loc_id, target_x=x, target_z=z):
             packet, payload = oploc(op, loc_id, target_x, target_z)

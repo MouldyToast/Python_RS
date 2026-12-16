@@ -22,7 +22,7 @@ matches rsmod's ifOpenOverlay(single-arg) → toplevel_target_floater.
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 from api.player_output.ui_api import if_open_overlay, if_close_sub, run_client_script
@@ -66,7 +66,8 @@ SKILL_GUIDE_VALUES = {
 
 
 class SkillGuidesPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context):
+        bus = context.event_bus
         floater = components.toplevel_osrs_stretch_floater
 
         def make_guide(value):

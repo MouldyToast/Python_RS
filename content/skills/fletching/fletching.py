@@ -56,7 +56,7 @@ from content.skills.fletching.fletching_defs import (
     RANDOM_YIELD_PRODUCTS,
     VARBIT_BROADER_FLETCHING,
 )
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
@@ -95,7 +95,8 @@ class FletchingPlugin(PluginScript):
 
     # ── registration ────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self._route_fn = self._menu_route
         self._prior_270 = None

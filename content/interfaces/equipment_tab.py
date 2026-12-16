@@ -23,7 +23,7 @@ placeholders.
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_if_drag_id
 from api.player_output.ui_api import _set_text
 from api.config.refs import components
@@ -109,7 +109,8 @@ def _update_bonuses(session, combat_system):
 
 
 class EquipmentTabPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         from api.inv_plugin.combat_equipment_ops import (
             handle_equip_side_click, handle_worn_click)
 

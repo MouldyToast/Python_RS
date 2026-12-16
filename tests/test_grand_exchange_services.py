@@ -1,5 +1,6 @@
 """Regression tests for the in-game exchange's service and fill ordering."""
 
+from engine.plugin.scripts.script_context import script_context
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -268,13 +269,14 @@ class ExchangeRepositoryTests(unittest.TestCase):
               patch.object(ge, "inv_send"),
               patch.object(ge, "_send_stockmarket_slot") as send_slot,
               patch.object(ge, "_flush_varps")):
-            ge.GrandExchangePlugin().startup(bus, server)
+            context = script_context(bus)
+            ge.GrandExchangePlugin().startup(context, server)
             self.assertIs(repository.sessions_ref, server._players)
             self.assertEqual(repository.offer_book[("buyer", 0)], offer)
             self.assertEqual(sum(o.owner == SYSTEM_OWNER for o in repository.offer_book.values()),
                              len(INITIAL_STOCK))
             self.assertTrue(bus.publish_unbound("player_login", session=player))
-            ge._on_abort(player, server, 0)
+            self.assertTrue(context.cheat_command_map.execute(player, "ge_abort", ["0"]))
             cancelled = repository.offer_book[("buyer", 0)]
             self.assertEqual(cancelled.status, offer.cancelled_status())
             self.assertEqual(repository.collection_data["buyer"]["0"], [[385, 3], [995, 300], None])

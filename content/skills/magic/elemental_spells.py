@@ -44,7 +44,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.player_output.output import _play_player_anim, _send_player_spotanim
 from api.stats.stats import STAT_MAGIC
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.combat.attack_registry import SpellAttack
 
 logger = logging.getLogger("rsprox.combat")
@@ -139,7 +139,7 @@ class ElementalSpellsPlugin(PluginScript):
     """SpellAttackMap equivalent: registers the 20 elemental attacks
     at plugin startup (OpenRune SpellAttackScript.registerAll flow)."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
         registry = getattr(server, "magic_spell_registry", None)
         repo = getattr(server, "spell_attack_repo", None)
         manager = getattr(server, "spell_attack_manager", None)

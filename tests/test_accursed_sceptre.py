@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -36,7 +37,7 @@ class AccursedSceptreTests(unittest.TestCase):
             weapon_attack_manager=self.manager, combat_system=Mock(), tick=100,
         )
         self.bus = EventBus()
-        sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
+        sceptre.AccursedSceptrePlugin().startup(script_context(self.bus), self.server)
         self.varps = {43: 3, 300: 1000, 301: 0}
         self.player = SimpleNamespace(
             username="test", combat=CombatState(), worn=[None] * 14, invs={}, hp=80,

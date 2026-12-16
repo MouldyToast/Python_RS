@@ -61,7 +61,8 @@ from api.player_output.output import (
 from api.stats.stats import STAT_MAGIC, _add_xp
 from engine.game.inv import INV_INVENTORY, _get_inv
 from api.player_output.output import _send_inv
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import EventBus
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.spells_runes.magic_runes import Source, Validation
 from api.player_output.ui_api import mes, run_client_script
 
@@ -121,7 +122,8 @@ class AlchemyPlugin(PluginScript):
         self.coins = None
         self.resolved = {}   # {key: (_AlchemySpell, MagicSpell)}
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         registry = getattr(server, "magic_spell_registry", None)
         runes = getattr(server, "magic_rune_manager", None)
         loader = getattr(server, "dumps_loader", None)

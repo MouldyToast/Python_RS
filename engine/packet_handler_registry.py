@@ -14,8 +14,11 @@ features.
 Features register handlers during startup:
 
     class SocialPlugin(PluginScript):
-        def startup(self, bus, server):
-            reg = server.packet_registry
+        def __init__(self, packets: PacketHandlerRegistry):
+            self.packets = packets
+
+        def startup(self, context):
+            reg = self.packets
             from net.protocol import register_social_handler
             register_social_handler(reg, "FRIENDLIST_ADD", handle_friendlist_add)
 

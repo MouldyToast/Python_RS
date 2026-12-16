@@ -69,7 +69,7 @@ from api.player_output.output import (
 )
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_HITPOINTS, _send_stat
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.npc_world import (
     drain_npc_level, freeze_npc, is_npc_freeze_immune, is_npc_frozen,
     npc_effective_level,
@@ -482,7 +482,7 @@ class AncientSpellsPlugin(PluginScript):
     """Registers the 16 Ancient Magicks attacks at plugin startup
     (auto-discovered by load_plugins — no game_server.py wiring)."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
         registry = getattr(server, "magic_spell_registry", None)
         repo = getattr(server, "spell_attack_repo", None)
         manager = getattr(server, "spell_attack_manager", None)
@@ -524,7 +524,7 @@ class AncientSpellsPlugin(PluginScript):
 class BindSpellsPlugin(PluginScript):
     """Registers Bind / Snare / Entangle at plugin startup."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
         registry = getattr(server, "magic_spell_registry", None)
         repo = getattr(server, "spell_attack_repo", None)
         manager = getattr(server, "spell_attack_manager", None)

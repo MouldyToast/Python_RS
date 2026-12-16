@@ -45,6 +45,8 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus
 from engine.plugin.scan.plugin_classpath_scan import PluginClasspathScan
 from server.app.game_server_module import GameServerModule
+from api.net.rsprot.handlers.client_cheat_handler import ClientCheatHandler
+from engine.game.cheat.cheat_command_map import CheatCommandMap
 from server.shared.loader.plugin_script_loader import PluginScriptLoader
 from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
 from engine.game.loc_world import LocWorld
@@ -560,7 +562,9 @@ class GameServer:
         self.varbit_store = VarbitStore(cache)
 
         # Event bus — keyed dispatch table (OpenRune EventBus.kt port)
-        self.bus = EventBus()
+        plugins = PluginClasspathScan()
+        injector = GameServerModule.create_injector(self, plugins)
+        self.bus = injector.get(EventBus)
 
         # Extension-point registries (three_extension_points):
         #   packet_registry — opcode → handler, filled during
@@ -572,8 +576,8 @@ class GameServer:
         from engine.packet_handler_registry import PacketHandlerRegistry
         from api.account.character.persistence_registry import (
             PersistenceRegistry)
-        self.packet_registry = PacketHandlerRegistry()
-        self.persistence_registry = PersistenceRegistry()
+        self.packet_registry = injector.get(PacketHandlerRegistry)
+        self.persistence_registry = injector.get(PersistenceRegistry)
         # skill_registry — gathering/production tables plus op-verb
         # routing, filled by SkillPlugin subclasses during
         # load_plugins. Must exist before load_plugins, same as the
@@ -743,7 +747,7 @@ class GameServer:
         from api.combat.combat import CombatSystem
         self.combat_system = CombatSystem(self)
         from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
-        self.special_attack_registry = SpecialAttackRegistry()
+        self.special_attack_registry = injector.get(SpecialAttackRegistry)
         self.combat_system.equipment.special_attack_registry = self.special_attack_registry
 
         # NPC content loader (sittings 2+4) — Layer-1 injection from
@@ -757,14 +761,13 @@ class GameServer:
         from api.npc.npc_content_loader import load_npc_content
         from api.combat.death.npc_death_hooks import NpcDeathHooks
         from api.npc.drop_roll import DropTableRegistry
-        plugins = PluginClasspathScan()
-        injector = GameServerModule.create_injector(self, plugins)
         from api.bosses.runtime.encounter_registry import EncounterRegistry
         self.encounter_registry = injector.get(EncounterRegistry)
         self.npc_world.on_delete = self.encounter_registry.remove
         from api.skills.skill_xp import XpModifiers, InvisibleLevels
         self.xp_modifiers = injector.get(XpModifiers)
         self.invisible_levels = injector.get(InvisibleLevels)
+        self.cheat_command_map = injector.get(CheatCommandMap)
         self.npc_death_hooks = injector.get(NpcDeathHooks)
         self.drop_table_registry = injector.get(DropTableRegistry)
         load_npc_content(self.entity_defs, self.combat_system.npc_combat,
@@ -816,7 +819,7 @@ class GameServer:
             logout_process=self.logout_process,
             players_dict=self._players,
             packet_registry=self.packet_registry,
-            game=self,
+            client_cheat_handler=injector.get(ClientCheatHandler),
         )
         # Persistence (arc S-C): loader over the S-B repository —
         # add_player's two hooks restore the entity + varps.
@@ -989,7 +992,7 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        PluginScriptLoader.start(plugins, injector, self.bus, self)
+        PluginScriptLoader.start(plugins, injector, self)
         self.special_attack_registry.validate()
 
         # Verify every declared UI id against osrs-dumps before anything

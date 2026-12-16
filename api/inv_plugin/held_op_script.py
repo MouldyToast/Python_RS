@@ -1,11 +1,12 @@
 """Default inventory button dispatch (OpenRune HeldOpScript.kt)."""
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id
 
 
 class HeldOpScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         from api.inv_plugin.combat_equipment_ops import handle_inventory_click
 
         combat = server.combat_system

@@ -2,7 +2,7 @@
 
 from api.player_output.dialogs import choice_dialog, npc_dialogue, player_dialogue
 from api.script.script_dsl import on_op_loc
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import INV_INVENTORY, get_inv, inv_has, inv_remove, inv_send
 from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, process_movement
@@ -25,7 +25,8 @@ CLOSE_DELAY = 2
 
 
 class AlKharidGate(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self.displayed = ()
         bus.subscribe_unbound("door:toggle", self.intercept)

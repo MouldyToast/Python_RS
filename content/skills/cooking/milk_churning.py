@@ -66,7 +66,7 @@ from api.player_output.ui_api import (_open_sub, SUB_MODAL,
 from api.script.script_dsl import on_op_loc, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has, inv_remove,
                              inv_send)
 
@@ -128,7 +128,8 @@ class _Task:
 class MilkChurningPlugin(PluginScript):
     STAT = STAT_COOKING
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self._route_fn = self._menu_route
         self._prior_270 = None

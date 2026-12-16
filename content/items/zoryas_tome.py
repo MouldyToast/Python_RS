@@ -15,7 +15,7 @@ from api.player_output.output import (
 )
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import add_magic_defensive_xp, add_magic_xp
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
@@ -155,7 +155,8 @@ class ZoryasTome(MagicWeapon):
 
 
 class ZoryasTomePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         tome = ZoryasTome(server)
         for obj in TOME_IDS:

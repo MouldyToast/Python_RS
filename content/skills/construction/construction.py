@@ -53,7 +53,7 @@ from net import interface_output
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import telejump
 from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
@@ -70,7 +70,7 @@ from api.player_output.output import (
 from api.player_output.dialogs import (
     choice_dialog, mesbox, register_pausebutton_handler,
 )
-from api.cheat.commands import command, CommandError
+from api.cheat.cheat_handler_builder import command, CommandError
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
@@ -436,7 +436,8 @@ class ConstructionPlugin(PluginScript):
 
     # ── startup ──────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self.bus = bus
 
@@ -517,7 +518,7 @@ class ConstructionPlugin(PluginScript):
         # Persist tele on interface close (doors handled by re-enter).
         bus.subscribe("if_close", IF_HOUSE_OPTIONS, self._on_house_options_close)
 
-        _register_commands(self)
+        _register_commands(context, self, server)
 
         # ── Per-room object interactions ──────────────────────────
         # Each room file exports register_interactions(bus) when it
@@ -2259,7 +2260,7 @@ class ConstructionPlugin(PluginScript):
 # Debug commands
 # ─────────────────────────────────────────────────────────────────────
 
-def _register_commands(plugin):
+def _register_commands(context, plugin, server):
 
     @command("poh", usage="[enter|build|leave|status|rooms]",
              help="POH debug: enter/leave your house")
@@ -2306,3 +2307,6 @@ def _register_commands(plugin):
 
     def _cmd_msg(session, text):
         mes(session, text)
+
+    from api.script.script_event_extensions import on_command
+    on_command(context, cmd_poh.cheat_builder.build(cmd_poh, server))

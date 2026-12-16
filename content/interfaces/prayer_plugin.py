@@ -43,7 +43,7 @@ UI plumbing (all verified in live source):
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.config.refs import components, interfaces
 from api.script.script_dsl import (on_if_button_id, on_op_loc_generic,
                                    on_player_login)
@@ -99,7 +99,8 @@ def _resync(session, varbit_id):
 
 class PrayerTabScript(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.equipment = server.combat_system.equipment
         self.gameframe = server.gameframe
 

@@ -76,7 +76,7 @@ DO call inv_send(), because inventory is not auto-sent.
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_npc, on_if_button_id
 from api.player_output.ui_api import (if_open_main_side_pair, count_dialog,
                                       mes, if_set_events)
@@ -123,7 +123,8 @@ DECODE_QTY = {
 class LeprechaunToolStoragePlugin(PluginScript):
     """Tool Leprechaun storage: open (step 3) + store/remove (step 4)."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
 
         # STEP 3 — Exchange opens the pair, on every leprechaun variant.

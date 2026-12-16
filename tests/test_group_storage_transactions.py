@@ -1,5 +1,6 @@
 """Regression coverage through the group-storage interface's original entry points."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -231,7 +232,7 @@ class GroupStorageTests(unittest.TestCase):
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
         bus = EventBus()
-        bank.BankOpenScript().startup(bus, self.server)
+        bank.BankOpenScript().startup(script_context(bus), self.server)
         return bus
 
     def click(self, bus, iface, child, **kwargs):

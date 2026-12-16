@@ -2,7 +2,7 @@ import importlib
 import inspect
 from pathlib import Path
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.plugin.module.plugin_module import PluginModule
 
 

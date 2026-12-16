@@ -2,7 +2,7 @@
 
 from api.player_output.dialogs import choice_dialog
 from content.skills.agility.agility import ALL_OBSTACLES
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import clear_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
 
@@ -31,7 +31,8 @@ def _can_climb(session):
 
 
 class LadderScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.links = ClimbLinks(server.loc_world, server.map_loader)
         self.transitions = load_transitions()
 

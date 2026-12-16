@@ -41,7 +41,8 @@ from api.player_output.ui_api import (count_dialog, if_set_events,
 from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_op_held_u
 from api.stats.stats import STAT_CRAFTING
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import EventBus
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.skills.production_task import register as _reg_task, cancel_others
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
@@ -182,7 +183,8 @@ class CraftingPlugin(PluginScript):
 
     # ── startup ─────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         _reg_task("crafting_task")
         self._resolve_s1(server)

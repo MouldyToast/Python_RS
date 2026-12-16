@@ -1,77 +1,19 @@
-"""
-commands.py - the ::console command system.
-
-A registry-based command dispatcher for CLIENT_CHEAT (opcode 34).
-game_server._handle_client_cheat hands the raw command line to
-dispatch(); everything else lives here so new commands are one
-@command-decorated function away.
-
-    @command("tele", usage="<x> <z>", help="Teleport to a tile")
-    def cmd_tele(session, server, args): ...
-
-Handler contract: fn(session, server, args) where args is the
-whitespace-split argument list (the command word removed). Raise
-CommandError("message") for user-facing errors; anything else is
-caught, logged, and reported generically.
-
-What works fully (verified against rsprot/rsmod wire formats):
-  teleporting (via engine.game.movement.telejump - GPI teleport block
-  + the tick loop's automatic REBUILD_NORMAL), NPC spawning
-  (NpcWorld._spawn is picked up by NPC_INFO's per-tick range scan),
-  inventory item spawning (UPDATE_INV_FULL inv 93, rsmod's
-  -(1234+invId) combinedId convention), ground items
-  (OBJ_ADD_SPECIFIC), stats (UPDATE_STAT_V2), anims/gfx/overhead
-  chat (PLAYER_INFO SEQUENCE / PLAYER_SPOTANIM_SPECIFIC / CHAT),
-  varps/varbits by id OR name, run energy/weight, music, arbitrary
-  interface opens, arbitrary RUNCLIENTSCRIPTs, IF_SETEVENTS.
-
-Known limits (infrastructure, not command-level):
-  - plane/level teleports: the map/rebuild pipeline is level-0 only,
-    so ::tele takes x z without a level argument.
-  - spawned items are display-state only (no interaction handlers);
-    spawned NPCs don't persist across restarts.
-"""
-
+"""Console commands registered at script startup for each world."""
 from net import script_codecs as script_packets
 import logging
-import shlex
 from pathlib import Path
 
 logger = logging.getLogger("rsprox.commands")
 
-COMMANDS = {}      # name -> _Cmd
-_ALIASES = {}      # alias -> name
+from api.cheat.cheat_handler_builder import CommandError, command
+from api.script.script_event_extensions import register_commands
+from engine.plugin.scripts.plugin_script import PluginScript
 
 
-class CommandError(Exception):
-    """User-facing command failure - message is sent to the chatbox."""
+class CommandScript(PluginScript):
+    def startup(self, context, server):
+        register_commands(context, server, globals())
 
-
-class _Cmd:
-    def __init__(self, fn, name, usage, help_text, aliases):
-        self.fn = fn
-        self.name = name
-        self.usage = usage
-        self.help = help_text
-        self.aliases = aliases
-
-
-def command(name, usage="", help="", aliases=()):
-    def deco(fn):
-        cmd = _Cmd(fn, name, usage, help, tuple(aliases))
-        COMMANDS[name] = cmd
-        for a in aliases:
-            _ALIASES[a] = name
-        return fn
-    return deco
-
-
-# ---------------------------------------------------------------------------
-# Send helpers - canonical bodies live in api/player_output/output.py
-# (batch 1, moves #2/#3/#3b). _msg is deliberately RE-EXPORTED here:
-# five modules import it from commands (stats, npc_content_loader,
-# tournament_supplies, player_poison, api/cheat/bot.py).
-# ---------------------------------------------------------------------------
 
 from net.protocol import encode_if_set_events
 from api.player_output.output import _flush_varps, _msg, _send
@@ -92,58 +34,25 @@ from api.parsers.sym_resolve import _display_names, _resolve_id, _sym
 
 
 # ---------------------------------------------------------------------------
-# Dispatch
-# ---------------------------------------------------------------------------
-
-def dispatch(session, server, line):
-    """Handle a ::command line. Returns True if a command ran (or
-    errored with a user message), False if the line was empty."""
-    line = line.strip()
-    if not line:
-        return False
-    try:
-        parts = shlex.split(line)
-    except ValueError:
-        parts = line.split()
-    word, args = parts[0].lower(), parts[1:]
-    cmd = COMMANDS.get(word) or COMMANDS.get(_ALIASES.get(word, ""))
-    if cmd is None:
-        _msg(session, f"Unknown command: {word} - try ::help")
-        return True
-    try:
-        cmd.fn(session, server, args)
-    except CommandError as e:
-        _msg(session, str(e))
-        if cmd.usage:
-            _msg(session, f"Usage: ::{cmd.name} {cmd.usage}")
-    except Exception:
-        logger.exception(f"[{session.username}] ::{line} failed")
-        _msg(session, f"Command '{word}' failed - see server log.")
-    return True
-
-
-# ===========================================================================
-# Commands
-# ===========================================================================
-
 @command("help", usage="[command]", aliases=("commands",),
          help="List commands, or show one command's usage")
 def cmd_help(session, server, args):
+    commands = server.cheat_command_map
     if args:
-        cmd = COMMANDS.get(args[0]) or COMMANDS.get(_ALIASES.get(args[0], ""))
+        cmd = commands[args[0].lower()]
         if cmd is None:
             raise CommandError(f"No such command: {args[0]}")
-        _msg(session, f"::{cmd.name} {cmd.usage} - {cmd.help}")
+        _msg(session, f"::{cmd.name} {cmd.usage} - {cmd.desc}")
         if cmd.aliases:
             _msg(session, f"Aliases: {', '.join(cmd.aliases)}")
         return
-    names = ", ".join(sorted(COMMANDS))
+    names = ", ".join(sorted(name for name, h in commands.commands.items() if name == h.name))
     _msg(session, f"Commands: {names}")
     _msg(session, "::help <command> for usage.")
 
 
 @command("pos", help="Show position, region, zone, build area",
-         aliases=("coords", "loc"))
+         aliases=("coords",))
 def cmd_pos(session, server, args):
     x, z = session.cur_x, session.cur_z
     region = (x >> 6) << 8 | (z >> 6)

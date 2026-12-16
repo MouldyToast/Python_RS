@@ -1,5 +1,6 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from engine.plugin.scripts.script_context import script_context
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -81,7 +82,7 @@ class DoorAndGateTests(unittest.TestCase):
         server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
                                  interactions=self.dispatcher, map_loader=self.map_loader)
         for plugin in (AlKharidGate(), DoorPairScript(), LockedDoors()):
-            plugin.startup(self.bus, server)
+            plugin.startup(script_context(self.bus), server)
         self.doors = self.dispatcher.door_mechanics
         self.world.begin_cycle(10)
         _zone_queue.clear_pending()

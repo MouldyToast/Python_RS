@@ -44,7 +44,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Optional, Union
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 logger = logging.getLogger("rsprox.content.pets")
 
@@ -476,28 +476,26 @@ def load_pet_state(session, server, data: dict):
 
 # ── Cheat: unlock all metamorphoses ───────────────────────────────────
 
-def _register_pet_commands():
-    from api.cheat.commands import command
+from api.cheat.cheat_handler_builder import command
 
-    @command("petunlockall", help="Unlock all pet metamorph variants.")
-    def cmd_petunlockall(session, server, args):
-        from content.pets.pet_defs import MORPH_UNLOCK_VARBITS
-        from api.player_output.ui_api import mes
+@command("petunlockall", help="Unlock all pet metamorph variants.")
+def cmd_petunlockall(session, server, args):
+    from content.pets.pet_defs import MORPH_UNLOCK_VARBITS
+    from api.player_output.ui_api import mes
 
-        pv = getattr(session, "varps", session)
-        count = 0
-        for item_sym, varbit_id in MORPH_UNLOCK_VARBITS.items():
-            if pv.get_varbit(varbit_id) == 0:
-                pv.set_varbit(varbit_id, 1)
-                count += 1
-        if count > 0:
-            pv.flush_changed()
-        mes(session, f"Unlocked {count} metamorph variant(s) "
-                     f"({len(MORPH_UNLOCK_VARBITS)} total).")
-        logger.info(f"[{session.username}] ::petunlockall — "
-                    f"set {count} varbits")
+    pv = getattr(session, "varps", session)
+    count = 0
+    for item_sym, varbit_id in MORPH_UNLOCK_VARBITS.items():
+        if pv.get_varbit(varbit_id) == 0:
+            pv.set_varbit(varbit_id, 1)
+            count += 1
+    if count > 0:
+        pv.flush_changed()
+    mes(session, f"Unlocked {count} metamorph variant(s) "
+                 f"({len(MORPH_UNLOCK_VARBITS)} total).")
+    logger.info(f"[{session.username}] ::petunlockall — "
+                f"set {count} varbits")
 
-_register_pet_commands()
 
 
 # ── Use morph item on follower NPC ────────────────────────────────────
@@ -804,7 +802,10 @@ def try_soup_port_task(session, server, sailing_level: int) -> bool:
 # ── PluginScript ───────────────────────────────────────────────────────
 
 class PetScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())
         from content.pets.pet_defs import PET_DEFS, BY_ITEM_ID, BY_NPC_ID
         self.server = server
 

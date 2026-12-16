@@ -23,7 +23,7 @@ import logging
 
 from net.protocol import encode_if_open_sub
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import (
     on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
 )
@@ -2327,7 +2327,8 @@ def _exit_shipyard_tick2(session):
 class SailingShipyardScript(PluginScript):
     """Shipwright OPNPC4 → boat selection → shipyard teleport."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         on_player_logout(bus, _logout_shipyard)
         bus.subscribe_unbound("dialog_close", _cancel_pending_facility_build)

@@ -108,5 +108,5 @@ def roll_bolt_effect(equipment, npc_defs, session, npc, weapon_id, ammo_id,
 
 
 class EnchantedBoltsPlugin(CombatPlugin):
-    def startup(self, bus, server):
-        server.special_attack_registry.roll_bolt_effect = roll_bolt_effect
+    def startup(self, context):
+        self.registry.roll_bolt_effect = roll_bolt_effect

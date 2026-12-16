@@ -72,7 +72,7 @@ from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.cooking_combo_defs import COMBOS
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
@@ -126,7 +126,8 @@ class CookingComboPlugin(PluginScript):
 
     # ── registration ────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         # ONE stable bound-method object for the 270 chain
         # (cooking.py's identity-check convention).

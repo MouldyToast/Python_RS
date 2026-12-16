@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -78,7 +79,7 @@ class SoulreaperAxeTests(TestCase):
     def test_save_and_resume_restarts_decay_without_wielding_the_axe(self):
         server = SimpleNamespace(persistence_registry=PersistenceRegistry(), tick=200)
         bus = EventBus()
-        axe.SoulreaperAxePlugin().startup(bus, server)
+        axe.SoulreaperAxePlugin().startup(script_context(bus), server)
         player = self.session
         axe.set_stacks(player, 2, 90)
         saved = server.persistence_registry.save_all(player)

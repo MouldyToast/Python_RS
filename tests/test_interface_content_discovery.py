@@ -19,6 +19,7 @@ from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus
 from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.module.injector import Injector
 from net.protocol_defs_r243 import ClientProt
 
 
@@ -42,7 +43,10 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         script_dsl.init_resolver(server.dumps_loader, None)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("api", bus, server), 7)
+            injector = Injector()
+            injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
+            injector.bind_instance(PersistenceRegistry, server.persistence_registry)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (

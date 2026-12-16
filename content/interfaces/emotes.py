@@ -19,7 +19,7 @@ Seq names below are rsmod's refs verified against rev-239 seq.sym.
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.player_output.interfaces import IfEvent
 from api.parsers.component_names import COMPONENT_EVENTS
@@ -101,7 +101,8 @@ _EMOTE_UNLOCK_VARBITS = [
 
 
 class EmotesPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         loader = getattr(server, "dumps_loader", None)
         if loader is None:
             logger.warning("emotes: no dumps_loader — disabled")

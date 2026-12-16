@@ -9,7 +9,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_formulas.combat_formulas import hit_chance
 from api.combat.combat_weapon.special_attack_registry import WeaponHooks
 from api.player_output.output import _flush_varps, _play_player_anim, _send_player_spotanim
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 SPECIAL_NAME = "Behead"
 STACKS_VARP = refs.varps.soulreaper_stacks
@@ -71,7 +71,8 @@ class SoulreaperPersistence(PersistenceSegment):
 
 
 class SoulreaperAxePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         server.persistence_registry.register(SoulreaperPersistence())
 
         def resume_stacks(session, **_):

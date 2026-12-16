@@ -18,7 +18,7 @@ from api.player_output.output import (
     _broadcast_proj_anim, _observers_of, _play_player_anim, _send_inv,
     _send_npc_spotanim, _send_player_spotanim, _synth_sound,
 )
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.player_output.ui_api import count_dialog, mes
 
@@ -100,7 +100,8 @@ class TumekensShadowChargingPlugin(PluginScript):
     def __init__(self):
         self.charges = None
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         charges = getattr(server, "obj_charges", None)
         if charges is None:
             logger.warning("tumekens_charging: obj_charges service "
@@ -346,7 +347,7 @@ class UnchargedTumekensShadow(MagicWeapon):
 
 
 class TumekensShadowWeaponsPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
         server.weapon_repo.register(TUMEKENS_SHADOW_UNCHARGED, UnchargedTumekensShadow())
         server.weapon_repo.register(
             TUMEKENS_SHADOW, TumekensShadow(server.weapon_attack_manager, server.combat_charges),

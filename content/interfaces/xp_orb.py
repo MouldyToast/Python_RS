@@ -19,7 +19,7 @@ mainmodal. Save/Cancel close it.
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
 from api.player_output.ui_api import (
@@ -44,7 +44,8 @@ def _close_xpdrops(session):
 
 
 class XpOrbPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context):
+        bus = context.event_bus
         vb_enabled = refs_varbits.xpdrops_enabled
         mainmodal = components.toplevel_osrs_stretch_mainmodal
 

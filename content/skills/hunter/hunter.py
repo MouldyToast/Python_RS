@@ -189,7 +189,7 @@ __all__ = ["HunterPlugin"]
 import logging
 import random
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
                                    on_player_logout, resolve_sym)
@@ -389,7 +389,8 @@ class HunterPlugin(PluginScript):
 
     # ── startup ──────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         from content.skills.hunter import hunter_defs as hd
 

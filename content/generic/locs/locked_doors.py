@@ -1,7 +1,7 @@
 """Refuse the locked door operations catalogued by TSPS LockedDoors.plugin.js."""
 
 from api.player_output.dialogs import mesbox, npc_dialogue
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.loc_world import _send_synth_sound
 from engine.game.player_queue import queue_action
 
@@ -9,7 +9,8 @@ from .door_data import DOOR_DATA
 
 
 class LockedDoors(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.by_id = {loc_id: entry for entry in DOOR_DATA["locked"] for loc_id in entry["ids"]}
         self.npcs = {npc.sym_name: npc for npc in server.entity_defs.npcs.values()}
         bus.subscribe_unbound("door:toggle", self.refuse)

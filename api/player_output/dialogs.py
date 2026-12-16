@@ -341,8 +341,7 @@ def handle_resume_namedialog(session, text, players):
         callback(text)
 
 
-def register_dialog_packets(server):
-    reg = server.packet_registry
+def register_dialog_packets(reg):
     register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
     register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
     register_interface_handler(reg, "RESUME_P_NAMEDIALOG", handle_resume_namedialog)

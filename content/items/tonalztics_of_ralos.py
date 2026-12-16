@@ -5,7 +5,7 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
 from api.player_output.ui_api import count_dialog
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 
@@ -57,7 +57,8 @@ def spend_shot(session, slot, fired_item, equip_ctx):
 
 
 class TonalzticsOfRalosPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         for obj_id in RALOS_IDS:
             on_op_held_u(bus, obj_id, SPLINTERS, self._use_splinters)

@@ -9,12 +9,13 @@ from api.combat.ranged.blowpipe import (
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_send
 
 
 class ToxicBlowpipePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         for obj_id, pipe in PIPES.items():
             for material in DARTS:

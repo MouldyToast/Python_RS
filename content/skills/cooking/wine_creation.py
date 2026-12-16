@@ -92,7 +92,7 @@ from api.script.script_dsl import on_op_held_u, on_op_obj, resolve_sym
 from api.skills.skill_xp import stat_advance
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_has_space, inv_remove, inv_send)
 
@@ -174,7 +174,8 @@ class _Wine:
 class WineCreationPlugin(PluginScript):
     STAT = STAT_COOKING
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self.rng = random.Random()
         self._route_fn = self._menu_route

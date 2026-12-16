@@ -34,14 +34,15 @@ import logging
 import random
 
 from api.config import refs
-from api.cheat.commands import CommandError, command, _msg
+from api.cheat.cheat_handler_builder import CommandError, command
+from api.player_output.output import _msg
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.player.player import Player
 from api.player_output.interfaces import InterfaceState
 from api.parsers.sym_resolve import _load_seq_ids
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
 from engine.game.varbits import PlayerVarps
 from engine.interact.interaction_ops import start_npc_attack
@@ -322,7 +323,10 @@ def _tick_bot(b, server, bus, tick):
 
 
 class BotScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())
         global _EMOTE_SEQS
         self.server = server
         self.bus = bus

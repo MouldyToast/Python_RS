@@ -35,7 +35,7 @@ __all__ = ["FiremakingPlugin"]
 import logging
 import random
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_held_u, resolve_sym
 
 logger = logging.getLogger("rsprox.firemaking")
@@ -70,7 +70,8 @@ class FiremakingPlugin(PluginScript):
 
     # ── startup ──────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
 
         # ── resolve syms ────────────────────────────────────────

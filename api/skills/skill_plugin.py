@@ -26,7 +26,7 @@ import logging
 import random
 
 from abc import abstractmethod
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -52,7 +52,8 @@ class SkillPlugin(PluginScript):
 
     # ── startup ─────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         name = type(self).__name__
         if self.STAT is None or self.TABLE_KIND is None:
             raise ValueError(f"{name}: STAT / TABLE_KIND not set")

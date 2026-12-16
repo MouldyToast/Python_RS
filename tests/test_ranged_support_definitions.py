@@ -1,5 +1,6 @@
 """Validate shared blowpipe and Ava's recovery configuration and live consumers."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -67,7 +68,7 @@ class RangedSupportDefinitionsTests(unittest.TestCase):
         with (patch("content.items.toxic_blowpipe.on_op_held_u", hook("held_u")),
               patch("content.items.toxic_blowpipe.on_op_held", hook("held")),
               patch("content.items.toxic_blowpipe.on_op_worn", hook("worn"))):
-            ToxicBlowpipePlugin().startup(None, None)
+            ToxicBlowpipePlugin().startup(script_context(None), None)
         self.assertEqual(len(calls), 123)
         self.assertEqual([entry[2] for entry in calls[:9]], list(DARTS))
         for dart in REJECTED_POISONED_DARTS:

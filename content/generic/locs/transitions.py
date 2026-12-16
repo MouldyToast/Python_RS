@@ -4,7 +4,7 @@ import logging
 
 from api.player_output.dialogs import choice_dialog
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import telejump
 from api.locs import transport_connections as tc
 from content.generic.locs.ladders import CLIMB_OPTIONS
@@ -18,7 +18,8 @@ _AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.
 
 
 class TransitionScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         catalog = tc.load_transitions()
         loc_defs = server.entity_defs.locs
         map_loader = server.map_loader

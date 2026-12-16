@@ -67,7 +67,7 @@ def _resolve_id(server, filename, token, what, dump=None):
     → substring search across BOTH namespaces. Underscores in the token
     match spaces in display names. A unique hit resolves; multiple hits
     list candidates with their internal names for disambiguation."""
-    from api.cheat.commands import CommandError
+    from api.cheat.cheat_handler_builder import CommandError
     if token.lstrip("-").isdigit():
         return int(token)
     by_name, by_id = _sym(server, filename)

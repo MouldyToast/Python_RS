@@ -30,7 +30,7 @@ __all__ = ["CampfirePlugin"]
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import (
     resolve_sym, on_op_loc_u_obj, on_op_loc,
 )
@@ -60,7 +60,8 @@ class CampfirePlugin(PluginScript):
 
     # ── startup ──────────────────────────────────────────────────
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
 
         from content.skills.firemaking.campfire_defs import (

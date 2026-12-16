@@ -1,5 +1,6 @@
 """Revision 243 generic climb routing and multiway arrival against cache 2796."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -45,7 +46,7 @@ class PackedClimbTests(unittest.TestCase):
         self.bus = EventBus()
         self.dispatcher.bus = self.bus
         self.script = LadderScript()
-        self.script.startup(self.bus, SimpleNamespace(loc_world=self.world, map_loader=self.map_loader))
+        self.script.startup(script_context(self.bus), SimpleNamespace(loc_world=self.world, map_loader=self.map_loader))
         _zone_queue.clear_pending()
         self.addCleanup(_zone_queue.clear_pending)
         for target, replacement in (

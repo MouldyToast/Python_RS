@@ -4,7 +4,7 @@ from api.combat.combat_formulas.combat_attributes import PARAM_UNDEAD
 from api.player_output.ui_api import mes
 from content.bosses.vorkath.mechanics import ZOMBIFIED_SPAWN
 from content.skills.magic.elemental_spells import ElementalSpellAttack
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 
 class CrumbleUndeadAttack(ElementalSpellAttack):
@@ -22,7 +22,7 @@ class CrumbleUndeadAttack(ElementalSpellAttack):
 
 
 class CrumbleUndeadPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
         spell_def = server.entity_defs.objs_by_sym.get("39_crumble_undead")
         if spell_def is None:
             return

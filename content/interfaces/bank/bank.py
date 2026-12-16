@@ -75,7 +75,7 @@ from api.bank import bank_storage
 from api.bank.bank_storage import (
     BANK_DEFAULT_CAPACITY, BANK_PURCHASABLE_CAPACITY,
 )
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (INV_BANK, INV_WORN, _get_inv, get_inv,
                              inv_send, inv_send_stop)
 from api.player_output.interfaces import pack_combined
@@ -263,7 +263,7 @@ def _deposit_box_actions():
 
 
 class BankOpenScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
         # Handlers are published with keyword args and differ between
         # the two paths — loc gets (session, dispatcher, info), npc gets
         # (session, npc, info) plus interaction/tick.  `**_` absorbs
@@ -271,6 +271,7 @@ class BankOpenScript(PluginScript):
         # EquipCtx first — several handlers below capture it.  Read the
         # same way the API inventory scripts do; combat_system is
         # built at game_server.py:711, before load_plugins at :945.
+        bus = context.event_bus
         combat = getattr(server, "combat_system", None)
         equip_ctx = getattr(combat, "equip_ctx", None) if combat else None
         if equip_ctx is None:

@@ -25,8 +25,9 @@ from net import social_codecs as wire
 from net.protocol import register_social_handler
 from api.player_output.output import _send
 from net.player_info import PlayerInfoState
-from engine.events.event_bus import PluginScript
-from api.account.character.persistence_registry import PersistenceSegment
+from engine.plugin.scripts.plugin_script import PluginScript
+from api.account.character.persistence_registry import PersistenceSegment, PersistenceRegistry
+from engine.packet_handler_registry import PacketHandlerRegistry
 
 logger = logging.getLogger("rsprox.social")
 
@@ -354,15 +355,20 @@ class SocialPlugin(PluginScript):
     MessageConsumerProvider handler listing + CharacterModule
     pipeline binding."""
 
-    def startup(self, bus, server):
+    def __init__(self, packets: PacketHandlerRegistry, persistence: PersistenceRegistry):
+        self.packets = packets
+        self.persistence = persistence
+
+    def startup(self, context):
         # Lifecycle hooks
+        bus = context.event_bus
         bus.subscribe_unbound("session_login", self._on_session_login)
         bus.subscribe_unbound("session_engine_login",
                               self._on_engine_login)
         bus.subscribe_unbound("session_logout", self._on_logout)
 
         # Packet handlers
-        reg = server.packet_registry
+        reg = self.packets
         register_social_handler(reg, "FRIENDLIST_ADD", handle_friendlist_add)
         register_social_handler(reg, "FRIENDLIST_DEL", handle_friendlist_del)
         register_social_handler(reg, "IGNORELIST_ADD", handle_ignorelist_add)
@@ -371,7 +377,7 @@ class SocialPlugin(PluginScript):
         register_social_handler(reg, "SET_CHATFILTERSETTINGS", handle_set_chatfiltersettings)
 
         # Persistence
-        server.persistence_registry.register(SocialPersistence())
+        self.persistence.register(SocialPersistence())
 
     def _on_session_login(self, session, send):
         send_social_login(session, send)

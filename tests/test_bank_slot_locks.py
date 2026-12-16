@@ -1,5 +1,6 @@
 """Revision-243 bank_side_locks (906) through both real bank host registrations."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -66,7 +67,7 @@ class BankSlotLocksTests(unittest.TestCase):
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
         self.bus = EventBus()
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
 
     def click(self, comp, op=1, **kwargs):
         ifid, child = comp[:2]

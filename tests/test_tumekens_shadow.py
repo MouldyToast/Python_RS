@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -30,8 +31,8 @@ class TumekensShadowTests(unittest.TestCase):
             magic_rune_manager=Mock(), spell_attack_registry=Mock(),
         )
         bus = EventBus()
-        shadow.TumekensShadowChargingPlugin().startup(bus, self.server)
-        shadow.TumekensShadowWeaponsPlugin().startup(bus, self.server)
+        shadow.TumekensShadowChargingPlugin().startup(script_context(bus), self.server)
+        shadow.TumekensShadowWeaponsPlugin().startup(script_context(bus), self.server)
         self.player = SimpleNamespace(
             player_index=1, username="Mage", hp=99, cur_x=3210, cur_z=3200, cur_level=0,
             combat=CombatState(), worn=[None] * 14, stats={STAT_MAGIC: (99, 0)},

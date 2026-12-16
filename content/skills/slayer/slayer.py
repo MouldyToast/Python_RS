@@ -38,7 +38,7 @@ Behavior notes (reference = Zenyte, deviations flagged):
 
 import random
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_npc, on_op_held, on_player_login
 from api.player_output.ui_api import mes
 from api.player_output.dialogs import choice_dialog
@@ -182,7 +182,8 @@ def _streak_multiplier(streak: int) -> int:
 class SlayerScript(PluginScript):
     """Slayer masters, kill credit, task lifecycle."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self.rng = random.Random()
 

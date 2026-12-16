@@ -36,7 +36,7 @@ from net import script_codecs as script_packets
 import logging
 
 from net.protocol import encode_if_open_sub
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import (
     on_op_loc_generic, on_player_login, on_player_logout,
 )
@@ -1244,7 +1244,8 @@ class SailingGangplankScript(PluginScript):
     Boats register with the live-boat registry at embark (SL6a) —
     no startup world entity; the boat exists only while ridden."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         from content.skills.sailing.sailing_static_ship_hooks import register
         register(bus, server)

@@ -1,14 +1,4 @@
-"""
-event_bus.py — keyed event dispatch table + plugin script loader.
-
-Python port of OpenRune's three-layer architecture:
-  EventBus.kt      → EventBus class (this file)
-  PluginScript.kt  → PluginScript base class (this file)
-  ScriptContext.kt  → server ref passed to startup() (no separate class)
-
-Source (OpenRune): engine/events/src/main/kotlin/org/rsmod/events/EventBus.kt
-Source (OpenRune): engine/plugin/src/main/kotlin/org/rsmod/plugin/scripts/PluginScript.kt
-Source (OpenRune): server/app/src/main/kotlin/org/rsmod/server/app/GameServer.kt (loadScripts)
+"""Keyed and unbound event dispatch.
 
 The EventBus stores two parallel maps:
   _unbound: event_type → [handler, ...]   (broadcast, all fire)
@@ -28,11 +18,10 @@ resolution and starts injected scripts after services are ready.
 """
 
 import logging
-from abc import ABC, abstractmethod
 
 logger = logging.getLogger("rsprox.events")
 
-__all__ = ["EventBus", "PluginScript"]
+__all__ = ["EventBus"]
 
 
 class EventBus:
@@ -132,35 +121,3 @@ class EventBus:
     def keyed_types(self):
         """Return set of event_type strings that have keyed handlers."""
         return {et for et, _ in self._keyed}
-
-
-# ───────────────────────────────────────────────────────────────
-# PluginScript — base class for content scripts
-# ───────────────────────────────────────────────────────────────
-
-class PluginScript(ABC):
-    """Base class for self-registering API and content scripts.
-
-    Subclass, implement startup(bus, server). The server discovers concrete
-    subclasses under both api/ and content/.
-
-    OpenRune source: engine/plugin/.../PluginScript.kt
-    OpenRune lifecycle: GameServer.loadScripts → PluginScriptLoader.load
-      → startupPluginScript(script, context) → with(script) { context.startup() }
-
-    Current bridge: PluginScriptLoader.start →
-      for each PluginScript subclass found, instantiate and call startup(bus, server).
-    """
-
-    @abstractmethod
-    def startup(self, bus, server):
-        """Override this to register event handlers.
-
-        bus:    the EventBus (call script_dsl functions with this)
-        server: the GameServer (access entity_defs, npc_world,
-                combat_system, dumps_loader, etc.)
-
-        The loader injects constructor dependencies before startup.
-        The legacy server parameter remains until ScriptContext migration.
-        """
-        raise NotImplementedError

@@ -125,5 +125,5 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
 
 
 class SpecialAttackDispatcher(CombatPlugin):
-    def startup(self, bus, server):
-        server.special_attack_registry.dispatch = try_spec_attack
+    def startup(self, context):
+        self.registry.dispatch = try_spec_attack

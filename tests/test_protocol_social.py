@@ -1,4 +1,5 @@
 """Revision 243 social packet fixtures, using a deterministic test text codec."""
+from engine.plugin.scripts.script_context import script_context
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -13,8 +14,7 @@ class SocialPackets(TestCase):
     def setUp(self):
         self.sent = []
         self.registry = PacketHandlerRegistry()
-        social.SocialPlugin().startup(Mock(), SimpleNamespace(
-            packet_registry=self.registry, persistence_registry=Mock()))
+        social.SocialPlugin(self.registry, Mock()).startup(script_context(Mock()))
 
         def player(name):
             def record(packet, payload, context):

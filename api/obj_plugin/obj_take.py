@@ -21,7 +21,7 @@ Messages + pickup sound match rsmod (Constants.dm_take_*, synths.pick2
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_obj_generic
 from api.player_output.output import _msg, _synth_sound
 from engine.game.inv import _get_inv, inv_add, inv_has_space, inv_send
@@ -35,7 +35,8 @@ MSG_INVSPACE = "You don't have enough inventory space to hold that item."
 
 
 class ObjTakePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         for op in range(1, 6):
             on_op_obj_generic(bus, op, "take", self._on_take)

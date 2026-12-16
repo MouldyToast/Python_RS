@@ -1,5 +1,6 @@
 """The merged revision 243 loc catalog through the transition event handler."""
 
+from engine.plugin.scripts.script_context import script_context
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -26,7 +27,7 @@ class LocTransitionTests(unittest.TestCase):
         )
         with patch("content.generic.locs.transitions.get_pairs",
                    return_value=SimpleNamespace(transition_pairs={})):
-            TransitionScript().startup(self.bus, self.server)
+            TransitionScript().startup(script_context(self.bus), self.server)
 
     def _click(self, loc_id, x, z, *, plane=0):
         session = SimpleNamespace(cur_x=x, cur_z=z - 1, cur_level=plane)

@@ -21,6 +21,6 @@ def sweep_spotanim(session, npc, weapon_id):
 
 
 class SweepPlugin(CombatPlugin):
-    def startup(self, bus, server):
-        registry = server.special_attack_registry
+    def startup(self, context):
+        registry = self.registry
         registry.register_hooks(registry.item_ids("Sweep"), WeaponHooks(target_graphic=sweep_spotanim))

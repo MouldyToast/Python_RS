@@ -1,4 +1,5 @@
 """Revision 243 session boundaries and sailing world context order."""
+from engine.plugin.scripts.script_context import script_context
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -33,7 +34,7 @@ class SessionPackets(unittest.TestCase):
     def test_logout_buttons_combat_boundary_and_delivery(self):
         bus = Mock()
         server = Mock(tick=25)
-        LogoutTabPlugin().startup(bus, server)
+        LogoutTabPlugin().startup(script_context(bus), server)
         handlers = {call.args[1]: call.args[2] for call in bus.subscribe.call_args_list}
         for key in (182 << 16 | 8, 69 << 16 | 25):
             handler = handlers[key]

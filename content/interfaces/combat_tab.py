@@ -33,7 +33,7 @@ import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
@@ -115,10 +115,11 @@ _AUTOCAST_SELECTOR_SYMS = (
 
 
 class CombatTabPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
         # dumps_loader survives the refs migration: the enum-1986
         # autocast name lookup below is a bulk content enum and stays
         # cache-driven (rsmod does the same via EnumTypeMapResolver).
+        bus = context.event_bus
         loader = getattr(server, "dumps_loader", None)
         if loader is None:
             logger.warning("combat_tab: no dumps_loader — plugin disabled")

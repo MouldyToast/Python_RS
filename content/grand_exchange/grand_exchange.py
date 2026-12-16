@@ -43,7 +43,7 @@ INTERFACE ONLOAD CHAIN
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import INV_BANK, get_inv, inv_send, inv_count, _get_inv
 from api.player_output.output import _send, _flush_varps, _synth_sound
 from api.player_output.ui_api import (if_open_main_side_pair,
@@ -1014,8 +1014,9 @@ def _on_collect_box_all(session, to_bank=False, **_):
 # ── plugin registration ──────────────────────────────────────────
 
 class GrandExchangePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
         # Load global GE state from JSON
+        bus = context.event_bus
         repository.load_ge_data()
 
         # Rolling price tracker
@@ -1138,13 +1139,14 @@ class GrandExchangePlugin(PluginScript):
         on_player_login(bus, _on_player_login)
 
         # ::ge_abort <slot> command for testing abort (GE-2)
-        from api.script.script_dsl import on_command
-        def _cmd_abort(session, args=None, _s=server, **_kw):
+        from api.script.script_event_extensions import on_command
+        from api.cheat.cheat_handler_builder import CheatHandlerBuilder
+        def _cmd_abort(session, _s, args):
             if not args:
                 mes(session, "Usage: ::ge_abort <slot 0-7>")
                 return
             try:
-                slot = int(args.strip())
+                slot = int(" ".join(args))
             except ValueError:
                 mes(session, "Usage: ::ge_abort <slot 0-7>")
                 return
@@ -1153,10 +1155,8 @@ class GrandExchangePlugin(PluginScript):
                 return
             _on_abort(session, _s, slot)
 
-        try:
-            on_command(bus, "ge_abort", _cmd_abort)
-        except Exception:
-            pass  # on_command may not be wired yet
+        on_command(context, CheatHandlerBuilder("ge_abort", "<slot>", "Abort an offer")
+                   .build(_cmd_abort, server))
 
         logger.info(
             f"Grand Exchange: op{OP_EXCHANGE} Exchange + "

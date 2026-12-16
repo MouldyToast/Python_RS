@@ -1,4 +1,5 @@
 """Revision 243 inputs through the native producer and gameplay dispatcher."""
+from engine.plugin.scripts.script_context import script_context
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -15,10 +16,15 @@ from net.player_info import PlayerInfoState
 class InputTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         registry = PacketHandlerRegistry()
-        worldmap.WorldMapPlugin().startup(Mock(), SimpleNamespace(packet_registry=registry))
-        self.game = Mock()
+        worldmap.WorldMapPlugin().startup(script_context(Mock()), SimpleNamespace(packet_registry=registry))
+        from api.net.rsprot.handlers.client_cheat_handler import ClientCheatHandler
+        from engine.game.cheat.cheat_command_map import CheatCommandMap
+        from engine.game.cheat.cheat_handler import CheatHandler
+        self.commands = CheatCommandMap()
+        self.action = Mock()
+        self.commands["test"] = CheatHandler("test", self.action, self, "test")
         self.process = PlayerInputProcess(None, Mock(handles=lambda op: False), None, None,
-                                          None, packet_registry=registry, game=self.game)
+                                          None, packet_registry=registry, client_cheat_handler=ClientCheatHandler(self.commands))
         self.session = SimpleNamespace(username="test", cur_x=3200, cur_z=3201,
                                        cur_level=0, player_info_state=Mock())
         self.codec = HuffmanCodec(bytes([8]) * 256)
@@ -77,11 +83,11 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
             self.receive(20, payload[:-1])
         self.session.player_info_state.set_chat.assert_not_called()
 
-    @patch("api.cheat.commands.dispatch")
-    async def test_command_and_autocomplete(self, dispatch):
+    async def test_command_and_autocomplete(self):
         self.receive(91, b"test\0\1")
         self.receive(91, b"test")
-        dispatch.assert_not_called()
+        self.action.assert_not_called()
         await self.client.client_cheat(" test ")
         self.relay((91, -1))
-        dispatch.assert_called_once_with(self.session, self.game, "test")
+        from engine.game.cheat.cheat import Cheat
+        self.action.assert_called_once_with(Cheat(self.session, "test", []))

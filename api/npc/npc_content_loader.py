@@ -673,31 +673,38 @@ def load_npc_content(entity_defs, npc_combat=None,
 # ::npcattrs <npc_id> prints exactly what the Phase 6 collector sees
 # after injection — the in-game check for the three gate tests
 # (undead → Undead; fire-weak → FireWeakness + percent; clean → none).
-try:
-    from api.cheat.commands import CommandError, command, _msg
+from api.cheat.cheat_handler_builder import CommandError, command
+from api.player_output.output import _msg
 
-    @command("npcattrs", usage="<npc_id>",
-             help="Show Phase 6 collector attributes for an NPC type")
-    def cmd_npcattrs(session, server, args):
-        if not args or not args[0].lstrip("-").isdigit():
-            raise CommandError("Need a numeric npc_id")
-        npc_id = int(args[0])
-        defn = server.entity_defs.npcs.get(npc_id)
-        if defn is None:
-            raise CommandError(f"npc {npc_id} not in dump.npc")
-        from api.combat.combat_formulas.combat_attributes import (
-            PARAM_ELEMENTAL_WEAKNESS_PERCENT as _PCT,
-            CombatNpcAttributeCollector)
-        attrs = CombatNpcAttributeCollector().collect(
-            defn, curr_hp=1000, max_hp=1000, slayer_task=False)
-        names = sorted(a.name for a in attrs) or ["(none)"]
-        _msg(session, f"npc {npc_id} [{defn.name}]: {', '.join(names)}")
-        pct = defn.param_int(_PCT, 0)
-        if pct:
-            _msg(session, f"  weakness percent: {pct}")
-        cd = server.combat_system.npc_combat.get(npc_id)
-        _msg(session, f"  levels: att={cd.attack} str={cd.strength} "
-                      f"def={cd.defence} hp={cd.hitpoints} "
-                      f"magic={cd.magic} ranged={cd.ranged}")
-except ImportError:                      # offline tooling / unit harness
-    pass
+@command("npcattrs", usage="<npc_id>",
+         help="Show Phase 6 collector attributes for an NPC type")
+def cmd_npcattrs(session, server, args):
+    if not args or not args[0].lstrip("-").isdigit():
+        raise CommandError("Need a numeric npc_id")
+    npc_id = int(args[0])
+    defn = server.entity_defs.npcs.get(npc_id)
+    if defn is None:
+        raise CommandError(f"npc {npc_id} not in dump.npc")
+    from api.combat.combat_formulas.combat_attributes import (
+        PARAM_ELEMENTAL_WEAKNESS_PERCENT as _PCT,
+        CombatNpcAttributeCollector)
+    attrs = CombatNpcAttributeCollector().collect(
+        defn, curr_hp=1000, max_hp=1000, slayer_task=False)
+    names = sorted(a.name for a in attrs) or ["(none)"]
+    _msg(session, f"npc {npc_id} [{defn.name}]: {', '.join(names)}")
+    pct = defn.param_int(_PCT, 0)
+    if pct:
+        _msg(session, f"  weakness percent: {pct}")
+    cd = server.combat_system.npc_combat.get(npc_id)
+    _msg(session, f"  levels: att={cd.attack} str={cd.strength} "
+                  f"def={cd.defence} hp={cd.hitpoints} "
+                  f"magic={cd.magic} ranged={cd.ranged}")
+
+
+from engine.plugin.scripts.plugin_script import PluginScript
+
+
+class NpcAttrsCommandScript(PluginScript):
+    def startup(self, context, server):
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())

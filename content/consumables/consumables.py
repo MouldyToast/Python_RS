@@ -68,7 +68,7 @@ import math
 import random
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound, _send
@@ -618,7 +618,8 @@ EFFECTS = {
 
 class ConsumablesPlugin(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         # defs-local stat ids MUST match api/stats/stats.py
         from api.stats.stats import (

@@ -21,7 +21,7 @@ import logging
 
 from net.protocol import encode_if_open_sub
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.player_output.ui_api import _send_now, _open_sub, _close_sub, \
     SUB_OVERLAY
@@ -39,7 +39,8 @@ IFACE_AREA_TASK = interfaces.area_task
 
 
 class JournalTabPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         loader = getattr(server, "dumps_loader", None)
         tab_container = components.side_journal_tab_container
         vb_tab = refs_varbits.side_journal_tab

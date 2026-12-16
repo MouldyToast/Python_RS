@@ -34,7 +34,7 @@ import random
 
 from dataclasses import dataclass
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_held, on_op_loc_u
 from api.player_output.output import (
     _play_player_anim, _synth_sound, _send_player_spotanim,
@@ -100,7 +100,8 @@ class OfferingTask:
 
 class BoneBuryScript(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         bones = 0
         ashes = 0

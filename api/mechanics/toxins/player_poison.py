@@ -286,26 +286,33 @@ def _poison_hit(session, st, damage, hitmark=HITMARK_POISON):
 # ::poison <damage> - poison yourself as if hit by a wiki-poisonous
 # NPC with that damage; ::poison 0 cures. The in-game check for the
 # live gate without hunting down a cave slime.
-try:
-    from api.cheat.commands import CommandError, command, _msg
+from api.cheat.cheat_handler_builder import CommandError, command
+from api.player_output.output import _msg
 
-    @command("poison", usage="<damage>",
-             help="Poison yourself (initial damage); 0 cures")
-    def cmd_poison(session, server, args):
-        if not args or not args[0].lstrip("-").isdigit():
-            raise CommandError("Need a damage value (0 cures)")
-        dmg = int(args[0])
-        if dmg <= 0:
-            cure_poison(session)
-            _msg(session, "Poison cured.")
-            return
-        tick = getattr(server, "tick", 0)
-        ok = try_poison(session, initial_damage=dmg, tick=tick)
-        if is_venomed(session):
-            _msg(session, "Venom prevents poison from being applied.")
-            return
-        sev = _severity(session)
-        _msg(session, f"poison: applied={ok} severity={sev} "
-                      f"(next hit {damage_for_severity(sev)})")
-except ImportError:                      # offline tooling / unit harness
-    pass
+@command("poison", usage="<damage>",
+         help="Poison yourself (initial damage); 0 cures")
+def cmd_poison(session, server, args):
+    if not args or not args[0].lstrip("-").isdigit():
+        raise CommandError("Need a damage value (0 cures)")
+    dmg = int(args[0])
+    if dmg <= 0:
+        cure_poison(session)
+        _msg(session, "Poison cured.")
+        return
+    tick = getattr(server, "tick", 0)
+    ok = try_poison(session, initial_damage=dmg, tick=tick)
+    if is_venomed(session):
+        _msg(session, "Venom prevents poison from being applied.")
+        return
+    sev = _severity(session)
+    _msg(session, f"poison: applied={ok} severity={sev} "
+                  f"(next hit {damage_for_severity(sev)})")
+
+
+from engine.plugin.scripts.plugin_script import PluginScript
+
+
+class PoisonCommandScript(PluginScript):
+    def startup(self, context, server):
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())

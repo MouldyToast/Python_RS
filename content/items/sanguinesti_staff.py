@@ -5,7 +5,7 @@ from random import random
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from content.consumables.consumables import _heal
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_send
 
 from content.items.powered_staff import (
@@ -113,5 +113,6 @@ class SanguinestiStaff(PoweredStaff):
 
 
 class SanguinestiStaffPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         SanguinestiStaff(server).register(bus)

@@ -56,7 +56,7 @@ __all__ = ["BottomlessBucketPlugin"]
 from net import interface_output
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_op_held, on_op_held_u
 from api.player_output.ui_api import (FLOATER, _send_now, confirm_overlay,
                                      count_dialog, mes)
@@ -88,7 +88,8 @@ class BottomlessBucketPlugin(PluginScript):
     def __init__(self):
         self.server = None
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         server.bottomless_bucket = self         # farming.py looks this up
 

@@ -1,5 +1,6 @@
 """Packed inventory capacity and real item costs, plus native item-click routing."""
 
+from engine.plugin.scripts.script_context import script_context
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,7 +123,7 @@ class SupplyShopTests(TestCase):
     def test_native_button_claims_only_shop_context_and_refreshes_viewers(self):
         bus = EventBus()
         shop._register_supply_shop(bus, self.server)
-        item_picker.ItemPickerScript().startup(bus, self.server)
+        item_picker.ItemPickerScript().startup(script_context(bus), self.server)
         # Retain an obsolete persistent display from an existing save.
         # The shop must neither read it as stock nor overwrite its rows.
         old = Inv(INV_SHIPYARD_SHOP, 28)

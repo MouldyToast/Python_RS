@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -37,7 +38,7 @@ class ObligatorTests(unittest.TestCase):
         )
         self.plugin = ObligatorPlugin()
         self.bus = EventBus()
-        self.plugin.startup(self.bus, self.server)
+        self.plugin.startup(script_context(self.bus), self.server)
         self.session = SimpleNamespace(
             combat=CombatState(), obj_charges={}, invs={}, worn=[None] * 14,
             player_info_state=SimpleNamespace(gender=1),

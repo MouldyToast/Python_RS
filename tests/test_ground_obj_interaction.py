@@ -1,3 +1,4 @@
+from engine.plugin.scripts.script_context import script_context
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -17,7 +18,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         )
         self.dispatcher.bus = EventBus()
         ObjTakePlugin().startup(
-            self.dispatcher.bus, SimpleNamespace(ground_objs=self.registry),
+            script_context(self.dispatcher.bus), SimpleNamespace(ground_objs=self.registry),
         )
         self.session = SimpleNamespace(
             username="observer", cur_x=3200, cur_z=3200, cur_level=0,

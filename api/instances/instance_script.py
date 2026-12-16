@@ -36,7 +36,7 @@ Subclass contract:
 import logging
 
 from abc import abstractmethod
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.instances.instance_settings import get_settings
 from api.instances.instance_manager import get_instance_manager
 
@@ -52,7 +52,8 @@ class InstanceScript(PluginScript):
     # ------------------------------------------------------------------
     # Plugin lifecycle
     # ------------------------------------------------------------------
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         if not self.key:
             raise ValueError(f"{type(self).__name__}: missing instance key")
         self.server = server

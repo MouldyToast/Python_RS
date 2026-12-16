@@ -9,6 +9,7 @@ from api.social.social import get_social
 from engine.events.event_bus import EventBus
 from server.shared.loader.plugin_script_loader import load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.module.injector import Injector
 from net.protocol_defs_r243 import ClientProt
 
 
@@ -37,7 +38,10 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
-            self.assertEqual(load_plugins("api", bus, server), 7)
+            injector = Injector()
+            injector.bind_instance(PacketHandlerRegistry, server.packet_registry)
+            injector.bind_instance(PersistenceRegistry, server.persistence_registry)
+            self.assertEqual(load_plugins("api", bus, server, injector=injector), 10)
 
             session = SimpleNamespace(username="test")
             npc, info, interaction = object(), {}, object()

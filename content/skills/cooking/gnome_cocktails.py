@@ -51,7 +51,7 @@ from content.skills.cooking.gnome_cocktail_defs import (ADD_INGREDS,
                                                         COCKTAILS,
                                                         GLASS_SYM,
                                                         SHAKER_SYM)
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
@@ -89,7 +89,8 @@ class _Cocktail:
 class GnomeCocktailPlugin(PluginScript):
     STAT = STAT_COOKING
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         self._route_fn = self._menu_route
         self._prior_270 = None

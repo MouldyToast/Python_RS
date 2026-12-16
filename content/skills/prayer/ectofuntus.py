@@ -24,7 +24,7 @@ State is three session attributes:
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import (
     on_op_loc, on_op_loc_u, on_op_held,
 )
@@ -56,7 +56,8 @@ SLIME_CYCLE = 3
 
 class EctofuntusScript(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
 
         # ── bone-on-loader (loc-keyed: ectofuntus owns the loc) ─────

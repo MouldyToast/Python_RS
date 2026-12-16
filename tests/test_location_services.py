@@ -1,5 +1,6 @@
 """Location service coverage without requiring a packed game cache."""
 
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -66,7 +67,7 @@ class LocationServicesTests(unittest.TestCase):
         loader = Mock(nearby_loc_keys=nearby, can_travel=lambda *args: True)
         bus = EventBus()
         script = ladders.LadderScript()
-        script.startup(bus, SimpleNamespace(loc_world=world, map_loader=loader))
+        script.startup(script_context(bus), SimpleNamespace(loc_world=world, map_loader=loader))
         return bus, script, placements
 
     def test_staircase_plugin_resolves_live_landing_through_climb_service(self):

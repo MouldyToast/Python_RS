@@ -28,7 +28,7 @@ from api.skills.production_task import (
     register as _reg_task, cancel_others, tick as _prod_tick,
 )
 from api.stats.stats import STAT_CONSTRUCTION
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (
     Inv, _get_inv, inv_add, inv_count, inv_remove, inv_send,
 )
@@ -266,7 +266,8 @@ class SailingWorkbenchPlugin(PluginScript):
         self._prior_270 = None
         self._forwarding = False
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
         definitions = server.sailing_content.workbench
         _reg_task(TASK_ATTR)

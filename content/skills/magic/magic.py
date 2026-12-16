@@ -90,7 +90,8 @@ from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
     STAT_MAGIC, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, _add_xp,
 )
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import EventBus
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (
     INV_INVENTORY, _get_inv, inv_add, inv_count, inv_has,
     inv_has_space, inv_remove,
@@ -159,7 +160,8 @@ class MagicPlugin(PluginScript):
         self._prior_270 = None
         self._forwarding = False
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         registry = getattr(server, "magic_spell_registry", None)
         runes = getattr(server, "magic_rune_manager", None)
         defs = getattr(server, "entity_defs", None)

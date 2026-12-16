@@ -1,4 +1,5 @@
 """Revision-243 item-grid routing and quantity dialogs through normal input."""
+from engine.plugin.scripts.script_context import script_context
 import unittest
 from unittest.mock import Mock, patch
 
@@ -188,7 +189,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
 
     def test_venator_configure_charges_through_registered_item_op(self):
         self.server.weapon_repo = Mock()
-        venator_bow.VenatorBowPlugin().startup(self.bus, self.server)
+        venator_bow.VenatorBowPlugin().startup(script_context(self.bus), self.server)
         bow = item_stack(venator_bow.ECHO_VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 2, "copy": 3})
         self.bank[:2] = [(venator_bow.ESSENCE, 4), bow]
         self.open()

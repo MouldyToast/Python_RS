@@ -1,4 +1,5 @@
 """Bank tutorial (664): exercise the registered input paths and real rev-243 output."""
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -57,7 +58,7 @@ class BankTutorialTests(unittest.TestCase):
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
         self.bus = EventBus()
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
         self.input = SimpleNamespace(bus=self.bus)
         self.player, self.output = self.new_player("TutorialTester")
 

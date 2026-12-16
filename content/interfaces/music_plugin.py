@@ -37,7 +37,7 @@ all handlers absorb extras with **_.
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 
@@ -48,7 +48,8 @@ MUSIC_INTERFACE = interfaces.music   # still used in the startup log line
 
 
 class MusicPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         def play(session, op, sub=-1, **_):
             if op == 1:
                 server.music._play_music_track(session, sub)

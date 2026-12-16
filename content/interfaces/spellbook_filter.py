@@ -34,7 +34,7 @@ __all__ = ["SpellbookFilterPlugin"]
 import logging
 
 from api.parsers.component_names import COMPONENT_EVENTS
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, varbits as refs_varbits
@@ -56,7 +56,8 @@ _FILTER_VARBITS = {
 
 
 class SpellbookFilterPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         loader = getattr(server, "dumps_loader", None)
         if loader is None:
             logger.warning("spellbook_filter: no dumps_loader — disabled")

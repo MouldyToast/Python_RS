@@ -8,7 +8,9 @@ from typing import Callable, NamedTuple
 
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.parsers.special_attack_definitions import load_special_attack_definitions
-from engine.events.event_bus import EventBus, PluginScript
+from engine.events.event_bus import EventBus
+from engine.module.injector import Injector
+from engine.plugin.scripts.plugin_script import PluginScript
 from server.shared.loader.plugin_script_loader import load_plugins
 
 
@@ -146,6 +148,9 @@ class SpecialAttackRegistry:
 class CombatPlugin(PluginScript):
     """Combat definitions must load successfully before players can connect."""
 
+    def __init__(self, registry: SpecialAttackRegistry):
+        self.registry = registry
+
 
 class WeaponEffectPlugin(CombatPlugin):
     items: tuple[int, ...]
@@ -155,8 +160,8 @@ class WeaponEffectPlugin(CombatPlugin):
     def effects(self) -> WeaponEffects:
         """Concrete plugins declare effects as a class attribute."""
 
-    def startup(self, bus, server):
-        server.special_attack_registry.register_effects(self.items, self.effects)
+    def startup(self, context):
+        self.registry.register_effects(self.items, self.effects)
 
 
 class SpecialAttackPlugin(CombatPlugin):
@@ -168,8 +173,8 @@ class SpecialAttackPlugin(CombatPlugin):
 
     hooks = None
 
-    def startup(self, bus, server):
-        server.special_attack_registry.register(self.special, self.hooks)
+    def startup(self, context):
+        self.registry.register(self.special, self.hooks)
 
 
 @cache
@@ -178,7 +183,9 @@ def standalone_registry():
     registry = SpecialAttackRegistry()
     services = SimpleNamespace(special_attack_registry=registry)
     bus = EventBus()
-    load_plugins(("api", "content"), bus, services, plugin_type=CombatPlugin)
+    injector = Injector()
+    injector.bind_instance(SpecialAttackRegistry, registry)
+    load_plugins(("api", "content"), bus, services, plugin_type=CombatPlugin, injector=injector)
     registry.validate()
     return registry
 

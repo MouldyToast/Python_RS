@@ -38,7 +38,7 @@ REF  Zenyte ItemSets.java, ItemSetsInterface.java,
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (Inv, get_inv, inv_send, inv_add, inv_remove,
                               inv_count, inv_has, _get_inv)
 from api.player_output.output import _send, _flush_varps
@@ -230,8 +230,9 @@ def _on_side_click(session, server, **kw):
 class ItemSetsPlugin(PluginScript):
     """Item set pack/unpack — GE clerk op5."""
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
         # Register op5 ("Sets") on all 4 GE clerks
+        bus = context.event_bus
         for npc_id in GE_CLERKS:
             on_op_npc(bus, OP_SETS, npc_id,
                       lambda session, _s=server, **kw:

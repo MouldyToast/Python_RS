@@ -11,7 +11,7 @@ ifOpenSide.
 
 import logging
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 from api.player_output.ui_api import _send_now, if_close_sub, if_open_side, mes
@@ -24,7 +24,8 @@ LOGOUT_COMBAT_TICKS = 16  # TSPS Player.LOGOUT_COMBAT_TICKS
 
 
 class LogoutTabPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         loader = getattr(server, "dumps_loader", None)
         if loader is None:
             logger.warning("logout_tab: no dumps_loader — disabled")

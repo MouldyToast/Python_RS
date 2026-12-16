@@ -1,4 +1,5 @@
 """Revision-243 bank worn panel and shared deposit-box equipment entry points."""
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -63,7 +64,7 @@ class BankEquipmentFixture:
         self.server.combat_system = SimpleNamespace(equip_ctx=self.ctx)
         self.changes = []
         self.bus.subscribe_unbound("wearpos_change", lambda **_: self.changes.append("changed"))
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
         self.player = Player(username="BankWornTester", varps=PlayerVarps(self.store))
         self.player.bank_capacity = 62

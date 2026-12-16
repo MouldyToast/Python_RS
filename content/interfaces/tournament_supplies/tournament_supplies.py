@@ -8,7 +8,7 @@ import logging
 from api.config import refs
 from engine.game.obj_type_decoder import decode_enum
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (Inv, _get_inv, get_inv, inv_add, inv_send,
                               inv_remove, INV_INVENTORY, INV_WORN,
                               INV_SIZES)
@@ -325,7 +325,10 @@ def _on_worn_preview_op(session, server, op, sub, slot):
 
 
 class TournamentSuppliesScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
+        from api.script.script_event_extensions import register_commands
+        register_commands(context, server, globals())
         # Item grid (100:4).
         on_if_button_id(bus, LIST_COMP[0], LIST_COMP[1],
                         lambda session, op=1, sub=-1, _s=server, **_:
@@ -359,13 +362,11 @@ class TournamentSuppliesScript(PluginScript):
 
 
 # Dev trigger.  Point a loc/npc op at open_supplies() to retire this.
-try:
-    from api.cheat.commands import command, _msg
+from api.cheat.cheat_handler_builder import command
+from api.player_output.output import _msg
 
-    @command("supplies", aliases=("tournament",),
-             help="Open the Tournament Supplies catalogue")
-    def cmd_supplies(session, server, args):
-        open_supplies(session, server)
-        _msg(session, "Opened Tournament Supplies.")
-except ImportError:      # pragma: no cover
-    logger.warning("tournament supplies: command registry unavailable")
+@command("supplies", aliases=("tournament",),
+         help="Open the Tournament Supplies catalogue")
+def cmd_supplies(session, server, args):
+    open_supplies(session, server)
+    _msg(session, "Opened Tournament Supplies.")

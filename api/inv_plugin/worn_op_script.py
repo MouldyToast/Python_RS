@@ -1,11 +1,12 @@
 """Default worn-item button dispatch (OpenRune WornOpScript.kt)."""
 
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from api.script.script_dsl import on_if_button_id
 
 
 class WornOpScript(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         from api.inv_plugin.combat_equipment_ops import handle_worn_click
 
         combat = server.combat_system

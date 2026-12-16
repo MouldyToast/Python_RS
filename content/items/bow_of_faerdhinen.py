@@ -3,7 +3,7 @@
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN, INACTIVE_BOW_OF_FAERDHINEN
 from content.items.crystal_weapon import CrystalWeapon
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 
 BOW = CrystalWeapon(
     name="bow of Faerdhinen",
@@ -24,7 +24,8 @@ def finish_shot(session, slot, fired_item, equip_ctx):
 
 
 class BowOfFaerdhinenPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context):
+        bus = context.event_bus
         BOW.attach(bus)
 
 

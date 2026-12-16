@@ -27,14 +27,8 @@ class PlayerInputProcess:
 
     def __init__(self, comp_names, interactions, bus, dumps_loader,
                  logout_process, players_dict=None, packet_registry=None,
-                 game=None):
-        # `game` — the owning GameServer, handed to command dispatch so
-        # ::commands see the real server (npc_world, entity_defs, ...).
-        # The input process only carries dumps_loader/interactions/bus,
-        # which made ::npc ("NPC world not loaded") and ::npcattrs fail
-        # while sym-based commands worked by coincidence. None keeps
-        # offline harnesses working (dispatch falls back to self).
-        self.game = game
+                 client_cheat_handler=None):
+        self.client_cheat_handler = client_cheat_handler
         self.comp_names = comp_names
         self._players_dict = players_dict if players_dict is not None else {}
         self.interactions = interactions
@@ -153,7 +147,7 @@ class PlayerInputProcess:
         elif name == "CLIENT_CHEAT":
             message = input_codecs.decode_client_cheat(payload)
             if message is not None and not message.autocomplete:
-                self._handle_client_cheat(session, message)
+                self.client_cheat_handler.handle(session, message)
         else:
             handler = self.packet_registry.get(opcode) if self.packet_registry is not None else None
             if handler is None:
@@ -469,9 +463,3 @@ class PlayerInputProcess:
             message.message, message.colour, message.effect, message.pattern)
         logger.info("[%s] public chat: %r (type=%s colour=%s effect=%s)",
                     session.username, message.message, message.type, message.colour, message.effect)
-
-    def _handle_client_cheat(self, session, message):
-        cmd = message.command.strip()
-        logger.info(f"[{session.username}] ::{cmd}")
-        from api.cheat.commands import dispatch
-        dispatch(session, self.game or self, cmd)

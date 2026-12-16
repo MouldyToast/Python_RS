@@ -1,4 +1,5 @@
 """Revision-243 bank fillers, via the actual button/count-dialog dispatchers."""
+from engine.plugin.scripts.script_context import script_context
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,7 +68,7 @@ class BankFillerTests(unittest.TestCase):
         script_dsl.init_resolver(self.loader, None)
         self.bus = EventBus()
         self.server = SimpleNamespace(**vars(self.__class__.server), bus=self.bus)
-        bank.BankOpenScript().startup(self.bus, self.server)
+        bank.BankOpenScript().startup(script_context(self.bus), self.server)
         self.input = SimpleNamespace(bus=self.bus)
         self.player = Player(username="FillerTester", varps=PlayerVarps(self.store))
         self.player.bank_capacity = 62

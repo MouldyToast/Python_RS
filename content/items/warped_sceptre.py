@@ -14,7 +14,7 @@ from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, refunds_fit, restricted, take_plain,
 )
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
@@ -197,7 +197,8 @@ class WarpedSceptre(PoweredStaff):
 
 
 class WarpedSceptrePlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         sceptre = WarpedSceptre(server)
         for obj_id in sceptre.item_ids:
             server.weapon_repo.register(obj_id, sceptre)

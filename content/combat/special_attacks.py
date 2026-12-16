@@ -14,6 +14,6 @@ class LegacySpecialPlugin(CombatPlugin):
     accepts = None
     hooks = None
 
-    def startup(self, bus, server):
-        server.special_attack_registry.register_legacy(
+    def startup(self, context):
+        self.registry.register_legacy(
             self.name, self.attack, self.accepts, self.hooks)

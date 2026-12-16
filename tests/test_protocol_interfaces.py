@@ -1,4 +1,5 @@
 """Synthetic 243 fixtures from RsProt e780c51 IfOpenSub/IfSetEventsV2 encoders."""
+from engine.plugin.scripts.script_context import script_context
 from pathlib import Path
 import json
 import subprocess
@@ -83,7 +84,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
         bus = EventBus()
         game = SimpleNamespace(bus=bus, dumps_loader=dumps)
-        SettingsPlugin().startup(bus, game)
+        SettingsPlugin().startup(script_context(bus), game)
         store = VarbitStore()
         store.defs = dumps.varbit_defs
         session = self.session

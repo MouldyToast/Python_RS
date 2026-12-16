@@ -35,7 +35,7 @@ from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _send, _send_player_spotanim)
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_if_subop, on_op_held
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
 from engine.game.teleport import standard_teleport
@@ -156,7 +156,8 @@ def is_wearing_cape(session, skill_name):
 
 class SkillcapePlugin(PluginScript):
 
-    def startup(self, bus, server):
+    def startup(self, context, server):
+        bus = context.event_bus
         self.server = server
 
         # ── Active perks: (skill_name, op, handler) ─────────

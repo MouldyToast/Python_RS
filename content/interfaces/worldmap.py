@@ -86,7 +86,7 @@ would need a RuneLite-side change. This is the native mechanism.
 import logging
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
+from engine.plugin.scripts.plugin_script import PluginScript
 from engine.game.movement import telejump
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
@@ -251,9 +251,10 @@ def _current_orb_interface(session):
 # ── Handlers ─────────────────────────────────────────────────────────
 
 class WorldMapPlugin(PluginScript):
-    def startup(self, bus, server):
+    def startup(self, context, server):
 
         # --- orb (160:55, and the minimised variant 895:53) ---------
+        bus = context.event_bus
         def orb_click(session, op, sub=-1, **_):
             _synth_sound(session, SYNTH_WORLDMAP_CLICK)
             if op == 4:
