@@ -171,7 +171,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.open()
         handler = Mock()
         for obj, op in ((PLACEHOLDER[0], 9), (SHARK[0], 11), (SHARK[0], 2)):
-            self.bus.subscribe(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_key(obj, op), handler)
+            self.bus.subscribe_keyed(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_long_key(obj, op), handler)
         self.click(GRID, 9, 0)
         self.assertEqual(self.bank[0], SHARK)
         self.assertIsNone(self.bank[1])

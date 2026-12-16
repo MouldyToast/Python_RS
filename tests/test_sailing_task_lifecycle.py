@@ -402,8 +402,8 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.slot().taken, 1)
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.choice.assert_not_called()
-        self.assertFalse(bus.contains("loc_op2", 1235))
-        self.assertFalse(bus.contains("loc_op3", 1235))
+        self.assertFalse(bus.keyed.contains("loc_op2", 1235))
+        self.assertFalse(bus.keyed.contains("loc_op3", 1235))
 
     def test_invalid_last_falls_back_to_choice_and_any_excludes_wrong_port_and_exhausted(self):
         third = replace(self.other, task_id=12, cargo_port=31)

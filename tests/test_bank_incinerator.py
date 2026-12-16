@@ -90,7 +90,7 @@ class BankIncineratorTests(unittest.TestCase):
         self.output.clear()
 
     def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def drag(self, slot):
@@ -114,7 +114,7 @@ class BankIncineratorTests(unittest.TestCase):
             self.backpack.size - 1, IfEvent.Op1 | IfEvent.Op9 | IfEvent.Op10 |
             IfEvent.Depth1 | IfEvent.DragTarget)
         self.assertEqual(self.open_output[self.open_output.index(expected) - 1], worn_grant)
-        self.assertFalse(self.bus.contains("if_drag", EventBus.compose_key(
+        self.assertFalse(self.bus.keyed.contains("if_drag", EventBus.compose_long_key(
             (GRID[0] << 16) | GRID[1], (TARGET[0] << 16) | TARGET[1])))
         self.drag(0)
         self.assert_contents([COINS])

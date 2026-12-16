@@ -6,7 +6,7 @@ class EngineQueueCache:
         self._defaults = {}
 
     def add_labelled(self, queue_type, label, loader=None):
-        self._labelled[queue_type, label] = loader
+        self._labelled[(queue_type << 32) | label] = loader
 
     def add_default(self, queue_type, loader=None):
         self._defaults[queue_type] = loader
@@ -14,7 +14,7 @@ class EngineQueueCache:
     def has_script(self, queue_type, label=None):
         if label is None:
             return queue_type in self._defaults
-        return (queue_type, label) in self._labelled
+        return ((queue_type << 32) | label) in self._labelled
 
     def has_label_script(self, queue):
         return self.has_script(queue.type, queue.label)

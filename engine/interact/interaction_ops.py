@@ -8,19 +8,19 @@ def resolve_npc_op_event(bus, npc_type_id, op, op_text):
     if bus is None:
         return None, None
     ev = f"npc_op{op}"
-    if bus.contains(ev, npc_type_id):
+    if bus.keyed.contains(ev, npc_type_id):
         return ev, npc_type_id
     ev_text = f"npc_op{op}_text"
     text_key = hash(op_text.lower())
-    if bus.contains(ev_text, text_key):
+    if bus.keyed.contains(ev_text, text_key):
         return ev_text, text_key
-    if op_text.lower() == "attack" and bus.contains("npc_op2_default", -1):
+    if op_text.lower() == "attack" and bus.keyed.contains("npc_op2_default", -1):
         return "npc_op2_default", -1
     return None, None
 
 
 def npc_approach_event(bus, op_event):
-    if op_event == "npc_op2_default" and bus.contains("npc_ap2_default", -1):
+    if op_event == "npc_op2_default" and bus.keyed.contains("npc_ap2_default", -1):
         return "npc_ap2_default"
     return None
 

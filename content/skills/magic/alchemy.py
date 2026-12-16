@@ -158,12 +158,12 @@ class AlchemyPlugin(PluginScript):
                                f"{alch.spell_obj!r} — skipped")
                 continue
             self.resolved[alch.key] = (alch, spell)
-            key = EventBus.compose_key(spell.component, inv_items_packed)
+            key = EventBus.compose_long_key(spell.component, inv_items_packed)
 
             def handler(session, alch=alch, spell=spell, **kw):
                 self._op_alchemy(session, spell, alch, **kw)
 
-            bus.subscribe("if_button_t", key, handler)
+            bus.subscribe_keyed("if_button_t", key, handler)
 
         if self.resolved:
             bus.subscribe_unbound("player_tick", self._process_queue)

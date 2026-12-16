@@ -94,8 +94,8 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                         visible = self.transforms[parent][2][state]
                         for click in (parent, visible):
                             with self.subTest(parent=parent, carrying=state, clicked=click):
-                                self.assertTrue(bus.contains("loc_op1", visible))
-                                self.assertTrue(bus.contains("loc_op2", visible))
+                                self.assertTrue(bus.keyed.contains("loc_op1", visible))
+                                self.assertTrue(bus.keyed.contains("loc_op2", visible))
                                 bits = {refs.varbits.sailing_carrying_cargo: state,
                                         hotspot_varbit(2, hotspot.index): option}
                                 session.varps.get_varbit.side_effect = lambda key: bits.get(key, 0)
@@ -158,7 +158,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         self.assertEqual(len(docks), 30)
         self.assertEqual(len(self.ledger_ids), 2)
         for loc in self.ledger_ids:
-            self.assertTrue(bus.contains("loc_op1", loc))
+            self.assertTrue(bus.keyed.contains("loc_op1", loc))
         # Each configured dock's placed parent shares the two visible IDs.
         world = LocWorld(Mock(), self.locs)
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
@@ -181,7 +181,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                     state if key == refs.varbits.sailing_carrying_cargo else 0)
                 worn[tasks.CARGO_WORN_SLOT] = (700, 1) if state else None
                 for op in (1, 2, 3):
-                    self.assertEqual(bus.contains(f"loc_op{op}", visible), op == 1 or state == 0)
+                    self.assertEqual(bus.keyed.contains(f"loc_op{op}", visible), op == 1 or state == 0)
                     if state and op != 1:
                         continue
                     for click in (parent, visible):

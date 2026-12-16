@@ -49,7 +49,7 @@ class TransitionScript(PluginScript):
         def route(session, target, route):
             slot = target["op"]
             if ((target["id"], slot) not in registered
-                    or bus.contains(f"loc_op{slot}", target["id"])):
+                    or bus.keyed.contains(f"loc_op{slot}", target["id"])):
                 return
             entry = catalog.entry_for(target, slot, session.cur_level)
             if entry is not None and "approach" in entry:

@@ -63,4 +63,4 @@ class BossContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(registry.lookup(npc_id).source, f"content.bosses.{name}.spec")
 
         for event, key in (("loc_op1", 1816), ("npc_op1", 8059), ("loc_op2", 46242)):
-            self.assertTrue(bus.contains(event, key), (event, key))
+            self.assertTrue(bus.keyed.contains(event, key), (event, key))

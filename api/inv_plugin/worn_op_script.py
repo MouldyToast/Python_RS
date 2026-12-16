@@ -37,7 +37,7 @@ class WornOpScript(PluginScript):
     def startup(self, context):
         for slot, (iface, child) in self.mapped_components().items():
             on_if_button_id(context.event_bus, iface, child, partial(self.op_worn_button, slot))
-            context.event_bus.subscribe("if_overlay_subop", (iface << 16) | child,
+            context.event_bus.subscribe_keyed("if_overlay_subop", (iface << 16) | child,
                                         partial(self.op_worn_sub_op, slot))
 
     def op_worn_button(self, slot, session, op, **_):

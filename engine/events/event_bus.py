@@ -1,123 +1,84 @@
-"""Keyed and unbound event dispatch.
+"""Dispatch through the world's unbound, keyed and suspending event maps."""
+from types import GeneratorType
 
-The EventBus stores two parallel maps:
-  _unbound: event_type → [handler, ...]   (broadcast, all fire)
-  _keyed:   (event_type, int_key) → handler (one handler per key)
-
-OpenRune has three maps (Unbound, Keyed, Suspend) but the Keyed/Suspend
-split only exists because Kotlin coroutines need a different type
-signature.  In Python, sync and async callables are both first-class,
-so we collapse to two maps.
-
-Event types are short string tags ("npc_op1", "if_button", etc.)
-instead of Java class identity.  The (string, int) pair is globally
-unique by construction, same as OpenRune's (Class, Long) pair.
-
-GameServer creates a shared PluginClasspathScan, binds modules before NPC data
-resolution and starts injected scripts after services are ready.
-"""
-
-import logging
-
-logger = logging.getLogger("rsprox.events")
-
-__all__ = ["EventBus"]
+from engine.events.event import KeyedEvent, SuspendEvent, UnboundEvent
+from engine.events.event_id_map import KeyedEventMap, SuspendEventMap
+from engine.events.event_map import UnboundEventMap
 
 
 class EventBus:
-    """Keyed event dispatch table.
+    def __init__(self, unbound=None, keyed=None, suspend=None):
+        self.unbound = UnboundEventMap() if unbound is None else unbound
+        self.keyed = KeyedEventMap() if keyed is None else keyed
+        self.suspend = SuspendEventMap() if suspend is None else suspend
 
-    Two dispatch modes:
-      publish_unbound(event_type, **kw)  — fires ALL subscribers
-      publish(event_type, key, **kw)     — fires the ONE keyed handler
+    def subscribe_unbound(self, event_type, action):
+        self.unbound.add(event_type, action)
 
-    OpenRune source: engine/events/src/main/kotlin/org/rsmod/events/EventBus.kt
-    """
-
-    __slots__ = ("_unbound", "_keyed")
-
-    def __init__(self):
-        # {event_type_str: [handler, ...]}
-        self._unbound = {}
-        # {(event_type_str, int_key): handler}
-        self._keyed = {}
-
-    # ── unbound (broadcast, all subscribers fire) ──────────────
-
-    def subscribe_unbound(self, event_type, handler):
-        """Register a handler that fires for ALL events of this type.
-        OpenRune: eventBus.subscribeUnbound(T::class.java, action)"""
-        self._unbound.setdefault(event_type, []).append(handler)
-
-    def publish_unbound(self, event_type, **kwargs):
-        """Fire all unbound handlers for this event type.
-        OpenRune: eventBus.publish(event: UnboundEvent)
-        Returns True if at least one handler fired."""
-        handlers = self._unbound.get(event_type)
-        if not handlers:
+    def publish_unbound(self, event_type, *args, **kwargs):
+        actions = self.unbound.get(event_type)
+        if actions is None:
             return False
-        for h in handlers:
-            h(**kwargs)
+        for action in actions:
+            action(*args, **kwargs)
         return True
 
-    # ── keyed (single handler per key) ─────────────────────────
+    def publish_if_heard(self, event_type, create):
+        if event_type in self.unbound:
+            self.publish(create())
 
-    def subscribe(self, event_type, key, handler):
-        """Register the single handler for (event_type, key).
-        OpenRune: eventBus.subscribeKeyed(T::class.java, id, action)
-        Raises ValueError on duplicate — matches OpenRune's error()."""
-        slot = (event_type, int(key))
-        if slot in self._keyed:
-            raise ValueError(
-                f"Event already registered: type={event_type!r}, "
-                f"key={key}")
-        self._keyed[slot] = handler
+    def subscribe_keyed(self, event_type, key, action):
+        if self.keyed.put_if_absent(event_type, key, action) is not None:
+            raise ValueError(f"Event already registered: type={event_type!r}, key={key}")
 
-    def subscribe_if_absent(self, event_type, key, handler):
-        """Register only if the slot is empty (setdefault semantics).
-        Used by auto-generated handlers — manual entries win."""
-        slot = (event_type, int(key))
-        if slot not in self._keyed:
-            self._keyed[slot] = handler
+    def subscribe_if_absent(self, event_type, key, action):
+        return self.keyed.put_if_absent(event_type, key, action) is None
+
+    def publish(self, event_type, key=None, **kwargs):
+        if isinstance(event_type, UnboundEvent):
+            return self.publish_unbound(type(event_type), event_type)
+        if isinstance(event_type, KeyedEvent):
+            action = self.keyed.get(type(event_type), event_type.id)
+            if action is None:
+                return False
+            action(event_type)
             return True
-        return False
 
-    def publish(self, event_type, key, **kwargs):
-        """Fire the keyed handler for (event_type, key).
-        OpenRune: eventBus.publish(event: KeyedEvent)
-        Returns True if a handler was found and called."""
-        handler = self._keyed.get((event_type, int(key)))
-        if handler is None:
+        # Existing tag-based scripts still supply the payload as keyword arguments.
+        action = self.keyed.get(event_type, key)
+        if action is None:
             return False
-        handler(**kwargs)
+        action(**kwargs)
         return True
 
     def publish_claimable(self, event_type, key, **kwargs):
-        """Dispatch an opt-in handler that explicitly claims this input."""
-        handler = self._keyed.get((event_type, int(key)))
-        return bool(handler(**kwargs)) if handler is not None else False
+        action = self.keyed.get(event_type, key)
+        return bool(action(**kwargs)) if action is not None else False
+
+    def subscribe_suspend(self, event_type, key, action):
+        if self.suspend.put_if_absent(event_type, key, action) is not None:
+            raise ValueError(f"Event already registered: type={event_type!r}, key={key}")
+
+    def publish_suspend(self, receiver, event: SuspendEvent):
+        action = self.suspend.get(type(event), event.id)
+        if action is None:
+            return False
+        result = action(receiver, event)
+        if isinstance(result, GeneratorType):
+            yield from result
+        return True
 
     def contains(self, event_type, key):
-        """Check if a handler is registered for (event_type, key).
-        OpenRune: eventBus.contains(T::class.java, key)"""
-        return (event_type, int(key)) in self._keyed
+        return self.suspend.contains(event_type, key)
 
-    # ── composite keys ─────────────────────────────────────────
+    def remove_by_loader(self, loader):
+        return sum(events.remove_by_loader(loader)
+                   for events in (self.unbound, self.keyed, self.suspend))
 
     @staticmethod
-    def compose_key(high, low):
-        """Pack two 32-bit IDs into a single 64-bit key.
-        OpenRune: EventBus.composeLongKey(high: Int, low: Int): Long
-        Used for compound event keys like (npc_type, component)."""
-        return (int(high) << 32) | (int(low) & 0xFFFFFFFF)
-
-    # ── diagnostics ────────────────────────────────────────────
+    def compose_long_key(high, low):
+        # Kotlin promotes signed Ints to Long before the bitwise OR.
+        return (int(high) << 32) | int(low)
 
     def stats(self):
-        """Return (unbound_count, keyed_count) for logging."""
-        ub = sum(len(v) for v in self._unbound.values())
-        return ub, len(self._keyed)
-
-    def keyed_types(self):
-        """Return set of event_type strings that have keyed handlers."""
-        return {et for et, _ in self._keyed}
+        return len(self.unbound), len(self.keyed)

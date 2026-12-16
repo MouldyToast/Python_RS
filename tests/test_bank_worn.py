@@ -88,7 +88,7 @@ class BankEquipmentFixture:
         _flush_varps(self.player)
 
     def click(self, component, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (component[0] << 16) | component[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (component[0] << 16) | component[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *component, op, sub)
 
 
@@ -104,7 +104,7 @@ class BankWornTests(BankEquipmentFixture, unittest.TestCase):
         self.worn[3] = SWORD
         self.open()
         self.assertIn(self.bonus_packet(), self.output)
-        self.assertFalse(self.bus.contains("if_button", (12 << 16) | 107))
+        self.assertFalse(self.bus.keyed.contains("if_button", (12 << 16) | 107))
         text_packets = [packet for packet in self.output if packet[0] == set_text(12, 0, "")[0]]
         self.assertEqual(len(text_packets), 19)  # capacity plus 18 bonuses
 

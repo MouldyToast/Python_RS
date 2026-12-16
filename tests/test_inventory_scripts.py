@@ -41,8 +41,8 @@ class InventoryScriptsTest(unittest.TestCase):
         for service in (HeldInteractions, WornInteractions):
             self.assertIsNot(self.world.get(service), other.get(service))
         handler, foreign = Mock(), Mock()
-        self.bus.subscribe("held_op2", 1323, handler)
-        other.get(EventBus).subscribe("held_op2", 1323, foreign)
+        self.bus.subscribe_keyed("held_op2", 1323, handler)
+        other.get(EventBus).subscribe_keyed("held_op2", 1323, foreign)
         self.inputs._handle_if_button(self.player, 149, 0, 3, 0)
         handler.assert_called_once_with(session=self.player, slot=0, obj_id=1323, op=2)
         foreign.assert_not_called()
@@ -54,8 +54,8 @@ class InventoryScriptsTest(unittest.TestCase):
     def test_delayed_actions_resend_both_inventories_without_mutation(self):
         delay(self.player, 2)
         handler = Mock()
-        self.bus.subscribe("held_op1", 1323, handler)
-        self.bus.subscribe("worn_op1", 1323, handler)
+        self.bus.subscribe_keyed("held_op1", 1323, handler)
+        self.bus.subscribe_keyed("worn_op1", 1323, handler)
         self.inputs._handle_if_button(self.player, 149, 0, 2, 0)
         self.inputs._handle_if_button(self.player, 387, 18, 1)
         self.inputs._handle_if_buttond(self.player, dict(
@@ -76,7 +76,7 @@ class InventoryScriptsTest(unittest.TestCase):
 
     def test_worn_submenu_uses_live_slot_and_zero_based_index(self):
         handler = Mock()
-        self.bus.subscribe("worn_subop", 1323, handler)
+        self.bus.subscribe_keyed("worn_subop", 1323, handler)
         info = dict(interface_id=387, component_id=18, sub=-1, obj=1323, op=2, subop=0)
         self.inputs._handle_if_subop(self.player, dict(info, obj=995))
         self.resend.assert_called_once_with(self.player, 94, self.player.worn)

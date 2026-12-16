@@ -152,7 +152,7 @@ class AccursedSceptreTests(unittest.TestCase):
         player = self.player
         inv = _get_inv(player)
         inv[:2] = [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)]
-        key = EventBus.compose_key(sceptre.ACCURSED_U, sceptre.ETHER)
+        key = EventBus.compose_long_key(sceptre.ACCURSED_U, sceptre.ETHER)
         module = "content.items.accursed_sceptre."
         with (patch(module + "inv_send"), patch(module + "mes"),
               patch(module + "count_dialog") as prompt, patch(module + "_confirm_destroy") as confirm,

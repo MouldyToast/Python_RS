@@ -92,7 +92,7 @@ class BankTabsReorderTests(unittest.TestCase):
         self.output.clear()
 
     def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def flush(self):
@@ -100,8 +100,8 @@ class BankTabsReorderTests(unittest.TestCase):
         self.output.clear()
 
     def drag(self, src, dst, source, target, obj=-1, target_obj=-1):
-        key = EventBus.compose_key((src[0] << 16) | src[1], (dst[0] << 16) | dst[1])
-        self.assertTrue(self.bus.contains("if_drag", key))
+        key = EventBus.compose_long_key((src[0] << 16) | src[1], (dst[0] << 16) | dst[1])
+        self.assertTrue(self.bus.keyed.contains("if_drag", key))
         PlayerInputProcess._handle_if_buttond(self.input, self.player, dict(
             sel_interface=src[0], sel_component=src[1], sel_sub=source, sel_obj=obj,
             tgt_interface=dst[0], tgt_component=dst[1], tgt_sub=target, tgt_obj=target_obj))

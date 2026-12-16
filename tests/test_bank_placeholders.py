@@ -91,7 +91,7 @@ class BankPlaceholderTests(unittest.TestCase):
         self.output.clear()
 
     def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def resume(self, count):

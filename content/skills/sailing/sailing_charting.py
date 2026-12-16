@@ -564,9 +564,9 @@ def register_charting(bus, server):
     # ── Captain's log item clicks (inventory held ops) ────────────
     # held_op3 (iop3 = "View-charts") on sailing_log
     log, = tables.tools_by_slot[ChartToolSlot.LOG].items
-    bus.subscribe("held_op3", log, _on_log_iop3)
+    bus.subscribe_keyed("held_op3", log, _on_log_iop3)
     # held_op4 (iop4 = "View-tasks") on sailing_log
-    bus.subscribe("held_op4", log, _on_log_iop4)
+    bus.subscribe_keyed("held_op4", log, _on_log_iop4)
 
     # ── Captain's log tab switching (935:7) ───────────────────────
     on_if_button_id(bus, IF_SAILING_LOG, COMP_MENU_FRAME[1],
@@ -607,7 +607,7 @@ def register_charting(bus, server):
     # weather troll (15154).
     npc_handler = partial(_on_chart_npc_click, tables=tables)
     for npc_id in tables.charts_by_npc:
-        bus.subscribe("npc_op1", npc_id, npc_handler)
+        bus.subscribe_keyed("npc_op1", npc_id, npc_handler)
 
     loc_count = len(tables.charts_by_loc) - skipped
     npc_count = len(tables.charts_by_npc)

@@ -92,9 +92,9 @@ class InteractionDispatcher:
                 from engine.events.event_bus import EventBus
                 handled = self.bus.publish(
                     "npc_t_specific",
-                    EventBus.compose_key(npc.type_id, packed_component),
+                    EventBus.compose_long_key(npc.type_id, packed_component),
                     session=session, npc=npc, info=info)
-                if not handled and self.bus.contains("npc_ap_t", packed_component):
+                if not handled and self.bus.keyed.contains("npc_ap_t", packed_component):
                     self._approach_npc_component(session, npc, info)
                     return True
                 if not handled:
@@ -202,7 +202,7 @@ class InteractionDispatcher:
         cancel(session)
         # A dedicated component operation can override a spellbook combat
         # classification. Both use the approach range and line-of-sight gate.
-        event = "npc_t" if self.bus.contains("npc_t", info["component"]) else "npc_ap_t"
+        event = "npc_t" if self.bus.keyed.contains("npc_t", info["component"]) else "npc_ap_t"
         session.interaction = InteractionState(
             kind="npc", op="t", bus_event=event, bus_key=info["component"],
             bus_kwargs={"npc": npc, "info": info}, target_npc=npc, is_pathing=True,
@@ -453,9 +453,9 @@ class InteractionDispatcher:
         bus_event = None
         bus_key = None
         if self.bus is not None and op == "t":
-            if self.bus.contains("loc_u", info["id"]):
+            if self.bus.keyed.contains("loc_u", info["id"]):
                 bus_event, bus_key = "loc_u", info["id"]
-            elif self.bus.contains("loc_u_obj", info["obj"]):
+            elif self.bus.keyed.contains("loc_u_obj", info["obj"]):
                 bus_event, bus_key = "loc_u_obj", info["obj"]
             else:
                 self.bus.subscribe_if_absent(
@@ -466,19 +466,19 @@ class InteractionDispatcher:
                 bus_event, bus_key = "loc_u_default", 0
         elif self.bus is not None:
             event = f"{kind}_op{op}"
-            if self.bus.contains(event, info["id"]):
+            if self.bus.keyed.contains(event, info["id"]):
                 bus_event, bus_key = event, info["id"]
-            elif kind == "loc" and self.bus.contains(f"loc_transition_op{op}", info["id"]):
+            elif kind == "loc" and self.bus.keyed.contains(f"loc_transition_op{op}", info["id"]):
                 bus_event, bus_key = f"loc_transition_op{op}", info["id"]
             elif kind == "obj":
                 # A nonstandard Take option (e.g. giant bones op4) has the
                 # same default as op3. Never treat Bury on op3 as Take.
-                if op_text.lower() == "take" and self.bus.contains("obj_op3_default", -1):
+                if op_text.lower() == "take" and self.bus.keyed.contains("obj_op3_default", -1):
                     bus_event, bus_key = "obj_op3_default", -1
             else:
                 text_event = f"{kind}_op{op}_text"
                 text_key = hash(op_text.lower())
-                if self.bus.contains(text_event, text_key):
+                if self.bus.keyed.contains(text_event, text_key):
                     bus_event, bus_key = text_event, text_key
         if bus_event is not None:
             target_is_present = None

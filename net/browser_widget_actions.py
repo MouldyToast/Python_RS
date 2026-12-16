@@ -46,10 +46,10 @@ class BrowserWidgetActions(InterfaceState):
             return False
         group, child = unpack_combined(uid)
         if (group, child) == (593, 48):
-            return self.contains_overlay(group) and op == 1 and slot == -1 and bus.contains("if_button", uid)
+            return self.contains_overlay(group) and op == 1 and slot == -1 and bus.keyed.contains("if_button", uid)
         if (group, child) == components.settings_side_settings_open:
-            return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
-        if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
+            return self.is_open(group) and slot == -1 and op == 1 and bus.keyed.contains("if_button", uid)
+        if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.keyed.contains("if_button", uid):
             return False
         mask = self.events.get(group, {}).get((uid, slot))
         if mask is None and (group, child) == components.settings_close:

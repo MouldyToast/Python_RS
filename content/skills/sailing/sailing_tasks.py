@@ -1200,7 +1200,7 @@ def register_tasks(bus, server):
     # Noticeboard loc clicks
     noticeboard_handler = partial(_on_noticeboard_click, tables=tables)
     for loc_id in _DOCK_BY_NOTICEBOARD:
-        bus.subscribe("loc_op1", loc_id, noticeboard_handler)
+        bus.subscribe_keyed("loc_op1", loc_id, noticeboard_handler)
 
     # Task list clicks: if_button 941:3
     on_if_button_id(bus, IF_NOTICEBOARD, COMP_NOTICEBOARD_LIST[1],
@@ -1211,7 +1211,7 @@ def register_tasks(bus, server):
     for loc_id in sorted(server.sailing_content.ledger_loc_ids):
         for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
             if operation in ("Take-cargo", "Take-last-cargo", "Take-any-cargo", "Deposit-cargo"):
-                bus.subscribe(f"loc_op{op}", loc_id,
+                bus.subscribe_keyed(f"loc_op{op}", loc_id,
                               partial(_on_ledger_click, server=server, operation=operation))
 
     bus.subscribe_unbound("dialog_close", _close_courier_action)

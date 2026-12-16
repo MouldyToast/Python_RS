@@ -98,7 +98,7 @@ class BankFillerTests(unittest.TestCase):
         self.output.clear()
 
     def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
         PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def select(self, mode):
@@ -216,7 +216,7 @@ class BankFillerTests(unittest.TestCase):
         self.seed([FILLER, SHARK, COINS], [1, 1], selected=2)
         callback = Mock()
         for op in range(1, 12):
-            self.bus.subscribe(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_key(FILLER[0], op), callback)
+            self.bus.subscribe_keyed(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_long_key(FILLER[0], op), callback)
         for op in (1, 2, 3, 4, 5, 6, 9, 10):
             self.click(GRID, op=op, sub=0)
             self.assertEqual(self.output, [])

@@ -61,8 +61,8 @@ class ToaPartyListScript(PluginScript):
 
     def startup(self, context):
         bus = context.event_bus
-        bus.subscribe("loc_op1", LOC_GROUPING_OBELISK, self.open_party_list)
-        bus.subscribe("if_button", (PRESET_CLICK_COMP[0] << 16) | PRESET_CLICK_COMP[1],
+        bus.subscribe_keyed("loc_op1", LOC_GROUPING_OBELISK, self.open_party_list)
+        bus.subscribe_keyed("if_button", (PRESET_CLICK_COMP[0] << 16) | PRESET_CLICK_COMP[1],
                       self.on_preset_slot_button)
         on_player_login(bus, self.on_login)
         on_player_logout(bus, self.on_logout)

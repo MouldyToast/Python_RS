@@ -56,6 +56,14 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(load_plugins("api", bus, server, injector=injector), 14)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
+        follower = (387 << 16) | 7
+        self.assertFalse(bus.keyed.contains("if_button", follower))
+        with patch("content.pets.pet.call_follower") as call:
+            self.assertEqual(load_plugins("content.pets", bus, server), 1)
+            player = object()
+            self.assertTrue(bus.publish("if_button", follower, session=player, op=1))
+            call.assert_called_once_with(player, server)
+
         for comp in (
             components.combat_interface_retaliate,
             components.emote_contents,
@@ -103,7 +111,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             tournament_supplies.COMP_LOADOUT_APPLY,
         ):
             with self.subTest(component=comp):
-                self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+                self.assertTrue(bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
 
         for source, target in (
             (bank_item_ops.COMP_BANK_ITEMS, bank_tabs.COMP_BANK_TABS),
@@ -113,9 +121,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             (bank_worn.COMP_SIDE_WORNOPS, bank_worn.COMP_SIDE_WORNOPS),
             (deposit_box.COMP_BOX_INVENTORY, deposit_box.COMP_BOX_INVENTORY),
         ):
-            key = EventBus.compose_key((source[0] << 16) | source[1],
+            key = EventBus.compose_long_key((source[0] << 16) | source[1],
                                        (target[0] << 16) | target[1])
-            self.assertTrue(bus.contains("if_drag", key))
+            self.assertTrue(bus.keyed.contains("if_drag", key))
 
         self.assertIn(bank_tutorial.IFACE_SCREENHIGHLIGHT, PAUSEBUTTON_HANDLERS)
 

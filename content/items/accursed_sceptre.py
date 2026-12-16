@@ -285,7 +285,7 @@ class AccursedSceptrePlugin(PluginScript):
         for obj_id in BUILT_IN.keys() | BUILT_IN.values():
             server.weapon_repo.register(obj_id, sceptre)
         for obj_id in SWAP:
-            bus.subscribe("can_equip", obj_id, sceptre.can_equip)
+            bus.subscribe_keyed("can_equip", obj_id, sceptre.can_equip)
             on_op_held_u(bus, obj_id, ETHER, sceptre.charge_sceptre)
             on_op_held(bus, 4, obj_id, sceptre.swap)
             on_op_worn(bus, 3, obj_id, sceptre.swap)

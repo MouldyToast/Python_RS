@@ -67,7 +67,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             args = dict(session=session, npc=npc, info=info, interaction=interaction, tick=22)
             self.assertTrue(bus.publish("npc_op2_default", -1, **args))
             attack.assert_called_once_with(**args)
-            self.assertTrue(bus.contains("npc_ap2_default", -1))
+            self.assertTrue(bus.keyed.contains("npc_ap2_default", -1))
             self.assertTrue(bus.publish("obj_op3_default", -1, session=session, info=info,
                                         interaction=interaction, tick=22))
             take.assert_called_once_with(session=session, info=info, interaction=interaction, tick=22)

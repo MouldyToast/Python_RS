@@ -20,3 +20,7 @@ def register_commands(context, server, namespace):
         builder = getattr(fn, "cheat_builder", None)
         if isinstance(builder, CheatHandlerBuilder):
             on_command(context, builder.build(fn, server))
+
+
+def on_protected_event(context, event_type, key, action):
+    context.event_bus.subscribe_suspend(event_type, key, action)

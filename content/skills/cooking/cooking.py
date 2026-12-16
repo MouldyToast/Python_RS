@@ -225,7 +225,7 @@ class CookingPlugin(SkillPlugin):
         # plugin's own table keys, so EventBus's duplicate check can
         # only trip on a genuine double-claim.
         for raw_id in self._nodes:
-            bus.subscribe("loc_u_obj", raw_id, self._on_use)
+            bus.subscribe_keyed("loc_u_obj", raw_id, self._on_use)
         bus.subscribe_unbound("player_tick", self._production_tick)
 
         from api.skills.production_task import register

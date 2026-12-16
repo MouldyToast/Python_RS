@@ -226,7 +226,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.assertIs(self.queue_take(4), obj)
         self.assertEqual(self.session.interaction.bus_event, "obj_op3_default")
         specific = Mock()
-        self.dispatcher.bus.subscribe("obj_op4", 42, specific)
+        self.dispatcher.bus.subscribe_keyed("obj_op4", 42, specific)
         self.queue_take(4)
         self.process()
         specific.assert_called_once()

@@ -52,10 +52,10 @@ class LocTransitionTests(unittest.TestCase):
         move.assert_called_once_with(session, 3154, 3924, 0)
 
     def test_authored_op_is_registered_without_a_dump_label(self):
-        self.assertTrue(self.bus.contains("loc_transition_op1", 12743))
+        self.assertTrue(self.bus.keyed.contains("loc_transition_op1", 12743))
 
     def test_multiloc_route_uses_the_recorded_cache_state(self):
-        self.assertTrue(self.bus.contains("loc_transition_op1", 12744))
+        self.assertTrue(self.bus.keyed.contains("loc_transition_op1", 12744))
         entry = next(row for key, row in self.catalog.placed.items() if key[0] == 12743)
         loc = {"id": 12744, "base_id": 12743, "x": entry["x"], "z": entry["y"]}
         self.assertIs(self.catalog.entry_for(loc, 1, entry["z"]), entry)

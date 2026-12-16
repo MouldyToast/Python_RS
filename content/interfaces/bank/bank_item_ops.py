@@ -235,7 +235,7 @@ def on_main_op(session, server, op, sub):
 
     bus = getattr(server, "bus", None)
     if bus is not None and bus.publish(
-            BANK_ITEM_OP_EVENT, EventBus.compose_key(entry[0], op),
+            BANK_ITEM_OP_EVENT, EventBus.compose_long_key(entry[0], op),
             session=session, bank=bank, slot=sub, item=entry):
         return
 

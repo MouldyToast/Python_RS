@@ -275,7 +275,7 @@ class MagicPlugin(PluginScript):
                            f"{what} skipped")
             return False
         try:
-            bus.subscribe("if_button", component, handler)
+            bus.subscribe_keyed("if_button", component, handler)
         except ValueError:
             logger.warning(f"magic: component {component >> 16}:"
                            f"{component & 0xFFFF} taken by another "
@@ -286,13 +286,13 @@ class MagicPlugin(PluginScript):
 
     def _bind_t(self, bus, sel_component, tgt_packed, handler, what):
         """if_button_t (spell-on-item) subscribe with the same guard."""
-        key = EventBus.compose_key(sel_component, tgt_packed)
+        key = EventBus.compose_long_key(sel_component, tgt_packed)
         if key in self._bound_t:
             logger.warning(f"magic: spell-on-item key for {what} "
                            f"already bound — skipped")
             return False
         try:
-            bus.subscribe("if_button_t", key, handler)
+            bus.subscribe_keyed("if_button_t", key, handler)
         except ValueError:
             logger.warning(f"magic: spell-on-item key for {what} "
                            f"taken by another plugin — skipped")
@@ -994,7 +994,7 @@ class MagicPlugin(PluginScript):
                 self._op_telegrab(session, spell, info)
 
             try:
-                bus.subscribe("obj_t", tg.component, tg_handler)
+                bus.subscribe_keyed("obj_t", tg.component, tg_handler)
                 telegrab_ok = True
             except ValueError:
                 logger.warning("magic: obj_t key taken — telegrab off")
@@ -1011,7 +1011,7 @@ class MagicPlugin(PluginScript):
                 self._op_teleother(session, target, spell, tele)
 
             try:
-                bus.subscribe("player_t", spell.component, to_handler)
+                bus.subscribe_keyed("player_t", spell.component, to_handler)
                 teleother_n += 1
             except ValueError:
                 logger.warning(f"magic: player_t key taken — "
@@ -1059,7 +1059,7 @@ class MagicPlugin(PluginScript):
                 self._op_obelisk(session, info, spell, orb, product_id)
 
             try:
-                bus.subscribe("loc_u", loc_id, obelisk_handler)
+                bus.subscribe_keyed("loc_u", loc_id, obelisk_handler)
                 orbs_n += 1
             except ValueError:
                 logger.warning(f"magic: loc_u {loc_id} taken — "
@@ -2046,7 +2046,7 @@ class MagicPlugin(PluginScript):
                 _fn(session, target, _spell)
 
             try:
-                bus.subscribe("player_t", spell.component, _pt)
+                bus.subscribe_keyed("player_t", spell.component, _pt)
                 count += 1
             except ValueError:
                 logger.warning(f"magic: player_t key taken — "
@@ -2063,7 +2063,7 @@ class MagicPlugin(PluginScript):
                     _spell=me_spell, **_):
                 self._cast_monster_examine(session, npc, _spell)
 
-            bus.subscribe("npc_t", me_spell.component, _me)
+            bus.subscribe_keyed("npc_t", me_spell.component, _me)
             count += 1
 
         # ── spell-on-item (potion share) ──────────────────────────

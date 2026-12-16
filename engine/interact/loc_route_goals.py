@@ -32,4 +32,4 @@ def register_loc_route_goal(bus, loc_id, fn):
     def resolve(session, target, route):
         route.destination = fn(session, target["x"], target["z"], loc_id)
 
-    bus.subscribe("loc_route_goal", loc_id, resolve)
+    bus.subscribe_keyed("loc_route_goal", loc_id, resolve)

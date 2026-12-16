@@ -110,7 +110,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(len(self.rewards.open_ops), 155)
         for id, op in self.rewards.open_ops.items():
             self.assertEqual(self.obj_types[id].iop[op - 1], "Open")
-            self.assertTrue(self.bus.contains("held_op1", id))
+            self.assertTrue(self.bus.keyed.contains("held_op1", id))
         self.assertEqual(self.rewards.shark_paint, 32090)
         self.assertEqual(self.rewards.reward_bags[8604][0], 34217)  # summer shore alias
         quest = [task for task in self.catalog.by_id.values() if task.no_reward]
@@ -119,7 +119,7 @@ class PackedTaskRewardTests(unittest.TestCase):
                          [(599, 9262, 100, True, False), (600, 9263, 150, False, True)])
         for id in (15459, 15461):
             for op in (1, 3, 4):
-                self.assertTrue(self.bus.contains(f"npc_op{op}", id))
+                self.assertTrue(self.bus.keyed.contains(f"npc_op{op}", id))
 
     def test_bag_tiers_and_independent_paint_roll(self):
         task = next(t for t in self.catalog.by_id.values() if t.ending_port == 8587 and t.cargo_amount)

@@ -3,6 +3,12 @@ from inspect import signature, Parameter
 from typing import get_type_hints
 
 
+def inject(cls):
+    """Allow unscoped constructor injection unless a module binds a specific lifetime."""
+    cls.__inject__ = True
+    return cls
+
+
 class Injector:
     def __init__(self):
         self._providers = {}
@@ -58,6 +64,8 @@ class Injector:
                 value = [self.get(cls) for cls in self._sets[key]]
             elif key in self._providers:
                 value = self.construct(self._providers[key])
+            elif isinstance(key, type) and vars(key).get("__inject__"):
+                return self.construct(key)
             else:
                 raise LookupError(f"Missing binding for {key}")
             self._instances[key] = value

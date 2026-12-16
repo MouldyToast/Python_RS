@@ -202,7 +202,7 @@ class WarpedSceptrePlugin(PluginScript):
         sceptre = WarpedSceptre(server)
         for obj_id in sceptre.item_ids:
             server.weapon_repo.register(obj_id, sceptre)
-            bus.subscribe("can_equip", obj_id, sceptre.can_equip)
+            bus.subscribe_keyed("can_equip", obj_id, sceptre.can_equip)
             on_op_held(bus, 4, obj_id, sceptre.charge)
             for rune, _ in RUNES:
                 on_op_held_u(bus, obj_id, rune, sceptre.charge_with_runes)

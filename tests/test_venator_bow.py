@@ -134,7 +134,7 @@ class VenatorBowTests(unittest.TestCase):
     def test_inventory_charge_then_uncharge_preserves_echo_id(self):
         inv = _get_inv(self.player)
         inv[:2] = [(venator.ECHO_VENATOR_BOW_UNCHARGED, 1), (venator.ESSENCE, 6)]
-        key = EventBus.compose_key(venator.ECHO_VENATOR_BOW_UNCHARGED, venator.ESSENCE)
+        key = EventBus.compose_long_key(venator.ECHO_VENATOR_BOW_UNCHARGED, venator.ESSENCE)
         module = "content.items.venator_bow."
         with (patch(module + "count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send"),
               patch(module + "item_statement") as dialog,

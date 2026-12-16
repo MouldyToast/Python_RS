@@ -83,7 +83,7 @@ class BankTutorialTests(unittest.TestCase):
         return player, output
 
     def click(self, comp, op=1, sub=9, player=None):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
+        self.assertTrue(self.bus.keyed.contains("if_button", (comp[0] << 16) | comp[1]))
         PlayerInputProcess._handle_if_button(
             self.input, player or self.player, *comp, op, sub)
 

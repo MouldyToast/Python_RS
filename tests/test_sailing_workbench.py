@@ -91,7 +91,7 @@ class WorkbenchTests(TestCase):
     def test_startup_routes_both_workbench_variants_and_category_modes(self):
         definitions = self.definitions
         for loc in definitions.workbenches:
-            self.assertTrue(all(self.bus.contains(f"loc_op{op}", loc) for op in (2, 3, 4)))
+            self.assertTrue(all(self.bus.keyed.contains(f"loc_op{op}", loc) for op in (2, 3, 4)))
         loc = definitions.workbenches[0]
         self.give(definitions.kits[0], 2)
         self.bus.publish("loc_op3", loc, session=self.session)

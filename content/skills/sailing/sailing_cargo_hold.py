@@ -650,7 +650,7 @@ def register_cargo_hold(bus, server):
     for loc_id in sorted(server.sailing_content.cargo_hold_loc_ids):
         for op, operation in server.loc_world.loc_types[loc_id]["ops"].items():
             if operation in ("Open", "Deposit-held", "Deposit-all"):
-                bus.subscribe(f"loc_op{op}", loc_id,
+                bus.subscribe_keyed(f"loc_op{op}", loc_id,
                               partial(_on_hold_loc, server=server, operation=operation))
 
     # Quantity buttons (943:20-24)

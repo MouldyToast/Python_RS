@@ -50,8 +50,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         inv_component = (components.inventory_items[0] << 16) | components.inventory_items[1]
         for sym in ("21_low_alchemy", "55_high_alchemy"):
             spell = spells.get_obj_spell(defs.objs_by_sym[sym].id)
-            key = EventBus.compose_key(spell.component, inv_component)
-            self.assertTrue(bus.contains("if_button_t", key))
+            key = EventBus.compose_long_key(spell.component, inv_component)
+            self.assertTrue(bus.keyed.contains("if_button_t", key))
 
         from content.skills.magic import magic
         examine = spells.get_obj_spell(defs.objs_by_sym["66_monster_examine"].id)

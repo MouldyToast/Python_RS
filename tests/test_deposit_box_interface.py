@@ -110,7 +110,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
             call.send(self.player, self.backpack), call.send(self.player, self.worn),
         ])
         for op in range(1, 6):
-            self.assertTrue(self.bus.contains(f"loc_op{op}_text", key))
+            self.assertTrue(self.bus.keyed.contains(f"loc_op{op}_text", key))
 
     def test_box_mode_and_fixed_quantities_use_selected_tab(self):
         self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 2)
@@ -235,7 +235,7 @@ class DepositBoxInterfaceTests(unittest.TestCase):
 
     def test_grid_drag_swaps_and_refreshes_shared_masks(self):
         comp = (deposit_box.COMP_BOX_INVENTORY[0] << 16) | deposit_box.COMP_BOX_INVENTORY[1]
-        key = EventBus.compose_key(comp, comp)
+        key = EventBus.compose_long_key(comp, comp)
         self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
         self.backpack[1], self.backpack[4] = (SHARK, 1), (NOTE, 7)
         self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=1, tgt_sub=4))

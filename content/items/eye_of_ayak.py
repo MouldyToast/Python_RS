@@ -210,7 +210,7 @@ class EyeOfAyakPlugin(PluginScript):
         eye = EyeOfAyak(server)
         for obj_id in eye.item_ids:
             server.weapon_repo.register(obj_id, eye)
-            bus.subscribe("can_equip", obj_id, eye.can_equip)
+            bus.subscribe_keyed("can_equip", obj_id, eye.can_equip)
             for recipe in RECIPES.values():
                 for obj, _ in recipe:
                     on_op_held_u(bus, obj_id, obj, eye.charge_with_item)

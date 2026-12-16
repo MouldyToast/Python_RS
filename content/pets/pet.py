@@ -817,7 +817,7 @@ class PetScript(PluginScript):
             def _on_drop(session, slot, obj_id, op, _def=_pd, **_):
                 summon_pet(session, self.server, _def, slot)
 
-            bus.subscribe(f"held_op5", _item_id, _on_drop)
+            bus.subscribe_keyed(f"held_op5", _item_id, _on_drop)
 
         # ── OPNPC: pick-up and metamorphosis per follower NPC ───────
         for pd in PET_DEFS:
@@ -845,18 +845,13 @@ class PetScript(PluginScript):
                     f"npc_op{_meta_op}", _npc_id, _on_meta)
 
         # ── Call follower button (equipment tab 387:7) ──────────────
-        # Override the stub in equipment_tab.py. on_if_button_id keys
-        # as bus.subscribe("if_button", (iface << 16) | child, fn).
-        # bus.subscribe raises on duplicate, so direct dict write to
-        # replace the existing stub.
         from api.config.refs import components
-        comp = components.wornitems_call_follower
-        btn_key = (comp[0] << 16) | comp[1]  # (387 << 16) | 7
+        from api.script.script_dsl import on_if_button_id
 
         def _on_call_follower(session, op=1, sub=-1, **_):
             call_follower(session, self.server)
 
-        bus._keyed[("if_button", btn_key)] = _on_call_follower
+        on_if_button_id(bus, *components.wornitems_call_follower, _on_call_follower)
 
         # ── Tick hook: follower movement ────────────────────────────
         bus.subscribe_unbound("player_tick", self._on_tick)
@@ -883,7 +878,7 @@ class PetScript(PluginScript):
                 return
             _handle_morph_item(session, self.server, npc, info)
 
-        bus.subscribe("npc_t", inv_component, _on_use_item_on_npc)
+        bus.subscribe_keyed("npc_t", inv_component, _on_use_item_on_npc)
 
         logger.info(f"PetScript ready: {len(PET_DEFS)} pet defs, "
                     f"{len(BY_ITEM_ID)} items registered")

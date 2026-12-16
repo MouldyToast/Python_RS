@@ -68,7 +68,7 @@ against, but wire the publish side first.
          loc_u, npc_u, npc_u_specific
 
 Verified by cross-referencing every publish()/publish_unbound() call
-site against every subscribe() in this file. Re-run that check before
+site against every subscribe_keyed() in this file. Re-run that check before
 trusting this table after engine work.
 """
 
@@ -281,14 +281,14 @@ def _check_resolver():
 def on_op_npc(bus, op, npc_id, handler):
     """Register handler for OPNPC{op} on a specific NPC type ID.
     OpenRune: onOpNpc1(type: NpcServerType, action)"""
-    bus.subscribe(f"npc_op{op}", npc_id, handler)
+    bus.subscribe_keyed(f"npc_op{op}", npc_id, handler)
 
 
 def on_op_npc_named(bus, op, npc_sym, handler):
     """Same but resolves an NPC symbol name → ID first.
     OpenRune: onOpNpc1(internal: String, action)"""
     _check_resolver()
-    bus.subscribe(f"npc_op{op}", _resolver.npc(npc_sym), handler)
+    bus.subscribe_keyed(f"npc_op{op}", _resolver.npc(npc_sym), handler)
 
 
 def on_op_npc_generic(bus, op, op_text, handler):
@@ -296,7 +296,7 @@ def on_op_npc_generic(bus, op, op_text, handler):
     OpenRune uses content groups for this; we use op-text hashing
     since our data doesn't have content groups yet.
     Replaces: register_generic("npc", "attack", fn)."""
-    bus.subscribe(f"npc_op{op}_text", hash(op_text.lower()), handler)
+    bus.subscribe_keyed(f"npc_op{op}_text", hash(op_text.lower()), handler)
 
 
 def on_op_npc_t(bus, component_name, handler):
@@ -307,22 +307,22 @@ def on_op_npc_t(bus, component_name, handler):
     instead of one global)."""
     _check_resolver()
     key = _resolver.component(component_name)
-    bus.subscribe("npc_t", key, handler)
+    bus.subscribe_keyed("npc_t", key, handler)
 
 
 def on_ap_npc_t(context, component_packed, handler):
     """Spell targeting fires through the pathing approach trigger."""
-    context.event_bus.subscribe("npc_ap_t", component_packed, handler)
+    context.event_bus.subscribe_keyed("npc_ap_t", component_packed, handler)
 
 
 def on_op_npc_t_specific(bus, npc_id, component_name, handler):
     """OPNPCT for a specific (NPC type, component) pair.
     OpenRune: onOpNpcT(type: NpcServerType, component: String, action)
-    Key = compose_key(npc_id, component_packed)."""
+    Key = compose_long_key(npc_id, component_packed)."""
     _check_resolver()
     comp = _resolver.component(component_name)
-    bus.subscribe("npc_t_specific",
-                  EventBus.compose_key(npc_id, comp), handler)
+    bus.subscribe_keyed("npc_t_specific",
+                  EventBus.compose_long_key(npc_id, comp), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -332,20 +332,20 @@ def on_op_npc_t_specific(bus, npc_id, component_name, handler):
 def on_op_loc(bus, op, loc_id, handler):
     """OPLOC{op} for a specific loc type ID.
     OpenRune: onOpLoc1(type: ObjectServerType, action)"""
-    bus.subscribe(f"loc_op{op}", loc_id, handler)
+    bus.subscribe_keyed(f"loc_op{op}", loc_id, handler)
 
 
 def on_op_loc_named(bus, op, loc_sym, handler):
     """Same with symbol name resolution.
     OpenRune: onOpLoc1(type: String, action)"""
     _check_resolver()
-    bus.subscribe(f"loc_op{op}", _resolver.loc(loc_sym), handler)
+    bus.subscribe_keyed(f"loc_op{op}", _resolver.loc(loc_sym), handler)
 
 
 def on_op_loc_generic(bus, op, op_text, handler):
     """Handler for ALL locs whose right-click op text matches.
     Replaces: register_generic("loc", "open", fn)."""
-    bus.subscribe(f"loc_op{op}_text", hash(op_text.lower()), handler)
+    bus.subscribe_keyed(f"loc_op{op}_text", hash(op_text.lower()), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -355,7 +355,7 @@ def on_op_loc_generic(bus, op, op_text, handler):
 def on_op_obj(bus, op, obj_id, handler):
     """OPOBJ{op} for a specific ground item type.
     OpenRune: onOpObj1(type: ItemServerType, action)"""
-    bus.subscribe(f"obj_op{op}", obj_id, handler)
+    bus.subscribe_keyed(f"obj_op{op}", obj_id, handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -371,21 +371,21 @@ def on_if_subop(bus, obj_id, op, handler):
     the item's isubop definition in dump.obj.
     """
     from engine.events.event_bus import EventBus
-    bus.subscribe("if_subop", EventBus.compose_key(obj_id, op),
+    bus.subscribe_keyed("if_subop", EventBus.compose_long_key(obj_id, op),
                   handler)
 
 
 def on_op_held(bus, op, obj_id, handler):
     """Inventory item op for a specific item type.
     OpenRune: onOpHeld1(type: ItemServerType, action)"""
-    bus.subscribe(f"held_op{op}", obj_id, handler)
+    bus.subscribe_keyed(f"held_op{op}", obj_id, handler)
 
 
 def on_op_held_named(bus, op, obj_sym, handler):
     """Same with symbol name resolution.
     OpenRune: onOpHeld1(type: String, action)"""
     _check_resolver()
-    bus.subscribe(f"held_op{op}", _resolver.obj(obj_sym), handler)
+    bus.subscribe_keyed(f"held_op{op}", _resolver.obj(obj_sym), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -395,7 +395,7 @@ def on_op_held_named(bus, op, obj_sym, handler):
 def on_op_worn(bus, op, obj_id, handler):
     """Equipment slot item op for a specific item type.
     OpenRune: onOpWorn1(type: String, action)"""
-    bus.subscribe(f"worn_op{op}", obj_id, handler)
+    bus.subscribe_keyed(f"worn_op{op}", obj_id, handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -409,19 +409,19 @@ def on_if_button(bus, component_name, handler):
     Replaces: BUTTON_HANDLERS[(iface, child)] = fn."""
     _check_resolver()
     key = _resolver.component(component_name)
-    bus.subscribe("if_button", key, handler)
+    bus.subscribe_keyed("if_button", key, handler)
 
 
 def on_if_button_id(bus, iface, child, handler):
     """Same but with raw numeric IDs.
     Used by auto-generated varp handlers and code that already
     has resolved IDs."""
-    bus.subscribe("if_button", (iface << 16) | child, handler)
+    bus.subscribe_keyed("if_button", (iface << 16) | child, handler)
 
 
 def on_if_buttonx_id(bus, iface, child, handler):
     """Opt-in item-aware button routing; False leaves the ordinary button handler."""
-    bus.subscribe("if_buttonx", (iface << 16) | child, handler)
+    bus.subscribe_keyed("if_buttonx", (iface << 16) | child, handler)
 
 
 def on_if_button_id_if_absent(bus, iface, child, handler):
@@ -440,12 +440,12 @@ def on_if_open(bus, interface_name, handler):
     """
     _check_resolver()
     iface_id = _resolver.interface(interface_name)
-    bus.subscribe("if_open", iface_id, handler)
+    bus.subscribe_keyed("if_open", iface_id, handler)
 
 
 def on_if_open_id(bus, interface_id, handler):
     """Same with raw interface ID."""
-    bus.subscribe("if_open", interface_id, handler)
+    bus.subscribe_keyed("if_open", interface_id, handler)
 
 
 def on_if_close(bus, interface_name, handler):
@@ -456,21 +456,21 @@ def on_if_close(bus, interface_name, handler):
     """
     _check_resolver()
     iface_id = _resolver.interface(interface_name)
-    bus.subscribe("if_close", iface_id, handler)
+    bus.subscribe_keyed("if_close", iface_id, handler)
 
 
 def on_if_close_id(bus, interface_id, handler):
-    bus.subscribe("if_close", interface_id, handler)
+    bus.subscribe_keyed("if_close", interface_id, handler)
 
 
 def on_if_button_t(bus, sel_comp, tgt_comp, handler):
     """Interface button-on-target (spell/item targeting).
     OpenRune: onIfOverlayButtonT(selectedComponent, targetComponent, action)
-    Key = compose_key(sel_packed, tgt_packed)."""
+    Key = compose_long_key(sel_packed, tgt_packed)."""
     _check_resolver()
     sel = _resolver.component(sel_comp)
     tgt = _resolver.component(tgt_comp)
-    bus.subscribe("if_button_t", EventBus.compose_key(sel, tgt), handler)
+    bus.subscribe_keyed("if_button_t", EventBus.compose_long_key(sel, tgt), handler)
 
 
 def on_if_drag(bus, sel_comp, tgt_comp, handler):
@@ -481,7 +481,7 @@ def on_if_drag(bus, sel_comp, tgt_comp, handler):
     _check_resolver()
     sel = _resolver.component(sel_comp)
     tgt = _resolver.component(tgt_comp)
-    bus.subscribe("if_drag", EventBus.compose_key(sel, tgt), handler)
+    bus.subscribe_keyed("if_drag", EventBus.compose_long_key(sel, tgt), handler)
 
 
 def on_if_drag_id(bus, sel_packed, tgt_packed, handler):
@@ -493,8 +493,8 @@ def on_if_drag_id(bus, sel_packed, tgt_packed, handler):
       session=, sel_comp=, tgt_comp=, sel_sub=, sel_obj=,
       tgt_sub=, tgt_obj=
     """
-    bus.subscribe(
-        "if_drag", EventBus.compose_key(sel_packed, tgt_packed), handler)
+    bus.subscribe_keyed(
+        "if_drag", EventBus.compose_long_key(sel_packed, tgt_packed), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -573,7 +573,7 @@ def on_player_timer(bus, timer_name, handler):
 
     NOT WIRED: nothing publishes "player_timer".
     """
-    bus.subscribe("player_timer", hash(timer_name), handler)
+    bus.subscribe_keyed("player_timer", hash(timer_name), handler)
 
 
 def on_player_soft_timer(bus, timer_name, handler):
@@ -582,7 +582,7 @@ def on_player_soft_timer(bus, timer_name, handler):
 
     NOT WIRED: nothing publishes "player_soft_timer".
     """
-    bus.subscribe("player_soft_timer", hash(timer_name), handler)
+    bus.subscribe_keyed("player_soft_timer", hash(timer_name), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -595,7 +595,7 @@ def on_npc_timer(bus, timer_name, handler):
 
     NOT WIRED: nothing publishes "npc_timer".
     """
-    bus.subscribe("npc_timer", hash(timer_name), handler)
+    bus.subscribe_keyed("npc_timer", hash(timer_name), handler)
 
 
 def on_npc_timer_specific(bus, npc_id, timer_name, handler):
@@ -604,8 +604,8 @@ def on_npc_timer_specific(bus, npc_id, timer_name, handler):
 
     NOT WIRED: nothing publishes "npc_timer_type".
     """
-    bus.subscribe("npc_timer_type",
-                  EventBus.compose_key(npc_id, hash(timer_name)),
+    bus.subscribe_keyed("npc_timer_type",
+                  EventBus.compose_long_key(npc_id, hash(timer_name) & 0xFFFFFFFF),
                   handler)
 
 
@@ -620,7 +620,7 @@ def on_modify_npc_hit(bus, npc_id, handler):
 
     NOT WIRED: nothing publishes "npc_hit_modify".
     """
-    bus.subscribe("npc_hit_modify", npc_id, handler)
+    bus.subscribe_keyed("npc_hit_modify", npc_id, handler)
 
 
 def on_npc_hit(bus, npc_id, handler):
@@ -630,7 +630,7 @@ def on_npc_hit(bus, npc_id, handler):
 
     NOT WIRED: nothing publishes "npc_hit_impact".
     """
-    bus.subscribe("npc_hit_impact", npc_id, handler)
+    bus.subscribe_keyed("npc_hit_impact", npc_id, handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -643,7 +643,7 @@ def on_player_queue(bus, queue_name, handler):
 
     NOT WIRED: nothing publishes "player_queue".
     """
-    bus.subscribe("player_queue", hash(queue_name), handler)
+    bus.subscribe_keyed("player_queue", hash(queue_name), handler)
 
 
 def on_player_queue_with_args(bus, queue_name, handler):
@@ -652,7 +652,7 @@ def on_player_queue_with_args(bus, queue_name, handler):
 
     NOT WIRED: nothing publishes "player_queue".
     """
-    bus.subscribe("player_queue", hash(queue_name), handler)
+    bus.subscribe_keyed("player_queue", hash(queue_name), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -665,7 +665,7 @@ def on_npc_queue(bus, queue_name, handler):
 
     NOT WIRED: nothing publishes "npc_queue".
     """
-    bus.subscribe("npc_queue", hash(queue_name), handler)
+    bus.subscribe_keyed("npc_queue", hash(queue_name), handler)
 
 
 # ───────────────────────────────────────────────────────────────
@@ -675,9 +675,9 @@ def on_npc_queue(bus, queue_name, handler):
 def on_op_held_u(bus, obj1_id, obj2_id, handler):
     """Use inventory item on another inventory item.
     OpenRune: onOpHeldU(first: ItemServerType, second: ItemServerType, action)
-    Key = compose_key(obj1, obj2) — order-sensitive."""
-    bus.subscribe("held_u",
-                  EventBus.compose_key(obj1_id, obj2_id), handler)
+    Key = compose_long_key(obj1, obj2) — order-sensitive."""
+    bus.subscribe_keyed("held_u",
+                  EventBus.compose_long_key(obj1_id, obj2_id), handler)
 
 
 def on_op_loc_u(bus, loc_id, handler):
@@ -697,9 +697,9 @@ def on_op_loc_u(bus, loc_id, handler):
     id is a harmless extra.
 
     SIGNATURE CHANGE from the pre-OPLOCT stub: the obj_id parameter
-    is gone — that compose_key(loc, obj) key was never published.
+    is gone — that compose_long_key(loc, obj) key was never published.
     """
-    bus.subscribe("loc_u", loc_id, handler)
+    bus.subscribe_keyed("loc_u", loc_id, handler)
 
 
 def on_op_loc_u_obj(bus, obj_id, handler):
@@ -711,7 +711,7 @@ def on_op_loc_u_obj(bus, obj_id, handler):
     wiring, signature and verify/reject duties as on_op_loc_u; the
     handler checks info["id"] is a loc it serves.
     """
-    bus.subscribe("loc_u_obj", obj_id, handler)
+    bus.subscribe_keyed("loc_u_obj", obj_id, handler)
 
 
 def on_op_npc_u(bus, npc_id, handler):
@@ -720,7 +720,7 @@ def on_op_npc_u(bus, npc_id, handler):
 
     NOT WIRED: nothing publishes "npc_u".
     """
-    bus.subscribe("npc_u", npc_id, handler)
+    bus.subscribe_keyed("npc_u", npc_id, handler)
 
 
 def on_op_npc_u_specific(bus, npc_id, obj_id, handler):
@@ -729,5 +729,5 @@ def on_op_npc_u_specific(bus, npc_id, obj_id, handler):
 
     NOT WIRED: nothing publishes "npc_u_specific".
     """
-    bus.subscribe("npc_u_specific",
-                  EventBus.compose_key(npc_id, obj_id), handler)
+    bus.subscribe_keyed("npc_u_specific",
+                  EventBus.compose_long_key(npc_id, obj_id), handler)

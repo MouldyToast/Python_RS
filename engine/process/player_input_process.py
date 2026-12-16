@@ -328,7 +328,7 @@ class PlayerInputProcess:
         if iop < 0:
             return
         self.bus.publish(
-            "if_subop", EventBus.compose_key(obj_id, iop),
+            "if_subop", EventBus.compose_long_key(obj_id, iop),
             session=session, obj=obj_id, op=iop,
             subop=subop + 1, sub=slot)
 
@@ -338,7 +338,7 @@ class PlayerInputProcess:
         sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
         tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
         if self.bus.publish(
-                "if_drag", EventBus.compose_key(sel_packed, tgt_packed),
+                "if_drag", EventBus.compose_long_key(sel_packed, tgt_packed),
                 session=session,
                 sel_comp=sel_packed, tgt_comp=tgt_packed,
                 sel_sub=info["sel_sub"], sel_obj=info["sel_obj"],
@@ -361,7 +361,7 @@ class PlayerInputProcess:
         sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
         tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
         handled = self.bus.publish(
-            "if_button_t", EventBus.compose_key(sel_packed, tgt_packed),
+            "if_button_t", EventBus.compose_long_key(sel_packed, tgt_packed),
             session=session,
             sel_comp=sel_packed, tgt_comp=tgt_packed,
             sel_sub=info["sel_sub"], sel_obj=info["sel_obj"],
@@ -411,7 +411,7 @@ class PlayerInputProcess:
                 (sel_obj, sel_slot, tgt_obj, tgt_slot),
                 (tgt_obj, tgt_slot, sel_obj, sel_slot)):
             if self.bus.publish(
-                    "held_u", EventBus.compose_key(first, second),
+                    "held_u", EventBus.compose_long_key(first, second),
                     session=session,
                     first_obj=first, first_slot=fslot,
                     second_obj=second, second_slot=sslot):

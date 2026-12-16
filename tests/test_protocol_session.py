@@ -35,7 +35,7 @@ class SessionPackets(unittest.TestCase):
         bus = Mock()
         server = Mock(tick=25)
         LogoutTabPlugin().startup(script_context(bus), server)
-        handlers = {call.args[1]: call.args[2] for call in bus.subscribe.call_args_list}
+        handlers = {call.args[1]: call.args[2] for call in bus.subscribe_keyed.call_args_list}
         for key in (182 << 16 | 8, 69 << 16 | 25):
             handler = handlers[key]
             server.tick = 25

@@ -170,7 +170,7 @@ class VenatorBowPlugin(PluginScript):
         method = VenatorBow(server)
         for obj_id in VENATOR_BOWS:
             on_op_held_u(bus, obj_id, ESSENCE, self.charge)
-            bus.subscribe(BANK_ITEM_OP_EVENT, EventBus.compose_key(obj_id, OP_CONFIGURE_CHARGES),
+            bus.subscribe_keyed(BANK_ITEM_OP_EVENT, EventBus.compose_long_key(obj_id, OP_CONFIGURE_CHARGES),
                           self.bank_item_op)
             if obj_id in CHARGED:
                 server.weapon_repo.register(obj_id, method)

@@ -192,7 +192,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.click_spot(3)
         await self.advance(5)
         eat = Mock()
-        self.bus.subscribe("held_op1", 3, eat)
+        self.bus.subscribe_keyed("held_op1", 3, eat)
         interactions = HeldInteractions(self.bus, Mock(), Mock(), Mock())
         HeldOpScript(self.bus, interactions, ProtectedAccessLauncher()).startup(script_context(self.bus))
         payload = JagBuf()

@@ -371,37 +371,37 @@ class CraftingPlugin(PluginScript):
 
         # Pottery shaping: op1 "Use" on potter's wheel locs
         for loc_id in POTTERS_WHEELS:
-            bus.subscribe("loc_op1", loc_id, self._on_potters_wheel)
+            bus.subscribe_keyed("loc_op1", loc_id, self._on_potters_wheel)
 
         # Pottery firing: loc_u unfired item on pottery oven
         for mat_id in self._pottery_fire_by_mat:
-            bus.subscribe("loc_u_obj", mat_id, self._on_pottery_fire_item)
+            bus.subscribe_keyed("loc_u_obj", mat_id, self._on_pottery_fire_item)
         # Also register op1 "Fire" on ovens for when player clicks
         # the oven without an item (shows the menu if they have materials)
         for loc_id in POTTERY_OVENS:
-            bus.subscribe("loc_op1", loc_id, self._on_pottery_oven_op)
+            bus.subscribe_keyed("loc_op1", loc_id, self._on_pottery_oven_op)
 
         # Spinning: loc_u each material on any spinning wheel
         for mat_id in self._spin_by_mat:
-            bus.subscribe("loc_u_obj", mat_id, self._on_spin_item)
+            bus.subscribe_keyed("loc_u_obj", mat_id, self._on_spin_item)
         # Also register op2 "Spin" on spinning wheel locs
         for loc_id in SPINNING_WHEELS:
-            bus.subscribe("loc_op2", loc_id, self._on_spin_wheel_op)
+            bus.subscribe_keyed("loc_op2", loc_id, self._on_spin_wheel_op)
 
         # Weaving: loc_u each material on any loom
         for mat_id in self._weave_by_mat:
-            bus.subscribe("loc_u_obj", mat_id, self._on_weave_item)
+            bus.subscribe_keyed("loc_u_obj", mat_id, self._on_weave_item)
         # Also register op2 "Weave" on loom locs
         for loc_id in LOOMS:
-            bus.subscribe("loc_op2", loc_id, self._on_loom_op)
+            bus.subscribe_keyed("loc_op2", loc_id, self._on_loom_op)
 
         # Molten glass: loc_u soda ash or bucket of sand on furnace
-        bus.subscribe("loc_u_obj", SODA_ASH_ID, self._on_furnace_item)
-        bus.subscribe("loc_u_obj", BUCKET_OF_SAND_ID,
+        bus.subscribe_keyed("loc_u_obj", SODA_ASH_ID, self._on_furnace_item)
+        bus.subscribe_keyed("loc_u_obj", BUCKET_OF_SAND_ID,
                       self._on_furnace_item)
 
         # Soda ash: loc_u seaweed on range/fire
-        bus.subscribe("loc_u_obj", SEAWEED_ID, self._on_soda_ash_item)
+        bus.subscribe_keyed("loc_u_obj", SEAWEED_ID, self._on_soda_ash_item)
 
     # ── S4 resolve ──────────────────────────────────────────────
 
@@ -415,44 +415,44 @@ class CraftingPlugin(PluginScript):
 
     def _register_s4(self, bus):
         # Gold bar on furnace → open gold jewellery interface
-        bus.subscribe("loc_u_obj", GOLD_BAR_ID, self._on_gold_bar)
+        bus.subscribe_keyed("loc_u_obj", GOLD_BAR_ID, self._on_gold_bar)
         # Silver bar on furnace → open silver jewellery interface
-        bus.subscribe("loc_u_obj", SILVER_BAR_ID, self._on_silver_bar)
+        bus.subscribe_keyed("loc_u_obj", SILVER_BAR_ID, self._on_silver_bar)
 
         # IF_BUTTON handlers for gold interface (446)
         for comp_id, jd in self._gold_by_comp.items():
             packed = (GOLD_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
+            bus.subscribe_keyed("if_button", packed,
                           self._make_jewellery_click_handler(jd))
         # Gold quantity buttons
         qty_map = {GOLD_BTN_MAKE1: 1, GOLD_BTN_MAKE5: 5,
                    GOLD_BTN_MAKE10: 10, GOLD_BTN_MAKEALL: 28}
         for comp_id, qty_val in qty_map.items():
             packed = (GOLD_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
+            bus.subscribe_keyed("if_button", packed,
                           self._make_jewellery_qty_handler(
                               qty_val, GOLD_IFACE))
         # Gold make-X — opens count dialog
         packed = (GOLD_IFACE << 16) | GOLD_BTN_MAKEX
-        bus.subscribe("if_button", packed,
+        bus.subscribe_keyed("if_button", packed,
                       self._make_jewellery_makex_handler())
 
         # IF_BUTTON handlers for silver interface (6)
         for comp_id, jd in self._silver_by_comp.items():
             packed = (SILVER_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
+            bus.subscribe_keyed("if_button", packed,
                           self._make_jewellery_click_handler(jd))
         # Silver quantity buttons
         qty_map = {SILVER_BTN_MAKE1: 1, SILVER_BTN_MAKE5: 5,
                    SILVER_BTN_MAKE10: 10, SILVER_BTN_MAKEALL: 28}
         for comp_id, qty_val in qty_map.items():
             packed = (SILVER_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
+            bus.subscribe_keyed("if_button", packed,
                           self._make_jewellery_qty_handler(
                               qty_val, SILVER_IFACE))
         # Silver make-X — opens count dialog
         packed = (SILVER_IFACE << 16) | SILVER_BTN_MAKEX
-        bus.subscribe("if_button", packed,
+        bus.subscribe_keyed("if_button", packed,
                       self._make_jewellery_makex_handler())
 
     # ── S5 register ─────────────────────────────────────────────
@@ -470,12 +470,12 @@ class CraftingPlugin(PluginScript):
             for offset, qty in ((0, 28), (8, -1), (16, 5), (24, 1)):
                 comp = 124 + offset + ordinal
                 packed = (TANNING_IFACE << 16) | comp
-                bus.subscribe(
+                bus.subscribe_keyed(
                     "if_button", packed,
                     self._make_tan_handler(ordinal, qty))
 
         # Crafting guild door
-        bus.subscribe("loc_op1", CRAFTING_GUILD_DOOR_ID,
+        bus.subscribe_keyed("loc_op1", CRAFTING_GUILD_DOOR_ID,
                       self._on_guild_door)
 
     # ════════════════════════════════════════════════════════════

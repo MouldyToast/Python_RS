@@ -124,7 +124,7 @@ class ProtectedDialogTests(TestCase):
     def test_close_listener_can_mount_a_replacement(self):
         p = self.player
         ui_api.if_open_main_modal(p, 212)
-        self.world.bus.subscribe("if_close", 212, lambda session: ui_api.if_open_main_modal(session, 312))
+        self.world.bus.subscribe_keyed("if_close", 212, lambda session: ui_api.if_open_main_modal(session, 312))
         ui_api.if_close_modals(p, self.world.bus)
         self.assertTrue(p.ui.contains_modal(312))
         self.assertEqual(p.open_modal_ifaces, [312])

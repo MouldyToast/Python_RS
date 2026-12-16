@@ -3,8 +3,10 @@ from dataclasses import dataclass
 from engine.events.event_bus import EventBus
 from engine.game.cheat.cheat_command_map import CheatCommandMap
 from engine.game.queue.engine_queue_cache import EngineQueueCache
+from engine.module.injector import inject
 
 
+@inject
 @dataclass(frozen=True, slots=True)
 class ScriptContext:
     event_bus: EventBus

@@ -252,16 +252,16 @@ class PackedChartingTests(unittest.TestCase):
     def test_startup_registration_uses_joined_interactions(self):
         bus = EventBus()
         noticeboard = Mock()
-        bus.subscribe("loc_op1", 60287, noticeboard)
+        bus.subscribe_keyed("loc_op1", 60287, noticeboard)
         loc_world = Mock()
         server = SimpleNamespace(sailing_content=SimpleNamespace(charting=self.data), loc_world=loc_world)
         charting.register_charting(bus, server)
-        self.assertFalse(bus.contains("loc_op1", 59281))  # spyglass item owns this
+        self.assertFalse(bus.keyed.contains("loc_op1", 59281))  # spyglass item owns this
         for loc, ids in self.data.charts_by_loc.items():
             if any(self.data.by_id[uid].type_table != ChartType.SPYGLASS for uid in ids):
-                self.assertTrue(bus.contains("loc_op1", loc))
+                self.assertTrue(bus.keyed.contains("loc_op1", loc))
         for npc in self.data.charts_by_npc:
-            self.assertTrue(bus.contains("npc_op1", npc))
+            self.assertTrue(bus.keyed.contains("npc_op1", npc))
         self.assertTrue(bus.publish("loc_op1", 60287))
         noticeboard.assert_called_once()
         self.assertEqual(loc_world.loc_add.call_count, 175)
@@ -293,8 +293,8 @@ class PackedChartingTests(unittest.TestCase):
         server = SimpleNamespace(sailing_content=SimpleNamespace(charting=tables), obj_types={})
         bus = EventBus()
         sailing_spyglass.register_spyglass(bus, server)
-        self.assertTrue(bus.contains("held_op1", 1234))
-        self.assertFalse(bus.contains("held_op1", 31803))
+        self.assertTrue(bus.keyed.contains("held_op1", 1234))
+        self.assertFalse(bus.keyed.contains("held_op1", 31803))
         session = SimpleNamespace(username="Fixture", invs={})
         inv = get_inv(session, INV_INVENTORY)
         with patch.multiple(hold, mes=Mock(), inv_send=Mock(),

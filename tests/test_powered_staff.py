@@ -289,12 +289,12 @@ class PoweredStaffTests(unittest.TestCase):
               patch(module + "mes") as message,
               patch(module + "inv_send"),
               patch("engine.game.inv._stackable_ids", return_value={eye.DEMON_TEAR, 560, 562})):
-            self.bus.publish("held_u", EventBus.compose_key(eye.UNCHARGED, 560),
+            self.bus.publish("held_u", EventBus.compose_long_key(eye.UNCHARGED, 560),
                              session=player, first_slot=0, second_slot=2)
             prompt.call_args.args[2](3)
             self.assertEqual(item_meta(inv[0])[eye.MATERIAL_KEY], "runes")
             self.assertEqual(inv[2:4], [(560, 4), (562, 2)])
-            self.bus.publish("held_u", EventBus.compose_key(eye.CHARGED, eye.DEMON_TEAR),
+            self.bus.publish("held_u", EventBus.compose_long_key(eye.CHARGED, eye.DEMON_TEAR),
                              session=player, first_slot=0, second_slot=1)
             prompt.assert_called_once()
             self.assertIn("fully uncharge", message.call_args.args[1])
@@ -306,7 +306,7 @@ class PoweredStaffTests(unittest.TestCase):
         player = self.player
         inv = _get_inv(player)
         inv[:5] = [item_stack(33434, 1, {"custom": True}), (560, 3), (562, 2), (554, 17), (995, 21)]
-        event = EventBus.compose_key(33434, 560)
+        event = EventBus.compose_long_key(33434, 560)
         with (patch("content.items.trident.inv_send"), patch("content.items.trident.mes"),
               patch("engine.game.inv._stackable_ids", return_value={560, 562, 554})):
             self.assertTrue(self.bus.publish("held_u", event, session=player, first_slot=0, second_slot=1))

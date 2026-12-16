@@ -652,8 +652,8 @@ def register_spyglass(bus, server):
     tables = server.sailing_content.charting
     spyglass, = tables.tools_by_slot[ChartToolSlot.SPYGLASS].items
     # held_op1 = "Look-through" → spyglass cutscene
-    bus.subscribe("held_op1", spyglass, partial(_on_spyglass_use, tables=tables))
+    bus.subscribe_keyed("held_op1", spyglass, partial(_on_spyglass_use, tables=tables))
     # held_op2 = "Read" → description objectbox
-    bus.subscribe("held_op2", spyglass, partial(_on_spyglass_examine, spyglass=spyglass))
+    bus.subscribe_keyed("held_op2", spyglass, partial(_on_spyglass_examine, spyglass=spyglass))
     logger.info("Sailing spyglass: held_op1 + held_op2 registered "
                 f"(obj {spyglass})")

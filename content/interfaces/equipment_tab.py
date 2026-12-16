@@ -1,6 +1,6 @@
 """
 content/interfaces/equipment_tab.py — equipment stats, price checker,
-items-kept-on-death, call-follower.
+items-kept-on-death.
 
 Phase 4 of the event-bus migration. Ported verbatim from
 tab_content._install_equipment(), with one deliberate change:
@@ -29,7 +29,7 @@ from api.player_output.ui_api import _set_text
 from api.config.refs import components
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import (
-    if_open_main_modal, if_open_main_side_pair, if_set_events, mes,
+    if_open_main_modal, if_open_main_side_pair, if_set_events,
     run_client_script,
 )
 from engine.game.inv import (
@@ -162,14 +162,10 @@ class EquipmentTabPlugin(PluginScript):
             if_open_main_modal(session, IFACE_DEATHKEEP)
             logger.info(f"[{session.username}] items kept on death opened")
 
-        def call_follower(session, op, sub=-1, **_):
-            mes(session, "You do not have a follower.")
-
         if mainmodal and sidemodal:
             for comp, fn in ((components.wornitems_equipment, open_equipment_stats),
                              (components.wornitems_pricechecker, open_price_checker),
-                             (components.wornitems_deathkeep, open_deathkeep),
-                             (components.wornitems_call_follower, call_follower)):
+                             (components.wornitems_deathkeep, open_deathkeep)):
                 on_if_button_id(bus, *comp, fn)
 
         # ── equipment (84) worn slots + equipment_side (85:0) inv ────

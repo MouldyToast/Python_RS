@@ -453,40 +453,40 @@ class ConstructionPlugin(PluginScript):
         # House portals: op1 Enter / op2 Home / op3 Build mode /
         # op4 Friend's house (rev-239 dump.loc, poh_*_portal).
         for portal_id in PORTAL_TO_HOUSE:
-            bus.subscribe("loc_op1", portal_id, self._portal_enter)
-            bus.subscribe("loc_op2", portal_id, self._portal_home)
-            bus.subscribe("loc_op3", portal_id, self._portal_build)
-            bus.subscribe("loc_op4", portal_id, self._portal_friend)
+            bus.subscribe_keyed("loc_op1", portal_id, self._portal_enter)
+            bus.subscribe_keyed("loc_op2", portal_id, self._portal_home)
+            bus.subscribe_keyed("loc_op3", portal_id, self._portal_build)
+            bus.subscribe_keyed("loc_op4", portal_id, self._portal_friend)
 
         # Exit portal inside the house: op1 Enter leaves.
-        bus.subscribe("loc_op1", EXIT_PORTAL_LOC, self._exit_portal)
+        bus.subscribe_keyed("loc_op1", EXIT_PORTAL_LOC, self._exit_portal)
 
         # Door hotspots (op5 "Build") — room creation / removal entry.
         for hotspot_id in DOOR_HOTSPOTS:
-            bus.subscribe("loc_op5", hotspot_id, self._door_hotspot)
+            bus.subscribe_keyed("loc_op5", hotspot_id, self._door_hotspot)
         # POH door open/close: keyed on each door loc ID so they
         # fire BEFORE the generic "Open"/"Close" text handlers in
         # doors.py.  Zenyte HouseDoor.java — coordinate-based logic.
         for door_id in _POH_DOOR_IDS:
-            bus.subscribe("loc_op1", door_id, self._poh_door_click)
+            bus.subscribe_keyed("loc_op1", door_id, self._poh_door_click)
 
         # Interface 212 room pick (client cc_resume_pausebutton,
         # sub == poh_room slot) + pending-state clear on close.
         register_pausebutton_handler(IF_ADD_ROOM, self._room_menu_pick)
-        bus.subscribe("if_close", IF_ADD_ROOM, self._on_add_room_close)
+        bus.subscribe_keyed("if_close", IF_ADD_ROOM, self._on_add_room_close)
 
         # Furniture hotspots (op5 "Build") -> the 458 build menu.
         # Hotspot and built loc-id universes are disjoint (verified),
         # so op5 routing is unambiguous.
         for spot_id in HOTSPOT_TO_SPACE:
-            bus.subscribe("loc_op5", spot_id, self._furniture_hotspot)
+            bus.subscribe_keyed("loc_op5", spot_id, self._furniture_hotspot)
         # Built furniture: op5 "Remove", op4 "Upgrade" (upg tiers).
         for built_id in BUILT_LOCS:
-            bus.subscribe("loc_op5", built_id, self._remove_clicked)
+            bus.subscribe_keyed("loc_op5", built_id, self._remove_clicked)
         for upg_id in UPGRADE_LOCS:
-            bus.subscribe("loc_op4", upg_id, self._upgrade_clicked)
+            bus.subscribe_keyed("loc_op4", upg_id, self._upgrade_clicked)
         register_pausebutton_handler(IF_BUILD_MENU, self._build_menu_pick)
-        bus.subscribe("if_close", IF_BUILD_MENU, self._on_build_menu_close)
+        bus.subscribe_keyed("if_close", IF_BUILD_MENU, self._on_build_menu_close)
 
         # Hammer loop rides the shared production driver.
         production_task.register("poh_build_task")
@@ -518,7 +518,7 @@ class ConstructionPlugin(PluginScript):
         on_if_button_id(bus, 370, 8, self._opt_tele_inside)     # tele_on
         on_if_button_id(bus, 370, 9, self._opt_tele_outside)    # tele_off
         # Persist tele on interface close (doors handled by re-enter).
-        bus.subscribe("if_close", IF_HOUSE_OPTIONS, self._on_house_options_close)
+        bus.subscribe_keyed("if_close", IF_HOUSE_OPTIONS, self._on_house_options_close)
 
         _register_commands(context, self, server)
 
@@ -537,8 +537,8 @@ class ConstructionPlugin(PluginScript):
 
         # Dungeon entrance centrepiece (loc 4529): op1 = Enter,
         # op4 = Remove-room (remove the dungeon room below).
-        bus.subscribe("loc_op1", 4529, self._dungeon_enter)
-        bus.subscribe("loc_op4", 4529, self._dungeon_remove_room)
+        bus.subscribe_keyed("loc_op1", 4529, self._dungeon_enter)
+        bus.subscribe_keyed("loc_op4", 4529, self._dungeon_remove_room)
 
         # POH staircase locs — ladders.py already registered climb
         # handlers (via pass 2 heuristic: Climb-up / Climb-down /
@@ -548,20 +548,20 @@ class ConstructionPlugin(PluginScript):
         # build dialogue instead of climbing.
         for loc_id, dlevel in ((13497, +1), (13499, +1), (13501, +1),
                                (13498, -1), (13500, -1), (13502, -1)):
-            saved = bus._keyed.get(("loc_op1", loc_id))
-            bus._keyed[("loc_op1", loc_id)] = \
+            saved = bus.keyed.get("loc_op1", loc_id)
+            bus.keyed.events.setdefault("loc_op1", {})[loc_id] = \
                 self._make_stair_gate(dlevel, saved)
 
         # Spiral staircases — op1 "Climb" gets a choice dialogue
         # inside a POH; op2/op3 are gated like regular stairs.
         for loc_id in (13503, 13505):
-            saved_up = bus._keyed.get(("loc_op2", loc_id))
-            saved_down = bus._keyed.get(("loc_op3", loc_id))
-            bus._keyed[("loc_op1", loc_id)] = \
+            saved_up = bus.keyed.get("loc_op2", loc_id)
+            saved_down = bus.keyed.get("loc_op3", loc_id)
+            bus.keyed.events.setdefault("loc_op1", {})[loc_id] = \
                 self._make_spiral_gate(saved_up, saved_down)
-            bus._keyed[("loc_op2", loc_id)] = \
+            bus.keyed.events.setdefault("loc_op2", {})[loc_id] = \
                 self._make_stair_gate(+1, saved_up)
-            bus._keyed[("loc_op3", loc_id)] = \
+            bus.keyed.events.setdefault("loc_op3", {})[loc_id] = \
                 self._make_stair_gate(-1, saved_down)
 
         logger.info(

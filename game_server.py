@@ -556,7 +556,6 @@ class GameServer:
         # Varbit store — load varbit→varp mappings from cache
         self.varbit_store = VarbitStore(cache)
 
-        # Event bus — keyed dispatch table (OpenRune EventBus.kt port)
         plugins = PluginClasspathScan()
         injector = GameServerModule.create_injector(self, plugins)
         self.bus = injector.get(EventBus)

@@ -335,7 +335,7 @@ class GroupStorageTests(unittest.TestCase):
         self.assertEqual(self.backpack[0], (NOTE, 1))
         self.effects.reset_mock()
         comp = (banking.COMP_GROUP_SIDE_ITEMS[0] << 16) | banking.COMP_GROUP_SIDE_ITEMS[1]
-        self.assertTrue(bus.publish("if_drag", EventBus.compose_key(comp, comp),
+        self.assertTrue(bus.publish("if_drag", EventBus.compose_long_key(comp, comp),
                                     session=self.player, sel_sub=0, tgt_sub=3, sel_obj=NOTE))
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.backpack[3], (NOTE, 1))

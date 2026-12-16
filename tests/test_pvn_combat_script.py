@@ -103,12 +103,12 @@ class PvNCombatScriptTest(TestCase):
 
     def test_specific_operation_and_component_take_precedence(self):
         handler = Mock()
-        self.bus.subscribe("npc_op2", 42, handler)
+        self.bus.subscribe_keyed("npc_op2", 42, handler)
         self.npc.cur_x = 3201
         self.click()
         self.step()
         handler.assert_called_once()
-        self.bus.subscribe("npc_t_specific", EventBus.compose_key(42, self.spell.component), handler)
+        self.bus.subscribe_keyed("npc_t_specific", EventBus.compose_long_key(42, self.spell.component), handler)
         self.click("t")
         self.assertEqual(handler.call_count, 2)
         self.hook.validate.assert_not_called()
@@ -183,7 +183,7 @@ class PvNCombatScriptTest(TestCase):
 
     def test_component_override_waits_for_line_of_sight(self):
         handler = Mock()
-        self.bus.subscribe("npc_t", self.spell.component, handler)
+        self.bus.subscribe_keyed("npc_t", self.spell.component, handler)
         self.player._collision_ref = Mock()
         self.click("t")
         with patch("engine.interact.interaction_processor.has_line_of_sight", return_value=False):

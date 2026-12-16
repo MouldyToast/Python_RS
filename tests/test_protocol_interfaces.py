@@ -49,7 +49,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         bus = EventBus()
         cargo = (943 << 16) | 10
         boat = (934 << 16) | 5
-        bus.subscribe("if_button", cargo, Mock())
+        bus.subscribe_keyed("if_button", cargo, Mock())
         native = SimpleNamespace(if_buttonx=AsyncMock(), resume_pause_button=AsyncMock())
         ui.record("if_open_sub", interface_codecs.open_sub(943, 161, 18, 0))
         ui.record("if_set_events_v2", interface_codecs.set_events(943, 10, 0, 239, IfEvent.Op3))
