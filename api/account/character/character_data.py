@@ -29,18 +29,15 @@ Units/caveats carried from the entity contract (do not re-derive):
 
 from dataclasses import dataclass, field
 
+from api.account.character.character_data_stage import CharacterDataStage
 from engine.game.inv import INV_INVENTORY, INV_SIZES, INV_WORN
 
 # Container sizes live with the container (engine/game/inv.py
 # INV_SIZES), sourced from dump.inv. Row validation below reads them.
 
 
-class Segment:
-    """Marker base for character save segments (CharacterDataStage.Segment)."""
-
-
 @dataclass
-class CharacterCoreData(Segment):
+class CharacterCoreData(CharacterDataStage.Segment):
     """Core character row: coords, hp, toggles — the rsmod `characters`
     table columns we carry (x, z, level, run mode, music mode).
     Every field optional (None = absent from the save; applier leaves
@@ -67,7 +64,7 @@ class StatRow:
 
 
 @dataclass
-class CharacterStatData(Segment):
+class CharacterStatData(CharacterDataStage.Segment):
     rows: list = field(default_factory=list)
 
 
@@ -90,7 +87,7 @@ class InvData:
 
 
 @dataclass
-class CharacterInvsData(Segment):
+class CharacterInvsData(CharacterDataStage.Segment):
     """Every persisted container, in one segment.
     [rsmod CharacterInventoryData]
 
@@ -103,7 +100,7 @@ class CharacterInvsData(Segment):
 
 
 @dataclass
-class CharacterVarpData(Segment):
+class CharacterVarpData(CharacterDataStage.Segment):
     """Raw {varp_id: int} value map (rsmod: varps JSON TEXT column).
     Full-map for now — filtering to persistent-lifetime varps lands
     with the PlayerVarps lifetime notion (Sitting S-D)."""
@@ -112,7 +109,7 @@ class CharacterVarpData(Segment):
 
 
 @dataclass
-class CharacterAutocastData(Segment):
+class CharacterAutocastData(CharacterDataStage.Segment):
     """saved_autocast selections + the varbit-backed defensive mode.
     Either field may be None independently (to_save_dict always emits
     _autocast_defensive; saved_autocast only once a staff was used)."""
@@ -121,7 +118,7 @@ class CharacterAutocastData(Segment):
 
 
 @dataclass
-class CharacterObjChargesData(Segment):
+class CharacterObjChargesData(CharacterDataStage.Segment):
     charges: dict = field(default_factory=dict)   # {varobj name: charges}
 
 
