@@ -39,9 +39,9 @@ class PackedClimbTests(unittest.TestCase):
 
     def setUp(self):
         self.map_loader = GameMapLoader(self.cache)
-        self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types())
+        self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types(),
+                                  loc_zones=self.map_loader.loc_zones)
         self.world.loc_angles = self.map_loader.loc_angles
-        self.world.static_locs = self.map_loader.static_locs
         self.dispatcher = InteractionDispatcher(self.defs, None)
         self.dispatcher.loc_world = self.world
         self.bus = EventBus()

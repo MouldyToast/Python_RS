@@ -42,9 +42,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
     def test_replaced_static_loc_cancels_before_dispatch(self):
         self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
         self.queue_loc(42)
-        self.world._changes[self.x, self.z, self.level, 2] = {
-            "id": 43, "shape": 10, "angle": 0,
-        }
+        self.world.loc_add(self.x, self.z, self.level, 43, 10, 0)
 
         self.process()
         self.dispatcher.bus.publish.assert_not_called()
@@ -69,11 +67,10 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.dispatcher.bus.publish.assert_not_called()
 
     def test_dynamic_loc_removed_during_movement_cancels_late_dispatch(self):
-        key = (self.x, self.z, self.level, 2)
-        self.world._changes[key] = {"id": 42, "shape": 10, "angle": 0}
+        self.world.loc_add(self.x, self.z, self.level, 42, 10, 0)
         self.queue_loc(42)
 
-        self.process(lambda session, loader: self.world._changes.pop(key))
+        self.process(lambda session, loader: self.world.loc_del(self.x, self.z, self.level, 42, 10, 0))
         self.dispatcher.bus.publish.assert_not_called()
 
     def test_multiloc_dispatch_uses_the_visible_variant_of_the_live_base(self):
@@ -94,9 +91,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
     def test_directly_placed_variant_uses_its_own_placement(self):
         self.dispatcher._multiloc_table[42] = ("varbit", 1, {0: 43, 1: 44}, None)
         self.session.varps.get_varbit.return_value = 1
-        self.world._changes[self.x, self.z, self.level, 2] = {
-            "id": 43, "shape": 10, "angle": 0,
-        }
+        self.world.loc_add(self.x, self.z, self.level, 43, 10, 0)
         self.queue_loc(43)
 
         self.process()

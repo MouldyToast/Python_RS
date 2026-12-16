@@ -1,24 +1,17 @@
-"""
-loc_world.py — Dynamic loc state layered over static cache data.
-
-Engine-only (shared door state lives in api/locs/door_state.py;
-content-specific rules live in content/generic/locs/door_mechanics.py).
-This module owns:
-  - Zone update delivery using net.zone_codecs and net.effect_codecs
-  - LocWorld — the dynamic loc registry (_changes), collision hooks,
-    the revert scheduler (process_reverts / schedule_revert), and the
-    world-visible swap primitives (move #19): remove_loc / place_loc /
-    swap_loc / live_loc_is
-  - Loc lookup family (_lookup_loc / _infer_wall_angle /
-    _resolve_shape_angle) — click-time shape resolution
-
-Zone wire formats from RSProx revision 243. Per-player delivery is owned by
-engine/process/player_zone_update_processor.py (Pattern 2).
-"""
-
+"""Dynamic scenery, collision, timed reverts and visual overlays."""
 import logging
 from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
+from engine.game.loc.loc_angle import LocAngle
+from engine.game.loc.loc_entity import LocEntity
+from engine.game.loc.loc_info import LocInfo
+from engine.game.loc.loc_shape import LocShape
+from engine.game.loc.loc_zone_key import LocZoneKey
+from engine.game.map.loc_zone_storage import LocZoneStorage
+from engine.game.map.zone_loc_map import ZoneLocMap
+from engine.map.coord_grid import CoordGrid
+from engine.map.zone.zone_key import ZoneKey
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.zone_updates import ZoneUpdateQueue
 # Canonical packet-send body (batch 1, move #3) — engine ->
@@ -49,20 +42,9 @@ SOUND_AREA_RANGE = 10
 # solid nearby and still fades. Capped at 31 by the client's 5-bit mask.
 SOUND_AREA_DROPOFF = 5
 
-# ============================================================================
-# Shape / angle constants
-# ============================================================================
-
-SHAPE_WALL_STRAIGHT = 0
-SHAPE_WALL_DIAGONAL = 9
-
-ANGLE_WEST  = 0
-ANGLE_NORTH = 1
-ANGLE_EAST  = 2
-ANGLE_SOUTH = 3
+DELETED_LOC_ID = LocEntity.NULL.id
 
 
-# ============================================================================
 # Root-world origins are six zones behind the build centre. Entity
 # worlds pass their own southwest origin directly to the same codecs.
 def _build_origin(session):
@@ -178,50 +160,35 @@ def _lookup_loc(loc_world, x, z, level, loc_id=None):
     still present. live_loc_is answers "is this id still the live loc
     here"; this answers "what shape/angle does the loc I clicked
     have". Keep both."""
-    for layer in range(4):
-        entry = loc_world._changes.get((x, z, level, layer))
-        if entry is not None:
-            if entry.get("deleted"):
-                continue  # loc was removed — fall through to static
-            if loc_id is None or entry.get("id") == loc_id:
-                return (entry["shape"], entry["angle"])
-    static = getattr(loc_world, 'static_locs', None)
-    if static:
-        if loc_id is not None:
-            entry = static.get((x, z, level, loc_id))
-            if entry is not None:
-                return (entry["shape"], entry["angle"])
-        else:
-            # Fallback: scan for any wall loc at this tile (legacy compat)
-            for key, entry in static.items():
-                if key[0] == x and key[1] == z and key[2] == level:
-                    return (entry["shape"], entry["angle"])
-    # loc_angles indexes ALL shapes (trapdoors, centrepieces, etc.)
-    # that static_locs (walls only) misses.
-    loc_angles = getattr(loc_world, 'loc_angles', None)
-    if loc_angles and loc_id is not None:
-        entry = loc_angles.get((x, z, level, loc_id))
-        if entry is not None:
-            return entry  # (shape, angle) tuple
+    for entity in loc_world.dynamic_locs_at(x, z, level):
+        if loc_id is None or entity.id == loc_id:
+            return entity.shape, entity.angle
+    if loc_id is not None:
+        return loc_world.loc_angles.get((x, z, level, loc_id), (None, None))
+    coords = CoordGrid.from_coords(x, z, level)
+    for layer in (LocLayerConstants.WALL, LocLayerConstants.GROUND):
+        loc = loc_world.loc_zones.map_locs.find_layer(coords, layer)
+        if loc is not None:
+            return loc.shape_id, loc.angle_id
     return (None, None)
 
 
 def _infer_wall_angle(collision, x, z, level):
-    """Infer wall angle from collision flags. Fallback when static_locs misses."""
+    """Infer wall angle from collision flags. Fallback when the placement index misses."""
     from engine.routefinder.collision_flags import WALL_NORTH, WALL_SOUTH, WALL_EAST, WALL_WEST
     flags = collision.get(x, z, level)
-    if flags & WALL_WEST:  return ANGLE_WEST
-    if flags & WALL_NORTH: return ANGLE_NORTH
-    if flags & WALL_EAST:  return ANGLE_EAST
-    if flags & WALL_SOUTH: return ANGLE_SOUTH
-    return ANGLE_WEST
+    if flags & WALL_WEST:  return LocAngle.West.id
+    if flags & WALL_NORTH: return LocAngle.North.id
+    if flags & WALL_EAST:  return LocAngle.East.id
+    if flags & WALL_SOUTH: return LocAngle.South.id
+    return LocAngle.West.id
 
 
 def _resolve_shape_angle(loc_world, x, z, level, loc_id=None):
     """Get (shape, angle), falling back to collision inference."""
     shape, angle = _lookup_loc(loc_world, x, z, level, loc_id)
     if shape is None:
-        shape = SHAPE_WALL_STRAIGHT
+        shape = LocShape.WallStraight.id
         angle = _infer_wall_angle(loc_world.collision, x, z, level)
     return shape, angle
 
@@ -235,16 +202,12 @@ class LocWorld:
 
     REVERT_TICKS = 500   # auto-close after 5 min (same as rsmod)
 
-    def __init__(self, collision, loc_types):
+    def __init__(self, collision, loc_types, *, loc_zones=None):
         self.collision = collision
         self.loc_types = loc_types
-        # (x, z, level, layer) → {id, shape, angle}  or  None (deleted)
-        self._changes = {}
-        self._visual_changes = {}
-        # static_locs set externally by GameServer from map_loader
-        self.static_locs = {}
-        # loc_angles: (x,z,level,id) → (shape, angle) for ALL shapes.
-        # Fallback for _lookup_loc when static_locs (walls only) misses.
+        self.loc_zones = loc_zones if loc_zones is not None else LocZoneStorage()
+        self._overlays = ZoneLocMap()
+        # Exact-id index shared with the loader for legacy click and instance lookups.
         self.loc_angles = {}
         # Auto-close queue: list of (revert_tick, key, revert_fn).
         # key = (x, z, level, layer, loc_id, angle) of the loc being
@@ -254,13 +217,12 @@ class LocWorld:
         # Tick number of the snapshot that will publish changes made this cycle.
         self._current_tick = 0
 
-    @staticmethod
-    def _shape_to_layer(shape):
-        if shape in (0, 1, 2, 3, 9): return 0
-        if shape in (4, 5, 6, 7, 8): return 1
-        if shape in (10, 11):        return 2
-        if shape == 22:              return 3
-        return 2
+    def spawned_at(self, x, z, level, layer):
+        if not (0 <= x < CoordGrid.MAP_WIDTH and 0 <= z < CoordGrid.MAP_LENGTH):
+            return None
+        coords = CoordGrid.from_coords(x, z, level)
+        loc = self.loc_zones.spawned_locs.find_layer(coords, layer)
+        return loc if loc is not None and loc.id != DELETED_LOC_ID else None
 
     def _get_loc_type(self, loc_id):
         return self.loc_types.get(loc_id, {
@@ -268,29 +230,48 @@ class LocWorld:
             "block_range": False, "break_route_finding": False,
         })
 
-    def loc_del(self, x, z, level, loc_id, shape, angle):
-        lt = self._get_loc_type(loc_id)
-        toggle_loc(self.collision, x, z, level,
+    def _toggle_collision(self, loc, add):
+        lt = self._get_loc_type(loc.id)
+        toggle_loc(self.collision, loc.coords.x, loc.coords.z, loc.coords.level,
                    width=lt["width"], length=lt["length"],
-                   shape=shape, angle=angle,
+                   shape=loc.shape_id, angle=loc.angle_id,
                    block_walk=lt["block_walk"], block_range=lt["block_range"],
-                   break_route_finding=lt["break_route_finding"], add=False)
-        layer = self._shape_to_layer(shape)
-        self._changes[(x, z, level, layer)] = {
-            "deleted": True, "id": loc_id, "shape": shape, "angle": angle,
-        }
+                   break_route_finding=lt["break_route_finding"], add=add)
+
+    def loc_del(self, x, z, level, loc_id, shape, angle):
+        loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
+        spawned = self.loc_zones.spawned_locs
+        previous = spawned.find_layer(loc.coords, loc.layer)
+        if previous is not None:
+            if previous != loc:
+                return False
+            spawned.remove(loc.coords, loc.layer)
+            self._toggle_collision(loc, False)
+            original = self.loc_zones.map_locs.find_layer(loc.coords, loc.layer)
+            if original is not None:
+                self._toggle_collision(original, True)
+            elif self.loc_angles.get((x, z, level, loc_id)) == (shape, angle):
+                # Region copies still use the exact-id placement index.
+                spawned.put(LocInfo(loc.layer, loc.coords, loc.entity.copy(id=DELETED_LOC_ID)))
+            return True
+        if loc not in self.loc_zones.map_locs and self.loc_angles.get((x, z, level, loc_id)) != (shape, angle):
+            return False
+        self._toggle_collision(loc, False)
+        spawned.put(LocInfo(loc.layer, loc.coords, loc.entity.copy(id=DELETED_LOC_ID)))
+        return True
 
     def loc_add(self, x, z, level, loc_id, shape, angle):
-        lt = self._get_loc_type(loc_id)
-        toggle_loc(self.collision, x, z, level,
-                   width=lt["width"], length=lt["length"],
-                   shape=shape, angle=angle,
-                   block_walk=lt["block_walk"], block_range=lt["block_range"],
-                   break_route_finding=lt["break_route_finding"], add=True)
-        layer = self._shape_to_layer(shape)
-        self._changes[(x, z, level, layer)] = {
-            "id": loc_id, "shape": shape, "angle": angle,
-        }
+        loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
+        if loc.id == DELETED_LOC_ID:
+            raise ValueError("The deleted loc id is reserved")
+        previous = self.spawned_at(x, z, level, loc.layer)
+        if previous is not None:
+            self._toggle_collision(previous, False)
+        if loc in self.loc_zones.map_locs:
+            self.loc_zones.spawned_locs.remove(loc.coords, loc.layer)
+        else:
+            self.loc_zones.spawned_locs.put(loc)
+        self._toggle_collision(loc, True)
 
     def begin_cycle(self, tick):
         self._current_tick = tick
@@ -317,33 +298,40 @@ class LocWorld:
         self._revert_queue = [(at, saved_key, fn) for at, saved_key, fn in self._revert_queue
                               if saved_key != key]
 
-    def visual_changes(self):
-        """World loc state and the short-lived, client-only overlays above it."""
-        changes = self._changes | self._visual_changes if self._visual_changes else self._changes
-        return changes.items()
+    def visual_changes(self, zone: ZoneKey):
+        """Visual-only overlays take priority over spawned scenery in the same slot."""
+        entries = self.loc_zones.spawned_locs.get(zone)
+        overlays = self._overlays.get(zone)
+        if overlays:
+            entries = (entries or {}) | overlays
+        if not entries:
+            return
+        base = zone.to_coords()
+        for packed, value in entries.items():
+            key = LocZoneKey(packed)
+            yield LocInfo(key.layer, base.translate(key.x, key.z), LocEntity(value))
 
     def begin_loc_overlay(self, removed, displayed):
-        """Change the visible locs while leaving routing and interaction on the base map."""
-        for loc_id, x, z, level, shape, angle in removed:
-            key = (x, z, level, self._shape_to_layer(shape))
-            self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle, deleted=True)
+        """Show temporary scenery without changing collision or interaction targets."""
+        for _, x, z, level, shape, angle in removed:
+            loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), DELETED_LOC_ID, shape, angle)
+            self._overlays.put(loc)
             _send_zone_loc_del(None, x, z, level, shape, angle)
         for loc_id, x, z, level, shape, angle in displayed:
-            key = (x, z, level, self._shape_to_layer(shape))
-            self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle)
+            loc = LocInfo.from_parts(CoordGrid.from_coords(x, z, level), loc_id, shape, angle)
+            self._overlays.put(loc)
             _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
 
     def end_loc_overlay(self, restored, displayed):
-        restored_slots = {(x, z, level, self._shape_to_layer(shape))
+        restored_slots = {(x, z, level, LocLayerConstants.of(shape))
                           for _, x, z, level, shape, _ in restored}
         for _, x, z, level, shape, angle in displayed:
-            key = (x, z, level, self._shape_to_layer(shape))
-            self._visual_changes.pop(key, None)
-            if key not in restored_slots:
+            layer = LocLayerConstants.of(shape)
+            self._overlays.remove(CoordGrid.from_coords(x, z, level), layer)
+            if (x, z, level, layer) not in restored_slots:
                 _send_zone_loc_del(None, x, z, level, shape, angle)
         for loc_id, x, z, level, shape, angle in restored:
-            key = (x, z, level, self._shape_to_layer(shape))
-            self._visual_changes.pop(key, None)
+            self._overlays.remove(CoordGrid.from_coords(x, z, level), LocLayerConstants.of(shape))
             _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
 
     @staticmethod
@@ -354,55 +342,29 @@ class LocWorld:
                                                 abs(viewer.cur_z - z)) <= broadcast_radius:
                 _send_sound_area_to(viewer, sound_id, x, z, level, range_tiles=radius, drop_off=0)
 
-    # ------------------------------------------------------------------
-    # Pattern 2 delivery moved to engine/process/
-    # player_zone_update_processor.py (OpenRune
-    # PlayerZoneUpdateProcessor.kt). LocWorld keeps only state
-    # (_changes) and the module-level transient queue (_zone_queue);
-    # the processor owns all per-player delivery: transient flush,
-    # zone resets, persistent replay, and end-of-tick queue clear.
-
-    # ------------------------------------------------------------------
-    # World-visible swap primitives (move #19). Content callers use
-    # these instead of the loc_del/loc_add + _send_zone_* module
-    # privates. Deliberately OUTSIDE this API: toa_instance (raw
-    # _changes writes + per-session _send_*_to senders —
-    # instance-party-scoped delivery), commands.py debug senders
-    # (test wire, not state), training_dummy (read-only).
-
     def remove_loc(self, x, z, level, loc_id, shape, angle):
-        """Remove a loc world-visibly: collision toggle + _changes
-        deleted marker (loc_del), plus a queued zone LOC_DEL flushed
-        to every observer end-of-tick by
-        player_zone_update_processor."""
-        self.loc_del(x, z, level, loc_id, shape, angle)
-        _send_zone_loc_del(None, x, z, level, shape, angle)
+        if not self.loc_del(x, z, level, loc_id, shape, angle):
+            return False
+        coords = CoordGrid.from_coords(x, z, level)
+        layer = LocLayerConstants.of(shape)
+        original = self.loc_zones.map_locs.find_layer(coords, layer)
+        if original is not None and self.loc_zones.spawned_locs.find_layer(coords, layer) is None:
+            _send_zone_loc_add(None, original.id, x, z, level, original.shape_id, original.angle_id)
+        else:
+            _send_zone_loc_del(None, x, z, level, shape, angle)
+        return True
 
     def place_loc(self, x, z, level, loc_id, shape, angle):
-        """Place a loc world-visibly: collision toggle + _changes
-        entry (loc_add), plus a queued zone LOC_ADD_CHANGE_V3. An add
-        OVERWRITES a deleted marker on the same layer — which is
-        exactly the in-place swap case."""
         self.loc_add(x, z, level, loc_id, shape, angle)
         _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
 
     def clear_rect(self, x0, z0, x1, z1):
-        """Remove all dynamic loc changes inside tile rect [x0,x1)×[z0,z1)
-        across every level.  Used by instance teardown to sweep stale
-        _changes / loc_angles / static_locs entries before the
-        RegionRegistry.unregister() pass clears collision zones."""
-        to_del = [k for k in self._changes
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self._changes[k]
-        to_del = [k for k in self.loc_angles
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self.loc_angles[k]
-        to_del = [k for k in self.static_locs
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self.static_locs[k]
+        """Clear instance placements across all levels before releasing the region."""
+        self.loc_zones.spawned_locs.clear_rect(x0, z0, x1, z1)
+        self._overlays.clear_rect(x0, z0, x1, z1)
+        for key in list(self.loc_angles):
+            if x0 <= key[0] < x1 and z0 <= key[1] < z1:
+                del self.loc_angles[key]
 
     def swap_loc(self, x, z, level, from_id, from_shape, from_angle,
                  to_id, to_x=None, to_z=None, to_shape=None,
@@ -423,54 +385,32 @@ class LocWorld:
         either add — gates sequence remove_loc/remove_loc/
         place_loc/place_loc explicitly.
         """
-        self.remove_loc(x, z, level, from_id, from_shape, from_angle)
-        self.place_loc(x if to_x is None else to_x,
-                       z if to_z is None else to_z,
-                       level, to_id,
-                       from_shape if to_shape is None else to_shape,
-                       from_angle if to_angle is None else to_angle)
+        dest = CoordGrid.from_coords(x if to_x is None else to_x, z if to_z is None else to_z, level)
+        target = LocInfo.from_parts(dest, to_id, from_shape if to_shape is None else to_shape,
+                                    from_angle if to_angle is None else to_angle)
+        if target.id == DELETED_LOC_ID:
+            raise ValueError("The deleted loc id is reserved")
+        if not self.remove_loc(x, z, level, from_id, from_shape, from_angle):
+            return
+        self.place_loc(dest.x, dest.z, level, target.id, target.shape_id, target.angle_id)
 
     def dynamic_locs_at(self, x, z, level):
         """Yield live server-added locs at this tile, excluding visual overlays."""
         for layer in range(4):
-            entry = self._changes.get((x, z, level, layer))
-            if entry is not None and not entry.get("deleted"):
-                yield entry["id"], entry["shape"], entry["angle"]
+            loc = self.spawned_at(x, z, level, layer)
+            if loc is not None:
+                yield loc.entity
 
     def live_loc_is(self, x, z, level, loc_id):
-        """(shape, angle) if loc_id is STILL the live loc on this
-        tile, else (None, None). The liveness query (move #19);
-        body lifted verbatim from gathering_loc._placed.
-
-        Order: the static placement (loc_angles) anchors the expected
-        layer; a dynamic change on that layer overrides it — deleted
-        or a different id means the loc is gone/swapped. Absent a
-        static placement (dynamically spawned loc), a non-deleted
-        dynamic id-match on any layer answers.
-
-        MUST NOT MERGE with _lookup_loc. Its deleted-entry-falls-
-        through-to-static behaviour is click-time shape resolution;
-        used as a liveness test it wrongly reports a swapped loc as
-        still present (loc_angles keeps answering for the original
-        long after the swap — only _changes records it). That was
-        the no-op idempotency-guard bug gathering hit; see the
-        cross-reference on _lookup_loc.
-        """
-        placed = (getattr(self, "loc_angles", None) or {}).get(
-            (x, z, level, loc_id))
+        """Unlike click geometry, a replaced or deleted placement cannot be acted on."""
+        for entity in self.dynamic_locs_at(x, z, level):
+            if entity.id == loc_id:
+                return entity.shape, entity.angle
+        placed = self.loc_angles.get((x, z, level, loc_id))
         if placed is None:
-            # Dynamically spawned loc, absent from the map data.
-            for layer in range(4):
-                e = self._changes.get((x, z, level, layer))
-                if (e is not None and not e.get("deleted")
-                        and e.get("id") == loc_id):
-                    return (e["shape"], e["angle"])
-            return (None, None)
-        shape, angle = placed
-        e = self._changes.get(
-            (x, z, level, self._shape_to_layer(shape)))
-        if e is not None:
-            if e.get("deleted") or e.get("id") != loc_id:
-                return (None, None)  # swapped / removed
-            return (e["shape"], e["angle"])
-        return (shape, angle)
+            return None, None
+        layer = LocLayerConstants.of(placed[0])
+        coords = CoordGrid.from_coords(x, z, level)
+        if self.loc_zones.spawned_locs.find_layer(coords, layer) is not None:
+            return None, None
+        return placed

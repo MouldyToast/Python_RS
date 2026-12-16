@@ -1,0 +1,148 @@
+"""Pinned OpenRune scenery geometry, packed storage and replay."""
+from itertools import product
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from api.core.core_module import CoreModule
+from engine.game.loc.loc_angle import LocAngle
+from engine.game.loc.loc_entity import LocEntity
+from engine.game.loc.loc_info import LocInfo
+from engine.game.loc.loc_layer import LocLayer
+from engine.game.loc.loc_shape import LocShape
+from engine.game.loc.loc_zone_key import LocZoneKey
+from engine.game.loc_world import LocWorld, _lookup_loc
+from engine.game.map.loc_zone_storage import LocZoneStorage
+from engine.map.coord_grid import CoordGrid
+from engine.map.map_loader import GameMapLoader
+from engine.map.square.map_square_key import MapSquareKey
+from engine.map.zone.zone_grid import ZoneGrid
+from engine.map.zone.zone_key import ZoneKey
+from engine.module.injector import Injector
+from engine.routefinder.collision_flags import (
+    BLOCK_WALK, LOC, ROOF, TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, WALL_WEST,
+)
+from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
+
+
+class LocStorageTest(TestCase):
+    def test_entity_boundaries_and_deletion_keep_geometry(self):
+        for id, shape, angle in product((0, 65535, 65536, 0xffffff), range(32), range(4)):
+            entity = LocEntity.from_parts(id, shape, angle)
+            self.assertEqual(entity.packed, id | shape << 24 | angle << 29)
+            self.assertEqual(tuple(entity), (id, shape, angle))
+            self.assertNotEqual(entity, LocEntity.NULL)
+            self.assertEqual(tuple(entity.copy(id=LocEntity.NULL.id)), (0xffffff, shape, angle))
+        self.assertEqual(LocEntity.NULL.packed, -1)
+        for parts in ((-1, 0, 0), (1 << 24, 0, 0), (1, -1, 0), (1, 32, 0),
+                      (1, 0, -1), (1, 0, 4)):
+            with self.assertRaises(ValueError):
+                LocEntity.from_parts(*parts)
+
+    def test_all_shape_layers_and_turns(self):
+        for shape, layer in enumerate([0] * 4 + [1] * 5 + [2] * 13 + [3]):
+            self.assertEqual(LocLayerConstants.of(shape), layer)
+            self.assertEqual(LocShape(shape).id, shape)
+        loc = LocInfo.from_parts(CoordGrid.from_coords(1, 7, 3), 70000, 9, 3)
+        self.assertIs(loc.shape, LocShape.WallDiagonal)
+        self.assertEqual(loc.layer, LocLayer.Ground)
+        self.assertIs(loc.angle, LocAngle.South)
+        self.assertIs(loc.turn_angle(), LocAngle.West)
+        self.assertIs(loc.turn_angle(-5), LocAngle.East)
+        self.assertTrue(loc.is_type(SimpleNamespace(id=70000)))
+        with self.assertRaises(NotImplementedError):
+            LocLayerConstants.of(23)
+        with self.assertRaises(ValueError):
+            LocAngle(4)
+
+    def test_signed_slot_uses_layer_independent_of_plane(self):
+        packed = set()
+        for x, z, layer in product(range(8), range(8), range(4)):
+            key = LocZoneKey.from_local(x, z, layer)
+            self.assertEqual(tuple(key), (x, z, layer))
+            self.assertEqual(key.packed & 255, z | x << 3 | layer << 6)
+            packed.add(key.packed)
+            for level in range(4):
+                self.assertEqual(LocZoneKey.from_grid(ZoneGrid.from_local(x, z, level), layer), key)
+        self.assertEqual(packed, set(range(-128, 128)))
+        for parts in ((-1, 0, 0), (8, 0, 0), (0, 8, 0), (0, -1, 0), (0, 0, 4), (0, 0, -1)):
+            with self.assertRaises(ValueError):
+                LocZoneKey.from_local(*parts)
+
+    def loader(self):
+        bindings = Injector()
+        CoreModule.bind(bindings)
+        with patch('engine.map.map_loader.ArchiveIndex.parse'):
+            loader = GameMapLoader(Mock(), collision=bindings.get(CollisionFlagMap),
+                                   loc_zones=bindings.get(LocZoneStorage))
+        loader._loc_types = {i: dict(width=2, length=1, block_walk=1, block_range=False,
+                                     break_route_finding=False) for i in (0, 42, 65536)}
+        return loader
+
+    def test_bridge_column_collision_static_and_spawned_layers_across_worlds(self):
+        loader, other = self.loader(), self.loader()
+        tiles = bytearray(4 * 4096)
+        offset = (3 << 6) | 5
+        tiles[offset] = TILE_BLOCK_MAP_SQUARE
+        tiles[4096 + offset] = TILE_LINK_BELOW
+        tiles[8192 + offset] = TILE_BLOCK_MAP_SQUARE
+        tiles[12288 + offset] = TILE_REMOVE_ROOFS
+        loader._apply_terrain(3200, 3200, tiles)
+        loader._apply_locs(MapSquareKey.from_coords(50, 50), tiles, [
+            (42, 3, 5, 0, 22, 1), (0, 3, 5, 2, 0, 0), (65536, 3, 5, 2, 9, 1),
+        ])
+        self.assertFalse(loader.collision.is_zone_allocated(3203, 3205, 3))
+        self.assertEqual(loader.collision.get(3203, 3205, 0), 0)
+        self.assertEqual(loader.collision.get(3203, 3205, 1), BLOCK_WALK | WALL_WEST | LOC)
+        self.assertEqual(loader.collision.get(3203, 3206, 1), LOC)
+        self.assertEqual(loader.collision.get(3203, 3205, 2), ROOF)
+        self.assertEqual(loader.loc_zones.map_loc_count(), 2)
+        coords = CoordGrid.from_coords(3203, 3205, 1)
+        self.assertIn(LocInfo.from_parts(coords, 0, 0, 0), loader.loc_zones.map_locs)
+        world = LocWorld(loader.collision, loader._loc_types, loc_zones=loader.loc_zones)
+        world.loc_angles = loader.loc_angles
+        zone = ZoneKey.from_coords(coords)
+        world.loc_del(3203, 3205, 1, 65536, 9, 1)
+        deleted, = world.visual_changes(zone)
+        self.assertEqual(tuple(deleted.entity), (0xffffff, 9, 1))
+        self.assertEqual(world.live_loc_is(3203, 3205, 1, 65536), (None, None))
+        self.assertEqual(_lookup_loc(world, 3203, 3205, 1, 65536), (9, 1))
+        self.assertEqual(world.live_loc_is(3203, 3205, 1, 0), (0, 0))
+        self.assertEqual(loader.collision.get(3203, 3205, 1), BLOCK_WALK | WALL_WEST)
+        world.loc_add(3203, 3205, 1, 65536, 9, 1)
+        self.assertFalse(list(world.visual_changes(zone)))
+        self.assertEqual(loader.collision.get(3203, 3206, 1), LOC)
+        self.assertEqual(other.loc_zones.total_loc_count(), 0)
+        self.assertEqual(other.collision.zone_count, 0)
+
+    def test_cleanup_preserves_adjacent_tile_on_every_level(self):
+        world = LocWorld(CollisionFlagMap(), {})
+        for level in range(4):
+            world.loc_add(7, 2, level, 70000, 9, 2)
+            world.loc_add(7, 3, level, 42, 0, 0)
+            world.loc_add(8, 2, level, 42, 0, 0)
+        world.clear_rect(7, 2, 9, 3)
+        self.assertEqual(world.loc_zones.total_zone_count(), 4)
+        self.assertEqual(world.loc_zones.spawned_loc_count(), 4)
+        for level in range(4):
+            self.assertEqual(world.live_loc_is(7, 3, level, 42), (0, 0))
+            self.assertEqual(world.live_loc_is(7, 2, level, 70000), (None, None))
+
+    def test_stale_removal_and_masked_map_restoration(self):
+        loader = self.loader()
+        loader._apply_locs(MapSquareKey.from_coords(50, 50), bytearray(16384),
+                           [(42, 3, 5, 0, 10, 1)])
+        world = LocWorld(loader.collision, loader._loc_types, loc_zones=loader.loc_zones)
+        world.loc_angles = loader.loc_angles
+        self.assertTrue(world.loc_del(3203, 3205, 0, 42, 10, 1))
+        world.loc_add(3203, 3205, 0, 65536, 9, 0)
+        self.assertEqual(loader.collision.get(3204, 3205, 0), LOC)
+        self.assertFalse(world.loc_del(3203, 3205, 0, 42, 10, 1))
+        self.assertFalse(world.loc_del(3203, 3205, 0, 65536, 9, 1))
+        self.assertEqual(world.live_loc_is(3203, 3205, 0, 65536), (9, 0))
+        self.assertTrue(world.loc_del(3203, 3205, 0, 65536, 9, 0))
+        self.assertEqual(world.live_loc_is(3203, 3205, 0, 42), (10, 1))
+        self.assertEqual(loader.collision.get(3204, 3205, 0), 0)
+        self.assertEqual(loader.collision.get(3203, 3206, 0), LOC)
+        self.assertEqual(world.loc_zones.spawned_loc_count(), 0)

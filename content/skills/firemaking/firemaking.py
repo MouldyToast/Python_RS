@@ -32,6 +32,7 @@ Integration points:
 
 __all__ = ["FiremakingPlugin"]
 
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 import logging
 import random
 
@@ -171,27 +172,8 @@ class FiremakingPlugin(PluginScript):
         return None, None
 
     def _tile_has_loc_type(self, x, z, level, shape):
-        """Check if any loc with the given shape exists on a tile.
-        Mirrors OpenRune World.getObjectWithType(location, type).
-        Checks dynamic changes first, then static placements."""
-        lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(shape)
-        # Dynamic change on this layer?
-        entry = lworld._changes.get((x, z, level, layer))
-        if entry is not None:
-            if entry.get("deleted"):
-                return False
-            return True
-        # Static loc on this layer? Check loc_angles (covers all shapes).
-        loc_angles = getattr(lworld, "loc_angles", None)
-        if loc_angles:
-            # loc_angles is keyed by (x, z, level, loc_id) — scan is
-            # impractical.  For layer 2 (shapes 10, 11) the static map
-            # will almost never have a fire.  Accept the false-negative
-            # for static ground-decor.  Dynamic fires (the only thing we
-            # place) are always in _changes.
-            pass
-        return False
+        """Check player-placed fires on the requested layer."""
+        return self.server.loc_world.spawned_at(x, z, level, LocLayerConstants.of(shape)) is not None
 
     def _can_light_here(self, session, x, z, level):
         """True if a fire can be placed at (x, z, level)."""

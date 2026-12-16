@@ -52,6 +52,8 @@ from engine.game.cheat.cheat_command_map import CheatCommandMap
 from server.shared.loader.plugin_script_loader import PluginScriptLoader
 from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
 from engine.game.loc_world import LocWorld
+from engine.game.map.loc_zone_storage import LocZoneStorage
+from engine.routefinder.collision_map import CollisionFlagMap
 from api.music.music_defs import MusicDefs
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
@@ -548,7 +550,9 @@ class GameServer:
         self.game_cycle: Optional[GameCycle] = None
 
         # Collision map — loads terrain + locs from cache
-        self.map_loader = GameMapLoader(cache)
+        self.map_loader = GameMapLoader(
+            cache, collision=injector.get(CollisionFlagMap), loc_zones=injector.get(LocZoneStorage),
+        )
         # Preload around default spawn (Lumbridge)
         self.map_loader.load_area(3222, 3218, radius=80)
 
@@ -729,9 +733,9 @@ class GameServer:
         self.loc_world = LocWorld(
             collision=self.map_loader.collision,
             loc_types=self.map_loader._ensure_loc_types(),
+            loc_zones=injector.get(LocZoneStorage),
         )
         # Share the static loc index from map_loader with loc_world
-        self.loc_world.static_locs = self.map_loader.static_locs
         self.loc_world.loc_angles = self.map_loader.loc_angles
         # Attach loc_world to the dispatcher so handlers can access it
         self.interactions.loc_world = self.loc_world

@@ -9,7 +9,7 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_gr
 from api.cache.db_repository import DbRepository
 from api.sailing.charting_tables import ChartType, load_sailing_charting_tables
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
-from engine.game.loc_world import LocWorld
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 from engine.map.map_loader import GameMapLoader, _tile_at, decode_locs, decode_terrain, load_loc_types
 from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW
 from web.cache_transport import validate_cache
@@ -64,15 +64,12 @@ class Cache2796MapTests(unittest.TestCase):
                     x, z = (group >> 8) * 64 + lx, (group & 255) * 64 + lz
                     if loc not in target_ids and (x, z) not in runtime:
                         continue
-                    flags = _tile_at(tiles, lx, lz, plane)
-                    above = _tile_at(tiles, lx, lz, min(plane + 1, LEVEL_COUNT - 1))
-                    # Match GameMapLoader._apply_locs, including bridge lowering.
-                    effective = plane - int(bool((above | flags) & TILE_LINK_BELOW))
+                    effective = plane - int(bool(_tile_at(tiles, lx, lz, 1) & TILE_LINK_BELOW))
                     entry = (loc, x, z, plane, effective, shape, angle)
                     if loc in target_ids:
                         native[loc].append(entry)
                     if ((x, z) in runtime and 0 in (plane, effective)
-                            and LocWorld._shape_to_layer(shape) == LocWorld._shape_to_layer(10)):
+                            and LocLayerConstants.of(shape) == LocLayerConstants.GROUND):
                         occupied.add((runtime[x, z].unique_id, entry))
 
         self.assertEqual(non_maps, [25287])
@@ -105,4 +102,4 @@ class Cache2796MapTests(unittest.TestCase):
         loader = GameMapLoader(cache)
         loader.load_square(98, 199)
         self.assertFalse(loader.loc_angles)
-        self.assertFalse(loader.static_locs)
+        self.assertEqual(loader.loc_zones.map_loc_count(), 0)

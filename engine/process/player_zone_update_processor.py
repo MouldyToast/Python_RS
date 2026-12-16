@@ -61,19 +61,14 @@ class PlayerZoneUpdateProcessor:
         _lw._send_zone_reset_to(session, base.x, base.z, base.level)
 
     def _send_zone_persistent(self, session, zk):
-        """Replay LocWorld._changes filtered to one zone. Follows the
-        zone reset, restoring the zone's current dynamic state."""
-        for (x, z, level, layer), entry in self.loc_world.visual_changes():
-            if entry is None:
-                continue
-            if ZoneKey.from_absolute(x, z, level) != zk:
-                continue
-            if entry.get("deleted"):
-                _lw._send_loc_del_to(session, x, z, level,
-                                     entry["shape"], entry["angle"])
+        for loc in self.loc_world.visual_changes(zk):
+            coords = loc.coords
+            if loc.id == _lw.DELETED_LOC_ID:
+                _lw._send_loc_del_to(session, coords.x, coords.z, coords.level,
+                                     loc.shape_id, loc.angle_id)
             else:
-                _lw._send_loc_add_to(session, entry["id"], x, z, level,
-                                     entry["shape"], entry["angle"])
+                _lw._send_loc_add_to(session, loc.id, coords.x, coords.z, coords.level,
+                                     loc.shape_id, loc.angle_id)
 
     def _send_transient(self, session, zones):
         """Send this tick's queued zone events whose zone is in

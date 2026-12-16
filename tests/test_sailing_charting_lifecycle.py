@@ -233,7 +233,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
         })
         place_markers(world, tables)
         place_crates(world, tables)
-        self.assertEqual(len(world._changes), 3)
+        self.assertEqual(world.loc_zones.spawned_loc_count(), 3)
         processor = PlayerZoneUpdateProcessor(world)
         player = Mock()
         with patch("engine.game.loc_world._send_loc_add_to") as send:

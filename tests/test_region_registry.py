@@ -15,7 +15,7 @@ from engine.routefinder.collision_map import CollisionFlagMap
 
 def world():
     loader = SimpleNamespace(collision=CollisionFlagMap(), load_square=Mock(),
-                             loc_angles={}, static_locs={})
+                             loc_angles={})
     return loader, RegionRepository(RegionRegistry(loader))
 
 

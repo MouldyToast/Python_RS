@@ -51,6 +51,7 @@ The keep_alive loop makes op3 unnecessary here anyway.
 
 __all__ = ["GatherNode", "GatherTool", "GatheringLocPlugin"]
 
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 import logging
 from dataclasses import dataclass, field
 
@@ -425,11 +426,8 @@ class GatheringLocPlugin(SkillPlugin):
         """Swap the node for its depleted form, world-visible, with a
         timed revert.
 
-        World-visible is correct and is what loc_world already does:
-        _changes is keyed by coords, not session, and
-        player_zone_update_processor handles late-joiner replay and
-        rebuild. Everyone sees the stump, including players who arrive
-        afterwards, and it reverts for all of them on the same tick.
+        The zone stores the depleted placement for late arrivals and rebuilds.
+        All observers see it revert on the same tick.
 
         IDEMPOTENT: two players succeeding on the same tick both reach
         here. The first swaps; the second finds the loc is no longer the
@@ -454,13 +452,12 @@ class GatheringLocPlugin(SkillPlugin):
         lworld.swap_loc(x, z, level, entry.loc_id, shape, angle,
                         entry.depleted_id)
 
-        layer = lworld._shape_to_layer(shape)
+        layer = LocLayerConstants.of(shape)
         key = (x, z, level, layer, entry.depleted_id, angle)
 
         def _revert(_all_sessions):
-            e = lworld._changes.get((x, z, level, layer))
-            if (e is None or e.get("deleted")
-                    or e.get("id") != entry.depleted_id):
+            e = lworld.spawned_at(x, z, level, layer)
+            if e is None or e.id != entry.depleted_id:
                 return                  # changed since — validator no-op
             lworld.swap_loc(x, z, level, entry.depleted_id, shape,
                             angle, entry.loc_id)

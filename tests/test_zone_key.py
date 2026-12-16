@@ -110,8 +110,8 @@ class ZoneKeyTest(TestCase):
         self.assertEqual(player.last_processed_zone, ZoneKey.NULL)
         self.assertNotIn("last_processed_zone", player.to_save_dict())
         self.assertNotIn("visible_zone_keys", player.to_save_dict())
-        terrain = Mock()
-        terrain.visual_changes.return_value = [((3200, 3200, 0, 2), dict(id=42, shape=10, angle=0))]
+        terrain = loc_world.LocWorld(Mock(), {})
+        terrain.loc_add(3200, 3200, 0, 42, 10, 0)
         processor = PlayerZoneUpdateProcessor(terrain)
         queue = ZoneUpdateQueue()
         queue.queue_loc_add(42, 3200, 3200, 0, 10, 0)

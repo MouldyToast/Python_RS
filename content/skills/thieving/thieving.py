@@ -42,6 +42,7 @@ DEFERRED (each tagged where it bites):
 
 __all__ = ["ThievingPickpocketPlugin", "ThievingStallsPlugin"]
 
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 import logging
 from dataclasses import dataclass
 
@@ -295,13 +296,12 @@ class ThievingStallsPlugin(SkillPlugin):
 
         lworld.swap_loc(x, z, level, entry.loc_id, shape, angle,
                         entry.empty_id)
-        layer = lworld._shape_to_layer(shape)
+        layer = LocLayerConstants.of(shape)
         key = (x, z, level, layer, entry.empty_id, angle)
 
         def _revert(_all_sessions):
-            e = lworld._changes.get((x, z, level, layer))
-            if (e is None or e.get("deleted")
-                    or e.get("id") != entry.empty_id):
+            e = lworld.spawned_at(x, z, level, layer)
+            if e is None or e.id != entry.empty_id:
                 return              # changed since — validator no-op
             lworld.swap_loc(x, z, level, entry.empty_id, shape,
                             angle, entry.loc_id)

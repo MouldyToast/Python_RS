@@ -186,6 +186,7 @@ area sounds, EXACT_MOVE player force-movement.
 
 __all__ = ["HunterPlugin"]
 
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 import logging
 import random
 
@@ -2108,9 +2109,9 @@ class HunterPlugin(PluginScript):
         if (x, z, level) in self._at:
             return False
         lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(10)
-        entry = lworld._changes.get((x, z, level, layer))
-        if entry is not None and not entry.get("deleted"):
+        layer = LocLayerConstants.GROUND
+        entry = lworld.spawned_at(x, z, level, layer)
+        if entry is not None:
             return False
         from engine.routefinder.collision_flags import BLOCK_WALK
         if lworld.collision.get(x, z, level) & BLOCK_WALK:

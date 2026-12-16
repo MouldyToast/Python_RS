@@ -12,12 +12,9 @@ from engine.routefinder.collision_flags import (
     WALL_NORTH_WEST_PROJ_BLOCKER, WALL_NORTH_EAST_PROJ_BLOCKER,
     WALL_SOUTH_WEST_PROJ_BLOCKER, WALL_SOUTH_EAST_PROJ_BLOCKER,
     LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER, GROUND_DECOR,
-    LOC_WALL_STRAIGHT, LOC_WALL_DIAGONAL_CORNER, LOC_WALL_L,
-    LOC_WALL_SQUARE_CORNER, LOC_WALL_DIAGONAL,
-    LOC_CENTREPIECE_STRAIGHT, LOC_CENTREPIECE_DIAGONAL,
-    LOC_ROOF_STRAIGHT, LOC_GROUND_DECOR,
-    LOC_ANGLE_NORTH, LOC_ANGLE_SOUTH,
 )
+from engine.routefinder.loc.loc_angle_constants import LocAngleConstants as Angles
+from engine.routefinder.loc.loc_shape_constants import LocShapeConstants as Shapes
 
 
 def _toggle_flag(collision, x, z, level, mask, add):
@@ -41,60 +38,60 @@ def _toggle_ground(collision, x, z, level, width, length, block_route, block_ran
 
 def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
     """Apply directional wall collision flags."""
-    if shape == LOC_WALL_STRAIGHT:
-        if angle == 0:
+    if shape == Shapes.WALL_STRAIGHT:
+        if angle == Angles.WEST:
             _toggle_flag(collision, x, z, level, WALL_WEST, add)
             _toggle_flag(collision, x - 1, z, level, WALL_EAST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_WEST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x - 1, z, level, WALL_EAST_PROJ_BLOCKER, add)
-        elif angle == 1:
+        elif angle == Angles.NORTH:
             _toggle_flag(collision, x, z, level, WALL_NORTH, add)
             _toggle_flag(collision, x, z + 1, level, WALL_SOUTH, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_NORTH_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x, z + 1, level, WALL_SOUTH_PROJ_BLOCKER, add)
-        elif angle == 2:
+        elif angle == Angles.EAST:
             _toggle_flag(collision, x, z, level, WALL_EAST, add)
             _toggle_flag(collision, x + 1, z, level, WALL_WEST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_EAST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x + 1, z, level, WALL_WEST_PROJ_BLOCKER, add)
-        elif angle == 3:
+        elif angle == Angles.SOUTH:
             _toggle_flag(collision, x, z, level, WALL_SOUTH, add)
             _toggle_flag(collision, x, z - 1, level, WALL_NORTH, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_SOUTH_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x, z - 1, level, WALL_NORTH_PROJ_BLOCKER, add)
 
-    elif shape in (LOC_WALL_DIAGONAL_CORNER, LOC_WALL_SQUARE_CORNER):
-        if angle == 0:
+    elif shape in (Shapes.WALL_DIAGONAL_CORNER, Shapes.WALL_SQUARE_CORNER):
+        if angle == Angles.WEST:
             _toggle_flag(collision, x, z, level, WALL_NORTH_WEST, add)
             _toggle_flag(collision, x - 1, z + 1, level, WALL_SOUTH_EAST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_NORTH_WEST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x - 1, z + 1, level, WALL_SOUTH_EAST_PROJ_BLOCKER, add)
-        elif angle == 1:
+        elif angle == Angles.NORTH:
             _toggle_flag(collision, x, z, level, WALL_NORTH_EAST, add)
             _toggle_flag(collision, x + 1, z + 1, level, WALL_SOUTH_WEST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_NORTH_EAST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x + 1, z + 1, level, WALL_SOUTH_WEST_PROJ_BLOCKER, add)
-        elif angle == 2:
+        elif angle == Angles.EAST:
             _toggle_flag(collision, x, z, level, WALL_SOUTH_EAST, add)
             _toggle_flag(collision, x + 1, z - 1, level, WALL_NORTH_WEST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_SOUTH_EAST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x + 1, z - 1, level, WALL_NORTH_WEST_PROJ_BLOCKER, add)
-        elif angle == 3:
+        elif angle == Angles.SOUTH:
             _toggle_flag(collision, x, z, level, WALL_SOUTH_WEST, add)
             _toggle_flag(collision, x - 1, z - 1, level, WALL_NORTH_EAST, add)
             if block_range:
                 _toggle_flag(collision, x, z, level, WALL_SOUTH_WEST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x - 1, z - 1, level, WALL_NORTH_EAST_PROJ_BLOCKER, add)
 
-    elif shape == LOC_WALL_L:
-        if angle == 0:
+    elif shape == Shapes.WALL_L:
+        if angle == Angles.WEST:
             _toggle_flag(collision, x, z, level, WALL_WEST | WALL_NORTH, add)
             _toggle_flag(collision, x - 1, z, level, WALL_EAST, add)
             _toggle_flag(collision, x, z + 1, level, WALL_SOUTH, add)
@@ -103,7 +100,7 @@ def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
                              WALL_WEST_PROJ_BLOCKER | WALL_NORTH_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x - 1, z, level, WALL_EAST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x, z + 1, level, WALL_SOUTH_PROJ_BLOCKER, add)
-        elif angle == 1:
+        elif angle == Angles.NORTH:
             _toggle_flag(collision, x, z, level, WALL_NORTH | WALL_EAST, add)
             _toggle_flag(collision, x, z + 1, level, WALL_SOUTH, add)
             _toggle_flag(collision, x + 1, z, level, WALL_WEST, add)
@@ -112,7 +109,7 @@ def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
                              WALL_NORTH_PROJ_BLOCKER | WALL_EAST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x, z + 1, level, WALL_SOUTH_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x + 1, z, level, WALL_WEST_PROJ_BLOCKER, add)
-        elif angle == 2:
+        elif angle == Angles.EAST:
             _toggle_flag(collision, x, z, level, WALL_EAST | WALL_SOUTH, add)
             _toggle_flag(collision, x + 1, z, level, WALL_WEST, add)
             _toggle_flag(collision, x, z - 1, level, WALL_NORTH, add)
@@ -121,7 +118,7 @@ def _toggle_wall(collision, x, z, level, angle, shape, block_range, add):
                              WALL_EAST_PROJ_BLOCKER | WALL_SOUTH_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x + 1, z, level, WALL_WEST_PROJ_BLOCKER, add)
                 _toggle_flag(collision, x, z - 1, level, WALL_NORTH_PROJ_BLOCKER, add)
-        elif angle == 3:
+        elif angle == Angles.SOUTH:
             _toggle_flag(collision, x, z, level, WALL_SOUTH | WALL_WEST, add)
             _toggle_flag(collision, x, z - 1, level, WALL_NORTH, add)
             _toggle_flag(collision, x - 1, z, level, WALL_EAST, add)
@@ -141,18 +138,18 @@ def toggle_loc(collision, x, z, level, width, length, shape, angle,
     # Rotate width/length for north/south angles
     rot_width = width
     rot_length = length
-    if angle == LOC_ANGLE_NORTH or angle == LOC_ANGLE_SOUTH:
+    if angle == Angles.NORTH or angle == Angles.SOUTH:
         rot_width = length
         rot_length = width
 
-    if shape == LOC_GROUND_DECOR:
+    if shape == Shapes.GROUND_DECOR:
         if block_walk == 1:
             _toggle_flag(collision, x, z, level, GROUND_DECOR, add)
-    elif shape != LOC_CENTREPIECE_STRAIGHT and shape != LOC_CENTREPIECE_DIAGONAL:
+    elif shape != Shapes.CENTREPIECE_STRAIGHT and shape != Shapes.CENTREPIECE_DIAGONAL:
         # Roof shapes (>=12), wall diagonal (9)
-        is_primary = shape >= LOC_ROOF_STRAIGHT or shape == LOC_WALL_DIAGONAL
-        is_wall = shape in (LOC_WALL_STRAIGHT, LOC_WALL_DIAGONAL_CORNER,
-                            LOC_WALL_L, LOC_WALL_SQUARE_CORNER)
+        is_primary = shape >= Shapes.ROOF_STRAIGHT or shape == Shapes.WALL_DIAGONAL
+        is_wall = shape in (Shapes.WALL_STRAIGHT, Shapes.WALL_DIAGONAL_CORNER,
+                            Shapes.WALL_L, Shapes.WALL_SQUARE_CORNER)
         if is_primary and block_walk != 0:
             _toggle_ground(collision, x, z, level, rot_width, rot_length,
                            break_route_finding, block_range, add)

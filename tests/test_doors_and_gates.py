@@ -61,7 +61,8 @@ class DoorAndGateTests(unittest.TestCase):
         self.dispatcher.bus = self.bus
         self.map_loader = GameMapLoader(self.cache) if self.cache else None
         if self.map_loader:
-            self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types())
+            self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types(),
+                                  loc_zones=self.map_loader.loc_zones)
             self.world.loc_angles = self.map_loader.loc_angles
         else:
             palace_locs = {
@@ -99,6 +100,11 @@ class DoorAndGateTests(unittest.TestCase):
             patcher = patch(target)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def visuals(self):
+        zone = ZoneKey.from_absolute(AL_KHARID[0].x, AL_KHARID[0].z, 0)
+        return {(loc.coords.x, loc.coords.z, loc.coords.level, loc.layer): loc
+                for loc in self.world.visual_changes(zone)}
 
     def place_cached(self, *locs):
         for loc in locs:
@@ -316,10 +322,10 @@ class DoorAndGateTests(unittest.TestCase):
         self.assert_live(*AL_KHARID)
         self.assertEqual(self.world.collision.get(north.x, north.z, 0), clipping)
         self.assertFalse(can_travel(self.world.collision, 0, north.x, north.z, -1, 0))
-        visuals = dict(self.world.visual_changes())
-        self.assertEqual(visuals[north.x, north.z, 0, 0]["id"], 38848)
-        self.assertEqual(visuals[south.x - 1, south.z, 0, 0]["id"], 1573)
-        self.assertEqual(visuals[north.x - 1, north.z, 0, 0]["id"], 1573)
+        visuals = self.visuals()
+        self.assertEqual(visuals[north.x, north.z, 0, 0].id, 38848)
+        self.assertEqual(visuals[south.x - 1, south.z, 0, 0].id, 1573)
+        self.assertEqual(visuals[north.x - 1, north.z, 0, 0].id, 1573)
 
         # A player entering the zone after the initial packets sees the same swing.
         processor = PlayerZoneUpdateProcessor(self.world)
@@ -327,9 +333,10 @@ class DoorAndGateTests(unittest.TestCase):
             processor._send_zone_persistent(player, ZoneKey.from_absolute(north.x, north.z, 0))
         self.assertEqual([call.args[1] for call in send.call_args_list], [38848, 38848, 1573, 1573])
         self.world.process_reverts(11, [])
-        self.assertEqual(dict(self.world.visual_changes()), visuals)
+        self.assertEqual(self.visuals(), visuals)
         self.world.process_reverts(12, [])
-        self.assertEqual(dict(self.world.visual_changes()), self.world._changes)
+        self.assertFalse(self.world._overlays.loc_count())
+        self.assertNotIn((north.x - 1, north.z, 0, 0), self.visuals())
         self.assert_live(*AL_KHARID)
 
     def test_al_kharid_requires_toll_and_dialogue_crosses_on_next_tick(self):
@@ -369,17 +376,18 @@ class DoorAndGateTests(unittest.TestCase):
         self.click(player, south, op=4, visible_id=44052)
         self.assertEqual(player.cur_x, south.x)
         self.assertEqual(inv_count(get_inv(player, INV_INVENTORY), 995), 10)
-        overlay = dict(self.world.visual_changes())
-        self.assertEqual(overlay[north.x - 1, north.z, 0, 0]["id"], 1574)
+        overlay = self.visuals()
+        self.assertEqual(overlay[north.x - 1, north.z, 0, 0].id, 1574)
 
         self.world.begin_cycle(11)
         other = self.player(north.x, north.z, stage=110)
         self.click(other, north, visible_id=44051)
         self.assertEqual(other.cur_x, north.x - 1)
         self.world.process_reverts(12, [])
-        self.assertEqual(dict(self.world.visual_changes()), overlay)
+        self.assertEqual(self.visuals(), overlay)
         self.world.process_reverts(13, [])
-        self.assertEqual(dict(self.world.visual_changes()), self.world._changes)
+        self.assertFalse(self.world._overlays.loc_count())
+        self.assertNotIn((north.x - 1, north.z, 0, 0), self.visuals())
         self.assert_live(*AL_KHARID)
 
     def test_wall_end_is_excluded_for_closed_leaf_only(self):

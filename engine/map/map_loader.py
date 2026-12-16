@@ -12,6 +12,10 @@ from api.cache.cache_store import (
     ArchiveIndex, decompress, split_group_files,
     read_short_smart, read_incr_short_smart,
 )
+from engine.game.loc.loc_info import LocInfo
+from engine.game.map.loc_zone_storage import LocZoneStorage
+from engine.map.square.map_square_grid import MapSquareGrid
+from engine.map.square.map_square_key import MapSquareKey
 from engine.map.terrain_water import is_water_overlay_id
 from engine.routefinder.collision_flags import (
     TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, TILE_COLOURED,
@@ -86,6 +90,11 @@ def _tile_at(tiles, x, z, level):
     return tiles[idx]
 
 
+def _bridge_level(tiles, x, z, level):
+    # The flag on plane one governs the entire column, including the filler below it.
+    return level - int(bool(_tile_at(tiles, x, z, 1) & TILE_LINK_BELOW))
+
+
 # ============================================================================
 # Loc list decoder — ported from rsmod MapLocListDecoder.kt
 # ============================================================================
@@ -115,9 +124,7 @@ def decode_locs(data):
             attribs = data[pos]; pos += 1
             shape = attribs >> 2
             angle = attribs & 0x3
-            local_z = local_coords & 0x3F
-            local_x = (local_coords >> 6) & 0x3F
-            level = (local_coords >> 12) & 0x3
+            local_x, local_z, level = MapSquareGrid(local_coords)
             locs.append((curr_loc_id, local_x, local_z, level, shape, angle))
 
     return locs
@@ -357,21 +364,16 @@ class GameMapLoader:
     Follows rsmod GameMapDecoder.decodeAll() pattern.
     """
 
-    def __init__(self, cache):
+    def __init__(self, cache, *, collision=None, loc_zones=None):
         self._cache = cache
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
         self._loc_types = None  # lazy load
         self._scenery_selectors = set(), set()
         self._loaded_squares = set()
         self._water_tiles = {}
-        self.collision = CollisionFlagMap()
-        # Static loc index: (abs_x, abs_z, level) → {id, shape, angle}
-        # Used by LocWorld to look up door shape/angle on first click.
-        # Only stores wall shapes (0-3, 9) to keep the dict small.
-        self.static_locs = {}
-        # Placed loc angles: (abs_x, abs_z, level, loc_id) → angle int.
-        # Broader than static_locs (all shapes, not just walls).  Used by
-        # transition handlers (staircases) that need the placed rotation.
+        self.collision = collision if collision is not None else CollisionFlagMap()
+        self.loc_zones = loc_zones if loc_zones is not None else LocZoneStorage()
+        # Exact-id placement index for legacy content and region copies.
         self.loc_angles = {}
         self._loc_keys_by_square = {}
         # NPC spawns decoded from mapsquare FILE 2, consumed by
@@ -408,14 +410,15 @@ class GameMapLoader:
           (File 2 exists but is NOT NPC spawns — the Jagex cache carries
            no spawn data; rsmod packs its own from npcs.toml configs.)
         """
-        key = (mx, mz)
+        if not (0 <= mx <= MapSquareKey.X_BIT_MASK and 0 <= mz <= MapSquareKey.Z_BIT_MASK):
+            return
+        key = MapSquareKey.from_coords(mx, mz)
         if key in self._loaded_squares:
             return
         self._loaded_squares.add(key)
 
-        ms_id = (mx << 8) | mz
-        base_x = mx * MAP_SQUARE_SIZE
-        base_z = mz * MAP_SQUARE_SIZE
+        ms_id = key.id
+        base = key.to_coords(0)
 
         # Read the entire mapsquare group
         raw = self._cache.read_group(5, ms_id)
@@ -441,15 +444,15 @@ class GameMapLoader:
             water_tiles = bytearray(MAP_SQUARE_SIZE * MAP_SQUARE_SIZE // 8)
             tiles = decode_terrain(terrain_data, water_tiles=water_tiles)
             if any(water_tiles):
-                self._water_tiles[key] = water_tiles
-            n = self._apply_terrain(base_x, base_z, tiles)
+                self._water_tiles[mx, mz] = water_tiles
+            n = self._apply_terrain(base.x, base.z, tiles)
             logger.debug(f"Terrain ({mx},{mz}): {len(terrain_data)}B, {n} tiles applied")
 
         # --- File 1: Locs ---
         loc_data = files.get(1)
         if loc_data and len(loc_data) > 1 and tiles is not None:
             locs = decode_locs(loc_data)
-            n = self._apply_locs(base_x, base_z, tiles, locs)
+            n = self._apply_locs(key, tiles, locs)
             logger.debug(f"Locs ({mx},{mz}): {len(loc_data)}B, {len(locs)} locs, {n} applied")
 
         # (File 2 intentionally ignored — it is not NPC spawn data.
@@ -482,9 +485,7 @@ class GameMapLoader:
 
                     abs_x = base_x + x
                     abs_z = base_z + z
-                    resolved_level = level
-                    if flags & TILE_LINK_BELOW:
-                        resolved_level = level - 1
+                    resolved_level = _bridge_level(tiles, x, z, level)
                     if resolved_level >= 0:
                         self.collision.set(abs_x, abs_z, resolved_level, mask)
                         count += 1
@@ -494,36 +495,24 @@ class GameMapLoader:
         )
         return count
 
-    def _apply_locs(self, base_x, base_z, tiles, locs):
+    def _apply_locs(self, square: MapSquareKey, tiles, locs):
         """Apply loc collision flags. Matches rsmod putLocs()."""
-        keys = self._loc_keys_by_square.setdefault((base_x >> 6, base_z >> 6), [])
+        keys = self._loc_keys_by_square.setdefault(square, [])
+        bases = [square.to_coords(level) for level in range(LEVEL_COUNT)]
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
             loc_type = self._get_loc_type(loc_id)
             if loc_type is None:
                 continue
 
-            # Resolve visual level (LINK_BELOW handling)
-            tile_flags = _tile_at(tiles, local_x, local_z, level)
-            if level < LEVEL_COUNT - 1:
-                tile_above = _tile_at(tiles, local_x, local_z, level + 1)
-            else:
-                tile_above = tile_flags
-
-            if tile_above & TILE_LINK_BELOW:
-                resolved_flags = tile_above
-            else:
-                resolved_flags = tile_flags
-
-            visual_level = level
-            if resolved_flags & TILE_LINK_BELOW:
-                visual_level = level - 1
+            visual_level = _bridge_level(tiles, local_x, local_z, level)
             if visual_level < 0:
                 continue
 
-            abs_x = base_x + local_x
-            abs_z = base_z + local_z
-
+            coords = bases[visual_level].translate(local_x, local_z)
+            loc = LocInfo.from_parts(coords, loc_id, shape, angle)
+            self.loc_zones.map_locs.put(loc)
+            abs_x, abs_z = coords.x, coords.z
             toggle_loc(
                 self.collision, abs_x, abs_z, visual_level,
                 width=loc_type["width"],
@@ -535,15 +524,6 @@ class GameMapLoader:
                 break_route_finding=loc_type["break_route_finding"],
                 add=True,
             )
-            # Index wall-shaped locs for door/gate lookups (shapes 0-3, 9)
-            # Key includes loc_id so multiple wall locs on the same tile don't
-            # overwrite each other (e.g. a door + decorative wall corner).
-            if shape in (0, 1, 2, 3, 9):
-                self.static_locs[(abs_x, abs_z, visual_level, loc_id)] = {
-                    "id": loc_id, "shape": shape, "angle": angle,
-                }
-            # Broad placement index for non-wall lookups (transitions,
-            # trapdoor shape resolution, etc.).  Stores (shape, angle).
             key = (abs_x, abs_z, visual_level, loc_id)
             if key not in self.loc_angles:
                 keys.append(key)
@@ -556,7 +536,9 @@ class GameMapLoader:
         loaded = 0
         for mx in range((center_x - radius) >> 6, ((center_x + radius) >> 6) + 1):
             for mz in range((center_z - radius) >> 6, ((center_z + radius) >> 6) + 1):
-                if (mx, mz) not in self._loaded_squares:
+                if not (0 <= mx <= MapSquareKey.X_BIT_MASK and 0 <= mz <= MapSquareKey.Z_BIT_MASK):
+                    continue
+                if MapSquareKey.from_coords(mx, mz) not in self._loaded_squares:
                     self.load_square(mx, mz)
                     loaded += 1
         if loaded:
@@ -570,7 +552,9 @@ class GameMapLoader:
         min_x, max_x, min_z, max_z = x - radius, x + radius, z - radius, z + radius
         for mx in range(min_x >> 6, (max_x >> 6) + 1):
             for mz in range(min_z >> 6, (max_z >> 6) + 1):
-                for key in self._loc_keys_by_square.get((mx, mz), ()):
+                if not (0 <= mx <= MapSquareKey.X_BIT_MASK and 0 <= mz <= MapSquareKey.Z_BIT_MASK):
+                    continue
+                for key in self._loc_keys_by_square.get(MapSquareKey.from_coords(mx, mz), ()):
                     px, pz, plane, _ = key
                     if plane == level and min_x <= px <= max_x and min_z <= pz <= max_z:
                         yield key

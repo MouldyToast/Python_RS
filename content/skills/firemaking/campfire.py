@@ -28,6 +28,7 @@ Integration points:
 
 __all__ = ["CampfirePlugin"]
 
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 import logging
 
 from engine.plugin.scripts.plugin_script import PluginScript
@@ -239,15 +240,11 @@ class CampfirePlugin(PluginScript):
     def _campfire_nearby(self, x, z, level, min_dist):
         """True if any campfire loc exists within min_dist tiles."""
         lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(10)
+        layer = LocLayerConstants.GROUND
         for dx in range(-min_dist, min_dist + 1):
             for dz in range(-min_dist, min_dist + 1):
-                entry = lworld._changes.get(
-                    (x + dx, z + dz, level, layer))
-                if (entry is not None
-                        and not entry.get("deleted")
-                        and entry.get("id") in
-                        self._campfire_loc_ids):
+                entry = lworld.spawned_at(x + dx, z + dz, level, layer)
+                if entry is not None and entry.id in self._campfire_loc_ids:
                     return True
         return False
 
@@ -475,10 +472,9 @@ class CampfirePlugin(PluginScript):
         # Verify campfire still exists
         x, z, level = tend.camp_x, tend.camp_z, tend.camp_level
         lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(CAMPFIRE_LOC_SHAPE)
-        entry = lworld._changes.get((x, z, level, layer))
-        if (entry is None or entry.get("deleted")
-                or entry.get("id") not in self._campfire_loc_ids):
+        layer = LocLayerConstants.of(CAMPFIRE_LOC_SHAPE)
+        entry = lworld.spawned_at(x, z, level, layer)
+        if entry is None or entry.id not in self._campfire_loc_ids:
             session._campfire_tend_task = None
             return
 

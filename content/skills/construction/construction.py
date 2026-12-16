@@ -12,7 +12,7 @@ infrastructure:
 
     Zenyte MapBuilder.copySquare(...)   -> RegionRepository.add_zoned
     Zenyte World.spawnObject overlay    -> LocWorld swap/remove (persistent
-                                           _changes replay survives rebuilds)
+                                           scenery replay survives rebuilds)
     Zenyte region-load poll + unlock    -> MAP_BUILD_COMPLETE handshake
                                            (bus "map_build_complete", input-
                                            process patch)
@@ -49,6 +49,7 @@ normal mode still shows hotspot locs for empty spaces; house location /
 style varbits (2187/2188) and the minimap-disable toggle during load are
 deferred cosmetics.
 """
+from engine.routefinder.loc.loc_layer_constants import LocLayerConstants
 from net import interface_output
 import logging
 
@@ -184,14 +185,10 @@ NAIL_BEND = {nid: max(i * 10, 5) for i, nid in enumerate(NAILS)}
 def _poh_process_half(loc_world, x, z, level):
     """Process one door half at (x, z).  Finds the wall-layer loc,
     checks if it's a POH door, and toggles it."""
-    entry = loc_world._changes.get((x, z, level, 0))   # layer 0 = wall
-    if entry is None or entry.get("deleted"):
+    entry = loc_world.spawned_at(x, z, level, LocLayerConstants.WALL)
+    if entry is None or entry.id not in _POH_DOOR_IDS:
         return
-    old_id = entry["id"]
-    if old_id not in _POH_DOOR_IDS:
-        return
-    old_angle = entry["angle"]
-    old_shape = entry.get("shape", 0)
+    old_id, old_shape, old_angle = entry.entity
     cx, cz = x & 7, z & 7
 
     # Zenyte handleDoor: closed when rotation matches the edge's
@@ -1070,7 +1067,7 @@ class ConstructionPlugin(PluginScript):
         corners, ring pieces) resolve per spot index.
 
         loc_angles bookkeeping: swap_loc/remove_loc/place_loc only
-        touch _changes and collision — loc_angles (the shared
+        touch spawned scenery and collision — loc_angles (the shared
         map_loader dict) retains stale template entries.  We patch it
         here so subsequent scans via _room_tiles see the post-swap
         state (critical for the normal-mode stripping pass)."""
@@ -1349,18 +1346,10 @@ class ConstructionPlugin(PluginScript):
                 session.build_center_z = 0
 
     def _preview_unplace(self, active, st, session=None):
-        """Reverse of _preview_place, residue-free: remove_loc sends
-        the zone LOC_DEL and untoggles collision, then the deleted
-        marker it leaves in _changes is popped so nothing lingers to
-        replay.  (A rect purge can't be used here — a 1-tile rotation
-        bleed margin would clobber a neighbouring room's fill entries.
-        Internal-access precedent: instance_region uses
-        loader._get_loc_type the same way.)"""
+        """Remove only the preview slots, including placements across a room edge."""
         lw = self.server.loc_world
         for nx, nz, plane, loc_id, shape, na in st["placed_keys"]:
             lw.remove_loc(nx, nz, plane, loc_id, shape, na)
-            layer = lw._shape_to_layer(shape)
-            lw._changes.pop((nx, nz, plane, layer), None)
         st["placed_keys"] = []
 
         # Restore the zone-copy entry swapped during dungeon preview.

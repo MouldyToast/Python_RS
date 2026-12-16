@@ -351,7 +351,7 @@ ZEBAK_WAVE         = 11738      # tidal wave NPC, size=1
 
 # --- Acid pool locs (dynamic LOC_ADD during vomit phase) ---
 ZEBAK_VOMIT_LOCS = [45570, 45571, 45572, 45573, 45574, 45575, 45576]
-VOMIT_SHAPE = 10                # ground_decor
+VOMIT_SHAPE = 10
 VOMIT_ANGLE = 0
 
 # --- Anims (toa_seq_symbols.txt) ---
@@ -1870,21 +1870,12 @@ class ToaInstanceScript(InstanceScript):
     def _vomit_landing(self, session, rs):
         """Everything lands simultaneously: acid locs appear, boulders
         drop, jugs spawn."""
-        from engine.game.loc_world import _zone_queue
 
         loc_world = self.manager.loc_world
 
         # Place acid tiles
         for ix, iz, loc_id in rs.pop("pending_acid", []):
-            _zone_queue.queue_loc_add(
-                loc_id=loc_id, x=ix, z=iz, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            # Persist so acid survives zone re-entry
-            if loc_world is not None:
-                loc_world._changes[(ix, iz, 0, 3)] = {
-                    "id": loc_id, "shape": VOMIT_SHAPE,
-                    "angle": VOMIT_ANGLE,
-                }
+            loc_world.begin_loc_overlay((), [(loc_id, ix, iz, 0, VOMIT_SHAPE, VOMIT_ANGLE)])
             rs["acid_tiles"].append((ix, iz))
 
         # Boulders
@@ -2045,17 +2036,12 @@ class ToaInstanceScript(InstanceScript):
 
     def _clear_acid_area(self, session, rs, center_x, center_z):
         """Remove acid tiles within JUG_CLEAR_RADIUS of center (5×5)."""
-        from engine.game.loc_world import _zone_queue
         loc_world = self.manager.loc_world
         to_remove = []
         for ax, az in rs["acid_tiles"]:
             if (abs(ax - center_x) <= JUG_CLEAR_RADIUS
                     and abs(az - center_z) <= JUG_CLEAR_RADIUS):
-                _zone_queue.queue_loc_del(
-                    x=ax, z=az, level=0,
-                    shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-                if loc_world is not None:
-                    loc_world._changes.pop((ax, az, 0, 3), None)
+                loc_world.end_loc_overlay((), [(None, ax, az, 0, VOMIT_SHAPE, VOMIT_ANGLE)])
                 to_remove.append((ax, az))
         for pos in to_remove:
             rs["acid_tiles"].remove(pos)
@@ -2269,14 +2255,9 @@ class ToaInstanceScript(InstanceScript):
                     tail.anim_delay = 0
             self.manager.schedule(4, _tail_dead)
 
-        from engine.game.loc_world import _zone_queue
         loc_world = self.manager.loc_world
         for ax, az in rs.get("acid_tiles", []):
-            _zone_queue.queue_loc_del(
-                x=ax, z=az, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            if loc_world is not None:
-                loc_world._changes.pop((ax, az, 0, 3), None)
+            loc_world.end_loc_overlay((), [(None, ax, az, 0, VOMIT_SHAPE, VOMIT_ANGLE)])
         rs["acid_tiles"] = []
         rs["pending_acid"] = []
 

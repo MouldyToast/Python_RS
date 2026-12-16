@@ -244,8 +244,6 @@ class RegionRegistry:
         def _in_rect(k):
             return x0 <= k[0] < x1 and z0 <= k[1] < z1
 
-        for k in [k for k in loader.static_locs if _in_rect(k)]:
-            del loader.static_locs[k]
         for k in [k for k in loader.loc_angles if _in_rect(k)]:
             del loader.loc_angles[k]
 
@@ -319,12 +317,6 @@ class RegionRegistry:
             dz = dest_z + (z - src_z0)
             loader.loc_angles[(dx, dz, 0, loc_id)] = val
             copied_locs += 1
-        for (x, z, level, loc_id), val in list(loader.static_locs.items()):
-            if level != 0 or not (src_x0 <= x < src_x1 and src_z0 <= z < src_z1):
-                continue
-            dx = dest_x + (x - src_x0)
-            dz = dest_z + (z - src_z0)
-            loader.static_locs[(dx, dz, 0, loc_id)] = val
 
         logger.info(
             f"_copy_square ({msx},{msz}) L{src_levels} → ({dest_x},{dest_z}) L0: "
@@ -400,9 +392,5 @@ class RegionRegistry:
                 add=True,
             )
             loader.loc_angles[(nx, nz, dest_level, loc_id)] = (shape, n_angle)
-            if shape in (0, 1, 2, 3, 9):
-                loader.static_locs[(nx, nz, dest_level, loc_id)] = {
-                    "id": loc_id, "shape": shape, "angle": n_angle,
-                }
             placed += 1
         return placed

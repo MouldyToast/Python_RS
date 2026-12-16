@@ -19,7 +19,6 @@ from api.player_output.output import (
 )
 from api.player_output.ui_api import mes
 from content.skills.prayer.prayer_defs import VARBIT_QP_ACTIVE, VARP_PRAYER0
-from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import proj_end_time, proj_hit_delay
 
 ACID_POOL = 32000
@@ -122,23 +121,14 @@ class VorkathSpecial:
             self.encounter.damage_scale = 0.5
             level = self.boss.level
             loc_world = self.manager.loc_world
-            for x, z in pools:
-                loc_world._changes[(x, z, level, 2)] = {
-                    "id": ACID_POOL, "shape": ACID_POOL_SHAPE, "angle": 0,
-                }
-                _zone_queue.queue_loc_add(
-                    loc_id=ACID_POOL, x=x, z=z, level=level,
-                    shape=ACID_POOL_SHAPE, angle=0)
+            displayed = [(ACID_POOL, x, z, level, ACID_POOL_SHAPE, 0) for x, z in pools]
+            loc_world.begin_loc_overlay((), displayed)
 
             def step(elapsed, previous_tile=None):
                 if not self.active() or elapsed >= ACID_DURATION:
                     self.encounter.damage_scale = 1.0
                     if self.manager.session_for_id(self.instance.id) is self.instance:
-                        for x, z in pools:
-                            loc_world._changes.pop((x, z, level, 2), None)
-                            _zone_queue.queue_loc_del(
-                                x=x, z=z, level=level,
-                                shape=ACID_POOL_SHAPE, angle=0)
+                        loc_world.end_loc_overlay((), displayed)
                     return
                 tile = _tile(self.player)
                 if previous_tile is not None:
