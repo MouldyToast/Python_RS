@@ -532,8 +532,6 @@ class GameServer:
 
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
-        plugins = PluginClasspathScan()
-        injector = GameServerModule.create_injector(self, plugins)
         self.cache = cache
         from api.cache.db_repository import DbRepository
         from api.cache.catalog_tables import read_catalog_tables
@@ -541,6 +539,8 @@ class GameServer:
         from api.sailing.sailing_content import load_sailing_content, validate_sailing_boat_scenes
         self.world_entity_types = WorldEntityRepository(cache)
         validate_sailing_boat_scenes(self.world_entity_types)
+        plugins = PluginClasspathScan()
+        injector = GameServerModule.create_injector(self, plugins, cache=cache)
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision

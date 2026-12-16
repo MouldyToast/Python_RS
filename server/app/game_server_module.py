@@ -2,6 +2,7 @@ from functools import partial
 from typing import Callable
 from engine.map.map_loader import GameMapLoader
 from api.player.player import Player
+from api.cache.font_decoder import FontDecoder, FontType
 from engine.game.loc_world import LocWorld
 from api.npc.combat_npc_defs import SeqDurations
 
@@ -38,9 +39,11 @@ from server.shared.loader.plugin_module_loader import PluginModuleLoader
 
 class GameServerModule:
     @staticmethod
-    def create_injector(server, scan):
+    def create_injector(server, scan, *, cache=None):
         bindings = Injector()
         GameModule.bind(bindings)
+        if cache is not None:
+            bindings.bind_instance(dict[int, FontType], FontDecoder(cache).load_all_fonts())
         bindings.bind(GameMapLoader, lambda: server.map_loader)
         GameServerModule.bind_inventory(bindings, server)
         bindings.bind(PacketHandlerRegistry, PacketHandlerRegistry)
