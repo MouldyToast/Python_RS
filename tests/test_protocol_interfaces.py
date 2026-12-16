@@ -43,6 +43,20 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interface_codecs.set_events(0xffff, -1, -1, -1, -1),
                          bytes.fromhex("ffffffff ff7f ffffffff ffff ffffffff"))
 
+    def test_chatmenu_only_resumes_enabled_choices_while_mounted(self):
+        ui = BrowserWidgetActions()
+        options = 219 << 16 | 1
+        ui.record("if_open_sub", interface_codecs.open_sub(219, 162, 568, 0))
+        self.assertFalse(ui.allows_resume(options, 1))
+        ui.record("if_set_events_v2", interface_codecs.set_events(219, 1, 1, 2, IfEvent.PauseButton))
+        self.assertTrue(ui.allows_resume(options, 1))
+        self.assertTrue(ui.allows_resume(options, 2))
+        self.assertFalse(ui.allows_resume(options, 0))
+        self.assertFalse(ui.allows_resume(options, 3))
+        self.assertFalse(ui.allows_resume(options - 1, 1))
+        ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
+        self.assertFalse(ui.allows_resume(options, 1))
+
     async def test_sailing_widgets_follow_mount_event_ranges_and_native_pause_packet(self):
         ui = BrowserWidgetActions()
         bus = EventBus()

@@ -6,10 +6,9 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Door registration and delivery are complete. The next action is
-the cave entrance's Toggle-warning option in the existing transition script.
-The separate Wizards' Tower regression below also reproduces on the starting
-commit.
+**Status.** Door and transition registration are complete. Next, consolidate
+the held-item actions for burying bones and scattering ashes. The separate
+Wizards' Tower climb issue below reproduces on the starting branch.
 
 ## Scope and references
 
@@ -143,27 +142,62 @@ and then 1536 at (3227, 3223) through the running WebGL and native servers.
 Both the live world and browser scene restored 1535. Each click operated once.
 No manual client run.
 
+### Complete · Cave entrance Toggle-warning
+
+- [TransitionScript](content/generic/locs/transitions.py) resolves the
+  catalogue's warning symbols at startup. Each option binds its slot, action
+  and partner to the script. The handler factory and per-click server lookup
+  are gone. The cached catalogue remains shared and unmodified. An author
+  supplies the varbit symbol and prompt text in the existing placement.
+- For entrance 3650 at (3748, 2973, 0), option 2, the live registration
+  selects the transition after checking exact handlers. Yes sets
+  `cave_horror_warning` (4331, varp 622 bit 29) to the requested state
+  only if the player and entrance are still in place. No leaves it alone.
+  Neither travels. **Option 1 still lacks the separate entry warning.**
+- [Dialogues](api/player_output/dialogs.py) now route chatmenu through the
+  existing pause-button handlers. Only component 219:1 and an offered slot
+  can consume a choice. Closing or replacing the chat modal clears the
+  callback before it can run again. Delayed players lose the choice.
+  Compared OpenRune `bdf9e551` using `FaladorStairScript`,
+  `LocScriptEventExtensions`, `PlayerInteractionProcessor`, `ifChoice`,
+  `ResumePauseButtonHandler` and `ProtectedAccess.choice2`. Python_RS keeps
+  callbacks and the catalogue's gameplay. No equivalent cave script at the pin.
+- Compared [TSPS 22c43ce9](https://github.com/RSPSApp/tsps/tree/22c43ce98e84058921dd0852105297b3a9150d6b)
+  `LocTeleports.plugin.js`, `OsrsClient`, `widgets/menu/utils`,
+  `widgetClickInput` and `WidgetManager`. The browser now runs cache script
+  58 to build the rows. The widget router sends the parent ID and dynamic
+  slot once per menu. The bridge requires the mounted chatmenu and its
+  PauseButton mask. Python_RS keeps the native revision-243 encoder.
+
+**Verification.** Cache 2796 and automated Chromium with both servers
+passed right-click Toggle-warning → No, Yes, Yes. The prompt changed from
+Disable to Enable, the bit went 0 → 0 → 1 → 0 and the player stayed at
+(3749, 2973, 0). Native input tests cover invalid components and slots,
+replay, close, walk, relocation, delay, logout and replaced targets and
+modals. Regression tests cover approach precedence, recorded travel, door
+fallback, sailing, chat scripts and widget input. No manual client run.
+
 **Separate baseline issue.** With cache 2796, the Wizards' Tower return climb
 in `tests.test_climb_links.PackedClimbTests.test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions`
 reaches the unreachable message at 2148 (3103, 9576). The fixture has no
-`packet_writer`. Reproduced on untouched `c2022803`. Investigate approach
+`packet_writer`. Reproduced on untouched `537e2657`. Investigate approach
 and landing before changing the fixture when working on climb interactions.
 
-### Next task · Bind transition warning dependencies at startup
+### Next task · Consolidate Bury and Scatter
 
-1. Trace cave entrance 3650 at (3748, 2973, 0), option 2, through discovery,
-   input, [TransitionScript](content/generic/locs/transitions.py), the choice
-   reply and `cave_horror_warning` (varbit 4331). Check the dump, catalogue,
-   actual registrations and pinned OpenRune loc and choice handling first.
-   No matching named cave script was found at the pin.
-2. Every transition handler currently retains the server for the warning
-   lookup. Resolve the narrow dependency at registration. Keep the current
-   catalogue, exact-ID precedence, approach selection and generic fallback.
-   Remove the server argument and any displaced lookup. Avoid a new registry.
-3. Prove through dispatched input that a valid choice toggles once without
-   travel, decline leaves state unchanged and cancellation or replay cannot
-   apply stale work. Recheck recorded travel and generic door fallback.
-   Keep the separate option 1 warning dialogue gap out of this change.
+1. Follow bones 526 and fiendish ashes 25766 from inventory input through
+   `on_op_held` and [BoneBuryScript](content/skills/prayer/prayer.py).
+   Verify the dump, current registration and actual tick source. Compare
+   pinned OpenRune `PrayerBuryEvents.kt` and its held-operation caller,
+   animation, inventory and queue code before changing behaviour.
+2. The two handlers repeat slot checks, cooldown, inventory mutation,
+   animation, sound, message and Prayer XP. Use the existing definitions
+   and player operations for one implementation. Remove the retained
+   server used to read the tick if the existing clock can supply it.
+   Leave altar offerings and new prayer mechanics out of scope.
+3. Dispatch both items, including stale slots, repeated input and switching
+   between them during the shared cooldown. Verify inventory, XP, message,
+   sound, animation and delay once per accepted action. Recheck altar use.
 
 ## Remaining order
 
@@ -172,12 +206,11 @@ the preceding result. Avoid building later systems in advance.
 
 | Order | Work in existing code | Evidence of improvement |
 |---|---|---|
-| 1. Script registration | Extend the door lesson to another scenery or NPC script. Review PluginScan, script_dsl and the event bus together. | A second script can register from its module with only its required dependencies. No central edit, duplicate handler or raw server lookup. |
-| 2. Player and gameplay API | Follow an item action through the existing player, inventory, equipment, skill and output code. Simplify repeated animation, message and movement calls as needed. | Authors can request the operation without manipulating session fields or sending packets. State changes and output occur once and can be tested without a socket. |
-| 3. Actions and interactions | Trace fishing and a scenery click through engine/interact, player movement and engine/game/player_queue.py. | The engine handles approach, range, target revalidation, tick delays, interruption and logout once. Scripts express the action. |
-| 4. Dialogues and interfaces | Follow a choice and a quantity prompt through api/player_output, input and the tick. | Scripts can wait for a valid reply. Close, movement, replay and disconnect cannot resume stale work. Remove displaced callback chains. |
-| 5. Engine cleanup | Trace remaining orchestration in GameServer, NpcWorld, player processes, combat, network and cache code. | Each moved responsibility has one live owner. Tick order, observer visibility, login, saves and shutdown remain correct. |
-| 6. Remaining content | Migrate one related group at a time using patterns proven above. | Remove the last uses of obsolete helpers. Demonstrate a new ordinary script through discovery with no core edits. |
+| 1. Player and gameplay API | Follow an item action through the existing player, inventory, equipment, skill and output code. Simplify repeated animation, message and movement calls as needed. | Authors can request the operation without manipulating session fields or sending packets. State changes and output occur once and can be tested without a socket. |
+| 2. Actions and interactions | Trace fishing and a scenery click through engine/interact, player movement and engine/game/player_queue.py. | The engine handles approach, range, target revalidation, tick delays, interruption and logout once. Scripts express the action. |
+| 3. Dialogues and interfaces | Follow a choice and a quantity prompt through api/player_output, input and the tick. | Scripts can wait for a valid reply. Close, movement, replay and disconnect cannot resume stale work. Remove displaced callback chains. |
+| 4. Engine cleanup | Trace remaining orchestration in GameServer, NpcWorld, player processes, combat, network and cache code. | Each moved responsibility has one live owner. Tick order, observer visibility, login, saves and shutdown remain correct. |
+| 5. Remaining content | Migrate one related group at a time using patterns proven above. | Remove the last uses of obsolete helpers. Demonstrate a new ordinary script through discovery with no core edits. |
 
 ## Verification and handover
 
@@ -188,6 +221,8 @@ root with the existing test dependencies installed.
 python -m unittest -v tests.test_api_plugin_discovery tests.test_combat_plugin_boot
 python -m unittest -v tests.test_doors_and_gates tests.test_loc_interaction_liveness
 python -m unittest -v tests.test_location_services tests.test_loc_transitions
+python -m unittest -v tests.test_protocol_interfaces tests.test_web_chat_cs2
+node --test tests/test_web_widget_presentation.mjs tests/test_web_widget_root.mjs tests/test_web_world_menu.mjs tests/test_web_loc_updates.mjs
 ```
 
 Set `PYTHON_RS_TEST_CACHE` to the extracted 2796 cache directory for cache-backed

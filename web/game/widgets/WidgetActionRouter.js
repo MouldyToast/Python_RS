@@ -1,4 +1,4 @@
-// Dispatch onOp before the server operation, as in TSPS.
+import { isPauseButtonWidget } from "../../widgets/menu/utils.js";
 import { handleWidgetActionTargeting } from "./widgetActionHandlers.js";
 import { sendWidgetAction } from "../../network/serverConnection/outgoing/widgets.js";
 import { WELCOME_SCREEN_GROUP_ID } from "../OsrsClient.js";
@@ -14,10 +14,16 @@ export class WidgetActionRouter {
         const root = manager.root;
         if (!root || root === this.pendingRoot || manager.isEffectivelyHidden(widget.uid)) return;
         if (manager.getWidgetByUid(widget.uid) !== widget) return;
-        if (handleWidgetActionTargeting(this.client, widget, op, this.getSocket)) return;
         const uid = widget.id ?? widget.uid;
         const slot = widget.childIndex ?? -1;
         const component = manager.getWidgetByUid(uid);
+        if (isPauseButtonWidget(manager, widget)) {
+            if (component && this.pendingChoice !== component && this.client.sendResumePauseButton(uid, slot)) {
+                this.pendingChoice = component;
+            }
+            return;
+        }
+        if (handleWidgetActionTargeting(this.client, widget, op, this.getSocket)) return;
         const itemId = widget.itemId ?? -1;
         if (opSubIndex && !widget.submenuActions?.[op - 1]?.[opSubIndex - 1]) return;
         const dismissesRoot = root.groupId === WELCOME_SCREEN_GROUP_ID;

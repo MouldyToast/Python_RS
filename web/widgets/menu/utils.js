@@ -1,4 +1,9 @@
-// Inventory entries from TSPS deriveMenuEntriesForWidget.
+const CHATMENU_OPTIONS_UID = (219 << 16) | 1;
+
+export function isPauseButtonWidget(manager, widget) {
+    return widget.id === CHATMENU_OPTIONS_UID && (manager.getWidgetFlags(widget) & 1) !== 0;
+}
+
 export function getWidgetTargetLabel(widget) {
     return (widget.opBase || widget.dataText || "").replace(/<[^>]*>/g, "").trim();
 }
@@ -18,6 +23,7 @@ function getWidgetSubOptions(widget, index) {
 }
 
 export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClickObjType) {
+    if (isPauseButtonWidget(manager, widget)) return [{option: "Continue", target: "", op: 0}];
     if (selection) {
         const target = getWidgetTargetLabel(widget);
         return target ? [{option: "Use", op: 0, target: `${selection.name} -> ${target}`}] : [];

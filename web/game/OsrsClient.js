@@ -86,6 +86,7 @@ export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
 const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
+const SCRIPT_CHATMENU_OPTIONS = 58;
 const CHATDEFAULT_STOPINPUT_SCRIPT = 2157;
 const CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158;
 export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
@@ -921,7 +922,8 @@ export class OsrsClient {
                 }
             } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
                 (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
-                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 109 || payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
+                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 109 || payload.scriptId === 1749 ||
+                        payload.scriptId === SCRIPT_CHATMENU_OPTIONS || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
                         payload.scriptId === CHATDEFAULT_RESTOREINPUT_SCRIPT || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
 import { getUiRenderMetrics, setOsrsInterfaceScalingPercent } from "../web/ui/UiScale.js";
-import { findWidgetAtPoint } from "../web/game/widgets/input/widgetClickInput.js";
+import { findWidgetAtPoint, processWidgetClickInput } from "../web/game/widgets/input/widgetClickInput.js";
 import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { WidgetActionRouter } from "../web/game/widgets/WidgetActionRouter.js";
 import { InputManager } from "../web/game/InputManager.js";
@@ -67,6 +67,46 @@ test("inventory mouseover restores its primary action on Shift release without p
     assert.deepEqual(options.slice(-2), ["Drop", "Eat"]);
 });
 
+
+test("chatmenu runs script 58 and sends only one enabled choice per prompt", async () => {
+    const uid = (219 << 16) | 1;
+    const manager = new WidgetManager();
+    manager.rootInterface = 161;
+    manager.root = {groupId: 161};
+    const scripts = [];
+    const replies = [];
+    const client = Object.assign(Object.create(OsrsClient.prototype), {
+        widgetManager: manager,
+        runClientScript: (...args) => scripts.push(args),
+        sendResumePauseButton: (...args) => replies.push(args),
+    });
+    const args = ["Disable warnings?", "Yes.|No."];
+    await client.handleWidgetPayload({action: "run_script", scriptId: 58, args});
+    assert.deepEqual(scripts, [[58, args]]);
+
+    const router = new WidgetActionRouter(client);
+    const canvas = {getBoundingClientRect: () => ({left: 0, top: 0})};
+    const click = widget => {
+        const hitRects = [{widget, x0: 0, y0: 0, x1: 20, y1: 20}];
+        const event = {button: 0, clientX: 5, clientY: 5};
+        processWidgetClickInput({canvas, hitRects}, event, manager, (row, op) => router.handleWidgetAction(row, op));
+    };
+    const mount = () => {
+        const row = {uid: uid + 32768, groupId: 219, id: uid, childIndex: 1, parentUid: uid};
+        manager.activateGroup({groupId: 219, widgets: new Map([[uid, {uid}], [row.uid, row]])});
+        return row;
+    };
+    const first = mount();
+    click(first);
+    assert.deepEqual(replies, []);
+    manager.setWidgetFlagsByKey(uid, 1, 1, 0);
+    click(first);
+    click(first);
+    const next = mount();
+    click(first);
+    click(next);
+    assert.deepEqual(replies, [[uid, 1], [uid, 1]]);
+});
 
 test("the Captain's Log menu transmits its slot after its listener redraws the children", async () => {
     const uid = (935 << 16) | 7;
