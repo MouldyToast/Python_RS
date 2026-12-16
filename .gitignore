@@ -42,3 +42,4 @@ data/ge_prices.json
 
 # Local server configuration may contain database and world-link secrets.
 /game.yml
+/.data/postgres/

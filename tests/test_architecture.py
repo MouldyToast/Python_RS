@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def sources():
     yield from ROOT.glob("*.py")
-    for package in ("api", "engine", "net", "server"):
+    for package in ("api", "engine", "net", "server", "central_common"):
         yield from (ROOT / package).rglob("*.py")
 
 
