@@ -65,7 +65,12 @@ from dataclasses import dataclass, field
 
 from engine.game.entity.pathing_entity import PathingEntity
 from engine.game.entity.player.player_uid import PlayerUid
+from engine.game.queue.engine_queue_list import EngineQueueList
+from engine.game.queue.engine_queue_type import EngineQueueType
+from engine.game.stat.stat_advance import StatAdvance
 from engine.map.coord_grid import CoordGrid
+from engine.map.square.map_square_key import MapSquareKey
+from engine.map.zone.zone_key import ZoneKey
 from engine.routefinder.collision_flags import BLOCK_NPCS
 
 # Container sizes live with the container (engine/game/inv.py
@@ -140,6 +145,9 @@ class Player(PathingEntity, _PlayerIdentity):
     alchemy_pending: object = None   # alchemy.py cast-in-progress
     pending_count_input: object = None  # dialog resume callback
     _uid: PlayerUid = field(default=PlayerUid.NULL, init=False, repr=False, compare=False)
+    engine_queue_list: EngineQueueList = field(
+        default_factory=EngineQueueList, init=False, repr=False, compare=False
+    )
     pending_shutdown: bool = field(default=False, init=False, compare=False)
     regen_clock: object = None       # combat_nvp health-regen countdown
     interaction: object = None       # InteractionState or None — unified
@@ -173,6 +181,33 @@ class Player(PathingEntity, _PlayerIdentity):
     @property
     def is_delayed(self) -> bool:
         return super().is_delayed and not self.pending_shutdown
+
+    def engine_queue_change_stat(self, stat: int) -> None:
+        self.engine_queue_list.add(EngineQueueType.ChangeStat, stat, stat)
+
+    def engine_queue_advance_stat(self, stat: int, previous_level: int) -> None:
+        self.engine_queue_list.add(EngineQueueType.AdvanceStat, StatAdvance(stat, previous_level), stat)
+
+    def engine_queue_advance_combat(self, level: int) -> None:
+        self.engine_queue_list.add(EngineQueueType.AdvanceCombat, level, level)
+
+    def engine_queue_mapzone(self, square: MapSquareKey) -> None:
+        self.engine_queue_list.add(EngineQueueType.Mapzone, square, square.id)
+
+    def engine_queue_mapzone_exit(self, square: MapSquareKey) -> None:
+        self.engine_queue_list.add(EngineQueueType.MapzoneExit, square, square.id)
+
+    def engine_queue_zone(self, zone: ZoneKey) -> None:
+        self.engine_queue_list.add(EngineQueueType.Zone, zone, zone.packed)
+
+    def engine_queue_zone_exit(self, zone: ZoneKey) -> None:
+        self.engine_queue_list.add(EngineQueueType.ZoneExit, zone, zone.packed)
+
+    def engine_queue_area(self, area: int) -> None:
+        self.engine_queue_list.add(EngineQueueType.Area, None, area)
+
+    def engine_queue_area_exit(self, area: int) -> None:
+        self.engine_queue_list.add(EngineQueueType.AreaExit, None, area)
 
     def to_save_dict(self):
         """Segment-shaped, plain-JSON-serializable snapshot of exactly
