@@ -287,6 +287,7 @@ class components:
     magic_spellbook_demonic_offering                  = Comp( 218,  182, "magic_spellbook:demonic_offering")
     magic_spellbook_sinister_offering                 = Comp( 218,  183, "magic_spellbook:sinister_offering")
     magic_spellbook_degrime                           = Comp( 218,  184, "magic_spellbook:degrime")
+    magic_spellbook_shadow_veil                       = Comp( 218,  185, "magic_spellbook:shadow_veil")
     magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
 
@@ -1014,6 +1015,7 @@ class varps:
     Anything with a clientcode field must appear in both places.
     """
     com_mode                = 43
+    map_clock               = 3079
     musicplay               = 18
     option_areasounds       = 872
     option_attackpriority   = 1107
@@ -1670,6 +1672,7 @@ class client_scripts:
     bank_capacity_explanation = 1495
     bank_side_locks_init = 7784
     buff_bar_layout_redraw = 5937
+    buff_bar_start = 5931
     camera_set_zoom_limits = 603
     cc_deleteall = 2249
     chatdefault_restoreinput = 2158

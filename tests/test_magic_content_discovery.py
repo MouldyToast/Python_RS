@@ -15,12 +15,16 @@ from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBI
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.player_output.interfaces import InterfaceState
 from api.spells_runes.magic_rune_repos import init_rune_repositories
-from api.stats.stats import STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, init_stats, xp_for_level
+from api.stats.stats import (
+    STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
+    init_stats, xp_for_level,
+)
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs
 from api.script import script_dsl
 from api.skills import production_task
+from api.skills.skill_registry import SkillRegistry
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
@@ -30,13 +34,15 @@ from engine.events.event_bus import EventBus, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
+from engine.game.npc_world import Npc
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs, social_codecs
+from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol import encode_inv_full, encode_varp
 
@@ -105,9 +111,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             packet, payload = client_encoders.opplayert(uid, -1, -1, target.player_index)
         self.send_input(player, packet, payload)
 
-    def send_input(self, player, packet, payload):
+    def send_input(self, player, packet, payload, *, npc_world=None):
         player.incoming_packets.append((packet[0], payload))
-        dispatcher = InteractionDispatcher(self.defs, Mock(), players=self.server._players)
+        dispatcher = InteractionDispatcher(self.defs, npc_world, players=self.server._players)
         dispatcher.bus = self.bus
         inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock())
         inputs.process(player)
@@ -124,6 +130,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         store = VarbitStore()
         store.defs.update({
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
+            12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
         })
@@ -177,7 +184,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
                                    (182, self.offering_player), (183, self.offering_player),
-                                   (184, self.degrime_player)):
+                                   (184, self.degrime_player), (185, self.veil_player)):
             with self.subTest(child=child):
                 caster = make_caster()
                 caster.combat.target_index = 9
@@ -656,6 +663,184 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         self.tick(player)
                     self.assertEqual(_get_inv(player)[:4], [(557, 4), (561, 2), (199, 1), (203, 1)])
                     self.assertEqual(player.stats, before)
+
+    def veil_player(self, level=60):
+        player = self.cure_player(severity=0)
+        player.ui = InterfaceState()
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        player.varps.flush_changed()
+        player.stats[STAT_MAGIC] = [level, xp_for_level(level) * 100]
+        _get_inv(player)[:4] = [(557, 10), (554, 10), (564, 10), None]
+        return player
+
+    def test_shadow_veil_pays_once_and_refreshes_on_the_cooldown_boundary(self):
+        player = self.veil_player()
+        self.assertEqual(self.spells.get_obj_spell(15344).component, 218 << 16 | 185)
+        self.cast(player, 185)
+        self.cast(player, 185)
+        inv = _get_inv(player)
+        self.assertEqual(inv[:3], [(557, 5), (554, 5), (564, 5)])
+        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.player_info_state.pending_seq, (8979, 0))
+        self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            player_codecs.update_stat(STAT_MAGIC, 60, xp_for_level(60) + 58),
+            effect_codecs.player_spot(1, 1881, 0, 0, 0),
+            effect_codecs.synth_sound(5032),
+            social_codecs.game_message("<col=a53fff>Your thieving abilities have been enhanced.</col>"),
+            encode_varp(1042, 1 << 22, "")[:2],
+            encode_varp(2972, 1 << 8, "")[:2],
+            encode_varp(3079, 100, "")[:2],
+            script_codecs.run_client_script(5931, 3122, 100),
+            script_codecs.run_client_script(5931, 3121, 100),
+        ])
+        while self.server.tick < 149:
+            self.tick(player)
+        action = player.interaction = object()
+        self.cast(player, 185)
+        self.assertIs(player.interaction, action)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                         social_codecs.game_message("You can only cast Shadow Veil every 30 seconds."))
+        self.tick(player)
+        self.cast(player, 185)
+        self.assertEqual(inv[:3], [None] * 3)
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(60) + 116) * 100)
+        while self.server.tick < 200:
+            self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12291), 1)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12291), 0)
+        self.server.tick = 209
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12414), 1)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12414), 0)
+        self.tick(player)
+        fade = social_codecs.game_message("<col=a53fff>Your Shadow Veil has faded away.</col>")
+        self.assertEqual(sum(c.args == fade for c in player.packet_writer.send_raw.call_args_list), 1)
+
+    def test_shadow_veil_duration_uses_earned_magic_after_xp(self):
+        for base, current, advance in ((47, 60, 0), (60, 47, 0), (47, 47, 1)):
+            with self.subTest(base=base, current=current, advance=advance):
+                player = self.veil_player(base)
+                player.stats[STAT_MAGIC][0] = current
+                if advance:
+                    player.stats[STAT_MAGIC][1] = xp_for_level(base + 1) * 100 - 1
+                start = self.server.tick
+                self.cast(player, 185)
+                player.stats[STAT_MAGIC][0] = 1
+                self.server.tick = start + base + advance - 1
+                self.tick(player)
+                self.assertEqual(player.varps.get_varbit(12414), 1)
+                self.tick(player)
+                self.assertEqual(player.varps.get_varbit(12414), 0)
+                self.assertEqual(player.varps.get_varbit(12291), int(base + advance < 50))
+
+    def test_shadow_veil_failed_refresh_preserves_original_expiry(self):
+        player = self.veil_player()
+        self.cast(player, 185)
+        _get_inv(player)[2] = (564, 4)
+        self.server.tick = 150
+        self.cast(player, 185)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12291), 0)
+        self.assertEqual(player.varps.get_varbit(12414), 1)
+        self.assertEqual(_get_inv(player)[:3], [(557, 5), (554, 5), (564, 4)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(60) + 58) * 100)
+        self.server.tick = 160
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12414), 0)
+
+    def test_shadow_veil_refusals_leave_both_timers_off(self):
+        for reason in ("op", "slot", "book", "level", "runes", "delay", "busy", "dying", "dead"):
+            with self.subTest(reason=reason):
+                player = self.veil_player()
+                if reason == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
+                elif reason == "level":
+                    player.stats[STAT_MAGIC][0] = 46
+                elif reason == "runes":
+                    _get_inv(player)[2] = (564, 4)
+                elif reason == "delay":
+                    delay(player, 1)
+                elif reason == "busy":
+                    player.combat.action_delay = 101
+                elif reason == "dying":
+                    player.combat.dying_ticks = 0
+                elif reason == "dead":
+                    player.hp = 0
+                before = list(_get_inv(player))
+                self.cast(player, 185, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(60) * 100)
+                self.assertEqual(player.varps.get_varbit(12414), 0)
+                self.assertEqual(player.varps.get_varbit(12291), 0)
+
+    def test_shadow_veil_logout_and_login_clear_only_the_transient_bits(self):
+        player = self.veil_player()
+        player.varps.set_varp(1042, 2)
+        player.varps.set_varp(2972, 1)
+        self.cast(player, 185)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.veil_player()
+        AccountLoader(repo).apply_varps(restored, repo.load(player.username))
+        self.assertEqual(restored.varps.get_varp(1042), 2 | (1 << 22))
+        self.assertEqual(restored.varps.get_varp(2972), 257)
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varp(1042), 2)
+        self.assertEqual(restored.varps.get_varp(2972), 1)
+        self.assertEqual(restored.varps.get_varp(3079), 0)
+        self.cast(restored, 185)
+        self.assertEqual(_get_inv(restored)[2], (564, 5))
+
+    def pickpocket_with_veil(self, player, *, success, roll, remaining):
+        self.cast(player, 185)
+        self.server.tick += player.stats[STAT_MAGIC][0] - remaining - 1
+        npc = Npc(1, 3106, self.defs.npcs[3106], player.cur_x + 1, player.cur_z, player.cur_level)
+        self.send_input(player, *client_encoders.opnpc(3, 1), npc_world={1: npc})
+        plugin, = self.server.skill_registry.verbs()["npc", 3, "pickpocket"]
+        plugin.rng = Mock()
+        plugin.rng.random.return_value = 0.1 if success else 0.99
+        plugin.rng.randrange.return_value = roll
+        plugin.rng.choice.side_effect = lambda options: options[0]
+        plugin.rng.randint.side_effect = lambda low, high: high
+        for _ in range(2):
+            tick = self.server.tick
+            self.tick(player)
+            process_interaction(player, Mock(find_path=lambda *args, **kw: ()), self.bus, tick)
+        self.assertIsNone(player.interaction)
+        if success or not remaining:
+            plugin.rng.randrange.assert_not_called()
+        else:
+            plugin.rng.randrange.assert_called_once_with(100)
+        return npc
+
+    def test_shadow_veil_only_spares_failed_pickpockets_below_fifteen_percent_while_active(self):
+        self.server.skill_registry = SkillRegistry()
+        load_plugins("content.skills.thieving", self.bus, self.server)
+        for roll, remaining, spared in ((14, 1, True), (15, 1, False), (0, 0, False)):
+            with self.subTest(roll=roll, remaining=remaining):
+                player = self.veil_player()
+                npc = self.pickpocket_with_veil(player, success=False, roll=roll, remaining=remaining)
+                self.assertEqual(len(player.combat.incoming_hits), int(not spared))
+                self.assertEqual(npc.anim_id, None if spared else 422)
+                self.assertEqual(bool(getattr(player.combat, "thief_stun_until", 0)), not spared)
+                self.assertEqual(player.stats[STAT_THIEVING][1], 0)
+                if spared:
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                     social_codecs.game_message("Your attempt to steal goes unnoticed."))
+
+    def test_shadow_veil_does_not_change_successful_pickpocket_rewards(self):
+        self.server.skill_registry = SkillRegistry()
+        load_plugins("content.skills.thieving", self.bus, self.server)
+        player = self.veil_player()
+        self.pickpocket_with_veil(player, success=True, roll=0, remaining=1)
+        self.assertEqual(player.stats[STAT_THIEVING][1], 800)
+        self.assertEqual(_get_inv(player)[3], (22521, 1))
+        self.assertFalse(player.combat.incoming_hits)
 
     def test_vile_vigour_spends_current_prayer_once_and_clears_after_17_ticks(self):
         player = self.arceuus_player()

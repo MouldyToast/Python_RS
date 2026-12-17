@@ -163,8 +163,26 @@ class CombatOptionsTests(TestCase):
                     const shieldBar = [manager.isEffectivelyHidden(widget(67).uid), widget(72).text];
                     await router.handleWidgetAction(widget(67), 1);
                     await send("close");
+
+                    await send("buffBar");
+                    client.stopClientTickLoop();
+                    let clock = 100;
+                    client.cs2Vm.context.getClientClock = () => clock;
+                    for (const key of ["initBuffs", "veilActive", "veilCooldown", "mapClock", "duration", "cooldown"]) {
+                        await send(key);
+                    }
+                    const timers = () => manager.getWidgetByUid(651 << 16 | 4).children
+                        ?.map(child => child.text).filter(Boolean) ?? [];
+                    const buffs = [timers()];
+                    for (const deadline of [160, 1610, 1910]) {
+                        while (clock < deadline) {
+                            clock += 10;
+                            await client.widgetTransmitProcessor.processWidgetTimers();
+                        }
+                        buffs.push(timers());
+                    }
                     return {
-                        states, energy,
+                        states, energy, buffs,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -174,6 +192,13 @@ class CombatOptionsTests(TestCase):
                     };
                 }""", {
                     "loginSetup": packet("run_client_script", run_client_script(876, 0, 0, "Test", "REGULAR")[1]),
+                    "buffBar": packet("if_open_sub", interface_codecs.open_sub(651, 161, 6, 1)),
+                    "initBuffs": packet("run_client_script", run_client_script(5929)[1]),
+                    "veilActive": varp(1042, 1 << 22),
+                    "veilCooldown": varp(2972, 1 << 8),
+                    "mapClock": varp(3079, 150),
+                    "duration": packet("run_client_script", run_client_script(5931, 3122, 150)[1]),
+                    "cooldown": packet("run_client_script", run_client_script(5931, 3121, 150)[1]),
                     "orbs": packet("if_open_sub", interface_codecs.open_sub(160, 161, 33, 1)),
                     "runEnergy": packet("run_energy", run_energy(4575)[1]),
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
@@ -203,6 +228,7 @@ class CombatOptionsTests(TestCase):
                 })
             finally:
                 browser.close()
+        self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
         self.assertEqual(result["energy"], ["100", 4575, "45", 14])
         self.assertEqual(result["states"], [
             ["Unarmed", ["Punch", "Kick", "Block"], "Auto Retaliate<br>(On)"],

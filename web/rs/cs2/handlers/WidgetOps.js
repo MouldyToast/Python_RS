@@ -145,13 +145,8 @@ export function registerWidgetOps(handlers) {
         ctx.pushInt(found ? 1 : 0);
     });
     handlers.set(Opcodes.CC_SETCOLOUR, (ctx, intOp) => setWidgetColor(ctx, getTargetWidget(ctx, intOp)));
-    handlers.set(Opcodes.IF_SETFILLCOLOUR, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        const color = ctx.popInt();
-        setProperty(ctx, widget, "color2", color);
-        if (widget) widget.fillColor = color;
-    });
-    handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_SETFILLCOLOUR, (ctx, intOp) => setFillColor(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETFILLCOLOUR, ctx => setFillColor(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.CC_SETFILL, (ctx, intOp) => {
         setProperty(ctx, getTargetWidget(ctx, intOp), "filled", ctx.popInt() === 1);
     });
@@ -252,14 +247,13 @@ export function registerWidgetOps(handlers) {
         [Opcodes.IF_GETSCROLLX, "scrollX"], [Opcodes.IF_GETSCROLLY, "scrollY"],
         [Opcodes.IF_GETSCROLLWIDTH, "scrollWidth"], [Opcodes.IF_GETSCROLLHEIGHT, "scrollHeight"],
     ]) handlers.set(opcode, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), property)));
-    handlers.set(Opcodes.IF_GETCOLOUR, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        ctx.pushInt(widget?.color ?? widget?.textColor ?? 0);
-    });
-    handlers.set(Opcodes.IF_GETFILLCOLOUR, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        ctx.pushInt(widget?.color2 ?? widget?.fillColor ?? 0);
-    });
+    handlers.set(Opcodes.CC_GETSCROLLWIDTH, (ctx, intOp) => ctx.pushInt(getTargetWidget(ctx, intOp)?.scrollWidth ?? 0));
+    handlers.set(Opcodes.CC_GETSCROLLHEIGHT, (ctx, intOp) => ctx.pushInt(getTargetWidget(ctx, intOp)?.scrollHeight ?? 0));
+    handlers.set(Opcodes.CC_GETOPBASE, (ctx, intOp) => ctx.pushString(getTargetWidget(ctx, intOp)?.opBase ?? ""));
+    handlers.set(Opcodes.CC_GETCOLOUR, (ctx, intOp) => ctx.pushInt(widgetColor(getTargetWidget(ctx, intOp))));
+    handlers.set(Opcodes.IF_GETCOLOUR, ctx => ctx.pushInt(widgetColor(getWidgetFromStack(ctx))));
+    handlers.set(Opcodes.CC_GETFILLCOLOUR, (ctx, intOp) => ctx.pushInt(fillColor(getTargetWidget(ctx, intOp))));
+    handlers.set(Opcodes.IF_GETFILLCOLOUR, ctx => ctx.pushInt(fillColor(getWidgetFromStack(ctx))));
     handlers.set(Opcodes.IF_GETTEXT, ctx => ctx.pushString(getWidgetFromStack(ctx)?.text ?? ""));
     handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.CC_SETSCROLLSIZE, (ctx, intOp) => setScrollSize(ctx, getTargetWidget(ctx, intOp)));
@@ -472,6 +466,20 @@ export function registerWidgetOps(handlers) {
             widget.hasKeyBindings = keys.some(Boolean);
         }
     });
+}
+
+function widgetColor(widget) {
+    return widget?.color ?? widget?.textColor ?? 0;
+}
+
+function fillColor(widget) {
+    return widget?.color2 ?? widget?.fillColor ?? 0;
+}
+
+function setFillColor(ctx, widget) {
+    const color = ctx.popInt();
+    setProperty(ctx, widget, "color2", color);
+    if (widget) widget.fillColor = color;
 }
 
 function setWidgetColor(ctx, widget) {

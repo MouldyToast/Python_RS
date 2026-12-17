@@ -53,17 +53,15 @@ from net import interface_output
 from net import script_codecs as script_packets
 import logging
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
+from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, components
-# _send_now is output._send under its click-handler-context name — the
-# tab_content duplicate body was retired onto the canonical (move #3).
-from api.player_output.output import _send as _send_now
+from api.config.refs import FRAME_TARGETS, client_scripts, components, varps
+from api.player_output.output import _flush_varps, _send as _send_now
 
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
-    "mes", "run_client_script",
+    "mes", "run_client_script", "start_buff_timers",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
     "if_close_sub", "close_modals",
@@ -204,19 +202,20 @@ def close_modals(session, bus=None):
                "sidemodal")
 
 
-# ── output ─────────────────────────────────────────────────────────
-
 def mes(session, text):
-    """Chatbox game message. OpenRune: Player.mes(text)."""
     _message(session, text)
 
 
 def run_client_script(session, script_id, *args):
-    """RUNCLIENTSCRIPT. OpenRune: Player.runClientScript(id, *args)."""
     _runclientscript(session, script_id, *args)
 
 
-# ── modal opens ────────────────────────────────────────────────────
+def start_buff_timers(session, tick, *buffs):
+    _flush_varps(session)
+    _send_now(session, *encode_varp(varps.map_clock, tick, "map_clock"))
+    for buff in buffs:
+        run_client_script(session, client_scripts.buff_bar_start, buff, tick)
+
 
 def if_open_main_side_pair(session, main_if, side_if,
                            colour=-1, transparency=-1):

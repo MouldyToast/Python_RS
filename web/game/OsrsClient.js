@@ -107,9 +107,13 @@ const VARC_TOPLEVEL_PANEL = 171;
 const LOGIN_SCRIPT = 626;
 const CLIENT_SETUP_ONLOGIN = 876;
 const LOOT_TOOLS_GROUP_ID = 650;
+const BUFF_BAR_GROUP_ID = 651;
+const BUFF_BAR_TARGET_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 6;
+const BUFF_BAR_SCRIPTS = new Set([5929, 5931, 5937]);
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
 const WELCOME_BANNER_SCRIPT = 1207;
-const SAILING_WIDGET_SCRIPTS = new Set([
+const GAMEFRAME_SCRIPTS = new Set([
+    LOGIN_SCRIPT, 109, 1749, SCRIPT_CHATMENU_OPTIONS, CHATDEFAULT_STOPINPUT_SCRIPT, CHATDEFAULT_RESTOREINPUT_SCRIPT,
     227, 915, 917, 2524, // Steel border, side tab and modal.
     8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
 ]);
@@ -922,12 +926,13 @@ export class OsrsClient {
                         vars.setVarcInt(VARC_TOPLEVEL_PANEL, panel < 0 ? INVENTORY_TAB : panel);
                     }
                 }
-            } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
-                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
-                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 109 || payload.scriptId === 1749 ||
-                        payload.scriptId === SCRIPT_CHATMENU_OPTIONS || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
-                        payload.scriptId === CHATDEFAULT_RESTOREINPUT_SCRIPT || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
+            } else if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) {
                 await this.runClientScript(payload.scriptId, payload.args);
+            } else if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                const buffScript = manager.groups.has(BUFF_BAR_GROUP_ID) && BUFF_BAR_SCRIPTS.has(payload.scriptId);
+                if (buffScript || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
+                    await this.runClientScript(payload.scriptId, payload.args);
+                }
             }
             return;
         }
@@ -1002,11 +1007,12 @@ export class OsrsClient {
         if (!target || !manager.groups.has(target.groupId)) return;
         const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
+        const isBuffBar = target.uid === BUFF_BAR_TARGET_UID && payload.groupId === BUFF_BAR_GROUP_ID;
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isSailingWidget && !isAllSettings &&
+            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);

@@ -19,7 +19,7 @@ from api.player_output.output import (
 )
 from api.player_output.ui_api import (
     _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
-    if_set_events, if_set_text, mes, run_client_script,
+    if_set_events, if_set_text, mes, run_client_script, start_buff_timers,
 )
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -1987,8 +1987,7 @@ class MagicPlugin(PluginScript):
         if not self._begin_cast(session, spell):
             return
 
-        session.varps.set_varbit(active, 1)
-        self._schedule_varbit_clear(session, active, lunar_defs.MAGIC_IMBUE_TICKS)
+        self._start_spell_timer(session, active, lunar_defs.MAGIC_IMBUE_TICKS)
         _play_player_anim(session, session.combat, lunar_defs.MAGIC_IMBUE_ANIM, prio=0)
         _send_player_spotanim(session, lunar_defs.MAGIC_IMBUE_GFX, height=lunar_defs.MAGIC_IMBUE_GFX_HEIGHT)
         _synth_sound(session, lunar_defs.MAGIC_IMBUE_SOUND)
@@ -2012,8 +2011,7 @@ class MagicPlugin(PluginScript):
 
         recipient = session if target is None else target
         recipient.varps.set_varbit(refs.varbits.vengeance_rebound, 1)
-        session.varps.set_varbit(cooldown, 1)
-        self._schedule_varbit_clear(session, cooldown, lunar_defs.VENGEANCE_COOLDOWN_TICKS)
+        self._start_spell_timer(session, cooldown, lunar_defs.VENGEANCE_COOLDOWN_TICKS)
         if target is None:
             animation = lunar_defs.VENGEANCE_ANIM
             graphic = lunar_defs.VENGEANCE_GFX
@@ -2422,8 +2420,7 @@ class MagicPlugin(PluginScript):
         if prayer < cap:
             set_current_level(session, STAT_PRAYER, min(cap, prayer + restore))
 
-        session.varps.set_varbit(cooldown, 1)
-        self._schedule_varbit_clear(session, cooldown, arceuus_defs.OFFERING_COOLDOWN_TICKS)
+        self._start_spell_timer(session, cooldown, arceuus_defs.OFFERING_COOLDOWN_TICKS)
         if ashes:
             graphic, sound = arceuus_defs.DEMONIC_OFFERING_GFX, arceuus_defs.DEMONIC_OFFERING_SOUND
         else:
@@ -2519,44 +2516,31 @@ class MagicPlugin(PluginScript):
         _play_player_anim(session, combat, arceuus_defs.VILE_VIGOUR_ANIM, prio=0)
         _send_player_spotanim(session, arceuus_defs.VILE_VIGOUR_GFX)
         _synth_sound(session, arceuus_defs.VILE_VIGOUR_SOUND)
-        session.varps.set_varbit(cooldown, 1)
-        self._schedule_varbit_clear(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
+        self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
-    # ── Shadow Veil ───────────────────────────────────────────────
-
     def _cast_shadow_veil(self, session, spell, op):
-        if op != 1:
+        if not self._can_cast(session, op):
             return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
+        cooldown = refs.varbits.arceuus_shadow_veil_cooldown
+        if self._spell_ticks_left(session, cooldown):
+            mes(session, "You can only cast Shadow Veil every 30 seconds.")
             return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.SHADOW_VEIL_COOLDOWN_VARBIT):
-            mes(session, "You can only cast Shadow Veil every "
-                         "30 seconds.")
+        if not self._begin_cast(session, spell):
             return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        magic_lvl = session.stats[STAT_MAGIC][0]
-        session.shadow_veil_until = tick + magic_lvl
-        session.varps.set_varbit(ad.SHADOW_VEIL_COOLDOWN_VARBIT, 1)
-        session.varps.set_varbit(ad.SHADOW_VEIL_ACTIVE_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.SHADOW_VEIL_COOLDOWN_VARBIT,
-            ad.SHADOW_VEIL_COOLDOWN_TICKS)
-        _play_player_anim(session, st, ad.SHADOW_VEIL_ANIM, prio=0)
-        _send_player_spotanim(session, ad.SHADOW_VEIL_GFX)
-        _synth_sound(session, ad.SHADOW_VEIL_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, "<col=a53fff>Your thieving abilities have "
-                     "been enhanced.</col>")
-        st.action_delay = tick + 3
 
-    # ── Ward of Arceuus ───────────────────────────────────────────
+        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+        _play_player_anim(session, session.combat, arceuus_defs.SHADOW_VEIL_ANIM, prio=0)
+        _send_player_spotanim(session, arceuus_defs.SHADOW_VEIL_GFX)
+        _synth_sound(session, arceuus_defs.SHADOW_VEIL_SOUND)
+        mes(session, "<col=a53fff>Your thieving abilities have been enhanced.</col>")
+
+        duration = base_level(session.stats, STAT_MAGIC)
+        self._start_spell_timer(session, refs.varbits.arceuus_shadow_veil_active, duration)
+        self._start_spell_timer(session, cooldown, arceuus_defs.SHADOW_VEIL_COOLDOWN_TICKS)
+        start_buff_timers(session, self.server.tick, arceuus_defs.SHADOW_VEIL_ACTIVE_BUFF,
+                          arceuus_defs.SHADOW_VEIL_COOLDOWN_BUFF)
+        session.combat.action_delay = self.server.tick + 3
 
     def _cast_ward_of_arceuus(self, session, spell, op):
         if op != 1:
@@ -2576,10 +2560,7 @@ class MagicPlugin(PluginScript):
             return
         magic_lvl = session.stats[STAT_MAGIC][0]
         session.ward_of_arceuus_until = tick + magic_lvl
-        session.varps.set_varbit(ad.WARD_COOLDOWN_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.WARD_COOLDOWN_VARBIT,
-            ad.WARD_COOLDOWN_TICKS)
+        self._start_spell_timer(session, ad.WARD_COOLDOWN_VARBIT, ad.WARD_COOLDOWN_TICKS)
         _play_player_anim(session, st, ad.WARD_ANIM, prio=0)
         _send_player_spotanim(session, ad.WARD_GFX)
         _synth_sound(session, ad.WARD_SOUND)
@@ -2607,11 +2588,8 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         session.corruption_type = 1
-        session.varps.set_varbit(ad.CORRUPTION_COOLDOWN_VARBIT, 1)
+        self._start_spell_timer(session, ad.CORRUPTION_COOLDOWN_VARBIT, ad.CORRUPTION_COOLDOWN_TICKS)
         session.varps.set_varbit(ad.CORRUPTION_TYPE_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.CORRUPTION_COOLDOWN_VARBIT,
-            ad.CORRUPTION_COOLDOWN_TICKS)
         _play_player_anim(session, st, ad.LESSER_CORR_ANIM, prio=0)
         _send_player_spotanim(session, ad.LESSER_CORR_GFX)
         _synth_sound(session, ad.LESSER_CORR_SOUND)
@@ -2637,11 +2615,8 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         session.corruption_type = 2
-        session.varps.set_varbit(ad.CORRUPTION_COOLDOWN_VARBIT, 1)
+        self._start_spell_timer(session, ad.CORRUPTION_COOLDOWN_VARBIT, ad.CORRUPTION_COOLDOWN_TICKS)
         session.varps.set_varbit(ad.CORRUPTION_TYPE_VARBIT, 2)
-        self._schedule_varbit_clear(
-            session, ad.CORRUPTION_COOLDOWN_VARBIT,
-            ad.CORRUPTION_COOLDOWN_TICKS)
         _play_player_anim(session, st, ad.GREATER_CORR_ANIM, prio=0)
         _send_player_spotanim(session, ad.GREATER_CORR_GFX)
         _synth_sound(session, ad.GREATER_CORR_SOUND)
@@ -2674,13 +2649,8 @@ class MagicPlugin(PluginScript):
         session.death_charge_charges = 2 if upgraded else 1
         session.death_charge_active = True
         session.death_charge_until = tick + ad.DEATH_CHARGE_COOLDOWN_TICKS
-        session.varps.set_varbit(
-            ad.DEATH_CHARGE_COOLDOWN_VARBIT, 1)
-        session.varps.set_varbit(
-            ad.DEATH_CHARGE_ACTIVE_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.DEATH_CHARGE_COOLDOWN_VARBIT,
-            ad.DEATH_CHARGE_COOLDOWN_TICKS)
+        self._start_spell_timer(session, ad.DEATH_CHARGE_COOLDOWN_VARBIT, ad.DEATH_CHARGE_COOLDOWN_TICKS)
+        session.varps.set_varbit(ad.DEATH_CHARGE_ACTIVE_VARBIT, 1)
         _play_player_anim(session, st, ad.DEATH_CHARGE_ANIM, prio=0)
         _send_player_spotanim(session, ad.DEATH_CHARGE_UPGRADED_GFX if upgraded else ad.DEATH_CHARGE_GFX)
         _synth_sound(session, ad.DEATH_CHARGE_SOUND)
@@ -2691,13 +2661,16 @@ class MagicPlugin(PluginScript):
         st.action_delay = tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
+        session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_offering_cooldown, 0)
         session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
         session.varps.set_varbit(refs.varbits.magic_imbue_active, 0)
         session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)
         session.varps.set_varbit(refs.varbits.vengeance_rebound, 0)
 
-    def _schedule_varbit_clear(self, session, varbit_id, ticks):
+    def _start_spell_timer(self, session, varbit_id, ticks):
+        session.varps.set_varbit(varbit_id, 1)
         if not hasattr(session, "spell_cooldowns"):
             session.spell_cooldowns = {}
         session.spell_cooldowns[varbit_id] = self.server.tick + ticks
@@ -2710,30 +2683,22 @@ class MagicPlugin(PluginScript):
         tick = self.server.tick
         ad = arceuus_defs
 
-        cooldowns = getattr(session, "spell_cooldowns", None)
-        if cooldowns:
-            for varbit, deadline in list(cooldowns.items()):
-                if tick >= deadline:
-                    session.varps.set_varbit(varbit, 0)
-                    del cooldowns[varbit]
+        timers = getattr(session, "spell_cooldowns", {})
+        for varbit, deadline in list(timers.items()):
+            if tick < deadline:
+                continue
+            del timers[varbit]
+            session.varps.set_varbit(varbit, 0)
+            if varbit == refs.varbits.arceuus_shadow_veil_active:
+                run_client_script(session, refs.client_scripts.buff_bar_start, ad.SHADOW_VEIL_ACTIVE_BUFF, 0)
+                mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
 
-        # ── Shadow Veil expiry ────────────────────────────────────
-        sv_until = getattr(session, "shadow_veil_until", 0)
-        if sv_until and tick >= sv_until:
-            session.shadow_veil_until = 0
-            session.varps.set_varbit(
-                ad.SHADOW_VEIL_ACTIVE_VARBIT, 0)
-            mes(session, "<col=a53fff>Your Shadow Veil has faded "
-                         "away.</col>")
-
-        # ── Ward of Arceuus expiry ────────────────────────────────
         ward_until = getattr(session, "ward_of_arceuus_until", 0)
         if ward_until and tick >= ward_until:
             session.ward_of_arceuus_until = 0
             mes(session, "<col=3366ff>Your Ward of Arceuus has "
                          "expired.</col>")
 
-        # ── Death Charge expiry ───────────────────────────────────
         dc_until = getattr(session, "death_charge_until", 0)
         if dc_until and tick >= dc_until:
             session.death_charge_until = 0

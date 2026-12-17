@@ -56,15 +56,12 @@ VILE_VIGOUR_SOUND = 5049
 VILE_VIGOUR_COOLDOWN_VARBIT = refs.varbits.arceuus_vile_vigour_cooldown  # arceuus_vile_vigour_cooldown
 VILE_VIGOUR_COOLDOWN_TICKS = 17  # Zenyte schedule(16)
 
-# ── Shadow Veil ───────────────────────────────────────────────────
-# Enhances thieving for Magic-level ticks. 31-tick cooldown (30s CD
-# from Zenyte schedule(30)). Varbits 12291 (cooldown), 12414 (active).
-SHADOW_VEIL_ANIM = 8979          # human_spellcast_shadowveil
-SHADOW_VEIL_GFX = 1881           # shadow_veil_cast_spotanim
+SHADOW_VEIL_ANIM = 8979
+SHADOW_VEIL_GFX = 1881
 SHADOW_VEIL_SOUND = 5032
-SHADOW_VEIL_COOLDOWN_VARBIT = refs.varbits.arceuus_shadow_veil_cooldown  # arceuus_shadow_veil_cooldown
-SHADOW_VEIL_ACTIVE_VARBIT = refs.varbits.arceuus_shadow_veil_active    # arceuus_shadow_veil_active
-SHADOW_VEIL_COOLDOWN_TICKS = 31
+SHADOW_VEIL_ACTIVE_BUFF = 3122
+SHADOW_VEIL_COOLDOWN_BUFF = 3121
+SHADOW_VEIL_COOLDOWN_TICKS = 50
 
 # ── Dark Lure ─────────────────────────────────────────────────────
 # Cast on NPC to force aggro. This is a combat spell effect, not a

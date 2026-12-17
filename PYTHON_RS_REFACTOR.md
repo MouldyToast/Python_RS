@@ -10,8 +10,8 @@ or a central registration list.
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
-Magic Imbue, both Arceuus Offering spells and Degrime are complete.
-Next, check Shadow Veil.
+Magic Imbue, both Arceuus Offering spells, Degrime and Shadow Veil are
+complete. Next, check Ward of Arceuus.
 
 ## Scope and references
 
@@ -921,17 +921,77 @@ during another paid cast preserved the uncleaned herb and previous XP on
 reconnect. Python and JavaScript regressions passed without skips. No
 manual client or audiovisual check.
 
-### Next task · Shadow Veil
+### Complete · Shadow Veil
 
-1. Trace 15344 and 218:185 against pinned `ShadowVeilScript`. Check browser
-   Cast and consumers of active bit 12414 and cooldown bit 12291. Reproduce
-   logout and reload with both bits set and no running timers.
-2. Compare Python's current Magic duration and 31-tick cooldown with the
-   pin's earned Magic after XP, replaceable expiry, 50-tick cooldown and
-   buff display. Check revision 243 scripts and preserve intentional
-   gameplay differences. Reuse MagicPlugin's cast and timer handling.
-3. Verify both clients, failed payment, boosts, drains, level-up, expiry
-   boundaries, recast and relog. Keep unrelated Thieving work separate.
+- [MagicPlugin](content/skills/magic/magic.py) binds spell 15344 to
+  218:185. Both clients use static Cast, op 1. Check availability and
+  cooldown before interrupting interaction, combat, production and pending
+  spell pursuit. The rune manager requires Arceuus, current Magic 47 and
+  five each of earth, fire and cosmic runes. Award 58 Magic XP before
+  reading earned Magic for the duration. Keep the three-tick action delay,
+  coloured messages, sequence 8979, spot 1881 and sound 5032.
+- Use `_start_spell_timer(session, varbit, ticks)` to set the bit and
+  replace its deadline. Imbue, Vengeance, both Offerings, Vile Vigour,
+  Ward, both Corruption spells and Death Charge also use it. Removed
+  the separate flag writes, Shadow Veil aliases and private expiry clock.
+  Recast at +50 can replace both timers before player tick. Failed payment
+  leaves the original duration alone. Expiry clears active 12414 and
+  announces the fade once. Engine login silently clears it and cooldown
+  12291 after JSON restore, preserving other bits of varps 1042 and 2972.
+- [Pickpocket](content/skills/thieving/thieving.py) resolves through the
+  existing skill registration. Only a failed attempt while active rolls
+  for a 15% escape before retaliation, stun and damage. No loot or XP on
+  escape. Timers run before the interaction. Removed the dispatch wrapper
+  and duplicate NPC ownership map. Other Thieving mechanics are unchanged.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `ShadowVeilScript`,
+  `MagicRuneManager`, `PlayerStatExtensions`, `PlayerQueueProcessor`,
+  `MapClockScript` and `ThievingScript`. The pin and revision 243 agree
+  on 50 ticks for 30 seconds and base Magic for duration. Python_RS uses
+  its session timers. [UI output](api/player_output/ui_api.py) flushes
+  flags and sends a transient map clock sample before script 5931 for
+  structs 3122 and 3121. Client timers advance locally. Clear the active
+  start on expiry so a later transmit cannot restart it. No new save state
+  or continuous clock broadcasts.
+- Compared [TSPS 5f2b37ae](https://github.com/RSPSApp/tsps/tree/5f2b37ae17983cdd9a6a690ab81a9ed09eb48e80)
+  `WidgetActionRouter`, outgoing widgets, `ServerBinaryDecoder`,
+  `inboundWorld`, `OsrsClient`, `WidgetOps` and `WidgetTransmitProcessor`.
+  The browser bridge accepts the registered button on the mounted book.
+  The browser mounts 651 at 161:6 and runs 5929, 5931 and 5937. Restored
+  dynamic widget colour, scroll dimension and operation base handling
+  used by the cache timers. Removed duplicate IF_SETCOLOUR registration.
+
+**Verification.** Reproduced invalid casts, incomplete cancellation,
+stale save bits, incorrect duration, missing protection, dropped browser
+input and missing buff display. Checked cache 2796 hashes, spell, widget,
+varbits, structs, sequences, spot model 41550 and sequence 8998, sound and
+NPC 3106. Native IF_BUTTONX and OPNPC3 tests cover refusals, boosts,
+drains, level-up, refresh, expiry boundaries, failed payment, JSON reload,
+normal rewards and the 14/15 roll boundary. Magic registrations matched
+the starting commit. Compared all nine other timer callers through native
+input and expiry. Packets, inventory, stats and deadlines matched.
+The resolved NPC table and seeded pickpockets without the spell also
+matched. Focused Python and JavaScript regressions passed without skips.
+
+Automated Chromium through both running servers at (3222, 3218, 0)
+with seeded level 55 and runes showed 33s active and 30s cooldown.
+An early click spent nothing. The icon returned to normal before the
+active effect expired. Recasting and reconnecting preserved the remaining
+runes and 116 Magic XP gain with both effects cleared. The unrelated
+Skills script 5035 still warns about unsupported opcode 4044. No manual
+client or audio check.
+
+### Next task · Ward of Arceuus
+
+1. Trace 20763 and 218:179 against pinned `WardOfArceuusScript` and
+   the actual damage and corruption consumers. The browser currently
+   excludes this button. Check cooldown 12293 across JSON reload.
+2. Verify the pin's active symbol against the revision 243 dump and packed
+   cache. The dump has no matching `ward_of_arceuus_active` symbol. Check
+   duration and 51 versus 50 ticks before replacing the private deadline.
+   Distinguish incoming corruption from a caster's offensive effect.
+3. Reuse the existing cast, timer and buff output paths where applicable.
+   Verify both clients, failed payment, boost and drain behaviour, recast,
+   expiry, cancellation and reconnect. Keep unrelated combat work separate.
 
 ## Remaining order
 
