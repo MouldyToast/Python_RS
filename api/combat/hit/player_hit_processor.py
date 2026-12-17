@@ -5,7 +5,7 @@ __all__ = [
 
 import random
 
-from api.config import refs
+from api.combat.combat_commons.combat_effects import replace_active_prayers
 from api.combat.combat_commons import (
     HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE, HitType, PLAYER_HIT_SOUND_DELAY,
@@ -91,13 +91,7 @@ def apply_incoming_hits(server, session, st, tick):
             pis.pending_headbar = (
                 HEADBAR_HEALTH_30,
                 session.hp * HEADBAR_SEGMENTS // session.max_hp)
-            session.varps.set_varp(refs.varps.prayer0, 0)
-            session.varps.set_varbit(refs.varbits.quickprayer_active, 0)
-            session.prayer_drain_counter = 0
-            if (pis.overhead_icon is not None
-                    and 0 <= pis.overhead_icon <= 5):
-                pis.overhead_icon = None
-                pis.needs_appearance = True
+            replace_active_prayers(session)
             _msg(session, "Your Redemption prayer heals you.")
         if damage > 0 and session.hp > 0:
             from api.mechanics.toxins.player_poison import (

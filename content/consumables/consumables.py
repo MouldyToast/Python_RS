@@ -13,7 +13,7 @@ from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound, _send
 from api.stats.stats import (
-    NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level, current_level,
+    STAT_HITPOINTS, STAT_PRAYER, base_level, current_level,
     heal_hitpoints, set_current_level,
 )
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY
@@ -51,8 +51,8 @@ RING_OF_THE_GODS_I = 13202
 POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
 
-BOOST_RESTORE_INTERVAL = 100
 SALT_REAPPLY_INTERVAL = 25
+SALT_STATS = (ATT, STR, DEF, MAG, RNG)
 
 DEFAULT_EAT_START = "You eat the %s."
 DEFAULT_EAT_END = "It heals some health."
@@ -352,7 +352,7 @@ def _fx_toa_ambrosia(session, tick):
 
 
 def _apply_salt(session):
-    for stat in (ATT, STR, DEF, MAG, RNG):
+    for stat in SALT_STATS:
         cur = current_level(session, stat)
         base = base_level(session.stats, stat)
         set_current_level(session, stat, int(min(cur, base) + 11 + base * 0.16))
@@ -603,29 +603,9 @@ class ConsumablesPlugin(PluginScript):
         if session is None or getattr(session, "stats", None) is None:
             return
 
-        clock = getattr(session, "boost_restore_clock",
-                        BOOST_RESTORE_INTERVAL)
-        clock -= 1
-        if clock <= 0:
-            clock = BOOST_RESTORE_INTERVAL
-            for stat in range(NUM_STATS):
-                if stat in (STAT_PRAYER, STAT_HITPOINTS):
-                    continue
-                cur = session.stats[stat][0]
-                base = base_level(session.stats, stat)
-                if cur > base:
-                    set_current_level(session, stat, cur - 1)
-                elif cur < base:
-                    set_current_level(session, stat, cur + 1)
-            if session.hp > session.max_hp:
-                set_current_level(session, STAT_HITPOINTS, session.hp - 1)
-        session.boost_restore_clock = clock
-
-        # antifire refresh counters -> the varbits dragonfire_protection
-        # reads (set_varbit + varps.flush_changed dedupe repeat writes)
-        af = getattr(session, "antifire_until", 0)
-        if af:
-            remaining = af - tick
+        antifire_until = getattr(session, "antifire_until", 0)
+        if antifire_until:
+            remaining = antifire_until - tick
             if remaining <= 0:
                 session.antifire_until = 0
                 session.varps.set_varbit(VARBIT_ANTIFIRE, 0)
@@ -633,9 +613,9 @@ class ConsumablesPlugin(PluginScript):
             else:
                 session.varps.set_varbit(
                     VARBIT_ANTIFIRE, (remaining + 29) // 30)
-        saf = getattr(session, "super_antifire_until", 0)
-        if saf:
-            remaining = saf - tick
+        super_antifire_until = getattr(session, "super_antifire_until", 0)
+        if super_antifire_until:
+            remaining = super_antifire_until - tick
             if remaining <= 0:
                 session.super_antifire_until = 0
                 session.varps.set_varbit(VARBIT_SUPER_ANTIFIRE, 0)
@@ -644,33 +624,26 @@ class ConsumablesPlugin(PluginScript):
                 session.varps.set_varbit(
                     VARBIT_SUPER_ANTIFIRE, (remaining + 19) // 20)
 
-        # stamina window
-        stam = getattr(session, "stamina_until", 0)
-        if stam and stam - tick <= 0:
+        stamina_until = getattr(session, "stamina_until", 0)
+        if stamina_until and tick >= stamina_until:
             session.stamina_until = 0
             session.varps.set_varbit(VARBIT_STAMINA, 0)
             mes(session, "Your stamina potion has expired.")
 
-        # smelling salts: re-boost every 25 ticks, hard reset at expiry
-        salt = getattr(session, "salt_until", 0)
-        if salt:
-            if salt - tick <= 0:
-                session.salt_until = 0
-                for stat in (ATT, STR, DEF, MAG, RNG):
-                    set_current_level(session, stat, base_level(session.stats, stat))
-                mes(session, "The effects of your smelling salt have "
-                             "worn off, and you feel normal again.")
-            else:
-                sc = getattr(session, "salt_clock",
-                             SALT_REAPPLY_INTERVAL) - 1
-                if sc <= 0:
-                    sc = SALT_REAPPLY_INTERVAL
-                    _apply_salt(session)
-                session.salt_clock = sc
+        salt_until = getattr(session, "salt_until", 0)
+        if salt_until and tick >= salt_until:
+            session.salt_until = 0
+            for stat in SALT_STATS:
+                set_current_level(session, stat, base_level(session.stats, stat))
+            mes(session, "The effects of your smelling salt have worn off, and you feel normal again.")
+        elif salt_until:
+            session.salt_clock -= 1
+            if session.salt_clock <= 0:
+                session.salt_clock = SALT_REAPPLY_INTERVAL
+                _apply_salt(session)
 
-        # silk dressing heal-over-time
-        silk = getattr(session, "silk_until", 0)
-        if silk and silk - tick > 0:
+        silk_until = getattr(session, "silk_until", 0)
+        if silk_until and tick < silk_until:
             heal_hitpoints(session, 1)
-        elif silk:
+        elif silk_until:
             session.silk_until = 0

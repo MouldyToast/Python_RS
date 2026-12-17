@@ -44,7 +44,8 @@ class FoodTests(unittest.TestCase):
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
         self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
         combat.equip_ctx = SimpleNamespace(server=self.server)
-        PluginScan(("api.inv_plugin", "content.consumables")).start(bus, self.server)
+        PluginScan(("api.inv_plugin", "api.stats", "content.consumables")).start(bus, self.server)
+        bus.publish_unbound("player_login", session=player)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
 
     def click(self, *clicks):
@@ -76,20 +77,86 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(len(packets), 5)
             self.server.tick = self.player.potion_delay_until
 
-    def test_regeneration_and_pool_respect_current_levels_and_separate_hp(self):
+    def test_drink_then_passive_recovery_updates_each_changed_stat_once(self):
+        player = self.player
+        player.stats = dict(reversed(player.stats.items()))
+        xp = xp_for_level(50) * 100 + 99
+        player.stats[STAT_ATTACK] = [50, xp]
+        player.stats[STAT_DEFENCE] = [45, xp]
+        player.stats[STAT_PRAYER] = [3, xp]
+        player.hp = 62
+        self.inv[3] = (121, 1)
+        for tick in range(1, 99):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.server.tick = 99
+        packets = self.click((3, 121))
+        self.assertEqual(self.inv[3], (123, 1))
+        self.assertEqual(packets[-1], player_codecs.update_stat(STAT_ATTACK, 58, xp // 100))
+        player.packet_writer.reset_mock()
+        for tick in (99, 100, 101):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            self.assertEqual(player.stats[STAT_ATTACK], [58 if tick == 99 else 57, xp])
+            self.assertEqual(player.stats[STAT_DEFENCE], [45 if tick == 99 else 46, xp])
+            self.assertEqual(player.stats[STAT_PRAYER], [3, xp])
+            self.assertEqual(player.hp, 62 if tick == 99 else 61)
+            if tick == 99:
+                player.packet_writer.send_raw.assert_not_called()
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_ATTACK, 57, xp // 100),
+            player_codecs.update_stat(STAT_DEFENCE, 46, xp // 100),
+            player_codecs.update_stat(STAT_HITPOINTS, 61, 1154),
+        ])
+
+    def test_salt_reapplies_after_25_ticks_without_restarting_passive_recovery(self):
+        player = self.player
+        player.stats[STAT_ATTACK] = [50, xp_for_level(50) * 100]
+        self.inv[3] = (27343, 1)
+        with patch.dict(GATES, toa=lambda player: True):
+            self.click((3, 27343))
+        self.assertEqual(self.inv[3], (27345, 1))
+        self.assertEqual(player.stats[STAT_ATTACK][0], 69)
+        player.stats[STAT_ATTACK][0] = 60
+        for tick in range(100, 124):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 60)
+        self.server.bus.publish_unbound("player_tick", session=player, tick=124)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 69)
+        self.assertEqual(player.boost_restore_clock, 75)
+
+    def test_silk_heals_before_expiry_and_antifire_expires_once(self):
+        player = self.player
+        player.silk_until = player.antifire_until = 101
+        for tick in (100, 101, 102):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertEqual((player.hp, player.silk_until, player.antifire_until), (21, 0, 0))
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_HITPOINTS, 21, 1154),
+            social_codecs.game_message("Your antifire potion has expired."),
+        ])
+
+    def test_salt_expiry_follows_passive_decay_and_preempts_reapplication(self):
+        player = self.player
+        player.stats[STAT_ATTACK] = [69, xp_for_level(50) * 100]
+        for tick in range(1, 100):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        player.salt_until = 100
+        player.salt_clock = 1
+        for tick in (100, 101):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertEqual(player.salt_until, 0)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 50)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_ATTACK, 68, xp_for_level(50)),
+            player_codecs.update_stat(STAT_ATTACK, 50, xp_for_level(50)),
+            social_codecs.game_message("The effects of your smelling salt have worn off, and you feel normal again."),
+        ])
+
+    def test_pool_respects_current_levels_and_separate_hp(self):
         xp = xp_for_level(50) * 100 + 99
         stats = self.player.stats
-        stats[STAT_ATTACK] = [57, xp]
-        stats[STAT_DEFENCE] = [45, xp]
+        stats[STAT_ATTACK] = [56, xp]
+        stats[STAT_DEFENCE] = [46, xp]
         stats[STAT_PRAYER] = [3, xp]
-        for tick in range(1, 100):
-            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
-        self.assertEqual(stats[STAT_ATTACK], [57, xp])
-        self.assertEqual(stats[STAT_DEFENCE], [45, xp])
-        self.server.bus.publish_unbound("player_tick", session=self.player, tick=100)
-        self.assertEqual(stats[STAT_ATTACK], [56, xp])
-        self.assertEqual(stats[STAT_DEFENCE], [46, xp])
-        self.assertEqual(stats[STAT_PRAYER], [3, xp])
         _pool_drink(self.player, info={"id": 29239})
         self.assertEqual(stats[STAT_PRAYER], [50, xp])
         self.assertEqual(stats[STAT_DEFENCE], [46, xp])

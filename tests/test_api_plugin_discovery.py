@@ -36,7 +36,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
-            self.assertEqual(load_plugins("api", bus, server), 7)
+            self.assertEqual(load_plugins("api", bus, server), 8)
 
             session = SimpleNamespace(username="test")
             npc, info, interaction = object(), {}, object()

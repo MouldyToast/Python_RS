@@ -119,16 +119,64 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.inv[1])
         self.assertEqual(self.player.ecto_bone_id, 22124)
 
-    async def test_prayer_button_drain_depletion_and_altar_packet_order(self):
+    def setup_prayer_tab(self):
         from api.parsers.component_names import COMPONENT_EVENTS
 
         with patch.dict(COMPONENT_EVENTS):
             PrayerTabScript().startup(self.bus, Mock())
         store = VarbitStore()
         store.defs = {p.varbit: (83, p.bit, p.bit) for p in PRAYERS_BY_BIT.values()}
+        store.defs[4102] = (84, 0, 28)
         store.defs[4103] = (375, 0, 0)
         player = self.player
         player.varps = PlayerVarps(store)
+
+    async def test_rapid_heal_resets_on_buttons_quick_prayers_and_depletion(self):
+        self.setup_prayer_tab()
+        player = self.player
+        player.worn = [None] * 14
+        player.stats[STAT_PRAYER] = [50, xp_for_level(50) * 100]
+        player.varps.set_varbit(4102, 1 << 7)
+        for component, interval in (
+            (541 << 16 | 16, 50), (541 << 16 | 16, 100),
+            (160 << 16 | 20, 50), (160 << 16 | 20, 100), (160 << 16 | 20, 50),
+        ):
+            player.regen_clock = 1
+            packet, payload = client_encoders.if_buttonx(component, 1)
+            player.incoming_packets.append((packet[0], payload))
+            await self.cycle.run_cycle()
+            self.assertEqual(player.varps.get_varbit(4111), int(interval == 50))
+            self.assertEqual(player.regen_clock, interval)
+        player.stats[STAT_PRAYER][0] = 0
+        await self.cycle.run_cycle()
+        self.assertEqual(player.varps.get_varbit(4111), 0)
+        self.assertEqual(player.regen_clock, 100)
+
+    def test_vorkath_clears_rapid_heal_and_overhead_without_resetting_other_clocks(self):
+        from content.bosses.vorkath.mechanics import corrupt_prayer
+
+        self.setup_prayer_tab()
+        player = self.player
+        player.varps.set_varbit(4111, 1)
+        player.varps.set_varbit(4118, 1)
+        player.varps.set_varbit(4103, 1)
+        player.player_info_state.overhead_icon = 0
+        player.prayer_drain_counter = 40
+        player.regen_clock = 5
+        player.boost_restore_clock = 17
+        corrupt_prayer(player, 100)
+        self.assertEqual((player.regen_clock, player.boost_restore_clock), (100, 17))
+        self.assertEqual(player.varps.get_varp(83), 0)
+        self.assertEqual(player.varps.get_varbit(4103), 0)
+        self.assertEqual(player.prayer_drain_counter, 0)
+        self.assertIsNone(player.player_info_state.overhead_icon)
+        player.regen_clock = 5
+        corrupt_prayer(player, 101)
+        self.assertEqual(player.regen_clock, 5)
+
+    async def test_prayer_button_drain_depletion_and_altar_packet_order(self):
+        self.setup_prayer_tab()
+        player = self.player
         player.worn = [None] * 14
         xp = xp_for_level(71) * 100 - 1
         player.stats[STAT_PRAYER] = [1, xp]

@@ -7,8 +7,9 @@ gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
-earned levels, current stat updates and Lunar Dream are complete. Next,
-consolidate passive stat recovery and boost decay in the existing stats code.
+earned levels, current stat updates, Lunar Dream, passive stat recovery
+and boost decay are complete. Next, consolidate run energy changes and
+their output, starting with Drink.
 
 ## Scope and references
 
@@ -386,21 +387,63 @@ without outstanding skips. Set both `OSRS_CACHE_2796` and
 `PYTHON_RS_TEST_CACHE` for the packed Sailing and browser checks.
 No manual client run.
 
-### Next task · Passive stat recovery and boost decay
+### Complete · Passive stat recovery and boost decay
 
-1. Trace a potion boost and a drained skill across ticks 99–101 in
-   [ConsumablesPlugin._tick](content/consumables/consumables.py).
-   Compare [player_regen](api/stats/player_regen.py), the combat tick
-   and OpenRune `StatRegenScript` and `StatDecayRules` at the pin.
-2. Give the existing stats code ownership of passive level recovery
-   and decay. Keep the early player tick before potion timers and the
-   later HP tick after movement and death checks. Leave salt, silk,
-   antifire and other item effects with their scripts. Remove the old
-   loop and avoid a new timer system.
-3. Verify one change per due stat, no passive Prayer recovery, HP
-   overheal decay, Rapid Heal and cape intervals, same-tick salt expiry,
-   death, login and independent players. Exercise potion input through
-   both transports and check the stat updates.
+- [StatRegenScript](api/stats/player_regen.py) starts both per-player
+  countdowns at login. API discovery precedes content. Every 100 player
+  ticks after queues and before item timers, move each modified skill one
+  level toward its earned level in stat ID order. Skip Prayer in both
+  directions and decay overhealed HP last. Content authors set the current
+  level or declare the potion boost. No item script needs to undo an ordinary
+  boost or drain. [Consumables](content/consumables/consumables.py) retains
+  salt, silk, antifire and stamina. Salt expiry still resets to base after
+  any passive change that tick and takes precedence over reapplication.
+- [CombatSystem](api/combat/combat.py) calls `regenerate_hitpoints` after
+  movement and only outside the death countdown. The early clock continues
+  during death. The HP clock pauses. Rapid Heal starts a 50-tick interval
+  and disabling it starts 100. The Hitpoints cape halves the next interval
+  after it fires, including 50 → 25. Removed the consumable recovery loop,
+  combat HP timer setup and duplicate prayer resets. The Prayer tab,
+  depletion, Redemption and Vorkath use
+  [replace_active_prayers](api/combat/combat_commons/combat_effects.py)
+  for whole prayer changes. This fixes quick prayer and forced shutdown
+  leaving a stale Rapid Heal countdown. No temporary paths remain.
+- Compared OpenRune `bdf9e551` in `PlayerMainProcess`, `PlayerTimerProcessor`,
+  `StatRegenScript`, `StatDecayRules`, `PrayerTabScript`, `QuickPrayerScript`
+  and the player and prayer extensions. Python_RS shares a countdown for
+  equal recovery and decay intervals, keeps immediate packets and its
+  late HP phase, cape and respawn behaviour. No new timers, Preserve,
+  Rapid Restore, bracelet or boost prevention mechanics were added.
+
+**Verification.** Native IF_BUTTONX tests and automated Chromium through
+the live bridge and server used inventory 149:0, button 2, slot 3, Attack
+potion 121 → 123. With seeded levels and the normal login countdown,
+the browser showed Attack 58 → 57, Defence 45 → 46 and HP 12 → 11
+on tick 100. Prayer stayed 3. XP and base levels held and tick 101
+made no further change. Compared [TSPS 0fb068e5](https://github.com/RSPSApp/tsps/tree/0fb068e561d31edcefae329c6de92330642703d8)
+`WidgetActionRouter`, `sendWidgetAction`, `emitSkills` and `OsrsClient`.
+Python_RS uses UPDATE_STAT_V2 and derives base levels from XP. Cache
+2796 hashes, item actions and Rapid Heal 4111 (varp 83 bit 7) checked.
+Tests reproduced the orb failure before the fix and cover two logins,
+reordered stat rows, death, cape 9768, quick prayers, forced shutdown,
+salt 27343 with a test gate, expiry order, silk and antifire. Focused
+Python and JavaScript regressions passed without skips. No manual run.
+
+### Next task · Run energy state and output
+
+1. Trace energy potion 3012 → 3014 through Drink and compare the server
+   value with the native packet and browser orb. Check OpenRune
+   `UpdateRun.energy`, potion effects and `VileVigourScript` at the pin.
+2. Give one existing player API ownership of setting, adding and sending
+   run energy. The pool imports a private consumable setter, the Agility
+   cape sends its own packet, `::energy` only sends a packet and Lunar
+   Energy Transfer only sets a field. Check login and Vile Vigour too.
+   The latter reads `prayer_points` instead of the current Prayer stat.
+   Verify its actual spell binding before changing it.
+3. Preserve percent units, the 0–10000 wire scale and explicit login
+   output. Test partial, full and capped restores, refusals, XP preservation,
+   caster versus target, and both transports. Leave movement costs,
+   passive energy regeneration and new spell mechanics outside this task.
 
 ## Remaining order
 

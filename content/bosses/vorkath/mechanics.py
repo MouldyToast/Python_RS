@@ -19,7 +19,6 @@ from api.player_output.output import (
     _send_map_anim, _send_player_spotanim, _send_proj_anim,
 )
 from api.player_output.ui_api import mes
-from content.skills.prayer.prayer_defs import VARBIT_QP_ACTIVE, VARP_PRAYER0
 from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import proj_end_time, proj_hit_delay
 
@@ -279,13 +278,7 @@ def run_special(effect):
 
 
 def corrupt_prayer(player, tick):
-    player.varps.set_varp(VARP_PRAYER0, 0)
-    player.varps.set_varbit(VARBIT_QP_ACTIVE, 0)
-    player.prayer_drain_counter = 0
-    info = player.player_info_state
-    if info.overhead_icon is not None and 0 <= info.overhead_icon <= 5:
-        info.overhead_icon = None
-        info.needs_appearance = True
+    combat_effects.replace_active_prayers(player)
     mes(player, "The dragonfire disables your prayers.")
 
 

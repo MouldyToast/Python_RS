@@ -1,6 +1,8 @@
 import logging
 
+from api.combat.combat_commons.combat_effects import replace_active_prayers
 from api.config import refs
+from api.stats.player_regen import RAPID_HEAL_VARBIT, restart_health_regen
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, base_level, set_current_level
 from engine.events.event_bus import PluginScript
 from api.config.refs import components, interfaces
@@ -152,29 +154,21 @@ class PrayerTabScript(PluginScript):
         _synth_sound(session, pd.sound)
         if pd.overhead is not None:
             self._set_overhead(session, pd.overhead)
-        # OpenRune enablePrayerStatRegen: Rapid Heal restarts the
-        # health regen timer at half interval (softTimer replaces).
-        if pd.varbit == 4111:
-            from api.combat.combat_commons import PLAYER_HEALTH_REGEN_INTERVAL
-            session.regen_clock = PLAYER_HEALTH_REGEN_INTERVAL // 2
+        if pd.varbit == RAPID_HEAL_VARBIT:
+            restart_health_regen(session)
         logger.info(f"[{session.username}] prayer ON: {pd.name}")
 
     def _disable(self, session, pd):
         from api.player_output.output import _synth_sound
         session.varps.set_varbit(pd.varbit, 0)
         _synth_sound(session, SYNTH_PRAYER_DISABLE)
-        # OpenRune disablePrayerStatRegen: Rapid Heal restarts the
-        # health regen timer at full interval (softTimer replaces).
-        if pd.varbit == 4111:
-            from api.combat.combat_commons import PLAYER_HEALTH_REGEN_INTERVAL
-            session.regen_clock = PLAYER_HEALTH_REGEN_INTERVAL
+        if pd.varbit == RAPID_HEAL_VARBIT:
+            restart_health_regen(session)
         pis = session.player_info_state
         if pd.overhead is not None and pis.overhead_icon == pd.overhead:
             self._set_overhead(session, None)
         if not (session.varps.get_varp(VARP_PRAYER0)
                 & PRAYER_ACTIVE_MASK):
-            # All prayers manually off → quick-prayer flag off too
-            # (PrayerTabScript.disablePrayer's allactive==0 branch).
             session.varps.set_varbit(VARBIT_QP_ACTIVE, 0)
             session.prayer_drain_counter = 0
         logger.info(f"[{session.username}] prayer OFF: {pd.name}")
@@ -205,13 +199,6 @@ class PrayerTabScript(PluginScript):
             pis.overhead_icon = icon
             pis.needs_appearance = True
 
-    def _clear_prayer_overhead(self, session):
-        pis = session.player_info_state
-        if pis.overhead_icon is not None and 0 <= pis.overhead_icon <= 5:
-            self._set_overhead(session, None)
-
-    # ── quick prayers (QuickPrayerScript.kt) ───────────────────────
-
     def _toggle_quick_prayers(self, session):
         if session.varps.get_varbit(VARBIT_QP_ACTIVE):
             self._disable_quick_prayers(session)
@@ -233,12 +220,7 @@ class PrayerTabScript(PluginScript):
             _resync(session, VARBIT_QP_ACTIVE)
             return
 
-        # Wholesale replacement (QuickPrayerScript.enableQuickPrayers:
-        # prayer_allactive = quickPrayerVars) — whatever was on and
-        # isn't selected turns off, selection turns on.
-        self._clear_prayer_overhead(session)
-        varps.set_varp(VARP_PRAYER0, selected)
-        varps.set_varbit(VARBIT_QP_ACTIVE, 1)
+        replace_active_prayers(session, selected)
         for pd in PRAYERS:
             if selected & (1 << pd.bit):
                 _synth_sound(session, pd.sound)
@@ -249,11 +231,7 @@ class PrayerTabScript(PluginScript):
 
     def _disable_quick_prayers(self, session):
         from api.player_output.output import _synth_sound
-        varps = session.varps
-        varps.set_varp(VARP_PRAYER0, 0)
-        varps.set_varbit(VARBIT_QP_ACTIVE, 0)
-        session.prayer_drain_counter = 0
-        self._clear_prayer_overhead(session)
+        replace_active_prayers(session)
         _synth_sound(session, SYNTH_PRAYER_DISABLE)
         logger.info(f"[{session.username}] quick prayers OFF")
 
@@ -361,10 +339,7 @@ class PrayerTabScript(PluginScript):
         _msg(session, "You have run out of prayer points, you can "
                       "recharge at an altar.")
         _synth_sound(session, SYNTH_PRAYER_DEPLETE)
-        session.varps.set_varp(VARP_PRAYER0, 0)
-        session.varps.set_varbit(VARBIT_QP_ACTIVE, 0)
-        session.prayer_drain_counter = 0
-        self._clear_prayer_overhead(session)
+        replace_active_prayers(session)
         logger.info(f"[{session.username}] prayer depleted — "
                     "all prayers disabled")
 

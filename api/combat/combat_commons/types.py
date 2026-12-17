@@ -1,37 +1,4 @@
-"""
-types.py — merged combat-commons type/constant module (Merge 1 of the
-combat file consolidation, combat_file_audit_v6).
-
-Absorbs three former combat_commons modules plus the combat-animation
-constants from the dissolved api/npc/npc_death.py:
-
-  - combat_core.py   -> shared constants (hitmarks, humanoid defaults,
-                        ranges, autocast varbits) + _inv helper.
-                        History: extracted from combat.py Phase 2a;
-                        carved S1/S2/S3; hub closed at S3 cleanup.
-  - combat_state.py  -> CombatState, HitType, PendingHit, IncomingHit,
-                        cancel(). [OR: Player entity fields +
-                        engine/game/hit.]
-  - magic_types.py   -> pure magic/combat type definitions mirroring
-                        OpenRune api/combat/combat-commons 1:1
-                        (Spellbook, MagicSpell*, AttackStyle/Type
-                        families, CombatStance, CombatAttack).
-  - npc_death.py     -> ANIM_PRIO_ATTACK/DEFEND/DEATH + FACE_RESET
-                        (combat animation constants — imported only by
-                        combat files). The rest of npc_death moved to
-                        api/npc/combat_npc_defs (_ensure_npc_hp) or was
-                        inlined into combat_nvp (death/escape consts).
-
-Kotlin's companion `get(id)` operators (return null on unknown value)
-are mirrored as `get()` classmethods returning None; Kotlin's
-`from(...)` converters are mirrored as `from_style()` / `from_type()`.
-
-Zero imports from other combat modules — stdlib only (the one lazy
-import in _inv reaches engine/game/inv at call time).
-"""
-
 __all__ = [
-    # --- combat_core ---
     "COMBAT_ACTIVECOMBAT_DELAY",
     "DEFAULT_ATTACKRATE",
     "HEADBAR_HEALTH_30",
@@ -50,7 +17,6 @@ __all__ = [
     "NPC_SPELL_ATTACK_RANGE",
     "PLAYER_DEATH_ANIM_DELAY",
     "PLAYER_DEATH_FINISH_DELAY",
-    "PLAYER_HEALTH_REGEN_INTERVAL",
     "PLAYER_HIT_SOUND_DELAY",
     "RANGED_CATEGORIES",
     "RANGED_STANCES",
@@ -67,18 +33,15 @@ __all__ = [
     "VARBIT_AUTOCAST_SPELL",
     "WANDER_FREEZE_TICKS",
     "_inv",
-    # --- npc_death (combat-anim constants) ---
     "ANIM_PRIO_ATTACK",
     "ANIM_PRIO_DEATH",
     "ANIM_PRIO_DEFEND",
     "FACE_RESET",
-    # --- combat_state ---
     "CombatState",
     "HitType",
     "IncomingHit",
     "PendingHit",
     "cancel",
-    # --- magic_types ---
     "AttackStyle",
     "AttackType",
     "CombatAttack",
@@ -157,9 +120,6 @@ LONGRANGE_RANGE_BONUS = 2
 MAX_ATTACK_RANGE = 10
 MSG_NO_AMMO = "There is no ammo left in your quiver."
 
-# Regen + player death (DEATH_RESPAWN_X/Z + JINGLE_DEATH_2 inlined
-# into combat_nvp at Merge 1):
-PLAYER_HEALTH_REGEN_INTERVAL = 100
 PLAYER_DEATH_ANIM_DELAY = 2
 PLAYER_DEATH_FINISH_DELAY = 6
 SEQ_HUMAN_DEATH = 836

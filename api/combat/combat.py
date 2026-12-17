@@ -1,98 +1,3 @@
-"""
-combat.py — melee combat (Session A: equipment + player-vs-NPC;
-Session B: NPC retaliation; Session C: regen, real player death,
-size>1 NPCs, ranged/magic NPC attacks).
-
-Scope:
-  * Equipment (A): Wield/Wear from the inventory, Remove from the worn
-    tab, UPDATE_INV_FULL for inv 93 (inventory) + inv 94 (worn),
-    appearance worn-item rendering, bonus aggregation, combat-tab weapon
-    category, live equipment-stats numbers.
-  * Player attack loop (A): OPNPC Attack -> chase -> swing on a
-    weapon-speed timer -> accuracy/max-hit rolls -> 1-tick-delayed hit
-    -> NPC hitsplat + health bar + block anim -> combat XP + levels.
-  * NPC death (A): death anim, delay by the anim's tick length, despawn,
-    param_46 drop, respawn.
-  * NPC retaliation (B, rsmod NvPCombat): hit NPCs queue a 1-tick
-    retaliate op, chase with the naive step factory, swing every
-    attackrate ticks (first swing attackrate/2 after retaliating),
-    accuracy/max-hit vs the player's defence, 1-tick-delayed hit ->
-    player hitsplat + health bar + defend anim/sound + HP tracking.
-  * Facing (B): FACE_PATHINGENTITY both ways — the player face-locks
-    the target at the Attack click, the NPC face-locks the player when
-    it retaliates.
-  * Spawn leash (B, rsmod NpcExtensions.retaliate + PlayerEscape mode):
-    a player farther than maxRange+attackRange (8) from the NPC's SPAWN
-    makes it retreat instead of fight; the retreat stays inside the
-    spawn +/- maxRange box and gives up when the player leaves range 25.
-  * Player death (C, rsmod PlayerDeath.kt): 0 hp starts the real death
-    sequence — input lock, anim 836 at +2 ticks, at +6 ticks the combat
-    queues clear, death jingle 90 plays, "Oh dear, you are dead!",
-    telejump to Lumbridge (3221, 3218), anim reset, statRestoreAll.
-    No item drops (upstream-faithful: rsmod's own TODO).
-  * Regen (C): NPC hp +1 toward max on the rsmod NpcRegenProcessor
-    clock (npc_world.py); player hp +1 toward max every 100 ticks
-    (StatRegenScript healthRegen).
-  * Size>1 NPCs (C): rsmod StepValidator size parameter, exclusive-
-    rectangle melee reach both ways (ReachStrategy/RectangularBounds —
-    diagonal-only contact is NOT reach), size-aware chase/escape with
-    player-overlap avoidance.
-  * Ranged/magic NPCs (C, build-past-rsmod): attack-style routing,
-    rsmod NvP ranged/magic accuracy + max-hit formulas,
-    PROJANIM_SPECIFIC_V4 projectiles, cast/impact spotanims,
-    distance-delayed hits (1 + endTime // 30), per-NPC attack_range
-    gating instead of melee reach.
-  * Combat DB primary (C rev2): npc_combat_data.json (the
-    npc_combat_scraper.py merge of cache params + OSRS Wiki + rsmod
-    toml overrides — 4,363 NPCs, 91.9% anims, 98.1% wiki data) is the
-    primary source for anims/sounds, attack styles+types, attack
-    speeds, respawns, stat/bonus gap-fill, and wiki drop tables
-    (Always rows + one weighted roll per kill). The toml/seq-prefix
-    machinery survives as the fallback chain for DB-less NPCs.
-
-Ground truth (every formula/wire fact below was verified against these
-sources — cite them when extending):
-  rsmod   /tmp/rsmod    api/combat/combat-scripts/PvNCombat.kt + NvPCombat.kt
-                          + scripts/NpcRetaliateScript.kt,
-                        api/combat/combat-manager/PlayerAttackManager.kt
-                          (queueMeleeHit: retaliate queued + target defend
-                          anim played at SWING time),
-                        api/combat/combat-commons/npc/NpcExtensions.kt
-                          (canRetaliate, combatDefaultRetaliateOp:
-                          actionDelay = clock + attackRate/2, leash) +
-                          player/PlayerExtensions.kt (resolveDefendAnim),
-                        api/combat-accuracy/*, api/combat-maxhit/*,
-                        api/combat/combat-formulas/accuracy/AccuracyOperations.kt
-                          + accuracy/melee/NvPMeleeAccuracy.kt
-                          + maxhit/melee/NvPMeleeMaxHit.kt,
-                        api/npc/hit/processor/StandardNpcHitProcessor.kt
-                          (defend SOUND at hit-landing time),
-                        api/player/hit/processor/StandardPlayerHitProcessor.kt
-                          (hit invalidated if the source NPC died;
-                          hit/block sounds; headbar),
-                        api/game-process/npc/mode/NpcPlayerEscapeModeProcessor.kt,
-                        api/npc/headbar/InternalNpcHeadbars.kt,
-                        api/death/NpcDeath.kt,
-                        api/player/worn/HeldEquipOp.kt + WornUnequipOp.kt,
-                        api/inv-plugin/{HeldOpScript,WornOpScript,InvOpenScript}.kt,
-                        api/combat/combat-weapon/{types,styles}/configs/*.kt,
-                        engine/game/type/seq/SeqType.kt (tickDuration)
-  rsprot  /tmp/rsprot   protocol/osrs-239 (SynthSoundEncoder, hit/headbar
-                        encoders, PlayerFacingEncoder + NpcFaceEncoder +
-                        internal Face.kt — the encoders themselves live in
-                        npc_info.py changes)
-  data    dump.npc / dump.obj / dump.seq / symbols/*.sym (osrs-dumps)
-          rsmod_npcs.toml (rsmod cache-enricher NPC data,
-          delivered as combat_data_v1.zip -> D:\\rsprox-py\\data\\)
-
-Wire-up (see combat_patch_v1.md):
-    GameServer.__init__ : self.combat_system = CombatSystem(self)
-    add_player          : combat_system.init_session(session)   (before
-                          send_login_packets — stats must exist)
-    _process_tick       : combat_system.process_tick(session, tick)
-                          (after movement + interaction processing)
-"""
-
 import logging
 import os
 from pathlib import Path
@@ -100,17 +5,13 @@ from pathlib import Path
 from config import DATA_DIR, RUNELITE_HOME
 from api.config.refs import components, varbits
 
-# step_factory/step_validator used by combat_pvn and combat_nvp
-
 from api.combat.combat_weapon.special_attack_energy import add_special_energy
 from api.combat.combat_commons import (
     COMBAT_ACTIVECOMBAT_DELAY, CombatState, NPC_AGGRESSION_RANGE,
-    NPC_MAX_RANGE, PLAYER_HEALTH_REGEN_INTERVAL,
+    NPC_MAX_RANGE,
 )
 from engine.game.inv import INV_WORN, get_inv
-from api.stats.stats import init_stats
 from api.combat.combat_formulas.combat_formulas import combat_level
-from api.stats.stats import STAT_HITPOINTS
 from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, EQUIPMENT_STATS_ENUM_ID,
     EQUIPMENT_STATS_SLOT_COMPONENTS_FALLBACK,
@@ -127,24 +28,19 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NpcToxins
+from api.mechanics.toxins.player_poison import process_poison
 from api.mechanics.toxins.npc_burns import NpcBurns
 from api.combat.hit.player_hit_processor import apply_incoming_hits
-from api.stats.player_regen import player_regen
-
-from api.mechanics.toxins.player_poison import process_poison
+from api.stats.player_regen import regenerate_hitpoints
+from api.stats.stats import STAT_HITPOINTS, init_stats
 
 logger = logging.getLogger("rsprox.combat")
 
-# ── Special attack energy regeneration ─────────────────────────────────
-# OpenRune Constants.spec_regen_interval = 50 ticks (30 seconds).
-# Every interval, +100 energy (10%) up to 1000 (100%).
 _SPEC_REGEN_INTERVAL = 50
 _SPEC_REGEN_AMOUNT = 100
 
 
 def _spec_energy_regen(session):
-    """OpenRune SpecialEnergyScript.specRegen: every 50 ticks, restore
-    10% special attack energy (varp 300), capped at 1000."""
     clock = getattr(session, "spec_regen_clock", None)
     if clock is None:
         return
@@ -422,25 +318,13 @@ class CombatSystem:
                     f"{len(self.worn_slot_comps)} worn slots — click "
                     f"handlers live in the API plugins)")
 
-    # ------------------------------------------------------------------
-    # per-session init (call BEFORE send_login_packets — the stat loop
-    # there reads session.stats)
-    # ------------------------------------------------------------------
     def init_session(self, session):
         session.stats = init_stats()
-        # [rsmod InvMapInit.cacheCommons] — the container lives in
-        # session.invs; session.worn is a cached reference to it.
         session.worn = get_inv(session, INV_WORN)
         session.max_hp = session.stats[STAT_HITPOINTS][0]
         session.hp = session.max_hp
         session.combat = CombatState()
-        session.regen_clock = PLAYER_HEALTH_REGEN_INTERVAL
-            # rsmod StatRegenScript.initRegenTimers: softTimer(...) set
-            # at LOGIN, so the first fire is a full interval in.
         session.spec_regen_clock = _SPEC_REGEN_INTERVAL
-            # OpenRune SpecialEnergyScript.initRegenTimer:
-            # softTimer("timer.spec_regen", 50) — first fire is a full
-            # interval (30 seconds) after login.
         session.player_info_state.combat_level = combat_level(session.stats)
 
     # ------------------------------------------------------------------
@@ -452,29 +336,17 @@ class CombatSystem:
         from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts as _ebt
         return _ebt(self.equip_ctx, session)
 
-    # ------------------------------------------------------------------
-    # Tick — called from GameServer._process_tick AFTER movement +
-    # interaction processing, BEFORE build_tick_packets (same-tick ext-info
-    # delivery: npc_world.clear_tick_state ran at the start of the
-    # global tick, so hitsplats/anims set here encode this tick).
-    # ------------------------------------------------------------------
     def process_tick(self, session, tick):
-        st = getattr(session, "combat", None)
-        if st is None:
+        state = getattr(session, "combat", None)
+        if state is None:
             return
-        # Player death countdown + regen (Session C). Dying runs first:
-        # the countdown must advance even while every combat loop below
-        # is guarded, and regen is suppressed during it (statRestoreAll
-        # at the end of the sequence makes it moot anyway).
-        if st.dying_ticks >= 0:
-            process_dying(self.server, session, st)
+        if state.dying_ticks >= 0:
+            process_dying(self.server, session, state)
         else:
-            player_regen(session)
+            regenerate_hitpoints(session)
             _spec_energy_regen(session)
-        # Poison cycle (api/mechanics/toxins/player_poison) — every
-        # tick; self-arms from the persisted varp-102 severity after
-        # login and cures on death internally.
-        process_poison(session, st, tick)
+        process_poison(session, state, tick)
+
     def process_npc_main(self, sessions, tick):
         """Finish due NPC queues before any NPC can chase or swing."""
         # TSPS World runs the burn task before the NPCs resolve ordinary hits.

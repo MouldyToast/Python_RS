@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
 from api.cheat.commands import cmd_heal, cmd_lvl
+from api.combat.combat import CombatSystem
 from api.combat.combat_commons.combat_effects import stat_drain
 from api.combat.combat_commons.types import CombatState, IncomingHit
 from api.combat.death.player_death import process_dying
@@ -12,12 +13,14 @@ from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.mechanics.toxins.player_poison import HITMARK_POISON, try_poison
 from api.skills.skill_xp import stat_advance
-from api.stats.player_regen import player_regen
+from api.stats.player_regen import regenerate_hitpoints
 from api.stats.stats import (
     STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_SLAYER, base_level, init_stats,
     send_stat, set_current_level, xp_for_level,
 )
 from content.skills.slayer.slayer import SlayerScript
+from engine.events.event_bus import EventBus, PluginScan
+from engine.game.varbits import PlayerVarps, VarbitStore
 from game_server import PlayerSession
 from net import player_codecs, social_codecs
 from net.player_info import PlayerInfoState
@@ -57,18 +60,83 @@ class PlayerStatsTests(unittest.TestCase):
         self.assertEqual((self.player.hp, self.player.max_hp), (70, 70))
         self.assertEqual(self.player.stats[STAT_HITPOINTS], [70, xp_for_level(70) * 100])
 
+    def test_login_starts_independent_recovery_clocks_without_item_scripts(self):
+        bus = EventBus()
+        PluginScan("api.stats").start(bus, None)
+        first = self.player
+        second = PlayerSession("second", 2, None, None, None, Mock(), packet_writer=Mock())
+        second.stats = init_stats()
+        for player in (first, second):
+            player.stats[STAT_ATTACK][0] = 3
+            player.stats[STAT_PRAYER][0] = 6
+            player.hp = 9
+            player.combat = CombatState()
+            player.varps = Mock(get_varp=lambda _: 0, get_varbit=lambda _: 0)
+        combat = Mock()
+        bus.publish_unbound("player_login", session=first)
+        bus.publish_unbound("player_tick", session=first, tick=1)
+        CombatSystem.process_tick(combat, first, 1)
+        bus.publish_unbound("player_login", session=second)
+        for tick in range(2, 101):
+            for player in (first, second):
+                bus.publish_unbound("player_tick", session=player, tick=tick)
+                CombatSystem.process_tick(combat, player, tick)
+        self.assertEqual(first.stats[STAT_ATTACK], [2, 0])
+        self.assertEqual(first.stats[STAT_PRAYER], [6, 0])
+        self.assertEqual(first.hp, 10)
+        self.assertEqual([c.args for c in first.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_ATTACK, 2, 0),
+            player_codecs.update_stat(STAT_HITPOINTS, 10, 1154),
+        ])
+        second.packet_writer.send_raw.assert_not_called()
+        self.assertEqual((second.boost_restore_clock, second.regen_clock), (1, 1))
+        bus.publish_unbound("player_login", session=second)
+        self.assertEqual((second.boost_restore_clock, second.regen_clock), (100, 100))
+        self.assertEqual((second.stats[STAT_ATTACK][0], second.hp), (3, 9))
+
+    def test_death_pauses_late_healing_but_stat_recovery_still_runs(self):
+        player = self.player
+        bus = EventBus()
+        PluginScan("api.stats").start(bus, None)
+        bus.publish_unbound("player_login", session=player)
+        player.varps = Mock(get_varp=lambda _: 0)
+        player.combat = CombatState(dying_ticks=0)
+        player.hp = 0
+        player.stats[STAT_ATTACK][0] = 0
+        player.boost_restore_clock = player.regen_clock = 1
+        bus.publish_unbound("player_tick", session=player, tick=100)
+        CombatSystem.process_tick(Mock(), player, 100)
+        self.assertEqual((player.hp, player.regen_clock, player.combat.dying_ticks), (0, 1, 1))
+        self.assertEqual(player.stats[STAT_ATTACK], [1, 0])
+        player.packet_writer.send_raw.assert_called_once()
+        self.assertEqual(player.packet_writer.send_raw.call_args.args, player_codecs.update_stat(STAT_ATTACK, 1, 0))
+
+    def test_hitpoints_cape_halves_the_next_health_interval_only(self):
+        player = self.player
+        player.worn = [None] * 14
+        player.worn[1] = (9768, 1)
+        player.hp = 7
+        player.regen_clock = 1
+        player.varps = Mock(get_varbit=lambda _: 0)
+        regenerate_hitpoints(player)
+        self.assertEqual((player.hp, player.regen_clock), (8, 50))
+        player.varps.get_varbit = lambda bit: bit == 4111
+        for _ in range(50):
+            regenerate_hitpoints(player)
+        self.assertEqual((player.hp, player.regen_clock), (9, 25))
+
     def test_regeneration_leaves_overheal_and_preserves_rapid_heal_interval(self):
         self.player.varps = Mock(get_varbit=lambda bit: bit == 4111)
         self.player.hp = 12
         self.player.regen_clock = 1
-        player_regen(self.player)
+        regenerate_hitpoints(self.player)
         self.assertEqual(self.player.hp, 12)
         self.assertEqual(self.player.regen_clock, 50)
         self.player.hp = 9
         for _ in range(49):
-            player_regen(self.player)
+            regenerate_hitpoints(self.player)
         self.player.packet_writer.send_raw.assert_not_called()
-        player_regen(self.player)
+        regenerate_hitpoints(self.player)
         self.assertEqual(self.player.hp, 10)
         self.assertEqual(self.player.packet_writer.send_raw.call_args.args,
                          player_codecs.update_stat(STAT_HITPOINTS, 10, 1154))
@@ -183,7 +251,13 @@ class PlayerStatsTests(unittest.TestCase):
         self.player.stats[STAT_PRAYER] = [2, xp]
         self.player.hp, self.player.max_hp = 10, 80
         self.player.worn = [None] * 14
-        self.player.varps = Mock(get_varbit=lambda bit: bit == 4120)
+        store = VarbitStore()
+        store.defs = {4103: (375, 0, 0), 4111: (83, 7, 7), 4118: (83, 14, 14), 4120: (83, 16, 16)}
+        self.player.varps = PlayerVarps(store)
+        self.player.varps.set_varbit(4111, 1)
+        self.player.varps.set_varbit(4120, 1)
+        self.player.varps.set_varbit(4103, 1)
+        self.player.regen_clock = 1
         server = Mock()
         server.npc_world.get.return_value = Mock(dead=False, hp=10)
         server.combat_system.npc_combat.file_cards = {}
@@ -201,8 +275,9 @@ class PlayerStatsTests(unittest.TestCase):
         ])
         self.assertEqual(self.player.hp, 6 + 79 // 4)
         self.assertEqual(self.player.stats[STAT_PRAYER], [0, xp])
-        self.player.varps.set_varp.assert_called_once_with(83, 0)
-        self.player.varps.set_varbit.assert_called_once_with(4103, 0)
+        self.assertEqual(self.player.regen_clock, 100)
+        self.assertEqual(self.player.varps.get_varp(83), 0)
+        self.assertEqual(self.player.varps.get_varbit(4103), 0)
         self.assertFalse(state.incoming_hits)
 
     def test_slayer_master_uses_earned_slayer_and_combat_levels(self):

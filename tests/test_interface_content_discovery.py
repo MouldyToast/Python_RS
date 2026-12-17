@@ -41,7 +41,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         script_dsl.init_resolver(server.dumps_loader, None)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("api", bus, server), 7)
+            self.assertEqual(load_plugins("api", bus, server), 8)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (
