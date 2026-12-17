@@ -6,9 +6,8 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Door and transition registration are complete. Bury and Scatter
-share one held-item action. Next, use the same inventory operation for eating
-food and check how multi-bite items replace the clicked slot.
+**Status.** Doors, transition registration, Bury, Scatter and Eat are
+complete. Next, verify Drink and simplify dose changes in the clicked slot.
 
 ## Scope and references
 
@@ -218,21 +217,56 @@ reaches the unreachable message at 2148 (3103, 9576). The fixture has no
 `packet_writer`. Reproduced on untouched `537e2657`. Investigate approach
 and landing before changing the fixture when working on climb interactions.
 
-### Next task · Simplify food consumption in the clicked slot
+### Complete · Eat in the clicked slot
 
-1. Trace Eat on shark 385, stackable purple sweets 10476 and cake 1891
-   through the dump, live inventory dispatch, [ConsumablesPlugin](content/consumables/consumables.py)
-   and [food definitions](content/consumables/consumable_defs.py). Compare
-   pinned OpenRune `ConsumeFoodScript.consume` and `replaceConsumedStage`.
-2. Reuse `inv_remove(inv, obj_id, slot=slot)` for single bites without
-   leftovers. Retire the manual stack decrement. Preserve same-slot
-   replacements, validation before feedback, message and healing order,
-   food and combo delays and combat timing. Check the shared validation
-   used by Drink before removing anything. Keep potion effects out of scope.
-3. Verify native and browser clicks, stale and duplicate slots, partial
-   stacks with metadata, multi-bite progression, full HP and cooldown
-   refusals. Check one inventory update and one set of effects per bite.
-   Rerun prayer and inventory regressions.
+- [ConsumablesPlugin](content/consumables/consumables.py) binds food,
+  refusals and doses to their actual inventory options at startup. Missing
+  consume verbs are reported and skipped. The option 1 fallback is gone.
+  Eat follows the same native input path as Bury. A valid held operation
+  cancels an active interruptible interaction. Eating finishes during input
+  with no callback or queue left on logout.
+- [FoodDef](content/consumables/consumable_defs.py) supplies the heal, delay
+  and optional leftover. Ordinary bites use `inv_remove(inv, obj_id, slot=slot)`
+  and keep remaining stack metadata. A stage requires one matching item.
+  Cake changes in place (1891 → 1893 → 1895 → empty). Stackable returns use
+  `inv_add` after freeing the slot. Spider on stick 6297 declares skewer 6305
+  as its leftover. Its separate effect and second inventory send are gone.
+  Food and Drink now call effects with just the player and tick.
+- Compared OpenRune `bdf9e551` in `HeldOpScript`, `HeldInteractions`,
+  `ConsumeFoodScript.consume`, `replaceConsumedStage`, `ProtectedAccess`
+  and `ConsumableDelayState`. Validate consumption before success feedback,
+  including after an area gate. Python_RS keeps sound 2393, sequence 829,
+  pre-heal messages, one inventory update, delays, effects, healing and
+  boosts in that order. It retains its potion-first lockout and existing
+  combat timing. Cake uses three ticks per bite and pizza uses one.
+- Compared [TSPS 34004a86](https://github.com/RSPSApp/tsps/tree/34004a86947bce8d4a4c08ea101300463e37e255)
+  `WidgetActionRouter` and `sendWidgetAction`. The browser sends widget
+  149:0, button 2, slot and item ID through the native IF_BUTTONX encoder.
+
+**Verification.** The focused Python and JavaScript suites passed without
+skips. The dump and cache 2796 agree on the registered options.
+A seeded native-input comparison against the starting code for all food,
+refusal and potion IDs found only the combined skewer update for valid
+clicks. Tests cover stale and duplicate clicks, partial stacks, full packs,
+death, player delay, area gates, full HP, combat and combo timing. Automated
+Chromium with both servers clicked the second shark 385, purple sweets
+10476 and every cake stage. Each click sent one operation. The first shark
+remained, the sweet stack kept its metadata and restored 10 run energy,
+and the browser showed each slot change. No manual client run.
+
+### Next task · Drink in the clicked slot
+
+1. Trace energy potion 3012 → 3014 → vial 229 and a no-vial chain through
+   the dump, cache, held input and `ConsumablesPlugin._drink`. Compare
+   OpenRune `ConsumePotionScript.drink` and `ProtectedAccess.invReplaceSlot`.
+2. Drink still checks the slot before the gate and writes the dose after
+   feedback. Reproduce stale or delayed consumption before changing it.
+   Consolidate the exact-slot stage change with Eat where the rules match.
+   Preserve Python_RS dose order, vial rules, messages, clocks and effects.
+3. Verify native and browser input, gate refusal, stale and duplicate
+   clicks, final doses, one update per sip and food → potion → karambwan.
+   Rerun food, prayer, inventory and startup tests. Keep new effects and
+   area mechanics separate.
 
 ## Remaining order
 
@@ -253,7 +287,7 @@ Run the smallest relevant tests before and after a change. Start from the reposi
 root with the existing test dependencies installed.
 
 ```bash
-python -m unittest -v tests.test_prayer tests.test_web_inventory tests.test_rev243_startup_definitions
+python -m unittest -v tests.test_food tests.test_prayer tests.test_web_inventory tests.test_rev243_startup_definitions
 python -m unittest -v tests.test_api_plugin_discovery tests.test_combat_plugin_boot
 python -m unittest -v tests.test_doors_and_gates tests.test_loc_interaction_liveness
 python -m unittest -v tests.test_location_services tests.test_loc_transitions

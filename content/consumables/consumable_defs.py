@@ -1,39 +1,6 @@
-"""
-content/consumable_defs.py — food & potion data tables (consumables port).
+"""Food and potion definitions adapted from Near Reality (Zenyte)."""
 
-Ported from Near Reality (Zenyte) core:
-  content/consumables/edibles/Food.java   (1,309 lines, rev ~231 ids)
-  content/consumables/drinks/Potion.java  (629 lines)
-  content/consumables/Consumable.java     (Boost/Restoration/Debuff/CappedBoost)
-The simple/inedible food entries below are machine-extracted from
-Food.java (tools note: balanced-paren enum parser, message-only bodies
-folded into start/end/delay fields); the SPECIALS block and the potion
-table are hand-ported from the enum bodies. Symbolic ids resolved from
-Zenyte cache ItemId.java (grep-verified constants; TOA supplies
-27315-27349, bastion 22461-70, forgotten brew 27629-38, extended
-antivenom 29824-33, guthix rest 4417-23, empty cup 1980, blighted
-24589-24605).
-
-Data-only module: no engine imports. All behavior lives in
-content/consumables.py (the plugin), which resolves `effect` /
-`heal_fn` / `end_fn` / `gate` keys against its registries.
-
-Boost tuple format (Consumable.java math, applied by the plugin):
-  ("boost",   stat, perc, amt)  min(cur,base)+amt+int(base*perc), skip if lower
-  ("restore", stat, perc, amt)  toward base, capped at base; prayer perc
-                                +0.02 with holy wrench 6714 / RotG(i) 13202
-  ("debuff",  stat, perc, amt)  cur - amt - floor(cur*perc), min 0
-  ("capped",  stat, perc, amt, cap_perc, cap_amt)   ancient brew prayer
-Stat ids mirror api/stats/stats.py (asserted at plugin startup).
-
-Known divergences from NR, both flagged inline:
-  - FORGOTTEN_BREW magic boost: NR has amount=30 (looks like a 10x
-    typo); wiki says 3 + 8%%. Ported as 3.
-  - Potions do NOT push the combat action delay (NR behavior; the wiki
-    says sips do delay the next attack — toggle lives in the plugin).
-"""
-
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 __all__ = [
     "DEFAULT", "FoodDef", "PotionDef", "FOODS", "INEDIBLE_FOODS",
@@ -43,35 +10,30 @@ __all__ = [
     "SLAY", "FARM", "RC", "HUNT", "CON",
 ]
 
-# Stat ids — MUST match api/stats/stats.py (plugin asserts at startup).
 ATT, DEF, STR, HP, RNG, PRAY, MAG = 0, 1, 2, 3, 4, 5, 6
 COOK, WC, FLE, FISH, FM, CRA, SMI = 7, 8, 9, 10, 11, 12, 13
 MIN, HERB, AGI, THI, SLAY, FARM, RC = 14, 15, 16, 17, 18, 19, 20
 HUNT, CON = 21, 22
 
-# Sentinel: "use the engine default message" (distinct from None =
-# "no message at all" — Zenyte returns null to suppress).
 DEFAULT = "\x00default"
 
 
 @dataclass(frozen=True)
 class FoodDef:
-    """One edible. Zenyte Food enum entry -> data row."""
     heal: int = 0
-    leftover: int = None      # obj id placed back in the SAME slot
-    delay: int = 3            # eat-delay ticks (pizzas/cake halves: 1)
-    start: str = DEFAULT      # default "You eat the %s." (%s = name.lower())
-    end: str = DEFAULT        # default "It heals some health." if healed
-    effect: str = None        # key into consumables.EFFECTS
-    combo: bool = False       # karambwan-class: gates on karambwan clock
-                              # only; sets karambwan(2) + potion(3) delays
+    leftover: int | None = None
+    delay: int = 3
+    start: str | None = DEFAULT
+    end: str | None = DEFAULT
+    effect: str | None = None
+    combo: bool = False
     boosts: tuple = ()
-    heal_range: tuple = None  # (lo, hi) inclusive random heal
-    heal_pct: float = None    # heal = ceil(max_hp * pct)
-    heal_fn: str = None       # key into consumables.HEAL_FNS
-    end_fn: str = None        # key into consumables.END_FNS
-    gate: str = None          # key into consumables.GATES
-    name: str = ""            # Zenyte enum name, for logs only
+    heal_range: tuple | None = None
+    heal_pct: float | None = None
+    heal_fn: str | None = None
+    end_fn: str | None = None
+    gate: str | None = None
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,12 +52,7 @@ class PotionDef:
                               # TOA chain style (last dose leaves nothing)
 
 
-F = FoodDef  # local shorthand for the tables below
-
-# ---------------------------------------------------------------------------
-# Foods — machine-extracted simple entries (Food.java, no enum body or a
-# message-only body). Key = obj id.
-# ---------------------------------------------------------------------------
+F = FoodDef
 
 FOODS = {
     315: F(3, name="SHRIMP"),
@@ -323,62 +280,41 @@ FOODS = {
     20881: F(20, name="MURNG_BAT"),
     22929: F(10, name="DRAGONFRUIT"),
     23874: F(20, start='You eat the food.', end='It heals some health.', name="PADDLEFISH"),
-    # -----------------------------------------------------------------
-    # SPECIALS — hand-ported from Food.java enum bodies (all 55 read).
-    # -----------------------------------------------------------------
-    # Jangerberries: pure boost berry (att +2, str +1, prayer +1, def -1)
     247: F(0, boosts=(("boost", ATT, 0, 2), ("boost", STR, 0, 1),
                       ("restore", PRAY, 0, 1), ("debuff", DEF, 0, 1)),
            name="JANGERBERRIES"),
-    # Strange fruit: +30 run energy, cures poison
     464: F(0, effect="run_30_cure", name="STRANGE_FRUIT"),
-    # Ugthanki kebabs: heal 19, "Yum!" when it actually healed
     1883: F(19, effect="yum", name="SMELLY_UGTHANKI_KEBAB"),
     1885: F(19, effect="yum", name="FRESH_UGTHANKI_KEBAB"),
-    # Onion family: tearful end message (gender fixed male — appearance
-    # block hardcodes gender 0, player_info.py:1013)
     1957: F(1, end_fn="onion", name="ONION"),
     1871: F(1, leftover=1923, end_fn="onion", name="CHOPPED_ONION"),
     1875: F(3, leftover=1923, end_fn="onion", name="ONION_AND_TOMATO"),
-    # Kebab: random outcome table (Food.java KEBAB body, roll 1-100)
     1971: F(0, effect="kebab", end=None, name="KEBAB"),
-    # Rotten apple: no heal, spit it out
     1984: F(0, start="It's rotten, you spit it out.", end=None,
             effect="yuck", name="ROTTEN_APPLE"),
-    # Rock cake: ForceTalk + ceil(10% of CURRENT hp) self-hit (hp > 1)
     2379: F(0, end=None, effect="rock_cake", name="ROCK_CAKE"),
-    # Cave nightshade: ForceTalk + min(hp-1, 15) self-hit
     2398: F(0, end=None, effect="cave_nightshade", name="CAVE_NIGHTSHADE"),
-    # Cooked karambwan: the combo food (karambwan clock only)
     3144: F(18, combo=True, name="COOKED_KARAMBWAN"),
-    # Poison karambwan: min(hp-1, 5) poison-splat self-hit
     3146: F(0, end=None, effect="poison_karambwan", name="POISON_KARAMBWAN"),
-    # Random-range heals
     3369: F(0, heal_range=(5, 7), name="THIN_SNAIL_MEAT"),
     3373: F(0, heal_range=(7, 9), name="FAT_SNAIL_MEAT"),
     3381: F(0, heal_range=(6, 10), name="COOKED_SLIMY_EEL"),
     5003: F(0, heal_range=(8, 12), name="CAVE_EEL"),
     5004: F(0, heal_range=(3, 6), start="You eat the frogspawn. Yuck!",
             end=None, name="FROG_SPAWN"),
-    6297: F(0, heal_range=(7, 10), effect="spider_stick",
+    6297: F(0, heal_range=(7, 10), leftover=6305,
             name="SPIDER_ON_STICK"),
     6299: F(0, heal_range=(7, 10), name="SPIDER_ON_SHAFT"),
-    # %-of-max heals (ceil)
     5504: F(0, heal_pct=0.06, name="STRAWBERRY"),
     5984: F(0, heal_pct=0.05, name="WATERMELON_SLICE"),
     5988: F(0, heal_pct=0.10, name="COOKED_SWEETCORN"),
-    # Run-energy foods
     5972: F(8, effect="run_5", name="PAPAYA_FRUIT"),
     6311: F(12, effect="run_50", name="GOUT_TUBER"),
     6469: F(3, effect="run_rnd_5_10", name="WHITE_TREE_FRUIT"),
     9475: F(0, effect="run_50", name="MINT_CAKE"),
-    # Stackable purple sweets: heal 1-3 + 10 run energy (Inferno wrapper
-    # gate dropped — no Inferno area exists)
     10476: F(0, heal_range=(1, 3), effect="run_10",
              name="STACKABLE_PURPLE_SWEETS"),
-    # Loach: heal 3, cooking +1
     10970: F(3, boosts=(("boost", COOK, 0, 1),), name="LOACH"),
-    # Skill pies (full -> half -> pie dish 2313)
     7178: F(6, leftover=7180, boosts=(("boost", FARM, 0, 3),),
             name="GARDEN_PIE"),
     7180: F(6, leftover=2313, boosts=(("boost", FARM, 0, 3),),
@@ -413,28 +349,19 @@ FOODS = {
              name="DRAGONFRUIT_PIE"),
     22792: F(20, leftover=2313, boosts=(("boost", FLE, 0, 4),),
              name="HALF_A_DRAGONFRUIT_PIE"),
-    # Anglerfish: tiered overheal (heal_fn owns cap AND amount)
     13441: F(0, heal_fn="anglerfish", end_fn="anglerfish",
              name="ANGLERFISH"),
-    # Psykk bat: heal 23 (CoX psykk raid effect out of scope — flagged)
     20883: F(23, name="PSYKK_BAT"),
-    # Cooked mystery meat
     24785: F(5, end="It heals some health, and tastes concerningly nice.",
              name="COOKED_MYSTERY_MEAT"),
-    # Gauntlet paddlefish: karambwan-class combo foods
     25958: F(16, combo=True, name="CORRUPTED_PADDLEFISH"),
     25960: F(16, combo=True, name="CRYSTAL_PADDLEFISH"),
-    # Honey locust: heal 20, may overheal to base+20
     27351: F(20, heal_fn="overheal_flat", name="HONEY_LOCUST"),
-    # Silk dressing: heal-over-time, 100 ticks (Zenyte TickVariable
-    # SILK_DRESSING; implemented as +1 hp/tick while active — flagged
-    # approximation)
     27323: F(0, leftover=27325, start=None,
              end="You consume the silk dressing.",
              heal_fn="silk_dressing", name="SILK_DRESSING_2"),
     27325: F(0, start=None, end="You consume the silk dressing.",
              heal_fn="silk_dressing", name="SILK_DRESSING_1"),
-    # Blighted foods: wilderness-only (GATES["wilderness"], default deny)
     24589: F(22, gate="wilderness", name="BLIGHTED_MANTA_RAY"),
     24592: F(0, heal_fn="anglerfish", end_fn="anglerfish",
              gate="wilderness", name="BLIGHTED_ANGLERFISH"),
@@ -442,10 +369,6 @@ FOODS = {
              name="BLIGHTED_KARAMBWAN"),
 }
 
-# ---------------------------------------------------------------------------
-# Inedible foods — Food.java canConsume()->false entries. Eat op prints
-# the deny line and consumes nothing. None = generic fallback.
-# ---------------------------------------------------------------------------
 
 INEDIBLE_FOODS = {
     1851: "You can't consume the pineapple whole!",  # TENTI_PINEAPPLE

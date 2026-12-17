@@ -17,6 +17,7 @@ from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
 from config import DATA_DIR
 from content.interfaces import equipment_tab
+from content.consumables.consumable_defs import FOODS, INEDIBLE_FOODS, POTIONS
 from content.consumables.consumables import ConsumablesPlugin
 from content.grand_exchange import grand_exchange as ge
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
@@ -113,6 +114,14 @@ class StartupDefinitionTests(unittest.TestCase):
                 self.assertTrue(bus.publish("held_op1", obj_id, obj_id=obj_id))
                 eat.assert_called_once_with(obj_id=obj_id)
 
+    def test_missing_consume_label_does_not_claim_an_unrelated_first_option(self):
+        bus = EventBus()
+        with patch.dict(self.defs.objs, {385: SimpleNamespace(iops={1: "Use"})}):
+            with self.assertLogs("rsprox.consumables", level="WARNING") as logs:
+                ConsumablesPlugin().startup(bus, SimpleNamespace(entity_defs=self.defs))
+        self.assertIn("385", logs.output[0])
+        self.assertFalse(bus.contains("held_op1", 385))
+
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
     def test_cache_2796_agrees_with_dump_and_runtime(self):
         cache = CacheStore(TEST_CACHE)
@@ -131,6 +140,20 @@ class StartupDefinitionTests(unittest.TestCase):
             self.assertEqual(widgets[child][:2], bytes((255, widget_type)))
 
         objects = read_group_files(cache, 2, configs, 10)
+        bus = EventBus()
+        ConsumablesPlugin().startup(bus, SimpleNamespace(entity_defs=self.defs))
+        doses = [item for potion in POTIONS for item in potion.ids]
+        for obj_id in (*FOODS, *INEDIBLE_FOODS, *doses):
+            with self.subTest(obj_id=obj_id):
+                obj = decode_obj(obj_id, objects[obj_id])
+                options = [op + 1 for op, label in sorted(obj.iop.items())
+                           if label in ("Eat", "Drink", "Apply", "Crush", "Crack")]
+                self.assertTrue(options)
+                self.assertEqual(self.defs.objs[obj_id].iops[options[0]], obj.iop[options[0] - 1])
+                self.assertTrue(bus.contains(f"held_op{options[0]}", obj_id))
+        self.assertTrue(decode_obj(10476, objects[10476]).stackable)
+        self.assertTrue(decode_obj(6305, objects[6305]).stackable)
+
         for item in ALL_BONE_DEFS.values():
             with self.subTest(obj_id=item.obj_id):
                 action = "Scatter" if item.is_ash else "Bury"

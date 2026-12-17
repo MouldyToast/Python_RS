@@ -1,0 +1,203 @@
+from collections import deque
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from api.combat.combat_commons.types import CombatState
+from api.parsers.entity_defs import EntityDefs
+from api.stats.stats import STAT_HITPOINTS, init_stats
+from config import DATA_DIR
+from content.consumables.consumables import GATES
+from engine.events.event_bus import EventBus, PluginScan
+from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.item import item_meta, item_stack
+from engine.game.player_queue import delay
+from engine.process.player_input_process import PlayerInputProcess
+from game_server import PlayerSession
+from net import client_encoders, effect_codecs, player_codecs, social_codecs
+from net.player_info import PlayerInfoState
+from net.protocol import encode_inv_partial
+
+
+class FoodTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = EntityDefs(DATA_DIR / "osrs-dumps").load()
+        cls.stackable = {item for item, obj in cls.defs.objs.items() if obj.raw.get("stackable") == "yes"}
+
+    def setUp(self):
+        self.enterContext(patch("engine.game.inv._STACKABLE", self.stackable))
+        player = self.player = PlayerSession(
+            "tester", 1, None, None, None, Mock(), fully_ready=True,
+            packet_writer=Mock(), player_info_state=PlayerInfoState(1),
+        )
+        player.varps = Mock(flush_changed=lambda: ())
+        player.combat = CombatState()
+        player.hp, player.max_hp = 20, 60
+        player.stats = init_stats()
+        player.run_energy = 50
+        player.incoming_packets = deque()
+        player.inv_transmitted = {INV_INVENTORY}
+        self.inv = _get_inv(player)
+        bus = EventBus()
+        combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
+        self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
+        combat.equip_ctx = SimpleNamespace(server=self.server)
+        PluginScan(("api.inv_plugin", "content.consumables")).start(bus, self.server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
+
+    def click(self, *clicks):
+        self.inv.clear_modified()
+        self.player.packet_writer.reset_mock()
+        for slot, item in clicks:
+            packet, payload = client_encoders.if_buttonx(149 << 16, 2, slot, item)
+            self.player.incoming_packets.append((packet[0], payload))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+        return [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+
+    def update(self, *slots):
+        return encode_inv_partial(INV_INVENTORY, self.inv, slots)[:2]
+
+    def test_shark_consumes_only_clicked_item_and_extends_pending_swing_once(self):
+        self.inv[0] = self.inv[3] = (385, 1)
+        self.player.interaction = SimpleNamespace(action_state=object())
+        self.player.combat.action_delay = 105
+        packets = self.click((3, 385), (0, 385))
+        self.assertEqual(self.inv[0], (385, 1))
+        self.assertIsNone(self.inv[3])
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.player.food_delay_until, 103)
+        self.assertEqual(self.player.combat.action_delay, 108)
+        self.assertEqual(self.player.player_info_state.pending_seq, (829, 0))
+        self.assertEqual(self.player.hp, 40)
+        self.assertEqual(packets, [
+            effect_codecs.synth_sound(2393),
+            social_codecs.game_message("You eat the shark."),
+            social_codecs.game_message("It heals some health."),
+            self.update(3),
+            player_codecs.update_stat(STAT_HITPOINTS, 40, self.player.stats[STAT_HITPOINTS][1] // 100),
+        ])
+
+    def test_full_health_still_consumes_without_heal_or_idle_combat_delay(self):
+        self.player.hp = self.player.max_hp
+        self.inv[3] = (385, 1)
+        packets = self.click((3, 385))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(self.player.combat.action_delay, 0)
+        self.assertEqual(packets, [
+            effect_codecs.synth_sound(2393),
+            social_codecs.game_message("You eat the shark."),
+            self.update(3),
+        ])
+
+    def test_sweets_preserve_metadata_and_restore_energy_once(self):
+        self.inv[0] = (10476, 3)
+        self.inv[3] = item_stack(10476, 2, {"source": 7})
+        with patch("content.consumables.consumables.random.randint", return_value=2) as roll:
+            packets = self.click((3, 10476), (3, 10476))
+        roll.assert_called_once_with(1, 3)
+        self.assertEqual(self.inv[0], (10476, 3))
+        self.assertEqual(self.inv[3], (10476, 1))
+        self.assertEqual(item_meta(self.inv[3]), {"source": 7})
+        self.assertEqual((self.player.hp, self.player.run_energy), (22, 60))
+        self.assertEqual(packets.count(self.update(3)), 1)
+        self.assertEqual(packets[4], player_codecs.run_energy(6000))
+
+    def test_cake_progresses_in_place_only_at_cooldown_boundaries(self):
+        self.inv[0] = self.inv[3] = (1891, 1)
+        for item, remaining, hp in ((1891, (1893, 1), 24), (1893, (1895, 1), 28), (1895, None, 32)):
+            packets = self.click((3, item), (3, item))
+            self.assertEqual(self.inv[3], remaining)
+            self.assertEqual(self.inv[0], (1891, 1))
+            self.assertEqual(self.player.hp, hp)
+            self.assertEqual(packets.count(self.update(3)), 1)
+            self.server.tick += 2
+            self.assertEqual(self.click((0, 1891)), [])
+            self.server.tick += 1
+
+    def test_stale_empty_and_invalid_stacks_give_no_feedback_or_rewards(self):
+        for entry in (None, (385, 1), (1891, 0), (1891, 2), (10476, 0)):
+            with self.subTest(entry=entry):
+                self.inv[3] = entry
+                item = 10476 if entry == (10476, 0) else 1891
+                self.assertEqual(self.click((3, item), (28, item)), [])
+                self.assertEqual(self.inv[3], entry)
+                self.assertIsNone(self.player.player_info_state.pending_seq)
+                self.assertEqual(self.player.hp, 20)
+                self.assertEqual(getattr(self.player, "food_delay_until", 0), 0)
+
+    def test_area_refusal_does_not_spend_the_bite(self):
+        self.inv[3] = (24589, 1)
+        with patch.dict(GATES, wilderness=lambda player: False):
+            self.assertEqual(self.click((3, 24589)), [
+                social_codecs.game_message("This blighted item can be used only in the Wilderness."),
+            ])
+        self.assertEqual(self.inv[3], (24589, 1))
+        self.assertEqual(self.player.hp, 20)
+        with patch.dict(GATES, wilderness=lambda player: True):
+            self.click((3, 24589))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(self.player.hp, 42)
+
+    def test_gate_that_changes_the_slot_cannot_grant_a_bite(self):
+        self.inv[3] = (24589, 1)
+
+        def swap(player):
+            self.inv[3] = (385, 1)
+            return True
+
+        with patch.dict(GATES, wilderness=swap):
+            self.assertEqual(self.click((3, 24589)), [])
+        self.assertEqual(self.inv[3], (385, 1))
+        self.assertEqual(self.player.hp, 20)
+
+    def test_dead_dying_and_delayed_players_cannot_eat(self):
+        self.inv[3] = (385, 1)
+        for hp, dying, ticks in ((0, -1, 0), (20, 0, 0), (20, -1, 1)):
+            self.player.hp = hp
+            self.player.combat.dying_ticks = dying
+            delay(self.player, ticks)
+            self.assertEqual(self.click((3, 385)), [])
+            self.assertEqual(self.inv[3], (385, 1))
+
+    def test_combo_uses_separate_clocks_and_recent_combat_delay(self):
+        self.player.combat.last_combat = 99
+        self.inv[:4] = [(385, 1), (3012, 1), (3144, 1), (3144, 1)]
+        self.click((0, 385), (1, 3012), (2, 3144), (3, 3144))
+        self.assertEqual(self.inv[:4], [None, (3014, 1), None, (3144, 1)])
+        self.assertEqual((self.player.hp, self.player.run_energy), (58, 60))
+        self.assertEqual(self.player.combat.action_delay, 106)
+        self.assertEqual(self.player.karambwan_delay_until, 102)
+        self.assertEqual(self.player.potion_delay_until, 103)
+        self.server.tick = 102
+        self.click((3, 3144))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(self.player.hp, 60)
+
+    def test_drink_first_blocks_food_and_pizza_keeps_its_one_tick_delay(self):
+        self.inv[1], self.inv[3] = (3014, 1), (2289, 1)
+        self.click((1, 3014), (3, 2289))
+        self.assertEqual(self.inv[1], (229, 1))
+        self.assertEqual(self.inv[3], (2289, 1))
+        self.server.tick = 103
+        self.click((3, 2289))
+        self.assertEqual(self.inv[3], (2291, 1))
+        self.server.tick = 104
+        self.click((3, 2291))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(self.player.hp, 34)
+
+    def test_skewer_can_use_the_freed_slot_in_a_full_pack(self):
+        self.inv[:] = [(385, 1)] * len(self.inv)
+        self.inv[3] = (6297, 1)
+        packets = self.click((3, 6297))
+        self.assertEqual(self.inv[3], (6305, 1))
+        self.assertEqual(packets[3:-1], [self.update(3)])
+
+    def test_skewer_merges_in_the_same_inventory_update(self):
+        self.inv[0], self.inv[3] = (6305, 2), (6297, 1)
+        packets = self.click((3, 6297))
+        self.assertEqual(self.inv[0], (6305, 3))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(packets[3:-1], [self.update(0, 3)])
