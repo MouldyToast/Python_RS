@@ -64,7 +64,12 @@ SHADOW_VEIL_SOUND = 5032
 SHADOW_VEIL_ACTIVE_BUFF = 3122
 SHADOW_VEIL_COOLDOWN_BUFF = 3121
 
-WARD_ANIM = 8970
+SELF_IMBUE_ANIM = 8970
+MARK_OF_DARKNESS_GFX = 1852
+MARK_OF_DARKNESS_END_GFX = 1886
+MARK_OF_DARKNESS_BUFF = 3120
+MARK_WARNING_TICKS = 10
+
 WARD_GFX = 1851
 WARD_SOUND = 5044
 WARD_ACTIVE_BUFF = 3126
@@ -72,7 +77,7 @@ WARD_COOLDOWN_BUFF = 3125
 
 BUFF_COOLDOWN_TICKS = 50
 
-CORRUPTION_ANIM = 8977
+DEMONBANE_ANIM = 8977
 CORRUPTION_COOLDOWN_BUFF = 3119
 
 
@@ -87,14 +92,6 @@ class Corruption:
 LESSER_CORRUPTION = Corruption(primed=1, graphic=1877, sound=5037, buff=3118)
 GREATER_CORRUPTION = Corruption(primed=2, graphic=1878, sound=5045, buff=4156)
 
-# ── Dark Lure ─────────────────────────────────────────────────────
-# Cast on NPC to force aggro. This is a combat spell effect, not a
-# self-cast — hooks into the demonbane/grasp attack system via
-# SpellEffect. Varbit 12289 (cooldown), 17-tick CD.
-# DEFERRED to M7 (SpellEffect system integration).
-DARK_LURE_COOLDOWN_VARBIT = refs.varbits.arceuus_dark_lure_cooldown
-
-DEATH_CHARGE_ANIM = 8970
 DEATH_CHARGE_GFX = 1854
 DEATH_CHARGE_SOUND = 5034
 DEATH_CHARGE_ACTIVE_BUFF = 3124

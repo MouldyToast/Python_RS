@@ -181,8 +181,21 @@ class CombatOptionsTests(TestCase):
                         }
                         buffs.push(timers());
                     }
+                    await send("clearVeil");
+                    await send("endVeil");
+                    await send("clearCooldown");
+                    await send("arceuus");
+                    await send("spellbook");
+                    await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 65), 1);
+                    await transmit();
+                    await router.handleWidgetAction(manager.getWidgetByUid(218 << 16 | 175), 1);
+                    await send("mark");
+                    const mark = timers();
+                    await send("markHidden");
+                    await send("mark");
+                    const hiddenMark = timers();
                     return {
-                        states, energy, buffs,
+                        states, energy, buffs, mark, hiddenMark,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -194,9 +207,16 @@ class CombatOptionsTests(TestCase):
                     "loginSetup": packet("run_client_script", run_client_script(876, 0, 0, "Test", "REGULAR")[1]),
                     "buffBar": packet("if_open_sub", interface_codecs.open_sub(651, 161, 6, 1)),
                     "initBuffs": packet("run_client_script", run_client_script(5929)[1]),
+                    "endVeil": packet("run_client_script", run_client_script(5931, 3122, 0)[1]),
+                    "clearVeil": varp(1042, 0),
+                    "clearCooldown": varp(2972, 0),
                     "veilActive": varp(1042, 1 << 22),
                     "veilCooldown": varp(2972, 1 << 8),
                     "mapClock": varp(3079, 150),
+                    "arceuus": varp(439, 3),
+                    "spellbook": packet("if_open_sub", interface_codecs.open_sub(218, 161, 82, 1)),
+                    "mark": packet("run_client_script", run_client_script(5931, 3120, 180)[1]),
+                    "markHidden": varp(3075, 1 << 3),
                     "duration": packet("run_client_script", run_client_script(5931, 3122, 150)[1]),
                     "cooldown": packet("run_client_script", run_client_script(5931, 3121, 150)[1]),
                     "orbs": packet("if_open_sub", interface_codecs.open_sub(160, 161, 33, 1)),
@@ -229,6 +249,8 @@ class CombatOptionsTests(TestCase):
             finally:
                 browser.close()
         self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
+        self.assertEqual(result["mark"], ["1m"])
+        self.assertEqual(result["hiddenMark"], [])
         self.assertEqual(result["energy"], ["100", 4575, "45", 14])
         self.assertEqual(result["states"], [
             ["Unarmed", ["Punch", "Kick", "Block"], "Auto Retaliate<br>(On)"],
@@ -256,5 +278,6 @@ class CombatOptionsTests(TestCase):
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
             {"type": "widget_action", "uid": (593 << 16) | 67, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (218 << 16) | 175, "op": 1, "slot": -1},
         ])
         self.assertTrue(result["closed"])

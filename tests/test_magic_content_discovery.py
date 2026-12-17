@@ -13,8 +13,11 @@ from api.bosses.spec.effect import Hit
 from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.combat.combat_formulas.combat_attributes import CombatMagicAttributeCollector, CombatNpcAttributeCollector
-from api.combat.combat_formulas.pvn_formulas import PvNMagicMaxHit
+from api.combat.combat_formulas.pvn_formulas import PvNMagicAccuracy, PvNMagicMaxHit
 from api.combat.combat_scripts.combat_pvn import magic_attack
+from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
+from api.combat.hit.npc_hit_processor import apply_pending_hits
+from api.npc.combat_npc_defs import NpcCombatDef
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_nvp import _npc_swing
@@ -71,7 +74,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def setUp(self):
         attacks = self.attacks = SpellAttackRegistry()
         self.equipment = EquipmentDefs(self.defs)
-        npc_combat = dict.fromkeys((3106, 8062), SimpleNamespace(block_anim=-1))
+        npc_combat = {i: NpcCombatDef(i, block_anim=-1) for i in (2005, 3106, 8062)}
         max_hit = PvNMagicMaxHit(None, self.equipment, npc_combat,
                                 CombatMagicAttributeCollector(self.equipment), CombatNpcAttributeCollector())
         manager = SpellAttackManager(self.runes, self.equipment, npc_combat, max_hit=max_hit,
@@ -87,14 +90,20 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
         self.bus = self.server.bus = EventBus()
         self.server.npc_death_hooks = NpcDeathHooks()
-        self.server.npc_world = Mock()
+        self.server.npc_world = Mock(collision=None, npcs={})
+        self.server.combat_system = SimpleNamespace(npc_combat=npc_combat, equipment=self.equipment,
+                                                    autocast_slot_to_child={}, seq_durations={})
+        PvNCombatScript().startup(self.bus, self.server)
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             scan = PluginScan("content.skills.magic")
             scan.bind(self.server)
             self.assertEqual(scan.start(self.bus, self.server), 6)
 
     def test_magic_plugins_register_spells_and_alchemy(self):
-        self.assertEqual(len(self.attacks.spell_ids()), 43)
+        self.assertEqual(len(self.attacks.spell_ids()), 46)
+        self.assertTrue(self.bus.contains("if_button", 218 << 16 | 175))
+        for obj in (20398, 20399, 20400):
+            self.assertTrue(self.attacks.contains(obj))
         for data in (*ANCIENT_SPELLS.values(), *BIND_SPELLS.values()):
             self.assertTrue(self.attacks.contains(data["obj"]))
         crumble = self.defs.objs_by_sym["39_crumble_undead"].id
@@ -208,7 +217,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((71, self.charge_player), (118, self.cure_player), (133, self.imbue_player),
-                                   (179, self.ward_player), (180, self.arceuus_buff_player),
+                                   (175, self.mark_player), (179, self.ward_player), (180, self.arceuus_buff_player),
                                    (181, self.arceuus_buff_player), (182, self.offering_player),
                                    (183, self.offering_player),
                                    (184, self.degrime_player), (185, self.veil_player),
@@ -705,6 +714,244 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player = self.veil_player(level)
         _get_inv(player)[:3] = [(566, 8), (561, 4), (564, 2)]
         return player
+
+    def mark_player(self, level=85):
+        player = self.veil_player(level)
+        player.varps.store.defs.update(self.dumps.varbit_defs)
+        _get_inv(player)[:4] = [(566, 8), (554, 14), (564, 2), (562, 2)]
+        return player
+
+    def demon(self, player):
+        definition = self.defs.npcs[2005]
+        self.enterContext(patch.dict(definition.params, {"param_65432": "1"}))
+        npc = Npc(7, 2005, definition, player.cur_x + 1, player.cur_z, 0, hp=79, max_hp=79)
+        self.server.npc_world.get.return_value = npc
+        return npc
+
+    def target_spell(self, player, child, npc):
+        packet = client_encoders.opnpct(218 << 16 | child, -1, -1, npc.index)
+        self.send_input(player, *packet, npc_world={npc.index: npc})
+
+    def test_mark_refusals(self):
+        self.check_buff_refusals(175, self.mark_player, 59)
+
+    def test_mark_uses_earned_level_after_xp_and_staff_at_cast(self):
+        for staff, duration in ((None, 180), (29594, 900), (33184, 180)):
+            with self.subTest(staff=staff):
+                player = self.mark_player()
+                player.stats[STAT_MAGIC] = [65, (xp_for_level(60) - 70) * 100]
+                player.worn[3] = (staff, 1) if staff else None
+                self.cast(player, 175)
+                self.cast(player, 175)
+                player.worn[3] = None
+                self.assertEqual(player.combat.mark_of_darkness_until, 100 + duration)
+                self.assertEqual(player.combat.action_delay, 103)
+                self.assertEqual(player.stats[STAT_MAGIC], [65, xp_for_level(60) * 100])
+                self.assertEqual(_get_inv(player)[:3], [(566, 7), (554, 14), (564, 1)])
+                self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
+                packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(packets.count(effect_codecs.player_spot(1, 1852, 0, 0, 0)), 1)
+                self.assertEqual(packets[-2:], [encode_varp(3079, 100, "")[:2],
+                                                script_codecs.run_client_script(5931, 3120, duration)])
+
+    def test_mark_recast_replaces_warning_and_expiry_failed_cast_keeps_both(self):
+        player = self.mark_player(59)
+        self.cast(player, 175)
+        self.server.tick = 267
+        self.cast(player, 175)
+        self.assertEqual(player.combat.mark_of_darkness_until, 444)
+        self.assertIsNone(_get_inv(player)[2])
+        self.tick(player)
+        self.server.tick = 277
+        self.cast(player, 175)
+        self.tick(player)
+        self.assertEqual(player.combat.mark_of_darkness_until, 444)
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(59) + 140) * 100)
+        warning = social_codecs.game_message("Your Mark of Darkness is about to run out.")
+        faded = social_codecs.game_message("Your Mark of Darkness has faded away.")
+        for tick in range(433, 446):
+            self.server.tick = tick
+            self.tick(player)
+            packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+            self.assertEqual(packets.count(warning), int(tick >= 434))
+            self.assertEqual(packets.count(faded), int(tick >= 444))
+            self.assertEqual(packets.count(effect_codecs.player_spot(1, 1886, 0, 0, 0)), int(tick >= 444))
+            self.assertEqual(player.combat.mark_of_darkness_until, 444 if tick < 444 else 0)
+
+    def test_mark_logout_keeps_only_icon_preference(self):
+        player = self.mark_player()
+        player.varps.set_varbit(12406, 1)
+        self.cast(player, 175)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.mark_player()
+        saved = repo.load(player.username)
+        AccountLoader(repo).apply_entity(restored, saved)
+        AccountLoader(repo).apply_varps(restored, saved)
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varbit(12406), 1)
+        self.assertEqual(restored.combat.mark_of_darkness_until, 0)
+        self.demon(restored)
+        self.assertEqual(self.cast_at_npc(restored, 172, npc_id=2005), 16)
+
+    def test_mark_combat_rolls_ignore_icon_preference(self):
+        manager = self.server.spell_attack_manager
+        accuracy = PvNMagicAccuracy(None, self.equipment, manager.npc_combat,
+                                    CombatMagicAttributeCollector(self.equipment), CombatNpcAttributeCollector())
+        spell = self.spells.get_obj_spell(20398)
+        for hidden in (0, 1):
+            for staff in (False, True):
+                with self.subTest(hidden=hidden, staff=staff):
+                    player = self.mark_player()
+                    npc = self.demon(player)
+                    player.varps.set_varbit(12406, hidden)
+                    if staff:
+                        player.worn[3] = (29594, 1)
+
+                    def roll(obj):
+                        return accuracy.get_spell_hit_chance(player, npc, obj, spell.spellbook, False)
+
+                    with patch("api.combat.combat_formulas.pvn_formulas.calculate_hit_chance",
+                               side_effect=lambda attack, defence: attack):
+                        base = roll(21826)
+                        for marked in (False, True):
+                            if marked:
+                                self.cast(player, 175)
+                            bonus = (40 if marked else 20) * (2 if staff else 1)
+                            self.assertEqual(roll(spell.obj), base * (100 + bonus) // 100)
+                            with patch.dict(npc.defn.params, {"param_65426": "1"}):
+                                self.assertEqual(roll(spell.obj), base * (100 + bonus * 7 // 10) // 100)
+                            with patch.dict(npc.defn.params, {"param_65432": "0"}):
+                                self.assertEqual(roll(spell.obj), base)
+                            self.assertEqual(roll(21826), base)
+                            maximum = manager.max_hit.get_spell_max_hit(
+                                player, npc, spell.obj, spell.spellbook, 16, 5, False)[1]
+                            unmarked_max, marked_max = (17, 25) if staff else (16, 20)
+                            self.assertEqual(maximum, marked_max if marked else unmarked_max)
+                            with patch.dict(npc.defn.params, {"param_65432": "0"}):
+                                self.assertEqual(manager.max_hit.get_spell_max_hit(
+                                    player, npc, spell.obj, spell.spellbook, 16, 5, False)[1], unmarked_max)
+                    self.assertEqual(player.varps.get_varbit(12406), hidden)
+
+    def test_native_demonbane_cast_pays_once_and_lands_after_two_ticks(self):
+        for child, damage, xp, launch, cost in (
+            (172, 20, 2700, 1865, [(566, 7), (554, 11), (564, 1), (562, 1)]),
+            (173, 28, 3600, 1867, [(566, 6), (554, 9), (564, 1), (562, 2)]),
+            (174, 37, 4350, 1869, [(566, 5), (554, 7), (564, 1), (562, 2)]),
+        ):
+            with self.subTest(child=child):
+                self.server.tick = 100
+                player = self.mark_player()
+                npc = self.demon(player)
+                self.cast(player, 175)
+                self.target_spell(player, child, npc)
+                self.assertEqual(player.combat.cast_spell, child)
+                with (patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high),
+                      patch("api.combat.attack_manager._broadcast_proj_anim") as projectile):
+                    for tick in range(100, 104):
+                        self.tick(player)
+                        process_interaction(player, Mock(), self.bus, tick)
+                    projectile.assert_not_called()
+                self.assertIsNone(player.interaction)
+                self.assertIsNone(player.combat.target_index)
+                self.assertEqual(player.combat.action_delay, 108)
+                self.assertEqual(player.player_info_state.pending_seq, (8977, 0))
+                self.assertEqual(_get_inv(player)[:4], cost)
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 70 + damage * 2) * 100 + xp)
+                packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                self.assertIn(effect_codecs.player_spot(1, launch, 0, 0, 0), packets)
+                self.assertIn(effect_codecs.npc_spot(7, launch + 1, 0, 56, 0), packets)
+                for tick in (104, 105):
+                    apply_pending_hits(self.server, self.server.combat_system.npc_combat, {}, player, player.combat, tick)
+                    self.assertEqual(npc.hp, 79 if tick == 104 else 79 - damage)
+                self.assertEqual(npc.hitsplats[0][1], damage)
+
+    def test_demonbane_rejects_players_and_non_demons_before_payment(self):
+        player = self.mark_player()
+        target = self.lunar_player(index=2)
+        npc = Npc(7, 3106, self.defs.npcs[3106], player.cur_x + 1, player.cur_z, 0, hp=100, max_hp=100)
+        before = list(_get_inv(player))
+        self.cast(player, 172, target)
+        self.target_spell(player, 172, npc)
+        process_interaction(player, Mock(), self.bus, 100)
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(social_codecs.game_message("This spell only affects demons.")), 2)
+        self.assertEqual(list(_get_inv(player)), before)
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.combat.target_index)
+        self.assertFalse(player.combat.pending_hits)
+
+    def test_mark_cancels_pending_npc_cast_and_its_route(self):
+        player = self.mark_player()
+        npc = self.demon(player)
+        npc.cur_x += 12
+        self.target_spell(player, 172, npc)
+        self.assertEqual(player.target_x, npc.cur_x)
+        self.cast(player, 175)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.combat.cast_spell)
+        self.assertIsNone(player.combat.target_index)
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+        self.assertEqual(_get_inv(player)[3], (562, 2))
+
+    def test_manual_spell_checks_requirements_before_single_combat(self):
+        player = self.mark_player(59)
+        npc = self.demon(player)
+        npc.aggressive_player = 2
+        npc.last_combat = 100
+        with patch("api.combat.combat_scripts.combat_pvn.in_multiway", return_value=False):
+            self.target_spell(player, 174, npc)
+            self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                             social_codecs.game_message("Your Magic level is not high enough for this spell."))
+            self.target_spell(player, 172, npc)
+            self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                             social_codecs.game_message("Someone else is fighting that."))
+        self.assertIsNone(player.interaction)
+        self.assertEqual(_get_inv(player)[3], (562, 2))
+
+    def test_manual_spell_preflight_and_recheck_on_swing(self):
+        player = self.mark_player()
+        npc = self.demon(player)
+        self.target_spell(player, 175, npc)
+        self.assertIsNone(player.interaction)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        self.target_spell(player, 172, npc)
+        self.assertIsNone(player.interaction)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        self.target_spell(player, 172, npc)
+        self.assertIsNotNone(player.interaction)
+        _get_inv(player)[3] = None
+        process_interaction(player, Mock(), self.bus, 100)
+        self.assertIsNone(player.interaction)
+        self.target_spell(player, 172, npc)
+        self.assertIsNone(player.interaction)
+        self.assertEqual(_get_inv(player)[1], (554, 14))
+        self.assertFalse(player.combat.pending_hits)
+
+    def test_demonbane_autocast_splash_and_expiry(self):
+        player = self.mark_player()
+        npc = self.demon(player)
+        self.cast(player, 175)
+        player.worn[3] = (29594, 1)
+        player.varps.set_varbit(275, 1)
+        player.varps.set_varbit(276, 53)
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        self.server.tick = 354
+        with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=True):
+            self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 354))
+        self.assertEqual(player.combat.pending_hits[-1].damage, 0)
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 97) * 100)
+        self.assertIn(effect_codecs.npc_spot(7, 85, 124, 56, 0),
+                      [c.args for c in player.packet_writer.send_raw.call_args_list])
+        self.server.tick = 355
+        self.tick(player)
+        self.assertEqual(player.combat.mark_of_darkness_until, 0)
+        with patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high):
+            self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 359))
+        self.assertEqual(player.combat.pending_hits[-1].damage, 17)
 
     def charge_player(self):
         player = self.cure_player(severity=0)
@@ -1399,6 +1646,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.varps.get_varbit(12414), 0)
                 self.assertEqual(player.varps.get_varp(2972), 0)
                 self.assertEqual(player.combat.ward_of_arceuus_until, 0)
+                self.assertEqual(player.combat.mark_of_darkness_until, 0)
                 self.assertEqual(player.combat.charge_until, 0)
                 self.assertEqual(player.varps.get_varp(272), 0)
 

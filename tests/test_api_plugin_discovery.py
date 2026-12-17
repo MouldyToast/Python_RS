@@ -23,7 +23,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         server = SimpleNamespace(
             bus=bus, combat_system=combat, tick=17, npc_world=object(),
             dumps_loader=SimpleNamespace(path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
-            magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
+            magic_rune_manager=object(), magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
             packet_registry=PacketHandlerRegistry(),
             persistence_registry=PersistenceRegistry(),
         )
@@ -60,8 +60,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             self.assertEqual(take.call_count, 5)
             self.assertTrue(bus.publish("npc_t", spell.component, session=session,
                                         npc=npc, info=info))
-            cast.assert_called_once_with(combat.npc_combat, session, info,
-                                         tick=17, bus=bus, spell=spell)
+            cast.assert_called_once_with(combat.npc_combat, session, npc, spell, server.magic_rune_manager, bus, 17)
             # The social logout handler has its own real packet/presence path;
             # an empty player registry leaves it with no recipients.
             bus.publish_unbound("session_logout", session=session, players={})

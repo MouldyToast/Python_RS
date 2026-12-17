@@ -1,36 +1,7 @@
-"""
-combat_pvn.py — player-vs-NPC combat: attack loop + all three swing
-styles (Merge 2 of the combat file consolidation).
-
-Methods extracted from CombatSystem Phase 2b: handle_attack_click,
-_player_attack_mode, _swing (the legacy
-attack_loop/_chase/_walk_to trio went dead when combat moved onto the
-interaction processor — deleted in batch 1, move #1c).
-Hit landing, NPC death, and ammo management moved out at the combat
-decomposition (2026-08-07): api/combat/hit/npc_hit_processor.py,
-api/combat/death/npc_death.py, api/combat/combat_manager/ranged_ammo.py.
-handle_cast_click moved in from combat_magic_ops
-at S4 (legacy retirement) — OpenRune PvNCombatScript.kt holds both
-handlers (attemptCombatOp :78, attemptCombatSpell :90).
-
-Merge 2 absorbed the other two branches of the same attack loop:
-  - pvn_combat.py (magic dispatch, Phase 5b of magic port): attack()
-    branches CombatAttack.Spell -> attack_magic_spell (rate 5,
-    SpellAttackRegistry dispatch) and CombatAttack.Staff ->
-    attack_magic_staff (rate 4, WeaponRegistry dispatch), plus the
-    magic_attack() attack-loop adapter.
-  - combat_ranged.py (ranged swing): swing_ranged().
-All PvN swing paths now live here, mirroring OpenRune PvNCombat.kt.
-Merge 2 also wired the OpenRune weaponsReg.getMelee/getRanged checks
-before the default swings (PvNCombat.kt attackMelee/attackRanged) —
-see _registry_weapon_attack.
-"""
-
 __all__ = [
     "_player_attack_mode",
     "_swing",
     "_swing_ranged",
-    "attack",
     "attack_magic_spell",
     "attack_magic_staff",
     "handle_attack_click",
@@ -43,9 +14,12 @@ import logging
 import random
 
 from engine.game.step_validator import can_travel
+from engine.interact.interaction_ops import start_npc_attack
+
+from api.areas.multiway import in_multiway
 
 from api.combat.combat_commons import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatAttack, FACE_RESET,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY, CombatAttack,
     HitType, MAX_ATTACK_RANGE, MSG_NO_AMMO,
     NPC_ATTACK_RANGE, PendingHit,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
@@ -78,7 +52,7 @@ from api.player_output.output import (
     _broadcast_proj_anim, _synth_sound,
 )
 from api.stats.stats import (
-    STAT_MAGIC, STAT_RANGED, STAT_STRENGTH,
+    STAT_RANGED, STAT_STRENGTH,
     add_combat_xp, add_ranged_xp,
 )
 from api.combat.combat_formulas.combat_formulas import (
@@ -92,9 +66,7 @@ from api.combat.combat_formulas.prayer_bonuses import (
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACKRANGE
-from api.combat.combat_scripts.spells_fx_data import (
-    MSG_LOW_MAGIC, SPELL_ATTACK_RANGE,
-)
+from api.combat.combat_scripts.spells_fx_data import SPELLBOOK_INTERFACE, SPELL_ATTACK_RANGE
 from api.combat.attack_manager import (
     MAGIC_SPELL_ATTACK_RATE, MAGIC_STAFF_ATTACK_RATE,
 )
@@ -106,54 +78,35 @@ MSG_SPELL_UNREGISTERED = ("You attempt to cast the spell, but nothing "
 MSG_STAFF_UNREGISTERED = "Your staff fails to respond."
 
 
-# ------------------------------------------------------------------
-# attack click
-# ------------------------------------------------------------------
+def _select_target(npc_combat, session, npc, tick, spell=None):
+    combat = session.combat
+    if not in_multiway(session):
+        if (combat.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
+                and combat.aggressive_npc_index >= 0 and combat.aggressive_npc_index != npc.index):
+            _msg(session, "I'm already under attack.")
+            return False
+        if (npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick
+                and npc.aggressive_player >= 0 and npc.aggressive_player != session.player_index):
+            _msg(session, "Someone else is fighting that.")
+            return False
+    _ensure_npc_hp(npc_combat, npc)
+    combat.cast_spell = spell.component & 0xFFFF if spell else None
+    combat.target_index = npc.index
+    session.player_info_state.set_face_entity(npc.index)
+    logger.info("[%s] %s -> %s (slot %s, hp %s/%s)", session.username, spell.name if spell else "attack",
+                npc.name, npc.index, npc.hp, npc.max_hp)
+    return True
+
 
 def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                         seq_durations, server, session, info, tick=0,
                         interaction=None, **_):
-    """OPNPC 'Attack' — fires each tick by the interaction processor.
-
-    First call (target not yet set): validates single-combat, sets
-    combat state, face lock.
-    Every call: determines attack mode, tells the interaction system
-    the required range via set_ap_range, checks action_delay, and
-    swings if ready.
-
-    Replaces the old handle_attack_click + attack_loop split.
-    OpenRune: attemptCombatAp + attemptCombatOp merged (rsprox-py
-    uses a single bus event for both ap and op range).
-    """
     npc = info["npc"]
-    if getattr(npc, "dead", False):
-        return
     st = session.combat
-    if st.dying_ticks >= 0:
+    if getattr(npc, "dead", False) or st.dying_ticks >= 0:
         return
-
-    # ── First-time setup (target not yet locked) ──
-    if st.target_index != npc.index:
-        from api.combat.combat_commons import COMBAT_ACTIVECOMBAT_DELAY
-        from api.areas.multiway import in_multiway
-        _multi = in_multiway(session)
-        in_pvn_combat = (st.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick)
-        if in_pvn_combat and not _multi:
-            if (st.aggressive_npc_index >= 0
-                    and st.aggressive_npc_index != npc.index):
-                _msg(session, "I'm already under attack.")
-                return
-        if npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick and not _multi:
-            if (npc.aggressive_player >= 0
-                    and npc.aggressive_player != session.player_index):
-                _msg(session, "Someone else is fighting that.")
-                return
-        st.cast_spell = None
-        st.target_index = npc.index
-        _ensure_npc_hp(npc_combat, npc)
-        session.player_info_state.set_face_entity(npc.index)
-        logger.info(f"[{session.username}] attack -> {npc.name} "
-                    f"(slot {npc.index}, hp {npc.hp}/{npc.max_hp})")
+    if st.target_index != npc.index and not _select_target(npc_combat, session, npc, tick):
+        return
 
     npc.last_targeted_tick = tick  # freezes wander
     weapon = session.worn[WEARPOS_RIGHTHAND]
@@ -162,21 +115,14 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
         equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
         normalize(session, WEARPOS_RIGHTHAND, equip_ctx)
 
-    # ── Determine attack mode and range ──
     mode, attack_range = _player_attack_mode(
         equipment, autocast_slot_to_child, session, st, getattr(server, "weapon_registry", None))
 
-    # ── Tell the interaction processor our range ──
-    # Bare assignment, NOT set_ap_range: rsmod PvNCombatScript.
-    # attemptCombatAp calls apRange() only on the paths that DECLINE to
-    # attack. Calling it after acting makes the processor re-route the
-    # player toward the target between swings.
     adjacent_melee = mode == "melee" and attack_range == 1
-    _ap = -1 if adjacent_melee else attack_range
+    approach_range = -1 if adjacent_melee else attack_range
     if interaction is not None:
-        interaction.ap_range = _ap
+        interaction.ap_range = approach_range
 
-    # ── Collision nudge (inside footprint) ──
     size = npc.size
     px, pz = session.cur_x, session.cur_z
     collision = server.npc_world.collision
@@ -184,100 +130,44 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
         for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             if collision is None or can_travel(
                     collision, session.cur_level, px, pz, dx, dz):
-                # set_route with plain-walk defaults (§60: KEEP the
-                # nudge; #24: route its write through the API). Also
-                # closes a live stale-shape window: the old target-only
-                # write could inherit shape -2 + NPC dims from a prior
-                # _reroute (the in-range stop below cleared target
-                # only), making the step-off BFS treat the adjacent
-                # tile as a phantom NPC footprint — source-pop
-                # reached() fired and the nudge never moved.
                 set_route(session, px + dx, pz + dz)
-                if interaction is not None:
-                    interaction.set_ap_range(_ap)   # still approaching
-                return
+                break
         if interaction is not None:
-            interaction.set_ap_range(_ap)
+            interaction.set_ap_range(approach_range)
         return
 
-    # ── Reach check ──
-    # The interaction processor confirmed ap or op distance, but
-    # melee has an additional reach-rectangle + collision gate.
     if adjacent_melee:
         if not melee_reached(collision, session.cur_level, px, pz, 1,
                              npc.cur_x, npc.cur_z, size):
-            # rsmod: apRange(-1) — decline, keep walking to op range.
-            # This is the branch that was silently ending the cycle:
-            # without it the processor skipped both the re-route and the
-            # post-movement fire.
             if interaction is not None:
                 interaction.set_ap_range(-1)
             return
     else:
         nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
         nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-        # CombatRange.reaches uses projectile clipping for extended melee.
-        # Recheck here because an adjacent op can bypass the approach test.
         out_of_range = max(abs(px - nx), abs(pz - nz)) > attack_range
         if out_of_range or (mode == "melee" and collision is not None and not has_line_of_sight(
                 collision, session.cur_level, px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size)):
-            # rsmod: apRange(attackRange) — inside the engine's default
-            # ap range (10) but outside this weapon's range. Declining
-            # here is what lets step 2 re-route onto a moving target and
-            # step 4 fire the instant we enter range.
             if interaction is not None:
                 interaction.set_ap_range(attack_range)
             return
 
-    # ── In range: the player stops and acts ──
-    # rsmod keeps the combat loop alive by re-issuing opnpc2 after every
-    # swing (PlayerAttackManager.continueCombat); keep_alive is the
-    # port's equivalent — it survives the cycle WITHOUT requesting
-    # further approach.
     if interaction is not None:
-        interaction.keep_alive(_ap)
+        interaction.keep_alive(approach_range)
 
-    # ── Stop walking (in range) ──
-    # clear_route also resets the route_* strategy fields (the old
-    # target-only clear leaked them — the nudge window above) and
-    # clears the minimap flag, which previously lingered after an
-    # early in-range stop. Guard stays: one clear per stop, not one
-    # clear_map_flag packet per swing tick.
     if session.target_x >= 0:
         clear_route(session)
 
-    # ── Action delay (weapon speed) ──
-    # rsmod PvNCombat.attackMelee/attackMagicSpell: when
-    # isAttackDelayed, continueCombat() re-engages and returns — the
-    # interaction survives, the player does not approach. keep_alive
-    # above is that call.
     if st.action_delay > tick:
         return
 
-    # ── Face the target at swing time ──
-    # The first-fire face (above) covers the attack-click path because
-    # the interaction fires at arrival; the manual-cast path skips
-    # first-fire (target pre-set to preserve cast_spell) and its
-    # click-time face doesn't survive the approach walk. Facing HERE
-    # means every path — click, retaliate, manual cast — turns on the
-    # tick it actually attacks. Requires set_face_entity's diff-tracker
-    # invalidation (face_entity_resend_patch_v1) so a same-value
-    # re-face still encodes.
     session.player_info_state.set_face_entity(npc.index)
 
-    # ── Special attack check ──
-    # OpenRune PvNCombat.kt: specialAttackType check runs AFTER
-    # setNextAttackDelay but BEFORE weaponsReg dispatch. The attack
-    # delay is set inside try_spec_attack (same as OpenRune — delay
-    # applies even if the spec fails a condition check).
     ok = None
     if session.varps.get_varp(301) and not equipped_effects(equipment, session).owns_special:
-        spec_result = registry_for(server).dispatch(
+        ok = registry_for(server).dispatch(
             server, equipment, npc_combat, session, st, npc, mode, tick)
-        if spec_result is not None:
-            ok = spec_result
 
-    # ── Normal swing (only if spec didn't handle) ──
     if ok is None:
         if mode == "magic":
             ok = magic_attack(server, equipment, session, st, npc, tick)
@@ -285,9 +175,6 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                 logger.warning("attack: magic layer unavailable — stopping")
                 ok = False
         elif mode == "ranged":
-            # Registry check first: a registered RangedWeapon overrides
-            # the default swing (OpenRune PvNCombat.attackRanged:
-            # weaponsReg.getRanged).
             weapon = session.worn[WEARPOS_RIGHTHAND]
             specialized = server.weapon_registry.get_ranged(weapon)
             if specialized is not None:
@@ -300,9 +187,6 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                 ok = swing_ranged(equipment, npc_combat, session, st, npc,
                                   tick, equip_ctx=equip_ctx, burns=getattr(combat_system, "burns", None))
         else:
-            # Registry check first: a registered MeleeWeapon overrides
-            # the default swing (OpenRune PvNCombat.attackMelee:
-            # weaponsReg.getMelee).
             weapon = session.worn[WEARPOS_RIGHTHAND]
             specialized = server.weapon_registry.get_melee(weapon)
             if specialized is not None:
@@ -315,104 +199,25 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                 ok = _swing(equipment, npc_combat, session, st, npc, tick, equip_ctx=equip_ctx)
 
     if not ok:
-        # Stop combat (R6 stop: manual cast one-shot, rune-out, or a
-        # genuinely failed swing) WITHOUT cancel() — its FACE_RESET
-        # would land in this same tick's encode and wipe the face the
-        # swing just set (the log signature: "FACE encoded: idx=-1" on
-        # the cast tick). In OSRS you remain facing the last target
-        # when combat stops; face resets belong to walk-clicks and
-        # teleports, which still use cancel().
         st.cast_spell = None
         st.target_index = None
         if interaction is not None:
-            # rsmod stopCombat -> clearPendingAction. Both keep-alive
-            # flags must drop or the interaction outlives the combat it
-            # belonged to (keep_alive ran just above, in range).
             interaction.ap_range_called = False
             interaction.persist = False
 
 
-# ------------------------------------------------------------------
-# OPNPCT: spell component targeted at an NPC (Session C rev3;
-# moved verbatim from combat_magic_ops at S4 — OpenRune
-# PvNCombatScript.attemptCombatSpell lives beside attemptCombatOp)
-# ------------------------------------------------------------------
-
-def handle_cast_click(npc_combat, session, info, tick=0, bus=None,
-                      spell=None, **_):
-    """A magic_spellbook spell component targeted at an NPC. Level
-    gate up front; the rune gate happens at each cast (so running
-    out mid-fight cancels cleanly). Selecting a spell targets the
-    NPC exactly like an Attack click, with cast_spell set.
-    OpenRune PvNCombatScript.attemptCombatSpell: canCastSpell
-    checks (spell resolve + level) run BEFORE canAttack (single-
-    combat checks).
-
-    `spell` is the MagicSpell from the registry, captured in the
-    combat_plugin closure — mirrors OpenRune's onApNpcT(spell)."""
-    st = session.combat
-    if st.dying_ticks >= 0:
+def handle_cast_click(npc_combat, session, npc, spell, runes, bus, tick):
+    if session.combat.dying_ticks >= 0 or session.hp <= 0 or npc.dead or npc.level != session.cur_level:
         return
-    if spell is None:
-        child = info["component"] & 0xFFFF
-        logger.info(f"[{session.username}] OPNPCT unhandled spell "
-                    f"component {info['component'] >> 16}:{child}")
+    if not runes.can_cast_spell(session, spell):
         return
-    if session.stats[STAT_MAGIC][0] < spell.level_req:
-        _msg(session, MSG_LOW_MAGIC)
+    if not _select_target(npc_combat, session, npc, tick, spell):
         return
-    npc = info["npc"]
-    if getattr(npc, "dead", False):
-        return
-    # ── Single-combat gate (OpenRune canAttack, after canCastSpell) ──
-    from api.combat.combat_commons import COMBAT_ACTIVECOMBAT_DELAY
-    from api.areas.multiway import in_multiway
-    _multi = in_multiway(session)
-    in_pvn_combat = (st.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick)
-    if in_pvn_combat and not _multi:
-        if (st.aggressive_npc_index >= 0
-                and st.aggressive_npc_index != npc.index):
-            _msg(session, "I'm already under attack.")
-            return
-    if npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick and not _multi:
-        if (npc.aggressive_player >= 0
-                and npc.aggressive_player != session.player_index):
-            _msg(session, "Someone else is fighting that.")
-            return
-    child = info["component"] & 0xFFFF
-    _ensure_npc_hp(npc_combat, npc)
-    st.cast_spell = child
-    st.target_index = npc.index
-    session.player_info_state.set_face_entity(npc.index)
-    logger.info(f"[{session.username}] cast-select {spell.name} "
-                f"-> {npc.name} (slot {npc.index}, "
-                f"hp {npc.hp}/{npc.max_hp})")
-    # Create the combat interaction (attack_loop retired — selection
-    # alone no longer chases or casts): the interaction processor
-    # fires handle_attack_click each tick; with cast_spell set it
-    # takes magic mode, holds spell range, and magic_attack's
-    # manual-cast one-shot clears cast_spell after the hit (combat
-    # then continues with weapon/autocast — OpenRune
-    # continueCombatIfAutocast). First-fire setup in
-    # handle_attack_click is skipped (target already set), which
-    # deliberately preserves cast_spell.
-    from engine.interact.interaction_ops import start_npc_attack
     if not start_npc_attack(session, npc, bus):
-        st.cast_spell = None
-        st.target_index = None
-        logger.info(f"[{session.username}]   ↳ cast: no Attack handler "
-                    f"for {npc.name} (npc {npc.type_id}) — cancelled")
+        cancel(session)
 
-
-# ------------------------------------------------------------------
-# attack mode
-# ------------------------------------------------------------------
 
 def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_registry=None):
-    """('melee'|'ranged'|'magic', attack_range). Spell range is the
-    strikes' param_2268 = 10. Ranged reach comes from the weapon's profile
-    and selected style. Extended melee checks projectile clipping."""
-    # Manual spell selection (OPNPCT click) wins over autocast
     if st.cast_spell is not None:
         return ("magic", SPELL_ATTACK_RANGE)
     weapon = session.worn[WEARPOS_RIGHTHAND]
@@ -427,20 +232,10 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
     attack_distance = registry_for(equipment).hooks(wid).special_range
     if attack_distance and session.varps.get_varp(refs.varps.sa_attack):
         return "magic", attack_distance(session, equipment, wid)
-    # Autocast: rsmod PlayerCommons.attackRange — autocastEnabled &&
-    # autocastSpell > 0 -> MAGIC_ATTACK_RANGE. The old
-    # `child in ELEMENTAL_SPELLS` filter predates the spell registry;
-    # magic_attack's resolve_autocast_spell now validates/clears any
-    # unresolvable autocast id itself.
     ac_slot = session.varps.get_varbit(VARBIT_AUTOCAST_SPELL)
     if not effects.suppress_autocast \
             and ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
         return ("magic", SPELL_ATTACK_RANGE)
-    # Magic-typed weapon (powered staff) with no spell: attacks with
-    # CombatAttack.Staff at the weapon's attackrange (PlayerCommons.
-    # weaponAttackRange -> params.attackrange; vanilla param 13 —
-    # empirically grounded: shortbow param_13=7, tumekens_shadow
-    # param_13=8, matching their live ranges).
     from api.combat.combat_scripts.combat_attack_resolver import (
         get_attack_style, get_attack_type, weapon_attack_range,
     )
@@ -600,35 +395,7 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
                 f"next_swing=tick {st.action_delay}")
 
 
-# ------------------------------------------------------------------
-# magic attack dispatch (absorbed from pvn_combat.py at Merge 2 —
-# Phase 5b of magic port; mirrors the magic branches of OpenRune
-# PvNCombat.kt: attackMagicSpell / attackMagicStaff. Adaptation
-# notes preserved from the source module:
-#   - canAttack + isAttackDelayed happen upstream (the action_delay
-#     gate and target checks run before mode dispatch).
-#   - Special attacks (specialAttackType Weapon/Shield) are not yet
-#     ported — the dispatch position is preserved.
-#   - Legacy parity kept: an unresolvable spell stops combat (legacy
-#     swing_magic R6 behavior).
-# ------------------------------------------------------------------
-
-def attack(server, session, st, npc, combat_attack, tick):
-    """PvNCombat.attack dispatch. Returns the R6 continue/stop bool for
-    Spell/Staff attacks, or None for Melee/Ranged (caller handles)."""
-    if isinstance(combat_attack, CombatAttack.Spell):
-        return attack_magic_spell(server, session, st, npc,
-                                  combat_attack, tick)
-    if isinstance(combat_attack, CombatAttack.Staff):
-        return attack_magic_staff(server, session, st, npc,
-                                  combat_attack, tick)
-    return None
-
-
 def attack_magic_spell(server, session, st, npc, combat_attack, tick):
-    """OpenRune PvNCombat.attackMagicSpell: rate-5 delay first, then
-    SpellAttackRegistry dispatch; unregistered spells stop combat with
-    the official message."""
     st.action_delay = tick + MAGIC_SPELL_ATTACK_RATE
     impl = server.spell_attack_registry.get(combat_attack.spell.obj)
     if impl is not None:
@@ -638,38 +405,33 @@ def attack_magic_spell(server, session, st, npc, combat_attack, tick):
         finally:
             if finish:
                 finish(session)
-    # All magic spell attacks must be registered in SpellAttackRegistry.
     cancel(session)
-    _mes(session, MSG_SPELL_UNREGISTERED)
+    _msg(session, MSG_SPELL_UNREGISTERED)
     return False
 
 
 def attack_magic_staff(server, session, st, npc, combat_attack, tick):
-    """OpenRune PvNCombat.attackMagicStaff: rate-4 delay first, then
-    WeaponRegistry dispatch; powered staves without a registered
-    MagicWeapon stop combat with the official message. (Special
-    attack hooks land with the specials port.)"""
     impl = server.weapon_registry.get_magic(combat_attack.weapon)
     if impl is None or not impl.owns_attack_delay:
         st.action_delay = tick + MAGIC_STAFF_ATTACK_RATE
     if impl is not None:
         return impl.attack(session, npc, combat_attack, tick=tick)
     cancel(session)
-    _mes(session, MSG_STAFF_UNREGISTERED)
+    _msg(session, MSG_STAFF_UNREGISTERED)
     return False
 
 
 def magic_attack(server, equipment, session, st, npc, tick):
-    """attack_loop adapter for mode == "magic". Returns the R6 bool,
-    or None when the attack layer is unavailable (caller stops combat;
-    the legacy swing_magic fallback was retired at S4)."""
+    from api.combat.combat_scripts.combat_attack_resolver import (
+        defensive_casting, get_attack_style, get_attack_type, resolve_autocast_spell, resolve_combat_attack,
+    )
+
     weapon = session.worn[WEARPOS_RIGHTHAND]
     weapon_registry = getattr(server, "weapon_registry", None)
     get_magic = getattr(weapon_registry, "get_magic", None)
     staff = get_magic(weapon) if get_magic is not None else None
     if st.cast_spell is None and weapon and (
             staff is not None or registry_for(equipment).effects(weapon[0]).staff_range is not None):
-        from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
         from api.combat.combat_commons import MagicAttackStyle
         style = MagicAttackStyle.from_style(get_attack_style(session, equipment))
         staff_attack = CombatAttack.Staff(weapon, style or MagicAttackStyle.Accurate)
@@ -681,73 +443,30 @@ def magic_attack(server, equipment, session, st, npc, tick):
     if registry is None or rune_manager is None or attack_registry is None:
         return None
 
-    from api.combat.combat_scripts.combat_attack_resolver import (
-        defensive_casting, resolve_autocast_spell, resolve_combat_attack,
-    )
-    from api.combat.combat_scripts.spells_fx_data import SPELLBOOK_INTERFACE
-
-    # Resolve spell: manual OPNPCT selection wins, else autocast
-    # (mirrors legacy swing_magic resolution order).
-    spell_child = st.cast_spell
-    is_autocast = spell_child is None
-    if is_autocast:
+    manual = st.cast_spell is not None
+    if manual:
+        spell = registry.get_by_component((SPELLBOOK_INTERFACE << 16) | st.cast_spell)
+        st.cast_spell = None
+        if spell is None:
+            return False
+    else:
         spell = resolve_autocast_spell(
             session, registry, rune_manager,
             autocast_weapons=getattr(server, "autocast_weapons", None))
-        # resolve_autocast_spell clears autocast varbits on failure.
-    else:
-        spell = registry.get_by_component(
-            (SPELLBOOK_INTERFACE << 16) | spell_child)
-        if spell is None:
-            logger.info("combat_pvn: unregistered manual spell "
-                        "component 218:%s", spell_child)
 
-    if spell is None:
-        if not is_autocast:
-            st.cast_spell = None        # revert to the weapon
-            return False                # R6: stopCombat
-        # No spell resolved — the weapon itself may attack with magic
-        # (powered staff -> CombatAttack.Staff), mirroring OpenRune
-        # PlayerCommons.resolveCombatAttack's `type?.isMagic == true`
-        # branch. Only clear-and-stop when the weapon is not
-        # magic-typed either.
-        from api.combat.combat_scripts.combat_attack_resolver import (
-            get_attack_style, get_attack_type,
-        )
-        weapon = session.worn[WEARPOS_RIGHTHAND]
-        atk_type = get_attack_type(session, equipment)
-        if weapon is not None and atk_type is not None \
-                and atk_type.is_magic:
-            combat_attack = resolve_combat_attack(
-                weapon, atk_type, get_attack_style(session, equipment),
-                None)
-            return attack(server, session, st, npc, combat_attack, tick)
-        session.varps.set_varbit(VARBIT_AUTOCAST_SET, 0)
-        session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, 0)
-        return False                    # R6: stopCombat
+    if spell is not None:
+        combat_attack = resolve_combat_attack(
+            weapon, None, None, spell, defensive=not manual and defensive_casting(session))
+        return attack_magic_spell(server, session, st, npc, combat_attack, tick)
 
-    # OpenRune continueCombatIfAutocast semantics: manual casts stop
-    # after one successful cast — clear the selection now so the next
-    # tick's mode detection reverts to the weapon (legacy parity).
-    if not is_autocast:
-        st.cast_spell = None
+    attack_type = get_attack_type(session, equipment)
+    if weapon and attack_type is not None and attack_type.is_magic:
+        combat_attack = resolve_combat_attack(weapon, attack_type, get_attack_style(session, equipment), None)
+        return attack_magic_staff(server, session, st, npc, combat_attack, tick)
+    session.varps.set_varbit(VARBIT_AUTOCAST_SET, 0)
+    session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, 0)
+    return False
 
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    combat_attack = resolve_combat_attack(
-        weapon, None, None, spell,
-        defensive=(is_autocast and defensive_casting(session)))
-    return attack(server, session, st, npc, combat_attack, tick)
-
-
-def _mes(session, text):
-    from api.player_output.ui_api import mes
-    mes(session, text)
-
-# ------------------------------------------------------------------
-# ranged swing (absorbed from combat_ranged.py at Merge 2 — extracted
-# from CombatSystem Phase 2b: _swing_ranged; the ammo gate/consumption
-# now live in api/combat/combat_manager/ranged_ammo.py)
-# ------------------------------------------------------------------
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
                  special=None, energy_after=None, burns=None, after_hits=None):

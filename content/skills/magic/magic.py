@@ -6,6 +6,8 @@ import math
 from functools import partial
 
 from api.config import refs
+from api.combat.combat_scripts.spells_fx_data import PURGING_STAFF
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.special_attack_energy import (
     MAX_ENERGY, add_special_energy, special_energy, take_special_energy,
 )
@@ -1831,6 +1833,7 @@ class MagicPlugin(PluginScript):
             ("95_heal_group", self._cast_heal),
             ("67_npc_contact", self._cast_npc_contact),
             ("96_spellbook_swap", self._cast_spellbook_swap),
+            ("br_bass", self._cast_mark_of_darkness),
             ("placeholder_skillpethunter_gold", partial(self._cast_offering, ashes=True)),
             ("poh_temp_limestonebrick", partial(self._cast_offering, ashes=False)),
             ("placeholder_skillpethunter_black", self._cast_degrime),
@@ -1926,10 +1929,11 @@ class MagicPlugin(PluginScript):
         return self._check_lunar_def(session)
 
     def _begin_cast(self, session, spell):
-        session.interaction = None
-        if getattr(session, "magic_pursuit", None) is not None:
+        if getattr(session, "magic_pursuit", None) is not None or (
+                session.combat.target_index is not None and getattr(session.interaction, "is_pathing", False)):
             session.magic_pursuit = None
             clear_route(session)
+        session.interaction = None
         production_task.cancel_others(session)
         cancel(session)
         return self.runes.attempt_cast(session, spell).is_success
@@ -2496,16 +2500,31 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
-    def _begin_arceuus_buff(self, session, spell, op, cooldown, *, cooldown_message=None):
+    def _begin_arceuus_buff(self, session, spell, op, cooldown=None, *, cooldown_message=None):
         if not self._can_cast(session, op):
             return False
-        if session.combat.spell_ticks_left(cooldown, self.server.tick):
+        if cooldown is not None and session.combat.spell_ticks_left(cooldown, self.server.tick):
             mes(session, cooldown_message or f"You can only cast {spell.name} every 30 seconds.")
             return False
         if not self._begin_cast(session, spell):
             return False
         _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
+        session.combat.action_delay = self.server.tick + 3
         return True
+
+    def _cast_mark_of_darkness(self, session, spell, op):
+        if not self._begin_arceuus_buff(session, spell, op):
+            return
+        _play_player_anim(session, session.combat, arceuus_defs.SELF_IMBUE_ANIM, prio=0)
+        _send_player_spotanim(session, arceuus_defs.MARK_OF_DARKNESS_GFX)
+        mes(session, "You have placed a Mark of Darkness upon yourself.")
+
+        duration = 3 * base_level(session.stats, STAT_MAGIC)
+        weapon = session.worn[WEARPOS_RIGHTHAND]
+        if weapon and weapon[0] == PURGING_STAFF:
+            duration *= 5
+        session.combat.mark_of_darkness_until = self.server.tick + duration
+        start_buff_timers(session, self.server.tick, arceuus_defs.MARK_OF_DARKNESS_BUFF, duration=duration)
 
     def _cast_shadow_veil(self, session, spell, op):
         cooldown = refs.varbits.arceuus_shadow_veil_cooldown
@@ -2521,13 +2540,12 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.SHADOW_VEIL_ACTIVE_BUFF,
                           arceuus_defs.SHADOW_VEIL_COOLDOWN_BUFF)
-        session.combat.action_delay = self.server.tick + 3
 
     def _cast_ward_of_arceuus(self, session, spell, op):
         cooldown = refs.varbits.arceuus_ward_cooldown
         if not self._begin_arceuus_buff(session, spell, op, cooldown):
             return
-        _play_player_anim(session, session.combat, arceuus_defs.WARD_ANIM, prio=0)
+        _play_player_anim(session, session.combat, arceuus_defs.SELF_IMBUE_ANIM, prio=0)
         _send_player_spotanim(session, arceuus_defs.WARD_GFX)
         _synth_sound(session, arceuus_defs.WARD_SOUND)
         mes(session, "<col=3366ff>Your defence against Arceuus magic has been strengthened.</col>")
@@ -2541,20 +2559,18 @@ class MagicPlugin(PluginScript):
         start_buff_timers(session, self.server.tick, arceuus_defs.WARD_ACTIVE_BUFF,
                           arceuus_defs.WARD_COOLDOWN_BUFF,
                           duration_adjustment=duration - base_level(session.stats, STAT_MAGIC))
-        session.combat.action_delay = self.server.tick + 3
 
     def _cast_corruption(self, session, spell, op, *, tier):
         cooldown = refs.varbits.arceuus_corruption_cooldown
         message = "You can only cast corruption spells every 30 seconds."
         if not self._begin_arceuus_buff(session, spell, op, cooldown, cooldown_message=message):
             return
-        _play_player_anim(session, session.combat, arceuus_defs.CORRUPTION_ANIM, prio=0)
+        _play_player_anim(session, session.combat, arceuus_defs.DEMONBANE_ANIM, prio=0)
         _send_player_spotanim(session, tier.graphic)
         _synth_sound(session, tier.sound)
         session.varps.set_varbit(refs.varbits.arceuus_corruption, tier.primed)
         self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, tier.buff, arceuus_defs.CORRUPTION_COOLDOWN_BUFF)
-        session.combat.action_delay = self.server.tick + 3
 
     def _cast_death_charge(self, session, spell, op):
         cooldown = refs.varbits.arceuus_death_charge_cooldown
@@ -2564,7 +2580,7 @@ class MagicPlugin(PluginScript):
             return
         upgraded = session.varps.get_varbit(refs.varbits.death_charge_scroll_used)
         graphic = arceuus_defs.DEATH_CHARGE_UPGRADED_GFX if upgraded else arceuus_defs.DEATH_CHARGE_GFX
-        _play_player_anim(session, session.combat, arceuus_defs.DEATH_CHARGE_ANIM, prio=0)
+        _play_player_anim(session, session.combat, arceuus_defs.SELF_IMBUE_ANIM, prio=0)
         _send_player_spotanim(session, graphic)
         _synth_sound(session, arceuus_defs.DEATH_CHARGE_SOUND)
         mes(session, "<col=a53fff>Upon the death of your next foe, "
@@ -2575,7 +2591,6 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.DEATH_CHARGE_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.DEATH_CHARGE_ACTIVE_BUFF,
                           arceuus_defs.DEATH_CHARGE_COOLDOWN_BUFF)
-        session.combat.action_delay = self.server.tick + 3
 
     def _reset_spell_timers(self, session, **_):
         session.varps.set_varp(refs.varps.magearena_charge, 0)
@@ -2619,6 +2634,15 @@ class MagicPlugin(PluginScript):
             if not remaining:
                 session.combat.charge_until = 0
                 run_client_script(session, refs.client_scripts.buff_bar_start, standard_defs.CHARGE_BUFF, 0)
+
+        mark_until = session.combat.mark_of_darkness_until
+        if mark_until:
+            if tick == mark_until - ad.MARK_WARNING_TICKS:
+                mes(session, "Your Mark of Darkness is about to run out.")
+            elif tick >= mark_until:
+                session.combat.mark_of_darkness_until = 0
+                _send_player_spotanim(session, ad.MARK_OF_DARKNESS_END_GFX)
+                mes(session, "Your Mark of Darkness has faded away.")
 
         ward_until = session.combat.ward_of_arceuus_until
         if ward_until and tick >= ward_until:

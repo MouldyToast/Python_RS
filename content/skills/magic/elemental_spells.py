@@ -1,23 +1,26 @@
 __all__ = [
-    "StandardSpellAttack",
-    "StandardSpellsPlugin",
+    "DirectSpellAttack",
+    "DirectSpellsPlugin",
 ]
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
 from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttack
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
+from api.combat.combat_formulas.combat_attributes import PARAM_DEMON
 from api.combat.combat_scripts.spells_fx_data import (
-    CAST_ANIM_BY_TIER, ELEMENTAL_SPELLS, GOD_SPELLS, SPELLBOOK_INTERFACE, tier_max_hit,
+    CAST_ANIM_BY_TIER, DEMONBANE_SPELLS, ELEMENTAL_SPELLS, GOD_SPELLS, SPELLBOOK_INTERFACE, tier_max_hit,
 )
 from api.parsers.entity_defs import EntityDefs
 from api.player_output.output import _play_player_anim, _send_player_spotanim
+from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC
+from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
 from engine.events.event_bus import PluginScript
+from engine.game.movement import clear_route
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
 
 logger = logging.getLogger("rsprox.combat")
@@ -27,12 +30,14 @@ _CAST_SOUND_RADIUS = 8
 
 
 @dataclass(kw_only=True)
-class StandardSpellAttack(SpellAttack):
+class DirectSpellAttack(SpellAttack):
     manager: SpellAttackManager
     entity_defs: EntityDefs
     cast_anim: int
     impact: int
-    get_max_hit: Callable[[int], int]
+    max_hit: int = 0
+    tier: str | None = None
+    launch_height: int = SPOT_CAST_HEIGHT
     staff_anim: int | None = None
     launch: int | None = None
     travel: int | None = None
@@ -51,7 +56,7 @@ class StandardSpellAttack(SpellAttack):
         manager = self.manager
         if manager.roll_splash(session, target, attack, cast_result):
             return None
-        base_max_hit = self.get_max_hit(session.stats[STAT_MAGIC][0])
+        base_max_hit = tier_max_hit(self.tier, session.stats[STAT_MAGIC][0]) if self.tier else self.max_hit
         return manager.roll_max_hit(session, target, attack,
                                     cast_result, base_max_hit)
 
@@ -66,7 +71,7 @@ class StandardSpellAttack(SpellAttack):
         cast_anim, _ = self.cast_presentation(session, attack.weapon)
         _play_player_anim(session, combat, cast_anim, ANIM_PRIO_ATTACK)
         if self.launch is not None:
-            _send_player_spotanim(session, self.launch, height=SPOT_CAST_HEIGHT, delay=0)
+            _send_player_spotanim(session, self.launch, height=self.launch_height)
 
         client_delay, hit_delay = manager.spawn_projectile(
             session, target, self.travel)
@@ -93,7 +98,28 @@ class StandardSpellAttack(SpellAttack):
         return manager.continue_combat_if_autocast(session)
 
 
-class StandardSpellsPlugin(PluginScript):
+class DemonbaneAttack(DirectSpellAttack):
+    def reject_player(self, session, target, info, *, spell):
+        if session.hp <= 0 or session.combat.dying_ticks >= 0 or not self.manager.runes.can_cast_spell(session, spell):
+            return
+        if session.combat.target_index is not None:
+            session.interaction = None
+            if session.target_x >= 0:
+                clear_route(session)
+        self.reject_target(session)
+
+    def reject_target(self, session):
+        self.manager.stop_combat(session)
+        mes(session, "This spell only affects demons.")
+        return False
+
+    def attack(self, session, target, attack, tick=0):
+        if not target.defn or not target.defn.param_int(PARAM_DEMON):
+            return self.reject_target(session)
+        return super().attack(session, target, attack, tick=tick)
+
+
+class DirectSpellsPlugin(PluginScript):
     def startup(self, bus, server):
         registry = getattr(server, "magic_spell_registry", None)
         repo = getattr(server, "spell_attack_repo", None)
@@ -115,7 +141,7 @@ class StandardSpellsPlugin(PluginScript):
                                data.get("name"))
                 continue
             staff_anim, unarmed_anim = CAST_ANIM_BY_TIER[data["tier"]]
-            repo.register(spell.obj, StandardSpellAttack(
+            repo.register(spell.obj, DirectSpellAttack(
                 manager=manager,
                 entity_defs=server.entity_defs,
                 staff_anim=staff_anim,
@@ -125,7 +151,7 @@ class StandardSpellsPlugin(PluginScript):
                 impact=data["impact"],
                 cast_sound=data["cast_synth"],
                 hit_sound=data["hit_synth"],
-                get_max_hit=partial(tier_max_hit, data["tier"]),
+                tier=data["tier"],
             ))
             count += 1
 
@@ -133,9 +159,22 @@ class StandardSpellsPlugin(PluginScript):
             if registry.get_obj_spell(obj) is None:
                 logger.warning("Missing god spell object %d", obj)
                 continue
-            repo.register(obj, StandardSpellAttack(
+            repo.register(obj, DirectSpellAttack(
                 manager=manager, entity_defs=server.entity_defs, cast_anim=811,
-                impact=data["impact"], impact_height=0, get_max_hit=lambda _: 20,
+                impact=data["impact"], impact_height=0, max_hit=20,
             ))
             count += 1
-        logger.info("Registered %d standard spell attacks", count)
+
+        for obj, data in DEMONBANE_SPELLS.items():
+            spell = registry.get_obj_spell(obj)
+            if spell is None:
+                logger.warning("Missing demonbane spell object %d", obj)
+                continue
+            attack = DemonbaneAttack(
+                manager=manager, entity_defs=server.entity_defs, cast_anim=DEMONBANE_ANIM,
+                launch_height=0, impact_height=0, **data,
+            )
+            repo.register(obj, attack)
+            bus.subscribe("player_t", spell.component, partial(attack.reject_player, spell=spell))
+            count += 1
+        logger.info("Registered %d direct spell attacks", count)

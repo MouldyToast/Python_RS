@@ -285,6 +285,7 @@ class components:
     magic_spellbook_magic_imbue                       = Comp( 218,  133, "magic_spellbook:magic_imbue")
     magic_spellbook_vengeance                         = Comp( 218,  147, "magic_spellbook:vengeance")
     magic_spellbook_heal_group                        = Comp( 218,  148, "magic_spellbook:heal_group")
+    magic_spellbook_mark_of_darkness                 = Comp( 218,  175, "magic_spellbook:mark_of_darkness")
     magic_spellbook_ward_of_arceuus                   = Comp( 218,  179, "magic_spellbook:ward_of_arceuus")
     magic_spellbook_lesser_corruption                 = Comp( 218,  180, "magic_spellbook:lesser_corruption")
     magic_spellbook_greater_corruption                = Comp( 218,  181, "magic_spellbook:greater_corruption")

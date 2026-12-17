@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Implement and verify Mark of Darkness through demonbane combat.**
+**Continue Magic. Implement and verify the three Arceuus Grasp attacks against NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,48 +18,42 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Mark of Darkness
+## Active task · Grasp spells against NPCs
 
-**Starting point at `35f3a798`.** Magic discovery loads all four definitions.
-Mark (20392, `br_bass`, 218:175) has no registered self-cast. Inferior,
-Superior and Dark Demonbane (20398–20400, 218:172–174) lack registered
-attacks. [CombatMagicAttributeCollector](api/combat/combat_formulas/combat_attributes.py)
-reads the icon preference `buff_mark_of_darkness_disabled` (12406).
-OpenRune uses server varbit 64210, absent from cache 2796. Use the
-player's existing combat state for the effect. Do not invent a cache bit.
+**Verified starting point.** A cache 2796 server boot resolves Ghostly,
+Skeletal and Undead Grasp (218:176–178, objects 21826, 21829, 21832).
+None has a registered attack. The cache supplies requirements. The pinned
+OpenRune `GraspSpells.kt` supplies damage and bind rules.
 
-**Work in this order**
+1. Start in [Magic discovery tests](tests/test_magic_content_discovery.py).
+   Reproduce the missing attack via native OPNPCT, `PvNCombatScript`,
+   `process_interaction` and `attack_magic_spell`. Check autocast too.
+2. Reuse [DirectSpellAttack](content/skills/magic/elemental_spells.py)
+   and `SpellAttackManager` for payment, XP, splash, delayed damage and
+   continuation. Verify animation 8972, the graphics and magic delay
+   against the dump and cache. No travelling graphic.
+3. Trace OpenRune `GraspSpellAttack.cast → queueBind → CombatEffects.freeze`.
+   On a non-splash, sample `session.combat.mark_of_darkness_until` at
+   cast time. Never use icon preference 12406. Base/marked bind chances
+   are 10/20, 25/50 and 50/100 percent. Max hits are 10, 17 and 24.
+   Holds last 2, 3 and 4 ticks respectively.
+4. Inspect `PendingHit.target_life`, `on_land`, `apply_pending_hits` and
+   [freeze_npc](engine/game/npc_world.py). Apply the hold at impact only
+   to the same surviving NPC while the caster remains assigned. Check
+   resistance and immunity at impact. Compare `BindSpellAttack` carefully.
+   Grasp can deal damage even when the target cannot be held.
 
-1. Start in [the Magic discovery tests](tests/test_magic_content_discovery.py).
-   Prove the missing registrations. Trace native OPNPCT through
-   `PvNCombatScript` and `attack_magic_spell`. Compare OpenRune
-   `DemonbaneSpells`. Resolve only the attack prerequisites needed for Mark.
-   Before changing the collector, reproduce the preference bug through
-   an actual [accuracy or damage roll](api/combat/combat_formulas/pvn_formulas.py).
-2. Trace native IF_BUTTONX and [mounted browser Cast](net/browser_widget_actions.py)
-   into [MagicPlugin](content/skills/magic/magic.py). Reuse discovery,
-   `_register_utility`, `_can_cast`, `_begin_cast` and existing spell timers
-   where applicable. Keep one authoritative effect per player. A display
-   setting must never grant or suppress combat benefits.
-3. Check OpenRune `MarkOfDarknessScript` against the dump and packed cache.
-   It awards XP before sampling earned Magic, uses three ticks per level,
-   multiplies duration by five with a purging staff and warns ten ticks
-   before expiry. Verify script 5931 and struct 3120 before wiring output.
-   Compare both formula consumers with `MagicAccuracyOperations` and
-   `MagicMaxHitOperations`.
-
-**Done when** valid casts pay and award XP once, refusals and interruption
-behave correctly, recasts replace pending warning and expiry, and logout
-leaves no stale effect. Test both icon settings with and without Mark,
-eligible and unrelated targets, staff and level boundaries, expiry and
-JSON reload. Verify the mounted browser self-cast and native attack.
+**Done when** all tiers pay and award XP once, reject invalid casts,
+and handle autocast, splash, zero damage, chance boundaries, Mark expiry
+in flight, blocked holds, death, despawn, slot reuse and caster logout.
+Verify the slot-1 bind graphic only appears on a successful hold.
 
 ```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_interfaces tests.test_combat_plugin_boot
+python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
 ```
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
-directory. Broaden regressions for shared paths. The known Wizards’ Tower
+directory. Broaden regressions for shared paths. The Wizards’ Tower
 return climb error in `tests.test_climb_links` predates this task.
 
 ## What follows
@@ -69,7 +63,7 @@ verified Magic gap. Keep Magic as the focus until it is complete.
 
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
   players, god spell drains and arena unlocks, and missing Corruption hit
-  consumers. These are separate from Mark.
+  consumers. Keep player-target Grasp with the PvP spell path.
 - **Later order** is player and gameplay API → actions and interactions
   (fishing and scenery) → dialogues and interfaces → engine cleanup →
   remaining content. Recheck each against live code before starting.

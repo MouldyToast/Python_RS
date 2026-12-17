@@ -49,7 +49,7 @@ class BrowserWidgetActions(InterfaceState):
             components.magic_spellbook_cure_me, components.magic_spellbook_cure_group,
             components.magic_spellbook_dream, components.magic_spellbook_magic_imbue,
             components.magic_spellbook_vengeance, components.magic_spellbook_heal_group,
-            components.magic_spellbook_ward_of_arceuus,
+            components.magic_spellbook_mark_of_darkness, components.magic_spellbook_ward_of_arceuus,
             components.magic_spellbook_lesser_corruption, components.magic_spellbook_greater_corruption,
             components.magic_spellbook_demonic_offering, components.magic_spellbook_sinister_offering,
             components.magic_spellbook_degrime, components.magic_spellbook_shadow_veil,

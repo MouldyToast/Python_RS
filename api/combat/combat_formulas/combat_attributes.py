@@ -10,14 +10,14 @@ __all__ = [
 
 from enum import Enum, auto
 
-from api.combat.combat_scripts.spells_fx_data import GOD_SPELLS
+from api.combat.combat_scripts.spells_fx_data import DEMONBANE_SPELLS, GOD_SPELLS, PURGING_STAFF
 from api.combat.combat_weapon.combat_equipment import (
     WEARPOS_BACK, WEARPOS_FRONT, WEARPOS_HANDS, WEARPOS_HAT, WEARPOS_LEFTHAND,
     WEARPOS_LEGS, WEARPOS_RIGHTHAND, WEARPOS_RING, WEARPOS_TORSO,
 )
 from api.combat.combat_commons import (
     Spellbook,
-    is_bind_spell, is_bolt_spell, is_demonbane_spell, is_earth_spell,
+    is_bind_spell, is_bolt_spell, is_earth_spell,
     is_fire_spell, is_water_spell, is_wind_spell,
 )
 from api.player.worn.equipment_checks import (
@@ -270,12 +270,9 @@ _SLAYER_STAFF_E = 21255         # slayer_staff_enchanted
 _CHAOS_GAUNTLETS = 777          # gauntlets_of_chaos
 _DRAGON_HUNTER_WAND = 30070     # dragonhunter_wand
 _DRAGON_HUNTER_LANCE = 22978    # dragonhunter_lance
-_PURGING_STAFF = 29594          # purging_staff
 _TOME_OF_WATER = 25574          # tome_of_water
 _TOME_OF_EARTH = 30064          # tome_of_earth
 _TOME_OF_FIRE = 20714           # tome_of_fire
-
-_VARBIT_MARK_OF_DARKNESS = 12406    # buff_mark_of_darkness_disabled
 
 
 class CombatMagicAttributeCollector:
@@ -318,9 +315,6 @@ class CombatMagicAttributeCollector:
         if _item_id(ring) == _BRIMSTONE_RING and random.randrange(4) == 0:
             attributes.add(CombatSpellAttributes.BrimstonePassive)
 
-        if session.varps.get_varbit(_VARBIT_MARK_OF_DARKNESS) == 1:
-            attributes.add(CombatSpellAttributes.MarkOfDarkness)
-
         if _item_id(weapon) == _SLAYER_STAFF_E:
             attributes.add(CombatSpellAttributes.SlayerStaffE)
 
@@ -336,8 +330,10 @@ class CombatMagicAttributeCollector:
                 and _item_id(session.worn[WEARPOS_BACK]) in god_spell["capes"]):
             attributes.add(CombatSpellAttributes.ChargeSpell)
 
-        if is_demonbane_spell(spell_obj):
+        if spell_obj in DEMONBANE_SPELLS:
             attributes.add(CombatSpellAttributes.Demonbane)
+            if session.combat.mark_of_darkness_until:
+                attributes.add(CombatSpellAttributes.MarkOfDarkness)
 
         if is_smoke_staff(weapon):
             attributes.add(CombatSpellAttributes.SmokeStaff)
@@ -357,7 +353,7 @@ class CombatMagicAttributeCollector:
             attributes.add(CombatSpellAttributes.DragonHunterLance)
         elif is_dragon_hunter_crossbow(weapon):
             attributes.add(CombatSpellAttributes.DragonHunterCrossbow)
-        elif weapon_id == _PURGING_STAFF:
+        elif weapon_id == PURGING_STAFF:
             attributes.add(CombatSpellAttributes.PurgingStaff)
 
         shield_id = _item_id(session.worn[WEARPOS_LEFTHAND])

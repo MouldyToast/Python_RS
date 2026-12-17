@@ -1,9 +1,9 @@
 __all__ = [
     "CAST_ANIM_BY_TIER",
+    "DEMONBANE_SPELLS",
     "ELEMENTAL_SPELLS",
     "GOD_SPELLS",
-    "MSG_LOW_MAGIC",
-    "MSG_NO_RUNES",
+    "PURGING_STAFF",
     "SEQ_HUMAN_CASTSTRIKE",
     "SEQ_HUMAN_CASTSTRIKE_STAFF",
     "SEQ_HUMAN_CASTWAVE",
@@ -11,8 +11,6 @@ __all__ = [
     "SEQ_HUMAN_CAST_SURGE",
     "SPELLBOOK_INTERFACE",
     "SPELL_ATTACK_RANGE",
-    "SPELL_CAST_RATE",
-    "STAFF_CATEGORIES",
     "tier_max_hit",
 ]
 
@@ -35,19 +33,16 @@ CAST_ANIM_BY_TIER = {
     "surge":  (SEQ_HUMAN_CAST_SURGE,       SEQ_HUMAN_CAST_SURGE),
 }
 
-# WeaponCategory values that cast with the staff variant:
-STAFF_CATEGORIES = {"Staff", "BladedStaff", "Polestaff", "PoweredStaff"}
-
-SPELL_ATTACK_RANGE = 10         # spell objs param_2268 = 10 on all standard
-                                # combat spells (== MAGIC_ATTACK_RANGE).
-SPELL_CAST_RATE = 5             # rsmod Constants.kt:61
-                                # combat_spell_attackrate — every spell
-                                # swings on a 5-tick clock
-
-MSG_LOW_MAGIC = "Your Magic level is not high enough for this spell."
-MSG_NO_RUNES = "You do not have enough %s to cast this spell."
-
+SPELL_ATTACK_RANGE = 10
 SPELLBOOK_INTERFACE = 218
+
+PURGING_STAFF = 29594
+
+DEMONBANE_SPELLS = {
+    20398: {"max_hit": 16, "launch": 1865, "impact": 1866},
+    20399: {"max_hit": 23, "launch": 1867, "impact": 1868},
+    20400: {"max_hit": 30, "launch": 1869, "impact": 1870},
+}
 
 GOD_SPELLS = {
     3311: {"impact": 76, "capes": (2412, 21791, 23607, 24248, 29617)},  # Saradomin Strike

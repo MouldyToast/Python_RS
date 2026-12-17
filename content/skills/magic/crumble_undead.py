@@ -1,13 +1,11 @@
-"""Crumble Undead spell and its interaction with Vorkath's spawn."""
-
 from api.combat.combat_formulas.combat_attributes import PARAM_UNDEAD
 from api.player_output.ui_api import mes
 from content.bosses.vorkath.mechanics import ZOMBIFIED_SPAWN
-from content.skills.magic.elemental_spells import StandardSpellAttack
+from content.skills.magic.elemental_spells import DirectSpellAttack
 from engine.events.event_bus import PluginScript
 
 
-class CrumbleUndeadAttack(StandardSpellAttack):
+class CrumbleUndeadAttack(DirectSpellAttack):
     def attack(self, session, target, attack, tick=0):
         if (target.type_id != ZOMBIFIED_SPAWN
                 and not (target.defn and target.defn.param_int(PARAM_UNDEAD))):
@@ -38,5 +36,5 @@ class CrumbleUndeadPlugin(PluginScript):
             impact=147,
             cast_sound=122,
             hit_sound=124,
-            get_max_hit=lambda _: spell.max_hit,
+            max_hit=spell.max_hit,
         ))

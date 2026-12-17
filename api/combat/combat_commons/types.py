@@ -56,7 +56,6 @@ __all__ = [
     "Spellbook",
     "is_bind_spell",
     "is_bolt_spell",
-    "is_demonbane_spell",
     "is_earth_spell",
     "is_fire_spell",
     "is_water_spell",
@@ -222,6 +221,7 @@ class CombatState:
     aggressive_npc_index: int = -1
     spell_cooldowns: dict[int, int] = field(default_factory=dict)
     charge_until: int = 0
+    mark_of_darkness_until: int = 0
     death_charge_charges: int = 0
     ward_of_arceuus_until: int = 0
     poison_next_tick: int = 0
@@ -546,12 +546,6 @@ _BOLT_SPELLS = frozenset({
     3291,   # 35_fire_bolt
 })
 
-_DEMONBANE_SPELLS = frozenset({
-    20398,  # br_mithril_scimitar (Arceuus demonbane spell obj)
-    20399,  # br_willow_bow
-    20400,  # br_adamant_scimitar
-})
-
 _BIND_SPELLS = frozenset({
     3283,   # 20_bind
     3300,   # 50_snare
@@ -593,9 +587,6 @@ _FIRE_SPELLS = frozenset({
 
 def is_bolt_spell(spell_obj):
     return spell_obj in _BOLT_SPELLS
-
-def is_demonbane_spell(spell_obj):
-    return spell_obj in _DEMONBANE_SPELLS
 
 def is_bind_spell(spell_obj):
     return spell_obj in _BIND_SPELLS
