@@ -14,6 +14,7 @@ gameplay needs only a content script, definitions and tests.
 2. Verify [OpenRune bdf9e551](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5).
    Compare callers and implementations for behaviour, ownership, order,
    validation, cancellation and cleanup. Keep Python idiomatic.
+   For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
@@ -24,7 +25,8 @@ Mark (20392, `br_bass`, 218:175) has no registered self-cast. Inferior,
 Superior and Dark Demonbane (20398–20400, 218:172–174) lack registered
 attacks. [CombatMagicAttributeCollector](api/combat/combat_formulas/combat_attributes.py)
 reads the icon preference `buff_mark_of_darkness_disabled` (12406).
-OpenRune uses server varbit 64210, absent from cache 2796.
+OpenRune uses server varbit 64210, absent from cache 2796. Use the
+player's existing combat state for the effect. Do not invent a cache bit.
 
 **Work in this order**
 

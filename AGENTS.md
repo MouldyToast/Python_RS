@@ -36,6 +36,27 @@ ownership and execution order. Keep the design idiomatic to Python_RS.
   lightweight dependencies. Keep client rendering and gameplay data changes
   separate from server refactoring.
 
+## When behaviour is missing
+
+1. Reproduce the gap through the real caller. Check whether Python_RS
+   already implements the behaviour elsewhere or only lacks registration,
+   wiring or a lifecycle step.
+2. Before writing production code, trace the pinned OpenRune caller
+   through validation, state changes, scheduling and cleanup. Identify
+   which actor or system owns the work and what must finish or stop if
+   the initiating player disconnects. Search by behaviour and related
+   actions when names differ.
+3. Adapt that ownership and execution order in the simplest existing
+   Python_RS path. Fix misplaced ownership at its source. Never introduce
+   fake actors, stand-in combat state, dummy services or parallel queues
+   in production to keep a caller working. Keep test doubles in tests.
+4. If the pin lacks the exact feature, use its closest working example,
+   verified Python_RS behaviour and revision data. Preserve known gameplay.
+   Record any unresolved rule instead of guessing.
+5. Test the normal path and the relevant interruption or cleanup boundary.
+   Name the OpenRune caller and owner, the Python_RS equivalent and any
+   intentional differences in the commit or change report.
+
 ## Readable code and comment removal
 
 Write code that reads clearly without explanatory comments. Use descriptive
