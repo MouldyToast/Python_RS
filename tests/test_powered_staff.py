@@ -126,7 +126,7 @@ class PoweredStaffTests(unittest.TestCase):
               patch(module + "_send_npc_spotanim") as impact,
               patch(module + "add_magic_defensive_xp"),
               patch(sang + "random", return_value=0.1),
-              patch(sang + "_heal") as heal):
+              patch(sang + "heal_hitpoints") as heal):
             self.assertTrue(self.swing())
             heal.assert_not_called()
             queued = self.manager.queue_magic_hit.call_args

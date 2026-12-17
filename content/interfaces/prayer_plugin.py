@@ -1,7 +1,7 @@
 import logging
 
 from api.config import refs
-from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, _send_stat, base_level
+from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, base_level, set_current_level
 from engine.events.event_bus import PluginScript
 from api.config.refs import components, interfaces
 from api.script.script_dsl import (on_if_button_id, on_op_loc_generic,
@@ -348,22 +348,13 @@ class PrayerTabScript(PluginScript):
         cost = (counter - 1) // resistance
         if cost > 0:
             counter -= cost * resistance
-            sub = min(cur, cost)
-            self._sub_prayer_points(session, sub)
+            set_current_level(session, STAT_PRAYER, cur - cost)
         session.prayer_drain_counter = counter
 
     def _prayer_bonus(self, session):
         from api.combat.combat_weapon.combat_equipment import (
             PARAM_PRAYER_BONUS, worn_bonuses)
         return worn_bonuses(self.equipment, session)[PARAM_PRAYER_BONUS]
-
-    def _sub_prayer_points(self, session, amount):
-        cur, centi_xp = session.stats[STAT_PRAYER]
-        new = max(0, cur - amount)
-        session.stats[STAT_PRAYER] = [new, centi_xp]
-        # explicit xp (real, not centi) — the xp=None path is the
-        # debug level-set path and would clobber centi precision
-        _send_stat(session, STAT_PRAYER, new, centi_xp // 100)
 
     def _deplete(self, session):
         from api.player_output.output import _msg, _synth_sound
@@ -395,8 +386,6 @@ class PrayerTabScript(PluginScript):
                 varps.set_varbit(vb, 1)
         # Dirty varps reach the client on the next player_tick flush.
 
-    # ── altar recharge ─────────────────────────────────────────────
-
     def _altar(self, session, dispatcher, info, **_):
         from api.player_output.output import _msg, _play_player_anim
         from api.combat.combat_commons import ANIM_PRIO_ATTACK
@@ -406,10 +395,8 @@ class PrayerTabScript(PluginScript):
             _play_player_anim(session, st, SEQ_HUMAN_PRAY,
                               ANIM_PRIO_ATTACK)
         base = base_level(session.stats, STAT_PRAYER)
-        cur, centi_xp = session.stats[STAT_PRAYER]
-        if cur < base:
-            session.stats[STAT_PRAYER] = [base, centi_xp]
-            _send_stat(session, STAT_PRAYER, base, centi_xp // 100)
+        if session.stats[STAT_PRAYER][0] < base:
+            set_current_level(session, STAT_PRAYER, base)
             _msg(session, "You recharge your Prayer.")
         else:
             _msg(session, "You already have full Prayer points.")

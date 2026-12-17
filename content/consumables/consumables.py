@@ -13,12 +13,11 @@ from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound, _send
 from api.stats.stats import (
-    NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, _send_stat, base_level,
+    NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level, current_level,
+    heal_hitpoints, set_current_level,
 )
-from api.combat.combat_commons import (
-    ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY, HEADBAR_HEALTH_30,
-    HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
-)
+from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY
+from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.mechanics.toxins.player_poison import (
     HITMARK_POISON, _set_severity, _severity, cure_poison, is_poisoned,
     weaken_venom,
@@ -92,28 +91,6 @@ def _gate_ok(session, gate):
     return True
 
 
-def _get_cur(session, stat):
-    if stat == STAT_HITPOINTS:
-        return session.hp
-    return session.stats[stat][0]
-
-
-def _set_cur(session, stat, level):
-    level = max(0, int(level))
-    if stat == STAT_HITPOINTS:
-        if session.hp == level:
-            return
-        session.hp = level
-        _, centi = session.stats[STAT_HITPOINTS]
-        _send_stat(session, STAT_HITPOINTS, level, centi // 100)
-        return
-    cur, centi = session.stats[stat]
-    if cur == level:
-        return
-    session.stats[stat] = [level, centi]
-    _send_stat(session, stat, level, centi // 100)
-
-
 def _carrying(session, *obj_ids):
     wanted = set(obj_ids)
     for inv_id in (None, INV_WORN):
@@ -128,57 +105,26 @@ def _carrying(session, *obj_ids):
 
 
 def _apply_boosts(session, boosts):
-    for t in boosts:
-        kind, stat, perc, amt = t[0], t[1], t[2], t[3]
-        cur = _get_cur(session, stat)
+    for kind, stat, percent, amount, *limits in boosts:
+        current = current_level(session, stat)
         base = session.max_hp if stat == STAT_HITPOINTS else base_level(session.stats, stat)
         if kind == "boost":
-            new = int(min(cur, base) + amt + base * perc)
-            if new >= cur:
-                _set_cur(session, stat, new)
+            boosted = int(min(current, base) + amount + base * percent)
+            if boosted > current:
+                set_current_level(session, stat, boosted)
         elif kind == "restore":
-            if cur >= base:
+            if current >= base:
                 continue
-            p = perc
-            if stat == STAT_PRAYER and _carrying(
-                    session, HOLY_WRENCH, RING_OF_THE_GODS_I):
-                p += 0.02
-            _set_cur(session, stat, min(base, int(cur + amt + base * p)))
+            if stat == STAT_PRAYER and _carrying(session, HOLY_WRENCH, RING_OF_THE_GODS_I):
+                percent += 0.02
+            set_current_level(session, stat, min(base, current + amount + base * percent))
         elif kind == "debuff":
-            _set_cur(session, stat,
-                     max(0, int(cur - amt - math.floor(cur * perc))))
+            set_current_level(session, stat, current - amount - math.floor(current * percent))
         elif kind == "capped":
-            cap_perc, cap_amt = t[4], t[5]
-            delta = int(base * perc) * (1 if amt >= 0 else -1) + amt
-            cap = int(base * cap_perc) * (1 if cap_amt >= 0 else -1) \
-                + cap_amt
-            add = delta if delta + cur <= base + cap \
-                else base + cap - cur
-            _set_cur(session, stat, cur + add)
-
-
-def _heal(session, amount):
-    if amount <= 0 or session.hp >= session.max_hp:
-        return
-    _set_cur(session, STAT_HITPOINTS,
-             min(session.hp + amount, session.max_hp))
-
-
-def _self_hit(session, damage, hitmark=HITMARK_REGULAR_DAMAGE):
-    st = session.combat
-    damage = min(damage, session.hp)
-    if damage <= 0:
-        return
-    session.hp -= damage
-    pis = session.player_info_state
-    pis.pending_hitsplats.append((hitmark, damage, 0))
-    fill = session.hp * HEADBAR_SEGMENTS // session.max_hp
-    pis.pending_headbar = (HEADBAR_HEALTH_30, fill)
-    _, centi = session.stats[STAT_HITPOINTS]
-    _send_stat(session, STAT_HITPOINTS, session.hp, centi // 100)
-    if session.hp <= 0:
-        from api.combat.death.player_death import player_death
-        player_death(session, st)
+            cap_percent, cap_amount = limits
+            delta = amount + int(base * percent) * (1 if amount >= 0 else -1)
+            cap = cap_amount + int(base * cap_percent) * (1 if cap_amount >= 0 else -1)
+            set_current_level(session, stat, min(current + delta, base + cap))
 
 
 def send_run_energy(session):
@@ -217,7 +163,7 @@ def _heal_anglerfish(session, fdef, tick):
     cur = session.hp
     if cur > cap + heal:
         return
-    _set_cur(session, STAT_HITPOINTS, min(cur + heal, cap))
+    set_current_level(session, STAT_HITPOINTS, min(cur + heal, cap))
 
 
 def _heal_overheal_flat(session, fdef, tick):
@@ -226,7 +172,7 @@ def _heal_overheal_flat(session, fdef, tick):
     cur = session.hp
     if cur > cap + heal:
         return
-    _set_cur(session, STAT_HITPOINTS, min(cur + heal, cap))
+    set_current_level(session, STAT_HITPOINTS, min(cur + heal, cap))
 
 
 def _heal_silk_dressing(session, fdef, tick):
@@ -275,16 +221,16 @@ def _fx_kebab(session, tick):
     roll = random.randint(1, 100)
     if roll <= 66:
         mes(session, "It heals some health.")
-        _heal(session, int(session.max_hp * 0.10))
+        heal_hitpoints(session, int(session.max_hp * 0.10))
     elif roll <= 87:
         mes(session, "That was a good kebab. You feel a lot better.")
-        _heal(session, random.randint(10, 20))
+        heal_hitpoints(session, random.randint(10, 20))
     elif roll <= 96:
         mes(session, "That kebab didn't seem to do a lot.")
     else:
         mes(session, "Wow, that was an amazing kebab! You feel really "
                      "invigorated.")
-        _heal(session, 30)
+        heal_hitpoints(session, 30)
         for stat in (ATT, STR, DEF):
             _apply_boosts(session, (
                 ("boost", stat, 0, random.randint(1, 3)),))
@@ -293,18 +239,18 @@ def _fx_kebab(session, tick):
 def _fx_rock_cake(session, tick):
     mes(session, "Ow! I nearly broke a tooth!")
     if session.hp > 1:
-        _self_hit(session, int(math.ceil(session.hp * 0.1)))
+        apply_typeless_hit(session, int(math.ceil(session.hp * 0.1)))
 
 
 def _fx_cave_nightshade(session, tick):
     mes(session, "Ahhhh! What have I done!")
     if session.hp > 1:
-        _self_hit(session, min(session.hp - 1, 15))
+        apply_typeless_hit(session, min(session.hp - 1, 15))
 
 
 def _fx_poison_karambwan(session, tick):
     if session.hp > 1:
-        _self_hit(session, min(session.hp - 1, 5), HITMARK_POISON)
+        apply_typeless_hit(session, min(session.hp - 1, 5), HITMARK_POISON)
 
 
 def _fx_run(amount):
@@ -323,7 +269,7 @@ def _fx_run_30_cure(session, tick):
 
 
 def _fx_zamorak_damage(session, tick):
-    _self_hit(session, int(math.floor(session.hp * 0.12)))
+    apply_typeless_hit(session, int(math.floor(session.hp * 0.12)))
 
 
 def _fx_antipoison(immunity_ticks):
@@ -390,9 +336,9 @@ def _fx_guthix_rest(session, tick):
 
 
 def _fx_toa_tears(session, tick):
-    cur = _get_cur(session, PRAY)
+    cur = current_level(session, PRAY)
     base = base_level(session.stats, PRAY)
-    _set_cur(session, PRAY, min(base, cur + base // 4 + 10))
+    set_current_level(session, PRAY, min(base, cur + base // 4 + 10))
 
 
 def _fx_toa_ambrosia(session, tick):
@@ -400,18 +346,16 @@ def _fx_toa_ambrosia(session, tick):
     cure_poison(session)
     session.poison_immune_until = tick + 1200
     base = session.max_hp
-    _set_cur(session, STAT_HITPOINTS,
-             base + int(math.floor(base * 0.25)) + 2)
-    pcur = _get_cur(session, PRAY)
-    pbase = base_level(session.stats, PRAY)
-    _set_cur(session, PRAY, pcur + int(math.floor(pbase * 0.2)) + 5)
+    set_current_level(session, STAT_HITPOINTS, base + base // 4 + 2)
+    prayer = current_level(session, PRAY)
+    set_current_level(session, PRAY, prayer + base_level(session.stats, PRAY) // 5 + 5)
 
 
 def _apply_salt(session):
     for stat in (ATT, STR, DEF, MAG, RNG):
-        cur = _get_cur(session, stat)
+        cur = current_level(session, stat)
         base = base_level(session.stats, stat)
-        _set_cur(session, stat, int(min(cur, base) + 11 + base * 0.16))
+        set_current_level(session, stat, int(min(cur, base) + 11 + base * 0.16))
 
 
 def _fx_toa_salt(session, tick):
@@ -429,7 +373,7 @@ def _fx_toa_adrenaline(session, tick):
 
 
 def _fx_blighted_super_restore(session, tick):
-    amount = int(8 + _get_cur(session, PRAY) * 0.27)
+    amount = int(8 + current_level(session, PRAY) * 0.27)
     _apply_boosts(session, tuple(
         ("restore", s, 0.25, amount)
         for s in range(23) if s != HP))
@@ -589,11 +533,11 @@ class ConsumablesPlugin(PluginScript):
         if food.heal_fn:
             HEAL_FNS[food.heal_fn](session, food, tick)
         elif food.heal_range:
-            _heal(session, random.randint(*food.heal_range))
+            heal_hitpoints(session, random.randint(*food.heal_range))
         elif food.heal_pct:
-            _heal(session, math.ceil(session.max_hp * food.heal_pct))
+            heal_hitpoints(session, math.ceil(session.max_hp * food.heal_pct))
         elif food.heal:
-            _heal(session, food.heal)
+            heal_hitpoints(session, food.heal)
         if food.boosts:
             _apply_boosts(session, food.boosts)
         logger.debug("[%s] ate %s (hp %s/%s)", session.username, food.name or obj_id,
@@ -670,11 +614,11 @@ class ConsumablesPlugin(PluginScript):
                 cur = session.stats[stat][0]
                 base = base_level(session.stats, stat)
                 if cur > base:
-                    _set_cur(session, stat, cur - 1)
+                    set_current_level(session, stat, cur - 1)
                 elif cur < base:
-                    _set_cur(session, stat, cur + 1)
+                    set_current_level(session, stat, cur + 1)
             if session.hp > session.max_hp:
-                _set_cur(session, STAT_HITPOINTS, session.hp - 1)
+                set_current_level(session, STAT_HITPOINTS, session.hp - 1)
         session.boost_restore_clock = clock
 
         # antifire refresh counters -> the varbits dragonfire_protection
@@ -713,7 +657,7 @@ class ConsumablesPlugin(PluginScript):
             if salt - tick <= 0:
                 session.salt_until = 0
                 for stat in (ATT, STR, DEF, MAG, RNG):
-                    _set_cur(session, stat, base_level(session.stats, stat))
+                    set_current_level(session, stat, base_level(session.stats, stat))
                 mes(session, "The effects of your smelling salt have "
                              "worn off, and you feel normal again.")
             else:
@@ -727,6 +671,6 @@ class ConsumablesPlugin(PluginScript):
         # silk dressing heal-over-time
         silk = getattr(session, "silk_until", 0)
         if silk and silk - tick > 0:
-            _heal(session, 1)
+            heal_hitpoints(session, 1)
         elif silk:
             session.silk_until = 0

@@ -6,9 +6,9 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Doors, transition registration, Bury, Scatter, Eat, Drink and
-earned stat levels are complete. Next, consolidate current stat updates
-and fix the Lunar Dream spell's use of the Hitpoints XP field.
+**Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
+earned levels, current stat updates and Lunar Dream are complete. Next,
+consolidate passive stat recovery and boost decay in the existing stats code.
 
 ## Scope and references
 
@@ -329,22 +329,78 @@ regressions passed without skips, including threshold boundaries, JSON
 reload, the 100-tick restore interval, Prayer and Defence requirements,
 pool tiers, Slayer, hits, staff equipment and Sailing.
 
-### Next task · Current stat updates and HP
+### Complete · Current stat updates and Lunar Dream
 
-1. Trace Prayer potion restoration, Prayer drain and altar recharge from
-   input to `UPDATE_STAT`. Compare OpenRune current stat writes and HP
-   handling. Check the order of inventory, stat and message packets.
-2. Move the existing `_set_cur` behaviour from consumables into
-   [api/stats/stats.py](api/stats/stats.py). Migrate the pool, enchanted
-   bolts and matching manual writes together. Keep earned XP, HP, debug
-   level sets, explicit resends and effect-specific caps distinct. Remove
-   superseded helpers and verify unchanged values send no duplicate update.
-3. Reproduce the [Lunar Dream](content/skills/magic/magic.py) issue.
-   `_cast_dream` and `_tick_dream` read Hitpoints centi-XP as current HP.
-   The heal branch would overwrite XP and call an invalid output helper.
-   Use current HP, max HP and the shared update path. Check cast refusal,
-   rune cost, tick healing, movement, wake-up and HP XP preservation.
-   Exercise the shared change through native and browser input.
+- [Stats](api/stats/stats.py) owns `current_level`, `set_current_level`
+  and `heal_hitpoints`. A script supplies the target level or the amount
+  to heal. HP lives on the player. Temporary changes preserve the stat
+  row's centi-XP, floor at zero and send one update per actual change.
+  Ordinary healing stops at max HP and leaves overheal alone. Effects
+  still choose their own caps. `send_stat` reads current state for XP
+  awards and explicit resends, including the login batch and respawn.
+  `set_debug_level` alone resets XP to a level threshold. Login now
+  displays saved HP even when the HP row holds a higher level.
+- Migrated Eat, Drink, Prayer drain and altars, pools, bolts, Healing
+  Blade, Toxic Siphon, Sanguinesti, blood spells, Lunar transfers,
+  regeneration, boss drains, incoming hits, Redemption and `::heal`.
+  Removed the consumable accessors and heal function, Prayer subtraction
+  helper, per-effect packet arithmetic and optional-XP debug setter.
+  [Player hits](api/combat/hit/player_hit_processor.py) handles typeless
+  damage for poison, venom, self-damage and ToA traps. Zero hits still
+  show a splat and play a sound. Vengeance now sends its message without
+  breaking the rest of the hit. No temporary paths remain.
+- [Dream](content/skills/magic/magic.py) uses current HP and max HP.
+  Widget 218:130, op 1 resolves spell 11148 through the existing registry.
+  The browser requires a mounted spellbook, static slot and registered
+  handler. The rune manager checks the book, level 79 and supplies.
+  A cast costs two astral, one cosmic and five body runes and awards 82
+  Magic XP. The cast tile, plane and tick replace the separate counters
+  and lazy movement anchor. Count the cast tick first. Play 7627, repeat
+  spot 277 every four ticks and heal one HP every 34 ticks. Moving or
+  reaching full HP wakes the player with 7628 and a two-tick delay.
+  Refresh the delay during sleep instead of locking for 999 ticks.
+  Death ends sleep without overwriting the death sequence. The state
+  belongs to the session, with no saved or scheduled continuation.
+- Compared OpenRune `bdf9e551` in `PotionEffectOperations`,
+  `PrayerDrainScript`, `PrayerAltarScript`, `StatRegenScript`,
+  `PlayerStatExtensions`, `PlayerStatMap` and `PlayerStatUpdateProcessor`.
+  OpenRune marks pending stats and flushes them together. Python_RS keeps
+  immediate output, including inventory before the potion's stat, recharge
+  before the altar message and depletion on the tick after reaching zero.
+  No equivalent Dream script at the pin. Compared [TSPS b66fa6bc](https://github.com/RSPSApp/tsps/tree/b66fa6bccee47cb8410e29b1b3f31c2d33b26450)
+  `WidgetActionRouter`, `sendWidgetAction` and `OsrsClient` skill updates.
+  Python_RS keeps its native IF_BUTTONX bridge and UPDATE_STAT_V2 codec.
+
+**Verification.** Reproduced the injured cast refusal, incorrect login HP,
+dropped browser Cast and Vengeance import failure before fixing them.
+Checked cache 2796 hashes, Dream's definition, widget and dump references.
+Seeded native input for every food, refusal and potion ID matched the
+starting code for packets, inventory, stats, HP, energy and hit displays.
+Tests cover Prayer input, drain, recharge, damage, death, respawn, XP
+precision, refusals, repeat clicks, Dream timing and movement. Automated
+Chromium through both servers drank potion 141 → 143, restoring Prayer
+10 → 29 at base 51, then clicked Dream. The client received 82 Magic XP
+and HP 9 → 10. Sleep ended with 115499 Hitpoints centi-XP intact.
+The focused Python and JavaScript suites and live login check passed
+without outstanding skips. Set both `OSRS_CACHE_2796` and
+`PYTHON_RS_TEST_CACHE` for the packed Sailing and browser checks.
+No manual client run.
+
+### Next task · Passive stat recovery and boost decay
+
+1. Trace a potion boost and a drained skill across ticks 99–101 in
+   [ConsumablesPlugin._tick](content/consumables/consumables.py).
+   Compare [player_regen](api/stats/player_regen.py), the combat tick
+   and OpenRune `StatRegenScript` and `StatDecayRules` at the pin.
+2. Give the existing stats code ownership of passive level recovery
+   and decay. Keep the early player tick before potion timers and the
+   later HP tick after movement and death checks. Leave salt, silk,
+   antifire and other item effects with their scripts. Remove the old
+   loop and avoid a new timer system.
+3. Verify one change per due stat, no passive Prayer recovery, HP
+   overheal decay, Rapid Heal and cape intervals, same-tick salt expiry,
+   death, login and independent players. Exercise potion input through
+   both transports and check the stat updates.
 
 ## Remaining order
 

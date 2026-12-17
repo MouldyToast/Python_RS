@@ -107,7 +107,7 @@ class BlowpipeTests(unittest.TestCase):
             patch(path + "random.randint", return_value=10),
             patch("api.combat.ranged.blowpipe.random.randrange", return_value=1),
             patch("api.player_output.output._msg"),
-            patch("content.consumables.consumables._heal") as heal,
+            patch("content.combat.specials.toxic_blowpipe.heal_hitpoints") as heal,
         ):
             self.assertFalse(try_spec_attack(None, self.equipment, defs, session, state, npc, "ranged", 100))
             self.assertEqual((values[300], values[301]), (500, 0))

@@ -4,7 +4,7 @@ from random import random
 
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from content.consumables.consumables import _heal
+from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_send
 
@@ -38,7 +38,7 @@ class SanguinestiStaff(PoweredStaff):
 
     def on_hit_landed(self, caster, target, damage, tick, proc):
         if proc:
-            _heal(caster, damage // 2)
+            heal_hitpoints(caster, damage // 2)
 
     def register(self, bus):
         for charged, uncharged in self.pairs:

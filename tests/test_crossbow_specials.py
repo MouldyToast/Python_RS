@@ -113,7 +113,7 @@ class CrossbowSpecialTests(unittest.TestCase):
         self.proc.assert_called_once_with(self.session, 1, 754)
         hit = self.state.pending_hits[0]
         self.assertEqual(hit.damage, 22)
-        with patch.object(enchanted_bolts, "_self_hit") as cost:
+        with patch.object(enchanted_bolts, "apply_typeless_hit") as cost:
             cost.assert_not_called()
             hit.on_land(self.session, self.state, self.npc, 22, 103)
             cost.assert_called_once_with(self.session, 5)

@@ -119,8 +119,7 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
 
     def test_saradomin_heals_from_rolled_damage_not_applied_damage(self):
         hit, = self.melee(11806, 40)
-        module = getmodule(standalone_registry().legacy_handlers["Healing Blade"][0])
-        with patch.object(module, "_send_stat") as send:
+        with patch("api.stats.stats.send_stat") as send:
             self.land(hit, 2)
         self.assertEqual(self.player.hp, 50)
         self.assertEqual(self.player.stats[STAT_PRAYER][0], 20)

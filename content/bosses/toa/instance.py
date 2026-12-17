@@ -1346,35 +1346,16 @@ class ToaInstanceScript(InstanceScript):
                               ANIM_TRAP_IDLE)
 
     def _trap_damage(self, session, strip):
-        """Damage occupants standing on THIS strip's 3 tiles."""
         import random
+        from api.combat.hit.player_hit_processor import apply_typeless_hit
+
         if session.id not in self.manager.sessions:
             return
         strip_tiles = set(strip[4])
         for p in self.manager._players_in(session):
             if (p.cur_x, p.cur_z) in strip_tiles:
-                self._trap_hit(
+                apply_typeless_hit(
                     p, random.randint(TRAP_DAMAGE_MIN, TRAP_DAMAGE_MAX))
-
-    def _trap_hit(self, session, damage):
-        """Typeless environmental hit — the _poison_hit landing block
-        with the standard red hitmark."""
-        from api.combat.combat_commons import (
-            HITMARK_REGULAR_DAMAGE, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS)
-        from api.stats.stats import STAT_HITPOINTS, _send_stat
-        damage = min(damage, session.hp)
-        if damage <= 0:
-            return
-        session.hp -= damage
-        pis = session.player_info_state
-        pis.pending_hitsplats.append((HITMARK_REGULAR_DAMAGE, damage, 0))
-        fill = session.hp * HEADBAR_SEGMENTS // session.max_hp
-        pis.pending_headbar = (HEADBAR_HEALTH_30, fill)
-        _, centi = session.stats[STAT_HITPOINTS]
-        _send_stat(session, STAT_HITPOINTS, session.hp, centi // 100)
-        if session.hp <= 0:
-            from api.combat.death.player_death import player_death
-            player_death(session, session.combat)
 
     def _croc_tick(self, session, tick_no):
         """Self-rescheduling per-tick croc AI (Jad healer pattern):

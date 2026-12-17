@@ -6,7 +6,7 @@ from content.combat.special_attacks import LegacySpecialPlugin
 from api.combat.combat_manager.special_attack_manager import (
     _finish_melee_hit, _generic_melee_core,
 )
-from api.stats.stats import STAT_HITPOINTS, STAT_PRAYER, _send_stat, base_level
+from api.stats.stats import STAT_PRAYER, base_level, heal_hitpoints, set_current_level
 
 logger = logging.getLogger("rsprox.combat.spec")
 SPECIAL_NAME = "Healing Blade"
@@ -19,28 +19,15 @@ def attack(server, equipment, npc_combat, session, st, npc,
     )
 
     def _leech_on_land(session_, st_, npc_, applied, tick_):
-        heal = max(10, rolled_damage // 2)
         before_hp = session_.hp
-        new_hp = min(session_.max_hp, session_.hp + heal)
-        if new_hp > session_.hp:
-            session_.hp = new_hp
-            _, centi = session_.stats[STAT_HITPOINTS]
-            _send_stat(session_, STAT_HITPOINTS, session_.hp,
-                       centi // 100)
-
-        pray_restore = max(5, rolled_damage // 4)
-        cur_pray, pray_centi = session_.stats[STAT_PRAYER]
-        pray_base = base_level(session_.stats, STAT_PRAYER)
-        new_pray = min(pray_base, cur_pray + pray_restore)
-        if new_pray > cur_pray:
-            session_.stats[STAT_PRAYER] = [new_pray, pray_centi]
-            _send_stat(session_, STAT_PRAYER, new_pray,
-                       pray_centi // 100)
-
-        logger.info(f"[{session_.username}] SGS leech: "
-                    f"hp+{new_hp - before_hp} "
-                    f"pray+{new_pray - cur_pray} "
-                    f"(roll={rolled_damage})")
+        heal_hitpoints(session_, max(10, rolled_damage // 2))
+        prayer = session_.stats[STAT_PRAYER][0]
+        maximum = base_level(session_.stats, STAT_PRAYER)
+        if prayer < maximum:
+            restore = max(5, rolled_damage // 4)
+            set_current_level(session_, STAT_PRAYER, min(maximum, prayer + restore))
+        logger.info("[%s] SGS leech: hp+%s pray+%s (roll=%s)", session_.username,
+                    session_.hp - before_hp, session_.stats[STAT_PRAYER][0] - prayer, rolled_damage)
 
     _finish_melee_hit(equipment, session, st, npc, weapon_id, rolled_damage,
                       on_land=_leech_on_land if hit else None)

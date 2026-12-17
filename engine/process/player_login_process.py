@@ -1,30 +1,3 @@
-"""Player login — rsmod/OpenRune LoginScript.kt + login handlers.
-
-Phase 3 of the game_server.py decomposition (decomposition_plan_v3.md).
-Two things live here, both moved verbatim from game_server.py:
-
-  * ``send_login_packets`` (module level) — the post-rebuild login
-    packet sequence: VARP_RESET, gameframe sub-interfaces, stats,
-    energy, player ops, music unlocks, quest-completion varps, and the
-    clientcode-varp learnings (1306/1107 explicitly after VARP_RESET,
-    RUNCLIENTSCRIPT 876). Its supporting constants (STAT_*, NUM_STATS,
-    MUSICMULTI_VARPS) moved with it; content code takes STAT_* from
-    api.stats.stats, not from here.
-
-  * ``PlayerLoginProcess`` — index allocation and ``add_player``: the
-    soft-kill of duplicate usernames (now via the logout process),
-    rebuild, persistent zone state, IF_OPENTOP,
-    gameframe/UI attach, combat init, login packets, initial tick, and
-    queued admission after the initial packets have drained.
-
-Collaborator callables keep their GameServer attribute names
-(``_send_rebuild_login``, ``_read_client_packets``) so the moved
-bodies stay byte-identical; ``_read_client_packets`` moves into the
-input process in Phase 4 and this constructor argument follows it.
-
-GameServer keeps delegating ``allocate_player_index``/``add_player``
-shims, so the login handshake path is unchanged.
-"""
 from net.session_output import send as send_packet
 from net import interface_output
 from net import script_codecs as script_packets
@@ -45,18 +18,7 @@ from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
-# OSRS skill IDs — single source of truth is api/stats/stats.py.
-# Re-exported here so existing references in this module keep working.
-# stats.py has no module-level imports from this package (its output/
-# commands imports are all function-local), so this cannot cycle.
-from api.stats.stats import (  # noqa: F401
-    NUM_STATS, STAT_AGILITY, STAT_ATTACK, STAT_CONSTRUCTION, STAT_COOKING,
-    STAT_CRAFTING, STAT_DEFENCE, STAT_FARMING, STAT_FIREMAKING,
-    STAT_FISHING, STAT_FLETCHING, STAT_HERBLORE, STAT_HITPOINTS,
-    STAT_HUNTER, STAT_MAGIC, STAT_MINING, STAT_PRAYER, STAT_RANGED,
-    STAT_RUNECRAFT, STAT_SAILING, STAT_SLAYER, STAT_SMITHING,
-    STAT_STRENGTH, STAT_THIEVING, STAT_WOODCUTTING,
-)
+from api.stats.stats import NUM_STATS, send_stat
 
 logger = logging.getLogger("rsprox.login")
 
@@ -270,17 +232,8 @@ def send_login_packets(session, bus=None, *, write=None):
     for slot, label in ((2, None), (3, "Follow"), (4, "Trade with"), (5, None), (8, "Report")):
         _send(*player_packets.player_op(slot, label), f"SET_PLAYER_OP({slot}={label or 'null'})")
 
-    # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
-    stats = getattr(session, "stats", None)   # combat.init_stats() —
-    for stat_id in range(NUM_STATS):          # {stat_id: [lvl, centi_xp]}
-        if stats is not None and stat_id in stats:
-            level, centi = stats[stat_id]
-            xp = centi // 100
-        else:
-            level = 10 if stat_id == STAT_HITPOINTS else 1
-            xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(*player_packets.update_stat(stat_id, level, xp),
-              f"STAT({stat_id})")
+    for stat_id in range(NUM_STATS):
+        send_stat(session, stat_id, write=write_packet)
 
     # 11. Run energy + weight (from rsmod LoginScript.sendRun)
     _send(*player_packets.run_weight(0), "RUNWEIGHT(0)")

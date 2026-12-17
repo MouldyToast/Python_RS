@@ -69,7 +69,11 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(self.inv[0], (139, 1))
             self.assertEqual(self.inv[3], (result, 1))
             self.assertEqual(self.player.stats[STAT_PRAYER], [prayer, xp])
-            self.assertEqual(packets.count(player_codecs.update_stat(STAT_PRAYER, prayer, xp // 100)), 1)
+            self.assertEqual(packets[-2:], [
+                self.update(3),
+                player_codecs.update_stat(STAT_PRAYER, prayer, xp // 100),
+            ])
+            self.assertEqual(len(packets), 5)
             self.server.tick = self.player.potion_delay_until
 
     def test_regeneration_and_pool_respect_current_levels_and_separate_hp(self):

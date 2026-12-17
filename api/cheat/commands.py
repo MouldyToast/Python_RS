@@ -37,7 +37,9 @@ import logging
 import shlex
 from pathlib import Path
 
-from api.stats.stats import STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, _send_stat, base_level
+from api.stats.stats import (
+    STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, base_level, set_current_level, set_debug_level,
+)
 
 logger = logging.getLogger("rsprox.commands")
 
@@ -473,14 +475,14 @@ def cmd_lvl(session, server, args):
     level = _int(args[1], "level")
     if not 1 <= level <= 99:
         raise CommandError("Level must be 1..99")
-    _send_stat(session, stat, level)
+    set_debug_level(session, stat, level)
     _msg(session, f"{STAT_NAMES[stat].capitalize()} set to {level}.")
 
 
 @command("master", help="Set all skills to 99")
 def cmd_master(session, server, args):
     for stat in range(len(STAT_NAMES)):
-        _send_stat(session, stat, 99)
+        set_debug_level(session, stat, 99)
     _msg(session, "All skills set to 99.")
 
 
@@ -489,14 +491,9 @@ def cmd_heal(session, server, args):
     stats = getattr(session, "stats", None)
     if stats is None:
         raise CommandError("Stats not initialized")
-    level, centi = stats[STAT_HITPOINTS]
-    session.max_hp = session.hp = level
-    _send_stat(session, STAT_HITPOINTS, level, centi // 100)
-    prayer = base_level(stats, STAT_PRAYER)
-    current, prayer_xp = stats[STAT_PRAYER]
-    if current != prayer:
-        stats[STAT_PRAYER] = [prayer, prayer_xp]
-        _send_stat(session, STAT_PRAYER, prayer, prayer_xp // 100)
+    session.max_hp = stats[STAT_HITPOINTS][0]
+    set_current_level(session, STAT_HITPOINTS, session.max_hp)
+    set_current_level(session, STAT_PRAYER, base_level(stats, STAT_PRAYER))
     session.varps.set_varp(300, 1000)
     from api.mechanics.toxins.player_poison import cure_poison
     cure_poison(session)
@@ -507,7 +504,7 @@ def cmd_heal(session, server, args):
 def cmd_resetstats(session, server, args):
     for stat in range(len(STAT_NAMES)):
         level = 10 if stat == STAT_HITPOINTS else 1
-        _send_stat(session, stat, level)
+        set_debug_level(session, stat, level)
     _msg(session, "Stats reset.")
 
 

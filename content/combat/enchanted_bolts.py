@@ -10,8 +10,8 @@ from api.combat.combat_weapon.special_attack_registry import CombatPlugin
 from api.combat.ranged.ranged_data import ammunition_base_id
 from api.npc.bolt_defences import npc_bolt_defences
 from api.player_output.output import _send_npc_spotanim, _synth_sound
-from api.stats.stats import STAT_PRAYER, STAT_RANGED, base_level
-from content.consumables.consumables import _heal, _self_hit, _set_cur
+from api.stats.stats import STAT_PRAYER, STAT_RANGED, base_level, heal_hitpoints, set_current_level
+from api.combat.hit.player_hit_processor import apply_typeless_hit
 
 
 _KANDARIN_HARD_COMPLETE = 4477
@@ -32,11 +32,11 @@ def _bolts_by_name():
 
 
 def _life_leech(session, _state, _npc, damage, _tick):
-    _heal(session, damage // 4)
+    heal_hitpoints(session, damage // 4)
 
 
 def _blood_forfeit(session, _state, _npc, _damage, _tick):
-    _self_hit(session, session.hp // 10)
+    apply_typeless_hit(session, session.hp // 10)
 
 
 def _clear_mind(npc_defs):
@@ -45,7 +45,7 @@ def _clear_mind(npc_defs):
         current = session.stats[STAT_PRAYER][0]
         maximum = base_level(session.stats, STAT_PRAYER)
         if points > 0 and current < maximum:
-            _set_cur(session, STAT_PRAYER, min(maximum, current + points))
+            set_current_level(session, STAT_PRAYER, min(maximum, current + points))
 
     return restore_prayer
 

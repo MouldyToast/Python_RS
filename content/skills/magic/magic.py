@@ -70,6 +70,7 @@ __all__ = ["MagicPlugin"]
 
 import dataclasses
 import logging
+import math
 
 from api.config import refs
 from api.combat.combat_weapon.special_attack_energy import (
@@ -88,7 +89,8 @@ from api.player_output.ui_api import (
 )
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
-    STAT_MAGIC, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, _add_xp,
+    STAT_MAGIC, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
+    _add_xp, heal_hitpoints, set_current_level,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (
@@ -97,7 +99,7 @@ from engine.game.inv import (
 )
 from engine.game.ground_obj import get_ground_objs
 from engine.game.movement import clear_route, set_route, telejump
-from engine.game.player_queue import queue_action
+from engine.game.player_queue import is_delayed, queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
@@ -992,48 +994,25 @@ class MagicPlugin(PluginScript):
             session.varps.set_varbit(lunar_defs.MAGIC_IMBUE_VARBIT, 0)
 
     def _tick_dream(self, session):
-        ds = getattr(session, "dream_state", None)
-        if ds is None:
+        dream = getattr(session, "dream_state", None)
+        if dream is None:
             return
-        ld = lunar_defs
-        # Wake on movement
-        if hasattr(session, '_dream_anchor'):
-            if (session.cur_x, session.cur_z) != session._dream_anchor:
-                self._wake_dream(session)
-                return
-        else:
-            session._dream_anchor = (session.cur_x, session.cur_z)
-        # Wake on full HP
-        hp = session.stats[3][1]
-        max_hp = session.stats[3][0]
-        if hp >= max_hp:
-            self._wake_dream(session)
+        combat = session.combat
+        if session.hp <= 0 or combat.dying_ticks >= 0:
+            session.dream_state = None
             return
-        # Heal every DREAM_HEAL_INTERVAL ticks
-        ds["heal_counter"] += 1
-        if ds["heal_counter"] >= ld.DREAM_HEAL_INTERVAL:
-            ds["heal_counter"] = 0
-            session.stats[3] = (max_hp, min(hp + 1, max_hp))
-            from api.player_output.output import _send_stat
-            _send_stat(session, 3)
-        # Repeat gfx
-        ds["gfx_counter"] += 1
-        if ds["gfx_counter"] >= ld.DREAM_GFX_CYCLE:
-            ds["gfx_counter"] = 0
-            _send_player_spotanim(session, ld.DREAM_GFX)
-
-    def _wake_dream(self, session):
-        session.dream_state = None
-        if hasattr(session, '_dream_anchor'):
-            del session._dream_anchor
-        st = session.combat
-        _play_player_anim(session, st, lunar_defs.DREAM_WAKE_ANIM,
-                          prio=0)
-        st.action_delay = self.server.tick + 2
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 registration
-    # ════════════════════════════════════════════════════════════════
+        anchor, start_tick = dream
+        tick = self.server.tick
+        elapsed = tick - start_tick + 1
+        moved = anchor != (session.cur_x, session.cur_z, session.cur_level)
+        combat.action_delay = max(combat.action_delay, tick + 2)
+        if not moved and elapsed % lunar_defs.DREAM_HEAL_INTERVAL == 0:
+            heal_hitpoints(session, 1)
+        if moved or session.hp >= session.max_hp:
+            session.dream_state = None
+            _play_player_anim(session, combat, lunar_defs.DREAM_WAKE_ANIM, prio=0)
+        elif elapsed % lunar_defs.DREAM_GFX_CYCLE == 0:
+            _send_player_spotanim(session, lunar_defs.DREAM_GFX)
 
     def _register_m3(self, bus, registry, by_sym, loader):
         comp_ids = getattr(loader, "component_ids", {}) or {}
@@ -1539,19 +1518,14 @@ class MagicPlugin(PluginScript):
         logger.info(f"magic: {count} lunar production spells "
                     f"registered")
 
-    # ── Defence-40 gate (Zenyte MagicSpell.hasDefenceRequirement) ─
     @staticmethod
     def _check_lunar_def(session):
-        """Returns True if Defence >= 40. Enforced for M5 targeted
-        spells. M4 production spells do NOT call this gate."""
         from api.stats.stats import STAT_DEFENCE
         if session.stats[STAT_DEFENCE][0] < 40:
             mes(session, "You need a Defence level of at least "
                          "40 to cast lunar spells.")
             return False
         return True
-        #     return False
-        # return True
 
     # ── Humidify ──────────────────────────────────────────────────
 
@@ -1841,19 +1815,14 @@ class MagicPlugin(PluginScript):
                      "farming system to display patch status.")
         st.action_delay = tick + 5
 
-    # ── Dream ─────────────────────────────────────────────────────
-
     def _cast_dream(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
+        combat = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if op != 1 or combat.action_delay > tick or is_delayed(session):
             return
-        ld = lunar_defs
-        hp = session.stats[3][1]     # STAT_HITPOINTS current
-        max_hp = session.stats[3][0]  # STAT_HITPOINTS base
-        if hp >= max_hp:
+        if session.hp <= 0 or combat.dying_ticks >= 0:
+            return
+        if session.hp >= session.max_hp:
             mes(session, "You have no need to cast this spell "
                          "since your hitpoints are already full.")
             return
@@ -1862,13 +1831,9 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        session.dream_state = {
-            "start_tick": tick,
-            "heal_counter": 0,
-            "gfx_counter": 0,
-        }
-        _play_player_anim(session, st, ld.DREAM_SLEEP_ANIM, prio=0)
-        st.action_delay = tick + 999
+        session.dream_state = ((session.cur_x, session.cur_z, session.cur_level), tick)
+        _play_player_anim(session, combat, lunar_defs.DREAM_SLEEP_ANIM, prio=0)
+        combat.action_delay = tick + 2
 
     # ── Bake Pie (repeating queued cast) ──────────────────────────
 
@@ -2321,21 +2286,16 @@ class MagicPlugin(PluginScript):
                      f"people.")
         st.action_delay = tick + 5
 
-    # ── Heal Other (player_t) ─────────────────────────────────────
+    def _can_transfer_health(self, session):
+        if session.combat.action_delay > self.server.tick or not self._check_lunar_def(session):
+            return False
+        if session.hp <= math.ceil(session.max_hp * 0.11):
+            mes(session, "You need more hitpoints to cast this spell.")
+            return False
+        return True
 
     def _cast_heal_other(self, session, target, spell):
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if not self._check_lunar_def(session):
-            return
-        ld = lunar_defs
-        import math
-        min_hp = int(math.ceil(session.max_hp * 0.11))
-        if session.hp <= min_hp:
-            mes(session, "You need more hitpoints to cast this "
-                         "spell.")
+        if not self._can_transfer_health(session):
             return
         if target.hp >= target.max_hp:
             mes(session, "The other player doesn't need healing.")
@@ -2347,42 +2307,22 @@ class MagicPlugin(PluginScript):
         missing = target.max_hp - target.hp
         transfer = int(session.hp * 0.75)
         amount = min(missing, transfer)
-        session.hp -= amount
-        from api.stats.stats import _send_stat, STAT_HITPOINTS
-        _send_stat(session, STAT_HITPOINTS, session.hp,
-                   session.stats[STAT_HITPOINTS][1] // 100)
-        target.hp = min(target.max_hp, target.hp + amount)
-        _send_stat(target, STAT_HITPOINTS, target.hp,
-                   target.stats[STAT_HITPOINTS][1] // 100)
-        _play_player_anim(session, st, ld.HEAL_OTHER_ANIM, prio=0)
-        _send_player_spotanim(target, ld.HEAL_OTHER_GFX,
-                              height=ld.HEAL_OTHER_GFX_HEIGHT)
-        _synth_sound(session, ld.HEAL_OTHER_PLAYER_SOUND)
-        _synth_sound(target, ld.HEAL_OTHER_TARGET_SOUND)
+        set_current_level(session, STAT_HITPOINTS, session.hp - amount)
+        heal_hitpoints(target, amount)
+        _play_player_anim(session, session.combat, lunar_defs.HEAL_OTHER_ANIM, prio=0)
+        _send_player_spotanim(target, lunar_defs.HEAL_OTHER_GFX,
+                              height=lunar_defs.HEAL_OTHER_GFX_HEIGHT)
+        _synth_sound(session, lunar_defs.HEAL_OTHER_PLAYER_SOUND)
+        _synth_sound(target, lunar_defs.HEAL_OTHER_TARGET_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, f"You transfer some of your health to "
                      f"{target.username}.")
         mes(target, f"{session.username} has transferred some of "
                     f"their health to you.")
-        st.action_delay = tick + 5
-
-    # ── Heal Group ────────────────────────────────────────────────
+        session.combat.action_delay = self.server.tick + 5
 
     def _cast_heal_group(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if not self._check_lunar_def(session):
-            return
-        ld = lunar_defs
-        import math
-        min_hp = int(math.ceil(session.max_hp * 0.11))
-        if session.hp <= min_hp:
-            mes(session, "You need more hitpoints to cast this "
-                         "spell.")
+        if op != 1 or not self._can_transfer_health(session):
             return
         nearby = self._nearby_players(session, radius=1)
         targets = [p for p in nearby if p.hp < p.max_hp]
@@ -2397,28 +2337,21 @@ class MagicPlugin(PluginScript):
         total_missing = sum(p.max_hp - p.hp for p in targets)
         transfer = int(session.hp * 0.75)
         amount = min(total_missing, transfer)
-        session.hp -= amount
-        from api.stats.stats import _send_stat, STAT_HITPOINTS
-        _send_stat(session, STAT_HITPOINTS, session.hp,
-                   session.stats[STAT_HITPOINTS][1] // 100)
+        set_current_level(session, STAT_HITPOINTS, session.hp - amount)
         heal_per = amount // len(targets)
         for p in targets:
-            p.hp = min(p.max_hp, p.hp + heal_per)
-            _send_stat(p, STAT_HITPOINTS, p.hp,
-                       p.stats[STAT_HITPOINTS][1] // 100)
-            _send_player_spotanim(p, ld.HEAL_GROUP_GFX,
-                                  height=ld.HEAL_GROUP_GFX_HEIGHT)
-            _synth_sound(p, ld.HEAL_GROUP_TARGET_SOUND)
+            heal_hitpoints(p, heal_per)
+            _send_player_spotanim(p, lunar_defs.HEAL_GROUP_GFX,
+                                  height=lunar_defs.HEAL_GROUP_GFX_HEIGHT)
+            _synth_sound(p, lunar_defs.HEAL_GROUP_TARGET_SOUND)
             mes(p, f"{session.username} has transferred some of "
                    f"their health to you.")
-        _play_player_anim(session, st, ld.HEAL_GROUP_ANIM, prio=0)
-        _synth_sound(session, ld.HEAL_GROUP_CAST_SOUND)
+        _play_player_anim(session, session.combat, lunar_defs.HEAL_GROUP_ANIM, prio=0)
+        _synth_sound(session, lunar_defs.HEAL_GROUP_CAST_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, f"The spell affected {len(targets)} nearby "
                      f"people.")
-        st.action_delay = tick + 7
-
-    # ── Energy Transfer (player_t) ────────────────────────────────
+        session.combat.action_delay = self.server.tick + 7
 
     def _cast_energy_transfer(self, session, target, spell):
         st = session.combat
@@ -2440,11 +2373,8 @@ class MagicPlugin(PluginScript):
         cancel(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
-        session.hp -= 10
         take_special_energy(session, MAX_ENERGY)
-        from api.stats.stats import _send_stat, STAT_HITPOINTS
-        _send_stat(session, STAT_HITPOINTS, session.hp,
-                   session.stats[STAT_HITPOINTS][1] // 100)
+        set_current_level(session, STAT_HITPOINTS, session.hp - 10)
         add_special_energy(target, MAX_ENERGY)
         target.run_energy = 100
         _play_player_anim(session, st, ld.ENERGY_TRANS_ANIM, prio=0)

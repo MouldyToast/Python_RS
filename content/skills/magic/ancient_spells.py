@@ -68,7 +68,7 @@ from api.player_output.output import (
     _synth_sound,
 )
 from api.player_output.ui_api import mes
-from api.stats.stats import STAT_HITPOINTS, _send_stat
+from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
 from engine.game.npc_world import (
     drain_npc_level, freeze_npc, is_npc_freeze_immune, is_npc_frozen,
@@ -348,17 +348,11 @@ class AncientSpellAttack(SpellAttack):
                                SPOT_FAILEDSPELL_IMPACT,
                                height=_SPLASH_HEIGHT, delay=client_delay)
 
-    # -- landing-time on-hit effects -----------------------------------
     def _on_land(self, session, st, npc, damage, tick):
-        """PendingHit.on_land — fired by apply_pending_hits when the
-        hit lands, with the APPLIED damage. Fizzled hits (target died
-        first) never reach here. Blood heals per landed hit (25% of
-        each hit, floored — per-hitsplat healing, so an AoE cast heals
-        as each target's hit arrives)."""
         if damage <= 0:
             return
         if self.effect == "heal":
-            self._heal(session, damage)
+            heal_hitpoints(session, damage * self.effect_arg // 100)
         elif self.effect == "freeze":
             if freeze_npc(npc, self.effect_arg, tick):
                 logger.info(f"[{session.username}] {self.name}: froze "
@@ -383,18 +377,6 @@ class AncientSpellAttack(SpellAttack):
             # handoff — lands with the npc-poison sitting.
             logger.debug(f"ancient_spells: smoke poison stub "
                          f"({self.effect_arg} dmg, npc {npc.index})")
-
-    def _heal(self, session, damage):
-        heal = damage * self.effect_arg // 100
-        if heal <= 0:
-            return
-        new_hp = min(session.max_hp, session.hp + heal)
-        if new_hp > session.hp:
-            session.hp = new_hp
-            _, centi = session.stats[STAT_HITPOINTS]
-            _send_stat(session, STAT_HITPOINTS, session.hp, centi // 100)
-            logger.info(f"[{session.username}] {self.name}: healed to "
-                        f"{session.hp} (dmg={damage})")
 
 
 class BindSpellAttack(SpellAttack):

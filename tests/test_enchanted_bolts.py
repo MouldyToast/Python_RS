@@ -43,7 +43,7 @@ class EnchantedBoltTests(unittest.TestCase):
             patch.object(enchanted_bolts, "random", Mock(random=lambda: 0, randint=lambda lo, hi: hi)),
             patch.object(enchanted_bolts, "_send_npc_spotanim") as graphic,
             patch.object(enchanted_bolts, "_synth_sound") as sound,
-            patch.object(enchanted_bolts, "_set_cur") as set_current,
+            patch.object(enchanted_bolts, "set_current_level") as set_current,
         ):
             self.assertEqual(self.roll(27192, accurate=False, damage=0).damage, 9)
             graphic.assert_called_once_with(self.session, self.npc.index, 749)
@@ -90,7 +90,7 @@ class EnchantedBoltTests(unittest.TestCase):
             patch.object(enchanted_bolts, "random", Mock(random=lambda: 0)),
             patch.object(enchanted_bolts, "_send_npc_spotanim") as graphic,
             patch.object(enchanted_bolts, "_synth_sound"),
-            patch.object(enchanted_bolts, "_self_hit") as self_hit,
+            patch.object(enchanted_bolts, "apply_typeless_hit") as self_hit,
             patch(f"{combat_pvn}._play_player_anim"),
             patch(f"{combat_pvn}._play_npc_anim"),
             patch(f"{combat_pvn}._broadcast_proj_anim"),

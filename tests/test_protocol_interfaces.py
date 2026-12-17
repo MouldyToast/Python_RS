@@ -10,7 +10,7 @@ from api.player_output import ui_api
 from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
-from net import client_encoders, interface_codecs, interface_output
+from net import client_encoders, interface_codecs, interface_output, player_codecs
 from content.interfaces import welcome_screen
 from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
@@ -56,6 +56,28 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.allows_resume(options - 1, 1))
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
+
+    async def test_dream_requires_mounted_spellbook_and_registered_static_cast(self):
+        ui = BrowserWidgetActions()
+        bus = EventBus()
+        native = SimpleNamespace(if_buttonx=AsyncMock())
+        uid = 218 << 16 | 130
+        cast = {"type": "widget_action", "uid": uid, "op": 1}
+
+        async def stream():
+            yield json.dumps(cast)
+            ui.record("if_open_sub", interface_codecs.open_sub(218, 161, 82, 1))
+            yield json.dumps(cast)
+            bus.subscribe("if_button", uid, Mock())
+            for invalid in ({"op": 2}, {"slot": 0}, {"subOpId": 1}):
+                yield json.dumps(cast | invalid)
+            native.if_buttonx.assert_not_awaited()
+            yield json.dumps(cast)
+            ui.record("if_close_sub", interface_output.close_sub(161, 82)[1])
+            yield json.dumps(cast)
+
+        await relay_input(stream(), native, self.session, SimpleNamespace(bus=bus), ui)
+        native.if_buttonx.assert_awaited_once_with(uid, 1, -1, -1)
 
     async def test_sailing_widgets_follow_mount_event_ranges_and_native_pause_packet(self):
         ui = BrowserWidgetActions()
@@ -237,6 +259,19 @@ assert.deepEqual(decoded, [
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
+
+    def test_login_sends_saved_health_in_the_stat_batch(self):
+        from api.stats.stats import STAT_HITPOINTS, init_stats
+
+        session = self.session
+        session.username = "tester"
+        session.varps = Mock(varps={}, dirty=set(), flush_changed=lambda: ())
+        session._gameframe = SimpleNamespace(toplevel_id=161, overlays=[])
+        session.stats = init_stats()
+        session.hp = 4
+        send_login_packets(session)
+        self.assertIn(player_codecs.update_stat(STAT_HITPOINTS, 4, 1154), self.packets)
+        session.writer.write.assert_not_called()
 
     @patch("api.config.refs.build_component_events", return_value={(0x2345, 0x189): (0x183, 0x456, MASK)})
     def test_login_then_welcome_restore(self, grants):

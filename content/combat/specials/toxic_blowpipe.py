@@ -1,6 +1,7 @@
 """Toxic Siphon from ToxicBlowpipe.SpecialAttack.js and ToxicBlowpipe.plugin.js."""
 
 from api.config import refs
+from api.stats.stats import heal_hitpoints
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_weapon.special_attack_registry import SpecialAttackPlugin, WeaponHooks
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
@@ -40,8 +41,7 @@ def impact_effect(damage):
         return None
 
     def on_land(session, _state, _npc, _applied, _tick):
-        from content.consumables.consumables import _heal
-        _heal(session, heal)
+        heal_hitpoints(session, heal)
 
     return on_land
 

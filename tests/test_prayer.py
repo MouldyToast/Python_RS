@@ -1,7 +1,7 @@
 from collections import deque
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
@@ -12,6 +12,7 @@ from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, _get_inv, inv_remove
 from engine.game.item import item_meta, item_stack
 from engine.game.player_queue import delay
+from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
@@ -118,15 +119,47 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.inv[1])
         self.assertEqual(self.player.ecto_bone_id, 22124)
 
-    def test_prayer_altar_recharges_to_base_and_leaves_overboost_alone(self):
-        script = PrayerTabScript()
+    async def test_prayer_button_drain_depletion_and_altar_packet_order(self):
+        from api.parsers.component_names import COMPONENT_EVENTS
+
+        with patch.dict(COMPONENT_EVENTS):
+            PrayerTabScript().startup(self.bus, Mock())
+        store = VarbitStore()
+        store.defs = {p.varbit: (83, p.bit, p.bit) for p in PRAYERS_BY_BIT.values()}
+        store.defs[4103] = (375, 0, 0)
+        player = self.player
+        player.varps = PlayerVarps(store)
+        player.worn = [None] * 14
         xp = xp_for_level(71) * 100 - 1
-        self.player.stats[STAT_PRAYER] = [0, xp]
-        script._altar(self.player, None, {})
-        self.assertEqual(self.player.stats[STAT_PRAYER], [70, xp])
-        self.player.stats[STAT_PRAYER] = [75, xp]
-        script._altar(self.player, None, {})
-        self.assertEqual(self.player.stats[STAT_PRAYER], [75, xp])
+        player.stats[STAT_PRAYER] = [1, xp]
+        player.prayer_drain_counter = 59
+        packet, payload = client_encoders.if_buttonx(541 << 16 | 9, 1)
+        player.incoming_packets.append((packet[0], payload))
+        await self.cycle.run_cycle()
+        self.assertEqual(player.varps.get_varp(83), 1)
+        self.assertEqual(player.stats[STAT_PRAYER], [1, xp])
+        player.packet_writer.reset_mock()
+        await self.cycle.run_cycle()
+        self.assertEqual(player.stats[STAT_PRAYER], [0, xp])
+        self.assertEqual(player.varps.get_varp(83), 1)
+        await self.cycle.run_cycle()
+        self.assertEqual(player.varps.get_varp(83), 0)
+        self.assertEqual(player.prayer_drain_counter, 0)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list[:3]], [
+            player_codecs.update_stat(STAT_PRAYER, 0, xp // 100),
+            social_codecs.game_message("You have run out of prayer points, you can recharge at an altar."),
+            effect_codecs.synth_sound(2672),
+        ])
+        player.packet_writer.reset_mock()
+        for current in (0, 75):
+            player.stats[STAT_PRAYER] = [current, xp]
+            self.bus.publish("loc_op1_text", hash("pray-at"), session=player, dispatcher=None, info={})
+            self.assertEqual(player.stats[STAT_PRAYER], [max(70, current), xp])
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_PRAYER, 70, xp // 100),
+            social_codecs.game_message("You recharge your Prayer."),
+            social_codecs.game_message("You already have full Prayer points."),
+        ])
 
     async def test_shared_cooldown_expires_on_next_input_cycle(self):
         self.cycle.tick = 37

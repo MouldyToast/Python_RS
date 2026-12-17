@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from api.stats.stats import _send_stat
+from api.stats.stats import send_stat
 from content.consumables.consumables import send_run_energy
 from content.grand_exchange.grand_exchange import _send_stockmarket_slot
 from api.music.music_system import MusicSystem
@@ -26,7 +26,8 @@ class PlayerOutputTests(unittest.TestCase):
 
     def test_stats_and_energy(self):
         self.session.stats = {3: [10, 115499]}
-        _send_stat(self.session, 3, 10, 1154)
+        self.session.hp = 10
+        send_stat(self.session, 3)
         self.assertEqual(self.session.stats[3], [10, 115499])
         for percent in (-1, 12.5, 101):
             self.session.run_energy = percent

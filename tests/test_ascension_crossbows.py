@@ -92,7 +92,7 @@ class AscensionCrossbowTests(unittest.TestCase):
             patch(f"{module}.random.randint", side_effect=lambda low, high: high),
             patch(f"{module}._send_npc_spotanim") as graphic,
             patch(f"{module}._synth_sound"),
-            patch(f"{module}._heal") as heal,
+            patch(f"{module}.heal_hitpoints") as heal,
         ):
             self.assertEqual(roll(34696), BoltHit(23))
             graphic.assert_called_once_with(session, 1, 758)

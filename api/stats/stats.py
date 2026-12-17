@@ -37,13 +37,17 @@ __all__ = [
     "XP_HITPOINTS_CENTI",
     "XP_SHARED_CENTI",
     "_add_xp",
-    "_send_stat",
     "add_combat_xp",
     "add_magic_defensive_xp",
     "add_magic_xp",
     "add_ranged_xp",
     "base_level",
+    "current_level",
+    "heal_hitpoints",
     "init_stats",
+    "send_stat",
+    "set_current_level",
+    "set_debug_level",
     "xp_for_level",
 ]
 
@@ -120,31 +124,55 @@ def init_stats():
     return stats
 
 
-def _send_stat(session, stat_id, level, xp=None):
-    from api.player_output.output import _send
+def current_level(session, stat_id):
+    if stat_id == STAT_HITPOINTS:
+        return session.hp
+    return session.stats[stat_id][0]
+
+
+def send_stat(session, stat_id, *, write=None):
     from net.player_codecs import update_stat
-    debug_level_set = xp is None        # ::lvl / ::master / ::resetstats
-    if xp is None:
-        xp = xp_for_level(level)
-    _send(session, *update_stat(stat_id, level, xp),
-          f"UPDATE_STAT({STAT_NAMES[stat_id]}={level})")
-    stats = getattr(session, "stats", None)
-    if debug_level_set and stats is not None and stat_id in stats:
-        stats[stat_id] = [level, xp * 100]
-        if stat_id == STAT_HITPOINTS:
-            session.max_hp = level
-            session.hp = level
-        try:
-            from api.combat.combat_formulas.combat_formulas import combat_level
-            pis = session.player_info_state
-            pis.combat_level = combat_level(stats)
-            pis.needs_appearance = True
-        except Exception:
-            pass
+    from net.session_output import send
+
+    level = current_level(session, stat_id)
+    xp = session.stats[stat_id][1] // 100
+    send(session, *update_stat(stat_id, level, xp),
+         f"UPDATE_STAT({STAT_NAMES[stat_id]}={level})", write=write)
+
+
+def set_current_level(session, stat_id, level):
+    level = max(0, int(level))
+    if current_level(session, stat_id) == level:
+        return
+    if stat_id == STAT_HITPOINTS:
+        session.hp = level
+    else:
+        session.stats[stat_id] = [level, session.stats[stat_id][1]]
+    send_stat(session, stat_id)
+
+
+def heal_hitpoints(session, amount):
+    if amount > 0 and session.hp < session.max_hp:
+        set_current_level(session, STAT_HITPOINTS, min(session.hp + amount, session.max_hp))
+
+
+def _refresh_combat_level(session):
+    from api.combat.combat_formulas.combat_formulas import combat_level
+
+    info = session.player_info_state
+    info.combat_level = combat_level(session.stats)
+    info.needs_appearance = True
+
+
+def set_debug_level(session, stat_id, level):
+    session.stats[stat_id] = [level, xp_for_level(level) * 100]
+    if stat_id == STAT_HITPOINTS:
+        session.hp = session.max_hp = level
+    send_stat(session, stat_id)
+    _refresh_combat_level(session)
 
 
 def _add_xp(session, stat_id, centi):
-    from api.combat.combat_formulas.combat_formulas import combat_level
     from api.player_output.output import _msg
 
     current, previous_xp = session.stats[stat_id]
@@ -160,16 +188,13 @@ def _add_xp(session, stat_id, centi):
         gained = level - session.max_hp
         session.max_hp = level
         session.hp = min(level, session.hp + max(0, gained))
-    visible = session.hp if stat_id == STAT_HITPOINTS else current
-    _send_stat(session, stat_id, visible, centi_xp // 100)
+    send_stat(session, stat_id)
     if advanced:
         name = STAT_NAMES[stat_id].capitalize()
         _msg(session, f"Congratulations, you've just advanced "
                       f"{'an' if name[0] in 'AEIOU' else 'a'} {name} "
                       f"level. You are now level {level}.")
-        pis = session.player_info_state
-        pis.combat_level = combat_level(session.stats)
-        pis.needs_appearance = True
+        _refresh_combat_level(session)
 
 
 def add_combat_xp(session, style, damage):

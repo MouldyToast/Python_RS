@@ -1,20 +1,25 @@
 import json
 from random import Random
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
-from api.cheat.commands import cmd_heal
+from api.cheat.commands import cmd_heal, cmd_lvl
+from api.combat.combat_commons.combat_effects import stat_drain
 from api.combat.combat_commons.types import CombatState, IncomingHit
+from api.combat.death.player_death import process_dying
 from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.combat.combat_formulas.combat_formulas import combat_level
+from api.mechanics.toxins.player_poison import HITMARK_POISON, try_poison
 from api.skills.skill_xp import stat_advance
+from api.stats.player_regen import player_regen
 from api.stats.stats import (
-    STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_SLAYER, base_level, init_stats, xp_for_level,
+    STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_SLAYER, base_level, init_stats,
+    send_stat, set_current_level, xp_for_level,
 )
 from content.skills.slayer.slayer import SlayerScript
 from game_server import PlayerSession
-from net import player_codecs
+from net import player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 
 
@@ -25,6 +30,98 @@ class PlayerStatsTests(unittest.TestCase):
             player_info_state=PlayerInfoState(1),
         )
         self.player.stats = init_stats()
+
+    def test_drain_clamps_once_and_explicit_resend_keeps_fractional_xp(self):
+        player = self.player
+        xp = xp_for_level(50) * 100 + 93
+        player.stats[STAT_ATTACK] = [4, xp]
+        player.hp = 3
+        stat_drain(player, [STAT_ATTACK, STAT_ATTACK, STAT_HITPOINTS], 5)
+        set_current_level(player, STAT_HITPOINTS, 0)
+        self.assertEqual(player.stats[STAT_ATTACK], [0, xp])
+        self.assertEqual(player.hp, 0)
+        self.assertEqual(player.stats[STAT_HITPOINTS], [10, 115400])
+        send_stat(player, STAT_ATTACK)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_ATTACK, 0, xp // 100),
+            player_codecs.update_stat(STAT_HITPOINTS, 0, 1154),
+            player_codecs.update_stat(STAT_ATTACK, 0, xp // 100),
+        ])
+
+    def test_debug_level_set_resets_xp_and_hp_even_at_same_current_level(self):
+        self.player.stats[STAT_HITPOINTS][1] += 99
+        cmd_lvl(self.player, None, ["hitpoints", "10"])
+        self.assertEqual(self.player.stats[STAT_HITPOINTS], [10, 115400])
+        self.assertTrue(self.player.player_info_state.needs_appearance)
+        cmd_lvl(self.player, None, ["hitpoints", "70"])
+        self.assertEqual((self.player.hp, self.player.max_hp), (70, 70))
+        self.assertEqual(self.player.stats[STAT_HITPOINTS], [70, xp_for_level(70) * 100])
+
+    def test_regeneration_leaves_overheal_and_preserves_rapid_heal_interval(self):
+        self.player.varps = Mock(get_varbit=lambda bit: bit == 4111)
+        self.player.hp = 12
+        self.player.regen_clock = 1
+        player_regen(self.player)
+        self.assertEqual(self.player.hp, 12)
+        self.assertEqual(self.player.regen_clock, 50)
+        self.player.hp = 9
+        for _ in range(49):
+            player_regen(self.player)
+        self.player.packet_writer.send_raw.assert_not_called()
+        player_regen(self.player)
+        self.assertEqual(self.player.hp, 10)
+        self.assertEqual(self.player.packet_writer.send_raw.call_args.args,
+                         player_codecs.update_stat(STAT_HITPOINTS, 10, 1154))
+
+    def test_lethal_poison_caps_damage_and_starts_death(self):
+        self.player.varps = Mock(get_varp=lambda _: 0)
+        self.player.combat = CombatState()
+        self.player.hp = 3
+        try_poison(self.player, initial_damage=6, tick=1)
+        self.assertEqual(self.player.hp, 0)
+        self.assertEqual(self.player.combat.dying_ticks, 0)
+        self.assertEqual(self.player.player_info_state.pending_hitsplats, [(HITMARK_POISON, 3, 0)])
+        self.assertEqual(self.player.player_info_state.pending_headbar[1], 0)
+        self.assertEqual(self.player.packet_writer.send_raw.call_args_list[0].args,
+                         player_codecs.update_stat(STAT_HITPOINTS, 0, 1154))
+
+    def test_trap_death_resends_all_stats_once_including_restored_health(self):
+        from content.bosses.toa.instance import ToaInstanceScript
+
+        player = self.player
+        player.combat = CombatState()
+        player.hp = 2
+        player.stats[STAT_PRAYER] = [2, xp_for_level(45) * 100 + 90]
+        raid = Mock(id=1)
+        traps = ToaInstanceScript()
+        traps.manager = Mock(sessions={1: raid})
+        traps.manager._players_in.return_value = [player]
+        strip = (0, 0, 0, 0, [(player.cur_x, player.cur_z)])
+        with patch("random.randint", return_value=10):
+            traps._trap_damage(raid, strip)
+        self.assertEqual(player.player_info_state.pending_hitsplats, [(16, 2, 0)])
+        self.assertEqual(player.combat.dying_ticks, 0)
+        player.packet_writer.reset_mock()
+        server = Mock()
+        for _ in range(6):
+            process_dying(server, player, player.combat)
+        self.assertEqual(player.combat.dying_ticks, -1)
+        self.assertEqual(player.hp, 10)
+        self.assertEqual(player.stats[STAT_PRAYER], [2, xp_for_level(45) * 100 + 90])
+        expected = [player_codecs.update_stat(stat, level, xp // 100)
+                    for stat, (level, xp) in player.stats.items()]
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual([pkt for pkt in packets if pkt[0] == expected[0][0]], expected)
+
+    def test_blocked_hit_still_shows_zero_splat_without_repeating_hp(self):
+        self.player.varps = Mock(get_varbit=lambda _: 1)
+        server = Mock()
+        server.npc_world.get.return_value = Mock(dead=False, hp=10)
+        state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
+        apply_incoming_hits(server, self.player, state, 10)
+        self.assertEqual(self.player.hp, 10)
+        self.assertEqual(self.player.player_info_state.pending_hitsplats, [(12, 0, 0)])
+        self.player.packet_writer.send_raw.assert_called_once()
 
     def test_login_restores_visible_stats_but_combat_uses_earned_levels(self):
         stats = self.player.stats
@@ -90,8 +187,18 @@ class PlayerStatsTests(unittest.TestCase):
         server = Mock()
         server.npc_world.get.return_value = Mock(dead=False, hp=10)
         server.combat_system.npc_combat.file_cards = {}
+        self.player.vengeance_active = True
         state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
         apply_incoming_hits(server, self.player, state, 10)
+        self.assertEqual(server.npc_world.get.return_value.hp, 7)
+        self.assertFalse(self.player.vengeance_active)
+        self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list[1:]], [
+            player_codecs.update_stat(STAT_HITPOINTS, 6, 1154),
+            social_codecs.game_message("Taste vengeance!"),
+            player_codecs.update_stat(STAT_PRAYER, 0, xp // 100),
+            player_codecs.update_stat(STAT_HITPOINTS, 25, 1154),
+            social_codecs.game_message("Your Redemption prayer heals you."),
+        ])
         self.assertEqual(self.player.hp, 6 + 79 // 4)
         self.assertEqual(self.player.stats[STAT_PRAYER], [0, xp])
         self.player.varps.set_varp.assert_called_once_with(83, 0)

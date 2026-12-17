@@ -59,8 +59,8 @@ def _pool_drink(session, info=None, **_):
         return
 
     from api.player_output.ui_api import mes
-    from api.stats.stats import NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level
-    from content.consumables.consumables import _set_cur, _set_run_energy
+    from api.stats.stats import NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level, set_current_level
+    from content.consumables.consumables import _set_run_energy
 
     session.varps.set_varp(refs.varps.sa_energy, 1000)
     if tier >= 1:
@@ -68,16 +68,16 @@ def _pool_drink(session, info=None, **_):
     if tier >= 2:
         prayer = base_level(session.stats, STAT_PRAYER)
         if session.stats[STAT_PRAYER][0] < prayer:
-            _set_cur(session, STAT_PRAYER, prayer)
+            set_current_level(session, STAT_PRAYER, prayer)
     if tier >= 3:
         for stat in range(NUM_STATS):
             if stat in (STAT_HITPOINTS, STAT_PRAYER):
                 continue
             base = base_level(session.stats, stat)
             if session.stats[stat][0] < base:
-                _set_cur(session, stat, base)
+                set_current_level(session, stat, base)
     if tier >= 4 and session.hp < session.max_hp:
-        _set_cur(session, STAT_HITPOINTS, session.max_hp)
+        set_current_level(session, STAT_HITPOINTS, session.max_hp)
 
     mes(session, "You feel replenished.")
 
