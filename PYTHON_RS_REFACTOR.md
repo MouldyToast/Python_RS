@@ -6,8 +6,9 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Doors, transition registration, Bury, Scatter and Eat are
-complete. Next, verify Drink and simplify dose changes in the clicked slot.
+**Status.** Doors, transition registration, Bury, Scatter, Eat and Drink
+are complete. Next, consolidate the repeated XP-to-base-level calculation
+used by consumables, prayer and other player stat callers.
 
 ## Scope and references
 
@@ -254,19 +255,56 @@ Chromium with both servers clicked the second shark 385, purple sweets
 remained, the sweet stack kept its metadata and restored 10 run energy,
 and the browser showed each slot change. No manual client run.
 
-### Next task · Drink in the clicked slot
+### Complete · Drink in the clicked slot
 
-1. Trace energy potion 3012 → 3014 → vial 229 and a no-vial chain through
-   the dump, cache, held input and `ConsumablesPlugin._drink`. Compare
-   OpenRune `ConsumePotionScript.drink` and `ProtectedAccess.invReplaceSlot`.
-2. Drink still checks the slot before the gate and writes the dose after
-   feedback. Reproduce stale or delayed consumption before changing it.
-   Consolidate the exact-slot stage change with Eat where the rules match.
-   Preserve Python_RS dose order, vial rules, messages, clocks and effects.
-3. Verify native and browser input, gate refusal, stale and duplicate
-   clicks, final doses, one update per sip and food → potion → karambwan.
-   Rerun food, prayer, inventory and startup tests. Keep new effects and
-   area mechanics separate.
+- [ConsumablesPlugin](content/consumables/consumables.py) binds each
+  [PotionDef](content/consumables/consumable_defs.py) and its remaining dose
+  count to the held option at startup. Authors list IDs from one dose to
+  full and set `vial` for a different container or `None` for no return.
+  The second ID registry, per-click dose search and separate Drink slot
+  writes are gone. No temporary paths remain.
+- Eat and Drink share actor, slot and area validation. A changed item after
+  a gate, a delayed or dying player, or a malformed potion stack cannot
+  spend a dose or receive its effects. The same slot operation replaces
+  stages and removes final items before feedback. Drink retains sequence
+  829, sound 2401, messages, one inventory update, the three-tick lock,
+  effects and boosts. No action is queued past input.
+- Compared OpenRune `bdf9e551` in `HeldOpScript`, `HeldInteractions`,
+  `ConsumePotionScript.drink`, `ProtectedAccess.invReplaceSlot` and
+  `ConsumableDelayState`. Python_RS keeps its ascending dose definitions,
+  area refusal order, messages before effects and food → potion → karambwan
+  timing. Compared [TSPS cc041567](https://github.com/RSPSApp/tsps/tree/cc041567f7f80d0a09602011ba073d8a37dce189)
+  `WidgetActionRouter` and `sendWidgetAction`. Inventory button 2 on 149:0
+  uses the same browser bridge and native IF_BUTTONX path as Eat.
+
+**Verification.** Focused Python and JavaScript suites passed without
+skips. Cache 2796 confirms the dose options and non-stackable potions.
+A seeded native-input comparison across all consumable IDs matched the
+starting code for valid clicks, including output order and player state.
+Tests cover all four energy doses, cooldown boundaries, duplicate clicks,
+swapped slots, gate refusals, player delays and combo timing. Automated
+Chromium with both servers drank the second energy potion 3012 → 3014 →
+229, left the first untouched and returned cup 1980 from Guthix rest 4423.
+Liquid adrenaline was refused normally. With a temporary test predicate
+for that player, 27339 → 27341 → empty refreshed its timer. No manual run.
+The standalone server still has no registered ToA consume gate. Raid
+access and additional potion effects remain separate work.
+
+### Next task · One base level calculation for player stats
+
+1. Follow a Prayer potion through `_apply_boosts`, the Prayer tab's level
+   check and the Superior Garden pool. Compare OpenRune
+   `PlayerStatProperties`, `Player.statBase` and the stat map with the
+   current levels and centi-XP stored by Python_RS.
+2. Reuse [api/stats/stats.py](api/stats/stats.py) for base level from
+   earned XP. Check all equivalent loops and imports, including consumables,
+   Prayer, Ectofuntus, Slayer, the pool, commands and hit processing. Move
+   matching callers together and remove the redundant calculations.
+   Preserve separate current levels, HP, XP awards, caps and JSON saves.
+3. Check threshold boundaries including fractional XP, boosts and drains,
+   Prayer restoration and requirements, and the existing regeneration
+   cadence. Exercise a potion through native and browser input. Keep
+   unrelated effect and area changes separate.
 
 ## Remaining order
 

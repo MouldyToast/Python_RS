@@ -140,26 +140,33 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(self.inv[3])
         self.assertEqual(self.player.hp, 42)
 
-    def test_gate_that_changes_the_slot_cannot_grant_a_bite(self):
-        self.inv[3] = (24589, 1)
-
+    def test_gate_cannot_overwrite_replaced_food_or_doses_or_grant_effects(self):
         def swap(player):
             self.inv[3] = (385, 1)
             return True
 
-        with patch.dict(GATES, wilderness=swap):
-            self.assertEqual(self.click((3, 24589)), [])
-        self.assertEqual(self.inv[3], (385, 1))
-        self.assertEqual(self.player.hp, 20)
+        with patch.dict(GATES, wilderness=swap, toa=swap):
+            for item in (24589, 27339, 27341):
+                self.inv[3] = (item, 1)
+                self.assertEqual(self.click((3, item)), [])
+                self.assertEqual(self.inv[3], (385, 1))
+                self.assertIsNone(self.player.player_info_state.pending_seq)
+                self.assertEqual(self.player.hp, 20)
+                self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
+                self.assertEqual(getattr(self.player, "food_delay_until", 0), 0)
+                self.assertEqual(getattr(self.player, "potion_delay_until", 0), 0)
 
-    def test_dead_dying_and_delayed_players_cannot_eat(self):
-        self.inv[3] = (385, 1)
+    def test_dead_dying_and_delayed_players_cannot_eat_or_drink(self):
+        self.inv[2], self.inv[3] = (385, 1), (3012, 1)
         for hp, dying, ticks in ((0, -1, 0), (20, 0, 0), (20, -1, 1)):
             self.player.hp = hp
             self.player.combat.dying_ticks = dying
             delay(self.player, ticks)
-            self.assertEqual(self.click((3, 385)), [])
-            self.assertEqual(self.inv[3], (385, 1))
+            self.assertEqual(self.click((2, 385), (3, 3012)), [])
+            self.assertEqual(self.inv[2:4], [(385, 1), (3012, 1)])
+        delay(self.player, 0)
+        self.click((3, 3012))
+        self.assertEqual(self.inv[3], (3014, 1))
 
     def test_combo_uses_separate_clocks_and_recent_combat_delay(self):
         self.player.combat.last_combat = 99
@@ -201,3 +208,87 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv[0], (6305, 3))
         self.assertIsNone(self.inv[3])
         self.assertEqual(packets[3:-1], [self.update(0, 3)])
+
+    def test_energy_potion_changes_only_the_clicked_dose_before_feedback(self):
+        self.inv[0], self.inv[3] = (3012, 1), (3008, 1)
+        self.player.combat.action_delay = 105
+        self.player.interaction = SimpleNamespace(action_state=object())
+        observed = []
+        self.player.packet_writer.send_raw.side_effect = lambda *_, **kwargs: observed.append(self.inv[3])
+        for tick, item, result, energy, message in (
+            (100, 3008, 3010, 60, "You have 3 doses of potion left."),
+            (103, 3010, 3012, 70, "You have 2 doses of potion left."),
+            (106, 3012, 3014, 80, "You have 1 dose of potion left."),
+            (109, 3014, 229, 90, "You have finished your potion."),
+        ):
+            self.server.tick = tick
+            observed.clear()
+            packets = self.click((3, item), (3, item), (0, 3012))
+            self.assertEqual(self.inv[0], (3012, 1))
+            self.assertEqual(self.inv[3], (result, 1))
+            self.assertIsNone(self.player.interaction)
+            self.assertEqual(self.player.run_energy, energy)
+            self.assertEqual(self.player.potion_delay_until, tick + 3)
+            self.assertEqual(self.player.combat.action_delay, 105)
+            self.assertEqual(self.player.player_info_state.pending_seq, (829, 0))
+            self.assertEqual(packets, [
+                effect_codecs.synth_sound(2401),
+                social_codecs.game_message("You drink some of your energy potion."),
+                social_codecs.game_message(message),
+                self.update(3),
+                player_codecs.run_energy(energy * 100),
+            ])
+            self.assertEqual(observed[0], (result, 1))
+            self.server.tick += 2
+            self.assertEqual(self.click((0, 3012)), [])
+
+    def test_invalid_or_stale_doses_cannot_overwrite_the_slot(self):
+        for entry in (None, (385, 1), (3012, 0), (3012, 2)):
+            with self.subTest(entry=entry):
+                self.inv[3] = entry
+                self.assertEqual(self.click((3, 3012), (28, 3012)), [])
+                self.assertEqual(self.inv[3], entry)
+                self.assertEqual(self.player.run_energy, 50)
+                self.assertIsNone(self.player.player_info_state.pending_seq)
+                self.assertEqual(getattr(self.player, "potion_delay_until", 0), 0)
+
+    def test_final_dose_with_no_container_rejects_invalid_stacks(self):
+        self.inv[3] = (27341, 2)
+        with patch.dict(GATES, toa=lambda player: True):
+            self.assertEqual(self.click((3, 27341)), [])
+        self.assertEqual(self.inv[3], (27341, 2))
+        self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
+
+    def test_adrenaline_refusal_then_two_doses_without_a_vial(self):
+        self.inv[3] = (27339, 1)
+        with patch.dict(GATES, toa=lambda player: False):
+            self.assertEqual(self.click((3, 27339)), [
+                social_codecs.game_message("You can only consume this within the Tombs of Amascut."),
+            ])
+        self.assertEqual(self.inv[3], (27339, 1))
+        self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
+        with patch.dict(GATES, toa=lambda player: True):
+            for item, result in ((27339, (27341, 1)), (27341, None)):
+                packets = self.click((3, item), (3, item))
+                self.assertEqual(self.inv[3], result)
+                self.assertEqual(packets[3:], [self.update(3)])
+                self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
+                self.server.tick += 3
+
+    def test_guthix_rest_returns_a_cup_and_keeps_its_custom_messages(self):
+        self.player.varps.get_varp.return_value = 0
+        self.inv[3] = (4421, 1)
+        for item, result, message in (
+            (4421, 4423, "The potion restores some energy."),
+            (4423, 1980, "You have finished your potion."),
+        ):
+            packets = self.click((3, item))
+            self.assertEqual(self.inv[3], (result, 1))
+            self.assertEqual(packets[1:4], [
+                social_codecs.game_message("You drink the herbal tea."),
+                social_codecs.game_message(message),
+                self.update(3),
+            ])
+            self.server.tick += 3
+        self.assertEqual(self.player.run_energy, 60)
+        self.assertEqual(self.player.hp, 30)

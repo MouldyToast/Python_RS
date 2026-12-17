@@ -6,6 +6,7 @@ __all__ = ["ConsumablesPlugin", "GATES", "register_gate",
 import logging
 import math
 import random
+from functools import partial
 
 from api.config import refs
 from api.script.script_dsl import on_op_held
@@ -56,9 +57,6 @@ SALT_REAPPLY_INTERVAL = 25
 
 DEFAULT_EAT_START = "You eat the %s."
 DEFAULT_EAT_END = "It heals some health."
-DEFAULT_DRINK_START = "You drink some of your %s."
-DEFAULT_DRINK_END = "You have %d dose%s of potion left."
-DEFAULT_DRINK_EMPTY = "You have finished your potion."
 
 CONSUME_VERBS = {"eat", "drink", "apply", "crush", "crack"}
 
@@ -521,16 +519,14 @@ class ConsumablesPlugin(PluginScript):
             register(obj_id, self._eat)
         for obj_id in INEDIBLE_FOODS:
             register(obj_id, self._deny)
-        self.potion_by_id = {}
         for potion in POTIONS:
-            for obj_id in potion.ids:
-                self.potion_by_id[obj_id] = potion
-                register(obj_id, self._drink)
+            for doses_left, obj_id in enumerate(potion.ids):
+                register(obj_id, partial(self._drink, potion, doses_left))
 
         bus.subscribe_unbound("player_tick", self._tick)
         logger.info(f"consumables: {len(FOODS)} foods, "
                     f"{len(INEDIBLE_FOODS)} inedible, {len(POTIONS)} "
-                    f"potion chains ({len(self.potion_by_id)} dose ids); "
+                    f"potion chains; "
                     f"{nonstandard} routed off op1")
         if skipped:
             logger.warning(f"consumables: {len(skipped)} obj(s) have no "
@@ -538,19 +534,35 @@ class ConsumablesPlugin(PluginScript):
                            f"registered: {sorted(skipped)}")
 
     @staticmethod
-    def _valid_slot(session, slot, obj_id):
+    def _consumable_inventory(session, slot, obj_id, gate):
+        combat = session.combat
+        if combat is None or combat.dying_ticks >= 0 or session.hp <= 0 or is_delayed(session):
+            return None
+
         inv = _get_inv(session)
         if not 0 <= slot < len(inv):
             return None
-        entry = inv[slot]
-        if entry is None or entry[0] != obj_id or entry[1] <= 0:
+        item = inv[slot]
+        if item is None or item[0] != obj_id or item[1] <= 0:
+            return None
+        if not _gate_ok(session, gate) or inv[slot] != item:
             return None
         return inv
 
-    @staticmethod
-    def _alive(session):
-        combat = getattr(session, "combat", None)
-        return combat is not None and combat.dying_ticks < 0 and session.hp > 0
+    def _consume_slot(self, inv, slot, obj_id, leftover):
+        if leftover is None:
+            if inv[slot][1] > 1 and obj_id not in _stackable_ids(self.server):
+                return False
+            return inv_remove(inv, obj_id, slot=slot) == 1
+
+        if inv[slot] != (obj_id, 1):
+            return False
+        if leftover in _stackable_ids(self.server):
+            inv[slot] = None
+            inv_add(inv, self.server, leftover)
+        else:
+            inv[slot] = (leftover, 1)
+        return True
 
     @staticmethod
     def _push_action_delay(session, tick, delay):
@@ -563,11 +575,9 @@ class ConsumablesPlugin(PluginScript):
         mes(session, msg)
 
     def _eat(self, session, slot, obj_id, **_):
-        if not self._alive(session) or is_delayed(session):
-            return
         food = FOODS[obj_id]
-        inv = self._valid_slot(session, slot, obj_id)
-        if inv is None or not _gate_ok(session, food.gate):
+        inv = self._consumable_inventory(session, slot, obj_id, food.gate)
+        if inv is None:
             return
 
         tick = self.server.tick
@@ -578,18 +588,8 @@ class ConsumablesPlugin(PluginScript):
               or getattr(session, "potion_delay_until", 0) > tick):
             return
 
-        leftover = food.leftover
-        if leftover is None:
-            if not inv_remove(inv, obj_id, slot=slot):
-                return
-        elif inv[slot] != (obj_id, 1):
+        if not self._consume_slot(inv, slot, obj_id, food.leftover):
             return
-        elif leftover in _stackable_ids(self.server):
-            inv[slot] = None
-            inv_add(inv, self.server, leftover)
-        else:
-            inv[slot] = (leftover, 1)
-
         self._food_feedback(session, obj_id, food)
         inv_send(session, inv)
 
@@ -629,66 +629,45 @@ class ConsumablesPlugin(PluginScript):
         if end:
             mes(session, end)
 
-    @staticmethod
-    def _potion_display_name(raw_name):
-        n = raw_name.lower()
-        for ch in "()1234":
-            n = n.replace(ch, "")
-        return n.replace(" potion", "").strip() + " potion"
-
-    def _drink(self, session, slot=-1, obj_id=-1, **_):
-        tick = self.server.tick
-        pdef = self.potion_by_id.get(obj_id)
-        if pdef is None or not self._alive(session):
-            return
-        inv = self._valid_slot(session, slot, obj_id)
+    def _drink(self, potion, doses_left, session, slot, obj_id, **_):
+        inv = self._consumable_inventory(session, slot, obj_id, potion.gate)
         if inv is None:
             return
-        if not _gate_ok(session, pdef.gate):
-            return
+        tick = self.server.tick
         if getattr(session, "potion_delay_until", 0) > tick:
             return
 
-        name = self._potion_display_name(self.server.entity_defs.objs[obj_id].name)
-        _play_player_anim(session, session.combat, EAT_ANIM,
-                          ANIM_PRIO_ATTACK)
-        _synth_sound(session, DRINK_SOUND)
-        start = DEFAULT_DRINK_START if pdef.start == DEFAULT else pdef.start
-        if start:
-            mes(session, start % name if "%s" in start else start)
-
-        dose_index = pdef.ids.index(obj_id)    # == doses left after sip
-        doses_left = dose_index
-        if doses_left == 0:
-            empty = DEFAULT_DRINK_EMPTY if pdef.empty == DEFAULT \
-                else pdef.empty
-            if empty:
-                mes(session, empty)
-        else:
-            end = DEFAULT_DRINK_END if pdef.end == DEFAULT else pdef.end
-            if end:
-                mes(session, end % (doses_left,
-                                    "" if doses_left == 1 else "s")
-                    if "%d" in end else end)
-
-        if dose_index > 0:
-            inv[slot] = (pdef.ids[dose_index - 1], 1)
-        elif pdef.vial is not None:
-            inv[slot] = (pdef.vial, 1)
-        else:
-            inv[slot] = None
+        leftover = potion.ids[doses_left - 1] if doses_left else potion.vial
+        if not self._consume_slot(inv, slot, obj_id, leftover):
+            return
+        self._drink_feedback(session, obj_id, potion, doses_left)
         inv_send(session, inv)
 
         session.potion_delay_until = tick + POTION_DELAY
         if POTION_PUSHES_ACTION_DELAY:
             self._push_action_delay(session, tick, POTION_DELAY)
-        if pdef.effect:
-            EFFECTS[pdef.effect](session, tick)
-        if pdef.boosts:
-            _apply_boosts(session, pdef.boosts)
-        logger.debug(f"[{session.username}] drank {pdef.key} "
-                     f"({doses_left} doses left)")
+        if potion.effect:
+            EFFECTS[potion.effect](session, tick)
+        if potion.boosts:
+            _apply_boosts(session, potion.boosts)
+        logger.debug("[%s] drank %s (%s doses left)", session.username, potion.key, doses_left)
 
+    def _drink_feedback(self, session, obj_id, potion, doses_left):
+        _play_player_anim(session, session.combat, EAT_ANIM, ANIM_PRIO_ATTACK)
+        _synth_sound(session, DRINK_SOUND)
+        start = potion.start
+        if start:
+            if "%s" in start:
+                name = self.server.entity_defs.objs[obj_id].name.lower().partition("(")[0].strip()
+                start = start % (name.removesuffix(" potion") + " potion")
+            mes(session, start)
+
+        end = potion.end if doses_left else potion.empty
+        if end == DEFAULT:
+            unit = "dose" if doses_left == 1 else "doses"
+            end = f"You have {doses_left} {unit} of potion left."
+        if end:
+            mes(session, end)
 
     def _tick(self, session=None, tick=0, **_):
         if session is None or getattr(session, "stats", None) is None:

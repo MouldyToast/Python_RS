@@ -38,18 +38,15 @@ class FoodDef:
 
 @dataclass(frozen=True)
 class PotionDef:
-    """One drinkable chain. Zenyte Potion enum entry -> data row.
-    ids ascend by dose: (1-dose, 2-dose, 3-dose, 4-dose) — NR order."""
     key: str
-    ids: tuple
+    ids: tuple[int, ...]  # One dose first, full container last.
     boosts: tuple = ()
-    effect: str = None
-    gate: str = None
-    start: str = DEFAULT      # default "You drink some of your %s."
-    end: str = DEFAULT        # default "You have %d dose%s of potion left."
-    empty: str = DEFAULT      # default "You have finished your potion."
-    vial: int = 229           # leftover after the last dose; None = the
-                              # TOA chain style (last dose leaves nothing)
+    effect: str | None = None
+    gate: str | None = None
+    start: str | None = "You drink some of your %s."
+    end: str | None = DEFAULT
+    empty: str | None = "You have finished your potion."
+    vial: int | None = 229
 
 
 F = FoodDef
@@ -403,22 +400,14 @@ INEDIBLE_FOODS = {
     21293: "Removing the eel from the lava has caused it to harden. You don't want to test your teeth against one of these.",  # INFERNAL_EEL
 }
 
-# ---------------------------------------------------------------------------
-# Potions — Potion.java, in-scope set (skipped: DivinePotion.kt,
-# GourdPotion/Ale/KegAle/BarbarianMix/Drink — follow-up wave; EGNIOL —
-# needs the Gauntlet).
-# ---------------------------------------------------------------------------
-
 P, B, R, D = PotionDef, "boost", "restore", "debuff"
-_5CMB = (ATT, STR, DEF, MAG, RNG)      # the 5 overload/salt skills
 _FOUL = "You drink some of the foul liquid."
 _TANGY = "You drink some of your %s. It's a little tangy."
-_NMZ_OVL = "You can only sip an overload while in the Nightmare zone."
-_NMZ_POT = "You can only sip the potion while in the Nightmare zone."
 
-# restore-all helper (Skills.getAllSkillsExcluding ports)
+
 def _restore_all(perc, amt, *exclude):
     return tuple((R, s, perc, amt) for s in range(23) if s not in exclude)
+
 
 POTIONS = (
     P("strength", (119, 117, 115, 113), ((B, STR, 0.10, 3),)),
@@ -429,14 +418,12 @@ POTIONS = (
     P("super_strength", (161, 159, 157, 2440), ((B, STR, 0.15, 5),)),
     P("super_defence", (167, 165, 163, 2442), ((B, DEF, 0.15, 5),)),
     P("ranging", (173, 171, 169, 2444), ((B, RNG, 0.10, 4),)),
-    # Zamorak brew: boosts + 12%-of-current-hp self hit
     P("zamorak_brew", (193, 191, 189, 2450),
       ((B, ATT, 0.20, 2), (B, STR, 0.12, 2), (D, DEF, 0.10, 2),
        (R, PRAY, 0.10, 0)),
       effect="zamorak_damage", start=_FOUL),
     P("agility", (3038, 3036, 3034, 3032), ((B, AGI, 0, 3),)),
     P("magic", (3046, 3044, 3042, 3040), ((B, MAG, 0, 4),)),
-    # Saradomin brew: hp/def up, everything offensive down
     P("saradomin_brew", (6691, 6689, 6687, 6685),
       ((B, HP, 0.15, 2), (B, DEF, 0.20, 2), (D, STR, 0.10, 2),
        (D, ATT, 0.10, 2), (D, MAG, 0.10, 2), (D, RNG, 0.10, 2)),
@@ -489,20 +476,14 @@ POTIONS = (
       _restore_all(0.25, 8, HP), effect="sanfew",
       start="You drink some of your Sanfew serum."),
     P("overload", (11733, 11732, 11731, 11730), gate="nmz_overload"),
-    # Guthix rest: tea cup chain, +5 hp boost, +5 run, eases toxins
     P("guthix_rest", (4423, 4421, 4419, 4417), ((B, HP, 0, 5),),
       effect="guthix_rest", vial=1980,
       start="You drink the herbal tea.",
-      end="The potion restores some energy.",
-      empty="You have finished your potion."),
+      end="The potion restores some energy."),
     P("absorption", (11737, 11736, 11735, 11734), gate="nmz_potion"),
-    # Forgotten brew — NR Boost(MAGIC, 0.08F, 30): the 30 looks like a
-    # 10x typo (wiki: 3 + 8%). Ported as 3.
     P("forgotten_brew", (27638, 27635, 27632, 27629),
       ((R, PRAY, 0.25, 8), (B, MAG, 0.08, 3), (D, STR, 0.10, 2),
        (D, ATT, 0.10, 2), (D, DEF, 0.10, 2))),
-    # --- TOA supplies: 2-4 dose chains that end with NOTHING (vial=None),
-    #     gated on GATES["toa"] (deny until the ToA module registers it)
     P("toa_nectar", (27321, 27319, 27317, 27315),
       ((B, HP, 0.15, 3), (D, DEF, 0.05, 5), (D, STR, 0.05, 5),
        (D, ATT, 0.05, 5), (D, MAG, 0.05, 5), (D, RNG, 0.05, 5)),
@@ -526,7 +507,6 @@ POTIONS = (
       gate="toa", vial=None,
       start="You drink some of the potion, reducing the energy cost of"
             " your special attacks."),
-    # Blighted super restore: wilderness-gated, prayer-scaled restore
     P("blighted_super_restore", (24605, 24603, 24601, 24598),
       effect="blighted_super_restore", gate="wilderness"),
 )
