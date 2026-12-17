@@ -8,8 +8,11 @@ from unittest.mock import Mock, patch
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.account.saver.account_saving_service import AccountSavingService
+from api.bosses.runtime.effect_interpreter import EffectInterpreter, NpcRoll
+from api.bosses.spec.effect import Hit
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.combat.combat_commons.types import CombatState
+from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
@@ -130,6 +133,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         store = VarbitStore()
         store.defs.update({
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
+            12136: (2972, 0, 1), 12142: (2974, 18, 31), 12293: (2972, 10, 10),
             12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
@@ -183,7 +187,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
-                                   (182, self.offering_player), (183, self.offering_player),
+                                   (179, self.ward_player), (182, self.offering_player), (183, self.offering_player),
                                    (184, self.degrime_player), (185, self.veil_player)):
             with self.subTest(child=child):
                 caster = make_caster()
@@ -673,6 +677,140 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:4] = [(557, 10), (554, 10), (564, 10), None]
         return player
 
+    def ward_player(self, level=80):
+        player = self.veil_player(level)
+        _get_inv(player)[:3] = [(566, 8), (561, 4), (564, 2)]
+        return player
+
+    def test_ward_cleanses_incoming_corruption_and_keeps_the_primed_spell(self):
+        player = self.ward_player()
+        self.assertEqual(self.spells.get_obj_spell(20763).component, 218 << 16 | 179)
+        player.varps.set_varbit(12136, 2)
+        player.varps.set_varp(2974, (3 << 18) | (1 << 4) | 2)
+        player.varps.flush_changed()
+        self.cast(player, 179)
+        self.cast(player, 179)
+        inv = _get_inv(player)
+        self.assertEqual(inv[:3], [(566, 4), (561, 2), (564, 1)])
+        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
+        self.assertEqual(player.varps.get_varp(2974), 0)
+        self.assertEqual(player.varps.get_varbit(12136), 2)
+        self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            player_codecs.update_stat(STAT_MAGIC, 80, xp_for_level(80) + 83),
+            effect_codecs.player_spot(1, 1851, 0, 0, 0),
+            effect_codecs.synth_sound(5044),
+            social_codecs.game_message("<col=3366ff>Your defence against Arceuus magic has been strengthened.</col>"),
+            social_codecs.game_message("Your ward cleanses you of corruption."),
+            encode_varp(2974, 0, "")[:2],
+            encode_varp(2972, 1026, "")[:2],
+            encode_varp(3079, 100, "")[:2],
+            script_codecs.run_client_script(5931, 3126, 100),
+            script_codecs.run_client_script(5931, 3125, 100),
+        ])
+
+    def test_ward_refresh_replaces_expiry_only_after_payment(self):
+        for paid in (False, True):
+            with self.subTest(paid=paid):
+                player = self.ward_player()
+                start = self.server.tick
+                self.cast(player, 179)
+                self.server.tick += 49
+                action = player.interaction = object()
+                self.cast(player, 179)
+                self.assertIs(player.interaction, action)
+                self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                 social_codecs.game_message("You can only cast Ward of Arceuus every 30 seconds."))
+                self.tick(player)
+                if not paid:
+                    _get_inv(player)[2] = None
+                self.cast(player, 179)
+                self.tick(player)
+                self.assertEqual(player.varps.get_varbit(12293), int(paid))
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(80) + (166 if paid else 83)) * 100)
+                self.assertEqual(_get_inv(player)[0], None if paid else (566, 4))
+                fade = social_codecs.game_message("<col=3366ff>Your Ward of Arceuus has expired.</col>")
+                self.server.tick = start + 80
+                self.tick(player)
+                if paid:
+                    self.assertNotEqual(player.packet_writer.send_raw.call_args.args, fade)
+                else:
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args, fade)
+                self.server.tick = start + 100
+                self.tick(player)
+                self.assertEqual(player.varps.get_varbit(12293), 0)
+                self.server.tick = start + 130
+                self.tick(player)
+                self.tick(player)
+                self.assertEqual(sum(c.args == fade for c in player.packet_writer.send_raw.call_args_list), 1)
+
+    def test_ward_uses_current_magic_after_xp_for_protection_and_display(self):
+        for base, current, advance in ((73, 80, 0), (80, 73, 0), (73, 73, 1)):
+            with self.subTest(base=base, current=current):
+                player = self.ward_player(base)
+                player.stats[STAT_MAGIC][0] = current
+                if advance:
+                    player.stats[STAT_MAGIC][1] = xp_for_level(base + 1) * 100 - 1
+                start = self.server.tick
+                self.cast(player, 179)
+                self.assertIn(script_codecs.run_client_script(5931, 3126, start + current - base),
+                              [c.args for c in player.packet_writer.send_raw.call_args_list])
+                player.stats[STAT_MAGIC][0] = 1
+                self.server.tick = start + current + advance - 1
+                self.tick(player)
+                player.packet_writer.reset_mock()
+                self.tick(player)
+                self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+                    script_codecs.run_client_script(5931, 3126, 0),
+                    social_codecs.game_message("<col=3366ff>Your Ward of Arceuus has expired.</col>"),
+                ])
+
+    def test_ward_drained_at_startup_sends_positive_client_start_times(self):
+        self.server.tick = 1
+        player = self.ward_player(80)
+        player.stats[STAT_MAGIC][0] = 73
+        self.cast(player, 179)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list[-3:]], [
+            encode_varp(3079, 8, "")[:2],
+            script_codecs.run_client_script(5931, 3126, 1),
+            script_codecs.run_client_script(5931, 3125, 8),
+        ])
+
+    def test_ward_reduces_only_demon_max_hits_at_attack_time(self):
+        player = self.ward_player()
+        self.cast(player, 179)
+        player.varps.store.defs.update({
+            4104: (83, 0, 0), 4107: (83, 3, 3), 4113: (83, 9, 9), 4123: (83, 19, 19),
+            4125: (83, 21, 21), 4127: (83, 23, 23), 5464: (83, 24, 24), 4128: (83, 25, 25),
+            4129: (83, 26, 26), 5465: (83, 27, 27),
+        })
+        equipment = Mock()
+        equipment.stance_type_style.return_value = (None, "accurate")
+        npc = Npc(1, 2005, self.defs.npcs[2005], player.cur_x + 1, player.cur_z, player.cur_level)
+        stats = SimpleNamespace(attackrate=4, attack_anim=64, attack_sound=None, attack_type="slash",
+                                attack=81, strength=181, magic=181, ranged=181, anim_source="npcs.toml",
+                                attack_melee=0, attack_magic=0, attack_ranged=0,
+                                melee_strength=0, magic_strength=0, ranged_strength=0)
+        with (
+            patch("api.combat.combat_scripts.combat_nvp.encounter_registry.lookup", return_value=None),
+            patch("random.random", return_value=0),
+            patch("random.randint", return_value=12) as roll,
+        ):
+            for style in ("melee", "ranged", "magic"):
+                stats.attack_style = style
+                for tick, demon, expected in ((100, 1, 18), (179, 1, 18), (180, 1, 19), (110, 0, 19)):
+                    with self.subTest(style=style, tick=tick, demon=demon), patch.dict(
+                            npc.defn.params, {"param_65432": str(demon)}):
+                        effect = EffectInterpreter(equipment, player, player.combat, npc, stats, None,
+                                                   SimpleNamespace(last_ability_name=style), tick)
+                        effect.run(Hit(NpcRoll(), style))
+                        roll.assert_called_with(0, expected)
+                        self.assertEqual(player.combat.incoming_hits.pop().damage, 12)
+                        _npc_swing(equipment, player, player.combat, npc, stats, tick)
+                        roll.assert_called_with(0, expected)
+                        self.assertEqual(player.combat.incoming_hits.pop().damage, 12)
+
     def test_shadow_veil_pays_once_and_refreshes_on_the_cooldown_boundary(self):
         player = self.veil_player()
         self.assertEqual(self.spells.get_obj_spell(15344).component, 218 << 16 | 185)
@@ -751,16 +889,21 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.tick(player)
         self.assertEqual(player.varps.get_varbit(12414), 0)
 
-    def test_shadow_veil_refusals_leave_both_timers_off(self):
+    def test_ward_and_shadow_veil_refusals_leave_timers_off(self):
+        for child, make_player, minimum in ((179, self.ward_player, 73), (185, self.veil_player, 47)):
+            with self.subTest(child=child):
+                self.check_buff_refusals(child, make_player, minimum)
+
+    def check_buff_refusals(self, child, make_player, minimum):
         for reason in ("op", "slot", "book", "level", "runes", "delay", "busy", "dying", "dead"):
             with self.subTest(reason=reason):
-                player = self.veil_player()
+                player = make_player()
                 if reason == "book":
                     player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
                 elif reason == "level":
-                    player.stats[STAT_MAGIC][0] = 46
+                    player.stats[STAT_MAGIC][0] = minimum - 1
                 elif reason == "runes":
-                    _get_inv(player)[2] = (564, 4)
+                    _get_inv(player)[2] = None
                 elif reason == "delay":
                     delay(player, 1)
                 elif reason == "busy":
@@ -769,18 +912,25 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     player.combat.dying_ticks = 0
                 elif reason == "dead":
                     player.hp = 0
+                xp = player.stats[STAT_MAGIC][1]
                 before = list(_get_inv(player))
-                self.cast(player, 185, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.cast(player, child, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
                 self.assertEqual(list(_get_inv(player)), before)
-                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(60) * 100)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp)
                 self.assertEqual(player.varps.get_varbit(12414), 0)
                 self.assertEqual(player.varps.get_varbit(12291), 0)
+                self.assertEqual(player.varps.get_varbit(12293), 0)
+                self.assertEqual(player.combat.ward_of_arceuus_until, 0)
 
-    def test_shadow_veil_logout_and_login_clear_only_the_transient_bits(self):
+    def test_ward_and_shadow_veil_logout_and_login_clear_only_the_transient_bits(self):
         player = self.veil_player()
         player.varps.set_varp(1042, 2)
         player.varps.set_varp(2972, 1)
         self.cast(player, 185)
+        self.server.tick += 3
+        _get_inv(player)[:3] = [(566, 4), (561, 2), (564, 1)]
+        player.stats[STAT_MAGIC][0] = 73
+        self.cast(player, 179)
         repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
         logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
         logout.queue_logout(player)
@@ -788,7 +938,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         restored = self.veil_player()
         AccountLoader(repo).apply_varps(restored, repo.load(player.username))
         self.assertEqual(restored.varps.get_varp(1042), 2 | (1 << 22))
-        self.assertEqual(restored.varps.get_varp(2972), 257)
+        self.assertEqual(restored.varps.get_varp(2972), 1281)
         self.bus.publish_unbound("session_engine_login", session=restored)
         self.assertEqual(restored.varps.get_varp(1042), 2)
         self.assertEqual(restored.varps.get_varp(2972), 1)

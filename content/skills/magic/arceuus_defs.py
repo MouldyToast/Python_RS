@@ -61,7 +61,14 @@ SHADOW_VEIL_GFX = 1881
 SHADOW_VEIL_SOUND = 5032
 SHADOW_VEIL_ACTIVE_BUFF = 3122
 SHADOW_VEIL_COOLDOWN_BUFF = 3121
-SHADOW_VEIL_COOLDOWN_TICKS = 50
+
+WARD_ANIM = 8970
+WARD_GFX = 1851
+WARD_SOUND = 5044
+WARD_ACTIVE_BUFF = 3126
+WARD_COOLDOWN_BUFF = 3125
+
+BUFF_COOLDOWN_TICKS = 50
 
 # ── Dark Lure ─────────────────────────────────────────────────────
 # Cast on NPC to force aggro. This is a combat spell effect, not a
@@ -75,15 +82,6 @@ DARK_LURE_COOLDOWN_VARBIT = refs.varbits.arceuus_dark_lure_cooldown
 # spells against the target. Duration = caster's Magic level ticks.
 # Already registered as a combat spell via the allspells fix.
 # DEFERRED to M7 (combat spell effect integration).
-
-# ── Ward of Arceuus ──────────────────────────────────────────────
-# Self-cast defensive buff against arceuus magic. Duration = Magic
-# level ticks. 51-tick cooldown. Varbit 12293.
-WARD_ANIM = 8970                 # human_cast_selfimbue
-WARD_GFX = 1851                  # ward_of_arceuus_cast_spotanim
-WARD_SOUND = 5044
-WARD_COOLDOWN_VARBIT = refs.varbits.arceuus_ward_cooldown     # arceuus_ward_cooldown
-WARD_COOLDOWN_TICKS = 51
 
 # ── Lesser Corruption ─────────────────────────────────────────────
 # Self-cast combat buff: 33% chance next hit applies corruption

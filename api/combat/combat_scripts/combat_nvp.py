@@ -1,20 +1,3 @@
-"""
-combat_nvp.py — NPC-vs-player combat loop.
-
-Methods extracted from CombatSystem Phase 2b: _process_retaliates,
-_process_player_retaliate, _npc_engage, _npc_disengage,
-_npc_start_escape, _npc_combat_tick, _npc_chase_step,
-_npc_escape_step, _npc_swing, _npc_swing_projectile,
-_player_block_anim.
-
-Player hit landing, player death, and regen moved out at the combat
-decomposition (2026-08-07): api/combat/hit/player_hit_processor.py,
-api/combat/death/player_death.py, api/stats/player_regen.py.
-
-`self` is dropped; each function takes the instance attrs it needs
-(server, equipment, npc_combat) as explicit parameters.
-"""
-
 __all__ = [
     "_npc_chase_step",
     "_npc_combat_tick",
@@ -65,8 +48,8 @@ from engine.game.proj_types import (
     SPOT_WINDSTRIKE_TRAVEL,
 )
 from api.combat.combat_formulas.combat_formulas import (
-    hit_chance, npc_attack_roll,
-    npc_max_hit, player_defence_roll, player_magic_defence_roll,
+    hit_chance, npc_attack_roll, npc_max_hit, player_defence_roll,
+    player_magic_defence_roll, roll_npc_damage,
 )
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
@@ -518,32 +501,13 @@ def _npc_escape_step(server, session, st, npc, tick):
             _npc_disengage(st, npc)
 
 
-# ------------------------------------------------------------------
-# NPC melee swing
-# ------------------------------------------------------------------
-
 def _npc_swing(equipment, session, st, npc, defs, tick):
-    """rsmod NvPCombat.attackMelee: reset the timer to attackRate,
-    play the NPC attack anim + send the attack sound to the target,
-    roll accuracy (npc attack vs the player's defence for the NPC's
-    attack_type, with the player's OWN stance supplying the
-    defensive style bonus), roll 0..maxHit, queue the 1-tick hit,
-    and play the player's defend anim NOW (combatPlayDefendAnim at
-    swing time — the splat follows when the hit lands)."""
-    # Sitting 4 — registry-first hook (v3.1 deterministic routing):
-    # an NPC type registered by the content loader ALWAYS swings
-    # through the spec interpreter; everything upstream (engage,
-    # chase, reach, the action_delay gate) stays legacy. Mirrors
-    # OpenRune BossPluginScript.register -> encounterRegistry.
     entry = encounter_registry.lookup(npc.type_id)
     if entry is not None:
         from api.bosses.runtime.boss_combat import npc_swing_spec
         npc_swing_spec(equipment, session, st, npc, defs, tick, entry)
         return
     if defs.attack_style in ("ranged", "magic"):
-        # Session C: non-melee styles route to the projectile swing
-        # (the Session B crush-coercion log is gone — this IS the
-        # routing it was a placeholder for).
         _npc_swing_projectile(equipment, session, st, npc, defs, tick)
         return
     npc.action_delay = tick + defs.attackrate
@@ -552,8 +516,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
 
     atype = defs.attack_type
     if atype not in ("stab", "slash", "crush"):
-        atype = "crush"     # defensive only — toml values are
-                            # Stab/Slash/Crush, default is crush
+        atype = "crush"
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
     com_mode = session.varps.get_varp(43)
@@ -570,54 +533,26 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
         defence_prayer_pct(session))
     max_hit = npc_max_hit(npc_effective_level(npc, defs, "strength"),
                           defs.melee_strength)
-    if random.random() < hit_chance(atk_roll, def_roll):
-        damage = random.randint(0, max_hit)
-    else:
-        damage = 0
-    # R3 — OpenRune NvPCombat.setAttackVars (before retaliate queue)
+    chance = hit_chance(atk_roll, def_roll)
+    damage = roll_npc_damage(npc, st, tick, chance, max_hit)
     npc.last_attack = tick
     npc.attacking_player = session.player_index
     st.last_combat = tick
     st.aggressive_npc_index = npc.index
-    # rsmod NvPCombat: retaliation must be queued BEFORE the hit
     st.player_retaliate_queue.append([npc.index, tick + 1])
     st.incoming_hits.append(IncomingHit(
         source_index=npc.index, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
-    _play_player_anim(session, st,
-                           _player_block_anim(equipment, session),
-                           ANIM_PRIO_DEFEND)
+    _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND)
     logger.info(f"[{session.username}] {npc.name} swings ({atype}) "
                 f"vs def/{style}: atk={atk_roll} def={def_roll} "
-                f"p={hit_chance(atk_roll, def_roll):.3f} "
-                f"max={max_hit} dmg={damage}")
+                f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
 
-
-# ------------------------------------------------------------------
-# NPC ranged/magic swing (projectile)
-# ------------------------------------------------------------------
 
 def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
-    """Ranged/magic NPC swing (Session C, build-past-rsmod: formulas
-    from rsmod NvPRangedAccuracy / NvPMagicAccuracy / NvPRangedMaxHit
-    / NvPMagicMaxHit; FX choreography from ElementalSpells.kt +
-    PlayerAttackManager.queueRangedHit). At the swing: cast anim +
-    launch spotanim + cast sound, projectile packet, rolls, the hit
-    queued with the DISTANCE-DELAYED tick count (1 + endTime // 30 —
-    ProjAnim.kt:34), the player's defend anim scheduled at the
-    projectile's arrival (queueMagicHit doc: clientDelay 'determines
-    when the target's block animation should play'), and the impact
-    (or failedspell splash) spotanim + hit sound at that same
-    clientDelay."""
     npc.action_delay = tick + defs.attackrate
     magic = defs.attack_style == "magic"
 
-    # Cast presentation. Hand-verified anims (rsmod-toml, whether
-    # baked into the DB entry or read from the local toml) win;
-    # otherwise magic casters use human_caststrike — both the
-    # seq-prefix fallback AND the DB's keyword scoring resolve
-    # punch-type anims for humanoid casters (the Wizard's DB match
-    # is human_attack_salamander), wrong for a spell.
     cast_anim = defs.attack_anim
     if magic and defs.anim_source not in ("rsmod-toml", "npcs.toml"):
         cast_anim = SEQ_HUMAN_CASTSTRIKE
@@ -651,10 +586,6 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     )
     _broadcast_proj_anim(session, projectile)
 
-    # Rolls — same InternalNpcAccuracy / InternalNpcMaxHits shapes
-    # as melee, with the style's level + bonus; the player's defence
-    # differs per style (ranged: plain defence roll vs worn
-    # defence_ranged; magic: the 70/30 blend vs worn defence_magic).
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
     com_mode = session.varps.get_varp(43)
@@ -680,29 +611,19 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
             defence_prayer_pct(session))
         max_hit = npc_max_hit(
             npc_effective_level(npc, defs, "ranged"), defs.ranged_strength)
-    if random.random() < hit_chance(atk_roll, def_roll):
-        damage = random.randint(0, max_hit)
-    else:
-        damage = 0
-    # R3 — OpenRune NvPCombat.setAttackVars (before retaliate queue)
+    chance = hit_chance(atk_roll, def_roll)
+    damage = roll_npc_damage(npc, st, tick, chance, max_hit)
     npc.last_attack = tick
     npc.attacking_player = session.player_index
     st.last_combat = tick
     st.aggressive_npc_index = npc.index
-    # rsmod NvPCombat: retaliation queued BEFORE the hit (delay=1
-    # for melee; for projectiles rsmod also uses delay=1 — the
-    # retaliate fires next tick, not at hit landing).
     st.player_retaliate_queue.append([npc.index, tick + 1])
     hit_type = HitType.MAGIC if magic else HitType.RANGED
     st.incoming_hits.append(IncomingHit(
         source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
 
-    # Arrival FX at clientDelay (= endTime): defend anim, impact or
-    # splash spotanim, hit or spellfail sound.
-    _play_player_anim(session, st,
-                           _player_block_anim(equipment, session),
-                           ANIM_PRIO_DEFEND, delay=end_time)
+    _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND, delay=end_time)
     if magic:
         if damage > 0:
             _send_player_spotanim(session, SPOT_WINDSTRIKE_IMPACT,
@@ -719,8 +640,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
                 f"({defs.attack_style}) dist={dist} "
                 f"endTime={end_time}cc hitDelay={hit_delay}t: "
                 f"atk={atk_roll} def={def_roll} "
-                f"p={hit_chance(atk_roll, def_roll):.3f} "
-                f"max={max_hit} dmg={damage}")
+                f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
 
 
 # ------------------------------------------------------------------

@@ -18,11 +18,14 @@ __all__ = [
     "player_magic_defence_roll",
     "player_ranged_attack_roll",
     "player_ranged_max_hit",
+    "roll_npc_damage",
 ]
 
 
 import math
+import random
 
+from api.combat.combat_formulas.combat_attributes import PARAM_DEMON
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER,
     STAT_RANGED, STAT_STRENGTH, base_level,
@@ -82,17 +85,17 @@ def npc_attack_roll(npc_attack_level, attack_bonus):
 
 
 def npc_max_hit(npc_strength_level, strength_bonus):
-    """rsmod NpcMeleeMaxHit: effective = level + 9; base damage exactly
-    like the player formula. NvPMeleeMaxHit then applies damage
-    reductions (elysian/dinh's/justiciar) which pass through unchanged
-    with none of that gear — so this base IS the NvP max hit here."""
     effective = npc_strength_level + NPC_STYLE_BONUS
     return (effective * (strength_bonus + 64) + 320) // 640
 
 
-# ===========================================================================
-# Player defence formulas (used by NvP swings)
-# ===========================================================================
+def roll_npc_damage(npc, combat, tick, chance, max_hit):
+    if random.random() >= chance:
+        return 0
+    if tick < combat.ward_of_arceuus_until and npc.defn is not None and npc.defn.param_int(PARAM_DEMON):
+        max_hit -= max_hit // 10
+    return random.randint(0, max_hit)
+
 
 def player_defence_roll(visible_defence, style, defence_bonus,
                         prayer_pct=100):

@@ -2519,17 +2519,21 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
-    def _cast_shadow_veil(self, session, spell, op):
+    def _begin_arceuus_buff(self, session, spell, op, cooldown):
         if not self._can_cast(session, op):
-            return
-        cooldown = refs.varbits.arceuus_shadow_veil_cooldown
+            return False
         if self._spell_ticks_left(session, cooldown):
-            mes(session, "You can only cast Shadow Veil every 30 seconds.")
-            return
+            mes(session, f"You can only cast {spell.name} every 30 seconds.")
+            return False
         if not self._begin_cast(session, spell):
-            return
+            return False
+        _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
+        return True
 
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+    def _cast_shadow_veil(self, session, spell, op):
+        cooldown = refs.varbits.arceuus_shadow_veil_cooldown
+        if not self._begin_arceuus_buff(session, spell, op, cooldown):
+            return
         _play_player_anim(session, session.combat, arceuus_defs.SHADOW_VEIL_ANIM, prio=0)
         _send_player_spotanim(session, arceuus_defs.SHADOW_VEIL_GFX)
         _synth_sound(session, arceuus_defs.SHADOW_VEIL_SOUND)
@@ -2537,37 +2541,30 @@ class MagicPlugin(PluginScript):
 
         duration = base_level(session.stats, STAT_MAGIC)
         self._start_spell_timer(session, refs.varbits.arceuus_shadow_veil_active, duration)
-        self._start_spell_timer(session, cooldown, arceuus_defs.SHADOW_VEIL_COOLDOWN_TICKS)
+        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.SHADOW_VEIL_ACTIVE_BUFF,
                           arceuus_defs.SHADOW_VEIL_COOLDOWN_BUFF)
         session.combat.action_delay = self.server.tick + 3
 
     def _cast_ward_of_arceuus(self, session, spell, op):
-        if op != 1:
+        cooldown = refs.varbits.arceuus_ward_cooldown
+        if not self._begin_arceuus_buff(session, spell, op, cooldown):
             return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.WARD_COOLDOWN_VARBIT):
-            mes(session, "You can only cast Ward of Arceuus every "
-                         "30 seconds.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        magic_lvl = session.stats[STAT_MAGIC][0]
-        session.ward_of_arceuus_until = tick + magic_lvl
-        self._start_spell_timer(session, ad.WARD_COOLDOWN_VARBIT, ad.WARD_COOLDOWN_TICKS)
-        _play_player_anim(session, st, ad.WARD_ANIM, prio=0)
-        _send_player_spotanim(session, ad.WARD_GFX)
-        _synth_sound(session, ad.WARD_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, "<col=3366ff>Your defence against Arceuus "
-                     "magic has been strengthened.</col>")
-        st.action_delay = tick + 3
+        _play_player_anim(session, session.combat, arceuus_defs.WARD_ANIM, prio=0)
+        _send_player_spotanim(session, arceuus_defs.WARD_GFX)
+        _synth_sound(session, arceuus_defs.WARD_SOUND)
+        mes(session, "<col=3366ff>Your defence against Arceuus magic has been strengthened.</col>")
+        if session.varps.get_varbit(refs.varbits.corruption_target_iterations):
+            session.varps.set_varp(refs.varps.corruption, 0)
+            mes(session, "Your ward cleanses you of corruption.")
+
+        duration = current_level(session, STAT_MAGIC)
+        session.combat.ward_of_arceuus_until = self.server.tick + duration
+        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
+        start_buff_timers(session, self.server.tick, arceuus_defs.WARD_ACTIVE_BUFF,
+                          arceuus_defs.WARD_COOLDOWN_BUFF,
+                          duration_adjustment=duration - base_level(session.stats, STAT_MAGIC))
+        session.combat.action_delay = self.server.tick + 3
 
     # ── Lesser Corruption ─────────────────────────────────────────
 
@@ -2661,6 +2658,7 @@ class MagicPlugin(PluginScript):
         st.action_delay = tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.arceuus_ward_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_offering_cooldown, 0)
@@ -2693,11 +2691,11 @@ class MagicPlugin(PluginScript):
                 run_client_script(session, refs.client_scripts.buff_bar_start, ad.SHADOW_VEIL_ACTIVE_BUFF, 0)
                 mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
 
-        ward_until = getattr(session, "ward_of_arceuus_until", 0)
+        ward_until = session.combat.ward_of_arceuus_until
         if ward_until and tick >= ward_until:
-            session.ward_of_arceuus_until = 0
-            mes(session, "<col=3366ff>Your Ward of Arceuus has "
-                         "expired.</col>")
+            session.combat.ward_of_arceuus_until = 0
+            run_client_script(session, refs.client_scripts.buff_bar_start, ad.WARD_ACTIVE_BUFF, 0)
+            mes(session, "<col=3366ff>Your Ward of Arceuus has expired.</col>")
 
         dc_until = getattr(session, "death_charge_until", 0)
         if dc_until and tick >= dc_until:

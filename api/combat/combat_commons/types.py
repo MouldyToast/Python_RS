@@ -214,18 +214,14 @@ class CombatState:
                                 # re-fires every 4, so it loops smoothly
                                 # instead of restarting each swing.
     pending_hits: list = field(default_factory=list)   # [PendingHit, ...]
-    # --- NvP (Session B) ---
     incoming_hits: list = field(default_factory=list)   # [IncomingHit, ...]
     engaged_npcs: set = field(default_factory=set)
-    # retaliate_queue removed in R4 — moved to npc.retaliate_queue
     player_retaliate_queue: list = field(default_factory=list)
     anim_prio: int = 0
     ascension_last_shot_right: bool = False
-    # --- R3: combat tracking vars (OpenRune PlayerProperties.kt) ---
-    last_combat: int = 0                # varp.lastcombat — tick when an NPC
-                                        # last hit this player
-    aggressive_npc_index: int = -1      # varp.aggressive_npc — NPC index
-                                        # that last swung at this player
+    last_combat: int = 0
+    aggressive_npc_index: int = -1
+    ward_of_arceuus_until: int = 0
     poison_next_tick: int = 0
     poison_immune_until: int = 0
     venom_immune_until: int = 0

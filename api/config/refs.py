@@ -284,6 +284,7 @@ class components:
     magic_spellbook_magic_imbue                       = Comp( 218,  133, "magic_spellbook:magic_imbue")
     magic_spellbook_vengeance                         = Comp( 218,  147, "magic_spellbook:vengeance")
     magic_spellbook_heal_group                        = Comp( 218,  148, "magic_spellbook:heal_group")
+    magic_spellbook_ward_of_arceuus                   = Comp( 218,  179, "magic_spellbook:ward_of_arceuus")
     magic_spellbook_demonic_offering                  = Comp( 218,  182, "magic_spellbook:demonic_offering")
     magic_spellbook_sinister_offering                 = Comp( 218,  183, "magic_spellbook:sinister_offering")
     magic_spellbook_degrime                           = Comp( 218,  184, "magic_spellbook:degrime")
@@ -1015,6 +1016,7 @@ class varps:
     Anything with a clientcode field must appear in both places.
     """
     com_mode                = 43
+    corruption              = 2974
     map_clock               = 3079
     musicplay               = 18
     option_areasounds       = 872
@@ -1233,6 +1235,7 @@ class varbits:
     arceuus_shadow_veil_cooldown = 12291
     arceuus_vile_vigour_cooldown = 12292
     arceuus_ward_cooldown = 12293
+    corruption_target_iterations = 12142
     bank_bankops_toggle_on = 16125
     bank_chugging_fill_open = 17871
     bank_currenttab = 4150

@@ -10,8 +10,8 @@ or a central registration list.
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
-Magic Imbue, both Arceuus Offering spells, Degrime and Shadow Veil are
-complete. Next, check Ward of Arceuus.
+Magic Imbue, both Arceuus Offering spells, Degrime, Shadow Veil and Ward
+of Arceuus are complete. Next, check Lesser and Greater Corruption.
 
 ## Scope and references
 
@@ -980,18 +980,79 @@ runes and 116 Magic XP gain with both effects cleared. The unrelated
 Skills script 5035 still warns about unsupported opcode 4044. No manual
 client or audio check.
 
-### Next task · Ward of Arceuus
+### Complete · Ward of Arceuus
 
-1. Trace 20763 and 218:179 against pinned `WardOfArceuusScript` and
-   the actual damage and corruption consumers. The browser currently
-   excludes this button. Check cooldown 12293 across JSON reload.
-2. Verify the pin's active symbol against the revision 243 dump and packed
-   cache. The dump has no matching `ward_of_arceuus_active` symbol. Check
-   duration and 51 versus 50 ticks before replacing the private deadline.
-   Distinguish incoming corruption from a caster's offensive effect.
-3. Reuse the existing cast, timer and buff output paths where applicable.
-   Verify both clients, failed payment, boost and drain behaviour, recast,
-   expiry, cancellation and reconnect. Keep unrelated combat work separate.
+- [MagicPlugin](content/skills/magic/magic.py) binds 20763 to 218:179.
+  Browser and native Cast use static IF_BUTTONX op 1. Ward and Shadow
+  Veil share availability, cooldown refusal, cancellation, rune payment
+  and XP. A repeat during cooldown leaves the existing action alone.
+  Ward requires Arceuus and current Magic 73. Spend four soul, two nature
+  and one cosmic rune for 83 Magic XP. Keep the three-tick action delay,
+  sequence 8970, spot 1851, sound 5044 and coloured feedback.
+- Sample current Magic after XP. [CombatState](api/combat/combat_commons/types.py)
+  owns the one active deadline. The pin defines 64211 in its own
+  gamevals.toml. Cache 2796 has no such varbit. The existing spell timer
+  owns cooldown 12293 on varp 2972. Recast at +50 can replace both
+  deadlines before player timers run. Failed payment preserves the
+  original expiry. Clear the active display and announce expiry once.
+  Login clears the saved cooldown bit after JSON restore. No new save
+  state, private session attribute, cache overlay or parallel timer.
+- [roll_npc_damage](api/combat/combat_formulas/combat_formulas.py)
+  replaces the repeated rolls in melee, projectile and scripted NpcRoll
+  attacks. On success, check the attack tick against the target's deadline.
+  For demon attackers (existing NPC attribute 65432), subtract a tenth
+  rounded down from the maximum before rolling. Hits already in flight
+  retain their roll. Fixed damage and shield processing are unchanged.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `WardOfArceuusScript`,
+  `MagicRuneManager`, `PlayerStatProperties`, `PlayerQueueProcessor`,
+  `NvPCombat`, `EffectInterpreter`, `DamageReductionAttributeCollector`,
+  `MaxHitOperations`, `DukeSucellus`, `GraspSpells` and `CorruptionScript`.
+  Ward clears incoming corruption when 12142 is positive. The three
+  incoming fields occupy all of varp 2974. Leave offensive 12136 alone.
+  Python_RS has no live PvP corruption drain or player-target Grasp bind.
+  Duke uses the normal demon spell template here. The pin's separate
+  Duke encounter mechanics, PvP and new offensive effects remain outside
+  this change.
+- Compared [TSPS 16a1459d](https://github.com/RSPSApp/tsps/tree/16a1459d03aca4b7122b2d3f17bff8104e8970f3)
+  `WidgetActionRouter`, outgoing widgets, `ServerBinaryDecoder`,
+  `inboundWorld`, `OsrsClient` and `WidgetTransmitProcessor`. Script 5931
+  starts structs 3126 and 3125. Procedure 5940 uses base Magic for Ward,
+  so [UI output](api/player_output/ui_api.py) shifts the active start by
+  current minus earned Magic. Both start values must be positive even
+  just after server startup. Cooldown stays at 50 ticks.
+
+**Verification.** Checked cache 2796 hashes, packed spell, widget,
+sprites, varbits, structs, scripts, sequences, model 41548, sequence
+8982 and sound. Tests reproduced rejected browser input, missed
+cancellation, invalid casts, stale cooldown, absent protection and
+incorrect refresh timing. Covered failed payment, boost, drain, level-up,
+expiry and JSON reload. Controlled rolls through the loaded server
+checked all 192 demon IDs and a non-demon at cast, final active tick
+and expiry. All 119 keyed Magic registrations and the other nine
+timer callers matched the starting code through 105 ticks.
+
+Automated Chromium through both running servers at (3222, 3218, 0)
+showed active durations of 80 then 79 ticks at base 73 as the boost
+decayed. The first cast removed seeded incoming corruption and kept
+Greater Corruption primed. An early click spent nothing. The icon
+recovered before the ward expired. Reconnect cleared the second ward
+and cooldown, preserving remaining runes and 166 Magic XP gained.
+Python and JavaScript regressions passed after using real combat state
+in the Death Charge fixture. No skips or manual client or audio check.
+The unrelated Skills script 5035 warning about opcode 4044 remains.
+
+### Next task · Lesser and Greater Corruption
+
+1. Trace 10511 and 20762 on 218:180 and 218:181 through the two current
+   handlers and the pin's `CorruptionScript`. Check the actual primed
+   spell consumers before removing the duplicate session field. Keep
+   outgoing 12136 distinct from Ward's incoming 12140–12142.
+2. Use one cast path and verify the shared 12288 cooldown at +50 against
+   the current 51 ticks, native and browser input, buff structs 3118,
+   4156 and 3119, replacement, interruption and JSON reload.
+3. Test both directions of replacement, failed payment, early clicks,
+   player isolation and interaction with Ward. Keep new PvP systems and
+   unrelated combat work out of this pass.
 
 ## Remaining order
 

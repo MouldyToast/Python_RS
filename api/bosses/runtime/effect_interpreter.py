@@ -19,7 +19,7 @@ from api.combat.combat_commons import (
 )
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_attack_roll, npc_max_hit, player_defence_roll,
-    player_magic_defence_roll,
+    player_magic_defence_roll, roll_npc_damage,
 )
 from api.combat.combat_formulas.prayer_bonuses import (
     defence_prayer_pct, magic_attack_prayer_pct,
@@ -317,14 +317,11 @@ class EffectInterpreter:
         return atk, deff, mx
 
     def _evaluate_damage(self, expr, spec_type):
-        """-> (damage, log_detail). RNG consumption order matches the
-        legacy swing: random.random() for accuracy, then randint for the
-        damage roll."""
         if isinstance(expr, NpcRoll):
-            atk, deff, mx = self._style_rolls(spec_type)
-            p = hit_chance(atk, deff)
-            damage = random.randint(0, mx) if random.random() < p else 0
-            return damage, f"atk={atk} def={deff} p={p:.3f} max={mx}"
+            attack, defence, max_hit = self._style_rolls(spec_type)
+            chance = hit_chance(attack, defence)
+            damage = roll_npc_damage(self.npc, self.st, self.tick, chance, max_hit)
+            return damage, f"atk={attack} def={defence} p={chance:.3f} baseMax={max_hit}"
         if isinstance(expr, Fixed):
             return expr.value, "fixed"
         if isinstance(expr, Roll):
