@@ -1,6 +1,10 @@
 """Per-player gameplay simulation before protocol preparation."""
-from api.player_output.output import _flush_varps
 import logging
+
+from api.config.refs import varps
+from api.player_output.output import _flush_varps
+from engine.game.player_queue import process_queues
+from engine.game.varbits import epoch_minute
 
 logger = logging.getLogger("rsprox.playermain")
 
@@ -24,14 +28,10 @@ class PlayerMainProcess:
             f"packet_count_so_far={session.packet_writer.packet_count if session.packet_writer else '?'}"
         )
 
-        # --- Player queues (rsmod: processQueues before timers) ---
-        from engine.game.player_queue import process_queues
         process_queues(session)
-
-        # --- Player timers (bus "player_tick") ---
-        if self.bus.publish_unbound("player_tick", session=session,
-                                    tick=tick):
-            _flush_varps(session)
+        session.varps.set_varp(varps.date_minutes, epoch_minute())
+        self.bus.publish_unbound("player_tick", session=session, tick=tick)
+        _flush_varps(session)
 
         self.combat_system.process_player_combat_queue(session, tick)
 

@@ -65,6 +65,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_login_process import send_login_packets
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
@@ -140,7 +141,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                                packet_writer=Mock(), player_info_state=PlayerInfoState(index))
         self.server._players[index] = player
         self.server._players[1].player_info_state._high_res_set.add(index)
-        player.varps = Mock(get_varbit=lambda bit: 2 if bit == VARBIT_SPELLBOOK else 0,
+        player.varps = Mock(get_varp=Mock(return_value=0), get_varbit=lambda bit: 2 if bit == VARBIT_SPELLBOOK else 0,
                             flush_changed=lambda: ())
         player.stats = init_stats()
         player.stats[STAT_MAGIC] = [79, xp_for_level(79) * 100]
@@ -413,7 +414,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def arceuus_player(self):
         player = self.lunar_player()
         bits = {VARBIT_SPELLBOOK: 3}
-        player.varps = Mock(get_varbit=lambda bit: bits.get(bit, 0),
+        player.varps = Mock(get_varp=Mock(return_value=0), get_varbit=lambda bit: bits.get(bit, 0),
                             set_varbit=bits.__setitem__, flush_changed=lambda: ())
         player.stats[STAT_PRAYER] = [12, xp_for_level(50) * 100 + 73]
         player.run_energy = 85.25
@@ -767,7 +768,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         asyncio.run(main.process(player, self.server.tick))
         self.server.tick += 1
 
-    def test_home_teleport_stages_and_free_landing_on_each_book(self):
+    @patch("engine.game.varbits.time", return_value=1_800_000_000)
+    def test_home_teleport_stages_and_free_landing_on_each_book(self, clock):
         stages = {0: (4847, 800, 193), 5: (4850, 801, 196), 8: (4853, 802, 194),
                   11: (4855, 803, 195), 14: (4857, 804, None), 16: (-1, -1, None)}
         for book, child, x, z in ((0, 6, 3221, 3218), (1, 108, 3087, 3504),
@@ -782,6 +784,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 for tick in range(17):
                     if tick:
                         self.tick(player)
+                    self.assertEqual(player.varps.get_varp(892), 30_000_000 if tick == 16 else 0)
                     expected = (x, z, 0) if tick == 16 else start
                     self.assertEqual((player.cur_x, player.cur_z, player.cur_level), expected)
                     packets = [player_codecs.reset_map_flag()] if tick == 16 else []
@@ -799,6 +802,75 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertIsNone(player.magic_home_tele)
                 self.assertEqual(list(_get_inv(player)), inv)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+
+    @patch("engine.game.varbits.time")
+    def test_home_teleport_cooldown_uses_landing_minute_across_books_and_login(self, clock):
+        minute = 30_000_000
+        clock.return_value = minute * 60 - 1
+        player, _, loader = self.teleother_players()
+        self.approach_tick(player, loader)
+        player._login_varp_baseline = dict(player.varps.varps)
+        self.cast(player, 6)
+        for _ in range(15):
+            self.tick(player)
+        clock.return_value = minute * 60
+        self.approach_tick(player, loader)
+        self.approach_tick(player, loader)
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        updates = [p for p in packets if p[0] == (90, 6)]
+        self.assertEqual(updates, [encode_varp(3078, minute - 1, "")[:2], encode_varp(3078, minute, "")[:2],
+                                   encode_varp(892, minute, "")[:2]])
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 1)
+        player.varps.flush_changed()
+        self.cast(player, 108)
+        self.assertIsNone(player.magic_home_tele)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args, social_codecs.game_message(
+            "You need to wait another 30 minutes to cast this spell."))
+
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        save = repo.load(player.username)
+        self.assertEqual(save["varps"][892], minute)
+        self.assertNotIn(3078, save["varps"])
+        save["varps"][3078] = minute - 100
+
+        clock.return_value = (minute + 12) * 60
+        restored = self.mark_player()
+        restored._gameframe = SimpleNamespace(toplevel_id=161, overlays=[])
+        restored.packet_writer.byte_offset = 0
+        send_login_packets(restored, self.bus, write=restored.writer.write)
+        AccountLoader(repo).apply_varps(restored, save)
+        self.assertIn(encode_varp(3078, minute + 12, "")[:2],
+                      [c.args for c in restored.packet_writer.send_raw.call_args_list])
+        self.assertEqual(restored.varps.get_varp(3078), minute + 12)
+        self.assertIn(encode_varp(892, minute, ""), restored.varps.flush_changed())
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        for book, child, elapsed, wait in ((2, 109, 12, "18 minutes"), (3, 153, 29, "1 minute")):
+            with self.subTest(book=book):
+                clock.return_value = (minute + elapsed) * 60 + 59
+                restored.varps.set_varbit(VARBIT_SPELLBOOK, book)
+                restored.varps.flush_changed()
+                self.cast(restored, child)
+                self.assertEqual(restored.packet_writer.send_raw.call_args.args, social_codecs.game_message(
+                    f"You need to wait another {wait} to cast this spell."))
+                self.assertEqual(restored.combat.action_delay, 0)
+                self.assertEqual(restored.varps.get_varp(892), minute)
+        self.approach_tick(restored, loader)
+        self.assertEqual(restored.varps.get_varp(892), minute)
+        restored.packet_writer.reset_mock()
+        clock.return_value = (minute + 30) * 60
+        self.approach_tick(restored, loader)
+        self.approach_tick(restored, loader)
+        self.assertEqual([c.args for c in restored.packet_writer.send_raw.call_args_list], [
+            encode_varp(3078, minute + 30, "")[:2], encode_varp(892, 0, "")[:2],
+        ])
+        self.cast(restored, 153)
+        self.assertEqual(restored.player_info_state.pending_seq, (4847, 0))
+        for _ in range(16):
+            self.tick(restored)
+        self.assertEqual(restored.varps.get_varp(892), minute + 30)
 
     def test_home_teleport_walk_back_cancels_immediately_and_allows_recast(self):
         for recast in (False, True):
@@ -868,6 +940,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.tick(player)
                 self.assertEqual(player.cur_x, x + 1 if reason == "follow" else x)
                 self.assertIsNone(player.magic_home_tele)
+                self.assertEqual(player.varps.get_varp(892), 0)
                 if reason != "new_action":
                     self.assertEqual(player.combat.action_delay, 0)
 
@@ -885,6 +958,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     delay(player, 2)
                 self.cast(player, 6)
                 self.assertIsNone(getattr(player, "magic_home_tele", None))
+                self.assertEqual(player.varps.get_varp(892), 0)
                 self.assertEqual(player.combat.action_delay, 0)
                 if reason == "moving":
                     self.approach_tick(player, loader)
@@ -1049,26 +1123,101 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.tick(second)
         self.assertEqual((second.cur_x, second.cur_z), (2964, 3378))
 
+    def test_paid_teleport_checks_access_before_payment_and_interrupts_only_on_success(self):
+        for reason in ("dying", "dead", "delayed", "busy", "invalid_op", "denied", "runes", "banana", "success"):
+            with self.subTest(reason=reason):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                inv = _get_inv(player)
+                inv[:5] = [(563, 2), (555, 2), (554, 2), (1963, 1), (1963, 1)]
+                if reason == "dying":
+                    player.combat.dying_ticks = 0
+                elif reason == "dead":
+                    player.hp = 0
+                elif reason == "delayed":
+                    delay(player, 2)
+                elif reason == "busy":
+                    player.combat.action_delay = self.server.tick + 1
+                elif reason == "runes":
+                    inv[0] = (563, 1)
+                elif reason == "banana":
+                    inv[3:5] = [None, None]
+                before = list(inv)
+                player.magic_task = task = object()
+                player.combat.target_index = 9
+                player.interaction = action = SimpleNamespace(pathing_target=object())
+                set_route(player, player.cur_x + 1, player.cur_z)
+                denial = "Blocked" if reason == "denied" else None
+                with patch("content.skills.magic.magic.validate_teleport", return_value=denial):
+                    self.cast(player, 60, op=2 if reason == "invalid_op" else 1)
+                if reason == "success":
+                    self.assertEqual(inv[:5], [None, None, None, None, (1963, 1)])
+                    self.assertIsNone(player.magic_task)
+                    self.assertIsNone(player.combat.target_index)
+                    self.assertIsNone(player.interaction)
+                    self.assertEqual(player.target_x, -1)
+                    for _ in range(4):
+                        self.tick(player)
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2797, 2798, 1))
+                else:
+                    self.assertEqual(list(inv), before)
+                    self.assertIs(player.magic_task, task)
+                    self.assertIs(player.interaction, action)
+                    self.assertEqual(player.combat.target_index, 9)
+                    self.assertFalse(getattr(player, "_action_queue", None))
+                    if reason == "banana":
+                        self.assertIn(social_codecs.game_message("You need a banana to cast this spell."),
+                                      [c.args for c in player.packet_writer.send_raw.call_args_list])
+
+    def test_teleother_death_before_reply_or_landing_preserves_caster_payment(self):
+        for when in ("before_reply", "before_landing"):
+            with self.subTest(when=when):
+                player, target, loader = self.teleother_players(distance=8)
+                self.cast(player, 67, target)
+                self.approach_tick(player, loader)
+                self.assertIsNotNone(target.pending_teleother)
+                start = target.cur_x, target.cur_z
+                if when == "before_reply":
+                    apply_typeless_hit(target, target.hp)
+                self.send_input(target, *client_encoders.resume_pause_button(326 << 16 | 97, -1))
+                self.assertIsNone(target.pending_teleother)
+                if when == "before_landing":
+                    self.assertEqual(target.player_info_state.pending_seq, (714, 0))
+                    apply_typeless_hit(target, target.hp)
+                else:
+                    self.assertEqual(target.combat.action_delay, 0)
+                for _ in range(4):
+                    self.tick(target)
+                self.assertEqual((target.cur_x, target.cur_z), start)
+                self.assertEqual(_get_inv(player)[:3], [(563, 1), (566, 2), None])
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
+
     def test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival(self):
-        for blocked in (False, True):
-            with self.subTest(blocked=blocked):
+        for outcome in ("success", "blocked", "death", "alternate"):
+            with self.subTest(outcome=outcome):
                 player = self.mark_player()
                 player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
                 inv = _get_inv(player)
                 inv[:4] = [(563, 1), (556, 3), (554, 1), None]
                 start = player.cur_x, player.cur_z
                 xp = player.stats[STAT_MAGIC][1]
-                self.cast(player, 26)
+                self.cast(player, 26, op=2 if outcome == "alternate" else 1)
                 self.send_input(player, *encode_game_click(MoveGameClick(player.cur_x + 1, player.cur_z, 0)))
                 self.assertEqual(inv[:3], [None, None, None])
                 for _ in range(3):
                     self.tick(player)
                 self.assertEqual((player.cur_x, player.cur_z), start)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp)
-                with patch("content.skills.magic.magic.validate_teleport", return_value="Blocked" if blocked else None):
+                if outcome == "death":
+                    apply_typeless_hit(player, player.hp)
+                denial = "Blocked" if outcome == "blocked" else None
+                with patch("content.skills.magic.magic.validate_teleport", return_value=denial):
                     self.tick(player)
-                self.assertEqual((player.cur_x, player.cur_z), start if blocked else (3213, 3424))
-                self.assertEqual(player.stats[STAT_MAGIC][1], xp if blocked else xp + 3500)
+                landed = outcome in ("success", "alternate")
+                destination = (3165, 3479) if outcome == "alternate" else (3213, 3424)
+                self.assertEqual((player.cur_x, player.cur_z), destination if landed else start)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3500 if landed else xp)
+                self.assertEqual(player.varps.get_varp(892), 0)
 
     def telegrab_player(self):
         player = self.mark_player()

@@ -45,6 +45,7 @@ from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
 from engine.game.teleport import TeleportType, validate_teleport
+from engine.game.varbits import epoch_minute
 from engine.interact.interaction_ops import start_player_approach
 
 from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
@@ -70,6 +71,7 @@ MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
+HOME_COOLDOWN_MINUTES = 30
 
 _INV_ITEMS_COMPONENT = "inventory:items"
 
@@ -128,28 +130,21 @@ class MagicPlugin(PluginScript):
 
         teleports = homes = stubs = 0
         for mod in _BOOKS:
-            fx = mod.FX
-
             for tele in mod.TELEPORTS:
                 spell = self._resolve(registry, by_sym, tele.sym)
                 if spell is None:
                     continue
                 consume_id = None
                 if tele.consume_sym is not None:
-                    cdef = by_sym.get(tele.consume_sym)
-                    if cdef is None:
-                        logger.warning(
-                            f"magic: consumable sym "
-                            f"{tele.consume_sym!r} unresolved — "
-                            f"{tele.sym} skipped")
+                    item = by_sym.get(tele.consume_sym)
+                    if item is None:
+                        logger.warning("Missing %s for %s", tele.consume_sym, tele.sym)
                         continue
-                    consume_id = cdef.id
-
-                def handler(session, op=1, spell=spell, tele=tele,
-                            fx=fx, consume_id=consume_id, **_):
-                    self._cast_teleport(session, spell, tele, fx,
-                                        consume_id, op)
-
+                    consume_id = item.id
+                    spell = dataclasses.replace(spell, obj_reqs=tuple(
+                        req for req in spell.obj_reqs if req.obj != consume_id
+                    ))
+                handler = partial(self._cast_teleport, spell=spell, tele=tele, fx=mod.FX, consume_id=consume_id)
                 if self._bind(bus, spell.component, handler, tele.sym):
                     teleports += 1
 
@@ -377,36 +372,49 @@ class MagicPlugin(PluginScript):
             f"{'on' if superheat_ok else 'OFF'}, {bones_n} bones-to, "
             f"bolt enchants {'on' if bolts_ok else 'OFF'}")
 
-    def _cast_teleport(self, session, spell, tele, fx, consume_id, op):
-        if op == 2 and tele.alt is not None:
-            x, z, level = tele.alt
-        elif op == 1:
-            x, z, level = tele.x, tele.z, tele.level
-        else:
-            return
-
-        if session.combat.action_delay > self.server.tick:
-            return
+    @staticmethod
+    def _can_teleport(session):
+        if not session.logged_in or session.hp <= 0 or session.combat.dying_ticks >= 0:
+            return False
         denial = validate_teleport(session, TeleportType.STANDARD)
         if denial is not None:
             mes(session, denial)
+            return False
+        return True
+
+    def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, **_):
+        if op == 2 and tele.alt is not None:
+            destination = tele.alt
+        elif op == 1:
+            destination = tele.x, tele.z, tele.level
+        else:
             return
-        if not self._consume_requirements(session, spell, consume_id, tele.consume_msg):
+        if not self._can_cast(session, 1) or not self._can_teleport(session):
             return
-        session.interaction = None
-        cancel(session)
-        self._launch_teleport(session, x, z, level, fx, spell.cast_xp)
+        if consume_id is not None:
+            if not self.runes.can_cast_spell(session, spell):
+                return
+            inv = _get_inv(session)
+            if not inv_remove(inv, consume_id):
+                mes(session, tele.consume_msg)
+                return
+            _send_inv(session, INV_INVENTORY, inv)
+        if spell.obj_reqs:
+            if self.runes.attempt_cast(session, spell).is_failure:
+                return
+        elif not self.runes.can_cast_spell(session, spell):
+            return
+        self._launch_teleport(session, *destination, fx, spell.cast_xp)
 
     def _launch_teleport(self, session, x, z, level, fx, cast_xp=0):
+        self._interrupt_for_cast(session)
         session.combat.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
         _play_player_anim(session, session.combat, fx.anim, prio=0)
         _send_player_spotanim(session, fx.spotanim, height=fx.spotanim_height)
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
-            denial = validate_teleport(player, TeleportType.STANDARD)
-            if denial is not None:
-                mes(player, denial)
+            if not self._can_teleport(player):
                 return
             telejump(player, x, z, level)
             if fx.end_anim is None:
@@ -418,64 +426,31 @@ class MagicPlugin(PluginScript):
 
         queue_action(session, fx.jump_delay, arrive)
 
-    def _consume_requirements(self, session, spell, consume_id,
-                              consume_msg):
-        cast_spell = spell
-        if consume_id is not None:
-            # Ape Atoll: the banana is a cache obj-req but is consumed
-            # separately with its own message (withoutBananaReq +
-            # deleteBanana). Rune order matches OpenRune: validate the
-            # reduced spell, take the banana, then attempt_cast below
-            # consumes the runes.
-            cast_spell = dataclasses.replace(
-                spell,
-                obj_reqs=tuple(r for r in spell.obj_reqs
-                               if r.obj != consume_id))
-            if not self.runes.can_cast_spell(session, cast_spell):
-                return False
-            if not self._delete_one(session, consume_id):
-                mes(session, consume_msg)
-                return False
-
-        if not cast_spell.obj_reqs:
-            return self.runes.can_cast_spell(session, cast_spell)
-        return not self.runes.attempt_cast(session,
-                                           cast_spell).is_failure
-
-    @staticmethod
-    def _delete_one(session, obj_id):
-        """Remove exactly one obj_id from the backpack
-        (delete{strictCount=1} + resync)."""
-        inv = _get_inv(session)
-        for i, slot in enumerate(inv):
-            if slot is not None and slot[0] == obj_id:
-                inv[i] = ((obj_id, slot[1] - 1) if slot[1] > 1
-                          else None)
-                _send_inv(session, INV_INVENTORY, inv)
-                return True
-        return False
-
     def _home_blocked(self, session):
         last_combat = session.combat.last_combat
         in_combat = last_combat > 0 and last_combat + COMBAT_ACTIVECOMBAT_DELAY >= self.server.tick
         return in_combat or session.target_x >= 0 or getattr(session, "follow_target", None) is not None
 
+    @staticmethod
+    def _home_ready_minute(session):
+        landed = session.varps.get_varp(refs.varps.aide_tele_timer)
+        return landed + HOME_COOLDOWN_MINUTES if landed else 0
+
     def _cast_home_teleport(self, session, spell, tele, op=1, **_):
-        if not self._can_cast(session, op) or not session.logged_in:
+        if not self._can_cast(session, op):
             return
         if self._home_blocked(session):
             mes(session, "You can't use that teleport at the moment.")
             return
-        denial = validate_teleport(session, TeleportType.STANDARD)
-        if denial is not None:
-            mes(session, denial)
+        if not self._can_teleport(session) or not self.runes.can_cast_spell(session, spell):
             return
-        if not self.runes.can_cast_spell(session, spell):
+        minutes_left = self._home_ready_minute(session) - epoch_minute()
+        if minutes_left > 0:
+            unit = "minute" if minutes_left == 1 else "minutes"
+            mes(session, f"You need to wait another {minutes_left} {unit} to cast this spell.")
             return
 
-        session.interaction = None
-        production_task.cancel_others(session)
-        cancel(session)
+        self._interrupt_for_cast(session)
         origin = session.cur_x, session.cur_z, session.cur_level
         cast = _HomeTeleport(tele, origin, self.server.tick, session.combat.damage_taken)
         session.magic_home_tele = cast
@@ -521,13 +496,12 @@ class MagicPlugin(PluginScript):
             self._home_stage(session, elapsed)
         if elapsed < HOME_JUMP_OFFSET:
             return
-        denial = validate_teleport(session, TeleportType.STANDARD)
-        if denial is not None:
+        if not self._can_teleport(session):
             self._end_home_teleport(session)
-            mes(session, denial)
             return
         tele = cast.destination
         telejump(session, tele.x, tele.z, tele.level)
+        session.varps.set_varp(refs.varps.aide_tele_timer, epoch_minute())
         self._end_home_teleport(session, landed=True)
 
     def _cast_enchant(self, session, spell, tier, table, op, sub):
@@ -1021,11 +995,7 @@ class MagicPlugin(PluginScript):
             return
         session.pending_teleother = None
         if_close_sub(session, MAINMODAL)
-        if not accepted:
-            return
-        denial = validate_teleport(session, TeleportType.STANDARD)
-        if denial is not None:
-            mes(session, denial)
+        if not accepted or not self._can_cast(session, 1) or not self._can_teleport(session):
             return
         x, z, level, _ = pending
         self._launch_teleport(session, x, z, level, standard_defs.FX)
@@ -1719,12 +1689,16 @@ class MagicPlugin(PluginScript):
             return False
         return self._check_lunar_def(session)
 
-    def _begin_cast(self, session, spell):
+    @staticmethod
+    def _interrupt_for_cast(session):
         if getattr(session.interaction, "pathing_target", None) is not None:
             clear_route(session)
         session.interaction = None
         production_task.cancel_others(session)
         cancel(session)
+
+    def _begin_cast(self, session, spell):
+        self._interrupt_for_cast(session)
         return self.runes.attempt_cast(session, spell).is_success
 
     def _cast_charge(self, session, spell, op):
@@ -2399,6 +2373,10 @@ class MagicPlugin(PluginScript):
     def _tick_spell_timers(self, session):
         tick = self.server.tick
         ad = arceuus_defs
+
+        ready_minute = self._home_ready_minute(session)
+        if ready_minute and session.varps.get_varp(refs.varps.date_minutes) >= ready_minute:
+            session.varps.set_varp(refs.varps.aide_tele_timer, 0)
 
         timers = session.combat.spell_cooldowns
         for varbit, deadline in list(timers.items()):

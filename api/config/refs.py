@@ -1020,8 +1020,10 @@ class varps:
     option_run (173) is sent separately by sync_run_varp_login().
     Anything with a clientcode field must appear in both places.
     """
+    aide_tele_timer         = 892
     com_mode                = 43
     corruption              = 2974
+    date_minutes            = 3078
     magearena_charge        = 272
     map_clock               = 3079
     musicplay               = 18

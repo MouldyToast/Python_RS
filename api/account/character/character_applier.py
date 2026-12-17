@@ -21,6 +21,7 @@ the init_session defaults (+ the quest_completion_varps template,
 wired in Sitting S-C) stand.
 """
 
+from api.config.refs import varps
 from engine.game.inv import get_inv
 from engine.game.item import item_stack
 from api.account.character.character_data import (
@@ -140,9 +141,6 @@ class CharacterApplier:
             session._autocast_defensive = seg.defensive
 
     def _apply_varps(self, session, seg):
-        """Push loaded varp values into the LIVE PlayerVarps via
-        set_varp — values land in the map AND the dirty set, so the
-        normal flush machinery sends them after VARP_RESET at login."""
-        varps = session.varps
         for varp_id, value in seg.varps.items():
-            varps.set_varp(varp_id, value)
+            if varp_id != varps.date_minutes:
+                session.varps.set_varp(varp_id, value)

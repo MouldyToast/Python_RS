@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Start the next batch with the shared Home Teleport cooldown.**
+**Continue Magic. Start the next batch with spell teleport tablets.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -22,46 +22,42 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active batch · Magic
 
-### First change · Home Teleport cooldown
+### First change · Break a Varrock teleport tablet
 
-**Reproduce through player input.** In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), cast
-Standard Home Teleport with `self.cast(player, 6)` and advance 16 ticks.
-After landing, varp 892 is still zero. Advance one more tick for the
-action delay, set `VARBIT_SPELLBOOK` to 1 and cast component 108.
-Sequence 4847 starts immediately. This also reproduces through
-`GameCycle.run_cycle` with cache 2796.
+**Reproduce through inventory input.** Use the inventory plugin setup from
+`test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers`
+in [Magic discovery](tests/test_magic_content_discovery.py). Give slot 3
+five Varrock tablets (8007). Send `client_encoders.if_buttonx(149 << 16, 2, 3, 8007)`
+through `self.send_input`. There is no `held_op1` handler for 8007.
+After four ticks all five tablets remain and the player is still at
+(3222, 3218). Verify this again with the live plugin scan.
 
-Keep the rule in [MagicPlugin](content/skills/magic/magic.py).
-Compare `_cast_home_teleport` and `_tick_home_teleport` with the pin's
-`SpellTeleportScript.castHomeTeleport`, `processHomeTeleport` and
-`HomeTeleportTest`. OpenRune checks a shared 30-minute cooldown before
-starting, then records the Unix epoch minute only on successful landing.
-See `ServerConfig.homeTeleportCooldown` and `RuneTime.epochMinute`.
+Trace `PlayerInputProcess` and [inventory dispatch](api/inv_plugin/combat_equipment_ops.py)
+to `on_op_held_named`. Compare the pin's `TabletTeleportScript.breakTablet`
+and `TabletTeleportScriptTest`. Keep the behaviour in
+[MagicPlugin](content/skills/magic/magic.py). Use existing inventory,
+teleport validation, delay and queue operations. This is an item action
+with its own payment timing. Do not charge spell runes or Magic XP.
 
-Trace revision 243 varps `aide_tele_timer` (892) and `date_minutes` (3078)
-through `magic_spellbook_showspellactive`, its var listener and
-`buff_bar_get_value` in the dump. Compare the pin's `MapClockScript`
-with the actual login and varp update paths. Verify the client receives
-current minutes and the saved timer. Reuse JSON varp persistence and
-check how login restores it. Keep unrelated clock work out of scope.
+Follow revision 243 `param_608` from `poh_tablet_varrockteleport` to
+`25_varrock_teleport`. Reuse [the existing destinations](content/skills/magic/standard_defs.py).
+Check busy varbit 12393, sequences 4069 and 4071, sound 965 and spot
+animation 678 in the dump and cache. Check the server's quest completion
+defaults before applying any quest restrictions.
 
-**Done when** all four components (6, 108, 109 and 153) share one timer,
-including across logout and login. Verify the remaining-minute message,
-the one-minute case and expiry at 30 minutes with a controlled clock.
-Refusal, interruption, death, logout before landing and final denial
-must never start or refresh the timer. Preserve the five stages, tick-16
-landing, free cast, cancellation, paid teleports and accepted Teleother.
-Include Magic discovery, account, login and varp output regressions.
+**Done when** the Break action validates the player and destination,
+consumes exactly one tablet from the original slot on tick 2 and lands
+near (3213, 3424) on tick 4. Test a stale or moved stack, repeated
+clicks, denial, death and logout on either side of payment. Verify busy
+state and animation cleanup, no double payment and no stale landing.
+Keep the spellbook, Home Teleport and Teleother paths covered.
 
 ### Continue the batch
 
-After the cooldown passes its focused tests, check god spell stat drains
-in [elemental_spells.py](content/skills/magic/elemental_spells.py) and the
-Magic discovery tests against the pin. Verify which targets and hit
-conditions support a drain before implementing it. Keep arena unlocks
-separate. If the rule is unresolved, record the gap and select another
-confirmed Magic change that shares the affected paths or tests.
+Check all eight tablets in the pin (8007–8012, 28790 and 28824),
+including named destination options for Varrock, Camelot and Watchtower.
+Trace the Varrock diary refusal separately. Check both native and browser
+inventory input. Keep new diary or quest systems out of scope.
 
 Continue while related fixes can be completed and verified together.
 Keep unrelated work separate. Reserve time to review and test the whole
@@ -74,8 +70,14 @@ directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
 Keep Magic as the focus until it is complete.
 
+- **God spell drains remain unresolved.** Components 54–56 land damage
+  without a stat effect in [direct spells](content/skills/magic/elemental_spells.py).
+  The pin's `MagicSpellChecks.isGodSpell` feeds Charge damage. It lacks a
+  drain handler, and objects 3309–3311 do not establish target eligibility,
+  amount, stacking or accurate-zero behaviour. Do not infer those rules
+  from Ancient Shadow. Keep arena unlocks separate.
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
-  players, arena unlocks and missing Corruption hit consumers. Keep
+  players, secondary spellbook operations and missing Corruption hit consumers. Keep
   player-target Grasp with the PvP spell path.
 - **Boss gap** · OpenRune's `WildernessBear.resetFight` grants a one-use
   guaranteed Ice freeze on spawn and respawn for Callisto (6609) and

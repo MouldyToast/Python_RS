@@ -12,10 +12,11 @@ from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
+from api.config.refs import varps as _v
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
-from engine.game.varbits import PlayerVarps, _to_i32
+from engine.game.varbits import PlayerVarps, _to_i32, epoch_minute
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
 from api.stats.stats import NUM_STATS, send_run_energy, send_stat
@@ -96,14 +97,10 @@ def send_login_packets(session, bus=None, *, write=None):
         _send(*player_packets.interaction_mode(world_id, 1, 1),
               f"SET_INTERACTION_MODE(world={world_id})")
 
-    # 3. Varp reset — clears all client-side varps to defaults
     _send(*encode_varp_reset())
-
-    # 3b. Set UI varbits that need non-zero defaults after reset.
-    #     Uses the VarbitStore to resolve which varp/bits to set,
-    #     then flushes all dirty varps as VARP_SMALL or VARP_LARGE.
     pv = session.varps
     pv.reset()
+    pv.set_varp(_v.date_minutes, epoch_minute())
     pv.set_varbit(4609, 1)  # side_transparency — dark opaque side panel
     pv.set_varbit(4608, 1)  # chatbox_transparency — dark opaque chatbox
     pv.set_varbit(8119, 1)  # has_displayname — unlocks chat, friends, ignore
@@ -121,7 +118,6 @@ def send_login_packets(session, bus=None, *, write=None):
     #
     # Each entry: (varp_id, value, "name — description")
     # Source: dump.varp clientcode field + settings structs/enums
-    from api.config.refs import varps as _v
     CLIENTCODE_VARPS = [
         (_v.varplayer_86,   0, "varplayer_86           — engine-internal (cc=21, unknown)"),
         (_v.qp,             0, "qp                     — quest points total (0=none)"),

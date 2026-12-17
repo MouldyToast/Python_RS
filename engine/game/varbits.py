@@ -1,44 +1,14 @@
-"""
-OSRS Varbit System — reads varbit defs from cache, sends varps.
-
-Reads varbit definitions from archive 2, group 14 to know which varp
-and bits each varbit maps to. Tracks per-player varp state and builds
-VARP_SMALL / VARP_LARGE packets.
-
-Architecture:
-    VarbitStore      — loads varbit→(varp, startBit, endBit) from cache
-    PlayerVarps      — per-player varp state, set/get varbit values
-
-Source:
-    rsprot: VarpSmallEncoder.kt, VarpLargeEncoder.kt
-    openrs2: VarbitType.kt
-    osrs-dumps: config/dump.varbit
-
-Usage:
-    from engine.game.varbits import VarbitStore, PlayerVarps
-
-    store = VarbitStore(cache)
-    pv = PlayerVarps(store)
-    pv.set_varbit(4609, 1)        # side_transparency = 1
-    pv.set_varbit(4608, 1)        # chatbox_transparency = 1
-    packets = pv.flush_changed()   # returns list of (ServerProt, payload, desc)
-
-Known varbits:
-    4607  resizable_stone_arrangement  varp=1055 bit 8
-    4608  chatbox_transparency         varp=1055 bit 9
-    4609  side_transparency            varp=1055 bit 10
-"""
-
-import struct
 import logging
+import struct
 from pathlib import Path
+from time import time
 
 logger = logging.getLogger("rsprox.varbits")
 
 
-# ---------------------------------------------------------------------------
-# VarbitStore — load varbit definitions from the OSRS cache
-# ---------------------------------------------------------------------------
+def epoch_minute():
+    return int(time()) // 60
+
 
 class VarbitStore:
     """Loads varbit→(varp_id, start_bit, end_bit) from archive 2, group 14.

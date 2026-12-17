@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from api.config.refs import varps
+
 
 @dataclass
 class Player:
@@ -85,12 +87,8 @@ class Player:
             ]
         varp_map = None
         if self.varps is not None:
-            # Live PlayerVarps → its raw value map (PlayerVarps.varps,
-            # varbits.py:163). The getattr default is now unreachable —
-            # from_save_dict was the only thing that ever assigned a
-            # raw map — but is left as a guard rather than removed in a
-            # deletion patch.
-            varp_map = dict(getattr(self.varps, "varps", self.varps))
+            varp_map = self.varps.varps.copy()
+            varp_map.pop(varps.date_minutes, None)
         autocast = None
         if self.saved_autocast is not None:
             autocast = {k: list(v) for k, v in self.saved_autocast.items()}
