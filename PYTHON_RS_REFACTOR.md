@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Implement and verify Arceuus Dark Lure against NPCs.**
+**Continue Magic. Fix Ancient Ice freezes against NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,34 +18,35 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Dark Lure
+## Active task · Ancient Ice against NPCs
 
-**Reproduced on cache 2796.** Native OPNPCT for 218:187 selects object
-15303 (`placeholder_snakepet_orange`). The registry knows level 50,
-one death rune, one nature rune and 60 cast XP. The attack is missing.
-`attack_magic_spell` returns “nothing happens” and keeps both runes.
+**Reproduced with Ice Rush** (218:84, object 4633). In the
+[Magic discovery tests](tests/test_magic_content_discovery.py), use
+`prepare_hold`, `target_spell`, `process_interaction` and `land_hold`.
+Force an accurate roll. Zero damage at 0% resistance leaves the NPC
+unfrozen. A hit of one freezes it until tick 110 at both 0% and 100%
+resistance.
+[AncientSpellAttack](content/skills/magic/ancient_spells.py) skips
+zero damage and applies a fixed duration without checking resistance.
 
-1. Start in [Magic discovery tests](tests/test_magic_content_discovery.py).
-   Exercise `PvNCombatScript` through input and `process_interaction`.
-   Trace pinned `DarkLureSpell.kt`, `DarkLureScript`, `NpcExtensions.kt`
-   and the NPC route consumer. Check the player-target refusal too.
-2. Reject cooldown and already-lured targets before payment. A paid
-   cast starts the 17-tick player cooldown (varbit 12289), even on a
-   splash. Verify sequence 8974, graphics 1882–1884 and magic projectile
-   timing against the dump and active cache. Reuse `SpellAttackManager`.
-3. Compare splash with success carefully. Only splash queues a combat
-   hit in OpenRune. Success requests a route to the caster at impact
-   and sets the NPC's lure expiry to impact + 102 ticks. Use existing
-   scheduling and movement. Check the same living spawn and assigned
-   caster. Avoid a zero-damage hit that would cause retaliation.
-4. Inspect [process_retaliates](api/combat/combat_scripts/combat_nvp.py).
-   OpenRune suppresses low-HP retreat while lured. Preserve leash,
-   collision and freeze checks. Verify cooldown and lure expiry on
-   their exact ticks, logout, death, despawn, slot reuse and respawn.
+1. Trace pinned `AncientSpells.hitTarget` and `AncientSpellEffects.applyIce`.
+   Capture Ancient sceptre equipment at cast time. Apply its integer
+   duration bonus (×11/10) to each victim, including area hits.
+2. Use the existing hit and effect lifecycle. Check the same living
+   spawn and assigned caster at impact. Distinguish an accurate zero
+   from a splash. Compare `GraspAttack._bind_on_land` and `freeze_npc`
+   before sharing NPC resistance and immunity checks.
+3. Trace `claimGuaranteedFreeze` before rolling splash. OpenRune's
+   `Callisto.resetFight` grants a one-use bypass of splash, resistance
+   and immunity. Python_RS has a combat card for 6503. Check for an existing
+   fight reset that grants the effect. If absent, record the missing
+   boss behaviour. Do not grant the effect in the spell.
 
-**Done when** real input covers refusals, one payment and XP award,
-splash, successful movement without damage, retreat suppression and
-cleanup. Recheck the affected combat and movement paths.
+**Done when** all four Ice spells use one verified NPC freeze path.
+Cover primary and secondary hits, zero, splash, resistance, immunity,
+gear swaps in flight, death, slot reuse and logout. Verify one payment
+per cast and check XP, damage and timing per victim. Preserve non-Ice
+effects, Grasp and ordinary binds.
 
 ```bash
 python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
@@ -62,9 +63,7 @@ verified Magic gap. Keep Magic as the focus until it is complete.
 
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
   players, god spell drains and arena unlocks, and missing Corruption hit
-  consumers. Keep player-target Grasp with the PvP spell path. Compare
-  Ancient Ice resistance and guaranteed freezes with `AncientSpellEffects`
-  before applying `NpcCombatDef.freeze_resistance` there.
+  consumers. Keep player-target Grasp with the PvP spell path.
 - **Later order** is player and gameplay API → actions and interactions
   (fishing and scenery) → dialogues and interfaces → engine cleanup →
   remaining content. Recheck each against live code before starting.

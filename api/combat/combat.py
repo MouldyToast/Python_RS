@@ -8,7 +8,6 @@ from api.config.refs import components, varbits
 from api.combat.combat_weapon.special_attack_energy import add_special_energy
 from api.combat.combat_commons import (
     COMBAT_ACTIVECOMBAT_DELAY, CombatState, NPC_AGGRESSION_RANGE,
-    NPC_MAX_RANGE,
 )
 from engine.game.inv import INV_WORN, get_inv
 from api.combat.combat_formulas.combat_formulas import combat_level
@@ -22,7 +21,7 @@ from api.npc.combat_npc_defs import NpcCombatDefs, SeqDurations
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.combat.combat_scripts.combat_nvp import (
     _npc_engage, npc_combat_tick, process_player_retaliate,
-    process_retaliates,
+    outside_leash, process_retaliates,
 )
 from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
@@ -51,125 +50,34 @@ def _spec_energy_regen(session):
     add_special_energy(session, _SPEC_REGEN_AMOUNT)
 
 
-# ── Unprovoked NPC aggression ──────────────────────────────────────────
-# Sitting E (master_plan_v2 §4). Merged in from the former
-# api/combat/combat_scripts/npc_aggression.py — one function, one caller,
-# and an rsmod port rather than an OpenRune file, so no file-to-file
-# mapping is lost.
-#
-# Engine reference: rsmod NpcPlayerHuntProcessor.kt (playerhunt) +
-# HuntBuilds.kt — the checks ported here, in their order:
-#
-#   * npc is a valid target (not dead) and not already interacting
-#     (target_index / escaping) — rsmod isValidTarget + hasInteraction
-#   * hunt enabled — proxy: the per-NPC file card carries
-#     `aggressive = True` (wiki), loaded onto NpcCombatDefs.file_cards
-#     by npc_content_loader duty (a). REQUIRES Sitting D.
-#   * not-too-strong (HuntCheckNotTooStrong.OutsideWilderness):
-#     player.combat_level > npc.vislevel * 2 -> skip. NOTE: this is the
-#     rsmod engine rule, verified in NpcPlayerHuntProcessor.kt — NOT
-#     the "2x + 1" folk formula; the wilderness exemption is deferred
-#     exactly like rsmod's own `isInWilderness() = false` stub.
-#   * checkNotCombat (varp.lastcombat): player recently in combat ->
-#     skip. st.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick, the same
-#     constant rsmod uses (combat_activecombat_delay = 8). Singles
-#     behavior: also skip while the player is actively attacking
-#     (st.target_index) or has engaged NPCs.
-#   * checkNotCombatSelf (varn.lastcombat): NPC recently hit -> skip.
-#     npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick.
-#
-# Deliberate deviations from rsmod (all noted, all inert or deferred):
-#   * hunt range: NPC_AGGRESSION_RANGE for every NPC — we don't carry
-#     per-NPC cache huntrange. The scan is player-centric through the
-#     zone index (geometrically identical for a symmetric chebyshev
-#     range, and one query per player instead of one per NPC).
-#   * checkVis LineOfSight — no LoS query yet; the spawn-leash
-#     pre-check (the same box process_retaliates enforces) keeps
-#     edge-of-range engagements from instantly escaping instead.
-#   * tolerance (10-minute area timer) — DEFERRED, carried inert
-#     (master_plan_v2 §4.3). Ship radius + level rule first.
-#   * multi-combat / random target selection among candidates —
-#     single-player server; first eligible NPC engages, one per tick.
-#
-# Engagement reuses the retaliate machinery verbatim: set
-# attacking_player + action_delay (combatDefaultRetaliate), then
-# _npc_engage (opPlayer2) — the engaged NPC flows through the existing
-# npc_combat_tick chase/swing loop with zero new combat code.
-#
-# NPC main hunts before processing retaliation.
-
 def process_aggression(server, npc_combat, session, st, tick):
-    """Per-tick unprovoked-aggression scan for one player. Cheap in
-    steady state: any engagement or recent combat short-circuits
-    before the zone query — EXCEPT in multiway, where rsmod skips the
-    checkNotCombat / checkNotCombatSelf hunt filters entirely
-    (NpcPlayerHuntProcessor.kt:84-100), so aggressive NPCs keep
-    stacking onto an already-fighting player (GWD-style piling)."""
-    if st.dying_ticks >= 0:
-        return
-    # rsmod gates BOTH not-combat filters on the PLAYER's multi state
-    # (player.isInMulti). Live lookup rather than rsmod's cached
-    # varbit: equivalent at this call point (aggression runs before
-    # this tick's movement, so coords match the indicator computed at
-    # the end of last tick) and consistent with the pvn/nvp gates.
     from api.areas.multiway import in_multiway
-    _multi = in_multiway(session)
-    # checkNotCombat + singles: actively fighting or engaged -> no
-    # new aggressors. Skipped in multiway (rsmod hunt).
-    if not _multi:
-        if st.target_index is not None or st.engaged_npcs:
-            return
-        if st.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
-            return
-    cards = npc_combat.file_cards
-    if not cards:
-        return                       # pre-sitting-D safety: no data
-    player_cb = (session.player_info_state.combat_level
-                 or combat_level(session.stats))
+
+    if st.dying_ticks >= 0 or not npc_combat.file_cards:
+        return
+    multi = in_multiway(session)
+    if not multi and (st.target_index is not None or st.engaged_npcs
+                      or st.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick):
+        return
+
+    player_level = session.player_info_state.combat_level or combat_level(session.stats)
     world = server.npc_world
-    px, pz = session.cur_x, session.cur_z
-    for npc in world.npcs_in_range(px, pz, session.cur_level,
-                                   NPC_AGGRESSION_RANGE):
+    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, NPC_AGGRESSION_RANGE):
         if npc.dead or npc.target_index is not None or npc.escaping:
             continue
-        card = cards.get(npc.type_id)
-        if card is None or card.get("aggressive") is not True:
+        card = npc_combat.file_cards.get(npc.type_id)
+        if not card or card.get("aggressive") is not True:
             continue
-        vislevel = npc.defn.vislevel if npc.defn is not None else -1
-        if vislevel <= 0:
-            continue                 # unattackable / level-less
-        if player_cb > vislevel * 2:
-            continue                 # not-too-strong (rsmod rule).
-                                     # W1 adds the wilderness
-                                     # exception (rsmod
-                                     # OutsideWilderness): suspended
-                                     # inside the wild.
-        if not _multi and npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
-            continue                 # checkNotCombatSelf — skipped in
-                                     # multiway (rsmod hunt)
+        if not npc.defn or npc.defn.vislevel <= 0 or player_level > npc.defn.vislevel * 2:
+            continue
+        if not multi and npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
+            continue
         defs = npc_combat.get(npc.type_id)
-        # Spawn-leash pre-check: same box process_retaliates enforces
-        # (wanderRange > 0 gate matches OpenRune — pinned NPCs don't
-        # leash), so we never engage an NPC that would escape on its
-        # first combat tick.
-        if npc.wander_radius > 0:
-            aggro_range = NPC_MAX_RANGE + defs.attack_range
-            if (max(abs(px - npc.spawn_x),
-                    abs(pz - npc.spawn_z)) > aggro_range):
-                continue
-        # combatDefaultRetaliate-equivalent, then the shared engage
-        # (opPlayer2). _npc_engage adds to st.engaged_npcs, so the
-        # top-of-function gate suppresses further scans next tick.
-        npc.attacking_player = session.player_index
-        npc.action_delay = tick + defs.attackrate // 2
-        logger.info(f"[{session.username}] {npc.name} (slot "
-                    f"{npc.index}) aggro: player cb {player_cb} <= "
-                    f"2x lvl {vislevel}")
+        if outside_leash(npc, session, defs):
+            continue
         _npc_engage(npc_combat, session, st, npc, defs, tick)
-        if not _multi:
-            return                   # singles: one aggressor per tick
-        # multiway: keep scanning — every eligible NPC in range
-        # engages this same tick (rsmod hunts run per-npc).
+        if not multi:
+            return
 
 
 class CombatSystem:

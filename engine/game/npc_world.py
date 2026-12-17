@@ -36,6 +36,8 @@ import struct
 from time import monotonic
 from dataclasses import dataclass, field
 
+from engine.game.player_queue import process_queues
+from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
 
 logger = logging.getLogger("rsprox.npcworld")
@@ -176,11 +178,8 @@ class Npc:
     defence_bonus_overrides: dict = field(default_factory=dict)
     soul_rend_base_magic_defence: int | None = None
     soul_rend_damage: int = 0
-    # NPC freeze state (Ancient Magicks ice spells, bind/snare/
-    # entangle, ZGS Ice Cleave). Absolute tick values; 0 = clear.
-    # Post-freeze immunity is IMPLICIT (frozen_until +
-    # NPC_FREEZE_IMMUNITY_TICKS); freeze_immune_until is the explicit
-    # channel for early unfreeze and scripted boss immunity.
+    dark_lure_until: int = 0
+    route_destination: tuple[int, int] | None = None
     frozen_until: int = 0
     freeze_immune_until: int = 0
     last_direction: int = DEFAULT_ADD_DIRECTION
@@ -202,6 +201,25 @@ class Npc:
     @property
     def size(self):
         return self.defn.size if self.defn is not None else 1
+
+    def route_to_player(self, player):
+        x, z = player.cur_x, player.cur_z
+        dx, dz = self.cur_x - x, self.cur_z - z
+        size = self.size
+        diagonal, anti_diagonal = dx + dz, dx - dz
+        edge = 1 - size
+        if anti_diagonal < 0 and diagonal < edge:
+            offset = min(0, -size - anti_diagonal) if diagonal < -size else 0
+            self.route_destination = x - size, z + offset
+        elif anti_diagonal <= 0 and diagonal >= edge:
+            offset = max(edge, min(0, diagonal - 1)) if anti_diagonal < -1 else 0
+            self.route_destination = x + offset, z + 1
+        elif anti_diagonal > 0 and diagonal > edge:
+            offset = max(edge, min(0, diagonal - 1)) if anti_diagonal > 1 else 0
+            self.route_destination = x + 1, z + offset
+        else:
+            offset = max(edge, min(0, anti_diagonal - size)) if diagonal <= -size else 0
+            self.route_destination = x + offset, z - size
 
     def face_tile(self, x, z):
         """Turn once towards an absolute world tile."""
@@ -567,7 +585,9 @@ class NpcWorld:
             npc.defence_bonus_overrides.clear()
             npc.soul_rend_base_magic_defence = None
             npc.soul_rend_damage = 0
-            npc.frozen_until = 0        # clear freeze + immunity
+            npc.dark_lure_until = 0
+            npc.route_destination = None
+            npc.frozen_until = 0
             npc.freeze_immune_until = 0
             npc.target_index = None     # respawn with a clean combat slate
             npc.escaping = False
@@ -602,6 +622,7 @@ class NpcWorld:
 
     def _relocate(self, npc, x, z, *, jump):
         old_x, old_z = npc.cur_x, npc.cur_z
+        npc.route_destination = None
         npc.teleport_jump = jump
         npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
@@ -609,9 +630,6 @@ class NpcWorld:
         self._zone_move(npc, old_x, old_z)
 
     def step_npc(self, npc, dx, dz):
-        """Take one already-VALIDATED walk step (combat.py chase/escape).
-        Same bookkeeping as the wander step: position, moved/move_dir for
-        the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
         if npc.teleport_jump is not None:
             return
         old_x, old_z = npc.cur_x, npc.cur_z
@@ -622,16 +640,9 @@ class NpcWorld:
         npc.last_direction = npc.move_dir
         self._zone_move(npc, old_x, old_z)
 
-    # ------------------------------------------------------------------
-    # Tick processing - call ONCE per global tick, before any player
-    # encodes NPC_INFO.
-    #
-    # OpenRune separates NPC simulation from one-shot state cleanup.
-    # Python prepares the shared observer snapshot before cleanup.
-    # ------------------------------------------------------------------
     def pre_tick(self, tick):
-        """Refresh the NPC clock before input handlers can schedule work."""
         self.tick = tick
+        process_queues(self)
 
     def process_tick(self):
         """Advance NPC world state while retaining pending updates for post-tick."""
@@ -645,7 +656,10 @@ class NpcWorld:
                 continue
             self._process_regen(npc)
             if npc.teleport_jump is None:
-                self._process_wander(npc)
+                if npc.route_destination is not None:
+                    self._process_route(npc)
+                else:
+                    self._process_wander(npc)
         return finished_deaths
 
     def post_tick(self):
@@ -674,43 +688,37 @@ class NpcWorld:
             return
         npc.regen_clock -= 1
 
+    def _process_route(self, npc):
+        if (npc.movement_locked or is_npc_frozen(npc, self.tick) or self.collision is None
+                or npc.target_index is not None or npc.escaping
+                or (npc.cur_x, npc.cur_z) == npc.route_destination):
+            npc.route_destination = None
+            return
+        step = validated_step(self.collision, npc.level, npc.cur_x, npc.cur_z,
+                              *npc.route_destination, size=npc.size)
+        if step is None:
+            self._process_wander(npc)
+            return
+        self.step_npc(npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+        if (npc.cur_x, npc.cur_z) == npc.route_destination:
+            npc.route_destination = None
+
     def _process_wander(self, npc):
-        # Follower NPCs (pets) don't wander - they follow their owner
-        # via the pet tick processor instead. The follower flag is
-        # decoded from cache opcode 122 (npc_type_decoder.py:343-344).
         npc_type = self.npc_types.get(npc.type_id)
         if npc_type is not None and npc_type.follower:
             return
-        if is_npc_frozen(npc, self.tick):
-            return              # held by magic - no wander steps
-        # Wander freeze while a player is fighting this NPC. combat.py
-        # re-marks last_targeted_tick every tick the NPC stays targeted,
-        # so the freeze self-heals 2 ticks after combat ends.
-        if self.tick - npc.last_targeted_tick <= 2:
+        if npc.movement_locked or is_npc_frozen(npc, self.tick) or self.tick - npc.last_targeted_tick <= 2:
             return
-        if random.random() >= self.WANDER_CHANCE:
+        if npc.wander_radius <= 0 or random.random() >= self.WANDER_CHANCE:
             return
-        if npc.wander_radius <= 0:
+        dx, dz = random.choice(list(DIR_OPCODE))
+        if (abs(npc.cur_x + dx - npc.spawn_x) > npc.wander_radius
+                or abs(npc.cur_z + dz - npc.spawn_z) > npc.wander_radius):
             return
-        dx, dz = random.choice(list(DIR_OPCODE.keys()))
-        nx, nz = npc.cur_x + dx, npc.cur_z + dz
-        if (abs(nx - npc.spawn_x) > npc.wander_radius
-                or abs(nz - npc.spawn_z) > npc.wander_radius):
-            return
-        if self.collision is not None:
-            # Session C rev3: the size parameter (rsmod StepValidator's
-            # swept-perimeter checks) unlocks multi-tile wander - the
-            # old size != 1 stationary guard is gone.
-            if not can_travel(self.collision, npc.level,
-                              npc.cur_x, npc.cur_z, dx, dz,
-                              size=npc.size):
-                return
-        old_x, old_z = npc.cur_x, npc.cur_z
-        npc.cur_x, npc.cur_z = nx, nz
-        npc.moved = MOVE_WALK
-        npc.move_dir = DIR_OPCODE[(dx, dz)]
-        npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
+        if self.collision is None or can_travel(self.collision, npc.level, npc.cur_x, npc.cur_z,
+                                                dx, dz, size=npc.size):
+            npc.route_destination = None
+            self.step_npc(npc, dx, dz)
 
 
 if __name__ == "__main__":

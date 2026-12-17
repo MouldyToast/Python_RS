@@ -15,19 +15,27 @@ from api.combat.combat_formulas.combat_attributes import PARAM_DEMON
 from api.combat.combat_scripts.spells_fx_data import (
     CAST_ANIM_BY_TIER, DEMONBANE_SPELLS, ELEMENTAL_SPELLS, GOD_SPELLS, SPELLBOOK_INTERFACE, tier_max_hit,
 )
+from api.config import refs
 from api.parsers.entity_defs import EntityDefs
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _send_player_spotanim
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC
 from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
+from content.skills.magic.magic import start_spell_timer
 from engine.events.event_bus import PluginScript
 from engine.game.movement import clear_route
-from engine.game.npc_world import freeze_npc, is_npc_freeze_immune, is_npc_frozen
+from engine.game.player_queue import queue_action
+from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune, is_npc_frozen
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
 
 logger = logging.getLogger("rsprox.combat")
 
 _CATEGORY_STAFF = "category_1"
+
+DARK_LURE_OBJ = 15303
+DARK_LURE_COOLDOWN = refs.varbits.arceuus_dark_lure_cooldown
+DARK_LURE_COOLDOWN_TICKS = 17
+DARK_LURE_TICKS = 102
 
 BIND_SPELLS = {
     3283: dict(max_hit=2, freeze_ticks=8, impact=181, cast_sound=101, hit_sound=99),
@@ -76,38 +84,38 @@ class DirectSpellAttack(SpellAttack):
     def _roll_effect(self, session, tick):
         return None
 
+    def _start_cast(self, session, target, attack, tick):
+        result = self.manager.attempt_cast(session, attack, target, tick)
+        if not result.is_failure:
+            cast_anim, _ = self.cast_presentation(session, attack.weapon)
+            _play_player_anim(session, session.combat, cast_anim, ANIM_PRIO_ATTACK)
+            if self.launch is not None:
+                _send_player_spotanim(session, self.launch, height=self.launch_height)
+        return result
+
+    def _splash(self, session, target, client_delay, hit_delay, tick):
+        self.manager.play_splash_fx(session, target, client_delay, self.cast_sound)
+        self.manager.queue_splash_hit(session, session.combat, target, client_delay, hit_delay, tick=tick)
+
+    def _impact(self, session, target, client_delay):
+        self.manager.play_hit_fx(session, target, client_delay, self.cast_sound,
+                                 self.impact, self.impact_height, self.hit_sound)
+
     def attack(self, session, target, attack, tick=0):
         manager = self.manager
-        combat = session.combat
-
-        cast_result = manager.attempt_cast(session, attack, target, tick)
-        if cast_result.is_failure:
+        result = self._start_cast(session, target, attack, tick)
+        if result.is_failure:
             return False
 
-        cast_anim, _ = self.cast_presentation(session, attack.weapon)
-        _play_player_anim(session, combat, cast_anim, ANIM_PRIO_ATTACK)
-        if self.launch is not None:
-            _send_player_spotanim(session, self.launch, height=self.launch_height)
-
-        client_delay, hit_delay = manager.spawn_projectile(
-            session, target, self.travel)
-
-        damage = self._roll_damage(session, target, attack, cast_result)
+        client_delay, hit_delay = manager.spawn_projectile(session, target, self.travel)
+        damage = self._roll_damage(session, target, attack, result)
         if damage is None:
-            manager.play_splash_fx(session, target, client_delay, self.cast_sound)
-            manager.queue_splash_hit(session, combat, target,
-                                     client_delay, hit_delay, tick=tick)
-            return manager.continue_combat_if_autocast(session)
-
-        manager.play_hit_fx(session, target, client_delay,
-                            cast_sound=self.cast_sound,
-                            hit_spot=self.impact,
-                            hit_spot_height=self.impact_height,
-                            hit_sound=self.hit_sound)
-        manager.give_combat_xp(session, target, attack, damage)
-        manager.queue_magic_hit(session, combat, target, damage,
-                                client_delay, hit_delay, tick=tick,
-                                on_land=self._roll_effect(session, tick))
+            self._splash(session, target, client_delay, hit_delay, tick)
+        else:
+            self._impact(session, target, client_delay)
+            manager.give_combat_xp(session, target, attack, damage)
+            manager.queue_magic_hit(session, session.combat, target, damage, client_delay, hit_delay,
+                                    tick=tick, on_land=self._roll_effect(session, tick))
         return manager.continue_combat_if_autocast(session)
 
 
@@ -152,7 +160,9 @@ class GraspAttack(DirectSpellAttack):
             _send_npc_spotanim(session, npc.index, self.bind_spot, slot=1)
 
 
-class DemonbaneAttack(DirectSpellAttack):
+class NpcOnlyAttack(DirectSpellAttack):
+    rejection: str
+
     def reject_player(self, session, target, info, *, spell):
         if session.hp <= 0 or session.combat.dying_ticks >= 0 or not self.manager.runes.can_cast_spell(session, spell):
             return
@@ -162,10 +172,51 @@ class DemonbaneAttack(DirectSpellAttack):
                 clear_route(session)
         self.reject_target(session)
 
-    def reject_target(self, session):
+    def reject_target(self, session, message=None):
         self.manager.stop_combat(session)
-        mes(session, "This spell only affects demons.")
+        mes(session, message or self.rejection)
         return False
+
+
+@dataclass(kw_only=True)
+class DarkLureAttack(NpcOnlyAttack):
+    world: NpcWorld
+    players: dict
+    rejection = "This spell can only be cast on monsters."
+
+    def attack(self, session, target, attack, tick=0):
+        if session.combat.spell_ticks_left(DARK_LURE_COOLDOWN, tick):
+            return self.reject_target(session, "You can only cast Dark Lure every 10 seconds.")
+        if target.dark_lure_until > tick:
+            return self.reject_target(session, "That creature is already under the effect of a Dark Lure.")
+
+        result = self._start_cast(session, target, attack, tick)
+        if result.is_failure:
+            return False
+        start_spell_timer(session, DARK_LURE_COOLDOWN, tick + DARK_LURE_COOLDOWN_TICKS)
+        client_delay, hit_delay = self.manager.spawn_projectile(session, target, self.travel)
+        if self.manager.roll_splash(session, target, attack, result):
+            self._splash(session, target, client_delay, hit_delay, tick)
+        else:
+            self._impact(session, target, client_delay)
+            generation = target.spawn_generation
+
+            def lure(world):
+                if world.get(target.index) is not target or target.spawn_generation != generation:
+                    return
+                if target.dead or target.hp <= 0:
+                    return
+                if not session.logged_in or self.players.get(session.player_index) is not session:
+                    return
+                target.dark_lure_until = world.tick + DARK_LURE_TICKS
+                target.route_to_player(session)
+
+            queue_action(self.world, hit_delay, lure)
+        return self.manager.continue_combat_if_autocast(session)
+
+
+class DemonbaneAttack(NpcOnlyAttack):
+    rejection = "This spell only affects demons."
 
     def attack(self, session, target, attack, tick=0):
         if not target.defn or not target.defn.param_int(PARAM_DEMON):
@@ -238,12 +289,24 @@ class DirectSpellsPlugin(PluginScript):
             ))
             count += 1
 
+        def register_npc_spell(spell, attack):
+            repo.register(spell.obj, attack)
+            bus.subscribe("player_t", spell.component, partial(attack.reject_player, spell=spell))
+
+        spell = registry.get_obj_spell(DARK_LURE_OBJ)
+        if spell is not None:
+            attack = DarkLureAttack(
+                manager=manager, entity_defs=server.entity_defs, world=server.npc_world, players=server._players,
+                cast_anim=8974, launch=1882, launch_height=0, travel=1883, impact=1884,
+            )
+            register_npc_spell(spell, attack)
+            count += 1
+
         for spell, data in available_spells(DEMONBANE_SPELLS):
             attack = DemonbaneAttack(
                 manager=manager, entity_defs=server.entity_defs, cast_anim=DEMONBANE_ANIM,
                 launch_height=0, impact_height=0, **data,
             )
-            repo.register(spell.obj, attack)
-            bus.subscribe("player_t", spell.component, partial(attack.reject_player, spell=spell))
+            register_npc_spell(spell, attack)
             count += 1
         logger.info("Registered %d direct spell attacks", count)

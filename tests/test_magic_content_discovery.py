@@ -49,7 +49,8 @@ from engine.events.event_bus import EventBus, PluginScan, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
-from engine.game.npc_world import Npc
+from engine.game.npc_world import Npc, NpcWorld
+from engine.routefinder.collision_map import CollisionFlagMap
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -91,7 +92,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
         self.bus = self.server.bus = EventBus()
         self.server.npc_death_hooks = NpcDeathHooks()
-        self.server.npc_world = Mock(collision=None, npcs={})
+        self.server.npc_world = NpcWorld(entity_defs=self.defs)
         self.server.combat_system = SimpleNamespace(npc_combat=npc_combat, equipment=self.equipment,
                                                     autocast_slot_to_child={}, seq_durations={})
         PvNCombatScript().startup(self.bus, self.server)
@@ -101,9 +102,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(scan.start(self.bus, self.server), 5)
 
     def test_magic_plugins_register_spells_and_alchemy(self):
-        self.assertEqual(len(self.attacks.spell_ids()), 49)
+        self.assertEqual(len(self.attacks.spell_ids()), 50)
         self.assertTrue(self.bus.contains("if_button", 218 << 16 | 175))
-        for obj in (3283, 3300, 3322, 20398, 20399, 20400, 21826, 21829, 21832):
+        for obj in (3283, 3300, 3322, 15303, 20398, 20399, 20400, 21826, 21829, 21832):
             self.assertTrue(self.attacks.contains(obj))
         for data in ANCIENT_SPELLS.values():
             self.assertTrue(self.attacks.contains(data["obj"]))
@@ -163,7 +164,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
             12138: (2972, 6, 6), 12411: (1042, 23, 24), 16269: (4711, 9, 9),
             12136: (2972, 0, 1), 12142: (2974, 18, 31), 12288: (2972, 4, 4), 12293: (2972, 10, 10),
-            12291: (2972, 8, 8), 12414: (1042, 22, 22),
+            12289: (2972, 5, 5), 12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1), 12356: (3074, 6, 6), 12406: (3075, 3, 3),
             276: (108, 1, 31), 2668: (439, 8, 8),
@@ -726,7 +727,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         definition = self.defs.npcs[2005]
         self.enterContext(patch.dict(definition.params, {"param_65432": "1"}))
         npc = Npc(7, 2005, definition, player.cur_x + 1, player.cur_z, 0, hp=79, max_hp=79)
-        self.server.npc_world.get.return_value = npc
+        self.server.npc_world.npcs[npc.index] = npc
         return npc
 
     def target_spell(self, player, child, npc):
@@ -954,6 +955,185 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 359))
         self.assertEqual(player.combat.pending_hits[-1].damage, 17)
 
+    def prepare_lure(self):
+        player = self.mark_player(50)
+        _get_inv(player)[:4] = [(560, 2), (561, 2), None, None]
+        world = self.server.npc_world
+        world.collision = CollisionFlagMap()
+        player.cur_x, player.cur_z = 3200, 3200
+        world.collision.set(3200, 3200, 0, 0)
+        world._spawn(3106, 3204, 3200, 0, stationary=True)
+        npc = world.get(world._next_index - 1)
+        npc.hp = npc.max_hp = 7
+        return player, npc
+
+    def cast_lure(self, player, npc):
+        self.target_spell(player, 187, npc)
+        self.assertEqual(player.combat.cast_spell, 187)
+        process_interaction(player, Mock(), self.bus, self.server.tick)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.combat.target_index)
+
+    def advance_lure(self, player, tick):
+        world = self.server.npc_world
+        self.server.tick = tick
+        world.pre_tick(tick)
+        world.process_tick()
+        if player.logged_in:
+            self.tick(player)
+        world.post_tick()
+
+    def test_dark_lure_takes_one_payment_and_routes_to_the_impact_position_without_a_hit(self):
+        player, npc = self.prepare_lure()
+        with patch("api.combat.attack_manager._broadcast_proj_anim") as broadcast:
+            self.cast_lure(player, npc)
+        shot = broadcast.call_args.args[1]
+        self.assertEqual((shot.spotanim, shot.start_time, shot.end_time, shot.start_height, shot.end_height,
+                          shot.source_index, shot.target_index), (1883, 51, 86, 172, 124, -2, 2))
+        self.assertEqual((shot.start_coord, shot.end_coord), ((0, 3200, 3200), (0, 3204, 3200)))
+        self.assertEqual(player.player_info_state.pending_seq, (8974, 0))
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(effect_codecs.player_spot(1, 1882, 0, 0, 0), packets)
+        self.assertIn(effect_codecs.npc_spot(1, 1884, 124, 86, 0), packets)
+        self.assertEqual(_get_inv(player)[:2], [(560, 1), (561, 1)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(50) + 60) * 100)
+        self.assertEqual(player.varps.get_varbit(12289), 1)
+        self.assertEqual(player.combat.pending_hits, [])
+        self.assertFalse(player.combat.engaged_npcs)
+        self.assertEqual(npc.retaliate_queue, [])
+        self.assertEqual(npc.last_combat, 0)
+        for tick in (101, 102):
+            self.advance_lure(player, tick)
+            self.assertEqual((npc.cur_x, npc.dark_lure_until), (3204, 0))
+        player.cur_x = 3201
+        self.advance_lure(player, 103)
+        self.assertEqual((npc.cur_x, npc.dark_lure_until), (3203, 205))
+        player.cur_x = 3200
+        self.advance_lure(player, 104)
+        self.advance_lure(player, 105)
+        self.assertEqual((npc.cur_x, npc.hp), (3202, 7))
+        self.assertIsNone(npc.route_destination)
+        self.assertIsNone(npc.target_index)
+        self.assertEqual(npc.hitsplats, [])
+
+    def test_dark_lure_splash_retaliates_and_starts_full_cooldown(self):
+        player, npc = self.prepare_lure()
+        with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=True):
+            self.cast_lure(player, npc)
+        self.assertEqual(npc.retaliate_queue, [(1, 101)])
+        hit, = player.combat.pending_hits
+        self.assertEqual((hit.damage, hit.delay), (0, 3))
+        self.assertIn(effect_codecs.npc_spot(1, 85, 124, 86, 0),
+                      [c.args for c in player.packet_writer.send_raw.call_args_list])
+        for tick in range(101, 117):
+            self.advance_lure(player, tick)
+            self.assertEqual(player.varps.get_varbit(12289), 1)
+        self.assertEqual(npc.dark_lure_until, 0)
+        self.server.tick = 116
+        self.cast_lure(player, npc)
+        self.assertIn(social_codecs.game_message("You can only cast Dark Lure every 10 seconds."),
+                      [c.args for c in player.packet_writer.send_raw.call_args_list])
+        self.assertEqual(_get_inv(player)[:2], [(560, 1), (561, 1)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(50) + 60) * 100)
+        self.advance_lure(player, 117)
+        self.assertEqual(player.varps.get_varbit(12289), 0)
+
+    def test_dark_lure_rejects_players_and_active_lures_then_accepts_on_expiry(self):
+        player, npc = self.prepare_lure()
+        self.cast(player, 187, self.lunar_player(index=2))
+        npc.dark_lure_until = 105
+        self.cast_lure(player, npc)
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(social_codecs.game_message("This spell can only be cast on monsters."), packets)
+        self.assertIn(social_codecs.game_message("That creature is already under the effect of a Dark Lure."), packets)
+        self.assertEqual(_get_inv(player)[:2], [(560, 2), (561, 2)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(50) * 100)
+        self.assertEqual(player.varps.get_varbit(12289), 0)
+        self.server.tick = 105
+        self.cast_lure(player, npc)
+        self.assertEqual(_get_inv(player)[:2], [(560, 1), (561, 1)])
+
+    def test_dark_lure_failed_payment_and_login_leave_no_cooldown(self):
+        player, npc = self.prepare_lure()
+        self.target_spell(player, 187, npc)
+        _get_inv(player)[1] = None
+        process_interaction(player, Mock(), self.bus, 100)
+        self.assertEqual(_get_inv(player)[0], (560, 2))
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(50) * 100)
+        self.assertFalse(player.combat.spell_cooldowns)
+        player.varps.set_varbit(12289, 1)
+        self.bus.publish_unbound("session_engine_login", session=player)
+        self.assertEqual(player.varps.get_varbit(12289), 0)
+
+    def test_dark_lure_cancels_if_either_slot_is_lost_in_flight(self):
+        world = self.server.npc_world
+        for case in ("killed", "despawned", "replaced", "respawned", "logout", "reassigned"):
+            with self.subTest(case=case):
+                self.server.tick = 100
+                player, npc = self.prepare_lure()
+                self.cast_lure(player, npc)
+                self.advance_lure(player, 101)
+                if case == "killed":
+                    npc.dead = True
+                    npc.hp = 0
+                elif case == "despawned":
+                    world.delete(npc)
+                elif case == "replaced":
+                    world.npcs[npc.index] = Npc(npc.index, 3106, npc.defn, 3204, 3200, 0, hp=7)
+                elif case == "respawned":
+                    world.despawn(npc, 1)
+                elif case == "logout":
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(player)
+                    logout.process()
+                else:
+                    self.mark_player()
+                self.advance_lure(player, 102)
+                self.advance_lure(player, 103)
+                self.assertEqual(npc.dark_lure_until, 0)
+                self.assertIsNone(npc.route_destination)
+                if world.get(npc.index):
+                    self.assertEqual(world.get(npc.index).dark_lure_until, 0)
+
+    def test_blocked_lure_route_can_be_replaced_by_normal_wandering(self):
+        player, npc = self.prepare_lure()
+        self.cast_lure(player, npc)
+        world = self.server.npc_world
+        world.collision.set(3203, 3200, 0, -1)
+        for tick in (101, 102, 103):
+            self.advance_lure(player, tick)
+        self.assertEqual(npc.route_destination, (3201, 3200))
+        npc.wander_radius = 2
+        with patch("engine.game.npc_world.random.random", return_value=0), \
+                patch("engine.game.npc_world.random.choice", return_value=(0, 1)):
+            self.advance_lure(player, 104)
+        self.assertEqual((npc.cur_x, npc.cur_z), (3204, 3201))
+        self.assertIsNone(npc.route_destination)
+
+    def test_dark_lure_obeys_collision_freeze_and_movement_lock_and_clears_on_respawn(self):
+        world = self.server.npc_world
+        for case in ("blocked", "frozen", "locked"):
+            with self.subTest(case=case):
+                self.server.tick = 100
+                player, npc = self.prepare_lure()
+                self.cast_lure(player, npc)
+                if case == "blocked":
+                    world.collision.set(3203, 3200, 0, -1)
+                elif case == "frozen":
+                    npc.frozen_until = 104
+                else:
+                    npc.movement_locked = True
+                for tick in (101, 102, 103):
+                    self.advance_lure(player, tick)
+                self.assertEqual((npc.cur_x, npc.dark_lure_until), (3204, 205))
+                world.collision.set(3203, 3200, 0, 0)
+                npc.movement_locked = False
+                self.advance_lure(player, 104)
+                self.assertEqual(npc.cur_x, 3203 if case == "blocked" else 3204)
+                world.despawn(npc, 1)
+                self.advance_lure(player, 105)
+                self.assertEqual((npc.dark_lure_until, npc.route_destination), (0, None))
+
     def prepare_hold(self, child=178):
         player = self.mark_player()
         spell = self.spells.get_by_component(218 << 16 | child)
@@ -1102,7 +1282,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif case == "lethal":
                     npc.hp = 1
                 elif case == "despawn":
-                    self.server.npc_world.get.return_value = None
+                    self.server.npc_world.delete(npc)
                 elif case == "replacement":
                     npc = self.demon(player)
                 elif case == "respawn":
@@ -1334,7 +1514,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def finish_kill(self, killer, *, dx=1, dz=1, plane=0):
         npc = SimpleNamespace(index=1, type_id=42, cur_x=killer.cur_x + dx, cur_z=killer.cur_z + dz,
                               level=plane, size=3, killer_ref=lambda: killer, drops_loot=False)
-        self.server.npc_world.get.return_value = npc
+        self.server.npc_world.npcs[npc.index] = npc
         process_deaths(self.server, {42: SimpleNamespace(respawn_ticks=5)}, self.server._players.values(), [npc])
         self.assertIsNone(npc.killer_ref)
 

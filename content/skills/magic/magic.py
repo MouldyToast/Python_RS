@@ -1,4 +1,4 @@
-__all__ = ["MagicPlugin"]
+__all__ = ["MagicPlugin", "start_spell_timer"]
 
 import dataclasses
 import logging
@@ -71,6 +71,11 @@ CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
 
 _INV_ITEMS_COMPONENT = "inventory:items"
+
+
+def start_spell_timer(session, varbit_id, deadline):
+    session.varps.set_varbit(varbit_id, 1)
+    session.combat.spell_cooldowns[varbit_id] = deadline
 
 
 class _MagicTask:
@@ -1968,7 +1973,7 @@ class MagicPlugin(PluginScript):
         if not self._begin_cast(session, spell):
             return
 
-        self._start_spell_timer(session, active, lunar_defs.MAGIC_IMBUE_TICKS)
+        start_spell_timer(session, active, self.server.tick + lunar_defs.MAGIC_IMBUE_TICKS)
         _play_player_anim(session, session.combat, lunar_defs.MAGIC_IMBUE_ANIM, prio=0)
         _send_player_spotanim(session, lunar_defs.MAGIC_IMBUE_GFX, height=lunar_defs.MAGIC_IMBUE_GFX_HEIGHT)
         _synth_sound(session, lunar_defs.MAGIC_IMBUE_SOUND)
@@ -1992,7 +1997,7 @@ class MagicPlugin(PluginScript):
 
         recipient = session if target is None else target
         recipient.varps.set_varbit(refs.varbits.vengeance_rebound, 1)
-        self._start_spell_timer(session, cooldown, lunar_defs.VENGEANCE_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + lunar_defs.VENGEANCE_COOLDOWN_TICKS)
         if target is None:
             animation = lunar_defs.VENGEANCE_ANIM
             graphic = lunar_defs.VENGEANCE_GFX
@@ -2401,7 +2406,7 @@ class MagicPlugin(PluginScript):
         if prayer < cap:
             set_current_level(session, STAT_PRAYER, min(cap, prayer + restore))
 
-        self._start_spell_timer(session, cooldown, arceuus_defs.OFFERING_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.OFFERING_COOLDOWN_TICKS)
         if ashes:
             graphic, sound = arceuus_defs.DEMONIC_OFFERING_GFX, arceuus_defs.DEMONIC_OFFERING_SOUND
         else:
@@ -2497,7 +2502,7 @@ class MagicPlugin(PluginScript):
         _play_player_anim(session, combat, arceuus_defs.VILE_VIGOUR_ANIM, prio=0)
         _send_player_spotanim(session, arceuus_defs.VILE_VIGOUR_GFX)
         _synth_sound(session, arceuus_defs.VILE_VIGOUR_SOUND)
-        self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
     def _begin_arceuus_buff(self, session, spell, op, cooldown=None, *, cooldown_message=None):
@@ -2536,8 +2541,8 @@ class MagicPlugin(PluginScript):
         mes(session, "<col=a53fff>Your thieving abilities have been enhanced.</col>")
 
         duration = base_level(session.stats, STAT_MAGIC)
-        self._start_spell_timer(session, refs.varbits.arceuus_shadow_veil_active, duration)
-        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
+        start_spell_timer(session, refs.varbits.arceuus_shadow_veil_active, self.server.tick + duration)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.SHADOW_VEIL_ACTIVE_BUFF,
                           arceuus_defs.SHADOW_VEIL_COOLDOWN_BUFF)
 
@@ -2555,7 +2560,7 @@ class MagicPlugin(PluginScript):
 
         duration = current_level(session, STAT_MAGIC)
         session.combat.ward_of_arceuus_until = self.server.tick + duration
-        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.WARD_ACTIVE_BUFF,
                           arceuus_defs.WARD_COOLDOWN_BUFF,
                           duration_adjustment=duration - base_level(session.stats, STAT_MAGIC))
@@ -2569,7 +2574,7 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, tier.graphic)
         _synth_sound(session, tier.sound)
         session.varps.set_varbit(refs.varbits.arceuus_corruption, tier.primed)
-        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.BUFF_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, tier.buff, arceuus_defs.CORRUPTION_COOLDOWN_BUFF)
 
     def _cast_death_charge(self, session, spell, op):
@@ -2588,7 +2593,7 @@ class MagicPlugin(PluginScript):
 
         session.combat.death_charge_charges = 2 if upgraded else 1
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 1)
-        self._start_spell_timer(session, cooldown, arceuus_defs.DEATH_CHARGE_COOLDOWN_TICKS)
+        start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.DEATH_CHARGE_COOLDOWN_TICKS)
         start_buff_timers(session, self.server.tick, arceuus_defs.DEATH_CHARGE_ACTIVE_BUFF,
                           arceuus_defs.DEATH_CHARGE_COOLDOWN_BUFF)
 
@@ -2601,14 +2606,11 @@ class MagicPlugin(PluginScript):
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_offering_cooldown, 0)
+        session.varps.set_varbit(refs.varbits.arceuus_dark_lure_cooldown, 0)
         session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
         session.varps.set_varbit(refs.varbits.magic_imbue_active, 0)
         session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)
         session.varps.set_varbit(refs.varbits.vengeance_rebound, 0)
-
-    def _start_spell_timer(self, session, varbit_id, ticks):
-        session.varps.set_varbit(varbit_id, 1)
-        session.combat.spell_cooldowns[varbit_id] = self.server.tick + ticks
 
     def _tick_spell_timers(self, session):
         tick = self.server.tick

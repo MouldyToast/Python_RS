@@ -77,6 +77,29 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertEqual(self.npc.target_index, self.second.player_index)
         self.assertEqual(self.npc.retaliate_queue, [(self.first.player_index, 103)])
 
+    def test_dark_lure_routes_large_npc_to_an_adjacent_edge_from_each_diagonal(self):
+        self.npc.defn = SimpleNamespace(size=3)
+        x, z = self.first.cur_x, self.first.cur_z
+        for dx, dz, end_x, end_z in ((-5, 4, -2, 1), (4, 4, 0, 1), (4, -5, 1, -2),
+                                     (-5, -5, -2, -3), (-5, -4, -3, -2)):
+            with self.subTest(dx=dx, dz=dz):
+                self.npc.cur_x, self.npc.cur_z = x + dx, z + dz
+                self.npc.route_to_player(self.first)
+                self.assertEqual(self.npc.route_destination, (x + end_x, z + end_z))
+
+    def test_dark_lure_suppresses_low_hp_retreat_until_expiry_but_preserves_the_leash(self):
+        self.defs.retreat_hp = self.npc.hp
+        self.npc.dark_lure_until = 202
+        for tick, distance, escapes in ((100, 20, True), (201, 1, False), (202, 1, True)):
+            with self.subTest(tick=tick):
+                self.npc.target_index = None
+                self.npc.escaping = False
+                self.first.cur_x = self.npc.spawn_x + distance
+                self.npc.retaliate_queue = [(1, tick)]
+                self.advance_retaliation(self.first, tick)
+                self.assertEqual(self.npc.escaping, escapes)
+                self.assertEqual(self.npc.target_index, None if escapes else 1)
+
     def test_escape_is_driven_by_the_player_that_triggered_it(self):
         self.defs.retreat_hp = self.npc.hp
         self.npc.retaliate_queue = [(self.second.player_index, 100)]

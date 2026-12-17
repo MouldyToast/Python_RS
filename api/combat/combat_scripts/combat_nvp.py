@@ -1,6 +1,5 @@
 __all__ = [
     "_npc_chase_step",
-    "_npc_combat_tick",
     "_npc_disengage",
     "_npc_engage",
     "_npc_escape_step",
@@ -8,8 +7,7 @@ __all__ = [
     "_npc_swing",
     "_npc_swing_projectile",
     "_player_block_anim",
-    "_process_player_retaliate",
-    "_process_retaliates",
+    "outside_leash",
     "process_retaliates",
     "process_player_retaliate",
     "npc_combat_tick",
@@ -58,10 +56,6 @@ from api.combat.combat_formulas.prayer_bonuses import (
     defence_prayer_pct, magic_attack_prayer_pct,
 )
 
-# --- Inlined from the dissolved api/npc/npc_death (Merge 1) —
-# combat_nvp is the only consumer of these. ---
-
-# NPC escape:
 NPC_ESCAPE_VALID_DISTANCE = 25
 NPC_ESCAPE_BLOCKED_RESET = 3
 
@@ -70,74 +64,35 @@ from engine.game.proj_types import proj_end_time, proj_hit_delay
 logger = logging.getLogger("rsprox.combat")
 
 
-# ------------------------------------------------------------------
-# retaliate queues
-# ------------------------------------------------------------------
+def outside_leash(npc, session, defs):
+    if npc.wander_radius <= 0:
+        return False
+    distance = max(abs(session.cur_x - npc.spawn_x), abs(session.cur_z - npc.spawn_z))
+    return distance > NPC_MAX_RANGE + defs.attack_range
+
 
 def process_retaliates(server, npc_combat, session, st, tick):
-    """R4 — OpenRune NpcRetaliateScript + combatDefaultRetaliate + retaliate.
-
-    Scans NPCs with pending retaliate queues (moved from st.retaliate_queue
-    to npc.retaliate_queue in R4). For each due entry:
-      1. canRetaliate check (R3)
-      2. Resolve target from npc.aggressive_player
-      3. Set npc.attacking_player + action_delay (combatDefaultRetaliate)
-      4. Retreat check: HP <= retreat_hp (retaliate)
-      5. Leash check: player outside aggressionRange of spawn (retaliate)
-      6. Engage (opPlayer2)
-    """
     if st.dying_ticks >= 0:
         return
-    # Engaged sets include players whose hits are still in flight.
-    world = server.npc_world
     for npc_index in list(st.engaged_npcs):
-        npc = world.get(npc_index)
+        npc = server.npc_world.get(npc_index)
         if npc is None or npc.dead:
             st.engaged_npcs.discard(npc_index)
             continue
         if not npc.retaliate_queue:
             continue
-        due = []
-        pending = []
-        for entry in npc.retaliate_queue:
-            player_index, fire_tick = entry
-            if player_index == session.player_index and fire_tick <= tick:
-                due.append(entry)
-            else:
-                pending.append(entry)
+        pending = [(owner, due) for owner, due in npc.retaliate_queue
+                   if owner != session.player_index or due > tick]
+        if len(pending) == len(npc.retaliate_queue):
+            continue
         npc.retaliate_queue = pending
-        for _ in due:
-            # OpenRune NpcExtensions.canRetaliate():
-            #   if actionDelay + ACTIVE_COMBAT_DELAY < mapClock: return true
-            #   return mode != OpPlayer2 && mode != ApPlayer2 && mode != PlayerEscape
-            combat_stale = (npc.action_delay + COMBAT_ACTIVECOMBAT_DELAY < tick)
-            in_combat_mode = (npc.target_index is not None or npc.escaping)
-            if not combat_stale and in_combat_mode:
-                continue
-            defs = npc_combat.get(npc.type_id)
-            # R4 — combatDefaultRetaliate: set attacking_player + action_delay
-            npc.attacking_player = session.player_index
-            npc.action_delay = tick + defs.attackrate // 2
-            # R4 — retaliate(): retreat check (HP <= param.retreat)
-            if defs.retreat_hp > 0 and npc.hp <= defs.retreat_hp:
-                _npc_start_escape(session, st, npc)
-                continue
-            # R4 — retaliate(): leash check. OpenRune aggressionRange =
-            # visType.maxRange + attackRange. wanderRange > 0 gate matches
-            # OpenRune (NPCs with wanderRange=0 don't leash-escape).
-            aggro_range = NPC_MAX_RANGE + defs.attack_range
-            if npc.wander_radius > 0:
-                leashed = (max(abs(session.cur_x - npc.spawn_x),
-                               abs(session.cur_z - npc.spawn_z))
-                           > aggro_range)
-                if leashed:
-                    _npc_start_escape(session, st, npc)
-                    continue
-            # Engage — OpenRune opPlayer2
-            _npc_engage(npc_combat, session, st, npc, defs, tick)
+        if (npc.target_index is not None or npc.escaping) and npc.action_delay + COMBAT_ACTIVECOMBAT_DELAY >= tick:
+            continue
 
-# alias for orchestrator dispatch (underscore-free)
-_process_retaliates = process_retaliates
+        defs = npc_combat.get(npc.type_id)
+        retreat = defs.retreat_hp > 0 and npc.hp <= defs.retreat_hp and npc.dark_lure_until <= tick
+        _npc_engage(npc_combat, session, st, npc, defs, tick,
+                    escape=retreat or outside_leash(npc, session, defs))
 
 
 def process_player_retaliate(server, equipment, npc_combat,
@@ -215,24 +170,18 @@ def process_player_retaliate(server, equipment, npc_combat,
                 f"(slot {npc.index}, flinch {flinch}, "
                 f"next_swing=tick {st.action_delay})")
 
-_process_player_retaliate = process_player_retaliate
 
-
-# ------------------------------------------------------------------
-# engage / disengage / escape
-# ------------------------------------------------------------------
-
-def _npc_engage(npc_combat, session, st, npc, defs, tick):
-    """R4 — OpenRune retaliate() opPlayer2 path: target the attacker,
-    face-lock the player. action_delay and attacking_player are
-    already set by process_retaliates (combatDefaultRetaliate) before
-    this is called."""
+def _npc_engage(npc_combat, session, st, npc, defs, tick, *, escape=False):
+    npc.attacking_player = session.player_index
+    npc.action_delay = tick + defs.attackrate // 2
+    if escape:
+        _npc_start_escape(session, st, npc)
+        return
     _ensure_npc_hp(npc_combat, npc)
     npc.target_index = session.player_index
     npc.escaping = False
     npc.escape_target_index = None
     npc.blocked_ticks = 0
-    # action_delay already set by process_retaliates (R4)
     if not npc.no_face_target:
         npc.face_index = session.player_index
     st.engaged_npcs.add(npc.index)
@@ -242,12 +191,6 @@ def _npc_engage(npc_combat, session, st, npc, defs, tick):
 
 
 def npc_force_engage(npc_combat, session, npc, tick):
-    """Immediate engagement for content-spawned NPCs (Fight Caves
-    waves): engage as if retaliating, bypassing the ambient
-    process_aggression scan (combat.py) — wave monsters must attack
-    at spawn regardless of aggression cards, scan range, or the
-    not-too-strong rule.
-    Mirrors process_retaliates' field setup + _npc_engage."""
     st = getattr(session, "combat", None)
     if st is None or npc is None or npc.dead:
         return False
@@ -256,8 +199,6 @@ def npc_force_engage(npc_combat, session, npc, tick):
         logger.warning(f"npc_force_engage: no combat defs for "
                        f"npc {npc.type_id} — cannot aggro")
         return False
-    npc.attacking_player = session.player_index
-    npc.action_delay = tick + defs.attackrate // 2   # flinch-style
     _npc_engage(npc_combat, session, st, npc, defs, tick)
     return True
 
@@ -344,17 +285,9 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             _npc_disengage(st, npc)
             continue
         defs = npc_combat.get(npc.type_id)
-        # Continuous leash (rsmod re-applies it on every retaliate
-        # re-queue; checking each tick keeps kiting bounded).
-        # R4: per-NPC aggressionRange = maxRange + attackRange
-        # (OpenRune NpcExtensions.aggressionRange). wanderRange=0
-        # NPCs don't leash-escape (OpenRune: wanderRange > 0 gate).
-        aggro_range = NPC_MAX_RANGE + defs.attack_range
-        if npc.wander_radius > 0:
-            if (max(abs(px - npc.spawn_x), abs(pz - npc.spawn_z))
-                    > aggro_range):
-                _npc_start_escape(session, st, npc)
-                continue
+        if outside_leash(npc, session, defs):
+            _npc_start_escape(session, st, npc)
+            continue
         # R3 — NPC-side single-combat (OpenRune NvPCombatScript.canAttack):
         # if the player is in PvN combat with a different NPC, this one
         # can't attack and should disengage.
@@ -415,24 +348,10 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if tick >= npc.action_delay:
             _npc_swing(equipment, session, st, npc, defs, tick)
 
-_npc_combat_tick = npc_combat_tick
-
-
-# ------------------------------------------------------------------
-# chase / escape steps
-# ------------------------------------------------------------------
 
 def _npc_chase_step(server, session, npc, tick):
-    """One naive validated step toward the player (rsmod
-    NpcMovementProcessor: stepFactory.validated per cycle —
-    diagonal, then horizontal, then vertical). Session C: the size
-    parameter flows into the swept-perimeter step validation, and
-    `avoid` keeps the NPC footprint off the player's tile (rsmod
-    parity: players carry BLOCK_NPCS occupancy — engine Player.kt:68
-    — and NPC steps validate with extraFlag=BLOCK_NPCS, api/route
-    StepFactory.kt:165; see step_factory.validated_step)."""
-    if is_npc_frozen(npc, tick):
-        return                  # held by magic — no chase steps
+    if npc.moved or is_npc_frozen(npc, tick):
+        return
     collision = server.npc_world.collision
     if collision is None:
         return
@@ -446,12 +365,8 @@ def _npc_chase_step(server, session, npc, tick):
 
 
 def _npc_step_away(server, npc, tick):
-    """OpenRune NpcInteractionProcessor.stepAwayFromTarget: try one
-    random cardinal step.  The movement itself is validated via
-    can_travel; if the direction is blocked the NPC stays put and
-    tries a different direction next tick."""
-    if is_npc_frozen(npc, tick):
-        return                  # held by magic — no step-away nudge
+    if npc.moved or is_npc_frozen(npc, tick):
+        return
     dirs = [(0, -1), (0, 1), (-1, 0), (1, 0)]  # S, N, W, E
     dx, dz = random.choice(dirs)
     collision = server.npc_world.collision
@@ -464,14 +379,8 @@ def _npc_step_away(server, npc, tick):
 
 
 def _npc_escape_step(server, session, st, npc, tick):
-    """rsmod NpcPlayerEscapeModeProcessor: retreat one validated
-    step per tick in the quadrant direction away from the player,
-    clamped to the spawn +/- NPC_MAX_RANGE box; stand at the box
-    boundary; give up entirely when the player is beyond
-    NPC_ESCAPE_VALID_DISTANCE or after NPC_ESCAPE_BLOCKED_RESET
-    blocked ticks."""
-    if is_npc_frozen(npc, tick):
-        return                  # held by magic — no retreat steps
+    if npc.moved or is_npc_frozen(npc, tick):
+        return
     px, pz = session.cur_x, session.cur_z
     far = max(abs(px - npc.cur_x), abs(pz - npc.cur_z))
     if far > NPC_ESCAPE_VALID_DISTANCE or npc.level != session.cur_level:
