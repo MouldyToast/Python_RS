@@ -10,7 +10,7 @@ from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_player_logout, on_wearpos_change,
 )
-from api.stats.stats import STAT_MAGIC, xp_for_level
+from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, refunds_fit, restricted, take_plain,
 )
@@ -65,7 +65,7 @@ class WarpedSceptre(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        if session.stats[STAT_MAGIC][1] < xp_for_level(LEVEL_REQUIRED) * 100:
+        if base_level(session.stats, STAT_MAGIC) < LEVEL_REQUIRED:
             result["allow"] = False
             mes(session, f"You need a Magic level of at least {LEVEL_REQUIRED} to wear this.")
         elif item[0] == UNCHARGED:

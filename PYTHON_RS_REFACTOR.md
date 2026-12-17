@@ -6,9 +6,9 @@ only a content script, its definitions and tests. The code should explain the
 gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
-**Status.** Doors, transition registration, Bury, Scatter, Eat and Drink
-are complete. Next, consolidate the repeated XP-to-base-level calculation
-used by consumables, prayer and other player stat callers.
+**Status.** Doors, transition registration, Bury, Scatter, Eat, Drink and
+earned stat levels are complete. Next, consolidate current stat updates
+and fix the Lunar Dream spell's use of the Hitpoints XP field.
 
 ## Scope and references
 
@@ -290,21 +290,61 @@ for that player, 27339 → 27341 → empty refreshed its timer. No manual run.
 The standalone server still has no registered ToA consume gate. Raid
 access and additional potion effects remain separate work.
 
-### Next task · One base level calculation for player stats
+### Complete · Earned stat levels
 
-1. Follow a Prayer potion through `_apply_boosts`, the Prayer tab's level
-   check and the Superior Garden pool. Compare OpenRune
-   `PlayerStatProperties`, `Player.statBase` and the stat map with the
-   current levels and centi-XP stored by Python_RS.
-2. Reuse [api/stats/stats.py](api/stats/stats.py) for base level from
-   earned XP. Check all equivalent loops and imports, including consumables,
-   Prayer, Ectofuntus, Slayer, the pool, commands and hit processing. Move
-   matching callers together and remove the redundant calculations.
-   Preserve separate current levels, HP, XP awards, caps and JSON saves.
-3. Check threshold boundaries including fractional XP, boosts and drains,
-   Prayer restoration and requirements, and the existing regeneration
-   cadence. Exercise a potion through native and browser input. Keep
-   unrelated effect and area changes separate.
+- Use `base_level(session.stats, STAT_PRAYER)` from
+  [api/stats/stats.py](api/stats/stats.py) for a requirement or restoration
+  cap. The stats module looks up earned levels 1–99 by binary search on
+  exact centi-XP thresholds. Python_RS keeps current levels and centi-XP
+  in the existing rows, HP and max HP separately, and the same JSON format.
+  Loaded characters derive earned levels from `fine_xp` even when the
+  saved level fields reflect a temporary change.
+- Removed the scans in consumables, the Prayer tab, Slayer, Ectofuntus,
+  `::heal`, Redemption, Healing Blade and the shipyard. The Superior Garden
+  pool, enchanted bolts, staff requirements, boat limits and mooring checks
+  use the same lookup. Port checks still use current Sailing. Slayer shares
+  [combat_level](api/combat/combat_formulas/combat_formulas.py) with login,
+  appearance and party display. Temporary changes no longer alter the
+  calculated combat level. Combat rolls still use visible levels.
+- Compared pinned OpenRune `bdf9e551` in `PlayerStatProperties`,
+  `Player.statBase`, `PlayerStatMap`, `PlayerSkillXPTable`,
+  `PlayerSkillXP.checkLevelUp` and `PotionEffectOperations`. OpenRune stores
+  base levels and tenths of XP. Python_RS derives the previous and new
+  levels on award. A real advance changes an unmodified skill, preserves
+  boosts and drains, and still grants the existing HP gain. This fixes
+  false restoration and level messages while drained and missing advances
+  while boosted. Removed the second visible-level comparison and empty
+  presentation callback. Level-up feedback remains chat only.
+
+**Verification.** Native IF_BUTTONX on inventory 149:0 exercised Bury
+and Drink through registered handlers. Prayer potion 139 → 141 → 143 →
+229 restored 10 → 29 → 48 → 51 at one centi-XP below level 52. Compared
+[TSPS 53d31ebf](https://github.com/RSPSApp/tsps/tree/53d31ebffd063eddf62f725d45ddb22e45997069)
+`WidgetActionRouter`, `sendWidgetAction` and `getLevelForXp`. Automated
+Chromium on cache 2796 sent button 2 for the second potion 141 → 143 → 229.
+`ServerBinaryDecoder` and `OsrsClient.widgetStats` received current levels
+29 and 48 with base 51 and 123659 whole XP. The first potion and server
+centi-XP stayed unchanged. No manual client run. Python and JavaScript
+regressions passed without skips, including threshold boundaries, JSON
+reload, the 100-tick restore interval, Prayer and Defence requirements,
+pool tiers, Slayer, hits, staff equipment and Sailing.
+
+### Next task · Current stat updates and HP
+
+1. Trace Prayer potion restoration, Prayer drain and altar recharge from
+   input to `UPDATE_STAT`. Compare OpenRune current stat writes and HP
+   handling. Check the order of inventory, stat and message packets.
+2. Move the existing `_set_cur` behaviour from consumables into
+   [api/stats/stats.py](api/stats/stats.py). Migrate the pool, enchanted
+   bolts and matching manual writes together. Keep earned XP, HP, debug
+   level sets, explicit resends and effect-specific caps distinct. Remove
+   superseded helpers and verify unchanged values send no duplicate update.
+3. Reproduce the [Lunar Dream](content/skills/magic/magic.py) issue.
+   `_cast_dream` and `_tick_dream` read Hitpoints centi-XP as current HP.
+   The heal branch would overwrite XP and call an invalid output helper.
+   Use current HP, max HP and the shared update path. Check cast refusal,
+   rune cost, tick healing, movement, wake-up and HP XP preservation.
+   Exercise the shared change through native and browser input.
 
 ## Remaining order
 

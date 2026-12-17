@@ -1,12 +1,3 @@
-"""
-combat_formulas.py — accuracy, max-hit, and hit-chance formulas (melee,
-ranged, magic, NvP), projectile timing, and combat level.
-
-Extracted from combat.py Phase 2a — zero dependencies on other combat
-modules; pure math. (Melee reach geometry moved to
-engine/routefinder/reach_strategy.py — audit v4 move #22.)
-"""
-
 __all__ = [
     "NPC_STYLE_BONUS",
     "STYLE_ATT",
@@ -32,6 +23,11 @@ __all__ = [
 
 import math
 
+from api.stats.stats import (
+    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER,
+    STAT_RANGED, STAT_STRENGTH, base_level,
+)
+
 # --- style bonus tables (used by formula functions) ---
 # Melee style bonuses — every stance includes the +8 base.
 STYLE_ATT = {"accurate": 11, "controlled": 9}       # else 8
@@ -44,15 +40,6 @@ STYLE_RANGED = {"accurate": 11, "rapid": 8, "longrange": 8}
 
 # Magic spell style bonus (non-Accurate casts get +9):
 STYLE_MAGIC_SPELL = 9
-
-# Stat ids (canonical home api/stats/stats.py — S2/G4 dedup;
-# stats.py has no module-level internal imports, so this is cycle-safe).
-# Internal dependency (combat_level reads the stat array) — not a
-# re-export; external consumers import these from api.stats.stats:
-from api.stats.stats import (
-    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER,
-    STAT_RANGED, STAT_STRENGTH,
-)
 
 
 # ===========================================================================
@@ -212,21 +199,12 @@ def hit_chance(attack_roll, defence_roll):
     return atk / (2 * (dfc + 1))
 
 
-# ===========================================================================
-# Combat level
-# ===========================================================================
-
 def combat_level(stats):
-    """OSRS combat level (wiki formula). stats = {stat_id: [level, xp]}."""
-    att = stats[STAT_ATTACK][0]
-    dfc = stats[STAT_DEFENCE][0]
-    stg = stats[STAT_STRENGTH][0]
-    hp = stats[STAT_HITPOINTS][0]
-    pray = stats[STAT_PRAYER][0]
-    rng = stats[STAT_RANGED][0]
-    mag = stats[STAT_MAGIC][0]
-    base = 0.25 * (dfc + hp + pray // 2)
-    melee = 0.325 * (att + stg)
-    ranged = 0.325 * (rng // 2 + rng)
-    magic = 0.325 * (mag // 2 + mag)
-    return int(base + max(melee, ranged, magic))
+    defence = base_level(stats, STAT_DEFENCE)
+    hitpoints = base_level(stats, STAT_HITPOINTS)
+    prayer = base_level(stats, STAT_PRAYER)
+    base = 0.25 * (defence + hitpoints + prayer // 2)
+    melee = base_level(stats, STAT_ATTACK) + base_level(stats, STAT_STRENGTH)
+    ranged = base_level(stats, STAT_RANGED) * 3 // 2
+    magic = base_level(stats, STAT_MAGIC) * 3 // 2
+    return int(base + 0.325 * max(melee, ranged, magic))

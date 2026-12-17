@@ -5,7 +5,8 @@ from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.parsers.entity_defs import EntityDefs
-from api.stats.stats import STAT_HITPOINTS, init_stats
+from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
+from content.skills.construction.rooms.superior_garden import _pool_drink
 from config import DATA_DIR
 from content.consumables.consumables import GATES
 from engine.events.event_bus import EventBus, PluginScan
@@ -58,6 +59,42 @@ class FoodTests(unittest.TestCase):
 
     def update(self, *slots):
         return encode_inv_partial(INV_INVENTORY, self.inv, slots)[:2]
+
+    def test_prayer_doses_restore_from_earned_level_and_cap_at_base(self):
+        xp = xp_for_level(52) * 100 - 1
+        self.player.stats[STAT_PRAYER] = [10, xp]
+        self.inv[0] = self.inv[3] = (139, 1)
+        for item, result, prayer in ((139, 141, 29), (141, 143, 48), (143, 229, 51)):
+            packets = self.click((3, item))
+            self.assertEqual(self.inv[0], (139, 1))
+            self.assertEqual(self.inv[3], (result, 1))
+            self.assertEqual(self.player.stats[STAT_PRAYER], [prayer, xp])
+            self.assertEqual(packets.count(player_codecs.update_stat(STAT_PRAYER, prayer, xp // 100)), 1)
+            self.server.tick = self.player.potion_delay_until
+
+    def test_regeneration_and_pool_respect_current_levels_and_separate_hp(self):
+        xp = xp_for_level(50) * 100 + 99
+        stats = self.player.stats
+        stats[STAT_ATTACK] = [57, xp]
+        stats[STAT_DEFENCE] = [45, xp]
+        stats[STAT_PRAYER] = [3, xp]
+        for tick in range(1, 100):
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+        self.assertEqual(stats[STAT_ATTACK], [57, xp])
+        self.assertEqual(stats[STAT_DEFENCE], [45, xp])
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=100)
+        self.assertEqual(stats[STAT_ATTACK], [56, xp])
+        self.assertEqual(stats[STAT_DEFENCE], [46, xp])
+        self.assertEqual(stats[STAT_PRAYER], [3, xp])
+        _pool_drink(self.player, info={"id": 29239})
+        self.assertEqual(stats[STAT_PRAYER], [50, xp])
+        self.assertEqual(stats[STAT_DEFENCE], [46, xp])
+        _pool_drink(self.player, info={"id": 29240})
+        self.assertEqual(stats[STAT_ATTACK], [56, xp])
+        self.assertEqual(stats[STAT_DEFENCE], [50, xp])
+        self.assertEqual(self.player.hp, 20)
+        _pool_drink(self.player, info={"id": 29241})
+        self.assertEqual(self.player.hp, 60)
 
     def test_shark_consumes_only_clicked_item_and_extends_pending_swing_once(self):
         self.inv[0] = self.inv[3] = (385, 1)

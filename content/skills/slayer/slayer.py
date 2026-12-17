@@ -1,40 +1,4 @@
-"""
-content/skills/slayer/slayer.py — Slayer skill plugin (Phase 1).
-
-Port of OpenRune/Zenyte content/skills/slayer/Slayer.java (state,
-kill credit, xp, task generation, completion points/streaks) and the
-SlayerMasterD dialogue flows, on this server's plugin infrastructure.
-
-Wiring (all pre-existing hooks — zero engine patches):
-  npc_death            engine/game/npc_death.py publishes
-                       (npc=, killer_session=) exactly for this
-                       subscriber (its docstring names slayer).
-  OPNPC 1/3/4/5        masters: Talk-to / Assignment / Trade /
-                       Rewards (dump.npc ops).
-  OPHELD 2/4           enchanted gem 4155 Check / Log.
-  player_login         varp refresh (394/395 + varbits 4067-4069,
-                       5617) so the client HUD and helper_slayer_*
-                       cs2 scripts see real state after VARP_RESET.
-  persistence_registry "slayer" segment on the character save.
-
-Behavior notes (reference = Zenyte, deviations flagged):
-  - Slayer xp = the npc's max hitpoints (FIXED_XP overrides for
-    Dusk / Alchemical Hydra / Jad / Zuk), awarded only while the kill
-    matches the active assignment.
-  - Streaks: Krystilia keeps her own wilderness streak (varbit 5617);
-    everyone else shares the normal streak.  Zenyte increments the
-    streak for Turael tasks too (real OSRS does not) — ported as-is.
-  - Task points = master points x streak multiplier
-    (10/50/100/250/1000 milestones).
-  - Turael replaces a harder master's task (streak resets); taking a
-    task he could have assigned himself just gets a reminder.
-  - Cancel (30 pts) and block (100 pts, 6 slots) run through master
-    dialogue — the rewards interface is a later sitting, as are
-    unlocks/extensions (data is in slayer_defs, ``state.unlocks``
-    is already honored), superiors, the slayer helm and bracelets.
-  - Kills for Krystilia only count inside WILDERNESS_BOXES — replace
-    with the real area system when the Wilderness sittings land.
-"""
+"""Slayer tasks and rewards adapted from OpenRune and Zenyte."""
 
 import random
 
@@ -44,11 +8,8 @@ from api.player_output.ui_api import mes
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps
 from api.skills.skill_xp import stat_advance
-from api.stats.stats import (
-    STAT_ATTACK, STAT_DEFENCE, STAT_FIREMAKING, STAT_HITPOINTS,
-    STAT_MAGIC, STAT_PRAYER, STAT_RANGED, STAT_SLAYER, STAT_STRENGTH,
-    xp_for_level,
-)
+from api.combat.combat_formulas.combat_formulas import combat_level
+from api.stats.stats import STAT_DEFENCE, STAT_FIREMAKING, STAT_SLAYER, base_level
 from api.account.character.persistence_registry import PersistenceSegment
 from content.items.skillcapes import is_wearing_cape
 from content.skills.slayer.slayer_defs import (
@@ -129,36 +90,6 @@ class SlayerPersistence(PersistenceSegment):
         st.blocked = [k for k in data.get("blocked", ()) if k in TASKS]
         st.unlocks = [str(u) for u in data.get("unlocks", ())]
         st.check_combat = bool(data.get("check_combat", True))
-
-
-# ───────────────────────────────────────────────────────────────
-# Helpers
-# ───────────────────────────────────────────────────────────────
-
-def _base_level(session, stat) -> int:
-    """Unboosted level from stored centi-xp (ectofuntus pattern)."""
-    _, centi = session.stats[stat]
-    xp = centi // 100
-    level = 1
-    while level < 99 and xp >= xp_for_level(level + 1):
-        level += 1
-    return level
-
-
-def _combat_level(session) -> int:
-    """Standard OSRS combat level from base stats."""
-    att = _base_level(session, STAT_ATTACK)
-    stre = _base_level(session, STAT_STRENGTH)
-    dfc = _base_level(session, STAT_DEFENCE)
-    hp = _base_level(session, STAT_HITPOINTS)
-    pray = _base_level(session, STAT_PRAYER)
-    rng = _base_level(session, STAT_RANGED)
-    mag = _base_level(session, STAT_MAGIC)
-    base = 0.25 * (dfc + hp + pray // 2)
-    melee = 0.325 * (att + stre)
-    ranged = 0.325 * (rng * 3 // 2)
-    magic = 0.325 * (mag * 3 // 2)
-    return int(base + max(melee, ranged, magic))
 
 
 def _in_wilderness(x: int, z: int) -> bool:
@@ -443,12 +374,12 @@ class SlayerScript(PluginScript):
                 self._current_task_menu(session, st, display)
             return
 
-        if _base_level(session, STAT_SLAYER) < m["slayer_req"]:
+        if base_level(session.stats, STAT_SLAYER) < m["slayer_req"]:
             mes(session, "%s: You need a Slayer level of at least %d "
                 "before I'll assign you anything."
                 % (display, m["slayer_req"]))
             return
-        if _combat_level(session) < m["combat_req"]:
+        if combat_level(session.stats) < m["combat_req"]:
             mes(session, "%s: You're not experienced enough for my "
                 "assignments. Come back with a combat level of %d, or "
                 "seek out an easier master." % (display, m["combat_req"]))
@@ -540,11 +471,11 @@ class SlayerScript(PluginScript):
 
         choice_dialog(session, "Turael", options, picked)
 
-    # ── task generation ────────────────────────────────────────
-
     def _generate(self, session, st, mkey):
-        slayer = _base_level(session, STAT_SLAYER)
-        combat = _combat_level(session)
+        slayer = base_level(session.stats, STAT_SLAYER)
+        defence = base_level(session.stats, STAT_DEFENCE)
+        firemaking = base_level(session.stats, STAT_FIREMAKING)
+        combat = combat_level(session.stats)
 
         # Slayer cape perk: 1-in-10 chance of the same task again.
         if (st.last_task is not None
@@ -568,12 +499,9 @@ class SlayerScript(PluginScript):
             if (mkey != "krystilia" and st.check_combat
                     and combat < task["combat"]):
                 continue
-            need_def = task.get("defence_req")
-            if need_def and _base_level(session, STAT_DEFENCE) < need_def:
+            if defence < task.get("defence_req", 0):
                 continue
-            need_fm = task.get("firemaking_req")
-            if (need_fm
-                    and _base_level(session, STAT_FIREMAKING) < need_fm):
+            if firemaking < task.get("firemaking_req", 0):
                 continue
             unlock = task.get("unlock")
             if unlock and unlock not in st.unlocks:

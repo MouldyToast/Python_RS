@@ -1,48 +1,7 @@
-"""
-content/skills/prayer/prayer_plugin.py — prayer activation,
-collision handling, per-tick drain, depletion, altar recharge, and
-quick prayers, and tab filters (v3 — supersedes v2, drop-in
-replacement).
-
-Mirrors OpenRune content/skills/prayer:
-  PrayerTabScript.kt   → _make_toggle / _enable / _disable
-  PrayerDrainScript.kt → _drain_tick / _deplete
-  QuickPrayerScript.kt → orb handler / _enable_quick_prayers /
-                         _disable_quick_prayers / setup interface
-  (PreservePrayerScript / rapid-restore regen effects still deferred.)
-
-v3 changes over v2:
-  - Prayer tab filter menu (541:42 prayerbook:filtermenu): comsubs
-    0-4 toggle varbits 6574-6578 (prayer_filter_blocklowtier,
-    allowcombinedtier, blockhealing, blocklacklevel, blocklocked —
-    sequential in rev-239 varbit.sym, rsmod PrayerTabFilterScript
-    comsub order). The client cs2 (prayer_filtertoggle_op) only does
-    the visual fade — the toggle is fully server-authoritative and
-    the menu re-renders on the varp transmit. Events authorized at
-    login via COMPONENT_EVENTS (rsmod does ifSetEvents on tab open).
-
-v2 changes over v1:
-  - Quick prayers: orb (160:20) op1 toggles, op2 opens the setup
-    overlay (interface 77) over the prayer tab slot (gameframe side5)
-    with cs2 915 switching the visible tab; buttons 77:4 comsub = the
-    prayer BIT id (OpenRune prayerList order == enum key order == bit
-    order); close 77:5 reopens the prayerbook.
-  - Manual disable of the last prayer and depletion now also clear
-    quickprayer_active (varbit 4103) — v1 left the orb lit.
-  - Login clears quickprayer_active (rsmod onPlayerLogin
-    disableQuickPrayers).
-
-UI plumbing (all verified in live source):
-  - if_open_overlay / if_close_sub / if_set_events /
-    run_client_script from api.player_output.ui_api
-  - prayer tab target = (gameframe.toplevel_id,
-    gameframe.tab_slots[5]) — gameframe_loader TAB_OVERLAYS side5
-  - IfEvent.Op1 mask from api.player_output.interfaces
-"""
-
 import logging
 
 from api.config import refs
+from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, _send_stat, base_level
 from engine.events.event_bus import PluginScript
 from api.config.refs import components, interfaces
 from api.script.script_dsl import (on_if_button_id, on_op_loc_generic,
@@ -73,18 +32,6 @@ FILTER_VARBITS = (refs.varbits.prayer_filter_blocklowtier,          # comsub 0: 
                   refs.varbits.prayer_filter_blockhealing,          # comsub 2: prayer_filter_blockhealing
                   refs.varbits.prayer_filter_blocklacklevel,          # comsub 3: prayer_filter_blocklacklevel
                   refs.varbits.prayer_filter_blocklocked)          # comsub 4: prayer_filter_blocklocked
-
-
-def _base_level(session, stat_id):
-    """Level implied by xp alone — the requirement-check level
-    (OpenRune basePrayerLvl / baseDefenceLvl), independent of
-    drain/boost on stats[stat_id][0]."""
-    from api.stats.stats import xp_for_level
-    cx = session.stats[stat_id][1]
-    lvl = 1
-    while lvl < 99 and cx // 100 >= xp_for_level(lvl + 1):
-        lvl += 1
-    return lvl
 
 
 def _resync(session, varbit_id):
@@ -171,14 +118,11 @@ class PrayerTabScript(PluginScript):
         return toggle
 
     def _check_requirements(self, session, pd):
-        """Shared by tab activation and quick-prayer selection.
-        Returns None if usable, else the failure message."""
-        from api.stats.stats import STAT_DEFENCE, STAT_PRAYER
-        if _base_level(session, STAT_PRAYER) < pd.level:
+        if base_level(session.stats, STAT_PRAYER) < pd.level:
             return (f"You need a Prayer level of {pd.level} "
                     f"to use {pd.name}.")
         if (pd.defence_req is not None
-                and _base_level(session, STAT_DEFENCE) < pd.defence_req):
+                and base_level(session.stats, STAT_DEFENCE) < pd.defence_req):
             return (f"You need a Defence level of {pd.defence_req} "
                     f"to use {pd.name}.")
         if (pd.unlock_varbit is not None
@@ -189,7 +133,6 @@ class PrayerTabScript(PluginScript):
 
     def _enable(self, session, pd):
         from api.player_output.output import _msg, _synth_sound
-        from api.stats.stats import STAT_PRAYER
 
         if session.stats[STAT_PRAYER][0] <= 0:
             _msg(session, "You've run out of prayer points; you can "
@@ -277,7 +220,6 @@ class PrayerTabScript(PluginScript):
 
     def _enable_quick_prayers(self, session):
         from api.player_output.output import _msg, _synth_sound
-        from api.stats.stats import STAT_PRAYER
         varps = session.varps
 
         selected = (varps.get_varbit(VARBIT_QP_SELECTED)
@@ -385,11 +327,7 @@ class PrayerTabScript(PluginScript):
         logger.info(f"[{session.username}] quick-prayer selection: "
                     f"{pd.name} -> mask=0x{selected & 0x1FFFFFFF:x}")
 
-    # ── drain (PrayerDrainScript.kt) ───────────────────────────────
-
     def _drain_tick(self, session=None, tick=0, **_):
-        from api.stats.stats import STAT_PRAYER
-
         active = (session.varps.get_varp(VARP_PRAYER0)
                   & PRAYER_ACTIVE_MASK)
         if not active:
@@ -397,7 +335,7 @@ class PrayerTabScript(PluginScript):
                 session.prayer_drain_counter = 0
             return
 
-        cur, centi_xp = session.stats[STAT_PRAYER]
+        cur = session.stats[STAT_PRAYER][0]
         if cur <= 0:
             self._deplete(session)
             return
@@ -420,7 +358,6 @@ class PrayerTabScript(PluginScript):
         return worn_bonuses(self.equipment, session)[PARAM_PRAYER_BONUS]
 
     def _sub_prayer_points(self, session, amount):
-        from api.stats.stats import STAT_PRAYER, _send_stat
         cur, centi_xp = session.stats[STAT_PRAYER]
         new = max(0, cur - amount)
         session.stats[STAT_PRAYER] = [new, centi_xp]
@@ -463,16 +400,14 @@ class PrayerTabScript(PluginScript):
     def _altar(self, session, dispatcher, info, **_):
         from api.player_output.output import _msg, _play_player_anim
         from api.combat.combat_commons import ANIM_PRIO_ATTACK
-        from api.stats.stats import STAT_PRAYER
 
         st = getattr(session, "combat", None)
         if st is not None:
             _play_player_anim(session, st, SEQ_HUMAN_PRAY,
                               ANIM_PRIO_ATTACK)
-        base = _base_level(session, STAT_PRAYER)
+        base = base_level(session.stats, STAT_PRAYER)
         cur, centi_xp = session.stats[STAT_PRAYER]
         if cur < base:
-            from api.stats.stats import _send_stat
             session.stats[STAT_PRAYER] = [base, centi_xp]
             _send_stat(session, STAT_PRAYER, base, centi_xp // 100)
             _msg(session, "You recharge your Prayer.")

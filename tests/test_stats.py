@@ -1,0 +1,122 @@
+import json
+from random import Random
+import unittest
+from unittest.mock import Mock
+
+from api.account.character.character_applier import CharacterApplier
+from api.cheat.commands import cmd_heal
+from api.combat.combat_commons.types import CombatState, IncomingHit
+from api.combat.hit.player_hit_processor import apply_incoming_hits
+from api.combat.combat_formulas.combat_formulas import combat_level
+from api.skills.skill_xp import stat_advance
+from api.stats.stats import (
+    STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_SLAYER, base_level, init_stats, xp_for_level,
+)
+from content.skills.slayer.slayer import SlayerScript
+from game_server import PlayerSession
+from net import player_codecs
+from net.player_info import PlayerInfoState
+
+
+class PlayerStatsTests(unittest.TestCase):
+    def setUp(self):
+        self.player = PlayerSession(
+            "tester", 1, None, None, None, Mock(), fully_ready=True, packet_writer=Mock(),
+            player_info_state=PlayerInfoState(1),
+        )
+        self.player.stats = init_stats()
+
+    def test_login_restores_visible_stats_but_combat_uses_earned_levels(self):
+        stats = self.player.stats
+        stats[STAT_ATTACK] = [99, xp_for_level(99) * 100 + 63]
+        stats[STAT_PRAYER] = [70, xp_for_level(70) * 100]
+        expected = combat_level(stats)
+        stats[STAT_ATTACK][0] = 115
+        stats[STAT_PRAYER][0] = 0
+        saved = json.loads(json.dumps(self.player.player.to_save_dict()))
+        self.player.stats = init_stats()
+        CharacterApplier().apply(self.player, saved)
+        self.assertEqual(self.player.stats, stats)
+        self.assertEqual(self.player.player_info_state.combat_level, expected)
+
+    def test_hp_gain_preserves_damage_and_sends_current_hp(self):
+        threshold = xp_for_level(12) * 100
+        self.player.hp = 4
+        stat_advance(self.player, STAT_HITPOINTS, threshold / 100 - xp_for_level(10))
+        self.assertEqual(self.player.stats[STAT_HITPOINTS], [12, threshold])
+        self.assertEqual((self.player.hp, self.player.max_hp), (6, 12))
+        first = self.player.packet_writer.send_raw.call_args_list[0]
+        self.assertEqual(first.args, player_codecs.update_stat(STAT_HITPOINTS, 6, threshold // 100))
+
+    def test_heal_restores_prayer_without_losing_fractional_xp(self):
+        xp = xp_for_level(70) * 100 - 1
+        self.player.stats[STAT_PRAYER] = [2, xp]
+        self.player.hp = 1
+        self.player.varps = Mock()
+        cmd_heal(self.player, None, [])
+        self.assertEqual(self.player.stats[STAT_PRAYER], [69, xp])
+        self.assertEqual(self.player.hp, 10)
+
+    def test_level_thresholds_include_exact_centi_xp_and_stop_at_99(self):
+        stats = self.player.stats
+        self.assertEqual(base_level(stats, STAT_ATTACK), 1)
+        for level in range(2, 100):
+            with self.subTest(level=level):
+                xp = xp_for_level(level) * 100
+                stats[STAT_ATTACK] = [0, xp - 1]
+                self.assertEqual(base_level(stats, STAT_ATTACK), level - 1)
+                stats[STAT_ATTACK] = [120, xp]
+                self.assertEqual(base_level(stats, STAT_ATTACK), level)
+        stats[STAT_ATTACK] = [99, 200_000_000 * 100]
+        self.assertEqual(base_level(stats, STAT_ATTACK), 99)
+
+    def test_fractional_award_crosses_threshold_while_drained(self):
+        xp = xp_for_level(99) * 100
+        self.player.stats[STAT_ATTACK] = [90, xp - 1]
+        stat_advance(self.player, STAT_ATTACK, 0.01)
+        self.assertEqual(self.player.stats[STAT_ATTACK], [90, xp])
+        self.assertEqual(self.player.player_info_state.combat_level, 35)
+        self.player.packet_writer.reset_mock()
+        stat_advance(self.player, STAT_ATTACK, 0.01)
+        self.assertEqual(self.player.stats[STAT_ATTACK], [90, xp + 1])
+        self.player.packet_writer.send_raw.assert_called_once()
+
+    def test_redemption_uses_earned_prayer_then_depletes_current_points(self):
+        xp = xp_for_level(80) * 100 - 1
+        self.player.stats[STAT_PRAYER] = [2, xp]
+        self.player.hp, self.player.max_hp = 10, 80
+        self.player.worn = [None] * 14
+        self.player.varps = Mock(get_varbit=lambda bit: bit == 4120)
+        server = Mock()
+        server.npc_world.get.return_value = Mock(dead=False, hp=10)
+        server.combat_system.npc_combat.file_cards = {}
+        state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
+        apply_incoming_hits(server, self.player, state, 10)
+        self.assertEqual(self.player.hp, 6 + 79 // 4)
+        self.assertEqual(self.player.stats[STAT_PRAYER], [0, xp])
+        self.player.varps.set_varp.assert_called_once_with(83, 0)
+        self.player.varps.set_varbit.assert_called_once_with(4103, 0)
+        self.assertFalse(state.incoming_hits)
+
+    def test_slayer_master_uses_earned_slayer_and_combat_levels(self):
+        script = SlayerScript()
+        script.rng = Random(1)
+        self.player.varps = Mock(flush_changed=lambda: ())
+        stats = self.player.stats
+        threshold = xp_for_level(50) * 100
+        stats[STAT_SLAYER] = [99, threshold - 1]
+        script._assignment(self.player, "duradel")
+        self.assertIsNone(self.player.slayer.task)
+        self.assertIn(b"Slayer level", self.player.packet_writer.send_raw.call_args.args[1])
+        for stat in stats:
+            stats[stat] = [99, 0]
+        stats[STAT_SLAYER] = [1, threshold]
+        script._assignment(self.player, "duradel")
+        self.assertIsNone(self.player.slayer.task)
+        self.assertIn(b"combat level", self.player.packet_writer.send_raw.call_args.args[1])
+        for stat in stats:
+            if stat != STAT_SLAYER:
+                stats[stat] = [1, xp_for_level(99) * 100]
+        script._assignment(self.player, "duradel")
+        self.assertIsNotNone(self.player.slayer.task)
+        self.assertEqual(self.player.slayer.master, "duradel")

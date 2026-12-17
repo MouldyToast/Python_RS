@@ -8,10 +8,10 @@ from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.entity_defs import _parse_config_dump
-from api.stats.stats import STAT_MAGIC
+from api.stats.stats import STAT_MAGIC, xp_for_level
 from api.npc.combat_npc_defs import magic_defence_bonus
 from content.combat.spec_attacks import try_spec_attack
-from content.items import eye_of_ayak as eye
+from content.items import accursed_sceptre, eye_of_ayak as eye
 from content.items.sanguinesti_staff import SanguinestiStaffPlugin
 from content.items.trident import TridentPlugin
 from content.items.warped_sceptre import CHARGED, UNCHARGED, WarpedSceptrePlugin
@@ -55,6 +55,20 @@ class PoweredStaffTests(unittest.TestCase):
     def swing(self):
         player = self.player
         return magic_attack(self.server, self.equipment, player, player.combat, self.target, 100)
+
+    def test_equip_checks_earned_magic_at_each_staff_threshold(self):
+        accursed_sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
+        self.player.packet_writer = Mock()
+        self.player.writer = Mock()
+        for item, level in ((accursed_sceptre.THAMMARONS, 60), (CHARGED, 62),
+                            (accursed_sceptre.ACCURSED, 70), (eye.CHARGED, 83)):
+            xp = xp_for_level(level) * 100
+            for current, earned, allowed in ((99, xp - 1, False), (1, xp, True)):
+                with self.subTest(item=item, current=current):
+                    self.player.stats[STAT_MAGIC] = (current, earned)
+                    result = {"allow": True}
+                    self.bus.publish("can_equip", item, session=self.player, item=(item, 1), result=result)
+                    self.assertEqual(result["allow"], allowed)
 
     def test_dummy_previews_registered_cast_without_spending_charges(self):
         from content.generic.locs.training_dummy import TrainingDummyScript

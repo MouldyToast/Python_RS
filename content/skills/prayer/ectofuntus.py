@@ -1,26 +1,4 @@
-"""
-content/skills/prayer/ectofuntus.py — Ectofuntus bone grinding & worship.
-
-Ported from OpenRune:
-  ectofuntus/BoneGrinding.java         3-phase grind loop
-  ectofuntus/EctofuntusAltar.java      worship (4× XP)
-  ectofuntus/SlimeCollecting.java      slime pool
-  ectofuntus/BucketOnSlimePool.java    item-on-loc trigger
-  ectofuntus/BonesOnEctofuntusLoader.java  item-on-loc trigger
-  ectofuntus/EctofuntusBin.java        bin Empty op
-  ectofuntus/EctofuntusBoneGrinder.java  handle Wind/Status ops
-  ectofuntus/EctofuntusTrapdoor.java   trapdoor open/close/climb
-  ectofuntus/EctofuntusStaircase.java  stairs climb up/down
-  ectofuntus/GhostDisciple.java        ecto-token claim NPC
-  ectofuntus/BonemealItem.java         bonemeal pot "Empty" iop
-
-Every loc, obj, seq, and npc ID verified against rev-239 osrs-dumps.
-
-State is three session attributes:
-  ecto_bone_status  0 = empty, 1 = bones loaded (unground)
-  ecto_bone_id      bone obj_id being processed (0 = empty)
-  ecto_tokens       accumulated tokens (claimed via Ghost Disciple)
-"""
+"""Ectofuntus grinding and worship adapted from OpenRune."""
 
 import logging
 
@@ -30,7 +8,7 @@ from api.script.script_dsl import (
 )
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
-from api.stats.stats import STAT_PRAYER
+from api.stats.stats import STAT_PRAYER, base_level
 from api.skills.skill_xp import stat_advance
 from engine.game.inv import _get_inv, inv_send, inv_has, inv_count
 
@@ -99,8 +77,6 @@ class EctofuntusScript(PluginScript):
         logger.info("EctofuntusScript: registered "
                     f"{len(BONEMEAL_BY_BONE)} bone types")
 
-    # ── bone loading (item-on-loader) ──────────────────────────────
-
     def _on_loader_use(self, session=None, info=None, **_):
         bone_id = info["obj"]
         if bone_id not in BONEMEAL_BY_BONE:
@@ -119,18 +95,9 @@ class EctofuntusScript(PluginScript):
                          "from the bin first.")
             return
 
-        # Superior dragon bones need 70 Prayer
-        if bone_id == 22124:
-            cur_level = session.stats[STAT_PRAYER][0]
-            from api.stats.stats import xp_for_level
-            base = 1
-            _, centi = session.stats[STAT_PRAYER]
-            while base < 99 and centi // 100 >= xp_for_level(base + 1):
-                base += 1
-            if base < 70:
-                mes(session, "You need a Prayer level of at least "
-                             "70 to grind superior dragon bones.")
-                return
+        if bone_id == 22124 and base_level(session.stats, STAT_PRAYER) < 70:
+            mes(session, "You need a Prayer level of at least 70 to grind superior dragon bones.")
+            return
 
         inv = _get_inv(session)
         slot = None

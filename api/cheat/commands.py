@@ -37,6 +37,8 @@ import logging
 import shlex
 from pathlib import Path
 
+from api.stats.stats import STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, _send_stat, base_level
+
 logger = logging.getLogger("rsprox.commands")
 
 COMMANDS = {}      # name -> _Cmd
@@ -453,16 +455,6 @@ def cmd_getvar(session, server, args):
     _msg(session, f"{vtype} {args[0]} ({vid}) = {value}")
 
 
-# ---------------------------------------------------------------------------
-# Stats
-# ---------------------------------------------------------------------------
-
-# Stats wire canonical home is api/stats/stats.py (S2 split). No
-# external users import these through commands any more (s7 grep) -
-# the import serves the in-file stat commands only.
-from api.stats.stats import STAT_NAMES, _send_stat, xp_for_level
-
-
 @command("lvl", usage="<skill|id> <level>", aliases=("setlevel", "level"),
          help="Set a skill's level (xp derived from the level)")
 def cmd_lvl(session, server, args):
@@ -497,24 +489,15 @@ def cmd_heal(session, server, args):
     stats = getattr(session, "stats", None)
     if stats is None:
         raise CommandError("Stats not initialized")
-    level, centi = stats[3]                 # STAT_HITPOINTS
-    session.max_hp = level
-    session.hp = level
-    # current level rides in UPDATE_STAT_V2 - send hp as current
-    _send_stat(session, 3, level, centi // 100)
-    # Prayer back to the xp-implied base (stats[5][0] is the CURRENT
-    # drainable level - same model the prayer drain subtracts from).
-    from api.stats.stats import xp_for_level
-    pcur, pcenti = stats[5]                 # STAT_PRAYER
-    pbase = 1
-    while pbase < 99 and pcenti // 100 >= xp_for_level(pbase + 1):
-        pbase += 1
-    if pcur != pbase:
-        stats[5] = [pbase, pcenti]
-        _send_stat(session, 5, pbase, pcenti // 100)
-    # Restore special attack energy to 100% (varp 300, 1000 = 100%)
+    level, centi = stats[STAT_HITPOINTS]
+    session.max_hp = session.hp = level
+    _send_stat(session, STAT_HITPOINTS, level, centi // 100)
+    prayer = base_level(stats, STAT_PRAYER)
+    current, prayer_xp = stats[STAT_PRAYER]
+    if current != prayer:
+        stats[STAT_PRAYER] = [prayer, prayer_xp]
+        _send_stat(session, STAT_PRAYER, prayer, prayer_xp // 100)
     session.varps.set_varp(300, 1000)
-    # Cure poison/venom
     from api.mechanics.toxins.player_poison import cure_poison
     cure_poison(session)
     _msg(session, "You feel much better.")
@@ -523,7 +506,7 @@ def cmd_heal(session, server, args):
 @command("resetstats", help="Set all skills back to 1 (hitpoints 10)")
 def cmd_resetstats(session, server, args):
     for stat in range(len(STAT_NAMES)):
-        level = 10 if STAT_NAMES[stat] == "hitpoints" else 1
+        level = 10 if stat == STAT_HITPOINTS else 1
         _send_stat(session, stat, level)
     _msg(session, "Stats reset.")
 

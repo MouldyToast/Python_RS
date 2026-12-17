@@ -1,17 +1,4 @@
-"""Superior Garden room — furniture definitions, hotspot spaces, and
-object interactions.
-
-Pool drink handler ported from Zenyte superiorgarden/Pool.java.
-Zenyte bug fix: Pool.java used loc 29122 (the unbuilt hotspot) for both
-tier 1 and tier 3 — the correct loc IDs are 29238 (revitalisation) and
-29240 (fancy rejuvenation).  Pool tiers verified against loc.sym:
-  29237  poh_pool_restoration       → tier 0: spec only
-  29238  poh_pool_revitalisation    → tier 1: + run energy
-  29239  poh_pool_rejuvenation      → tier 2: + prayer
-  29240  poh_pool_recovery          → tier 3: + all stats to base
-  29241  poh_pool_regeneration      → tier 4: + full HP
-All five have op1=Drink in dump.loc.
-"""
+"""Pool interactions adapted from Zenyte Pool.java."""
 
 from api.config import refs
 
@@ -55,11 +42,6 @@ SPACES_SUPERIOR_GARDEN = {
 }
 
 
-# ────────────────────────────────────────────────────────────────────
-# Object interactions
-# ────────────────────────────────────────────────────────────────────
-
-# Pool loc id -> tier.  Tier determines which stats are restored.
 _POOL_TIER = {
     29237: 0,   # restoration       — spec only
     29238: 1,   # revitalisation    — + run energy
@@ -70,7 +52,6 @@ _POOL_TIER = {
 
 
 def _pool_drink(session, info=None, **_):
-    """Op1 (Drink) on any pool tier.  Zenyte Pool.java drink()."""
     if info is None:
         return
     tier = _POOL_TIER.get(info["id"])
@@ -78,50 +59,30 @@ def _pool_drink(session, info=None, **_):
         return
 
     from api.player_output.ui_api import mes
-    from api.stats.stats import (
-        STAT_HITPOINTS, STAT_PRAYER, NUM_STATS, xp_for_level, _send_stat,
-    )
-    from content.consumables.consumables import _set_cur, _base_level
-    from content.consumables.consumables import _set_run_energy
+    from api.stats.stats import NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level
+    from content.consumables.consumables import _set_cur, _set_run_energy
 
-    # Tier 0+: restore special attack energy (varp 300, 1000 = 100%)
     session.varps.set_varp(refs.varps.sa_energy, 1000)
-
-    # Tier 1+: restore run energy to 100%
     if tier >= 1:
         _set_run_energy(session, 100.0)
-
-    # Tier 2+: restore prayer to base level
     if tier >= 2:
-        base = _base_level(session, STAT_PRAYER)
-        cur = session.stats[STAT_PRAYER][0]
-        if cur < base:
-            _set_cur(session, STAT_PRAYER, base)
-
-    # Tier 3+: restore all stats (except HP and Prayer) to base
+        prayer = base_level(session.stats, STAT_PRAYER)
+        if session.stats[STAT_PRAYER][0] < prayer:
+            _set_cur(session, STAT_PRAYER, prayer)
     if tier >= 3:
         for stat in range(NUM_STATS):
-            if stat == STAT_HITPOINTS or stat == STAT_PRAYER:
+            if stat in (STAT_HITPOINTS, STAT_PRAYER):
                 continue
-            cur = session.stats[stat][0]
-            base = _base_level(session, stat)
-            if cur < base:
+            base = base_level(session.stats, stat)
+            if session.stats[stat][0] < base:
                 _set_cur(session, stat, base)
-
-    # Tier 4: restore hitpoints to max
-    if tier >= 4:
-        if session.hp < session.max_hp:
-            _set_cur(session, STAT_HITPOINTS, session.max_hp)
+    if tier >= 4 and session.hp < session.max_hp:
+        _set_cur(session, STAT_HITPOINTS, session.max_hp)
 
     mes(session, "You feel replenished.")
 
 
 def register_interactions(bus):
-    """Wire object interaction handlers for the Superior Garden room.
-
-    Called by ConstructionPlugin.startup() — one call per room that
-    has interactions.
-    """
     from api.script.script_dsl import on_op_loc
 
     for loc_id in _POOL_TIER:

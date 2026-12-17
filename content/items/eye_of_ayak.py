@@ -10,7 +10,7 @@ from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
-from api.stats.stats import STAT_MAGIC, xp_for_level
+from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
 )
@@ -83,7 +83,7 @@ class EyeOfAyak(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        if session.stats[STAT_MAGIC][1] < xp_for_level(83) * 100:
+        if base_level(session.stats, STAT_MAGIC) < 83:
             result["allow"] = False
             mes(session, "You need a Magic level of at least 83 to wear this.")
 

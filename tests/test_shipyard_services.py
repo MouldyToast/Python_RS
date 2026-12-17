@@ -181,11 +181,18 @@ class ShipyardServiceTests(unittest.TestCase):
                          BoatLocation("docked", "Port Sarim"))
 
     def test_purchase_limits_use_base_xp_thresholds(self):
-        for level, limit in ((15, 2), (50, 3), (78, 4), (91, 5)):
-            with self.subTest(level=level):
-                xp = xp_for_level(level) * 100
-                self.assertEqual(shop._max_boats(xp - 1), limit - 1)
-                self.assertEqual(shop._max_boats(xp), limit)
+        self.open_shop()
+        self.select()
+        with patch.object(shop, "plan_owned_slot", return_value=shop.SlotRefusal.LIMIT) as plan:
+            for level, limit in ((15, 2), (50, 3), (78, 4), (91, 5)):
+                with self.subTest(level=level):
+                    xp = xp_for_level(level) * 100
+                    self.session.stats[shop.STAT_SAILING] = (99, xp - 1)
+                    self.buy()
+                    self.assertEqual(plan.call_args.args[1], limit - 1)
+                    self.session.stats[shop.STAT_SAILING] = (1, xp)
+                    self.buy()
+                    self.assertEqual(plan.call_args.args[1], limit)
 
     def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
         self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})

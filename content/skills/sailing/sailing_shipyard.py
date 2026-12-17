@@ -50,7 +50,7 @@ from api.sailing.sailing_state import (
     hotspot_varbit, owns_slot, previous_boat_slot,
     saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
-from api.stats.stats import STAT_SAILING, xp_for_level
+from api.stats.stats import STAT_SAILING, base_level
 from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
@@ -264,13 +264,7 @@ SEQ_BUILD                   = 3676         # human_poh_build
 SEQ_REMOVE                  = 3685         # human_throw_away
 SYNTH_REMOVE                = 10753
 
-# Supplemental ownership limits, not part of the packed stock price.
-# TSPS 62775a1694d0 BoatShop.Sailing.js slotsFor checks base levels.
 _BOAT_SLOT_LEVELS = (1, 15, 50, 78, 91)
-
-
-def _max_boats(sailing_xp):
-    return sum(sailing_xp >= xp_for_level(level) * 100 for level in _BOAT_SLOT_LEVELS)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -791,14 +785,8 @@ def _facility_edit_current(session, edit, server):
 
 
 def _build_requirement_refusal(session, requirements, inventory, material_message, *, already_fitted=False):
-    # TSPS Shipyard.refusal uses getMaxLevel, not temporary boosts/drains.
-    stats = getattr(session, "stats", {}) or {}
-
-    def base_level(skill):
-        xp = stats.get(skill, (0, 0))[1] // 100
-        return next((level for level in range(99, 0, -1) if xp >= xp_for_level(level)), 0)
-
-    refusal = requirements.refusal(base_level,
+    stats = getattr(session, "stats", None) or {}
+    refusal = requirements.refusal(lambda skill: base_level(stats, skill),
                                   session.varps.get_varbit,
                                   lambda item_id: inv_count(inventory, item_id))
     if refusal is BuildRefusal.LOCKED:
@@ -1568,15 +1556,12 @@ def _omnishop_try_buy(session, stock_index):
     entry = _boat_stock(session)[stock_index]
     type_id, level_req, cost = entry.type_id, entry.level_required, entry.cost
 
-    # The reference checks base levels, not temporarily boosted/drained levels.
-    _, sailing_xp = session.stats.get(STAT_SAILING, (1, 0))
-    if sailing_xp < xp_for_level(level_req) * 100:
+    sailing_level = base_level(session.stats, STAT_SAILING)
+    if sailing_level < level_req:
         mes(session, f"You need a Sailing level of {level_req} to purchase this boat.")
         return
 
-    # Count every occupied slot, including sparse/restored ownership, then
-    # fill the first gap without overwriting an existing boat.
-    max_allowed = _max_boats(sailing_xp)
+    max_allowed = sum(sailing_level >= level for level in _BOAT_SLOT_LEVELS)
     free_slot = plan_owned_slot(
         (owns_slot(session, slot) for slot in range(1, BOAT_SLOT_COUNT + 1)), max_allowed)
     if free_slot is SlotRefusal.LIMIT:

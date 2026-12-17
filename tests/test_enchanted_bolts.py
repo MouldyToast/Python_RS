@@ -9,7 +9,7 @@ from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUI
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NpcToxins
 from api.parsers.entity_defs import _parse_config_dump
-from api.stats.stats import STAT_PRAYER, STAT_RANGED
+from api.stats.stats import STAT_PRAYER, STAT_RANGED, xp_for_level
 from content.combat import enchanted_bolts
 
 
@@ -21,7 +21,7 @@ class EnchantedBoltTests(unittest.TestCase):
 
     def setUp(self):
         self.session = SimpleNamespace(
-            hp=50, stats={STAT_RANGED: [99, 0], STAT_PRAYER: [20, 0]},
+            hp=50, stats={STAT_RANGED: [99, 0], STAT_PRAYER: [20, xp_for_level(21) * 100]},
             varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
             username="archer", player_index=0, cur_x=3200, cur_z=3200, worn=[None] * 14,
         )
@@ -44,7 +44,6 @@ class EnchantedBoltTests(unittest.TestCase):
             patch.object(enchanted_bolts, "_send_npc_spotanim") as graphic,
             patch.object(enchanted_bolts, "_synth_sound") as sound,
             patch.object(enchanted_bolts, "_set_cur") as set_current,
-            patch.object(enchanted_bolts, "_get_base", return_value=21),
         ):
             self.assertEqual(self.roll(27192, accurate=False, damage=0).damage, 9)
             graphic.assert_called_once_with(self.session, self.npc.index, 749)

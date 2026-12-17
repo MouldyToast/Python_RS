@@ -4,8 +4,10 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from api.combat.combat_commons.types import CombatState
-from api.stats.stats import STAT_PRAYER, init_stats
-from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
+from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
+from content.interfaces.prayer_plugin import PrayerTabScript
+from content.skills.prayer.ectofuntus import EctofuntusScript
+from content.skills.prayer.prayer_defs import ALL_BONE_DEFS, PRAYERS_BY_BIT
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, _get_inv, inv_remove
 from engine.game.item import item_meta, item_stack
@@ -68,6 +70,63 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
             player_codecs.update_stat(STAT_PRAYER, 1, centi_xp // 100),
         ])
         self.player.packet_writer.reset_mock()
+
+    async def test_bury_while_drained_does_not_restore_prayer_or_announce_a_level(self):
+        xp = xp_for_level(50) * 100 + 1
+        self.player.stats[STAT_PRAYER] = [4, xp]
+        self.click(3, 526)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.stats[STAT_PRAYER], [4, xp + 450])
+        packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets[-1], player_codecs.update_stat(STAT_PRAYER, 4, (xp + 450) // 100))
+        self.assertEqual(len(packets), 4)
+
+    async def test_bury_at_threshold_announces_earned_level_even_when_boosted(self):
+        threshold = xp_for_level(50) * 100
+        self.player.stats[STAT_PRAYER] = [55, threshold - 450]
+        self.click(3, 526)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.stats[STAT_PRAYER], [55, threshold])
+        packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets[-2:], [
+            player_codecs.update_stat(STAT_PRAYER, 55, threshold // 100),
+            social_codecs.game_message("Congratulations, you've just advanced a Prayer level. You are now level 50."),
+        ])
+
+    def test_piety_requires_earned_prayer_and_defence(self):
+        script = PrayerTabScript()
+        piety = PRAYERS_BY_BIT[26]
+        self.player.varps.get_varbit.return_value = 8
+        threshold = xp_for_level(70) * 100
+        self.player.stats[STAT_PRAYER] = [80, threshold - 1]
+        self.assertIn("Prayer level of 70", script._check_requirements(self.player, piety))
+        self.player.stats[STAT_PRAYER] = [1, threshold]
+        self.player.stats[STAT_DEFENCE] = [80, threshold - 1]
+        self.assertIn("Defence level of 70", script._check_requirements(self.player, piety))
+        self.player.stats[STAT_DEFENCE] = [5, threshold]
+        self.assertIsNone(script._check_requirements(self.player, piety))
+
+    def test_superior_bones_loader_checks_earned_prayer_before_consumption(self):
+        loader = EctofuntusScript()
+        self.inv[1] = (22124, 1)
+        xp = xp_for_level(70) * 100
+        self.player.stats[STAT_PRAYER] = [80, xp - 1]
+        loader._on_loader_use(self.player, {"obj": 22124})
+        self.assertEqual(self.inv[1], (22124, 1))
+        self.player.stats[STAT_PRAYER] = [1, xp]
+        loader._on_loader_use(self.player, {"obj": 22124})
+        self.assertIsNone(self.inv[1])
+        self.assertEqual(self.player.ecto_bone_id, 22124)
+
+    def test_prayer_altar_recharges_to_base_and_leaves_overboost_alone(self):
+        script = PrayerTabScript()
+        xp = xp_for_level(71) * 100 - 1
+        self.player.stats[STAT_PRAYER] = [0, xp]
+        script._altar(self.player, None, {})
+        self.assertEqual(self.player.stats[STAT_PRAYER], [70, xp])
+        self.player.stats[STAT_PRAYER] = [75, xp]
+        script._altar(self.player, None, {})
+        self.assertEqual(self.player.stats[STAT_PRAYER], [75, xp])
 
     async def test_shared_cooldown_expires_on_next_input_cycle(self):
         self.cycle.tick = 37

@@ -10,8 +10,8 @@ from api.combat.combat_weapon.special_attack_registry import CombatPlugin
 from api.combat.ranged.ranged_data import ammunition_base_id
 from api.npc.bolt_defences import npc_bolt_defences
 from api.player_output.output import _send_npc_spotanim, _synth_sound
-from api.stats.stats import STAT_PRAYER, STAT_RANGED
-from content.consumables.consumables import _get_base, _heal, _self_hit, _set_cur
+from api.stats.stats import STAT_PRAYER, STAT_RANGED, base_level
+from content.consumables.consumables import _heal, _self_hit, _set_cur
 
 
 _KANDARIN_HARD_COMPLETE = 4477
@@ -43,7 +43,7 @@ def _clear_mind(npc_defs):
     def restore_prayer(session, _state, npc, _damage, _tick):
         points = npc_defs.get(npc.type_id).ranged // 80
         current = session.stats[STAT_PRAYER][0]
-        maximum = _get_base(session, STAT_PRAYER)
+        maximum = base_level(session.stats, STAT_PRAYER)
         if points > 0 and current < maximum:
             _set_cur(session, STAT_PRAYER, min(maximum, current + points))
 

@@ -11,7 +11,7 @@ from api.player_output.dialogs import item_statement
 from api.player_output.output import _flush_varps, _send, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_logout
-from api.stats.stats import STAT_MAGIC, xp_for_level
+from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import PRESET_TEXT, PoweredStaff, refund_resources, restricted
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
@@ -133,7 +133,7 @@ class AccursedSceptre(PoweredStaff):
     @staticmethod
     def can_equip(session, item, result):
         level = 70 if item[0] in ACCURSED_FORMS else 60
-        if session.stats[STAT_MAGIC][1] < xp_for_level(level) * 100:
+        if base_level(session.stats, STAT_MAGIC) < level:
             result["allow"] = False
             mes(session, f"You need a Magic level of at least {level} to wear this.")
 

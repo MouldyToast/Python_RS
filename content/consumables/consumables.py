@@ -13,7 +13,7 @@ from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound, _send
 from api.stats.stats import (
-    NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, _send_stat, xp_for_level,
+    NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, _send_stat, base_level,
 )
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY, HEADBAR_HEALTH_30,
@@ -92,24 +92,10 @@ def _gate_ok(session, gate):
     return True
 
 
-def _base_level(session, stat):
-    cx = session.stats[stat][1]
-    lvl = 1
-    while lvl < 99 and cx // 100 >= xp_for_level(lvl + 1):
-        lvl += 1
-    return lvl
-
-
 def _get_cur(session, stat):
     if stat == STAT_HITPOINTS:
         return session.hp
     return session.stats[stat][0]
-
-
-def _get_base(session, stat):
-    if stat == STAT_HITPOINTS:
-        return session.max_hp
-    return _base_level(session, stat)
 
 
 def _set_cur(session, stat, level):
@@ -145,7 +131,7 @@ def _apply_boosts(session, boosts):
     for t in boosts:
         kind, stat, perc, amt = t[0], t[1], t[2], t[3]
         cur = _get_cur(session, stat)
-        base = _get_base(session, stat)
+        base = session.max_hp if stat == STAT_HITPOINTS else base_level(session.stats, stat)
         if kind == "boost":
             new = int(min(cur, base) + amt + base * perc)
             if new >= cur:
@@ -405,7 +391,7 @@ def _fx_guthix_rest(session, tick):
 
 def _fx_toa_tears(session, tick):
     cur = _get_cur(session, PRAY)
-    base = _get_base(session, PRAY)
+    base = base_level(session.stats, PRAY)
     _set_cur(session, PRAY, min(base, cur + base // 4 + 10))
 
 
@@ -417,14 +403,14 @@ def _fx_toa_ambrosia(session, tick):
     _set_cur(session, STAT_HITPOINTS,
              base + int(math.floor(base * 0.25)) + 2)
     pcur = _get_cur(session, PRAY)
-    pbase = _get_base(session, PRAY)
+    pbase = base_level(session.stats, PRAY)
     _set_cur(session, PRAY, pcur + int(math.floor(pbase * 0.2)) + 5)
 
 
 def _apply_salt(session):
     for stat in (ATT, STR, DEF, MAG, RNG):
         cur = _get_cur(session, stat)
-        base = _get_base(session, stat)
+        base = base_level(session.stats, stat)
         _set_cur(session, stat, int(min(cur, base) + 11 + base * 0.16))
 
 
@@ -673,9 +659,6 @@ class ConsumablesPlugin(PluginScript):
         if session is None or getattr(session, "stats", None) is None:
             return
 
-        # statBoostRestore (rsmod StatRegenScript): every 100 ticks each
-        # stat steps 1 toward base.  Prayer never auto-restores; hp
-        # regens up in player_regen, decays overheal down here.
         clock = getattr(session, "boost_restore_clock",
                         BOOST_RESTORE_INTERVAL)
         clock -= 1
@@ -685,7 +668,7 @@ class ConsumablesPlugin(PluginScript):
                 if stat in (STAT_PRAYER, STAT_HITPOINTS):
                     continue
                 cur = session.stats[stat][0]
-                base = _base_level(session, stat)
+                base = base_level(session.stats, stat)
                 if cur > base:
                     _set_cur(session, stat, cur - 1)
                 elif cur < base:
@@ -730,7 +713,7 @@ class ConsumablesPlugin(PluginScript):
             if salt - tick <= 0:
                 session.salt_until = 0
                 for stat in (ATT, STR, DEF, MAG, RNG):
-                    _set_cur(session, stat, _base_level(session, stat))
+                    _set_cur(session, stat, base_level(session.stats, stat))
                 mes(session, "The effects of your smelling salt have "
                              "worn off, and you feel normal again.")
             else:

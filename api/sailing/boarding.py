@@ -2,7 +2,7 @@
 
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_manager import dispose_boat, get_live_boat
-from api.stats.stats import STAT_SAILING, xp_for_level
+from api.stats.stats import STAT_SAILING, base_level
 from net.worldentity_info import adopt_tracked_boat
 
 MOORED_RANGE = 15
@@ -20,16 +20,12 @@ def pose_at_dock(dock, fine_x, fine_z, level):
 
 
 def unmet_dock_level(session, dock, definitions):
-    """Return the unmet packed requirement, or None.
-
-    TSPS 62775a1694d0 Gangplank.Sailing.js levelRefusal distinguishes
-    mooring points (base level from XP) from ports (current level).
-    The caller decides whether this transition requires a level check.
-    """
     requirement = definitions[dock.dbrow].level_required
-    current, xp = session.stats.get(STAT_SAILING, (1, 0))
-    allowed = xp >= xp_for_level(requirement) * 100 if dock.is_mooring_point else current >= requirement
-    return None if allowed else requirement
+    if dock.is_mooring_point:
+        level = base_level(session.stats, STAT_SAILING)
+    else:
+        level = session.stats.get(STAT_SAILING, (1, 0))[0]
+    return None if level >= requirement else requirement
 
 
 def guest_refusal(guest, owner, dock, boat_definitions):
