@@ -6,7 +6,6 @@ from api.player_output.ui_api import mes, run_client_script
 from content.skills.magic import arceuus_defs as ad
 from engine.events.event_bus import PluginModule
 from engine.game.inv import _get_inv, inv_remove, inv_send
-from engine.game.player_queue import is_delayed
 from engine.game.projectile import tile_distance
 
 MAX_DISTANCE = 16
@@ -15,8 +14,6 @@ RESTORED_ENERGY = 150
 
 
 def read_rite(session, slot, obj_id, **_):
-    if is_delayed(session) or session.hp <= 0 or session.combat.dying_ticks >= 0:
-        return
     upgrade = refs.varbits.death_charge_scroll_used
     if session.varps.get_varbit(upgrade):
         mes(session, "You have already learned the rite of vile transference.")

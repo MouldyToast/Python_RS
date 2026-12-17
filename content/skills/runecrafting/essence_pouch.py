@@ -217,17 +217,10 @@ class EssencePouchPlugin(PluginScript):
                 self._by_obj[resolve_sym("obj", tier.degraded)] = (
                     tier, True)
 
-        # Cache iops: iop1/iop3 are CONTEXTUAL (the client swap — see
-        # the v2 docstring section), iop2=Check. Bus-first in
-        # handle_inventory_click, so these win over the engine's
-        # held-op defaults.
         for pouch_id in self._by_obj:
             on_op_held(bus, 1, pouch_id, self._op_primary)
             on_op_held(bus, 2, pouch_id, self._op_check)
             on_op_held(bus, 3, pouch_id, self._op_secondary)
-            # Essence used on the pouch = Fill, always. One
-            # orientation per pair suffices — _handle_held_u tries
-            # both orders.
             for ess_id in self._essence_ids.values():
                 on_op_held_u(bus, ess_id, pouch_id, self._held_u_fill)
 

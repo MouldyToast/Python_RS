@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from api.bank import bank_storage
+from api.combat.combat_commons.types import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.player.player import Player
@@ -87,6 +88,7 @@ class BankEquipmentFixture(BankTestCase):
         self.bus.subscribe_unbound("wearpos_change", lambda **_: self.changes.append("changed"))
         bank.BankOpenScript().startup(self.bus, self.server)
         self.player.player_info_state = SimpleNamespace()
+        self.player.combat = CombatState()
 
 
 class BankEventTestCase(BankTestCase):

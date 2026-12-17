@@ -24,7 +24,6 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import (
     INV_WORN, _get_inv, _stackable_ids, get_inv, inv_add, inv_remove, inv_send,
 )
-from engine.game.player_queue import is_delayed
 
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
@@ -432,10 +431,6 @@ class ConsumablesPlugin(PluginScript):
 
     @staticmethod
     def _consumable_inventory(session, slot, obj_id, gate):
-        combat = session.combat
-        if combat is None or combat.dying_ticks >= 0 or session.hp <= 0 or is_delayed(session):
-            return None
-
         inv = _get_inv(session)
         if not 0 <= slot < len(inv):
             return None

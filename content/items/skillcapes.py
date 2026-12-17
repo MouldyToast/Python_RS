@@ -12,9 +12,7 @@ from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
-from engine.game.player_queue import is_delayed
 from engine.game.teleport import standard_teleport
-from engine.interact.interaction_state import cancel_interaction_action
 
 CAPES = {
     "attack":       (9747, 9748),
@@ -161,8 +159,6 @@ class SkillcapePlugin(PluginScript):
         mes(session, "You search the cape and find a vial of water.")
 
     def _agility_stamina(self, session, **_):
-        if session.hp <= 0 or session.combat.dying_ticks >= 0 or is_delayed(session):
-            return
         set_run_energy(session, 100)
         apply_stamina(session, self.server.tick)
         _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
@@ -260,5 +256,4 @@ class SkillcapePlugin(PluginScript):
             if subop == 1:
                 self._fletching_search(session)
             elif subop == 4:
-                cancel_interaction_action(session)
                 self._agility_stamina(session)

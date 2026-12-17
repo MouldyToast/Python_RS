@@ -154,10 +154,6 @@ def _on_drag_main_grid(session, server, sel_sub, tgt_sub, sel_obj):
         return
     if sel_sub == tgt_sub:
         return
-    # NO obj verification.  _handle_if_buttond skips it for this
-    # packet by design — the server re-reads the slot below and never
-    # acts on the client's claim, so the only thing the check can do
-    # is reject a drag that was fine.
     entry = bank[sel_sub]
     if entry is None:
         logger.info(f"[{session.username}] bank drag rejected: "

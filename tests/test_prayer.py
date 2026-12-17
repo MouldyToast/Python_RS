@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_commons.types import CombatState
+from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
 from content.interfaces.prayer_plugin import PrayerTabScript
 from content.skills.prayer.ectofuntus import EctofuntusScript
@@ -20,7 +21,7 @@ from engine.process.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_partial
+from net.protocol import encode_inv_full, encode_inv_partial
 
 
 class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
@@ -33,6 +34,7 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         player.varps = Mock(flush_changed=lambda: ())
         player.stats = init_stats()
         player.combat = CombatState()
+        player.ui = InterfaceState()
         player.hp = 10
         player.music_mode = 1
         player.multiway_active = False
@@ -58,14 +60,14 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         packet, payload = client_encoders.if_buttonx(149 << 16, 2, slot, item)
         self.player.incoming_packets.append((packet[0], payload))
 
-    def assert_result(self, slot, sequence, sound, message, centi_xp):
+    def assert_result(self, slot, sequence, sound, message, centi_xp, *, before=()):
         self.assertIsNone(self.inv[slot])
         self.assertEqual(self.player.player_info_state.pending_seq, (sequence, 0))
         self.assertEqual(self.player.stats[STAT_PRAYER], [1, centi_xp])
         self.assertEqual(self.player.bury_delay_until, self.cycle.tick)
         self.cycle.logout_process.queue_logout.assert_not_called()
         self.assertEqual([call.args for call in self.player.packet_writer.send_raw.call_args_list], [
-            encode_inv_partial(INV_INVENTORY, self.inv, [slot])[:2],
+            *before, encode_inv_partial(INV_INVENTORY, self.inv, [slot])[:2],
             effect_codecs.synth_sound(sound),
             social_codecs.game_message(message),
             player_codecs.update_stat(STAT_PRAYER, 1, centi_xp // 100),
@@ -230,10 +232,11 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.inv[3] = (25766, 1)
         self.inv.clear_modified()
         self.click(1, 526)
+        snapshot = encode_inv_full(INV_INVENTORY, self.inv)[:2]
         self.click(28, 526)
         self.click(4, 25766)
         await self.cycle.run_cycle()
-        self.assert_result(4, 2295, 2444, "You scatter the fiendish ashes.", 1000)
+        self.assert_result(4, 2295, 2444, "You scatter the fiendish ashes.", 1000, before=[snapshot] * 2)
         self.assertEqual(self.inv[3], (25766, 1))
 
     async def test_only_clicked_stack_is_decremented_and_keeps_its_metadata(self):
@@ -257,7 +260,9 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
                 self.click(4, 25766)
                 self.cycle.input_process.process(self.player)
                 self.cycle.logout_process.queue_logout.assert_not_called()
-                self.player.packet_writer.send_raw.assert_not_called()
+                packets = self.player.packet_writer.send_raw
+                self.assertEqual([c.args for c in packets.call_args_list], [encode_inv_full(INV_INVENTORY, self.inv)[:2]] * 2)
+                packets.reset_mock()
                 self.assertIsNone(self.player.player_info_state.pending_seq)
                 self.assertEqual(self.player.stats[STAT_PRAYER], [1, 0])
                 self.assertEqual(self.inv[3], (526, 1))

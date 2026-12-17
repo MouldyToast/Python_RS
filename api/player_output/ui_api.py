@@ -1,54 +1,3 @@
-"""
-ui_api.py — shared UI primitives + OpenRune-shaped helpers for content
-plugins. THE one module content code imports for client-UI operations
-(§6a / batch 1 move #20 — tab_content's primitives and gameframe
-translation merged in here; gameframe SWITCHING went to
-content/interfaces/gameframe.py, move #9).
-
-Purpose: make porting OpenRune content scripts mechanical. Every
-function below is the snake_case twin of an OpenRune Player extension
-from api/player/src/main/kotlin/org/rsmod/api/player/ui/
-PlayerInterfaceExtensions.kt (or output/), with the same choreography.
-When a Kotlin script says `player.ifOpenMainSidePair(...)`, the Python
-port says `if_open_main_side_pair(session, ...)` — nothing to invent.
-
-Mapping (OpenRune → here):
-  mes(text)                          → mes(session, text)
-  runClientScript(id, *args)         → run_client_script(session, id, *args)
-  ifOpenMainSidePair(main, side,
-      colour, transparency, bus)     → if_open_main_side_pair(session, main_if, side_if, colour, transparency)
-  ifOpenMainModal(interf, bus,
-      colour, transparency)          → if_open_main_modal(session, interface_id, colour, transparency)
-  ifOpenMain(interf, bus)            → if_open_main(session, interface_id)
-  ifOpenSide(interf, bus)            → if_open_side(session, interface_id)
-  ifOpenOverlay(interf, target, bus) → if_open_overlay(session, interface_id, target)
-  ifOpenOverlay(interf, bus)         → if_open_overlay(session, interface_id)      # default floater
-  ifCloseSub(interf, bus)            → if_close_sub(session, target)               # by slot, see note
-  ifCloseModals(bus)                 → close_modals(session)                       # re-export
-  ifSetText(internal, text)          → if_set_text(session, comp, text)
-  ifSetEvents(internal, range, ...)  → if_set_events(session, comp, start, end, mask)
-
-Notes vs OpenRune:
-  * OpenRune resolves interface/component *names* through RSCM and
-    tracks open subs per player, so ifCloseSub takes the interface.
-    We address the target SLOT (a (toplevel, child) tuple) directly —
-    the caller knows which slot it opened into. Slot constants
-    (MAINMODAL, SIDEMODAL, FLOATER on canonical toplevel 161) are
-    declared below from api/config/refs.py.
-  * No eventBus parameter: OpenRune threads it to publish if_open /
-    if_close events. Our bus publishes for those can be added at
-    these choke points later without touching any plugin.
-  * The modal-open CS2s are cache scripts: 917
-    toplevel_mainmodal_background(colour, transparency) and 2524
-    toplevel_mainmodal_open(colour, transparency) — same ids
-    OpenRune's topLevelMainModalBackground/-Open invoke.
-
-The primitives (_send_now, _open_sub, ...) and the gameframe
-translation layer live HERE since batch 1 (move #20) — merged in from
-tab_content.py, which is gone. _send_now is output._send under its
-click-handler-context name (the duplicate body retired, move #3).
-"""
-
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
@@ -65,7 +14,7 @@ __all__ = [
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
     "if_close_sub", "close_modals",
-    "if_close", "if_close_modals", "clear_pending_action",
+    "if_close", "if_close_modals", "has_modal", "clear_pending_action", "clear_interaction",
     "if_set_text", "if_set_events",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
@@ -386,17 +335,6 @@ def if_set_events(session, comp, start, end, mask):
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
-# ── clearPendingAction / ifClose (OpenRune PlayerInterfaceExtensions) ──
-#
-# Call chain on every MoveGameClick and new OpNpc/OpLoc/OpObj:
-#   clearPendingAction → ifClose → cancelActiveDialog
-#                                → weakQueueList.clear
-#                                → ifCloseModals
-#                      → clearInteraction
-
-# Every session attribute that holds a pending dialog or skillmenu
-# callback. Walking away nulls all of them so stale handlers cannot
-# fire after the interface that set them has been closed.
 _PENDING_DIALOG_ATTRS = (
     # dialogs.py
     "pending_choice_input",
@@ -439,26 +377,14 @@ _PENDING_DIALOG_ATTRS = (
 )
 
 
-def _cancel_active_dialog(session):
-    """OpenRune: cancelActiveDialog — null every pending callback so
-    stale handlers cannot fire after their interface has been closed."""
-    for attr in _PENDING_DIALOG_ATTRS:
-        if getattr(session, attr, None) is not None:
-            setattr(session, attr, None)
+def has_modal(session):
+    return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
+            or any(getattr(session, attr, None) is not None for attr in _PENDING_DIALOG_ATTRS))
 
 
 def if_close_modals(session, bus=None):
-    """OpenRune: Player.ifCloseModals(eventBus) — send IF_CLOSESUB for
-    the chatbox:chatmodal slot AND the mainmodal/sidemodal slots, then
-    fire if_close events for any tracked open modal interfaces.
-
-    The chatbox slot is frame-independent (always 162:568); the modal
-    slots go through translate_target for gameframe translation."""
-    # chatbox:chatmodal — chatmenu (219), skillmulti (270), mesbox, etc.
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
-    # mainmodal (161:16) + sidemodal (161:74)
     close_modals(session, bus)
-    # Fire if_close events for whatever the server remembers as open.
     if bus is not None:
         for iface in list(getattr(session, "open_modal_ifaces", ()) or ()):
             try:
@@ -470,27 +396,28 @@ def if_close_modals(session, bus=None):
     session.open_modal_ifaces = []
 
 
-def if_close(session, bus=None):
-    """OpenRune: Player.ifClose(eventBus) — cancel active dialogs,
-    clear weak queues, and close all modals.
+def if_close(session, bus=None, *, from_overlay=False):
+    from api.skills.production_task import cancel_others, cancel_tasks
 
-    We have no coroutine system; clearing pending callbacks covers the
-    same ground as cancelActiveCoroutine. Production tasks are also
-    cancelled — they are the closest analogue to weak queues."""
     if bus is not None:
         bus.publish_unbound("dialog_close", session=session)
-    _cancel_active_dialog(session)
-    # weakQueueList.clear() — production tasks are our weak-queue analogue
-    from api.skills.production_task import cancel_others
-    cancel_others(session)
+    if from_overlay:
+        cancel_tasks(session)
+        if not has_modal(session):
+            return
+    else:
+        cancel_others(session)
+    for attr in _PENDING_DIALOG_ATTRS:
+        if getattr(session, attr, None) is not None:
+            setattr(session, attr, None)
     if_close_modals(session, bus)
 
 
 def clear_pending_action(session, bus=None):
-    """OpenRune: Player.clearPendingAction(eventBus) — called on walk
-    clicks and at the start of every new interaction.
-
-    Closes modals, cancels dialogs, and clears the interaction."""
     if_close(session, bus)
+    clear_interaction(session)
+
+
+def clear_interaction(session):
     session.interaction = None
     session.follow_target = None

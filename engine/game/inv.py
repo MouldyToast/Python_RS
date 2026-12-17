@@ -205,10 +205,6 @@ class Inv:
             self.slots[i] = value
             self.modified.add(i)
 
-    def index(self, value):
-        """list.index — kept for combat_equipment_ops._first_free."""
-        return self.slots.index(value)
-
     def __repr__(self):
         return (f"Inv(id={self.inv_id}, size={self.size}, "
                 f"used={self.occupied_space()})")

@@ -31,10 +31,10 @@ class BankIncineratorTests(BankGridTestCase):
         self.seed([COINS], [])
 
     def drag(self, slot):
-        PlayerInputProcess._handle_if_buttond(self.input, self.player, dict(
+        PlayerInputProcess._handle_component_pair(self.input, self.player, dict(
             sel_interface=GRID[0], sel_component=GRID[1], sel_sub=slot,
             sel_obj=self.bank[slot][0], tgt_interface=TARGET[0],
-            tgt_component=TARGET[1], tgt_sub=-1, tgt_obj=-1))
+            tgt_component=TARGET[1], tgt_sub=-1, tgt_obj=-1), "if_drag")
 
     def assert_contents(self, entries, sizes=()):
         self.assertEqual(list(self.bank)[:len(entries)], entries)

@@ -3,7 +3,6 @@
 from base64 import b64encode
 import logging
 import os
-import struct
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,7 +10,15 @@ from unittest.mock import AsyncMock, Mock, patch
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
-from api.player_output.interfaces import IfEvent
+from api.combat.combat_commons.types import CombatState
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.player_output.interfaces import IfEvent, InterfaceState
+from engine.events.event_bus import EventBus
+from engine.game.inv import _get_inv
+from engine.game.player_queue import delay
+from net import client_encoders
+from net.player_info import PlayerInfoState
+from net.protocol import encode_inv_full
 from net import interface_codecs, interface_output
 from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
 from api.player_output.output import _send_inv, _send_inv_partial
@@ -27,49 +34,94 @@ def packet(kind, payload):
 
 
 class InventoryInputTests(TestCase):
-    def test_native_input_rechecks_item_after_the_packet_was_queued(self):
-        inventory = [(1323, 1)]
-        session = SimpleNamespace(username="test", invs={93: inventory})
-        dispatcher = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), None, None, None)
-        dispatcher._handle_if_button = Mock()
-        payload = struct.pack(">IHHB", 149 << 16, 0, 1323, 3)
-        dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)
-        dispatcher._handle_if_button.assert_called_once_with(session, 149, 0, 3, sub=0, obj=1323)
-        dispatcher._handle_if_button.reset_mock()
-        inventory[0] = (995, 1)
-        dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)
-        dispatcher._handle_if_button.assert_not_called()
+    def setUp(self):
+        self.bus = EventBus()
+        ctx = SimpleNamespace(server=SimpleNamespace(bus=self.bus))
+        combat = SimpleNamespace(inv_comp=(149, 0), equip_ctx=ctx)
+        HeldOpScript().startup(self.bus, SimpleNamespace(combat_system=combat))
+        self.player = SimpleNamespace(
+            username="test", invs={}, hp=10, combat=CombatState(), ui=InterfaceState(),
+            packet_writer=Mock(), writer=Mock(), player_info_state=PlayerInfoState(1),
+            varps=Mock(flush_changed=lambda: ()),
+        )
+        self.inv = _get_inv(self.player)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None, None)
 
-    @patch("api.player_output.output._send_inv")
-    def test_native_drag_rechecks_source_and_target_then_resends_snapshot(self, send_inv):
-        inventory = [(1323, 1), (995, 700)]
-        session = SimpleNamespace(username="test", invs={93: inventory})
-        dispatcher = PlayerInputProcess(None, None, Mock(publish=lambda *args, **kwargs: False), None, None)
-        fields = {
-            "sel_interface": 149, "sel_component": 0, "sel_sub": 0, "sel_obj": 1323,
-            "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 1, "tgt_obj": -1,
-        }
-        dispatcher._handle_if_buttond(session, fields)
-        self.assertEqual(inventory, [(1323, 1), (995, 700)])
-        send_inv.assert_called_once_with(session, 93, inventory)
-        dispatcher._handle_if_buttond(session, {**fields, "tgt_obj": 995})
-        self.assertEqual(inventory, [(995, 700), (1323, 1)])
+    def send(self, packet):
+        self.player.packet_writer.reset_mock()
+        (opcode, _), payload = packet
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        return [c.args for c in self.player.packet_writer.send_raw.call_args_list]
 
-    def test_native_inventory_subop_checks_the_slot_before_dispatch(self):
-        inventory = [(13280, 1)]
-        session = SimpleNamespace(invs={93: inventory})
-        bus = Mock()
-        dispatcher = PlayerInputProcess(None, None, bus, None, None)
-        info = {"interface_id": 149, "component_id": 0, "sub": 0,
-                "obj": 13280, "op": 6, "subop": 3}
-        dispatcher._handle_if_subop(session, info)
-        args, kwargs = bus.publish.call_args
-        self.assertEqual(args[0], "if_subop")
-        self.assertEqual(kwargs, {"session": session, "obj": 13280, "op": 4, "subop": 4, "sub": 0})
-        bus.reset_mock()
-        inventory[0] = (995, 1)
-        dispatcher._handle_if_subop(session, info)
-        bus.publish.assert_not_called()
+    def test_native_input_rechecks_item_after_the_packet_was_queued_and_on_close(self):
+        self.inv[0] = (1323, 1)
+        wield = Mock()
+        self.bus.subscribe("held_op2", 1323, wield)
+        packet = client_encoders.if_buttonx(149 << 16, 3, 0, 1323)
+        self.send(packet)
+        wield.assert_called_once()
+        wield.reset_mock()
+        action = self.player.interaction = object()
+        self.inv[0] = (995, 1)
+        self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
+        self.inv[0] = (1323, 1)
+        def replace_item(session):
+            _get_inv(session)[0] = (995, 1)
+
+        self.bus.subscribe_unbound("dialog_close", replace_item)
+        self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
+        wield.assert_not_called()
+        self.assertIs(self.player.interaction, action)
+
+    def test_native_drag_rechecks_both_items_and_preserves_interaction(self):
+        self.inv[:2] = [(1323, 1), (995, 700)]
+        action = self.player.interaction = SimpleNamespace(action_state=object())
+        for source, target in ((1323, -1), (385, 995), (1323, 995)):
+            with self.subTest(source=source, target=target):
+                packets = self.send(client_encoders.if_buttond(149 << 16, 0, 1, source, target))
+                self.assertEqual(packets, [encode_inv_full(93, self.inv)[:2]])
+                swapped = (source, target) == (1323, 995)
+                self.assertEqual(self.inv[0][0], 995 if swapped else 1323)
+        self.send(client_encoders.if_buttond(149 << 16, 1, 3, 1323, 6512))
+        self.assertEqual(self.inv[:4], [(995, 700), None, None, (1323, 1)])
+        self.assertIs(self.player.interaction, action)
+
+    def test_native_inventory_subop_checks_the_slot_and_modal_before_dispatch(self):
+        self.inv[0] = (13280, 1)
+        handler = Mock()
+        self.bus.subscribe("if_subop", EventBus.compose_key(13280, 4), handler)
+        packet = client_encoders.if_subop(149 << 16, 6, 0, 13280, 4)
+        self.player.open_modal_ifaces = [12, 15]
+        self.send(packet)
+        self.assertEqual(self.player.open_modal_ifaces, [12, 15])
+        handler.assert_not_called()
+        self.player.open_modal_ifaces = []
+        self.send(packet)
+        handler.assert_called_once_with(session=self.player, obj=13280, op=4, subop=4, sub=0)
+        self.inv[0] = (995, 1)
+        self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
+        self.assertEqual(handler.call_count, 1)
+
+    def test_item_use_waits_for_release_and_resolves_the_reversed_pair_once(self):
+        self.inv[:2] = [(1511, 1), (946, 1)]
+        use = Mock()
+        self.bus.subscribe("held_u", EventBus.compose_key(946, 1511), use)
+        action = self.player.interaction = object()
+        self.player.player_info_state.set_face_entity(5)
+        packet = client_encoders.if_buttont(149 << 16, 0, 1, 1511, 946)
+        delay(self.player, 1)
+        self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
+        self.assertIs(self.player.interaction, action)
+        self.assertEqual(self.player.player_info_state.pending_face_entity, 5)
+        delay(self.player, 0)
+        self.inv[1] = None
+        self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
+        use.assert_not_called()
+        self.inv[1] = (946, 1)
+        self.send(packet)
+        use.assert_called_once_with(session=self.player, first_obj=946, first_slot=1, second_obj=1511, second_slot=0)
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.player.player_info_state.pending_face_entity, -1)
 
 
 class InventoryWireTests(IsolatedAsyncioTestCase):

@@ -35,39 +35,6 @@ Handler signatures:
     npc_t:        handler(session, npc, info)
     player_login: handler(session)   (unbound)
 
-Which events the engine actually publishes
-------------------------------------------
-This file is a 1:1 port of OpenRune's DSL surface, so it declares more
-events than the engine currently emits. Registering on an unemitted
-event succeeds silently and never fires — a handler that looks correct
-and does nothing. Functions marked NOT WIRED below are safe to write
-against, but wire the publish side first.
-
-  LIVE   npc_op{N}[_text], loc_op{N}[_text], obj_op{N}[_text]
-             — interaction_ops.resolve_npc_op_event +
-               interaction_dispatcher (deferred until adjacent)
-         held_op{N}, worn_op{N}   — combat_equipment_ops (:113, :227)
-         if_button                — player_input_process:246
-         if_button_t, held_u      — player_input_process:308, :358
-         npc_t, npc_t_specific    — interaction_dispatcher:222, :228
-         player_login             — player_login_process
-         session_logout           — player_logout_process
-         player_tick              — player_main_process
-         npc_death                — npc_death
-         special_attack_adjust_cost — special_attack_energy
-         instance_*               — instance_manager (dynamic event_type)
-
-  NOT WIRED (no publisher anywhere in the tree)
-         player_init, game_startup, wearpos_change,
-         if_open, if_close, if_drag,
-         player_timer, player_soft_timer, npc_timer, npc_timer_type,
-         npc_hit_modify, npc_hit_impact,
-         player_queue, npc_queue, command,
-         loc_u, npc_u, npc_u_specific
-
-Verified by cross-referencing every publish()/publish_unbound() call
-site against every subscribe() in this file. Re-run that check before
-trusting this table after engine work.
 """
 
 import logging
@@ -490,14 +457,6 @@ def on_if_drag(bus, sel_comp, tgt_comp, handler):
 
 
 def on_if_drag_id(bus, sel_packed, tgt_packed, handler):
-    """on_if_drag by packed component id ((iface << 16) | child) rather
-    than resolver name — the api/config/refs.py path, same relationship
-    on_if_button_id has to on_if_button.
-
-    Handler kwargs (from PlayerInputProcess._handle_if_buttond):
-      session=, sel_comp=, tgt_comp=, sel_sub=, sel_obj=,
-      tgt_sub=, tgt_obj=
-    """
     bus.subscribe(
         "if_drag", EventBus.compose_key(sel_packed, tgt_packed), handler)
 

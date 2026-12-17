@@ -38,9 +38,9 @@ class BankTabsReorderTests(BankGridTestCase):
     def drag(self, src, dst, source, target, obj=-1, target_obj=-1):
         key = EventBus.compose_key((src[0] << 16) | src[1], (dst[0] << 16) | dst[1])
         self.assertTrue(self.bus.contains("if_drag", key))
-        PlayerInputProcess._handle_if_buttond(self.input, self.player, dict(
+        PlayerInputProcess._handle_component_pair(self.input, self.player, dict(
             sel_interface=src[0], sel_component=src[1], sel_sub=source, sel_obj=obj,
-            tgt_interface=dst[0], tgt_component=dst[1], tgt_sub=target, tgt_obj=target_obj))
+            tgt_interface=dst[0], tgt_component=dst[1], tgt_sub=target, tgt_obj=target_obj), "if_drag")
 
     def tabs(self):
         return [bank_storage.tab_size(self.player, t) for t in range(1, 10)]

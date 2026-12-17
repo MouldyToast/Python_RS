@@ -1,35 +1,3 @@
-"""
-content/skills/firemaking/firemaking.py — Firemaking skill plugin.
-
-Standalone PluginScript (NOT a GatheringLocPlugin/SkillPlugin, because
-firemaking is item-on-item, not verb-on-loc). Closest architectural
-sibling is cooking_combo.py.
-
-Ported from OpenRune-Server:
-    content/skills/firemaking/FiremakingAction.java  (action loop)
-    content/skills/firemaking/FiremakingTool.java    (tool search)
-    content/skills/firemaking/Firemaking.java        (data table)
-    _shared/plugins/itemonitem/FiremakingItemAction.java  (held_u)
-
-Mechanic flow:
-    1.  held_u: player uses tinderbox/bow on logs (or vice versa)
-    2.  Pre-check: level, tile free, not in bank
-    3.  Remove logs from inv, spawn as floor item at player pos
-    4.  Play tool animation, send "You attempt to light the logs."
-    5.  Delay: quick-fire (1), success roll (2), or slow (4/8/12) ticks
-    6.  On success: remove floor item, place fire LOC (shape 10, rot 1),
-        schedule revert (200 ticks → ashes ground item),
-        walk player 1 tile, award XP
-
-Integration points:
-    held_u dispatch       — player_input_process._handle_held_u
-    GroundObjRegistry     — floor item spawn/remove for logs + ashes
-    LocWorld.place_loc    — fire LOC placement
-    LocWorld.schedule_revert — fire → ashes after 200 ticks
-    stat_advance          — XP grant (STAT_FIREMAKING = 11)
-    can_travel            — collision check for walk-away
-"""
-
 __all__ = ["FiremakingPlugin"]
 
 import logging

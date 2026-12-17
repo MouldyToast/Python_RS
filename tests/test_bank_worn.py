@@ -6,6 +6,10 @@ from api.config import refs
 from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts
 from content.interfaces.bank import bank, deposit_box
 from engine.game.item import item_stack
+from engine.game.player_queue import delay
+from engine.process.player_input_process import PlayerInputProcess
+from content.interfaces.equipment_tab import EquipmentTabPlugin
+from net import client_encoders, interface_codecs
 from net.interface_output import set_text
 from net.social_codecs import game_message
 from tests.bank_fixture import BankEquipmentFixture
@@ -56,6 +60,35 @@ class BankWornTests(BankEquipmentFixture):
         self.assertIsNone(self.player.player_info_state.worn_objs[3])
         self.assertEqual(self.changes, ["changed", "changed"])
         self.assertIn(self.bonus_packet(), self.output)
+
+    def test_bank_worn_actions_preserve_the_bank_and_respect_player_delay(self):
+        self.backpack[4] = SWORD
+        self.worn[3] = OTHER_SWORD
+        self.open()
+        delay(self.player, 2)
+        self.click(SIDE, 1, 4)
+        self.click(WEAPON, 1)
+        self.assertEqual((self.backpack[4], self.worn[3]), (SWORD, OTHER_SWORD))
+        self.assertEqual(self.changes, [])
+        self.assertTrue(bank.is_bank_open(self.player))
+
+    def test_equipment_side_drag_and_equip_keep_the_stats_modal(self):
+        combat = self.server.combat_system
+        combat.equipment_bonus_texts = lambda session: equipment_bonus_texts(self.ctx, session)
+        EquipmentTabPlugin().startup(self.bus, self.server)
+        self.backpack[4] = SWORD
+        self.click(refs.components.wornitems_equipment)
+        drag = client_encoders.if_buttond(85 << 16, 4, 2, 1323, -1)
+        for ticks in (1, 0):
+            with self.subTest(ticks=ticks):
+                delay(self.player, ticks)
+                PlayerInputProcess._handle_component_pair(
+                    self.input, self.player, interface_codecs.decode_if_buttond(drag[1]), "if_drag")
+                self.assertEqual(self.backpack[4 if ticks else 2], SWORD)
+                self.click((85, 0), 1, 4 if ticks else 2)
+                self.assertEqual(self.worn[3], None if ticks else SWORD)
+                self.assertEqual(self.player.open_modal_ifaces, [84, 85])
+        self.assertEqual(self.changes, ["changed"])
 
     def test_worn_and_backpack_examine_do_not_refresh_bonuses(self):
         self.worn[3] = SWORD

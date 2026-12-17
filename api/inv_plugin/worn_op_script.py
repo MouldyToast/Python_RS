@@ -1,5 +1,5 @@
-"""Default worn-item button dispatch (OpenRune WornOpScript.kt)."""
-
+from api.combat.combat_weapon.combat_equipment import BUTTON_OP_EXAMINE
+from api.player_output.ui_api import if_close
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 
@@ -11,13 +11,10 @@ class WornOpScript(PluginScript):
         combat = server.combat_system
         equip_ctx = combat.equip_ctx
 
-        # ── wornitems slots (387:x) — op1 Remove, op10 Examine ─────
-        # OpenRune WornOpScript.kt: one onIfOverlayButton per wearpos
-        # from enum equipment_tab_to_slots_map (our enum 2775, already
-        # resolved into combat.worn_slot_comps).
-        # Replaces: BUTTON_HANDLERS[comp] = worn_click loop
         for wearpos, (w_if, w_child) in combat.worn_slot_comps.items():
-            def worn_click(session, op, sub=-1, _wp=wearpos,
-                           _ctx=equip_ctx, **_):
-                handle_worn_click(_ctx, session, _wp, op)
+            def worn_click(session, op, slot=wearpos, **_):
+                if op != BUTTON_OP_EXAMINE:
+                    if_close(session, bus, from_overlay=True)
+                handle_worn_click(equip_ctx, session, slot, op)
+
             on_if_button_id(bus, w_if, w_child, worn_click)

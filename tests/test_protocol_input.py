@@ -6,7 +6,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, AsyncMock, patch
 
+from api.combat.combat_commons.types import CombatState
+from api.inv_plugin.held_op_script import HeldOpScript
 from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState
+from engine.events.event_bus import EventBus
+from engine.game.inv import _get_inv
+from engine.game.player_queue import delay
+from net.protocol import encode_inv_full
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
@@ -31,22 +38,20 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
     def send(self, opcode, data):
         self.inputs._handle_client_packet(self.player, opcode, bytes.fromhex(data))
 
-    def test_buttons_and_stale_inventory(self):
+    def test_buttons_and_inventory_submenu_range(self):
         self.send(28, "0123 0456")
         self.bus.publish.assert_called_once_with("if_button", 0x1230456, session=self.player, op=1, sub=-1)
         self.send(36, "0123 0456 ffff ffff 20")
         self.assertEqual(self.bus.publish.call_args.kwargs, dict(session=self.player, op=32, sub=-1))
         self.send(36, "0095 0000 0000 052b 03")
-        self.assertEqual(self.bus.publish.call_args.kwargs, dict(session=self.player, op=3, sub=0))
+        self.bus.publish_claimable.assert_called_with("if_buttonx", 149 << 16, session=self.player, op=3, sub=0, obj=1323)
+        self.bus.reset_mock()
         self.send(82, "0095 0000 0000 052b 06 13")
-        self.assertEqual(self.bus.publish.call_args.kwargs,
-                         dict(session=self.player, obj=1323, op=4, subop=20, sub=0))
         self.send(82, "0095 0000 0000 052b 06 14")
-        self.player.invs[93][0] = (995, 1)
-        self.send(36, "0095 0000 0000 052b 03")
-        self.send(82, "0095 0000 0000 052b 06 13")
-        self.assertEqual(self.bus.publish.call_count, 4)
-        self.assertEqual(self.flush.call_count, 3)
+        self.send(82, "0096 0000 0000 052b 06 13")
+        self.bus.publish.assert_called_once_with("if_buttonx", 149 << 16, session=self.player,
+                                                 obj=1323, op=6, subop=20, sub=0)
+        self.assertEqual(self.flush.call_count, 4)
 
     def test_distinct_drag_and_target_components(self):
         for opcode, event, data in [
@@ -153,11 +158,23 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
             for line in messages.splitlines():
                 yield line
 
-        self.player.ui = Mock(contains_overlay=lambda group: group == 149)
-        self.player.invs[93].append((995, 1))
+        self.player.ui = InterfaceState()
+        self.player.ui.open_overlay(149, 161, 79)
+        self.player.invs = {}
+        inv = _get_inv(self.player)
+        inv[:2] = [(1323, 1), (995, 1)]
         self.player.logged_in = True
         self.player.cur_x = self.player.cur_z = 3200
-        self.bus.publish.return_value = False
+        self.player.combat = CombatState()
+        self.player.hp = 10
+        self.player.packet_writer = Mock()
+        self.player.writer = Mock()
+        bus = self.inputs.bus = EventBus()
+        ctx = SimpleNamespace(server=SimpleNamespace(bus=bus))
+        HeldOpScript().startup(bus, SimpleNamespace(combat_system=SimpleNamespace(inv_comp=(149, 0), equip_ctx=ctx)))
+        equip, submenu = Mock(), Mock()
+        bus.subscribe("held_op2", 1323, equip)
+        bus.subscribe("if_subop", EventBus.compose_key(1323, 4), submenu)
         seeds = [1, 2, 3, 4]
         writer = Mock(drain=AsyncMock())
         client = NativeClientR243(None, writer, seeds, 1)
@@ -166,14 +183,21 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
         reader = PacketReader(IsaacRandom(seeds), ClientProt)
         packets = reader.decode_all(frames)
         self.assertEqual([op for op, _ in packets], [14, 36, 82])
-        self.player.incoming_packets = deque(packets)
-        with patch("api.player_output.output._send_inv") as resend:
-            self.inputs.process(self.player)
-        resend.assert_called_once()
-        self.assertEqual(self.player.invs[93], [(995, 1), (1323, 1)])
-        self.assertEqual([call.args[0] for call in self.bus.publish.call_args_list],
-                         ["if_drag", "if_subop"])
-        self.assertEqual(self.bus.publish.call_args.kwargs["subop"], 4)
+        for ticks in (1, 0):
+            with self.subTest(delay=ticks):
+                delay(self.player, ticks)
+                self.player.packet_writer.reset_mock()
+                self.player.incoming_packets = deque(packets)
+                self.inputs.process(self.player)
+                sent = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(sent, [encode_inv_full(93, inv)[:2]] * (3 if ticks else 2))
+                equip.assert_not_called()
+                if ticks:
+                    self.assertEqual(inv[:2], [(1323, 1), (995, 1)])
+                    submenu.assert_not_called()
+                else:
+                    self.assertEqual(inv[:2], [(995, 1), (1323, 1)])
+                    submenu.assert_called_once_with(session=self.player, obj=1323, op=4, subop=4, sub=1)
 
     def test_reference_target_and_examine_names(self):
         from net.protocol import interaction_binding

@@ -38,11 +38,11 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         ):
             self.assertEqual(load_plugins("api", bus, server), 8)
 
-            session = SimpleNamespace(username="test")
+            session = SimpleNamespace(username="test", ui=SimpleNamespace(modals={}))
             npc, info, interaction = object(), {}, object()
-            self.assertTrue(bus.publish("if_button", 149 << 16,
-                                        session=session, op=2, sub=5))
-            held.assert_called_once_with(combat.equip_ctx, session, 2, 5)
+            self.assertTrue(bus.publish_claimable("if_buttonx", 149 << 16,
+                                                  session=session, op=2, sub=5, obj=385))
+            held.assert_called_once_with(combat.equip_ctx, session=session, op=2, sub=5, obj=385)
             self.assertTrue(bus.publish("if_button", (387 << 16) | 19,
                                         session=session, op=1))
             worn.assert_called_once_with(combat.equip_ctx, session, 3, 1)

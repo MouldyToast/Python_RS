@@ -15,6 +15,7 @@ from api.combat.combat_commons.types import CombatState, IncomingHit
 from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.parsers.entity_defs import EntityDefs
+from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
 from content.skills.construction.rooms.superior_garden import _pool_drink
 from config import DATA_DIR
@@ -34,7 +35,7 @@ from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
-from net.protocol import encode_inv_partial, encode_varp
+from net.protocol import encode_inv_full, encode_inv_partial, encode_varp
 
 
 class FoodTests(unittest.TestCase):
@@ -67,6 +68,7 @@ class FoodTests(unittest.TestCase):
         )
         player.varps = PlayerVarps(self.store)
         player.combat = CombatState()
+        player.ui = InterfaceState()
         get_inv(player, INV_WORN)
         player.hp, player.max_hp = 20, 60
         player.stats = init_stats()
@@ -92,6 +94,9 @@ class FoodTests(unittest.TestCase):
     def click(self, *clicks):
         packets = [client_encoders.if_buttonx(149 << 16, 2, slot, item) for slot, item in clicks]
         return self.send_inputs(self.player, *packets)
+
+    def snapshot(self):
+        return encode_inv_full(INV_INVENTORY, self.inv)[:2]
 
     def update(self, *slots):
         return encode_inv_partial(INV_INVENTORY, self.inv, slots)[:2]
@@ -245,7 +250,7 @@ class FoodTests(unittest.TestCase):
         self.assertTrue(try_venom(player, 90))
         player.varps.flush_changed()
         self.inv[3] = (27347, 1)
-        self.assertEqual(self.click((3, 12905)), [])
+        self.assertEqual(self.click((3, 12905)), [self.snapshot()])
         self.assertEqual(self.click((3, 27347)), [
             social_codecs.game_message("You can only consume this within the Tombs of Amascut."),
         ])
@@ -495,7 +500,8 @@ class FoodTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.inv[3] = entry
                 item = 10476 if entry == (10476, 0) else 1891
-                self.assertEqual(self.click((3, item), (28, item)), [])
+                expected = [self.snapshot()] if entry is None or entry[0] != item else []
+                self.assertEqual(self.click((3, item), (28, item)), expected)
                 self.assertEqual(self.inv[3], entry)
                 self.assertIsNone(self.player.player_info_state.pending_seq)
                 self.assertEqual(self.player.hp, 20)
@@ -536,7 +542,7 @@ class FoodTests(unittest.TestCase):
             self.player.hp = hp
             self.player.combat.dying_ticks = dying
             delay(self.player, ticks)
-            self.assertEqual(self.click((2, 385), (3, 3012)), [])
+            self.assertEqual(self.click((2, 385), (3, 3012)), [self.snapshot()] * 2)
             self.assertEqual(self.inv[2:4], [(385, 1), (3012, 1)])
         delay(self.player, 0)
         self.click((3, 3012))
@@ -651,7 +657,7 @@ class FoodTests(unittest.TestCase):
         for interface, slot, item in ((149, 0, 13280), (149, 4, 13329), (150, 3, 13280)):
             with self.subTest(interface=interface, slot=slot):
                 action = client_encoders.if_subop(interface << 16, 6, slot, item, 4)
-                self.assertEqual(self.send_inputs(player, action), [])
+                self.assertEqual(self.send_inputs(player, action), [self.snapshot()] if slot == 0 else [])
                 self.assertIsNotNone(player.interaction)
                 self.assertEqual(player.run_energy, 50)
                 self.assertEqual(player.varps.get_varbit(25), 0)
@@ -659,8 +665,9 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(packets, [
             player_codecs.run_energy(10000),
             social_codecs.game_message("Your run energy has been fully restored and you feel invigorated."),
+            encode_varp(1575, 1 << 22, "")[:2],
         ])
-        self.assertEqual(player.varps.flush_changed(), [encode_varp(1575, 1 << 22, "")])
+        self.assertEqual(player.varps.flush_changed(), [])
         self.assertIsNone(player.interaction)
         self.assertEqual(player.run_energy, 100)
         self.assertEqual(player.stamina_until, 300)
@@ -676,7 +683,7 @@ class FoodTests(unittest.TestCase):
             self.player.hp = hp
             self.player.combat.dying_ticks = dying
             delay(self.player, ticks)
-            self.assertEqual(self.send_inputs(self.player, agility, max_cape), [])
+            self.assertEqual(self.send_inputs(self.player, agility, max_cape), [self.snapshot()] * 2)
             self.assertEqual(self.player.stamina_until, 0)
             self.assertEqual(self.player.run_energy, 50)
             self.assertIsNone(self.player.player_info_state.pending_seq)
@@ -747,6 +754,7 @@ class FoodTests(unittest.TestCase):
                 social_codecs.game_message(message),
                 self.update(3),
                 player_codecs.run_energy(energy * 100),
+                self.snapshot(),
             ])
             self.assertEqual(observed[0], (result, 1))
             self.server.tick += 2
@@ -756,7 +764,8 @@ class FoodTests(unittest.TestCase):
         for entry in (None, (385, 1), (3012, 0), (3012, 2)):
             with self.subTest(entry=entry):
                 self.inv[3] = entry
-                self.assertEqual(self.click((3, 3012), (28, 3012)), [])
+                expected = [self.snapshot()] if entry is None or entry[0] != 3012 else []
+                self.assertEqual(self.click((3, 3012), (28, 3012)), expected)
                 self.assertEqual(self.inv[3], entry)
                 self.assertEqual(self.player.run_energy, 50)
                 self.assertIsNone(self.player.player_info_state.pending_seq)
@@ -781,7 +790,7 @@ class FoodTests(unittest.TestCase):
             for item, result in ((27339, (27341, 1)), (27341, None)):
                 packets = self.click((3, item), (3, item))
                 self.assertEqual(self.inv[3], result)
-                self.assertEqual(packets[3:], [self.update(3)])
+                self.assertEqual(packets[3:], [self.update(3), self.snapshot()])
                 self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
                 self.server.tick += 3
 

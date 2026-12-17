@@ -4,7 +4,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.config.refs import varbits
+from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.parsers.entity_defs import EntityDefs
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
@@ -14,9 +16,10 @@ from content.items.skillcapes import SkillcapePlugin
 from content.skills.construction.rooms import portal_nexus
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
-from engine.game.inv import _get_inv
+from engine.game.ground_obj import GroundObjRegistry
+from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.movement import telejump
-from engine.game.player_queue import is_delayed, process_queues
+from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -26,6 +29,7 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, social_codecs
 from net.player_info import PlayerInfoState
+from net.protocol import encode_inv_full
 from tests.fixtures import DUMPS, loaded_dumps
 
 
@@ -40,9 +44,11 @@ class TeleportTests(unittest.TestCase):
         self.enterContext(patch.object(teleport, "_VALIDATORS", []))
         self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.bus = EventBus()
+        self.ground = GroundObjRegistry()
+        self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
         server = SimpleNamespace(bus=self.bus, tick=100, packet_registry=PacketHandlerRegistry(),
-                                 persistence_registry=Mock(), combat_system=Mock(inv_comp=(149, 0), worn_slot_comps={}))
-        server.combat_system.equip_ctx = SimpleNamespace(server=server)
+                                 persistence_registry=Mock(), combat_system=Mock(inv_comp=(149, 0), worn_slot_comps={3: (387, 19)}))
+        server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), server, None, None, None)
         dialogs.register_dialog_packets(server)
         PluginScan("api.inv_plugin").start(self.bus, server)
         SkillcapePlugin().startup(self.bus, server)
@@ -61,6 +67,7 @@ class TeleportTests(unittest.TestCase):
         player.incoming_packets = deque()
         player.combat = CombatState()
         player.stats = init_stats()
+        get_inv(player, INV_WORN)
         player.ui = InterfaceState()
         player.varps = PlayerVarps(self.store)
         player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
@@ -80,6 +87,92 @@ class TeleportTests(unittest.TestCase):
         self.assertIsNotNone(player.pending_choice_input)
         self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, option))
         self.assertIsNone(player.pending_choice_input)
+
+    def test_held_input_cannot_replace_a_cape_teleport(self):
+        player = self.player()
+        inv = _get_inv(player)
+        inv[2:6] = [(9750, 1), (9774, 1), (13280, 1), (1323, 1)]
+        teleport_click = client_encoders.if_buttonx(149 << 16, 4, 2, 9750)
+        search = client_encoders.if_buttonx(149 << 16, 4, 3, 9774)
+        self.send(player, teleport_click)
+        process_queues(player)
+        snapshot = inv[:]
+        for name, packet in (
+            ("search", search), ("repeat", teleport_click),
+            ("max search", client_encoders.if_subop(149 << 16, 6, 4, 13280, 1)),
+            ("max spellbook", client_encoders.if_subop(149 << 16, 4, 4, 13280, 2)),
+            ("equip", client_encoders.if_buttonx(149 << 16, 3, 5, 1323)),
+            ("drop", client_encoders.if_buttonx(149 << 16, 7, 2, 9750)),
+            ("drag", client_encoders.if_buttond(149 << 16, 2, 3, 9750, 9774)),
+        ):
+            with self.subTest(name=name):
+                player.packet_writer.reset_mock()
+                self.send(player, packet)
+                self.assertEqual(inv[:], snapshot)
+                self.assertIsNone(player.worn[3])
+                self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
+                self.assertEqual(player.player_info_state.pending_seq, (714, 0))
+                self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list],
+                                 [encode_inv_full(93, inv)[:2]])
+        with patch.object(teleport, "telejump", wraps=telejump) as jump:
+            process_queues(player)
+            jump.assert_not_called()
+            process_queues(player)
+            process_queues(player)
+            jump.assert_called_once_with(player, 2846, 3541, 0)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual((player.cur_x, player.cur_z), (2846, 3541))
+        self.assertFalse(self.ground.find_at(3222, 3218))
+        self.send(player, search)
+        self.assertEqual(inv[0], (227, 1))
+        self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
+
+    def test_examine_preserves_dialogue_and_blocked_click_only_closes_it(self):
+        player = self.player()
+        inv = _get_inv(player)
+        inv[2] = (9774, 1)
+        callback = Mock()
+        dialogs.choice_dialog(player, "Choose", ["Yes"], callback)
+        action = player.interaction = SimpleNamespace(action_state=object())
+        delay(player, 1)
+        player.packet_writer.reset_mock()
+        self.send(player, client_encoders.if_buttonx(149 << 16, 10, 2, 9774))
+        self.assertIsNotNone(player.pending_choice_input)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list],
+                         [social_codecs.game_message(EquipmentDefs(self.defs).examine(9774))])
+        self.send(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9774))
+        self.assertIsNone(player.pending_choice_input)
+        self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
+        callback.assert_not_called()
+        self.assertIs(player.interaction, action)
+        self.assertTrue(is_delayed(player))
+        self.assertIsNone(inv[0])
+
+    def test_worn_remove_and_drop_recheck_access_without_interrupting_combat_cooldown(self):
+        player = self.player()
+        player.combat.action_delay = 105
+        inv = _get_inv(player)
+        inv[3] = (1323, 1)
+        self.send(player, client_encoders.if_buttonx(149 << 16, 3, 3, 1323))
+        self.assertIsNone(inv[3])
+        self.assertEqual(player.worn[3], (1323, 1))
+        remove = client_encoders.if_buttonx(387 << 16 | 19, 1)
+        delay(player, 1)
+        player.packet_writer.reset_mock()
+        self.send(player, remove)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list],
+                         [encode_inv_full(INV_WORN, player.worn)[:2]])
+        self.assertEqual(player.worn[3], (1323, 1))
+        process_queues(player)
+        self.send(player, remove)
+        self.assertIsNone(player.worn[3])
+        self.assertEqual(inv[0], (1323, 1))
+        drop = client_encoders.if_buttonx(149 << 16, 7, 0, 1323)
+        self.send(player, drop)
+        self.send(player, drop)
+        self.assertIsNone(inv[0])
+        self.assertEqual(len(self.ground.find_at(player.cur_x, player.cur_z)), 1)
+        self.assertEqual(player.combat.action_delay, 105)
 
     def test_cape_eligibility_at_departure_and_landing(self):
         click = client_encoders.if_buttonx(149 << 16, 4, 2, 9750)

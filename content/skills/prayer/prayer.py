@@ -15,7 +15,6 @@ from content.skills.prayer.prayer_defs import (
 )
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_remove, inv_send
-from engine.game.player_queue import is_delayed
 
 logger = logging.getLogger("rsprox.content.prayer.bones")
 
@@ -69,8 +68,6 @@ class BoneBuryScript(PluginScript):
         self.tick = tick
 
     def _bury_or_scatter(self, session, slot, obj_id, **_):
-        if not self._can_act(session) or is_delayed(session):
-            return
         if getattr(session, "bury_delay_until", 0) > self.tick:
             return
 
