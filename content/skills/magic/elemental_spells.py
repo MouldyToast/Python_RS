@@ -140,8 +140,10 @@ class BindSpellAttack(DirectSpellAttack):
             freeze_npc(npc, self.freeze_ticks, tick)
 
 
-def valid_spell_impact(players, session, npc):
-    return not npc.dead and npc.hp > 0 and session.logged_in and players.get(session.player_index) is session
+def valid_spell_impact(players, session, npc=None):
+    if not session.logged_in or players.get(session.player_index) is not session:
+        return False
+    return npc is None or (not npc.dead and npc.hp > 0)
 
 
 def freeze_on_land(players, npc_combat, ticks, bind_spot=None):

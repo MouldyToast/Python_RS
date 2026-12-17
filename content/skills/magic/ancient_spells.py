@@ -122,17 +122,16 @@ class AncientSpellAttack(SpellAttack):
     def cast_presentation(self, session, weapon):
         return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
 
-    def _cast_effect(self, weapon):
+    def _cast_effect(self, sceptre, rolled_damage):
         effect, strength = self.effect
-        sceptre = weapon is not None and weapon[0] in self.sceptres
+        scaled_strength = strength * (11 if sceptre else 10)
         if effect == "freeze":
-            ticks = strength * 11 // 10 if sceptre else strength
-            return freeze_on_land(self.players, self.manager.npc_combat, ticks)
+            return freeze_on_land(self.players, self.manager.npc_combat, scaled_strength // 10)
 
-        def on_land(session, combat, npc, damage, tick):
+        def on_land(session, combat, npc, applied_damage, tick):
             if effect == "heal":
-                if damage > 0:
-                    heal_hitpoints(session, damage * strength // 100)
+                if applied_damage > 0 and valid_spell_impact(self.players, session):
+                    heal_hitpoints(session, rolled_damage * scaled_strength // 1000)
                 return
             if not valid_spell_impact(self.players, session, npc):
                 return
@@ -142,8 +141,7 @@ class AncientSpellAttack(SpellAttack):
             elif effect == "attack_drain":
                 defs = self.manager.npc_combat.get(npc.type_id)
                 if npc_effective_level(npc, defs, "attack") >= defs.attack:
-                    permille = strength * (11 if sceptre else 10)
-                    drain_npc_level(npc, defs, "attack", defs.attack * permille // 1000)
+                    drain_npc_level(npc, defs, "attack", defs.attack * scaled_strength // 1000)
 
         return on_land
 
@@ -159,7 +157,7 @@ class AncientSpellAttack(SpellAttack):
         _play_player_anim(session, st, cast_anim, ANIM_PRIO_ATTACK)
         _synth_sound(session, cast_sound)
         client_delay, hit_delay = manager.spawn_projectile(session, target, self.travel)
-        on_land = self._cast_effect(attack.weapon)
+        sceptre = attack.weapon is not None and attack.weapon[0] in self.sceptres
         targets = [target]
         if self.aoe and npc_in_multiway(target, session):
             targets.extend(self._aoe_secondaries(session, target))
@@ -178,7 +176,8 @@ class AncientSpellAttack(SpellAttack):
             manager.play_hit_fx(session, npc, client_delay, None, self.impact, _IMPACT_HEIGHT,
                                 self.hit_sound if primary else None)
             manager.give_combat_xp(session, npc, attack, damage)
-            manager.queue_magic_hit(session, st, npc, damage, client_delay, hit_delay, tick=tick, on_land=on_land)
+            manager.queue_magic_hit(session, st, npc, damage, client_delay, hit_delay,
+                                    tick=tick, on_land=self._cast_effect(sceptre, damage))
 
         if len(targets) > 1:
             logger.info(f"[{session.username}] {self.name}: "

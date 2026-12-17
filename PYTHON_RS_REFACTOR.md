@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Correct Ancient Blood healing against NPCs.**
+**Continue Magic. Fix Telekinetic Grab pickup and validation.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,45 +18,46 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Ancient Blood against NPCs
+## Active task · Telekinetic Grab
 
-**Reproduce with Blood Rush** (218:88, object 4632). In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), call
-`prepare_hold(88)`, set the caster to 5 of 10 HP and equip Ancient
-sceptre 27624. Force an accurate 11 with `roll_max_hit` during
-`cast_hold`, unequip the sceptre, then call `land_hold`. The demon
-falls from 79 to 68 HP. The caster reaches 7 HP instead of 8.
-All four tiers give the same result at 99 Magic. Equipping the sceptre
-only after casting correctly gives 7 HP.
+**Reproduce through ground-item input.** In the
+[Magic discovery tests](tests/test_magic_content_discovery.py), use
+`mark_player()` on the standard spellbook. Give the player two law
+runes (563), two air runes (556) and fill the other 26 slots. Put
+a sceptre (27624) one tile east with `GroundObjRegistry.add`. Use the
+same registry for the server and `get_ground_objs()`. Send
+`client_encoders.opobjt(218 << 16 | 30, -1, -1, 27624, x, z)` through
+`send_input` and advance the player queues with `tick`.
 
-For a server reproduction, send Blood Rush through `OPNPCT` against
-a Battle mage (1610) or an Aviansie (3174). With the same 11 damage,
-check the caster at impact, before the NPC retaliates. Both reproduce
-the 7 HP result with the sceptre. Keep healing in the spell callback.
-Ordinary attacks and scripted `NpcRoll` and `Accuracy` effects use
-[combat_nvp.npc_style_rolls](api/combat/combat_scripts/combat_nvp.py)
-for the counterattack.
+- Confirmed on revision 243, spell object 3290. A full inventory still
+  costs one of each rune, awards 43 Magic XP and moves the item to the
+  caster's tile. Filling the inventory during flight also moves it.
+- With room, deleting the original and adding the same type on its tile
+  during flight picks up the replacement. A successful grab of an item
+  with metadata loses that metadata.
 
-1. Compare pinned `AncientSpells.hitTarget`, `AncientSpellEffects.applyBlood`
-   and `AncientSpellEffectsTest` with
-   [AncientSpellAttack._cast_effect](content/skills/magic/ancient_spells.py).
-   The heal branch ignores the cast-time sceptre. Compute each victim's
-   heal as `damage * (275 if sceptre else 250) // 1000`, using the spell's
-   configured strength and the same scaling as Shadow. Reuse
-   [heal_hitpoints](api/stats/stats.py) for the cap and stat update.
-2. Trace lethal hits and overkill before changing their behaviour.
-   OpenRune schedules the rolled damage in a world queue before NPC main.
-   [apply_pending_hits](api/combat/hit/npc_hit_processor.py) passes damage
-   capped to remaining HP after the hit. Check caster assignment, spawn
-   identity and timing explicitly. Keep the existing pending hit owner.
+Trace pinned `TelekineticGrabScript.grab`, `take`, `hasRoomFor` and
+`grabInto` through validation, payment, delay and removal. Compare
+`OPOBJT_V2` → `InteractionDispatcher` → `obj_t` → `_op_telegrab` and
+`_telegrab_fire` in [magic.py](content/skills/magic/magic.py). Check
+[ordinary Take](api/obj_plugin/obj_take.py) and the existing
+[ground registry](engine/game/ground_obj.py) before editing.
 
-**Done when** Rush, Burst, Blitz and Barrage heal at impact with one
-rounding step per victim. Cover manual casts, autocast, weapon swaps,
-splash, accurate zero, HP cap, lethal hits, stale targets and logout.
-Check area casts pay once, XP, HP output and the other Ancient effects.
+1. Bind the original visible stack at input. Recheck it after approach
+   and at pickup. Reuse `find_visible`, `is_visible` and the existing
+   Take and inventory logic. Check scripted Take restrictions, ownership
+   and capacity before charging. Remove repeated type/coordinate lookups.
+2. Commit the transfer only if the whole stack still fits and the exact
+   object can be removed. Preserve metadata. Remove the full-inventory
+   respawn path. Keep payment and XP at successful cast time.
+
+**Done when** tests cover normal and stacked pickups, private/public
+overlap, replacement, metadata, inventory full before and after casting,
+out-of-range approach, interruption and logout. Check rune cost, XP,
+inventory and ground updates. Leave other Magic pursuits alone.
 
 ```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options tests.test_cycle_npc_combat
+python -m unittest -v tests.test_magic_content_discovery tests.test_ground_obj_interaction tests.test_protocol_input tests.test_protocol_interfaces tests.test_cycle_clock_and_logout tests.test_api_plugin_discovery tests.test_web_inventory
 ```
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
