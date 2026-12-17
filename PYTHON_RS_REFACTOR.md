@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Apply Ancient Smoke poison to NPCs.**
+**Continue Magic. Correct Ancient Shadow Attack drains against NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,34 +18,40 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Ancient Smoke against NPCs
+## Active task · Ancient Shadow against NPCs
 
-**Start with Smoke Rush** (218:92, object 4629). On a cache 2796 server,
-a paid, accurate hit on NPC 3106 at tick 130 took it from 7 to 6 HP at
-132. It is susceptible to poison. The only Smoke branch in
-[AncientSpellAttack._on_land](content/skills/magic/ancient_spells.py)
-logs a message. It never rolls for poison or calls the existing owner.
+**Reproduce with Shadow Rush** (218:96, object 4630). In the
+[Magic discovery tests](tests/test_magic_content_discovery.py), use
+`prepare_hold(96)`, `cast_hold` and `land_hold`. Set the NPC combat
+definition's base Attack to 100. Set `npc.levels["attack"]` via a fresh
+levels dictionary for each case. Force an accurate roll. These are the
+Attack levels after impact.
 
-1. Reproduce through `prepare_hold(92)`, `cast_hold` and `land_hold` in
-   [Magic discovery](tests/test_magic_content_discovery.py). Supply the
-   real [NpcToxins](api/mechanics/toxins/npc_poison.py) as in
-   `CombatSystem.process_npc_main`. Trace pinned `AncientSpells.hitTarget`,
-   `AncientSpellEffects.applySmoke` and `NpcPoison.tryPoison`.
-2. Roll once per accurate victim at impact (1 in 8), including accurate
-   zeroes. Check the original living spawn and assigned caster as for Ice.
-   Capture the sceptre at cast time. Rush/Burst use severity 10 and
-   Blitz/Barrage 20, plus one with a sceptre. The current 2 and 4 represent
-   damage. Check the severity conversion and 30-tick interval.
-3. Reuse `NpcToxins.apply` and its existing processing and cleanup. Keep
-   immunity, venom precedence and stronger poison intact. Check
-   [pending hit order](api/combat/hit/npc_hit_processor.py) before
-   choosing how to pass the effect. Avoid a second timer or toxin store.
+| Starting Attack | Damage | Weapon at cast | Python_RS | Pinned rule |
+|---:|---:|---|---:|---:|
+| 100 | 0 | None | 100 | 90 |
+| 100 | 1 | Ancient sceptre (27624) | 90 | 89 |
+| 95 | 1 | None | 90 | 95 |
+| 110 | 1 | None | 90 | 100 |
 
-**Done when** all four Smoke spells use the same NPC poison path. Cover
-area targets, missed rolls, splashes, gear swaps, death, slot reuse and
-logout before and after impact. Verify one payment per cast, XP and
-damage per victim, first poison tick and expiry. Preserve Ice, Grasp,
-ordinary binds, Blood, Shadow and existing weapon toxins.
+1. Trace pinned `AncientSpells.hitTarget` and `AncientSpellEffects.applyShadow`.
+   [AncientSpellAttack._on_land](content/skills/magic/ancient_spells.py)
+   skips accurate zeroes and sets a fixed floor. At impact skip targets
+   below base Attack. Otherwise subtract the drain from current Attack.
+2. Snapshot the sceptre in `_cast_effect`. Rush/Burst use 100 per thousand
+   of base Attack and Blitz/Barrage 150. A sceptre raises those to 110
+   and 165. Round down once after multiplying. Reuse `valid_spell_impact`,
+   `npc_effective_level` and `drain_npc_level`. Keep the existing pending
+   hit checks for NPC identity and spawn generation.
+3. Verify the resulting Attack reaches the NPC melee roll in
+   [combat_nvp](api/combat/combat_scripts/combat_nvp.py). Check regeneration
+   and respawn against the existing stat lifecycle.
+
+**Done when** all four Shadow spells use the same drain rule. Cover
+area hits, splash, accurate zero, gear swaps, rounding, boosted and
+partially drained targets, repeated hits, lethal damage, replacement
+and logout. Check one payment per cast, XP and impact timing. Preserve
+Blood, Smoke, Ice, Grasp and ordinary binds.
 
 ```bash
 python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options

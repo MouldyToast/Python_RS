@@ -76,6 +76,15 @@ class NpcVenomTests(unittest.TestCase):
         self.pulse(170)
         self.assertEqual(self.npc.hp, 99)
 
+    def test_poison_rejects_nonpositive_equal_and_weaker_severity_without_changing_owner(self):
+        self.assertFalse(self.toxins.apply(self.npc, self.player, 90, 0))
+        self.assertTrue(self.toxins.apply(self.npc, self.player, 100, 10))
+        other = SimpleNamespace(username="other")
+        for severity in (10, 9, 5):
+            self.assertFalse(self.toxins.apply(self.npc, other, 120, severity))
+        status = self.toxins._active[self.npc.index]
+        self.assertEqual((status.owner, status.severity, status.next_tick), ("archer", 10, 130))
+
     def test_toxin_death_finishes_after_the_shooter_logs_out(self):
         self.npc.hp = 6
         self.assertTrue(self.toxins.try_blowpipe_venom(self.npc, self.player, 100))

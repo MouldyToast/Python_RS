@@ -6,16 +6,18 @@ __all__ = [
 
 import logging
 from dataclasses import dataclass
+from random import randrange
 
 from api.areas.multiway import npc_in_multiway
 from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttack
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
+from api.mechanics.toxins.npc_poison import NpcToxins
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _synth_sound
 from api.spells_autocast.autocast_weapons import ANCIENT_SCEPTRE_SYMS
 from api.stats.stats import heal_hitpoints
-from content.skills.magic.elemental_spells import freeze_on_land
+from content.skills.magic.elemental_spells import freeze_on_land, valid_spell_impact
 from engine.events.event_bus import PluginScript
 from engine.game.npc_world import NpcWorld, drain_npc_level, npc_effective_level
 from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT
@@ -28,24 +30,25 @@ SEQ_ZAROS_VERTICAL_CASTING = 1979
 _IMPACT_HEIGHT = 0
 _SPLASH_HEIGHT = 124
 _AOE_MAX_TARGETS = 9
+_SMOKE_POISON_CHANCE = 8
 
 ANCIENT_SPELLS = {
     "50_smoke_rush":    {"obj": 4629, "max_hit": 13, "aoe": False,
                          "travel": 384, "impact": 385,
                          "cast": 183, "hit": 185,
-                         "effect": ("poison", 2)},
+                         "effect": ("poison", 10)},
     "62_smoke_burst":   {"obj": 4635, "max_hit": 17, "aoe": True,
                          "travel": 388, "impact": 389,
                          "cast": 183, "hit": 182,
-                         "effect": ("poison", 2)},
+                         "effect": ("poison", 10)},
     "74_smoke_blitz":   {"obj": 4641, "max_hit": 23, "aoe": False,
                          "travel": 386, "impact": 387,
                          "cast": 183, "hit": 181,
-                         "effect": ("poison", 4)},
+                         "effect": ("poison", 20)},
     "86_smoke_barrage": {"obj": 4647, "max_hit": 27, "aoe": True,
                          "travel": 390, "impact": 391,
                          "cast": 183, "hit": 180,
-                         "effect": ("poison", 4)},
+                         "effect": ("poison", 20)},
 
     "52_shadow_rush":    {"obj": 4630, "max_hit": 14, "aoe": False,
                           "travel": 378, "impact": 379,
@@ -104,6 +107,7 @@ ANCIENT_SPELLS = {
 class AncientSpellAttack(SpellAttack):
     manager: SpellAttackManager
     npc_world: NpcWorld
+    toxins: NpcToxins
     players: dict
     sceptres: frozenset[int]
     name: str
@@ -119,12 +123,20 @@ class AncientSpellAttack(SpellAttack):
         return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
 
     def _cast_effect(self, weapon):
-        effect, ticks = self.effect
-        if effect != "freeze":
-            return self._on_land
-        if weapon and weapon[0] in self.sceptres:
-            ticks = ticks * 11 // 10
-        return freeze_on_land(self.players, self.manager.npc_combat, ticks)
+        effect, strength = self.effect
+        sceptre = weapon is not None and weapon[0] in self.sceptres
+        if effect == "freeze":
+            ticks = strength * 11 // 10 if sceptre else strength
+            return freeze_on_land(self.players, self.manager.npc_combat, ticks)
+        if effect == "poison":
+            severity = strength + 1 if sceptre else strength
+
+            def poison(session, combat, npc, damage, tick):
+                if valid_spell_impact(self.players, session, npc) and randrange(_SMOKE_POISON_CHANCE) == 0:
+                    self.toxins.apply(npc, session, tick, severity)
+
+            return poison
+        return self._on_land
 
     def attack(self, session, target, attack, tick=0):
         manager = self.manager
@@ -214,9 +226,6 @@ class AncientSpellAttack(SpellAttack):
                 logger.info(f"[{session.username}] {self.name}: "
                             f"{npc.name} attack {current} -> "
                             f"{floor_lvl}")
-        elif effect == "poison":
-            logger.debug(f"ancient_spells: smoke poison stub "
-                         f"({strength} dmg, npc {npc.index})")
 
 
 class AncientSpellsPlugin(PluginScript):
@@ -244,6 +253,7 @@ class AncientSpellsPlugin(PluginScript):
             repo.register(spell.obj, AncientSpellAttack(
                 manager=manager,
                 npc_world=server.npc_world,
+                toxins=server.combat_system.npc_toxins,
                 players=server._players,
                 sceptres=sceptres,
                 name=name,

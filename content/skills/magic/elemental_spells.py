@@ -2,6 +2,7 @@ __all__ = [
     "DirectSpellAttack",
     "DirectSpellsPlugin",
     "freeze_on_land",
+    "valid_spell_impact",
 ]
 
 import logging
@@ -139,9 +140,13 @@ class BindSpellAttack(DirectSpellAttack):
             freeze_npc(npc, self.freeze_ticks, tick)
 
 
+def valid_spell_impact(players, session, npc):
+    return not npc.dead and npc.hp > 0 and session.logged_in and players.get(session.player_index) is session
+
+
 def freeze_on_land(players, npc_combat, ticks, bind_spot=None):
     def apply(session, combat, npc, damage, tick):
-        if npc.hp <= 0 or not session.logged_in or players.get(session.player_index) is not session:
+        if not valid_spell_impact(players, session, npc):
             return
         resistance = npc_combat.get(npc.type_id).freeze_resistance
         if resistance > 0 and randrange(100) < resistance:
@@ -212,9 +217,7 @@ class DarkLureAttack(NpcOnlyAttack):
             def lure(world):
                 if world.get(target.index) is not target or target.spawn_generation != generation:
                     return
-                if target.dead or target.hp <= 0:
-                    return
-                if not session.logged_in or self.players.get(session.player_index) is not session:
+                if not valid_spell_impact(self.players, session, target):
                     return
                 target.dark_lure_until = world.tick + DARK_LURE_TICKS
                 target.route_to_player(session)

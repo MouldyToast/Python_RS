@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
@@ -26,6 +26,7 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.npc_death_hooks import NpcDeathHooks
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
+from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.player_output.interfaces import InterfaceState
 from api.spells_autocast.autocast_weapons import init_autocast_weapons
@@ -97,7 +98,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.server.npc_death_hooks = NpcDeathHooks()
         self.server.npc_world = NpcWorld(entity_defs=self.defs)
         self.server.combat_system = SimpleNamespace(npc_combat=npc_combat, equipment=self.equipment,
-                                                    autocast_slot_to_child={}, seq_durations={})
+                                                    autocast_slot_to_child={}, seq_durations={}, npc_toxins=NpcToxins())
         PvNCombatScript().startup(self.bus, self.server)
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             scan = PluginScan("content.skills.magic")
@@ -1154,8 +1155,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             process_interaction(player, Mock(), self.bus, self.server.tick)
 
     def land_hold(self, player, tick=100):
+        combat = self.server.combat_system
         for now in (tick + 1, tick + 2):
-            apply_pending_hits(self.server, self.server.combat_system.npc_combat, {}, player, player.combat, now)
+            apply_pending_hits(self.server, combat.npc_combat, combat.seq_durations, player, player.combat,
+                               now, toxins=combat.npc_toxins)
         self.assertEqual(player.combat.pending_hits, [])
 
     def test_grasp_manual_cast_cost_damage_and_graphics(self):
@@ -1279,9 +1282,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(defs.get(npc_id).freeze_resistance, 100)
         self.assertEqual(defs.get(2005).freeze_resistance, 0)
 
-    def test_grasp_and_ice_require_the_same_living_spawn_and_caster(self):
+    def test_grasp_ice_and_smoke_require_the_same_living_spawn_and_caster(self):
         cases = ("dead", "lethal", "despawn", "replacement", "respawn", "logout", "reassigned")
-        for child, case in product((178, 84), cases):
+        for child, case in product((178, 84, 92), cases):
             with self.subTest(child=child, case=case):
                 player, npc = self.prepare_hold(child)
                 self.cast_hold(player, npc, child)
@@ -1301,7 +1304,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     logout.process()
                 else:
                     self.mark_player()
-                self.land_hold(player)
+                with patch("content.skills.magic.ancient_spells.randrange", return_value=0) as roll:
+                    self.land_hold(player)
+                    roll.assert_not_called()
+                self.assertFalse(self.server.combat_system.npc_toxins._active)
                 if case == "lethal":
                     self.assertTrue(npc.dead)
                 elif case not in ("logout", "reassigned"):
@@ -1363,7 +1369,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.land_hold(player)
                 self.assertEqual(npc.frozen_until, 126 if weapon == 4675 else 128)
 
-    def prepare_ice_area(self, child):
+    def prepare_ancient_area(self, child):
         self.enterContext(patch("engine.game.multiway_areas._index", None))
         init_multiway_areas()
         player, target = self.prepare_hold(child)
@@ -1374,7 +1380,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         return player, target, self.server.npc_world
 
     def test_ice_barrage_pays_once_then_resolves_each_victim_on_the_same_tick(self):
-        player, target, world = self.prepare_ice_area(87)
+        player, target, world = self.prepare_ancient_area(87)
         player.worn[3] = (28262, 1)
         for npc_id in (3106, 3106, 3106, 8062, 3106):
             world._spawn(npc_id, 3102, 3144, 0)
@@ -1406,7 +1412,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.combat.pending_hits, [])
 
     def test_ice_burst_spreads_only_to_visible_attackable_multiway_npcs(self):
-        player, target, world = self.prepare_ice_area(86)
+        player, target, world = self.prepare_ancient_area(86)
         world.collision = CollisionFlagMap()
         world.collision.set(3100, 3144, 0, WALL_EAST_PROJ_BLOCKER)
         world._spawn(3106, 3100, 3144, 0)
@@ -1421,7 +1427,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 4000 + 44 * 200)
 
     def test_ice_burst_caps_the_cast_at_nine_including_the_primary(self):
-        player, target, world = self.prepare_ice_area(86)
+        player, target, world = self.prepare_ancient_area(86)
         world._next_index = target.index + 1
         for _ in range(10):
             world._spawn(3106, 3102, 3144, 0)
@@ -1429,8 +1435,101 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.land_hold(player)
         self.assertEqual([npc.frozen_until for npc in world.npcs.values()], [118] * 9 + [0, 0])
 
-    def test_other_ancient_rush_effects_remain_separate_from_ice(self):
-        for child, damage in ((88, 15), (96, 14), (92, 13)):
+    def test_smoke_rolls_on_accurate_zero_and_uses_the_cast_time_sceptre(self):
+        spells = ((92, 10, 3000), (94, 10, 3600), (93, 20, 4200), (95, 20, 4800))
+        combat = self.server.combat_system
+        for (child, base, xp), sceptre in product(spells, (False, True)):
+            with self.subTest(child=child, sceptre=sceptre):
+                player, npc = self.prepare_hold(child)
+                player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+                player.worn[3] = (28264, 1) if sceptre else None
+                with (patch.object(self.server.spell_attack_manager, "roll_max_hit", return_value=0),
+                      patch("content.skills.magic.ancient_spells.randrange", return_value=0) as roll):
+                    self.cast_hold(player, npc, child)
+                    player.worn[3] = None if sceptre else (28264, 1)
+                    roll.assert_not_called()
+                    self.land_hold(player)
+                    roll.assert_called_once_with(8)
+                self.assertEqual(npc.hp, 79)
+                self.assertEqual(_get_inv(player)[:4], [None] * 4)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + xp)
+                status = combat.npc_toxins._active[npc.index]
+                self.assertIs(status.npc, npc)
+                self.assertEqual((status.severity, status.next_tick), (base + int(sceptre), 132))
+
+    def test_smoke_barrage_rolls_per_living_victim_and_pays_once(self):
+        player, primary, world = self.prepare_ancient_area(95)
+        player.worn[3] = (27624, 1)
+        for npc_id in (3106, 3106, 3106, 8062, 3106):
+            world._spawn(npc_id, 3102, 3144, 0)
+        missed, splash, zero, immune, stale = (world.get(i) for i in range(1, 6))
+        combat = self.server.combat_system
+        combat.npc_combat[8062].hitpoints = 30
+        inv = _get_inv(player)
+        inv[:4] = [(560, 8), (565, 4), (556, 8), (554, 8)]
+        hp_xp = player.stats[STAT_HITPOINTS][1]
+        manager = self.server.spell_attack_manager
+        with (patch.object(manager, "roll_splash", side_effect=lambda _, npc, *_args: npc is splash),
+              patch.object(manager, "roll_max_hit", side_effect=[9, 6, 0, 4, 1])):
+            self.cast_hold(player, primary, 95)
+        self.assertEqual(inv[:4], [(560, 4), (565, 2), (556, 4), (554, 4)])
+        self.assertEqual(player.combat.action_delay, 105)
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 4800 + 20 * 200)
+        self.assertEqual(player.stats[STAT_HITPOINTS][1], hp_xp + 20 * 133)
+        player.worn[3] = None
+        stale.spawn_generation += 1
+        with patch("content.skills.magic.ancient_spells.randrange", side_effect=[0, 1, 0, 0]) as roll:
+            apply_pending_hits(self.server, combat.npc_combat, {}, player, player.combat, 101)
+            roll.assert_not_called()
+            apply_pending_hits(self.server, combat.npc_combat, {}, player, player.combat, 102)
+            self.assertEqual(roll.call_args_list, [call(8)] * 4)
+        victims = (primary, missed, splash, zero, immune, stale)
+        self.assertEqual([n.hp for n in victims], [70, 34, 40, 40, 26, 40])
+        self.assertEqual(set(combat.npc_toxins._active), {primary.index, zero.index})
+        combat.npc_toxins.process(self.server, combat.npc_combat, {}, [player], 132)
+        self.assertEqual([n.hp for n in victims], [65, 34, 40, 35, 26, 40])
+        self.assertEqual(player.combat.pending_hits, [])
+
+    def test_smoke_poison_continues_after_logout_and_expires(self):
+        player, npc = self.prepare_hold(92)
+        combat = self.server.combat_system
+        self.cast_hold(player, npc, 92)
+        with patch("content.skills.magic.ancient_spells.randrange", return_value=0):
+            self.land_hold(player)
+        self.assertEqual(npc.hp, 66)
+        logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        self.assertFalse(self.server._players)
+        hits = []
+        for tick in range(103, 433):
+            before = npc.hp
+            combat.npc_toxins.process(self.server, combat.npc_combat, {}, [], tick)
+            if npc.hp != before:
+                hits.append((tick, npc.hitsplats[-1]))
+        damage = [2] * 5 + [1] * 5
+        self.assertEqual(hits, [(132 + i * 30, (NPC_GREEN_HITMARK, d, 0)) for i, d in enumerate(damage)])
+        self.assertEqual(npc.hp, 51)
+        self.assertFalse(combat.npc_toxins._active)
+
+    def test_smoke_preserves_venom_and_stronger_poison_and_upgrades_without_restarting(self):
+        player, primary, world = self.prepare_ancient_area(94)
+        for _ in range(2):
+            world._spawn(3106, 3102, 3144, 0)
+        stronger, venomed = world.get(1), world.get(2)
+        combat = self.server.combat_system
+        toxins = combat.npc_toxins
+        toxins.apply(primary, player, 80, 5)
+        toxins.apply(stronger, player, 80, 20)
+        toxins.apply(venomed, player, 80, 6, venom=True)
+        self.cast_hold(player, primary, 94)
+        with patch("content.skills.magic.ancient_spells.randrange", return_value=0):
+            self.land_hold(player)
+        toxins.process(self.server, combat.npc_combat, {}, [player], 110)
+        self.assertEqual([n.hitsplats[-1][1] for n in (primary, stronger, venomed)], [2, 4, 6])
+
+    def test_blood_and_shadow_rush_effects_remain_separate_from_ice_and_smoke(self):
+        for child, damage in ((88, 15), (96, 14)):
             with self.subTest(child=child):
                 player, npc = self.prepare_hold(child)
                 self.server.combat_system.npc_combat[npc.type_id].attack = 80
@@ -1438,6 +1537,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast_hold(player, npc, child)
                 self.land_hold(player)
                 self.assertEqual((npc.hp, npc.frozen_until), (79 - damage, 0))
+                self.assertFalse(self.server.combat_system.npc_toxins._active)
                 self.assertEqual(player.hp, 8 if child == 88 else 5)
                 self.assertEqual(npc.levels["attack"] if npc.levels else 80, 72 if child == 96 else 80)
 

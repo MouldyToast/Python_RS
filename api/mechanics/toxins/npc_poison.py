@@ -1,15 +1,13 @@
-"""The NPC part of TSPS CombatPoisonEffect, processed before NPC swings."""
-
 from dataclasses import dataclass
 import random
 
 from api.combat.hit.npc_hit_processor import land_hit
+from api.mechanics.toxins.player_poison import TICK_INTERVAL, damage_for_severity
 from api.npc.status_immunities import npc_toxin_immunities
 
-TICK_INTERVAL = 30
 VENOM_START_DAMAGE = 6
 VENOM_MAX_DAMAGE = 20
-NPC_GREEN_HITMARK = 66  # TSPS PlayerSession.hitsplatType, green without a hit source
+NPC_GREEN_HITMARK = 66
 
 
 @dataclass
@@ -27,17 +25,12 @@ class NpcToxins:
         self._active = {}
 
     def try_blowpipe_venom(self, npc, session, tick):
-        """TSPS ToxicBlowpipe.handleAfterHitEffects uses an inclusive 0..3 roll."""
         if random.randrange(4) != 0:
             return False
         return self.apply(npc, session, tick, VENOM_START_DAMAGE, venom=True)
 
     def apply(self, npc, session, tick, severity, *, venom=False):
-        """Apply poison severity or venom damage using the target's immunity."""
-        current = self._active.get(npc.index)
-        if current and (current.npc is not npc or current.generation != npc.spawn_generation):
-            current = None
-        if npc.dead or (current and current.venom):
+        if npc.dead or severity <= 0:
             return False
         poison_immune, venom_immune = npc_toxin_immunities()
         if venom and npc.type_id in venom_immune:
@@ -45,14 +38,14 @@ class NpcToxins:
             severity *= 5
         if not venom and npc.type_id in poison_immune:
             return False
-        if current:
-            if venom or severity > current.severity:
-                current.venom = venom
-                current.severity = severity
-                current.owner = session.username.lower()
-        else:
-            self._active[npc.index] = NpcToxin(npc, npc.spawn_generation, session.username.lower(),
-                                             venom, severity, tick + TICK_INTERVAL)
+        current = self._active.get(npc.index)
+        next_tick = tick + TICK_INTERVAL
+        if current and current.npc is npc and current.generation == npc.spawn_generation:
+            if current.venom or (not venom and severity <= current.severity):
+                return False
+            next_tick = current.next_tick
+        self._active[npc.index] = NpcToxin(npc, npc.spawn_generation, session.username.lower(),
+                                           venom, severity, next_tick)
         return True
 
     def process(self, server, npc_combat, seq_durations, sessions, tick):
@@ -69,7 +62,7 @@ class NpcToxins:
             if tick < status.next_tick:
                 continue
 
-            damage = status.severity if status.venom else (status.severity + 4) // 5
+            damage = status.severity if status.venom else damage_for_severity(status.severity)
             status.severity = (min(VENOM_MAX_DAMAGE, status.severity + 2)
                                if status.venom else status.severity - 1)
             status.next_tick = tick + TICK_INTERVAL
