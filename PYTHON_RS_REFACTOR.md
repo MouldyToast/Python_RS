@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the shared teleport API and its engine checks at landing.**
+**Start with shared inventory input while a player is delayed.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -20,21 +20,33 @@ gameplay needs only a content script, definitions and tests.
    migrate every affected content caller and remove obsolete paths in the
    same change. Run focused gameplay tests, then repeat for related work.
 
-## Active batch · Shared teleport validation
+## Active batch · Held item access during a delay
 
-In [FoodTests](tests/test_food.py), put a Strength cape (9750) in slot 2
-and send `client_encoders.if_buttonx(149 << 16, 4, 2, 9750)`. Set
-`player.combat.dying_ticks = 0` and HP to zero, or change a validator to
-deny after departure. After three queue ticks the player still lands at
-(2846, 3541).
+**Reproduce through inventory input.** In [TeleportTests](tests/test_teleport.py)
+put a Strength cape (9750) in slot 2 and a Herblore cape (9774) in slot 3.
+Send `client_encoders.if_buttonx(149 << 16, 4, 2, 9750)`, run one
+`process_queues(player)`, then send the same operation for slot 3 and
+9774. Search adds a vial of water (227) during the three-tick teleport.
+This also happens through the native client with the full plugin scan.
 
-[standard_teleport](engine/game/teleport.py) checks only at departure.
-Compare [MagicPlugin](content/skills/magic/magic.py) and the pin's
-`ProtectedAccess.telejump` and `SpellTeleportScript.processQueuedTeleport`.
-Consolidate common eligibility checks. Verify skillcapes, Portal Nexus,
-Zulrah's exit scroll and Magic through their callers. Preserve timing,
-payment, XP and cancellation rules. Test successful arrivals, initial
-and late denial, death and logout. Leave forced movement independent.
+Trace [PlayerInputProcess](engine/process/player_input_process.py),
+[HeldOpScript](api/inv_plugin/held_op_script.py) and
+[handle_inventory_click](api/inv_plugin/combat_equipment_ops.py) before
+changing content. Compare the pin's `HeldOpScript.opHeld`,
+`Player.isAccessProtected` and `HeldInteractions.interact`. Verify when
+to close a dialogue, refuse a held action, resend inventory state and
+cancel an interaction. Use the existing player delay. Keep combat action
+delay, food and potion clocks distinct.
+
+**Done when** protected input cannot dispatch Search or replace the
+teleport animation. The original jump must still resolve once. Search
+must work after release. Cover death, stale slots, repeated clicks,
+Examine, equip, drop and interrupted skilling. Migrate affected callers
+and remove redundant local guards only where the shared path covers them.
+Check inventory drags and Max cape sub-operations against the pin's
+`dragHeld` and `SubOpHandler` in the same batch. Preserve modal inventory
+handlers and test native and browser input with
+[the inventory regressions](tests/test_web_inventory.py).
 
 Continue while related fixes can be completed and verified together.
 Keep unrelated work separate. Reserve time to review and test the whole
@@ -56,9 +68,9 @@ After four ticks all five tablets remain and the player is still at
 Trace `PlayerInputProcess` and [inventory dispatch](api/inv_plugin/combat_equipment_ops.py)
 to `on_op_held_named`. Compare the pin's `TabletTeleportScript.breakTablet`
 and `TabletTeleportScriptTest`. Keep the behaviour in
-[MagicPlugin](content/skills/magic/magic.py). Use existing inventory,
-teleport validation, delay and queue operations. This is an item action
-with its own payment timing. Do not charge spell runes or Magic XP.
+[MagicPlugin](content/skills/magic/magic.py). Use slot-specific `inv_remove`,
+`can_teleport`, `land_teleport` and existing delay and queue operations.
+Tablets have their own payment timing. Do not charge runes or award Magic XP.
 
 Follow revision 243 `param_608` from `poh_tablet_varrockteleport` to
 `25_varrock_teleport`. Reuse [the existing destinations](content/skills/magic/standard_defs.py).

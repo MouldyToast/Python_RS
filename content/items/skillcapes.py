@@ -1,9 +1,10 @@
 __all__ = ["SkillcapePlugin"]
 
+from functools import partial
+
 from api.config import refs
 from api.player_output.dialogs import choice_dialog
-from api.player_output.output import (_flush_varps, _play_player_anim,
-                                      _send_player_spotanim)
+from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_if_subop, on_op_held
 from api.stats.stats import set_run_energy
@@ -41,25 +42,11 @@ CAPES = {
     "hunter":       (9948, 9949),
 }
 
-SEARCH_ANIM = 1376   # shared search/teleport emote
-
-# Teleport visuals — OpenRune SpellTeleportScript.kt constants.
-# Instant jump for now; TODO: 4-tick delay via player queue when
-# player_timer is wired.
-TELE_START_ANIM = 714      # seq: teleport start
-TELE_END_ANIM   = 715      # seq: teleport end (not used until delayed)
-TELE_GFX        = 111      # spotanim: teleport graphic
-TELE_GFX_HEIGHT = 92       # spotanim height (OpenRune constant)
-
+SEARCH_ANIM = 1376
 VARBIT_SPELLBOOK = refs.varbits.spellbook
 
 MAX_CAPE = 13280
 MAX_CAPE_IDS = frozenset((MAX_CAPE, 13329, 13331, 13333, 13335, 13337, 20760, 21285))
-
-# ────────────────────────────────────────────────────────────────
-# Teleport destinations — coords from OpenRune / OSRS wiki.
-# Fine-tune on live testing if landing tile is off.
-# ────────────────────────────────────────────────────────────────
 
 TELE_DESTINATIONS = {
     "warriors_guild":  (2846, 3541, 0),   # strength cape
@@ -77,6 +64,11 @@ CONSTRUCTION_PORTALS = {
     "Pollnivneach": (3340, 3003, 0),
     "Hosidius":     (1743, 3517, 0),
     "Rellekka":     (2670, 3631, 0),
+}
+
+HUNTING_GROUNDS = {
+    "Carnivorous chinchompas": TELE_DESTINATIONS["feldip_hills"],
+    "Black chinchompas": TELE_DESTINATIONS["wilderness_chin"],
 }
 
 SPELLBOOK_NAMES = ["Standard", "Ancient", "Lunar", "Arceuus"]
@@ -114,13 +106,13 @@ class SkillcapePlugin(PluginScript):
             ("fletching",    3, self._fletching_search),
             ("herblore",     3, self._herblore_search),
             ("agility",      3, self._agility_stamina),
-            ("strength",     3, self._strength_teleport),
-            ("crafting",     3, self._crafting_teleport),
-            ("construction", 3, self._construction_teleport),
-            ("farming",      3, self._farming_teleport),
-            ("fishing",      3, self._fishing_teleport),
-            ("fishing",      4, self._fishing_ottos),
-            ("hunter",       3, self._hunter_teleport),
+            ("strength", 3, partial(self._cape_teleport, TELE_DESTINATIONS["warriors_guild"])),
+            ("crafting", 3, partial(self._cape_teleport, TELE_DESTINATIONS["crafting_guild"])),
+            ("farming", 3, partial(self._cape_teleport, TELE_DESTINATIONS["farming_guild"])),
+            ("fishing", 3, partial(self._cape_teleport, TELE_DESTINATIONS["fishing_guild"])),
+            ("fishing", 4, partial(self._cape_teleport, TELE_DESTINATIONS["ottos_grotto"])),
+            ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", CONSTRUCTION_PORTALS)),
+            ("hunter", 3, partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)),
             ("magic",        3, self._magic_spellbook),
             ("magic",        4, self._magic_check),
         ]
@@ -177,68 +169,23 @@ class SkillcapePlugin(PluginScript):
         mes(session, "Your run energy has been fully restored and "
                      "you feel invigorated.")
 
-    # ════════════════════════════════════════════════════════════
-    # Phase 3 — Teleport perks
-    # ════════════════════════════════════════════════════════════
-
-    def _cape_teleport(self, session, dest_key):
-        """Shared cape teleport via the standard teleport system.
-
-        Plays departure anim + spotanim at the source tile, queues
-        the telejump 3 ticks later.  Validation (wilderness level,
-        teleblock) runs before the anim plays.
-        """
-        dest = TELE_DESTINATIONS.get(dest_key)
-        if dest is None:
-            mes(session, "That teleport destination is not available.")
+    def _cape_teleport(self, destination, session, slot, obj_id, **_):
+        if session.combat.action_delay > self.server.tick:
             return
-        x, z, level = dest
-        standard_teleport(session, x, z, level)
 
-    def _strength_teleport(self, session=None, **kw):
-        """Teleport → Warriors' Guild."""
-        self._cape_teleport(session, "warriors_guild")
+        def holding_cape():
+            item = _get_inv(session)[slot]
+            return item is not None and item[0] == obj_id
 
-    def _crafting_teleport(self, session=None, **kw):
-        """Teleport → Crafting Guild."""
-        self._cape_teleport(session, "crafting_guild")
+        standard_teleport(session, *destination, still_valid=holding_cape)
 
-    def _farming_teleport(self, session=None, **kw):
-        """Teleport → Farming Guild."""
-        self._cape_teleport(session, "farming_guild")
+    def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
+        options = list(destinations)
 
-    def _fishing_teleport(self, session=None, **kw):
-        """iop3: Teleport → Fishing Guild."""
-        self._cape_teleport(session, "fishing_guild")
+        def choose(pick):
+            self._cape_teleport(destinations[options[pick - 1]], session, slot, obj_id)
 
-    def _fishing_ottos(self, session=None, **kw):
-        """iop4: Teleport → Otto's Grotto."""
-        self._cape_teleport(session, "ottos_grotto")
-
-    def _construction_teleport(self, session=None, **kw):
-        """iop3: Teleport → nearest POH portal (dialogue)."""
-        portals = list(CONSTRUCTION_PORTALS.keys())
-        def _pick(pick):
-            name = portals[pick - 1]
-            x, z, level = CONSTRUCTION_PORTALS[name]
-            standard_teleport(session, x, z, level)
-        choice_dialog(session, "Teleport to which portal?",
-                      portals, _pick)
-
-    def _hunter_teleport(self, session=None, **kw):
-        """Teleport → chinchompa hunting grounds (2-option dialogue)."""
-        def _pick(pick):
-            if pick == 1:
-                self._cape_teleport(session, "feldip_hills")
-            elif pick == 2:
-                self._cape_teleport(session, "wilderness_chin")
-        choice_dialog(session, "Where would you like to hunt?",
-                      ["Carnivorous chinchompas", "Black chinchompas"],
-                      _pick)
-
-    # ════════════════════════════════════════════════════════════
-    # Phase 4 — Magic cape (spellbook swap)
-    # ════════════════════════════════════════════════════════════
+        choice_dialog(session, title, options, choose)
 
     def _magic_spellbook(self, session=None, **kw):
         """iop3: Spellbook — swap between the four spellbooks.
@@ -274,44 +221,26 @@ class SkillcapePlugin(PluginScript):
                      f"{name}.")
 
     _TELE_SUBOPS = {
-        1:  "warriors_guild",   # Warrior's Guild
-        2:  "fishing_guild",    # Fishing Guild
-        3:  "crafting_guild",   # Crafting Guild
-        4:  "farming_guild",    # Farming Guild
-        5:  "ottos_grotto",     # Otto's Grotto
-        6:  "feldip_hills",     # Feldip Hills
-        7:  "wilderness_chin",  # Black chinchompas
-        # 8: Hunter Guild — not implemented
-        # 9: The Pandemonium — not implemented
-        # 10: Home — not implemented
+        1: TELE_DESTINATIONS["warriors_guild"],
+        2: TELE_DESTINATIONS["fishing_guild"],
+        3: TELE_DESTINATIONS["crafting_guild"],
+        4: TELE_DESTINATIONS["farming_guild"],
+        5: TELE_DESTINATIONS["ottos_grotto"],
+        6: TELE_DESTINATIONS["feldip_hills"],
+        7: TELE_DESTINATIONS["wilderness_chin"],
+        11: CONSTRUCTION_PORTALS["Rimmington"],
+        12: CONSTRUCTION_PORTALS["Taverley"],
+        13: CONSTRUCTION_PORTALS["Pollnivneach"],
+        14: CONSTRUCTION_PORTALS["Hosidius"],
+        16: CONSTRUCTION_PORTALS["Rellekka"],
     }
-    _PORTAL_SUBOPS = {
-        11: "Rimmington",
-        12: "Taverley",
-        13: "Pollnivneach",
-        14: "Hosidius",
-        # 15: Aldarin — not implemented
-        16: "Rellekka",
-        # 17: Brimhaven — not implemented
-        # 18: Yanille — not implemented
-        # 19: Prifddinas — not implemented
-    }
+    _SPELLBOOK_SUBOPS = {1: 0, 2: 1, 3: 2, 4: 3}
 
-    # isubop3 — Spellbook
-    _SPELLBOOK_SUBOPS = {1: 0, 2: 1, 3: 2, 4: 3}  # subop → varbit value
-    # subop 5 = Check
-
-    def _max_cape_subop(self, session, op, subop, **_):
+    def _max_cape_subop(self, session, op, subop, sub, obj, **_):
         if op == 2:
-            dest = self._TELE_SUBOPS.get(subop)
-            if dest is not None:
-                self._cape_teleport(session, dest)
-                return
-            portal = self._PORTAL_SUBOPS.get(subop)
-            if portal is not None:
-                x, z, level = CONSTRUCTION_PORTALS[portal]
-                standard_teleport(session, x, z, level)
-                return
+            destination = self._TELE_SUBOPS.get(subop)
+            if destination is not None:
+                self._cape_teleport(destination, session, sub, obj)
         elif op == 3:
             book_val = self._SPELLBOOK_SUBOPS.get(subop)
             if book_val is not None:

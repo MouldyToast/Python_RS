@@ -1,0 +1,298 @@
+from collections import deque
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from api.combat.combat_commons.types import CombatState
+from api.config.refs import varbits
+from api.parsers.entity_defs import EntityDefs
+from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState
+from api.stats.stats import STAT_MAGIC, init_stats, xp_for_level
+from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
+from content.items.skillcapes import SkillcapePlugin
+from content.skills.construction.rooms import portal_nexus
+from engine.events.event_bus import EventBus, PluginScan
+from engine.game import teleport
+from engine.game.inv import _get_inv
+from engine.game.movement import telejump
+from engine.game.player_queue import is_delayed, process_queues
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from game_server import PlayerSession
+from net import client_encoders, effect_codecs, social_codecs
+from net.player_info import PlayerInfoState
+from tests.fixtures import DUMPS, loaded_dumps
+
+
+class TeleportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = EntityDefs(DUMPS).load()
+        cls.store = VarbitStore()
+        cls.store.defs.update(loaded_dumps().varbit_defs)
+
+    def setUp(self):
+        self.enterContext(patch.object(teleport, "_VALIDATORS", []))
+        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
+        self.bus = EventBus()
+        server = SimpleNamespace(bus=self.bus, tick=100, packet_registry=PacketHandlerRegistry(),
+                                 persistence_registry=Mock(), combat_system=Mock(inv_comp=(149, 0), worn_slot_comps={}))
+        server.combat_system.equip_ctx = SimpleNamespace(server=server)
+        dialogs.register_dialog_packets(server)
+        PluginScan("api.inv_plugin").start(self.bus, server)
+        SkillcapePlugin().startup(self.bus, server)
+        portal_nexus.register_interactions(self.bus)
+        self.shrine = ZulrahInstanceScript()
+        self.shrine.manager = Mock()
+        self.shrine.configure(self.bus, server)
+        dispatcher = InteractionDispatcher(self.defs, None)
+        dispatcher.bus = self.bus
+        self.inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock(),
+                                         packet_registry=server.packet_registry)
+
+    def player(self):
+        player = PlayerSession("tester", 1, None, None, None, Mock(), fully_ready=True,
+                               packet_writer=Mock(), player_info_state=PlayerInfoState(1))
+        player.incoming_packets = deque()
+        player.combat = CombatState()
+        player.stats = init_stats()
+        player.ui = InterfaceState()
+        player.varps = PlayerVarps(self.store)
+        player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
+        return player
+
+    def send(self, player, packet):
+        opcode, payload = packet
+        player.incoming_packets.append((opcode[0], payload))
+        self.inputs.process(player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def click_loc(self, player, loc, op):
+        self.send(player, client_encoders.oploc(op, loc, player.cur_x + 1, player.cur_z))
+        process_interaction(player, Mock(), self.bus, 100)
+
+    def choose(self, player, option):
+        self.assertIsNotNone(player.pending_choice_input)
+        self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, option))
+        self.assertIsNone(player.pending_choice_input)
+
+    def test_cape_eligibility_at_departure_and_landing(self):
+        click = client_encoders.if_buttonx(149 << 16, 4, 2, 9750)
+        for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "success"):
+            with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
+                player = self.player()
+                origin = player.cur_x, player.cur_z
+                inv = _get_inv(player)
+                inv[2] = (9750, 1)
+                check = Mock(return_value="Blocked" if reason == "initial" else None)
+                teleport.register_teleport_validator(check)
+                self.send(player, click)
+                if reason == "initial":
+                    self.assertFalse(is_delayed(player))
+                    self.assertIsNone(player.player_info_state.pending_seq)
+                    self.assertFalse(getattr(player, "_action_queue", None))
+                else:
+                    self.assertEqual(player.player_info_state.pending_seq, (714, 0))
+                    self.send(player, click)
+                    process_queues(player)
+                    process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z), origin)
+                    if reason == "blocked":
+                        check.return_value = "Blocked"
+                    elif reason == "dead":
+                        player.hp = 0
+                    elif reason == "dying":
+                        player.combat.dying_ticks = 1
+                        player.player_info_state.set_sequence(836)
+                    elif reason == "logout":
+                        PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
+                    elif reason == "moved":
+                        inv[3], inv[2] = inv[2], None
+                    player.packet_writer.reset_mock()
+                    process_queues(player)
+                    self.assertFalse(is_delayed(player))
+                    self.assertFalse(player._action_queue)
+                landed = reason == "success"
+                self.assertEqual((player.cur_x, player.cur_z), (2846, 3541) if landed else origin)
+                self.assertEqual(player.player_info_state.pending_teleport is not None, landed)
+                self.assertEqual(check.call_count, 2 if reason in ("success", "blocked", "moved") else 1)
+                packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(packets.count(social_codecs.game_message("Blocked")), int(reason in ("initial", "blocked")))
+                if reason in ("blocked", "moved"):
+                    self.assertIn(effect_codecs.player_spot(1, -1, 0, 0, 0), packets)
+                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                if reason == "dying":
+                    self.assertEqual(player.player_info_state.pending_seq, (836, 0))
+                if reason == "logout":
+                    self.assertFalse(packets)
+
+    def test_unavailable_player_cannot_start_and_forced_movement_stays_independent(self):
+        check = Mock(return_value="Blocked")
+        teleport.register_teleport_validator(check)
+        for reason in ("dead", "dying", "logout"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                if reason == "dead":
+                    player.hp = 0
+                elif reason == "dying":
+                    player.combat.dying_ticks = 0
+                else:
+                    player.logged_in = False
+                _get_inv(player)[2] = (9750, 1)
+                self.send(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9750))
+                self.assertIsNone(player.player_info_state.pending_seq)
+                self.assertFalse(is_delayed(player))
+                self.assertFalse(getattr(player, "_action_queue", None))
+                telejump(player, 3201, 3200, 1)
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (3201, 3200, 1))
+        check.assert_not_called()
+
+    def test_cape_choices_require_the_original_cape(self):
+        for item, pick, expected in ((9789, 2, (2893, 3465)), (9948, 1, (2525, 2916)),
+                                    (13280, 11, (2953, 3224)), (13280, 5, (2501, 3488))):
+            for moved in (False, True):
+                with self.subTest(item=item, pick=pick, moved=moved):
+                    player = self.player()
+                    inv = _get_inv(player)
+                    inv[2] = (item, 1)
+                    origin = player.cur_x, player.cur_z
+                    if item == 13280:
+                        self.send(player, client_encoders.if_subop(149 << 16, 3, 2, item, pick))
+                    else:
+                        self.send(player, client_encoders.if_buttonx(149 << 16, 4, 2, item))
+                    if moved:
+                        inv[2] = (9750, 1)
+                    if item != 13280:
+                        self.choose(player, pick)
+                        self.assertEqual(is_delayed(player), not moved)
+                    for _ in range(3):
+                        process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z), origin if moved else expected)
+
+    def test_teleport_type_is_preserved_and_first_denial_wins(self):
+        check = Mock(side_effect=[None, "Blocked"])
+        later = Mock(return_value=None)
+        teleport.register_teleport_validator(check)
+        teleport.register_teleport_validator(later)
+        player = self.player()
+        kind = teleport.TeleportType.MEMBER_LEVEL30
+        self.assertTrue(teleport.standard_teleport(player, 3200, 3200, tele_type=kind))
+        for _ in range(3):
+            process_queues(player)
+        self.assertIsNone(player.player_info_state.pending_teleport)
+        self.assertEqual([c.args for c in check.call_args_list], [(player, kind)] * 2)
+        later.assert_called_once_with(player, kind)
+        self.assertTrue(teleport.land_teleport(player, 3200, 3200, 0, teleport.TeleportType.EXEMPT))
+        self.assertEqual((player.cur_x, player.cur_z), (3200, 3200))
+
+    def test_mounted_amulet_menu_and_configured_teleport(self):
+        for loc, dest in ((33419, (1754, 3564)), (33420, (3763, 3869))):
+            for op in (1, 2):
+                with self.subTest(loc=loc, op=op):
+                    player = self.player()
+                    if op == 1:
+                        self.click_loc(player, loc, 3)
+                        self.choose(player, 2)
+                    self.click_loc(player, loc, op)
+                    if op == 2:
+                        self.choose(player, 2)
+                    for _ in range(3):
+                        process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z), dest)
+
+    def test_nexus_picker_requires_open_modal_and_uses_visible_rows(self):
+        for child in (13, 8):
+            with self.subTest(child=child):
+                player = self.player()
+                player.varps.set_varbit(varbits.poh_nexus_tele_2, 1)
+                select = client_encoders.resume_pause_button(17 << 16 | child, 0)
+                self.send(player, select)
+                self.assertFalse(getattr(player, "_action_queue", None))
+                self.click_loc(player, 33408, 2)
+                self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_tele_2_temp), 1)
+                self.send(player, client_encoders.close_modal())
+                self.send(player, select)
+                self.assertFalse(getattr(player, "_action_queue", None))
+                self.click_loc(player, 33408, 2)
+                for component, row in ((5, 0), (13, -1), (13, 1)):
+                    self.send(player, client_encoders.resume_pause_button(17 << 16 | component, row))
+                    self.assertFalse(getattr(player, "_action_queue", None))
+                self.send(player, select)
+                for _ in range(3):
+                    process_queues(player)
+                self.assertEqual((player.cur_x, player.cur_z), (3212, 3428))
+                self.send(player, select)
+                self.assertFalse(player._action_queue)
+
+    def test_nexus_alternates_use_separate_rows_and_require_unlocks(self):
+        for dest, level, reward, expected in ((1, 25, 4520, (3164, 3487)), (4, 45, 4518, (2725, 3472)),
+                                              (6, 58, 4501, (2544, 3095)), (41, 67, None, (1735, 3087))):
+            for child in (17, 7):
+                with self.subTest(dest=dest, child=child):
+                    player = self.player()
+                    player.varps.set_varbit(varbits.poh_nexus_tele_1, 3)
+                    player.varps.set_varbit(varbits.poh_nexus_tele_2, dest)
+                    self.click_loc(player, 33410, 2)
+                    select = client_encoders.resume_pause_button(17 << 16 | child, 0)
+                    player.stats[STAT_MAGIC] = [level, xp_for_level(level) * 100]
+                    self.send(player, select)
+                    self.assertFalse(is_delayed(player))
+                    if reward:
+                        player.varps.set_varbit(reward, 1)
+                    else:
+                        player.varps.set_varp(4959, 50)
+                    player.stats[STAT_MAGIC][1] -= 1
+                    self.send(player, select)
+                    self.assertFalse(is_delayed(player))
+                    player.stats[STAT_MAGIC][1] += 1
+                    self.send(player, select)
+                    for _ in range(3):
+                        process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z), expected)
+
+    def test_nexus_quick_teleport_rechecks_access(self):
+        player = self.player()
+        self.click_loc(player, 33408, 3)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 27, 1, 1))
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 35, 1))
+        self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_left_click), 1)
+        self.click_loc(player, 33408, 1)
+        self.assertTrue(is_delayed(player))
+        teleport.register_teleport_validator(lambda *_: "Blocked")
+        for _ in range(3):
+            process_queues(player)
+        self.assertFalse(is_delayed(player))
+        self.assertIsNone(player.player_info_state.pending_teleport)
+
+    def test_exit_scroll_rechecks_shrine_and_teleport_access(self):
+        for reason in ("blocked", "ended", "left", "death", "success"):
+            with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
+                player = self.player()
+                origin = player.cur_x, player.cur_z, player.cur_level
+                instance = SimpleNamespace(id=7)
+                self.shrine.manager.session_for_player.return_value = instance
+                self.shrine.exit_scrolls[7] = (player.cur_x + 1, player.cur_z, player.cur_level)
+                self.click_loc(player, EXIT_SCROLL, 1)
+                self.choose(player, 1)
+                self.assertTrue(is_delayed(player))
+                self.assertEqual(player.player_info_state.pending_seq, (3864, 0))
+                process_queues(player)
+                process_queues(player)
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), origin)
+                if reason == "blocked":
+                    teleport.register_teleport_validator(lambda *_: "Blocked")
+                elif reason == "ended":
+                    self.shrine.exit_scrolls.clear()
+                elif reason == "left":
+                    self.shrine.manager.session_for_player.return_value = None
+                elif reason == "death":
+                    player.hp = 0
+                process_queues(player)
+                self.assertFalse(is_delayed(player))
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
+                                 ZUL_ANDRA if reason == "success" else origin)

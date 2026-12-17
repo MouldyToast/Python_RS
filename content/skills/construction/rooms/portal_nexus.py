@@ -1,32 +1,16 @@
-"""Portal Nexus room — furniture definitions, hotspot spaces, and
-object interactions (op1 Teleport / op2 Teleport Menu / op3 Configuration).
-
-Built from the decompiled CS2 client scripts (telenexus_*) and cache
-data in osrs-dumps rev-239.  No Java reference exists — the server
-responsibilities are inferred from the client-side logic:
-
-  * Client scripts handle ALL UI rendering via varbit transmits.
-  * Server manages varp state, opens interfaces, and executes teleports.
-  * Configuration add/remove/reorder is drag-based: the client sends
-    IF_BUTTOND, and the server mirrors the same slot mutations that the
-    CS2 scripts perform client-side.
-
-Op4 (Upgrade) and op5 (Remove) are handled by the main construction
-plugin via UPGRADE_LOCS / BUILT_LOCS.
-
-Install path: content/skills/construction/rooms/portal_nexus.py
-"""
 import logging
 
 from api.config import refs
-from engine.game.teleport import standard_teleport, TeleportType
+from api.player_output.dialogs import choice_dialog, register_pausebutton_handler
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import if_close_modals, if_open_main_modal, if_set_events, mes
+from api.stats.stats import STAT_MAGIC, base_level
+from engine.game.loc_world import send_loc_add_ops_to
+from engine.game.teleport import standard_teleport
 
 logger = logging.getLogger("rsprox.portal_nexus")
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Furniture & Spaces (unchanged from R1 split)
-# ─────────────────────────────────────────────────────────────────────
 
 FURNITURE_PORTAL_NEXUS = {
     "MARBLE_PORTAL_NEXUS": dict(lvl=72, xp=2000, locs=(33408,), item=22705, row=5802, mats=((8786, 4),), ticks=1),
@@ -50,18 +34,9 @@ SPACES_PORTAL_NEXUS = {
 }
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Mounted amulet constants
-# ─────────────────────────────────────────────────────────────────────
-# Both varbits live in varp 1798 (poh_nexus_amulets), auto-persisted.
+_XERIC_BASE = 33419
+_DIGSITE_BASE = 33420
 
-_VB_XERIC   = refs.varbits.poh_nexus_xeric   # poh_nexus_xeric,   bits 0–3 of varp 1798
-_VB_DIGSITE = refs.varbits.poh_nexus_digsite   # poh_nexus_digsite,  bits 4–7 of varp 1798
-
-_XERIC_BASE   = 33419   # poh_amulet_xeric   (base, no op1)
-_DIGSITE_BASE = 33420   # poh_amulet_digsite  (base, no op1)
-
-# op1 text — must match cache dump.loc for the destination locs.
 _XERIC_OP1 = {
     1: "Look out", 2: "Glade", 3: "Inferno", 4: "Heart", 5: "Honour",
 }
@@ -79,12 +54,13 @@ _DIGSITE_COORDS = {
 }
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Nexus constants
-# ─────────────────────────────────────────────────────────────────────
+_AMULETS = {
+    _XERIC_BASE: ("amulet_xeric", refs.varbits.poh_nexus_xeric, _XERIC_OP1, _XERIC_COORDS),
+    _DIGSITE_BASE: ("amulet_digsite", refs.varbits.poh_nexus_digsite, _DIGSITE_OP1, _DIGSITE_COORDS),
+}
+
 
 _NEXUS_TIER = {33408: 1, 33409: 2, 33410: 3}
-_NEXUS_LOCS = frozenset(_NEXUS_TIER)
 
 # Max slots per tier (from CS2 telenexus_slotted_init / script2665).
 _TIER_MAX_SLOTS = {1: 4, 2: 8, 3: 41}
@@ -209,10 +185,7 @@ _SLOT_VARP_PAIRS = (
     (refs.varps.poh_nexus_teleport8, refs.varps.poh_nexus_teleport8_temp),
     (refs.varps.poh_nexus_teleport9, refs.varps.poh_nexus_teleport9_temp),
 )
-_VARP_LEFT_CLICK = refs.varps.poh_nexus_teleport
-_VARP_NEXUS_TEMP = refs.varps.poh_nexus_temp
 
-# Config interface components (from component.sym rev-239).
 # Used as IF_BUTTOND source / target anchors.
 _PACK = lambda iface, child: (iface << 16) | child
 
@@ -221,7 +194,6 @@ _COMP_SLOTTED_LIST     = _PACK(*refs.components.telenexus_slotted_list)   # assi
 _COMP_SCROLLING1       = _PACK(*refs.components.telenexus_scrolling1)   # available-side scroll area
 _COMP_SCROLLING2       = _PACK(*refs.components.telenexus_scrolling2)   # slotted-side scroll area
 _COMP_LIST2            = _PACK(*refs.components.telenexus_list2)    # slotted-side layer
-_COMP_CLICK_LAYER      = _PACK(*refs.components.telenexus_click_layer)   # left-click assignment area
 
 # enum_1375 (from dump.enum): ordinal index → destination ID.
 # The client cc_creates available list items with subid = ordinal key.
@@ -235,10 +207,6 @@ _ENUM_1375 = {
     36: 36, 37: 37, 38: 38, 39: 39, 40: 40, 41: 41,
 }
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Destination coordinates
-# ─────────────────────────────────────────────────────────────────────
 
 NEXUS_DESTINATIONS = {
     1:   (3212, 3428, 0),    # Varrock
@@ -285,20 +253,13 @@ NEXUS_DESTINATIONS = {
     19:  (2846, 3940, 0),    # Weiss
     32:  (2889, 3674, 0),    # Trollheim
     41:  (1735, 3087, 0),    # Boat
-    157: (1735, 3087, 0),    # Last Boat
+    157: (1735, 3087, 0),
+    191: (1735, 3087, 0),    # Last Boat
 }
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Slot helpers (server-side mirrors of the CS2 procs)
-# ─────────────────────────────────────────────────────────────────────
-
-def _get_tier(session):
-    return session.varps.get_varbit(_VB_NEXUS_ID)
-
-
 def _slot_limit(session):
-    return _TIER_MAX_SLOTS.get(_get_tier(session), 4)
+    return _TIER_MAX_SLOTS.get(session.varps.get_varbit(_VB_NEXUS_ID), 4)
 
 
 def _get_temp_slot(session, slot):
@@ -337,8 +298,6 @@ def _add_dest_to_slot(session, dest_id):
     if slot == -1:
         return -1
     _set_temp_slot(session, slot, dest_id)
-    # Vanilla auto-sets left-click to the first destination added
-    # (capture tick 554: tele_1_temp and left_click_temp same tick).
     if session.varps.get_varbit(_VB_LEFT_CLICK_TEMP) == 0:
         session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, dest_id)
     return slot
@@ -384,7 +343,6 @@ def _set_left_click(session, slot):
     session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, dest_id)
 
 
-# Destination names (from enum_1377 → struct → param_660, rev-239 cache)
 DEST_NAMES = {
     1: "Varrock", 2: "Lumbridge", 3: "Falador", 4: "Camelot",
     5: "Ardougne", 6: "Watchtower", 7: "Senntisten", 8: "Marim",
@@ -400,129 +358,97 @@ DEST_NAMES = {
     36: "Ourania", 37: "Barbarian Outpost", 38: "Port Khazard",
     39: "Ice Plateau", 40: "Respawn", 41: "Boat",
     151: "Grand Exchange", 154: "Seers' Village", 156: "Yanille",
-    157: "Last Boat",
+    157: "Last Boat", 191: "Last Boat",
 }
 
 
-def _send_nexus_loc_override(session, loc_id, x, z, level, dest_id):
-    """Send LOC_ADD_CHANGE_V2 to update the nexus portal's menu.
-
-    When dest_id > 0:  op1 = destination name (left-click teleports).
-                       ops 2-5 keep cache defaults (ops map omitted).
-    When dest_id = 0:  op1 hidden via opFlags, op2 Teleport Menu
-                       becomes left-click default.
-    """
-    from engine.game.loc_world import send_loc_add_ops_to
-    # Cache defaults: op1=Teleport op2=Teleport Menu op3=Configuration
-    # op4=Upgrade op5=Remove.  Tier-3 (33410) has no op4.
-    shape, angle = 10, 1   # standard nexus centrepiece
-    name = DEST_NAMES.get(dest_id, "")
-    if dest_id > 0 and name:
-        # Override op1 text, all ops visible.
-        # When ops map is non-empty the client replaces cache ops,
-        # so we must include every op we want to keep.
-        has_upgrade = (loc_id != 33410)
-        ops = {
-            1: name,
-            2: "Teleport Menu",
-            3: "Configuration",
-        }
-        if has_upgrade:
+def _send_nexus_loc_override(session, loc_id, x, z, level, dest_id, shape=10, angle=1):
+    amulet = _AMULETS.get(loc_id)
+    names = amulet[2] if amulet else DEST_NAMES
+    name = names.get(dest_id)
+    ops = None
+    if name:
+        ops = {1: name, 2: "Teleport menu" if amulet else "Teleport Menu", 3: "Configuration"}
+        if loc_id in _NEXUS_TIER and _NEXUS_TIER[loc_id] < 3:
             ops[4] = "Upgrade"
         ops[5] = "Remove"
-        send_loc_add_ops_to(session, loc_id, x, z, level,
-                            shape, angle, op_flags=31, ops=ops)
-    else:
-        # Hide op1, keep ops 2-5 from cache. opFlags = 0b11110 = 30.
-        # No ops map → cache defaults used for visible ops.
-        send_loc_add_ops_to(session, loc_id, x, z, level,
-                            shape, angle, op_flags=30, ops=None)
+    send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
+                        op_flags=31 if name else 30, ops=ops)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Teleport helpers
-# ─────────────────────────────────────────────────────────────────────
+_MAIN_ROWS = refs.components.telenexus_teleport_rows1.child
+_EXTRA_ROWS = refs.components.telenexus_teleport_rows2.child
+_MAIN_KEYS = 8
+_EXTRA_KEYS = 7
+_LAST_BOAT = 191
+_SAILING_INTRO_PRIMARY = 4959
+_ALTERNATES = {
+    1: (151, 25, (4520, 4521, 4522)),
+    4: (154, 45, (4517, 4518)),
+    6: (156, 58, (4501, 4502)),
+    41: (_LAST_BOAT, 67, ()),
+}
+
+
+def _alternate_unlocked(session, destination, level, rewards):
+    if base_level(session.stats, STAT_MAGIC) < level:
+        return False
+    if destination == _LAST_BOAT:
+        return session.varps.get_varp(_SAILING_INTRO_PRIMARY) >= 50
+    return any(session.varps.get_varbit(bit) for bit in rewards)
+
 
 def _nexus_teleport(session, dest_id):
     coords = NEXUS_DESTINATIONS.get(dest_id)
     if coords is None:
-        from api.player_output.ui_api import mes
         mes(session, "You haven't set a destination yet.")
         return
-    x, z, level = coords
-    standard_teleport(session, x, z, level,
-                      tele_type=TeleportType.STANDARD)
+    standard_teleport(session, *coords)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Op handlers
-# ─────────────────────────────────────────────────────────────────────
-
-def _op1_teleport(session, info=None, **_):
-    """Left-click → instant teleport to configured destination."""
-    if info:
-        session.poh_nexus_loc = (info["id"], info["x"], info["z"])
+def _op1_teleport(session, **_):
     dest_id = session.varps.get_varbit(_VB_LEFT_CLICK)
     if dest_id == 0:
-        from api.player_output.ui_api import mes
         mes(session, "You need to configure the nexus first.")
         return
     _nexus_teleport(session, dest_id)
 
 
-def _op2_teleport_menu(session, info=None, **_):
-    """Open the teleport destination picker (interface 17)."""
-    if info is None:
-        return
-    session.poh_nexus_loc = (info["id"], info["x"], info["z"])
-    tier = _NEXUS_TIER.get(info["id"])
-    if tier is None:
-        return
-    session.varps.set_varbit(_VB_NEXUS_ID, tier)
+def _open_nexus(session, info, interface_id):
+    _copy_permanent_to_temp(session)
+    session.varps.set_varbit(_VB_NEXUS_ID, _NEXUS_TIER[info["id"]])
     session.varps.set_varbit(_VB_SCRY_MODE, 0)
-    from api.player_output.ui_api import if_open_main_modal, if_set_events
-    if_open_main_modal(session, _IF_TELEPORT)
-    # Grant PauseButton on the background-rect layers only.  script2674
-    # dispatches to script2675 with two component groups; the bg rects
-    # (rows1/rows2) cover the full row width and sit behind text + icon
-    # layers.  Granting on ONE layer per type avoids duplicate "Continue"
-    # entries in the right-click menu (the client aggregates options from
-    # every PauseButton-granted layer whose child is under the cursor).
-    from api.player_output.interfaces import IfEvent
-    _pb = IfEvent.PauseButton
-    if_set_events(session, refs.components.telenexus_teleport_rows1, 0, 44, _pb)   # rows1 — main dest backgrounds
-    if_set_events(session, refs.components.telenexus_teleport_rows2, 0, 44, _pb)   # rows2 — sub dest backgrounds
+    _flush_varps(session)
+    if_open_main_modal(session, interface_id)
+
+
+def _op2_teleport_menu(session, info, **_):
+    _open_nexus(session, info, _IF_TELEPORT)
+    last_row = _slot_limit(session) - 1
+    for child in (_MAIN_ROWS, _EXTRA_ROWS, _MAIN_KEYS, _EXTRA_KEYS):
+        if_set_events(session, (_IF_TELEPORT, child), 0, last_row, IfEvent.PauseButton)
 
 
 def _on_teleport_resume(session, component, sub):
-    """RESUME_PAUSEBUTTON on the teleport list (interface 17).
-
-    Fired by keyboard shortcuts (telenexus_keyinput_matched).
-    Sub is the visible-row index.  Map to slot (sub + 1), read the
-    destination ID from the PERMANENT varbit, and teleport.
-    """
-    _do_teleport_select(session, sub)
-
-
-def _do_teleport_select(session, sub):
-    """Shared teleport selection logic for keyboard and mouse."""
-    slot = sub + 1   # sub is 0-indexed row, slot is 1-based
-    if slot < 1 or slot > _MAX_SLOT:
+    if _IF_TELEPORT not in getattr(session, "open_modal_ifaces", ()):
         return
-    vb = _VB_SLOT.get(slot)
-    if vb is None:
+    slots = (session.varps.get_varbit(_VB_SLOT[i]) for i in range(1, _slot_limit(session) + 1))
+    rows = [dest for dest in slots if dest in NEXUS_DESTINATIONS]
+    extra = component in (_EXTRA_ROWS, _EXTRA_KEYS)
+    if extra:
+        rows = [dest for dest in rows if dest in _ALTERNATES]
+    elif component not in (_MAIN_ROWS, _MAIN_KEYS):
         return
-    dest_id = session.varps.get_varbit(vb)
-    if dest_id == 0:
+    if not 0 <= sub < len(rows):
         return
-    from api.player_output.ui_api import close_modals
-    close_modals(session)
-    _nexus_teleport(session, dest_id)
+    dest = rows[sub]
+    if extra:
+        dest, level, rewards = _ALTERNATES[dest]
+        if not _alternate_unlocked(session, dest, level, rewards):
+            return
+    if_close_modals(session)
+    _nexus_teleport(session, dest)
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Configuration interface (op3)
-# ─────────────────────────────────────────────────────────────────────
 
 def _copy_permanent_to_temp(session):
     for perm, temp in _SLOT_VARP_PAIRS:
@@ -538,58 +464,17 @@ def _copy_temp_to_permanent(session):
     session.varps.set_varbit(_VB_LEFT_CLICK, lc)
 
 
-def _op3_configuration(session, info=None, **_):
-    """Open nexus configuration (interface 19).
-
-    Copies permanent → temp, sets tier, opens modal.  The client
-    builds both lists from the temp varbits.  Server tracks slot
-    changes via IF_BUTTOND (drag) handlers below.
-    """
-    if info is None:
-        return
-    tier = _NEXUS_TIER.get(info["id"])
-    if tier is None:
-        return
-    # Stash the loc identity so _save_config can send LOC_ADD_CHANGE_V2
-    # after saving.  The OPLOC packet carries (id, x, z).
+def _op3_configuration(session, info, **_):
     session.poh_nexus_loc = (info["id"], info["x"], info["z"])
-    _copy_permanent_to_temp(session)
-    session.varps.set_varbit(_VB_NEXUS_ID, tier)
-    session.varps.set_varbit(_VB_SCRY_MODE, 0)
-    from api.player_output.ui_api import if_open_main_modal, if_set_events
-    if_open_main_modal(session, _IF_CONFIG)
-
-    # Grant events on the dynamic component ranges so the client
-    # sends IF_BUTTONX (clicks) and IF_BUTTOND (drags) to the server.
-    # Without this the client runs cc_setonop scripts locally but
-    # never sends packets.  Same pattern as bank.py's grants.
-    from api.player_output.interfaces import IfEvent
-    _mask_avail = IfEvent.Op1 | IfEvent.DragTarget | IfEvent.Depth1
-    _mask_slot  = IfEvent.Op1 | IfEvent.DragTarget | IfEvent.Depth1
-    # non_slotted_list (19:27) — available destination rows, sub 0..41
-    if_set_events(session, refs.components.telenexus_non_slotted_list, 0, 41, _mask_avail)
-    # slotted_list (19:44) — assigned destination rows, sub 0..45
-    # Op1 needed so items are interactive drag sources for IF_BUTTOND.
-    if_set_events(session, refs.components.telenexus_slotted_list, 0, 45, _mask_slot)
-    # click_layer (19:14) — left-click assignment drop zone.  Runtime
-    # DragTarget grant needed: the static IF3 events=1048576 isn't
-    # checked by the client for IF_BUTTOND (bank.py same pattern).
-    # Depth1 propagates to children (radio_button, click_text, etc.)
-    # so drops on any child also fire IF_BUTTOND.
-    if_set_events(session, refs.components.telenexus_click_layer, 0, 0,
-                  IfEvent.DragTarget | IfEvent.Depth1)
+    _open_nexus(session, info, _IF_CONFIG)
+    drag = IfEvent.DragTarget | IfEvent.Depth1
+    if_set_events(session, refs.components.telenexus_non_slotted_list, 0, 41, IfEvent.Op1 | drag)
+    if_set_events(session, refs.components.telenexus_slotted_list, 0, _MAX_SLOT, IfEvent.Op1 | drag)
+    if_set_events(session, refs.components.telenexus_click_layer, 0, 0, drag)
 
 
 def _save_config(session):
-    """Copy temp → permanent and send loc override.
-
-    Called by both the OK/Done button and the Save & Close confirm
-    button.  Idempotent — safe to call twice.
-    """
     _copy_temp_to_permanent(session)
-    # Send LOC_ADD_CHANGE_V2 to update the portal's right-click menu.
-    # When left_click > 0: op1 shows the destination name.
-    # When left_click = 0: op1 is hidden, op2 Teleport Menu is left-click.
     loc_info = getattr(session, 'poh_nexus_loc', None)
     if loc_info:
         loc_id, lx, lz = loc_info
@@ -602,10 +487,8 @@ def _save_config(session):
 
 
 def _on_config_confirm(session, **_):
-    """Confirm button (19:35): save and close."""
     _save_config(session)
-    from api.player_output.ui_api import close_modals
-    close_modals(session)
+    if_close_modals(session)
 
 
 def _on_config_done(session, **_):
@@ -618,9 +501,6 @@ def _on_config_done(session, **_):
     _save_config(session)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# IF_BUTTON (click) handlers — config interface slot management
-# ─────────────────────────────────────────────────────────────────────
 # The client's cc_setonop scripts run on click (show_cost cosmetic).
 # IF_BUTTON also fires to the server — we handle it here to do the
 # actual slot assignment.  The varp update flows back to the client,
@@ -653,9 +533,6 @@ def _click_slotted(session, op=1, sub=-1, **_):
     _remove_dest_from_slot(session, sub)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# IF_BUTTOND (drag) handlers
-# ─────────────────────────────────────────────────────────────────────
 # Drag operations also fire IF_BUTTOND so the server can mirror the
 # same slot mutations that the CS2 scripts perform client-side.
 
@@ -707,246 +584,64 @@ def _click_checkbox(session, **_):
                      f"left-click checkbox unticked (server synced)")
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Mounted amulet handlers
-# ─────────────────────────────────────────────────────────────────────
+def _amulet_op(session, info, **_):
+    loc = info["id"]
+    attr, varbit, names, destinations = _AMULETS[loc]
 
-def _send_amulet_override(session, base_loc, x, z, level,
-                          shape, angle, dest_val, op1_table):
-    """LOC_ADD_CHANGE_V2 for a mounted amulet — same pattern as
-    _send_nexus_loc_override.
+    def teleport(pick):
+        coords = destinations.get(pick)
+        if coords is None:
+            mes(session, "You need to configure the amulet first.")
+            return
+        standard_teleport(session, *coords)
 
-    dest_val > 0 and in op1_table → op1 visible with dest name.
-    dest_val == 0                 → op1 hidden (opFlags bit 0 = 0).
+    def configure(pick):
+        dest = pick if pick in destinations else 0
+        session.varps.set_varbit(varbit, dest)
+        placement = getattr(getattr(session, "poh_active", None), attr, None)
+        shape, angle = placement[4:6] if placement else (10, 0)
+        _send_nexus_loc_override(session, loc, info["x"], info["z"], session.cur_level,
+                                 dest, shape, angle)
 
-    When the ops map is non-empty the client replaces ALL cache ops,
-    so every visible op must be included.
-    """
-    from engine.game.loc_world import send_loc_add_ops_to
-    name = op1_table.get(dest_val, "")
-    if dest_val > 0 and name:
-        ops = {
-            1: name,
-            2: "Teleport menu",
-            3: "Configuration",
-            5: "Remove",
-        }
-        send_loc_add_ops_to(session, base_loc, x, z, level,
-                            shape, angle, op_flags=31, ops=ops)
+    if info["op"] == 1:
+        teleport(session.varps.get_varbit(varbit))
+    elif info["op"] == 2:
+        choice_dialog(session, "Where would you like to teleport?", list(names.values()), teleport)
     else:
-        send_loc_add_ops_to(session, base_loc, x, z, level,
-                            shape, angle, op_flags=30, ops=None)
+        choice_dialog(session, "Set left-click destination:", [*names.values(), "None"], configure)
 
-
-def _amulet_shape_angle(session, active_attr):
-    """Get shape/angle from the ActiveHouse stash (set by _apply_item).
-
-    Falls back to (10, 0) if the stash is missing.
-    """
-    active = getattr(session, "poh_active", None)
-    if active is not None:
-        stash = getattr(active, active_attr, None)
-        if stash is not None:
-            return stash[4], stash[5]
-    return 10, 0
-
-
-# ── Op1 — quick teleport ────────────────────────────────────────────
-
-def _xeric_op1(session, **_):
-    coords = _XERIC_COORDS.get(session.varps.get_varbit(_VB_XERIC))
-    if coords is None:
-        from api.player_output.ui_api import mes
-        mes(session, "You need to configure the amulet first.")
-        return
-    standard_teleport(session, *coords, tele_type=TeleportType.STANDARD)
-
-
-def _digsite_op1(session, **_):
-    coords = _DIGSITE_COORDS.get(session.varps.get_varbit(_VB_DIGSITE))
-    if coords is None:
-        from api.player_output.ui_api import mes
-        mes(session, "You need to configure the amulet first.")
-        return
-    standard_teleport(session, *coords, tele_type=TeleportType.STANDARD)
-
-
-# ── Op2 — teleport menu ─────────────────────────────────────────────
-
-def _xeric_op2(session, **_):
-    options = [_XERIC_OP1[k] for k in sorted(_XERIC_OP1)]
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, "Where would you like to teleport?",
-                  options, _xeric_tele_pick)
-
-def _xeric_tele_pick(session, pick):
-    coords = _XERIC_COORDS.get(pick)
-    if coords:
-        standard_teleport(session, *coords, tele_type=TeleportType.STANDARD)
-
-
-def _digsite_op2(session, **_):
-    options = [_DIGSITE_OP1[k] for k in sorted(_DIGSITE_OP1)]
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, "Where would you like to teleport?",
-                  options, _digsite_tele_pick)
-
-def _digsite_tele_pick(session, pick):
-    coords = _DIGSITE_COORDS.get(pick)
-    if coords:
-        standard_teleport(session, *coords, tele_type=TeleportType.STANDARD)
-
-
-# ── Op3 — configuration (set left-click destination) ─────────────────
-
-def _xeric_op3(session, info=None, **_):
-    if info:
-        session._amulet_cfg = (info["x"], info["z"], session.cur_level)
-    options = [_XERIC_OP1[k] for k in sorted(_XERIC_OP1)] + ["None"]
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, "Set left-click destination:",
-                  options, _xeric_config_pick)
-
-def _xeric_config_pick(session, pick):
-    n = len(_XERIC_OP1)
-    new_val = 0 if pick == n + 1 else (pick if 1 <= pick <= n else -1)
-    if new_val == -1:
-        return
-    session.varps.set_varbit(_VB_XERIC, new_val)
-    pos = getattr(session, '_amulet_cfg', None)
-    if pos:
-        x, z, level = pos
-        shape, angle = _amulet_shape_angle(session, 'amulet_xeric')
-        _send_amulet_override(session, _XERIC_BASE, x, z, level,
-                              shape, angle, new_val, _XERIC_OP1)
-    logger.debug(f"[{getattr(session, 'username', '?')}] "
-                 f"Xeric config → {_XERIC_OP1.get(new_val, 'None')}")
-
-
-def _digsite_op3(session, info=None, **_):
-    if info:
-        session._amulet_cfg = (info["x"], info["z"], session.cur_level)
-    options = [_DIGSITE_OP1[k] for k in sorted(_DIGSITE_OP1)] + ["None"]
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, "Set left-click destination:",
-                  options, _digsite_config_pick)
-
-def _digsite_config_pick(session, pick):
-    n = len(_DIGSITE_OP1)
-    new_val = 0 if pick == n + 1 else (pick if 1 <= pick <= n else -1)
-    if new_val == -1:
-        return
-    session.varps.set_varbit(_VB_DIGSITE, new_val)
-    pos = getattr(session, '_amulet_cfg', None)
-    if pos:
-        x, z, level = pos
-        shape, angle = _amulet_shape_angle(session, 'amulet_digsite')
-        _send_amulet_override(session, _DIGSITE_BASE, x, z, level,
-                              shape, angle, new_val, _DIGSITE_OP1)
-    logger.debug(f"[{getattr(session, 'username', '?')}] "
-                 f"Digsite config → {_DIGSITE_OP1.get(new_val, 'None')}")
-
-
-# ── Zone-load hook ───────────────────────────────────────────────────
 
 def apply_amulet_overrides(session, active):
-    """Send loc overrides for mounted amulets on zone load."""
-    for attr, varbit, base, op1_table in (
-        ('amulet_xeric',   _VB_XERIC,   _XERIC_BASE,   _XERIC_OP1),
-        ('amulet_digsite', _VB_DIGSITE,  _DIGSITE_BASE, _DIGSITE_OP1),
-    ):
-        stash = getattr(active, attr, None)
-        if stash is None:
-            continue
-        x, z, level, _base, shape, angle = stash
-        val = session.varps.get_varbit(varbit)
-        _send_amulet_override(session, base, x, z, level,
-                              shape, angle, val, op1_table)
+    for loc, (attr, varbit, _, _) in _AMULETS.items():
+        placement = getattr(active, attr, None)
+        if placement is not None:
+            x, z, level, _, shape, angle = placement
+            _send_nexus_loc_override(session, loc, x, z, level, session.varps.get_varbit(varbit),
+                                     shape, angle)
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Registration
-# ─────────────────────────────────────────────────────────────────────
 
 def register_interactions(bus):
-    """Wire all portal nexus interaction handlers.
+    from api.script.script_dsl import on_if_button_id, on_if_drag_id, on_op_loc
 
-    Called by ConstructionPlugin.startup().
-    """
-    from api.script.script_dsl import (
-        on_op_loc, on_if_button_id, on_if_drag_id,
-    )
-
-    # ── Loc ops ──────────────────────────────────────────────────
-    for loc_id in _NEXUS_LOCS:
+    for loc_id in _NEXUS_TIER:
         on_op_loc(bus, 1, loc_id, _op1_teleport)
         on_op_loc(bus, 2, loc_id, _op2_teleport_menu)
         on_op_loc(bus, 3, loc_id, _op3_configuration)
+    for loc_id in _AMULETS:
+        for op in (1, 2, 3):
+            on_op_loc(bus, op, loc_id, _amulet_op)
 
-    # ── Teleport interface (17) ──────────────────────────────────
-    # Keyboard: destinations fire cc_resume_pausebutton.
-    from api.player_output.dialogs import register_pausebutton_handler
     register_pausebutton_handler(_IF_TELEPORT, _on_teleport_resume)
-
-    # ── Config interface (19) buttons ────────────────────────────
     on_if_button_id(bus, _IF_CONFIG, _COMP_CONFIRM, _on_config_confirm)
     on_if_button_id(bus, _IF_CONFIG, _COMP_DONE_BUTTON, _on_config_done)
-
-    # Click available list item → ADD to first empty slot.
-    # Trace-verified: CC_OP fires IF_BUTTON on 19:27[sub].
     on_if_button_id(bus, _IF_CONFIG, 27, _click_available)
-
-    # Click slotted list item → REMOVE from slot.
-    # Slotted items lack cc_setop in vanilla, so this only fires
-    # if the client sends IF_BUTTON for drag-initiated clicks or
-    # future op additions.  Wired defensively.
     on_if_button_id(bus, _IF_CONFIG, 44, _click_slotted)
-
-    # click_text (19:17) — left-click checkbox toggle.  Static IF3
-    # events=2 + op1=Select fires IF_BUTTON.  Mirrors CS2
-    # telenexus_tick_op: clears left_click_temp on the server.
     on_if_button_id(bus, _IF_CONFIG, 17, _click_checkbox)
 
-    # ── Config interface (19) drags (IF_BUTTOND) ─────────────────
-    # Each drag fires with (sel_component, tgt_component).  Register
-    # every plausible source → target pair to cover wherever the
-    # cursor may land within each logical zone.
-
-    # ADD: available (non_slotted_list 19:27) → slotted zone
-    for tgt in (_COMP_SCROLLING2, _COMP_SLOTTED_LIST, _COMP_LIST2):
-        on_if_drag_id(bus, _COMP_NON_SLOTTED_LIST, tgt, _drag_add)
-
-    # REMOVE: slotted (slotted_list 19:44) → available zone
-    for tgt in (_COMP_SCROLLING1, _COMP_NON_SLOTTED_LIST):
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, tgt, _drag_remove)
-
-    # REORDER: slotted → slotted (swap)
-    for tgt in (_COMP_SLOTTED_LIST, _COMP_LIST2, _COMP_SCROLLING2):
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, tgt, _drag_reorder)
-
-    # SET LEFT-CLICK: slotted → click layer (or any child thereof).
-    # Children: radio_button(16), click_text(17), click_set(18),
-    # portal_model(19), radio_button_options(20), button_gfx(21),
-    # button_text(22).  The drop lands on whichever is topmost.
+    for target in (_COMP_SCROLLING2, _COMP_SLOTTED_LIST, _COMP_LIST2):
+        on_if_drag_id(bus, _COMP_NON_SLOTTED_LIST, target, _drag_add)
+        on_if_drag_id(bus, _COMP_SLOTTED_LIST, target, _drag_reorder)
+    for target in (_COMP_SCROLLING1, _COMP_NON_SLOTTED_LIST):
+        on_if_drag_id(bus, _COMP_SLOTTED_LIST, target, _drag_remove)
     for child in (14, 16, 17, 18, 19, 20, 21, 22):
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, _PACK(19, child),
-                      _drag_set_left_click)
-
-    logger.info(
-        f"Portal Nexus: {len(NEXUS_DESTINATIONS)} destinations, "
-        f"{len(_NEXUS_LOCS)} tiers, "
-        f"{len(_ENUM_1375)} enum entries wired")
-
-    # ── Mounted amulets — ops on base locs only ──────────────────
-    # LOC_ADD_CHANGE_V2 keeps the base loc; OPLOC always sends the
-    # base loc ID.  Op1 only fires when opFlags has bit 0 set.
-    for base in (_XERIC_BASE, _DIGSITE_BASE):
-        on_op_loc(bus, 2, base,
-                  _xeric_op2 if base == _XERIC_BASE else _digsite_op2)
-        on_op_loc(bus, 3, base,
-                  _xeric_op3 if base == _XERIC_BASE else _digsite_op3)
-    on_op_loc(bus, 1, _XERIC_BASE, _xeric_op1)
-    on_op_loc(bus, 1, _DIGSITE_BASE, _digsite_op1)
-
-    logger.info(f"Mounted amulets: Xeric ({len(_XERIC_OP1)} dests), "
-                f"Digsite ({len(_DIGSITE_OP1)} dests) wired")
+        on_if_drag_id(bus, _COMP_SLOTTED_LIST, _PACK(_IF_CONFIG, child), _drag_set_left_click)

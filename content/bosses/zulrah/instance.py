@@ -9,7 +9,6 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _send
 from api.player_output.ui_api import mes
 from .mechanics import FORMS, POSITIONS, ZulrahFight
-from engine.game.player_queue import delay, is_delayed
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
 from net.social_codecs import game_message
@@ -24,7 +23,6 @@ EXIT_SCROLL_SHAPE = 10
 ZUL_ANDRA = (2196, 3056, 0)
 SCROLL_ANIM = 3864
 SCROLL_GRAPHIC = 1039
-SCROLL_TELEPORT_TICKS = 3
 SCROLL_BLOCKED = LOC | GROUND_DECOR | BLOCK_WALK
 KILL_TIMER_OFFSET = 3
 BOSS_KILLCOUNT_FILTERED = 4930
@@ -195,15 +193,13 @@ class ZulrahInstanceScript(InstanceScript):
         if instance is None or self.exit_scrolls.get(instance.id) != tile:
             return
 
+        def scroll_present():
+            return (self.manager.session_for_player(session) is instance
+                    and self.exit_scrolls.get(instance.id) == tile)
+
         def confirm(pick):
-            if (pick != 1 or session.hp <= 0 or is_delayed(session)
-                    or self.manager.session_for_player(session) is not instance
-                    or self.exit_scrolls.get(instance.id) != tile):
-                return
-            if standard_teleport(
-                session, *ZUL_ANDRA, delay=SCROLL_TELEPORT_TICKS,
-                start_anim=SCROLL_ANIM, gfx=SCROLL_GRAPHIC, gfx_height=0,
-            ):
-                delay(session, SCROLL_TELEPORT_TICKS)
+            if pick == 1:
+                standard_teleport(session, *ZUL_ANDRA, start_anim=SCROLL_ANIM,
+                                  gfx=SCROLL_GRAPHIC, gfx_height=0, still_valid=scroll_present)
 
         choice_dialog(session, "Leave Zulrah's shrine?", ("Yes.", "No."), confirm)

@@ -39,12 +39,12 @@ from engine.game.inv import (
     inv_has_space, inv_remove, inv_send,
 )
 from engine.game.item import item_meta, item_stack
-from engine.game.movement import clear_route, telejump
+from engine.game.movement import clear_route
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
-from engine.game.teleport import TeleportType, validate_teleport
+from engine.game.teleport import can_teleport, land_teleport
 from engine.game.varbits import epoch_minute
 from engine.interact.interaction_ops import start_player_approach
 
@@ -372,16 +372,6 @@ class MagicPlugin(PluginScript):
             f"{'on' if superheat_ok else 'OFF'}, {bones_n} bones-to, "
             f"bolt enchants {'on' if bolts_ok else 'OFF'}")
 
-    @staticmethod
-    def _can_teleport(session):
-        if not session.logged_in or session.hp <= 0 or session.combat.dying_ticks >= 0:
-            return False
-        denial = validate_teleport(session, TeleportType.STANDARD)
-        if denial is not None:
-            mes(session, denial)
-            return False
-        return True
-
     def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, **_):
         if op == 2 and tele.alt is not None:
             destination = tele.alt
@@ -389,7 +379,7 @@ class MagicPlugin(PluginScript):
             destination = tele.x, tele.z, tele.level
         else:
             return
-        if not self._can_cast(session, 1) or not self._can_teleport(session):
+        if not self._can_cast(session, 1) or not can_teleport(session):
             return
         if consume_id is not None:
             if not self.runes.can_cast_spell(session, spell):
@@ -414,9 +404,8 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
-            if not self._can_teleport(player):
+            if not land_teleport(player, x, z, level):
                 return
-            telejump(player, x, z, level)
             if fx.end_anim is None:
                 player.player_info_state.set_sequence(-1)
             else:
@@ -442,7 +431,7 @@ class MagicPlugin(PluginScript):
         if self._home_blocked(session):
             mes(session, "You can't use that teleport at the moment.")
             return
-        if not self._can_teleport(session) or not self.runes.can_cast_spell(session, spell):
+        if not can_teleport(session) or not self.runes.can_cast_spell(session, spell):
             return
         minutes_left = self._home_ready_minute(session) - epoch_minute()
         if minutes_left > 0:
@@ -496,13 +485,11 @@ class MagicPlugin(PluginScript):
             self._home_stage(session, elapsed)
         if elapsed < HOME_JUMP_OFFSET:
             return
-        if not self._can_teleport(session):
-            self._end_home_teleport(session)
-            return
         tele = cast.destination
-        telejump(session, tele.x, tele.z, tele.level)
-        session.varps.set_varp(refs.varps.aide_tele_timer, epoch_minute())
-        self._end_home_teleport(session, landed=True)
+        landed = land_teleport(session, tele.x, tele.z, tele.level)
+        if landed:
+            session.varps.set_varp(refs.varps.aide_tele_timer, epoch_minute())
+        self._end_home_teleport(session, landed=landed)
 
     def _cast_enchant(self, session, spell, tier, table, op, sub):
         if op != 1:
@@ -995,7 +982,7 @@ class MagicPlugin(PluginScript):
             return
         session.pending_teleother = None
         if_close_sub(session, MAINMODAL)
-        if not accepted or not self._can_cast(session, 1) or not self._can_teleport(session):
+        if not accepted or not self._can_cast(session, 1) or not can_teleport(session):
             return
         x, z, level, _ = pending
         self._launch_teleport(session, x, z, level, standard_defs.FX)

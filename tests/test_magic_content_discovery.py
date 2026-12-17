@@ -930,7 +930,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.assertIsNone(player.magic_home_tele)
                     self.tick(player)
                 elif reason == "denied":
-                    with patch("content.skills.magic.magic.validate_teleport", return_value="Blocked"):
+                    with patch("engine.game.teleport._VALIDATORS", [lambda *_: "Blocked"]):
                         self.tick(player)
                     self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
                 else:
@@ -1148,7 +1148,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 player.interaction = action = SimpleNamespace(pathing_target=object())
                 set_route(player, player.cur_x + 1, player.cur_z)
                 denial = "Blocked" if reason == "denied" else None
-                with patch("content.skills.magic.magic.validate_teleport", return_value=denial):
+                with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
                     self.cast(player, 60, op=2 if reason == "invalid_op" else 1)
                 if reason == "success":
                     self.assertEqual(inv[:5], [None, None, None, None, (1963, 1)])
@@ -1193,7 +1193,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
 
     def test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival(self):
-        for outcome in ("success", "blocked", "death", "alternate"):
+        for outcome in ("success", "blocked", "death", "logout", "alternate"):
             with self.subTest(outcome=outcome):
                 player = self.mark_player()
                 player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
@@ -1210,8 +1210,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp)
                 if outcome == "death":
                     apply_typeless_hit(player, player.hp)
+                elif outcome == "logout":
+                    PlayerLogoutProcess(self.server._players, Mock()).queue_logout(player)
                 denial = "Blocked" if outcome == "blocked" else None
-                with patch("content.skills.magic.magic.validate_teleport", return_value=denial):
+                with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
                     self.tick(player)
                 landed = outcome in ("success", "alternate")
                 destination = (3165, 3479) if outcome == "alternate" else (3213, 3424)
