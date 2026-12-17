@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
@@ -70,6 +72,21 @@ WARD_COOLDOWN_BUFF = 3125
 
 BUFF_COOLDOWN_TICKS = 50
 
+CORRUPTION_ANIM = 8977
+CORRUPTION_COOLDOWN_BUFF = 3119
+
+
+@dataclass(frozen=True)
+class Corruption:
+    primed: int
+    graphic: int
+    sound: int
+    buff: int
+
+
+LESSER_CORRUPTION = Corruption(primed=1, graphic=1877, sound=5037, buff=3118)
+GREATER_CORRUPTION = Corruption(primed=2, graphic=1878, sound=5045, buff=4156)
+
 # ── Dark Lure ─────────────────────────────────────────────────────
 # Cast on NPC to force aggro. This is a combat spell effect, not a
 # self-cast — hooks into the demonbane/grasp attack system via
@@ -82,23 +99,6 @@ DARK_LURE_COOLDOWN_VARBIT = refs.varbits.arceuus_dark_lure_cooldown
 # spells against the target. Duration = caster's Magic level ticks.
 # Already registered as a combat spell via the allspells fix.
 # DEFERRED to M7 (combat spell effect integration).
-
-# ── Lesser Corruption ─────────────────────────────────────────────
-# Self-cast combat buff: 33% chance next hit applies corruption
-# (prayer drain + damage over time on target). 51-tick cooldown.
-# Varbit 12288 (cooldown), 12136 (corruption type: 1=lesser, 2=greater).
-LESSER_CORR_ANIM = 8977          # human_spellcast_demonbane
-LESSER_CORR_GFX = 1877           # lesser_corruption_cast_spotanim
-LESSER_CORR_SOUND = 5037
-CORRUPTION_COOLDOWN_VARBIT = refs.varbits.arceuus_corruption_cooldown  # arceuus_corruption_cooldown
-CORRUPTION_TYPE_VARBIT = refs.varbits.arceuus_corruption      # arceuus_corruption
-CORRUPTION_COOLDOWN_TICKS = 51
-
-# ── Greater Corruption ────────────────────────────────────────────
-# Same as lesser but 66% proc chance.
-GREATER_CORR_ANIM = 8977
-GREATER_CORR_GFX = 1878          # greater_corruption_cast_spotanim
-GREATER_CORR_SOUND = 5045
 
 # ── Death Charge ──────────────────────────────────────────────────
 # Self-cast: on next NPC kill, restore 15% spec. Duration = Magic

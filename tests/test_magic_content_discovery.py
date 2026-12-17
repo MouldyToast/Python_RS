@@ -133,7 +133,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         store = VarbitStore()
         store.defs.update({
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
-            12136: (2972, 0, 1), 12142: (2974, 18, 31), 12293: (2972, 10, 10),
+            12136: (2972, 0, 1), 12142: (2974, 18, 31), 12288: (2972, 4, 4), 12293: (2972, 10, 10),
             12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
@@ -187,7 +187,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
-                                   (179, self.ward_player), (182, self.offering_player), (183, self.offering_player),
+                                   (179, self.ward_player), (180, self.corruption_player),
+                                   (181, self.corruption_player), (182, self.offering_player),
+                                   (183, self.offering_player),
                                    (184, self.degrime_player), (185, self.veil_player)):
             with self.subTest(child=child):
                 caster = make_caster()
@@ -682,6 +684,97 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:3] = [(566, 8), (561, 4), (564, 2)]
         return player
 
+    def corruption_player(self, index=1):
+        player = self.cure_player(index, severity=0)
+        player.ui = InterfaceState()
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        player.varps.flush_changed()
+        player.stats[STAT_MAGIC] = [85, xp_for_level(85) * 100]
+        _get_inv(player)[:4] = [(560, 2), (565, 2), (566, 6), None]
+        return player
+
+    def test_corruption_pays_once_and_starts_the_primed_icon_and_shared_countdown(self):
+        for child, obj, primed, xp, spot, sound, buff, remaining in (
+            (180, 10511, 1, 75, 1877, 5037, 3118, [(560, 1), (565, 2), (566, 4)]),
+            (181, 20762, 2, 95, 1878, 5045, 4156, [(560, 2), (565, 1), (566, 3)]),
+        ):
+            with self.subTest(child=child):
+                player = self.corruption_player()
+                self.assertEqual(self.spells.get_obj_spell(obj).component, 218 << 16 | child)
+                self.cast(player, child)
+                self.cast(player, child)
+                inv = _get_inv(player)
+                self.assertEqual(inv[:3], remaining)
+                self.assertEqual(player.combat.action_delay, 103)
+                self.assertEqual(player.player_info_state.pending_seq, (8977, 0))
+                self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+                    encode_inv_full(INV_INVENTORY, inv)[:2],
+                    player_codecs.update_stat(STAT_MAGIC, 85, xp_for_level(85) + xp),
+                    effect_codecs.player_spot(1, spot, 0, 0, 0),
+                    effect_codecs.synth_sound(sound),
+                    encode_varp(2972, 16 | primed, "")[:2],
+                    encode_varp(3079, 100, "")[:2],
+                    script_codecs.run_client_script(5931, buff, 100),
+                    script_codecs.run_client_script(5931, 3119, 100),
+                ])
+
+    def test_corruption_replaces_either_tier_on_tick_fifty_before_expiry(self):
+        for first, second, primed in ((180, 181, 2), (181, 180, 1)):
+            with self.subTest(first=first):
+                player = self.corruption_player()
+                self.cast(player, first)
+                self.server.tick += 49
+                player.interaction = action = object()
+                self.cast(player, second)
+                self.assertIs(player.interaction, action)
+                self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                 social_codecs.game_message("You can only cast corruption spells every 30 seconds."))
+                self.tick(player)
+                self.cast(player, second)
+                self.tick(player)
+                self.assertEqual(player.varps.get_varp(2972), 16 | primed)
+                self.assertEqual(_get_inv(player)[:3], [(560, 1), (565, 1), (566, 1)])
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 170) * 100)
+                self.server.tick += 48
+                self.tick(player)
+                self.assertEqual(player.varps.get_varbit(12288), 1)
+                self.tick(player)
+                self.assertEqual(player.varps.flush_changed(), [encode_varp(2972, primed, "")])
+                self.tick(player)
+                self.assertEqual(player.varps.flush_changed(), [])
+
+    def test_failed_corruption_replacement_keeps_the_first_spell_and_other_players_cooldown(self):
+        first, second = self.corruption_player(), self.corruption_player(2)
+        self.cast(first, 180)
+        self.server.tick += 10
+        self.cast(second, 181)
+        self.server.tick += 40
+        _get_inv(first)[2] = (566, 2)
+        self.cast(first, 181)
+        self.tick(first)
+        self.assertEqual(first.varps.get_varp(2972), 1)
+        self.assertEqual(_get_inv(first)[:3], [(560, 1), (565, 2), (566, 2)])
+        self.assertEqual(first.stats[STAT_MAGIC][1], (xp_for_level(85) + 75) * 100)
+        self.assertEqual(second.varps.get_varp(2972), 18)
+        self.server.tick += 9
+        self.tick(second)
+        self.assertEqual(second.varps.get_varp(2972), 2)
+
+    def test_corruption_and_ward_keep_incoming_and_outgoing_effects_separate(self):
+        player = self.corruption_player()
+        incoming = (3 << 18) | (1 << 4) | 2
+        player.varps.set_varp(2974, incoming)
+        self.cast(player, 181)
+        self.assertEqual(player.varps.get_varp(2974), incoming)
+        self.server.tick += 3
+        _get_inv(player)[:3] = [(566, 4), (561, 2), (564, 1)]
+        self.cast(player, 179)
+        self.assertEqual(player.varps.get_varp(2974), 0)
+        self.assertEqual(player.varps.get_varp(2972), (1 << 10) | 18)
+        self.server.tick += 47
+        self.tick(player)
+        self.assertEqual(player.varps.get_varp(2972), (1 << 10) | 2)
+
     def test_ward_cleanses_incoming_corruption_and_keeps_the_primed_spell(self):
         player = self.ward_player()
         self.assertEqual(self.spells.get_obj_spell(20763).component, 218 << 16 | 179)
@@ -889,8 +982,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.tick(player)
         self.assertEqual(player.varps.get_varbit(12414), 0)
 
-    def test_ward_and_shadow_veil_refusals_leave_timers_off(self):
-        for child, make_player, minimum in ((179, self.ward_player, 73), (185, self.veil_player, 47)):
+    def test_arceuus_buff_refusals_leave_timers_off(self):
+        for child, make_player, minimum in (
+            (179, self.ward_player, 73), (180, self.corruption_player, 64),
+            (181, self.corruption_player, 85), (185, self.veil_player, 47),
+        ):
             with self.subTest(child=child):
                 self.check_buff_refusals(child, make_player, minimum)
 
@@ -918,14 +1014,15 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(list(_get_inv(player)), before)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp)
                 self.assertEqual(player.varps.get_varbit(12414), 0)
-                self.assertEqual(player.varps.get_varbit(12291), 0)
-                self.assertEqual(player.varps.get_varbit(12293), 0)
+                self.assertEqual(player.varps.get_varp(2972), 0)
                 self.assertEqual(player.combat.ward_of_arceuus_until, 0)
 
-    def test_ward_and_shadow_veil_logout_and_login_clear_only_the_transient_bits(self):
-        player = self.veil_player()
+    def test_arceuus_buff_login_preserves_primed_corruption_and_clears_only_transient_bits(self):
+        player = self.corruption_player()
         player.varps.set_varp(1042, 2)
-        player.varps.set_varp(2972, 1)
+        self.cast(player, 180)
+        self.server.tick += 3
+        _get_inv(player)[:3] = [(557, 5), (554, 5), (564, 5)]
         self.cast(player, 185)
         self.server.tick += 3
         _get_inv(player)[:3] = [(566, 4), (561, 2), (564, 1)]
@@ -935,14 +1032,18 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
         logout.queue_logout(player)
         logout.process()
-        restored = self.veil_player()
+        restored = self.corruption_player()
         AccountLoader(repo).apply_varps(restored, repo.load(player.username))
         self.assertEqual(restored.varps.get_varp(1042), 2 | (1 << 22))
-        self.assertEqual(restored.varps.get_varp(2972), 1281)
+        self.assertEqual(restored.varps.get_varp(2972), (1 << 10) | (1 << 8) | 17)
         self.bus.publish_unbound("session_engine_login", session=restored)
         self.assertEqual(restored.varps.get_varp(1042), 2)
         self.assertEqual(restored.varps.get_varp(2972), 1)
         self.assertEqual(restored.varps.get_varp(3079), 0)
+        self.cast(restored, 181)
+        self.assertEqual(restored.varps.get_varp(2972), 18)
+        self.server.tick += 3
+        _get_inv(restored)[:3] = [(557, 10), (554, 10), (564, 10)]
         self.cast(restored, 185)
         self.assertEqual(_get_inv(restored)[2], (564, 5))
 

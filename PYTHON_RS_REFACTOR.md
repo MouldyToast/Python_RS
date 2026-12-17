@@ -10,8 +10,8 @@ or a central registration list.
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
-Magic Imbue, both Arceuus Offering spells, Degrime, Shadow Veil and Ward
-of Arceuus are complete. Next, check Lesser and Greater Corruption.
+Magic Imbue, both Arceuus Offering spells, Degrime, Shadow Veil, Ward
+of Arceuus and both Corruption casts are complete. Next, check Death Charge.
 
 ## Scope and references
 
@@ -1041,18 +1041,59 @@ Python and JavaScript regressions passed after using real combat state
 in the Death Charge fixture. No skips or manual client or audio check.
 The unrelated Skills script 5035 warning about opcode 4044 remains.
 
-### Next task · Lesser and Greater Corruption
+### Complete · Lesser and Greater Corruption
 
-1. Trace 10511 and 20762 on 218:180 and 218:181 through the two current
-   handlers and the pin's `CorruptionScript`. Check the actual primed
-   spell consumers before removing the duplicate session field. Keep
-   outgoing 12136 distinct from Ward's incoming 12140–12142.
-2. Use one cast path and verify the shared 12288 cooldown at +50 against
-   the current 51 ticks, native and browser input, buff structs 3118,
-   4156 and 3119, replacement, interruption and JSON reload.
-3. Test both directions of replacement, failed payment, early clicks,
-   player isolation and interaction with Ward. Keep new PvP systems and
-   unrelated combat work out of this pass.
+- Native `IF_BUTTONX` and mounted browser Cast actions on 218:180 and
+  218:181 reach [MagicPlugin._cast_corruption](content/skills/magic/magic.py).
+  Both registrations bind a [tier](content/skills/magic/arceuus_defs.py).
+  The shared Arceuus cast checks delays and cooldown before interruption,
+  rune payment and XP. Both use sequence 8977. Lesser (10511) uses spot
+  1877, sound 5037 and struct 3118. Greater (20762) uses 1878, 5045 and 4156.
+- Removed both separate handlers, the unused session copy and the 51-tick
+  timer. Varbit 12136 alone holds the primed tier (1 or 2). The shared
+  cooldown 12288 ends at +50, including input before tick cleanup.
+  Replacing a tier requires payment. Login clears the saved cooldown
+  because its deadline is session-only. The primed tier survives expiry,
+  JSON reload and Ward's cleanse of incoming corruption on varp 2974.
+- Checked OpenRune `bdf9e551` through `If3ButtonHandler`, `CorruptionScript`,
+  `MagicRuneManager` and `PlayerQueueProcessor`. The pin consumes a
+  successful roll through `PlayerAttackManager` and `CorruptionHitHook`
+  or Muspah's shield. Python_RS has neither hit path. The spell stays
+  primed until replaced. No PvP, shield or private Mark of Darkness
+  state was added.
+- Checked [TSPS 1b8a4e18](https://github.com/RSPSApp/tsps/tree/1b8a4e188ef5bb078186d1c72a7e9f67072c2f39)
+  from `WidgetActionRouter` through outgoing actions and from
+  `ServerBinaryDecoder` through `inboundWorld`, `OsrsClient`,
+  `WidgetTransmitProcessor`, `GfxManager` and `SoundEffectSystem`.
+  Cache 2796's cooldown listener watches varp 439 while the tier and
+  cooldown share 2972. Send script 5931 for the active struct and
+  explicitly start 3119 at the same map clock to initialise varc 515.
+
+**Verification.** Checked cache hashes, spells, widgets, sprites, scripts,
+varbits, structs, sequences, models and sounds. Reproduced invalid casts,
+missed cancellation, late expiry, rejected browser input and stale cooldown
+on login. Tested payment, interruption, isolation, both replacement orders,
+same-tier refresh, Ward and JSON reload. Other timed spells matched the
+starting implementation through 105 ticks. Automated Chromium at
+(3222, 3218, 0) showed both buttons dim, an early Greater click spend
+nothing, then both buttons recover with Lesser still primed. Greater
+replaced Lesser and survived reconnect with the correct runes and 170 XP
+gained. Casting Lesser worked again. Python and JavaScript regressions
+passed without skips. No manual native client or audio check. The unrelated
+Skills script 5035 warning about opcode 4044 remains.
+
+### Next task · Death Charge
+
+1. Trace 15309 on 218:188 through `_cast_death_charge`, spell timers,
+   [DeathChargeKillHook](content/skills/magic/death_charge.py) and the
+   pin's `DeathChargeScript` and kill hook. Check how the scroll upgrade
+   (16269) selects one or two charges.
+2. Reconcile the duplicate deadlines and active state with the pin's
+   100-tick expiry. Verify 12138, 12411 and structs 3124 and 3123 through
+   native and browser casts, interruption, failed payment and JSON reload.
+3. Check credited kills, plane, range, PvP grace, capped energy, final
+   charge effects and kills at expiry. Verify that consuming the last
+   charge leaves the cooldown intact and prevents a second fade.
 
 ## Remaining order
 

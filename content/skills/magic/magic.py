@@ -1880,8 +1880,8 @@ class MagicPlugin(PluginScript):
             ("placeholder_snakepet_blue", self._cast_vile_vigour),
             ("placeholder_skillpethunter_grey", self._cast_shadow_veil),
             ("placeholder_skillcape_ardy_hood_firecape", self._cast_ward_of_arceuus),
-            ("zanarischoir_dummy", self._cast_lesser_corruption),
-            ("skillcape_ardy_hood_firecape", self._cast_greater_corruption),
+            ("zanarischoir_dummy", partial(self._cast_corruption, tier=arceuus_defs.LESSER_CORRUPTION)),
+            ("skillcape_ardy_hood_firecape", partial(self._cast_corruption, tier=arceuus_defs.GREATER_CORRUPTION)),
             ("placeholder_vetion_pet2", self._cast_death_charge),
         ):
             spell = self._resolve(registry, by_sym, sym)
@@ -2519,11 +2519,11 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
-    def _begin_arceuus_buff(self, session, spell, op, cooldown):
+    def _begin_arceuus_buff(self, session, spell, op, cooldown, *, cooldown_name=None):
         if not self._can_cast(session, op):
             return False
         if self._spell_ticks_left(session, cooldown):
-            mes(session, f"You can only cast {spell.name} every 30 seconds.")
+            mes(session, f"You can only cast {cooldown_name or spell.name} every 30 seconds.")
             return False
         if not self._begin_cast(session, spell):
             return False
@@ -2566,59 +2566,17 @@ class MagicPlugin(PluginScript):
                           duration_adjustment=duration - base_level(session.stats, STAT_MAGIC))
         session.combat.action_delay = self.server.tick + 3
 
-    # ── Lesser Corruption ─────────────────────────────────────────
-
-    def _cast_lesser_corruption(self, session, spell, op):
-        if op != 1:
+    def _cast_corruption(self, session, spell, op, *, tier):
+        cooldown = refs.varbits.arceuus_corruption_cooldown
+        if not self._begin_arceuus_buff(session, spell, op, cooldown, cooldown_name="corruption spells"):
             return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.CORRUPTION_COOLDOWN_VARBIT):
-            mes(session, "You can only cast corruption spells "
-                         "every 30 seconds.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        session.corruption_type = 1
-        self._start_spell_timer(session, ad.CORRUPTION_COOLDOWN_VARBIT, ad.CORRUPTION_COOLDOWN_TICKS)
-        session.varps.set_varbit(ad.CORRUPTION_TYPE_VARBIT, 1)
-        _play_player_anim(session, st, ad.LESSER_CORR_ANIM, prio=0)
-        _send_player_spotanim(session, ad.LESSER_CORR_GFX)
-        _synth_sound(session, ad.LESSER_CORR_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
-
-    # ── Greater Corruption ────────────────────────────────────────
-
-    def _cast_greater_corruption(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.CORRUPTION_COOLDOWN_VARBIT):
-            mes(session, "You can only cast corruption spells "
-                         "every 30 seconds.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        session.corruption_type = 2
-        self._start_spell_timer(session, ad.CORRUPTION_COOLDOWN_VARBIT, ad.CORRUPTION_COOLDOWN_TICKS)
-        session.varps.set_varbit(ad.CORRUPTION_TYPE_VARBIT, 2)
-        _play_player_anim(session, st, ad.GREATER_CORR_ANIM, prio=0)
-        _send_player_spotanim(session, ad.GREATER_CORR_GFX)
-        _synth_sound(session, ad.GREATER_CORR_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
+        _play_player_anim(session, session.combat, arceuus_defs.CORRUPTION_ANIM, prio=0)
+        _send_player_spotanim(session, tier.graphic)
+        _synth_sound(session, tier.sound)
+        session.varps.set_varbit(refs.varbits.arceuus_corruption, tier.primed)
+        self._start_spell_timer(session, cooldown, arceuus_defs.BUFF_COOLDOWN_TICKS)
+        start_buff_timers(session, self.server.tick, tier.buff, arceuus_defs.CORRUPTION_COOLDOWN_BUFF)
+        session.combat.action_delay = self.server.tick + 3
 
     # ── Death Charge ──────────────────────────────────────────────
 
@@ -2658,6 +2616,7 @@ class MagicPlugin(PluginScript):
         st.action_delay = tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.arceuus_corruption_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_ward_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_cooldown, 0)
