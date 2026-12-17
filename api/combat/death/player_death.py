@@ -11,6 +11,7 @@ from api.combat.combat_commons import (
     SEQ_HUMAN_DEATH, cancel,
 )
 from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
+from api.config.refs import varbits
 from api.player_output.output import _msg, _play_player_anim, _send
 from api.stats.stats import send_stat
 
@@ -23,6 +24,7 @@ logger = logging.getLogger("rsprox.combat")
 
 def player_death(session, st):
     st.dying_ticks = 0
+    session.varps.set_varbit(varbits.vengeance_rebound, 0)
     cancel(session)
     from engine.game.movement import clear_route
     clear_route(session)

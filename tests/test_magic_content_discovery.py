@@ -1,11 +1,16 @@
 from collections import deque
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.character_repository import CharacterRepository
+from api.account.loader.account_loader import AccountLoader
+from api.account.saver.account_saving_service import AccountSavingService
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.combat.combat_commons.types import CombatState
+from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.spells_runes.magic_rune_repos import init_rune_repositories
@@ -25,6 +30,7 @@ from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
@@ -109,7 +115,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
         store = VarbitStore()
         store.defs.update({
-            VARBIT_SPELLBOOK: (439, 0, 1), 3923: (638, 12, 12), 5314: (1377, 1, 1),
+            VARBIT_SPELLBOOK: (439, 0, 1), 2450: (439, 6, 6), 2451: (439, 7, 7),
+            12292: (2972, 9, 9), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
         })
         player.varps = PlayerVarps(store)
@@ -671,3 +678,125 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIsNone(caster.combat.target_index)
         self.assertIsNone(caster.magic_task)
         self.assertIsNone(caster.magic_pursuit)
+
+    def vengeance_player(self, index=1):
+        player = self.cure_player(index, severity=0)
+        player.stats[STAT_MAGIC] = [94, xp_for_level(94) * 100]
+        _get_inv(player)[:4] = [(9075, 7), (560, 4), (557, 20), None]
+        return player
+
+    def test_vengeance_expires_without_spending_the_rebound(self):
+        caster = self.vengeance_player()
+        self.cast(caster, 147)
+        self.cast(caster, 147)
+        inv = _get_inv(caster)
+        self.assertEqual(inv[:3], [(9075, 3), (560, 2), (557, 10)])
+        self.assertEqual(caster.combat.action_delay, 103)
+        self.assertEqual(caster.player_info_state.pending_seq, (8316, 0))
+        self.assertEqual(caster.varps.get_varbit(2451), 1)
+        self.server.tick = 149
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varbit(2451), 1)
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varbit(2451), 0)
+        self.assertEqual(caster.varps.get_varbit(2450), 1)
+        self.assertEqual(caster.varps.flush_changed(), [encode_varp(439, 66, "")])
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            effect_codecs.player_spot(1, 725, 92, 0, 0),
+            effect_codecs.synth_sound(2907),
+            player_codecs.update_stat(STAT_MAGIC, 94, xp_for_level(94) + 112),
+            encode_varp(439, 194, "")[:2],
+        ])
+
+    def test_vengeance_other_interrupts_and_shares_only_the_casters_cooldown(self):
+        caster = self.vengeance_player()
+        target = self.vengeance_player(2)
+        caster.magic_task = caster.magic_pursuit = caster.interaction = object()
+        caster.combat.target_index = 9
+        self.cast(caster, 146, target)
+        self.cast(caster, 146, target)
+        self.assertIsNone(caster.magic_task)
+        self.assertIsNone(caster.magic_pursuit)
+        self.assertIsNone(caster.interaction)
+        self.assertIsNone(caster.combat.target_index)
+        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
+        self.assertEqual(caster.varps.get_varp(439), 130)
+        self.assertEqual(target.varps.get_varp(439), 66)
+        self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
+            effect_codecs.player_spot(2, 726, 92, 0, 0),
+            effect_codecs.synth_sound(2908),
+            social_codecs.game_message("You have the power of vengeance!"),
+        ])
+        self.server.tick = 149
+        self.cast(caster, 147)
+        self.assertIn(social_codecs.game_message("You need to wait another 1 second to cast a vengeance."),
+                      [c.args for c in caster.packet_writer.send_raw.call_args_list])
+        self.assertEqual(_get_inv(caster)[:3], [(9075, 4), (560, 2), (557, 10)])
+        self.assertEqual(caster.stats[STAT_MAGIC][1], (xp_for_level(94) + 108) * 100)
+        self.server.tick = 150
+        self.cast(caster, 147)
+        self.tick(caster)
+        self.assertEqual(_get_inv(caster)[:3], [None] * 3)
+        self.assertEqual(caster.varps.get_varp(439), 194)
+        self.assertEqual(target.varps.get_varp(439), 66)
+        self.assertEqual(caster.stats[STAT_MAGIC][1], (xp_for_level(94) + 220) * 100)
+
+    def test_vengeance_refusals_spend_nothing(self):
+        for reason in ("delay", "dying", "dead", "defence", "magic", "runes", "book", "slot", "op",
+                       "dying_target", "dead_target", "offline", "self", "plane"):
+            with self.subTest(reason=reason):
+                caster = self.vengeance_player()
+                target = self.vengeance_player(2)
+                if reason == "delay":
+                    delay(caster, 2)
+                elif reason == "dying":
+                    caster.combat.dying_ticks = 0
+                elif reason == "dead":
+                    caster.hp = 0
+                elif reason == "defence":
+                    caster.stats[STAT_DEFENCE][0] = 39
+                elif reason == "magic":
+                    caster.stats[STAT_MAGIC][0] = 93
+                elif reason == "runes":
+                    _get_inv(caster)[2] = (557, 9)
+                elif reason == "book":
+                    caster.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                elif reason == "dying_target":
+                    target.combat.dying_ticks = 0
+                elif reason == "dead_target":
+                    target.hp = 0
+                elif reason == "offline":
+                    target.logged_in = False
+                elif reason == "plane":
+                    target.cur_level += 1
+                before = list(_get_inv(caster))
+                if reason in ("dying_target", "dead_target", "offline", "plane", "self"):
+                    self.cast(caster, 146, caster if reason == "self" else target)
+                else:
+                    self.cast(caster, 147, op=9 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.assertEqual(list(_get_inv(caster)), before)
+                self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(94) * 100)
+                self.assertEqual(caster.combat.action_delay, 0)
+                self.assertEqual(caster.varps.get_varbit(2451), 0)
+                self.assertEqual(target.varps.get_varbit(2450), 0)
+
+    def test_login_clears_saved_vengeance_without_changing_spellbook_or_other_bits(self):
+        caster = self.vengeance_player()
+        caster.varps.set_varp(439, 2 | 256)
+        self.cast(caster, 147)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(caster)
+        logout.process()
+        self.assertFalse(self.server._players)
+        restored = self.vengeance_player()
+        AccountLoader(repo).apply_varps(restored, repo.load(caster.username))
+        self.assertEqual(restored.varps.get_varp(439), 2 | 256 | 64 | 128)
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varp(439), 2 | 256)
+        self.cast(restored, 147)
+        self.assertEqual(restored.varps.get_varbit(2450), 1)
+        apply_typeless_hit(restored, restored.hp)
+        self.assertEqual(restored.varps.get_varp(439), 2 | 256 | 128)

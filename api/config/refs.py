@@ -281,6 +281,7 @@ class components:
     magic_spellbook_cure_me                           = Comp( 218,  118, "magic_spellbook:cure_me")
     magic_spellbook_cure_group                        = Comp( 218,  122, "magic_spellbook:cure_group")
     magic_spellbook_dream                             = Comp( 218,  130, "magic_spellbook:dream")
+    magic_spellbook_vengeance                         = Comp( 218,  147, "magic_spellbook:vengeance")
     magic_spellbook_heal_group                        = Comp( 218,  148, "magic_spellbook:heal_group")
     magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
@@ -1427,6 +1428,7 @@ class varbits:
     toa_client_raid_level = 14380
     toa_preset_selected = 14541
     tob_lobby_well_contents = 6455
+    vengeance_rebound = 2450
     vengeance_timelimit = 2451
 
     bounty_task_item_counter_1 = 14662

@@ -161,7 +161,7 @@ class MagicPlugin(PluginScript):
 
         production_task.register("magic_task")
         bus.subscribe_unbound("player_tick", self._player_tick)
-        bus.subscribe_unbound("session_engine_login", self._reset_vile_vigour)
+        bus.subscribe_unbound("session_engine_login", self._reset_spell_timers)
 
     @staticmethod
     def _resolve(registry, by_sym, sym):
@@ -866,7 +866,7 @@ class MagicPlugin(PluginScript):
         self._tick_imbue(session)
         self._tick_dream(session)
         self._tick_spellbook_swap(session)
-        self._tick_arceuus_timers(session)
+        self._tick_spell_timers(session)
 
     def _tick_imbue(self, session):
         until = getattr(session, "magic_imbue_until", 0)
@@ -1922,7 +1922,7 @@ class MagicPlugin(PluginScript):
                 count += 1
 
         for sym, handler in (
-            ("93_vengeance_other", self._cast_veng_other),
+            ("93_vengeance_other", self._cast_vengeance),
             ("68_cure_other", self._cast_cure),
             ("92_heal_other", self._cast_heal),
             ("91_energy_transfer", self._cast_energy_transfer),
@@ -1971,71 +1971,6 @@ class MagicPlugin(PluginScript):
 
         logger.info("magic: %s lunar utility spells registered", count)
 
-    # ── Vengeance (self) ──────────────────────────────────────────
-
-    def _cast_vengeance(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ld = lunar_defs
-        if not self._check_lunar_def(session):
-            return
-        veng_until = getattr(session, "vengeance_cooldown", 0)
-        if veng_until > tick:
-            remaining = max(1, int((veng_until - tick) * 0.6))
-            s = "" if remaining == 1 else "s"
-            mes(session, f"You need to wait another {remaining} "
-                         f"second{s} to cast a vengeance.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        session.vengeance_active = True
-        session.vengeance_cooldown = tick + ld.VENG_COOLDOWN_TICKS
-        session.varps.set_varbit(ld.VENG_COOLDOWN_VARBIT, 1)
-        _play_player_anim(session, st, ld.VENG_ANIM, prio=0)
-        _send_player_spotanim(session, ld.VENG_GFX,
-                              height=ld.VENG_GFX_HEIGHT)
-        _synth_sound(session, ld.VENG_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
-
-    # ── Vengeance Other (player_t) ────────────────────────────────
-
-    def _cast_veng_other(self, session, target, spell):
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ld = lunar_defs
-        if not self._check_lunar_def(session):
-            return
-        veng_until = getattr(session, "vengeance_cooldown", 0)
-        if veng_until > tick:
-            remaining = max(1, int((veng_until - tick) * 0.6))
-            s = "" if remaining == 1 else "s"
-            mes(session, f"You need to wait another {remaining} "
-                         f"second{s} to cast a vengeance.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        target.vengeance_active = True
-        session.vengeance_cooldown = tick + ld.VENG_COOLDOWN_TICKS
-        session.varps.set_varbit(ld.VENG_COOLDOWN_VARBIT, 1)
-        _play_player_anim(session, st, ld.VENG_OTHER_ANIM, prio=0)
-        _send_player_spotanim(target, ld.VENG_OTHER_GFX,
-                              height=ld.VENG_OTHER_GFX_HEIGHT)
-        _synth_sound(target, ld.VENG_OTHER_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(target, "You have the power of vengeance!")
-        st.action_delay = tick + 5
-
     def _can_cast_lunar_aid(self, session, op, target):
         if op != 1 or session.combat.action_delay > self.server.tick or is_delayed(session):
             return False
@@ -2053,6 +1988,40 @@ class MagicPlugin(PluginScript):
         production_task.cancel_others(session)
         cancel(session)
         return self.runes.attempt_cast(session, spell).is_success
+
+    def _cast_vengeance(self, session, spell, op=1, *, target=None):
+        if not self._can_cast_lunar_aid(session, op, target):
+            return
+        tick = self.server.tick
+        cooldown = refs.varbits.vengeance_timelimit
+        deadline = getattr(session, "spell_cooldowns", {}).get(cooldown, 0)
+        if deadline > tick:
+            seconds = max(1, int((deadline - tick) * 0.6))
+            unit = "second" if seconds == 1 else "seconds"
+            mes(session, f"You need to wait another {seconds} {unit} to cast a vengeance.")
+            return
+        if not self._begin_lunar_aid(session, spell):
+            return
+
+        recipient = session if target is None else target
+        recipient.varps.set_varbit(refs.varbits.vengeance_rebound, 1)
+        session.varps.set_varbit(cooldown, 1)
+        self._schedule_varbit_clear(session, cooldown, lunar_defs.VENGEANCE_COOLDOWN_TICKS)
+        if target is None:
+            animation = lunar_defs.VENGEANCE_ANIM
+            graphic = lunar_defs.VENGEANCE_GFX
+            sound = lunar_defs.VENGEANCE_SOUND
+        else:
+            animation = lunar_defs.VENGEANCE_OTHER_ANIM
+            graphic = lunar_defs.VENGEANCE_OTHER_GFX
+            sound = lunar_defs.VENGEANCE_OTHER_SOUND
+        _play_player_anim(session, session.combat, animation, prio=0)
+        _send_player_spotanim(recipient, graphic, height=lunar_defs.VENGEANCE_GFX_HEIGHT)
+        _synth_sound(recipient, sound)
+        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+        if target is not None:
+            mes(target, "You have the power of vengeance!")
+        session.combat.action_delay = tick + (3 if target is None else 5)
 
     def _cast_cure(self, session, spell, op=1, *, target=None, group=False):
         if not self._can_cast_lunar_aid(session, op, target):
@@ -2605,9 +2574,6 @@ class MagicPlugin(PluginScript):
         from api.stats.stats import STAT_HERBLORE
         _add_xp(session, STAT_HERBLORE, int(round(herb_xp * 100)))
 
-    def _reset_vile_vigour(self, session, **_):
-        session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
-
     def _cast_vile_vigour(self, session, spell, op):
         combat = session.combat
         tick = self.server.tick
@@ -2808,25 +2774,26 @@ class MagicPlugin(PluginScript):
                      "restored.</col>")
         st.action_delay = tick + 3
 
-    # ── Varbit cooldown scheduler ─────────────────────────────────
+    def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
+        session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)
+        session.varps.set_varbit(refs.varbits.vengeance_rebound, 0)
 
     def _schedule_varbit_clear(self, session, varbit_id, ticks):
-        clears = getattr(session, "_varbit_clears", None)
-        if clears is None:
-            session._varbit_clears = {}
-            clears = session._varbit_clears
-        clears[varbit_id] = self.server.tick + ticks
+        if not hasattr(session, "spell_cooldowns"):
+            session.spell_cooldowns = {}
+        session.spell_cooldowns[varbit_id] = self.server.tick + ticks
 
-    def _tick_arceuus_timers(self, session):
+    def _tick_spell_timers(self, session):
         tick = self.server.tick
         ad = arceuus_defs
 
-        clears = getattr(session, "_varbit_clears", None)
-        if clears:
-            expired = [vb for vb, t in clears.items() if tick >= t]
-            for vb in expired:
-                session.varps.set_varbit(vb, 0)
-                del clears[vb]
+        cooldowns = getattr(session, "spell_cooldowns", None)
+        if cooldowns:
+            for varbit, deadline in list(cooldowns.items()):
+                if tick >= deadline:
+                    session.varps.set_varbit(varbit, 0)
+                    del cooldowns[varbit]
 
         # ── degrime delayed finish ────────────────────────────────
         pending = getattr(session, "degrime_pending", 0)

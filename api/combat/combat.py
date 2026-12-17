@@ -182,6 +182,7 @@ class CombatSystem:
 
     def __init__(self, server):
         self.server = server
+        self.offline_combat = CombatState()
         self.npc_toxins = NpcToxins()
         self.burns = NpcBurns()
         self.defs = server.entity_defs
@@ -354,6 +355,9 @@ class CombatSystem:
             self.burns.process(self.server, self.npc_combat, self.seq_durations, sessions, tick)
         except Exception:
             logger.exception("NPC burn phase failed")
+
+        if self.offline_combat.deaths:
+            process_deaths(self.server, self.npc_combat, None, self.offline_combat)
 
         ready = []
         for session in sessions:

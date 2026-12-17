@@ -159,6 +159,7 @@ class PlayerStatsTests(unittest.TestCase):
         player = self.player
         player.combat = CombatState()
         player.hp = 2
+        player.varps = Mock()
         player.stats[STAT_PRAYER] = [2, xp_for_level(45) * 100 + 90]
         raid = Mock(id=1)
         traps = ToaInstanceScript()
@@ -252,20 +253,26 @@ class PlayerStatsTests(unittest.TestCase):
         self.player.hp, self.player.max_hp = 10, 80
         self.player.worn = [None] * 14
         store = VarbitStore()
-        store.defs = {4103: (375, 0, 0), 4111: (83, 7, 7), 4118: (83, 14, 14), 4120: (83, 16, 16)}
+        store.defs = {
+            2450: (439, 6, 6), 4103: (375, 0, 0), 4111: (83, 7, 7),
+            4118: (83, 14, 14), 4120: (83, 16, 16),
+        }
         self.player.varps = PlayerVarps(store)
         self.player.varps.set_varbit(4111, 1)
         self.player.varps.set_varbit(4120, 1)
         self.player.varps.set_varbit(4103, 1)
         self.player.regen_clock = 1
         server = Mock()
-        server.npc_world.get.return_value = Mock(dead=False, hp=10)
+        npc = Mock(dead=False, hp=10, max_hp=10, hitsplats=[])
+        server.npc_world.get.return_value = npc
         server.combat_system.npc_combat.file_cards = {}
-        self.player.vengeance_active = True
+        server.combat_system.npc_combat.get.return_value.defend_sound = None
+        self.player.varps.set_varbit(2450, 1)
         state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
         apply_incoming_hits(server, self.player, state, 10)
-        self.assertEqual(server.npc_world.get.return_value.hp, 7)
-        self.assertFalse(self.player.vengeance_active)
+        self.assertEqual(npc.hp, 7)
+        self.assertEqual(npc.hitsplats, [(16, 3, 0)])
+        self.assertEqual(self.player.varps.get_varbit(2450), 0)
         self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list[1:]], [
             player_codecs.update_stat(STAT_HITPOINTS, 6, 1154),
             social_codecs.game_message("Taste vengeance!"),

@@ -4,9 +4,10 @@ import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from api.combat.combat import CombatSystem
+from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.mechanics.toxins.npc_poison import NpcToxins
 from api.combat.combat_commons.types import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, PendingHit,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, IncomingHit, PendingHit,
 )
 from api.player_output.output import _play_npc_anim, _play_player_anim
 from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS
@@ -16,6 +17,7 @@ from api.mechanics.toxins.npc_burns import NpcBurns
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
 from engine.game.proj_types import PROJ_ARROW, proj_end_time, proj_hit_delay
+from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game_cycle import GameCycle
 from engine.process.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
@@ -39,6 +41,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.bus = EventBus()
         self.combat = CombatSystem.__new__(CombatSystem)
+        self.combat.offline_combat = CombatState()
         self.combat.npc_toxins = NpcToxins()
         self.combat.burns = NpcBurns()
         self.combat.server = SimpleNamespace(
@@ -156,6 +159,64 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.npc_world.get(1), self.npc)
         await self.cycle.run_cycle()
         self.assertIsNone(self.npc_world.get(1))
+
+    def prepare_vengeance(self):
+        self.npc.action_delay = 110
+        store = VarbitStore()
+        store.defs.update({2450: (439, 6, 6), 2451: (439, 7, 7), 4118: (83, 14, 14)})
+        self.player.varps = PlayerVarps(store)
+        self.player.varps.set_varp(439, 194)
+
+    async def test_vengeance_survives_blocked_hits_but_one_damage_consumes_it_without_reflection(self):
+        self.prepare_vengeance()
+        self.player.varps.set_varbit(4118, 1)
+        self.player.combat.incoming_hits = [
+            IncomingHit(1, 5, 100), IncomingHit(1, 1, 101), IncomingHit(1, 4, 101),
+        ]
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.varps.get_varbit(2450), 1)
+        self.player.varps.set_varbit(4118, 0)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 25)
+        self.assertEqual(self.npc.hp, 10)
+        self.assertEqual(self.player.varps.get_varp(439), 130)
+
+    async def reflect_lethal_hit(self):
+        self.prepare_vengeance()
+        self.npc.hp = 2
+        self.player.combat.incoming_hits = [
+            IncomingHit(1, 0, 100), IncomingHit(1, 4, 101), IncomingHit(1, 4, 101),
+        ]
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.varps.get_varbit(2450), 1)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 26)
+        self.assertEqual(self.npc.hp, 0)
+        self.assertTrue(self.npc.dead)
+        self.assertEqual(self.player.combat.deaths, [[self.npc, 2]])
+        self.assertEqual(self.player.varps.get_varp(439), 130)
+
+    async def test_vengeance_ignores_misses_then_kills_and_despawns_the_attacker(self):
+        await self.reflect_lethal_hit()
+        await self.cycle.run_cycle()
+        await self.cycle.run_cycle()
+        self.assertIsNone(self.npc_world.get(1))
+
+    async def test_logout_during_reflected_death_finishes_without_a_killer(self):
+        self.combat.autocast_slot_to_child = {}
+        self.combat.server.magic_spell_registry = Mock(combat_spells=lambda: [])
+        PvNCombatScript().startup(self.bus, self.combat.server)
+        death = Mock()
+        self.bus.subscribe_unbound("npc_death", death)
+        await self.reflect_lethal_hit()
+        self.player.logged_in = False
+        self.bus.publish_unbound("session_logout", session=self.player, players=self.players)
+        self.players.clear()
+        await self.cycle.run_cycle()
+        self.assertIs(self.npc_world.get(1), self.npc)
+        await self.cycle.run_cycle()
+        self.assertIsNone(self.npc_world.get(1))
+        death.assert_called_once_with(npc=self.npc, killer_session=None)
 
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110

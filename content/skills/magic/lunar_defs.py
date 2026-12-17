@@ -339,18 +339,14 @@ DREAM_GFX = 277                 # troll_zeds (zzz bubbles)
 DREAM_GFX_CYCLE = 4             # ticks between gfx plays
 DREAM_HEAL_INTERVAL = 34        # ticks between 1-HP heals
 
-VENG_ANIM = 8316            # vengeance_spell_anim_nostalling
-VENG_GFX = 725              # quest_lunar_spellbook_vengeance_spot_anim
-VENG_GFX_HEIGHT = 92
-VENG_SOUND = 2907
-VENG_COOLDOWN_VARBIT = refs.varbits.vengeance_timelimit # vengeance_timelimit
-VENG_COOLDOWN_TICKS = 50    # 30 seconds
-
-# ── Vengeance Other ───────────────────────────────────────────────
-VENG_OTHER_ANIM = 4411      # quest_lunar_pushing_magic_animation
-VENG_OTHER_GFX = 726        # quest_lunar_spellbook_vengeance_other
-VENG_OTHER_GFX_HEIGHT = 92
-VENG_OTHER_SOUND = 2908
+VENGEANCE_COOLDOWN_TICKS = 50
+VENGEANCE_GFX_HEIGHT = 92
+VENGEANCE_ANIM = 8316
+VENGEANCE_GFX = 725
+VENGEANCE_SOUND = 2907
+VENGEANCE_OTHER_ANIM = 4411
+VENGEANCE_OTHER_GFX = 726
+VENGEANCE_OTHER_SOUND = 2908
 
 CURE_ANIM = 4411
 CURE_GFX_HEIGHT = 92

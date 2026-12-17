@@ -1,48 +1,32 @@
-"""Default player-vs-NPC combat dispatch (OpenRune PvNCombatScript.kt).
-
-Retains the existing op1-5 attack coverage and per-component spell bindings.
-"""
-
 import logging
 
-
-from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_npc_generic, on_op_npc_t_id
+from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.combat")
 
 
 class PvNCombatScript(PluginScript):
     def startup(self, bus, server):
+        from api.combat.combat_scripts.combat_nvp import disengage_on_logout
         from api.combat.combat_scripts.combat_pvn import (
             handle_attack_click, handle_cast_click)
 
         combat = server.combat_system
         npc_combat = combat.npc_combat
 
-        # ── logout cleanup (session_logout) ────────────────────────
-        # Was a hardcoded call (+ npc_world constructor param) in
-        # PlayerLogoutProcess; the combat domain now hooks the
-        # lifecycle event from its own plugin. Fires after the save,
-        # before slot cleanup — session.combat/player_index intact,
-        # same contract as the old call site.
-        def combat_logout(session, players, **_):
-            from api.combat.combat_scripts.combat_nvp import (
-                disengage_on_logout)
-            npc_world = getattr(server, "npc_world", None)
-            if npc_world is not None:
-                disengage_on_logout(npc_world, session)
+        def combat_logout(session, **_):
+            world = server.npc_world
+            disengage_on_logout(world, session)
+            state = getattr(session, "combat", None)
+            if state and state.deaths:
+                for npc, ticks in state.deaths:
+                    if world.get(npc.index) is npc:
+                        combat.offline_combat.deaths.append([npc, ticks])
+                state.deaths.clear()
 
         bus.subscribe_unbound("session_logout", combat_logout)
 
-        # ── OPNPC "Attack" ──────────────────────────────────────────
-        # OpenRune PvNCombatScript.kt: onDefaultOpNpc2 (op2 only);
-        # ops 1-5 here per the op-coverage note in the module docstring.
-        # Replaces: register_generic("npc", "attack", attack_npc)
-        #
-        # handle_attack_click now absorbs attack_loop: it fires each
-        # tick via the interaction processor and needs the equipment
-        # context for mode detection and swing dispatch.
         _equip = combat.equipment
         _ac_map = combat.autocast_slot_to_child
         _seq = combat.seq_durations

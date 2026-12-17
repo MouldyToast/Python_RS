@@ -131,7 +131,7 @@ class CombatBootTests(unittest.TestCase):
         self.assertEqual((self.values[300], self.values[12411], self.values[12138]), (950, 0, 1))
         self.end_gfx.assert_called_once_with(self.hero, 1855)
         self.server.tick = 200
-        self.magic._tick_arceuus_timers(self.hero)
+        self.magic._tick_spell_timers(self.hero)
         self.assertEqual(self.values[12138], 0)
         self.assertEqual(magic.mes.call_count, 1)
         self.ground.spawn_and_send.assert_not_called()
@@ -158,6 +158,6 @@ class CombatBootTests(unittest.TestCase):
         self.cast()
         self.server.tick = 200
         self.kill()
-        self.magic._tick_arceuus_timers(self.hero)
+        self.magic._tick_spell_timers(self.hero)
         self.assertEqual((self.values[300], self.values[12411], self.values[12138]), (800, 0, 0))
         magic._synth_sound.assert_called_with(self.hero, 5056)

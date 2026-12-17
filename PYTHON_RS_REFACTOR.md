@@ -9,8 +9,8 @@ or a central registration list.
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
-cures and healing transfers are complete. Next, check Vengeance and
-Vengeance Other.
+cures, healing transfers, Vengeance and Vengeance Other are complete.
+Next, check Magic Imbue.
 
 ## Scope and references
 
@@ -707,18 +707,74 @@ allocations with one-point rounds and rechecked keyed registrations.
 Python and JavaScript regressions passed without skips. No manual run.
 Browser selection of another player remains separate.
 
-### Next task · Vengeance and Vengeance Other
+### Complete · Vengeance and Vengeance Other
 
-1. Trace 218:147 and 218:146 through registration, input, combat hits,
-   cooldown and login. Check the pin, cache 2796 and the saved varps.
-   Both casts set varbit 2451. Reproduce whether expiry and reconnect
-   leave its indicator active after the caster's deadline has passed.
-2. Consolidate the two casts in place. Keep the cooldown on the caster
-   and the active effect on the recipient. Reuse existing checks and
-   cancellation. Preserve costs, messages, effects and damage rules.
-3. Verify self and other casts, refusals, duplicate input, one payment,
-   expiry, death and logout. Exercise the next qualifying hit and the
-   browser self-cast. Keep player-target selection separate.
+- [MagicPlugin](content/skills/magic/magic.py) binds both spell symbols
+  to `_cast_vengeance`. IF_BUTTONX op 1 on 218:147 casts on the player.
+  OPPLAYERT on 218:146 supplies the other player. Both reuse the Lunar
+  aid checks, cancellation and single payment. A delayed, dead or dying
+  caster and a dead or dying target cannot spend runes. Successful casts
+  interrupt combat, production, interaction and pending spell pursuit.
+- The caster's existing spell timers own the shared 50-tick deadline.
+  Input on the deadline can start a new cooldown before player timers run.
+  Expiry clears only varbit 2451. The recipient owns varbit 2450 until
+  a positive incoming NPC hit or death. Engine login clears both after
+  JSON restore, preserving the other bits of varp 439. Removed the second
+  handler, private cooldown and active flag. No temporary paths remain.
+- [Player hits](api/combat/hit/player_hit_processor.py) consume one
+  rebound after protection, mitigation and the HP cap. Return three
+  quarters rounded down. One damage consumes the effect silently.
+  Positive reflection uses [land_hit](api/combat/hit/npc_hit_processor.py)
+  for encounter rules, hitsplat, headbar, damage credit and NPC death.
+  Direct HP subtraction left zero-HP attackers alive. Logging out during
+  the animation could then strand a pending death. [PvNCombatScript](api/combat/combat_scripts/pvn_combat_script.py)
+  transfers still-present NPCs and their remaining ticks to the world's
+  [CombatSystem](api/combat/combat.py). The normal death processor
+  finishes them without a killer or offline loot. This also covers
+  ordinary pending kills. No player session is retained.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `OpPlayerTHandler`,
+  `PlayerTInteractions`, `VileVigourScript`, `MagicRuneManager`,
+  `StandardNpcHitProcessor` and `NpcDeath`. The pin has no Vengeance
+  script. Python_RS keeps its cast rules, immediate target delivery
+  and damage calculation. The client sees cooldown on both icons.
+
+| Spell | Object | Astral / death / earth | Magic XP | Delay |
+|---|---:|---:|---:|---:|
+| Vengeance | 9136 | 4 / 2 / 10 | 112 | 3 ticks |
+| Vengeance Other | 9135 | 3 / 2 / 10 | 108 | 5 ticks |
+
+**Verification.** Checked cache 2796 hashes, spells, widgets, varp 439
+bits 6 and 7, sequences 8316, 4411 and 4417, spots 725 and 726, model
+16828 and sounds 2907 and 2908. Compared [TSPS 5cd29591](https://github.com/RSPSApp/tsps/tree/5cd295911beb81881eefd3c20a1c3c7acc50b56e)
+`WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+`inboundWorld` and `WidgetTransmitProcessor`. The browser bridge permits
+the mounted, registered static self-cast. Native varp changes reach
+`OsrsClient` and CS2 2614 and 2623. Automated Chromium and a native
+client at (3222, 3218, 0) used seeded runes, levels and incoming hits.
+Both icons changed transparency 0 → 150 → 0 over 50 ticks. A miss
+preserved the effect. Four damage returned three and the NPC respawned.
+Native Vengeance Other restored the browser player's rebound during
+the browser player’s cooldown. A second kill finished and respawned after
+the native client disconnected mid-animation. Verified costs, XP, messages and HP.
+Tests cover repeated input, refusals, interruption, expiry, JSON logout
+and reload, death, Redemption and disconnect during a reflected kill.
+Keyed registrations matched the starting commit. Python and JavaScript
+regressions passed without skips. No manual run. Browser player selection
+and the Animation option remain separate.
+
+### Next task · Magic Imbue
+
+1. Trace object 9124 and 218:133 through discovery, input, the player
+   tick and login. Check cache 2796, OpenRune and actual consumers.
+   Reproduce whether varbit 5438 (varp 439 bits 2–3) survives a reload
+   without its 20-tick deadline. Check the browser's static Cast path.
+2. Reuse the existing spell timers and cancellation where applicable.
+   Remove the separate deadline and tick routine once callers migrate.
+   Preserve costs, effects and expiry timing. Keep combination rune
+   gameplay outside this change.
+3. Verify refusals, duplicate clicks, one payment, interruption, expiry,
+   recast on the boundary and JSON reload alongside Vengeance and
+   spellbook selection. Exercise native input and a browser cast.
 
 ## Remaining order
 

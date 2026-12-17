@@ -15,6 +15,8 @@ from api.combat.combat_formulas.prayer_bonuses import (
     VARBIT_PROTECT_MAGIC, VARBIT_PROTECT_MELEE, VARBIT_PROTECT_MISSILES,
 )
 from api.combat.death.player_death import player_death
+from api.combat.hit.npc_hit_processor import land_hit
+from api.config.refs import varbits
 from api.player_output.output import _msg, _synth_sound
 from api.stats.stats import STAT_HITPOINTS, STAT_PRAYER, base_level, heal_hitpoints, set_current_level
 from api.combat.combat_weapon.special_attack_registry import registry_for
@@ -74,11 +76,12 @@ def apply_incoming_hits(server, session, st, tick):
                      delay=PLAYER_HIT_SOUND_DELAY)
         splat = HITMARK_REGULAR_DAMAGE if damage > 0 else HITMARK_ZERO_DAMAGE
         _apply_damage(session, damage, splat)
-        if damage > 0 and getattr(session, "vengeance_active", False):
-            session.vengeance_active = False
-            reflect = int(damage * 0.75)
-            if reflect > 0:
-                npc.hp = max(0, npc.hp - reflect)
+        if damage > 0 and session.varps.get_varbit(varbits.vengeance_rebound):
+            session.varps.set_varbit(varbits.vengeance_rebound, 0)
+            reflected = damage * 3 // 4
+            if reflected:
+                combat = server.combat_system
+                land_hit(combat.npc_combat, combat.seq_durations, session, st, npc, reflected)
                 _msg(session, "Taste vengeance!")
         if (damage > 0 and 0 < session.hp
                 and session.hp * 10 < session.max_hp
