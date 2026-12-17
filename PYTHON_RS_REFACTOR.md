@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Start the next batch with spell teleport tablets.**
+**Start with the shared teleport API and its engine checks at landing.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -15,14 +15,35 @@ gameplay needs only a content script, definitions and tests.
    Compare callers and implementations for behaviour, ownership, order,
    validation, cancellation and cleanup. Keep Python idiomatic.
    For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
-3. Work through related changes in the same session. For each change,
-   recheck both repositories, reproduce the gap, migrate all callers and
-   remove obsolete code. Run focused tests through the live path before
-   starting the next change.
+3. Start each change with one shared API or engine responsibility. Trace
+   real callers in both repositories, refactor the shared owner in place,
+   migrate every affected content caller and remove obsolete paths in the
+   same change. Run focused gameplay tests, then repeat for related work.
 
-## Active batch · Magic
+## Active batch · Shared teleport validation
 
-### First change · Break a Varrock teleport tablet
+In [FoodTests](tests/test_food.py), put a Strength cape (9750) in slot 2
+and send `client_encoders.if_buttonx(149 << 16, 4, 2, 9750)`. Set
+`player.combat.dying_ticks = 0` and HP to zero, or change a validator to
+deny after departure. After three queue ticks the player still lands at
+(2846, 3541).
+
+[standard_teleport](engine/game/teleport.py) checks only at departure.
+Compare [MagicPlugin](content/skills/magic/magic.py) and the pin's
+`ProtectedAccess.telejump` and `SpellTeleportScript.processQueuedTeleport`.
+Consolidate common eligibility checks. Verify skillcapes, Portal Nexus,
+Zulrah's exit scroll and Magic through their callers. Preserve timing,
+payment, XP and cancellation rules. Test successful arrivals, initial
+and late denial, death and logout. Leave forced movement independent.
+
+Continue while related fixes can be completed and verified together.
+Keep unrelated work separate. Reserve time to review and test the whole
+batch before publishing.
+
+Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
+directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
+
+## Deferred Magic · Spell teleport tablets
 
 **Reproduce through inventory input.** Use the inventory plugin setup from
 `test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers`
@@ -52,23 +73,18 @@ clicks, denial, death and logout on either side of payment. Verify busy
 state and animation cleanup, no double payment and no stale landing.
 Keep the spellbook, Home Teleport and Teleother paths covered.
 
-### Continue the batch
+### Other tablets
 
 Check all eight tablets in the pin (8007–8012, 28790 and 28824),
 including named destination options for Varrock, Camelot and Watchtower.
 Trace the Varrock diary refusal separately. Check both native and browser
 inventory input. Keep new diary or quest systems out of scope.
 
-Continue while related fixes can be completed and verified together.
-Keep unrelated work separate. Reserve time to review and test the whole
-batch before publishing.
-
-Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
-directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
-
 ## What follows
 
-Keep Magic as the focus until it is complete.
+Continue through shared player APIs, actions and interactions, dialogues
+and interfaces. Address engine work alongside each responsibility. Return
+to deferred content features after their shared dependencies are ready.
 
 - **God spell drains remain unresolved.** Components 54–56 land damage
   without a stat effect in [direct spells](content/skills/magic/elemental_spells.py).
@@ -84,9 +100,6 @@ Keep Magic as the focus until it is complete.
   Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
   cards but no matching reset. Keep the grant with boss content. When
   available, claim before splash and bypass resistance and immunity once.
-- **Later order** is player and gameplay API → actions and interactions
-  (fishing and scenery) → dialogues and interfaces → engine cleanup →
-  remaining content. Recheck each against live code before starting.
 - **Other open issues** include cave 3650's entry warning, the missing
   ToA consume gate and Skills script 5035's unsupported opcode 4044.
 
