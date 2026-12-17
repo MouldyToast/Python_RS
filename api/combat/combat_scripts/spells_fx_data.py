@@ -1,15 +1,7 @@
-"""
-spell_fx_data.py — elemental spell data table (20 spells), cast anim
-constants, and tier_max_hit.  Pure data, zero imports from other combat
-modules.
-
-Extracted from combat.py Phase 2a; renamed from combat_magic.py at S4
-when the legacy dispatch (combat_magic_ops) was retired.
-"""
-
 __all__ = [
     "CAST_ANIM_BY_TIER",
     "ELEMENTAL_SPELLS",
+    "GOD_SPELLS",
     "MSG_LOW_MAGIC",
     "MSG_NO_RUNES",
     "SEQ_HUMAN_CASTSTRIKE",
@@ -56,6 +48,12 @@ MSG_LOW_MAGIC = "Your Magic level is not high enough for this spell."
 MSG_NO_RUNES = "You do not have enough %s to cast this spell."
 
 SPELLBOOK_INTERFACE = 218
+
+GOD_SPELLS = {
+    3311: {"impact": 76, "capes": (2412, 21791, 23607, 24248, 29617)},  # Saradomin Strike
+    3309: {"impact": 77, "capes": (2413, 21793, 23603, 24249, 29615)},  # Claws of Guthix
+    3310: {"impact": 78, "capes": (2414, 21795, 23605, 24250, 29613)},  # Flames of Zamorak
+}
 
 # All 20 standard elemental combat spells, keyed by magic_spellbook
 # component child (component.sym 218:N).  Each entry carries:

@@ -1,55 +1,3 @@
-"""
-content/skills/magic/ancient_spells.py — the 16 Ancient Magicks combat spells +
-the 3 standard-book holding spells (Bind / Snare / Entangle).
-
-Follows the content/skills/magic/elemental_spells.py pattern: SpellAttack
-implementations registered into the SpellAttackRegistry at plugin
-startup by obj id (the spells themselves — levels, rune costs,
-components, cast xp — are already loaded from the cache enum chain by
-MagicSpellRegistry at boot; this file only supplies attack behavior).
-
-Fx data verified against osrs-dumps (NOT the handoff table, which was
-wrong in several places):
-  - spotanim.sym: per-spell travel/impact ids. Ancients have NO caster
-    spotanim (anim only). blood/shadow burst+barrage define NO travel
-    graphic in the cache — the real client shows no projectile for
-    those four; hit timing still uses the standard magic envelope.
-  - seq.sym: 1978 zaros_casting (rush + blitz), 1979
-    zaros_vertical_casting (burst + barrage), 710 human_castentangle
-    (all three holding spells).
-  - Sound ids from the OSRS wiki List_of_sound_IDs (Jagex-leaked
-    config names): one shared cast sound per element (smoke_cast 183,
-    shadow_cast 178, blood_cast 106, ice_cast 171) + per-tier impacts.
-
-Mechanics (OSRS wiki, current behavior):
-  - Smoke: poisons on a damaging hit (2 dmg rush/burst, 4 blitz/
-    barrage). NPC poison infrastructure doesn't exist yet — STUBBED.
-  - Shadow: lowers the target's Attack by 10% (rush/burst) or 15%
-    (blitz/barrage) of its BASE level; does not stack — the drain only
-    tops up to the base-minus-percent floor.
-  - Blood: heals the caster 25% of damage dealt (summed across all
-    AoE targets for burst/barrage).
-  - Ice: freezes 8/16/24/32 ticks (rush/burst/blitz/barrage).
-  - Burst/barrage hit every attackable NPC whose footprint overlaps
-    the 3x3 area centred on the primary target (max 9 targets), each
-    with an INDEPENDENT accuracy + damage roll — multiway areas only.
-  - Bind/Snare/Entangle: hold 8/16/24 ticks AND deal up to 2/3/5
-    damage on a successful hit (post-2015 behavior). Casting on an
-    already-held (or immunity-window) target is refused before any
-    runes are consumed: "Your target is already held by a magical
-    force."
-  - Re-hold rule for everything: freeze_npc() no-ops while the target
-    is frozen or inside the 5-tick post-freeze immunity window.
-
-Landing-time effects (on_land sitting): every on-hit effect in this
-file fires via PendingHit.on_land when the hit LANDS
-(apply_pending_hits), not at cast time — freeze/drain/heal start the
-tick the impact graphic shows, use the APPLIED damage, and never fire
-on fizzled hits (target died first). The older DWH/SGS/BGS spec
-handlers still apply their effects at swing time; migrating them is a
-one-line on_land= change each, left for a later sitting.
-"""
-
 __all__ = [
     "ANCIENT_SPELLS",
     "AncientSpellAttack",
@@ -74,10 +22,7 @@ from engine.game.npc_world import (
     drain_npc_level, freeze_npc, is_npc_freeze_immune, is_npc_frozen,
     npc_effective_level,
 )
-from engine.game.proj_types import (
-    PROJ_MAGIC_SPELL, SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT,
-    proj_end_time, proj_hit_delay,
-)
+from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -101,17 +46,7 @@ _AOE_MAX_TARGETS = 9        # burst/barrage cap, primary included
 _BIND_CAST_SPOT = 177
 _BIND_TRAVEL = 178
 
-# ── Ancient Magicks data ───────────────────────────────────────────────
-# obj      — spell dummy obj id (obj.sym; verified 4629-4651)
-# max_hit  — base max hit (wiki, pre-modifier)
-# aoe      — burst/barrage 3x3 (also selects the cast anim)
-# travel   — projectile spotanim, or None (no projectile in the cache)
-# impact   — target spotanim (rendered at height 0)
-# cast/hit — synth ids (wiki config names; hit sound primary-only)
-# effect   — ("freeze", ticks) / ("poison", dmg) / ("heal", pct) /
-#            ("attack_drain", pct)
 ANCIENT_SPELLS = {
-    # ── Smoke (poison on damaging hit — STUB until npc poison) ─────
     "50_smoke_rush":    {"obj": 4629, "max_hit": 13, "aoe": False,
                          "travel": 384, "impact": 385,
                          "cast": 183, "hit": 185,
@@ -129,8 +64,6 @@ ANCIENT_SPELLS = {
                          "cast": 183, "hit": 180,
                          "effect": ("poison", 4)},
 
-    # ── Shadow (non-stacking Attack drain; burst/barrage have no
-    #    projectile in the cache) ───────────────────────────────────
     "52_shadow_rush":    {"obj": 4630, "max_hit": 14, "aoe": False,
                           "travel": 378, "impact": 379,
                           "cast": 178, "hit": 179,
@@ -148,8 +81,6 @@ ANCIENT_SPELLS = {
                           "cast": 178, "hit": 175,
                           "effect": ("attack_drain", 15)},
 
-    # ── Blood (heal 25% of damage dealt; burst/barrage have no
-    #    projectile in the cache) ───────────────────────────────────
     "56_blood_rush":    {"obj": 4632, "max_hit": 15, "aoe": False,
                          "travel": 372, "impact": 373,
                          "cast": 106, "hit": 110,
@@ -167,7 +98,6 @@ ANCIENT_SPELLS = {
                          "cast": 106, "hit": 102,
                          "effect": ("heal", 25)},
 
-    # ── Ice (freeze on damaging hit) ───────────────────────────────
     "58_ice_rush":    {"obj": 4633, "max_hit": 16, "aoe": False,
                        "travel": 360, "impact": 361,
                        "cast": 171, "hit": 173,
@@ -203,26 +133,7 @@ BIND_SPELLS = {
 MSG_ALREADY_HELD = "Your target is already held by a magical force."
 
 
-def _proj_delays(session, target):
-    """(client_delay, hit_delay) for the standard magic-spell
-    projectile envelope WITHOUT sending a projectile — the same
-    distance math as SpellAttackManager.spawn_projectile, used by the
-    four projectile-less blood/shadow burst+barrage spells so their
-    hits land on the same clock as the rest of the book."""
-    size = target.size
-    nx = min(max(session.cur_x, target.cur_x), target.cur_x + size - 1)
-    nz = min(max(session.cur_z, target.cur_z), target.cur_z + size - 1)
-    dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
-    client_delay = proj_end_time(PROJ_MAGIC_SPELL, dist)
-    return client_delay, proj_hit_delay(client_delay)
-
-
 class AncientSpellAttack(SpellAttack):
-    """One Ancient Magicks spell's attack behavior. Same choreography
-    as ElementalSpellAttack plus: no caster spotanim, optional
-    projectile, 3x3 AoE with independent per-target rolls, and an
-    on-hit effect (freeze / drain / heal / poison-stub)."""
-
     def cast_presentation(self, session, weapon):
         return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
 
@@ -243,28 +154,19 @@ class AncientSpellAttack(SpellAttack):
         self.effect_arg = effect_arg
 
     def attack(self, session, target, attack, tick=0):
-        return self._cast(session, target, attack, tick)
-
-    def _cast(self, session, target, attack, tick):
         manager = self.manager
         st = session.combat
 
         cast_result = manager.attempt_cast(session, attack, target, tick)
         if cast_result.is_failure:
-            # Combat already stopped inside attempt_cast.
             return False
 
         cast_anim, _ = self.cast_presentation(session, attack.weapon)
         _play_player_anim(session, st, cast_anim, ANIM_PRIO_ATTACK)
-        # No caster spotanim — verified: ancients show the anim only.
         if self.cast_sound is not None:
             _synth_sound(session, self.cast_sound)
 
-        if self.travel is not None:
-            client_delay, hit_delay = manager.spawn_projectile(
-                session, target, self.travel)
-        else:
-            client_delay, hit_delay = _proj_delays(session, target)
+        client_delay, hit_delay = manager.spawn_projectile(session, target, self.travel)
 
         targets = [target]
         if self.aoe and self._in_multiway(session):

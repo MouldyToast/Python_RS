@@ -1,56 +1,3 @@
-"""
-combat_attributes.py — NPC, spell/staff, and ranged combat attribute
-enums and collectors (Merge 5 of the combat file consolidation;
-formerly combat_npc_attributes.py + combat_spell_attributes.py +
-combat_ranged_attributes.py, Phase 6 of the magic port).
-
-Mirrors OpenRune api/combat/combat-formulas
-attributes/{CombatNpcAttributes, CombatSpellAttributes,
-CombatStaffAttributes, CombatRangedAttributes}.kt and
-attributes/collector/{CombatNpcAttributeCollector,
-CombatMagicAttributeCollector, CombatRangedAttributeCollector}.kt.
-
-Adaptation notes (engine differences, per the porting conventions):
-- Collectors return a plain set of enum members (Kotlin EnumSet);
-  ``X in attributes`` reads identically at every consumer.
-- ``random`` is an explicit parameter like the Kotlin — pass Python's
-  ``random`` module; tests inject a seeded/fake one.
-  GameRandom.randomBoolean(n) == ``random.randrange(n) == 0``.
-- NPC collect() takes the NPC's cache EntityDef (dump.npc) — the
-  Kotlin NpcServerType. Callers resolve it via npc.defn (set at spawn)
-  or entity_defs.npcs.get(type_id); None is tolerated (no attributes
-  beyond hp/slayer collect).
-- Most trigger params are OpenRune server overlays absent from
-  vanilla dump.npc (ids >= 65392 below); EntityDef.param_int reads 0
-  for absent params so those attributes simply never collect until the
-  defs are augmented — full-port-costs-nothing rule. Vanilla params
-  that DO carry cache data: draconic=190 (the param_190=1 dragonfire
-  flag), golem=1178, kalphite=1353.
-- elemental_weakness_type uses param-or-None (Kotlin paramOrNull):
-  weakness ids start at wind=0, so an absent param must NOT read as a
-  wind weakness.
-- slayer_task: rsprox has no slayer state; callers pass False (the
-  isSlayerTask helper in pvn_magic_accuracy is stubbed accordingly).
-- Wilderness attribute: OpenRune carries a TODO for the area check
-  too — omitted here, enum member kept for the formulas that read it.
-- rsprox has no skull-icon system: the ForinthrySurge trigger
-  (isForinthrySurgeSkull) can never collect — stubbed False with the
-  check left in place for when skulls land.
-- Prayer/buff varbits are vanilla ids from osrs-dumps varbit.sym; an
-  unset varbit reads 0 through session.varps.get_varbit, so absent
-  systems (Mark of Darkness, Charge) simply never collect —
-  full-port-costs-nothing rule.
-- Spell classification reuses the MagicSpellChecks port living in
-  combat_commons (is_wind_spell etc., keyed by MagicSpell.obj).
-- Chinchompa fuse detection requires the weapon's cache category;
-  rsprox carries ``weapon_fx.category`` which is "Chinchompas" for all
-  three chin variants — matching OpenRune's
-  ``isCategoryType("category.chinchompa")``.
-- CorpBaneWeapon: omitted from the ranged collector for now — no corp
-  content; enum member kept for the max-hit operations (the
-  modifyPostSpec Corp reduction reads its absence).
-"""
-
 __all__ = [
     "CombatMagicAttributeCollector",
     "CombatNpcAttributeCollector",
@@ -63,14 +10,15 @@ __all__ = [
 
 from enum import Enum, auto
 
+from api.combat.combat_scripts.spells_fx_data import GOD_SPELLS
 from api.combat.combat_weapon.combat_equipment import (
-    WEARPOS_FRONT, WEARPOS_HANDS, WEARPOS_HAT, WEARPOS_LEFTHAND,
+    WEARPOS_BACK, WEARPOS_FRONT, WEARPOS_HANDS, WEARPOS_HAT, WEARPOS_LEFTHAND,
     WEARPOS_LEGS, WEARPOS_RIGHTHAND, WEARPOS_RING, WEARPOS_TORSO,
 )
 from api.combat.combat_commons import (
     Spellbook,
     is_bind_spell, is_bolt_spell, is_demonbane_spell, is_earth_spell,
-    is_fire_spell, is_god_spell, is_water_spell, is_wind_spell,
+    is_fire_spell, is_water_spell, is_wind_spell,
 )
 from api.player.worn.equipment_checks import (
     is_ahrim_set, is_crystal_body, is_crystal_bow, is_crystal_helm,
@@ -327,20 +275,13 @@ _TOME_OF_WATER = 25574          # tome_of_water
 _TOME_OF_EARTH = 30064          # tome_of_earth
 _TOME_OF_FIRE = 20714           # tome_of_fire
 
-# Buff varbits (osrs-dumps symbols/varbit.sym — vanilla):
 _VARBIT_MARK_OF_DARKNESS = 12406    # buff_mark_of_darkness_disabled
-_VARBIT_CHARGE_SPELL = 12356        # buff_charge_spell_disabled
 
 
 class CombatMagicAttributeCollector:
-    """CombatMagicAttributeCollector.kt. `equipment` = EquipmentDefs
-    (for the imbued-black-mask item params); gear identity checks read
-    session.worn directly."""
-
     def __init__(self, equipment):
         self.equipment = equipment
 
-    # -- spellCollect -------------------------------------------------------
     def spell_collect(self, session, spell_obj, spellbook, used_sunfire,
                       random):
         attributes = set()
@@ -390,8 +331,9 @@ class CombatMagicAttributeCollector:
         if is_bolt_spell(spell_obj):
             attributes.add(CombatSpellAttributes.BoltSpell)
 
-        charge_buff_cooldown = session.varps.get_varbit(_VARBIT_CHARGE_SPELL)
-        if is_god_spell(spell_obj) and charge_buff_cooldown > 0:
+        god_spell = GOD_SPELLS.get(spell_obj)
+        if (god_spell and session.combat.charge_until
+                and _item_id(session.worn[WEARPOS_BACK]) in god_spell["capes"]):
             attributes.add(CombatSpellAttributes.ChargeSpell)
 
         if is_demonbane_spell(spell_obj):

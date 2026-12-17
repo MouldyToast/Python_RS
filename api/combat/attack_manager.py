@@ -1,50 +1,3 @@
-"""
-attack_manager.py — the toolkit spell and weapon attack
-implementations call into (Merge 4 of the combat file consolidation;
-formerly api/combat/combat_manager/spell_attack_manager.py +
-api/weapons/weapon_attack_manager.py, Phases 4b/4d of the magic port).
-
-SpellAttackManager mirrors OpenRune api/spells/attack/
-SpellAttackManager.kt plus the magic-relevant PlayerAttackManager
-methods it delegates to (queueMagicHit / queueSplashHit /
-playMagicHitFx / playMagicSplashFx / spawnProjectile / giveCombatXp
-Spell variant / continueCombatIfAutocast). Since rsprox-py has no
-separate PlayerAttackManager, those helpers are implemented here
-directly on combat_core primitives (PendingHit queue,
-spotanim/synth/proj senders, XP helpers) — the manager surface is what
-plugins call in OpenRune, so ports of SpellAttackMap content stay
-mechanical.
-
-WeaponAttackManager mirrors the magic-relevant surface of OpenRune
-api/weapons/WeaponAttackManager.kt: rollStaffSplash / rollStaffAccuracy
-/ rollStaffMaxHit / calculateStaffMaxHit / queueMagicHit /
-queueSplashHit / playMagicHitFx / playSplashFx / spawnProjectile /
-setNextAttackDelay / continueCombat / stopCombat / giveCombatXp (Staff
-variant). Melee/Ranged wrappers land when special weapons need them.
-Its hit queueing and fx delegate to SpellAttackManager's
-implementations — in OpenRune both managers delegate to the same
-PlayerAttackManager methods, so sharing one implementation preserves
-parity.
-
-Phase 6: the accuracy/max-hit entry points delegate to the
-PvNMagicAccuracy/PvNMagicMaxHit formula services (constructed at boot,
-injected via the constructors) — full attribute collection, sunfire
-min-hit, spellbook modifiers, MagicAttackStyle bonus, staff attribute
-collection, and the Tumeken damage multiplier included. When the
-services are unavailable (accuracy/max_hit None) the pre-Phase-6
-INTERIM rolls remain as the fallback (player_magic_attack_roll /
-npc_magic_defence_roll / hit_chance).
-
-Notable OpenRune quirk preserved: rollStaffMaxHit rolls 1..maxHit —
-powered staves never roll a 0 on a successful accuracy roll (unlike
-spells, which roll 0..max).
-
-PvN only: `target` is an NPC. Player-target overloads land with PvP.
-
-Attached to server.spell_attack_manager / server.weapon_attack_manager
-during boot.
-"""
-
 __all__ = [
     "MAGIC_SPELL_ATTACK_RATE",
     "MAGIC_STAFF_ATTACK_RATE",
@@ -52,7 +5,6 @@ __all__ = [
     "WeaponAttackManager",
 ]
 
-import logging
 import random
 
 from api.combat.combat_commons import (
@@ -66,28 +18,16 @@ from api.stats.stats import (
     STAT_MAGIC, _add_xp, add_magic_defensive_xp, add_magic_xp,
 )
 from engine.game.proj_types import (
-    ProjAnim,
+    ProjAnim, proj_end_time, proj_hit_delay,
     PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT,
 )
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_magic_defence_roll, player_magic_attack_roll,
 )
-from engine.game.proj_types import proj_end_time, proj_hit_delay
 
-logger = logging.getLogger("rsprox.combat")
-
-# OpenRune constants.combat_spell_attackrate
 MAGIC_SPELL_ATTACK_RATE = 5
-
-# OpenRune constants.combat_staff_attackrate
 MAGIC_STAFF_ATTACK_RATE = 4
 
-_SPLASH_HEIGHT = 124  # OpenRune playMagicSplashFx spotanim height
-
-
-# ===========================================================================
-# Spell attack manager (formerly combat_manager/spell_attack_manager.py)
-# ===========================================================================
 
 class SpellAttackManager:
     def __init__(self, rune_manager, equipment, npc_combat,
@@ -197,20 +137,17 @@ class SpellAttackManager:
                                         attack_rate)
         return random.randint(lo, hi)
 
-    # -- projectile (PlayerAttackManager.spawnProjectile) --------------------
     @staticmethod
     def spawn_projectile(session, target, travel_spot,
                          proj=PROJ_MAGIC_SPELL):
-        """Launch the spell projectile at `target`, returning
-        (client_delay, hit_delay): client_delay is the projectile
-        flight end time in client cycles (20ms), hit_delay the server
-        cycle the hit should land (OpenRune 1 + clientDelay/30)."""
         size = target.size
         nx = min(max(session.cur_x, target.cur_x), target.cur_x + size - 1)
         nz = min(max(session.cur_z, target.cur_z), target.cur_z + size - 1)
         dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
         client_delay = proj_end_time(proj, dist)
         hit_delay = proj_hit_delay(client_delay)
+        if travel_spot is None:
+            return client_delay, hit_delay
         projectile = ProjAnim.from_type(
             proj,
             spotanim=travel_spot,
@@ -283,7 +220,7 @@ class SpellAttackManager:
         if cast_sound is not None:
             _synth_sound(session, cast_sound)
         _send_npc_spotanim(session, target.index, SPOT_FAILEDSPELL_IMPACT,
-                           height=_SPLASH_HEIGHT, delay=client_delay)
+                           height=SPOT_IMPACT_HEIGHT, delay=client_delay)
         _synth_sound(session, SYNTH_SPELLFAIL, delay=client_delay)
 
 

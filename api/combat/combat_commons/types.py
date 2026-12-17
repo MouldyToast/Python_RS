@@ -59,7 +59,6 @@ __all__ = [
     "is_demonbane_spell",
     "is_earth_spell",
     "is_fire_spell",
-    "is_god_spell",
     "is_water_spell",
     "is_wind_spell",
 ]
@@ -222,6 +221,7 @@ class CombatState:
     last_combat: int = 0
     aggressive_npc_index: int = -1
     spell_cooldowns: dict[int, int] = field(default_factory=dict)
+    charge_until: int = 0
     death_charge_charges: int = 0
     ward_of_arceuus_until: int = 0
     poison_next_tick: int = 0
@@ -546,12 +546,6 @@ _BOLT_SPELLS = frozenset({
     3291,   # 35_fire_bolt
 })
 
-_GOD_SPELLS = frozenset({
-    3309,   # 60_claws_of_guthix
-    3310,   # 60_flames_of_zamorak
-    3311,   # 60_saradomin_strike
-})
-
 _DEMONBANE_SPELLS = frozenset({
     20398,  # br_mithril_scimitar (Arceuus demonbane spell obj)
     20399,  # br_willow_bow
@@ -599,9 +593,6 @@ _FIRE_SPELLS = frozenset({
 
 def is_bolt_spell(spell_obj):
     return spell_obj in _BOLT_SPELLS
-
-def is_god_spell(spell_obj):
-    return spell_obj in _GOD_SPELLS
 
 def is_demonbane_spell(spell_obj):
     return spell_obj in _DEMONBANE_SPELLS

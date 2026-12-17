@@ -45,7 +45,8 @@ class BrowserWidgetActions(InterfaceState):
             return False
         group, child = unpack_combined(uid)
         if (group, child) in (
-            (593, 48), components.magic_spellbook_cure_me, components.magic_spellbook_cure_group,
+            (593, 48), components.magic_spellbook_charge,
+            components.magic_spellbook_cure_me, components.magic_spellbook_cure_group,
             components.magic_spellbook_dream, components.magic_spellbook_magic_imbue,
             components.magic_spellbook_vengeance, components.magic_spellbook_heal_group,
             components.magic_spellbook_ward_of_arceuus,

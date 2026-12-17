@@ -11,8 +11,8 @@ earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
 Magic Imbue, both Arceuus Offering spells, Degrime, Shadow Veil, Ward
-of Arceuus, both Corruption casts and Death Charge are complete. Next,
-check Standard Charge and its god spell damage bonus.
+of Arceuus, both Corruption casts, Death Charge and Standard Charge
+are complete. Next, check Mark of Darkness and demonbane combat.
 
 ## Scope and references
 
@@ -1148,20 +1148,87 @@ rotated scenery click, also on untouched `7c29a83a`. It passed on
 rerun here. The separate Wizards’ Tower return climb error above
 reproduced on both versions. No skips.
 
-### Next task · Standard Charge
+### Complete · Standard Charge
 
-1. Trace object 3323 (`80_charge`) on 218:71 from native and browser
-   input through `_cast_charge`, god spell selection and maximum hit.
-   Check the three spells, Mage Arena cape rule and cache scripts.
-2. Verify why `magic_charge_until` has no reader. Both Python_RS and
-   the pin's `CombatMagicAttributeCollector` read the display preference
-   `buff_charge_spell_disabled` (12356, settings script 4596). Reproduce
-   the result through a real attack before changing it. Hiding a buff
-   must not grant damage.
-3. Reuse existing validation and cancellation. Test payment, recast
-   at +100, duration of 600 ticks, expiry, logout, and the existing
-   +10 maximum hit for eligible casts with both display settings.
-   Keep this distinct from Arceuus Death Charge and orb charging.
+- [MagicPlugin](content/skills/magic/magic.py) binds 3323 (`80_charge`,
+  218:71) with the other self-casts. Browser widget actions and native
+  IF_BUTTONX share slot, delay, life, cancellation and payment checks.
+  Level 80 costs three each of blood, air and fire. Preserve 180 Magic
+  XP, two ticks of delay, animation 811, spot 111 at height 100 and
+  the existing messages. A paid refresh from tick +100 replaces the
+  600-tick deadline. Failed refreshes leave it intact.
+- [CombatState](api/combat/combat_commons/types.py) owns one
+  `charge_until` per player. Magic expires it during player_tick before
+  combat and resets the saved display varp on login. The old separate
+  binding and two dynamic session fields are gone. Orb charging and
+  Arceuus Death Charge retain separate state.
+- OPNPCT already selected all three spells, but the attack registry
+  rejected them. [StandardSpellAttack](content/skills/magic/elemental_spells.py)
+  now serves elemental spells, Crumble Undead and the three arena
+  spells. Manual casts and autocasts use the same staff, rune, XP,
+  splash, damage and retaliation paths. A row in
+  [GOD_SPELLS](api/combat/combat_scripts/spells_fx_data.py) supplies
+  the impact and matching cape IDs to registration and the attribute
+  collector. Include wearable ordinary and imbued arena capes, including
+  locked, Deadman and battle royale variants. No placeholders or notes.
+  [SpellAttackManager](api/combat/attack_manager.py) computes hit timing
+  once, including casts without a projectile. Removed the duplicate
+  Ancient delay calculation, forwarding methods and old god spell set.
+- Compared OpenRune bdf9e551 PvNCombatScript, PvNCombat, ElementalSpells,
+  SpellAttackManager, MagicSpellChecks, CombatMagicAttributeCollector
+  and MagicMaxHitOperations. The pin lacks these attack scripts and
+  reads the same icon preference as the old Python collector. After
+  registering the attacks, all three reached 30 uncharged with the icon
+  hidden and only 20 charged with it visible. The collector now checks
+  the active effect and equipped cape at attack time. The existing
+  formula adds 10 before percentage modifiers.
+- Compared [TSPS 08180fac](https://github.com/RSPSApp/tsps/tree/08180fac084e958d30aac69074a52879752eb961)
+  CombatSpells, applyChargeMaxHit and Graphic for cape matching, base
+  hit 20 and ground impacts. Retained Python_RS duration and cast FX.
+  Checked WidgetActionRouter → outgoing/widgets and ServerBinaryDecoder
+  → inboundWorld → OsrsClient → WidgetTransmitProcessor. Verified
+  revision 243 cache 2796 against the dump. Saradomin Strike, Claws of
+  Guthix and Flames of Zamorak use 218:54–56, objects 3311/3309/3310,
+  sequence 811 and spots 76/77/78. Those spots and 111 use models
+  3066/3068/2267/3091 and sequences 647/648/901/667 respectively.
+  Client script 5931 starts struct 3080, varc 487. Varp 272 counts
+  down from 300 in two-tick units. Scripts 5933 and 5942 update
+  listener 11. Script 4596 sets the display preference 12356.
+
+**Verification.** Discovery and native packet tests cover invalid input,
+cancellation, payment, +99/+100, all 600 ticks, failed refresh and JSON
+reload. Forced successful maximum rolls exercise the PvN formula and
+hit queue for all three spells, both display settings, cape swaps and
+autocasting. Also tested wrong staff, splash, Wind Strike, Blood Burst
+and Crumble Undead against Vorkath's spawn.
+
+Automated Chromium at (3222, 3218, 0) through both running servers showed
+a six-minute timer, rejected an early repeat and cleared the timer at
+expiry with an accelerated deadline. Recast and reconnect retained
+360 XP and the correct runes with the effect off. After a fresh cast,
+an injected native OPNPCT for Flames of Zamorak on NPC 3106 queued 30
+at 56 client cycles and landed after two ticks with forced accuracy
+and maximum roll. Repeated with the icon disabled. No manual native
+client or audio check. Browser targeting of NPCs with spells remains
+outside the existing inventory-target bridge. Secondary god spell stat
+drains and arena unlock progression were outside this damage check.
+
+JavaScript and focused tests passed. Batched Python discovery with
+cache 2796 passed except the existing Wizards’ Tower return climb
+error, reproduced on untouched `85598996`. No skips.
+
+### Next task · Mark of Darkness
+
+1. Trace 20392 (`br_bass`, 218:175) through the spell registry, actual
+   handlers and demonbane attacks. Check cache scripts and the pin for
+   supported effects, timing and requirements.
+2. Reproduce the collector's use of `buff_mark_of_darkness_disabled`
+   (12406) through a damage or accuracy roll. Verify whether any
+   registered attack reaches it before changing the formula.
+3. Reuse self-cast validation, payment, cancellation and timer handling
+   where supported. Test eligible and unrelated targets with both
+   display settings, expiry, recast and logout. Resolve only prerequisites
+   needed to demonstrate the effect.
 
 ## Remaining order
 

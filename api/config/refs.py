@@ -278,6 +278,7 @@ class components:
     # --- magic_spellbook (218) ---
     magic_spellbook_teleport_home_standard             = Comp( 218,    6, "magic_spellbook:teleport_home_standard")
     magic_spellbook_wind_strike                        = Comp( 218,   11, "magic_spellbook:wind_strike")
+    magic_spellbook_charge                            = Comp( 218,   71, "magic_spellbook:charge")
     magic_spellbook_cure_me                           = Comp( 218,  118, "magic_spellbook:cure_me")
     magic_spellbook_cure_group                        = Comp( 218,  122, "magic_spellbook:cure_group")
     magic_spellbook_dream                             = Comp( 218,  130, "magic_spellbook:dream")
@@ -1020,6 +1021,7 @@ class varps:
     """
     com_mode                = 43
     corruption              = 2974
+    magearena_charge        = 272
     map_clock               = 3079
     musicplay               = 18
     option_areasounds       = 872

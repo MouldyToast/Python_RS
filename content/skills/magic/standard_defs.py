@@ -56,7 +56,7 @@ from content.skills.magic.magic_defs import BookFx, SpellTeleport
 __all__ = [
     "CHARGE_ANIM", "CHARGE_DELAY", "CHARGE_DURATION", "CHARGE_GFX",
     "CHARGE_GFX_HEIGHT", "CHARGE_MSG", "CHARGE_ORBS", "CHARGE_RECAST",
-    "CHARGE_RECAST_MSG", "CHARGE_SYM", "ChargeOrb", "MODE_CHARGE",
+    "CHARGE_RECAST_MSG", "CHARGE_BUFF", "ChargeOrb", "MODE_CHARGE",
     "ORB_ANIM", "ORB_CYCLE", "ORB_MENU_TITLE", "ORB_NO_ORB_MSG",
     "ORB_NOTHING_MSG", "ORB_UNPOWERED_SYM", "TELEGRAB",
     "TELEOTHER", "TeleotherSpell", "Telegrab",
@@ -522,22 +522,13 @@ ORB_MENU_TITLE = "How many orbs would you like to charge?"
 ORB_NO_ORB_MSG = "You must be holding an orb to enchant it."
 ORB_NOTHING_MSG = "Nothing interesting happens."
 
-
-# ════════════════════════════════════════════════════════════════════
-# Sitting M3 — Charge (self-buff)
-# ════════════════════════════════════════════════════════════════════
-# Book click: 60-second recast gate, then a 6-minute buff
-# (session.magic_charge_until — the god-spell max-hit consumer reads
-# it from combat, masterplan integration note), anim 811 + gfx 111
-# h100, cast xp from the cache (180). seq 811 human_casting.
-
-CHARGE_SYM = "80_charge"
+CHARGE_BUFF = 3080
 CHARGE_ANIM = 811
 CHARGE_GFX = 111
 CHARGE_GFX_HEIGHT = 100
-CHARGE_DURATION = 600            # ticks (6 min)
-CHARGE_RECAST = 100              # ticks (60 s)
-CHARGE_DELAY = 2                 # Zenyte 1000 ms
+CHARGE_DURATION = 600
+CHARGE_RECAST = 100
+CHARGE_DELAY = 2
 CHARGE_MSG = "<col=ef1020>You feel charged with magic power.</col>"
 CHARGE_RECAST_MSG = ("You can't recast that yet, your current "
                      "Charge is too strong.")

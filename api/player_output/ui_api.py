@@ -210,12 +210,13 @@ def run_client_script(session, script_id, *args):
     _runclientscript(session, script_id, *args)
 
 
-def start_buff_timers(session, tick, active, cooldown, *, duration_adjustment=0):
+def start_buff_timers(session, tick, active, cooldown=None, *, duration_adjustment=0):
     clock = max(tick, 1, 1 - duration_adjustment)
     _flush_varps(session)
     _send_now(session, *encode_varp(varps.map_clock, clock, "map_clock"))
     run_client_script(session, client_scripts.buff_bar_start, active, clock + duration_adjustment)
-    run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
+    if cooldown is not None:
+        run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
 
 
 def if_open_main_side_pair(session, main_if, side_if,

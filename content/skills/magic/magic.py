@@ -979,20 +979,9 @@ class MagicPlugin(PluginScript):
                 logger.warning(f"magic: loc_u {loc_id} taken — "
                                f"{orb.sym} off")
 
-        # ── Charge (book click) ─────────────────────────────────────
-        charge_ok = False
-        ch = self._resolve(registry, by_sym, sd.CHARGE_SYM)
-        if ch is not None:
-            def ch_handler(session, op=1, spell=ch, **_):
-                self._cast_charge(session, spell, op)
-
-            charge_ok = self._bind(bus, ch.component, ch_handler,
-                                   sd.CHARGE_SYM)
-
         logger.info(
             f"magic: telegrab {'on' if telegrab_ok else 'OFF'}, "
-            f"{teleother_n} teleother, {orbs_n} charge orbs, "
-            f"charge {'on' if charge_ok else 'OFF'}")
+            f"{teleother_n} teleother, {orbs_n} charge orbs")
 
     # ════════════════════════════════════════════════════════════════
     # Sitting M3 — the pursuit loop (ranged targeted casts)
@@ -1278,42 +1267,6 @@ class MagicPlugin(PluginScript):
         _send_inv(session, INV_INVENTORY, inv)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         return True
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 — Charge
-    # ════════════════════════════════════════════════════════════════
-
-    def _cast_charge(self, session, spell, op):
-        if op != 1:
-            return
-        sd = standard_defs
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if getattr(session, "magic_charge_recast", 0) > tick:
-            mes(session, sd.CHARGE_RECAST_MSG)
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        # The god-spell max-hit consumer reads magic_charge_until from
-        # combat (masterplan integration note).
-        session.magic_charge_until = tick + sd.CHARGE_DURATION
-        session.magic_charge_recast = tick + sd.CHARGE_RECAST
-        _play_player_anim(session, st, sd.CHARGE_ANIM, prio=0)
-        _send_player_spotanim(session, sd.CHARGE_GFX,
-                              height=sd.CHARGE_GFX_HEIGHT)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, sd.CHARGE_MSG)
-        st.action_delay = tick + sd.CHARGE_DELAY
-
-
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M4 — Lunar production spells
-    # ════════════════════════════════════════════════════════════════
 
     def _register_lunar(self, bus, registry, by_sym):
         ld = lunar_defs
@@ -1870,6 +1823,7 @@ class MagicPlugin(PluginScript):
     def _register_utility(self, bus, registry, by_sym):
         count = 0
         for sym, handler in (
+            ("80_charge", self._cast_charge),
             ("82_magic_imbue", self._cast_magic_imbue),
             ("94_vengeance", self._cast_vengeance),
             ("71_cure_me", self._cast_cure),
@@ -1979,6 +1933,26 @@ class MagicPlugin(PluginScript):
         production_task.cancel_others(session)
         cancel(session)
         return self.runes.attempt_cast(session, spell).is_success
+
+    def _cast_charge(self, session, spell, op):
+        if not self._can_cast(session, op):
+            return
+        combat = session.combat
+        tick = self.server.tick
+        last_cast = combat.charge_until - standard_defs.CHARGE_DURATION
+        if tick < last_cast + standard_defs.CHARGE_RECAST:
+            mes(session, standard_defs.CHARGE_RECAST_MSG)
+            return
+        if not self._begin_cast(session, spell):
+            return
+        combat.charge_until = tick + standard_defs.CHARGE_DURATION
+        combat.action_delay = tick + standard_defs.CHARGE_DELAY
+        _play_player_anim(session, combat, standard_defs.CHARGE_ANIM, prio=0)
+        _send_player_spotanim(session, standard_defs.CHARGE_GFX, height=standard_defs.CHARGE_GFX_HEIGHT)
+        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+        mes(session, standard_defs.CHARGE_MSG)
+        session.varps.set_varp(refs.varps.magearena_charge, standard_defs.CHARGE_DURATION // 2)
+        start_buff_timers(session, tick, standard_defs.CHARGE_BUFF)
 
     def _cast_magic_imbue(self, session, spell, op):
         if not self._can_cast(session, op):
@@ -2604,6 +2578,7 @@ class MagicPlugin(PluginScript):
         session.combat.action_delay = self.server.tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varp(refs.varps.magearena_charge, 0)
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 0)
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_corruption_cooldown, 0)
@@ -2637,6 +2612,13 @@ class MagicPlugin(PluginScript):
             elif varbit == refs.varbits.arceuus_shadow_veil_active:
                 run_client_script(session, refs.client_scripts.buff_bar_start, ad.SHADOW_VEIL_ACTIVE_BUFF, 0)
                 mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
+
+        if session.combat.charge_until:
+            remaining = max(0, session.combat.charge_until - tick)
+            session.varps.set_varp(refs.varps.magearena_charge, (remaining + 1) // 2)
+            if not remaining:
+                session.combat.charge_until = 0
+                run_client_script(session, refs.client_scripts.buff_bar_start, standard_defs.CHARGE_BUFF, 0)
 
         ward_until = session.combat.ward_of_arceuus_until
         if ward_until and tick >= ward_until:

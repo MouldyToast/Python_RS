@@ -10,7 +10,12 @@ from api.account.loader.account_loader import AccountLoader
 from api.account.saver.account_saving_service import AccountSavingService
 from api.bosses.runtime.effect_interpreter import EffectInterpreter, NpcRoll
 from api.bosses.spec.effect import Hit
+from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
+from api.combat.combat_formulas.combat_attributes import CombatMagicAttributeCollector, CombatNpcAttributeCollector
+from api.combat.combat_formulas.pvn_formulas import PvNMagicMaxHit
+from api.combat.combat_scripts.combat_pvn import magic_attack
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.combat.death.npc_death import process_deaths
@@ -19,6 +24,7 @@ from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.player_output.interfaces import InterfaceState
+from api.spells_autocast.autocast_weapons import init_autocast_weapons
 from api.spells_runes.magic_rune_repos import init_rune_repositories
 from api.stats.stats import (
     STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
@@ -64,9 +70,15 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def setUp(self):
         attacks = self.attacks = SpellAttackRegistry()
+        self.equipment = EquipmentDefs(self.defs)
+        npc_combat = dict.fromkeys((3106, 8062), SimpleNamespace(block_anim=-1))
+        max_hit = PvNMagicMaxHit(None, self.equipment, npc_combat,
+                                CombatMagicAttributeCollector(self.equipment), CombatNpcAttributeCollector())
+        manager = SpellAttackManager(self.runes, self.equipment, npc_combat, max_hit=max_hit,
+                                     accuracy=Mock(roll_spell_accuracy=lambda *_: True))
         self.server = SimpleNamespace(
             tick=100, _players={}, dumps_loader=self.dumps, entity_defs=self.defs, magic_spell_registry=self.spells,
-            magic_rune_manager=self.runes, spell_attack_manager=object(),
+            magic_rune_manager=self.runes, spell_attack_manager=manager, spell_attack_registry=attacks,
             spell_attack_repo=SpellAttackRepository(attacks),
         )
         self.enterContext(patch.object(script_dsl, "_resolver", None))
@@ -82,7 +94,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(scan.start(self.bus, self.server), 6)
 
     def test_magic_plugins_register_spells_and_alchemy(self):
-        self.assertEqual(len(self.attacks.spell_ids()), 40)
+        self.assertEqual(len(self.attacks.spell_ids()), 43)
         for data in (*ANCIENT_SPELLS.values(), *BIND_SPELLS.values()):
             self.assertTrue(self.attacks.contains(data["obj"]))
         crumble = self.defs.objs_by_sym["39_crumble_undead"].id
@@ -143,7 +155,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             12136: (2972, 0, 1), 12142: (2974, 18, 31), 12288: (2972, 4, 4), 12293: (2972, 10, 10),
             12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
-            11028: (1320, 31, 31), 4145: (375, 1, 1),
+            11028: (1320, 31, 31), 4145: (375, 1, 1), 12356: (3074, 6, 6), 12406: (3075, 3, 3),
+            276: (108, 1, 31), 2668: (439, 8, 8),
+            4125: (83, 21, 21), 4127: (83, 23, 23), 5465: (83, 27, 27), 275: (108, 0, 0),
         })
         player.varps = PlayerVarps(store)
         player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
@@ -193,7 +207,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[:3], [None, None, (563, 2)])
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
-        for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
+        for child, make_caster in ((71, self.charge_player), (118, self.cure_player), (133, self.imbue_player),
                                    (179, self.ward_player), (180, self.arceuus_buff_player),
                                    (181, self.arceuus_buff_player), (182, self.offering_player),
                                    (183, self.offering_player),
@@ -691,6 +705,177 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player = self.veil_player(level)
         _get_inv(player)[:3] = [(566, 8), (561, 4), (564, 2)]
         return player
+
+    def charge_player(self):
+        player = self.cure_player(severity=0)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        player.stats[STAT_MAGIC] = [80, xp_for_level(80) * 100]
+        _get_inv(player)[:4] = [(565, 30), (556, 30), (554, 30), None]
+        return player
+
+    def cast_at_npc(self, player, child, npc_id=3106):
+        npc = Npc(7, npc_id, self.defs.npcs[npc_id], player.cur_x + 1, player.cur_z, 0, hp=100, max_hp=100)
+        combat = player.combat
+        combat.cast_spell = child
+        before = len(combat.pending_hits)
+        with patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high):
+            self.assertFalse(magic_attack(self.server, self.equipment, player, combat, npc, self.server.tick))
+        self.assertIsNone(combat.cast_spell)
+        self.assertEqual(len(combat.pending_hits), before + 1)
+        self.assertEqual(combat.action_delay, self.server.tick + 5)
+        return combat.pending_hits[-1].damage
+
+    def test_charge_depends_on_cast_and_matching_cape_never_icon_preference(self):
+        for child, staff, cape, air, fire in (
+            (54, 2415, 2412, 4, 2), (55, 2416, 2413, 4, 1), (56, 2417, 2414, 1, 4),
+        ):
+            for hidden in (1, 0):
+                with self.subTest(child=child, hidden=hidden):
+                    player = self.charge_player()
+                    player.varps.set_varbit(12356, hidden)
+                    player.worn[3] = (staff, 1)
+                    player.worn[1] = (cape, 1)
+                    self.assertEqual(self.cast_at_npc(player, child), 20)
+                    self.assertEqual(_get_inv(player)[:3], [(565, 28), (556, 30 - air), (554, 30 - fire)])
+                    self.server.tick += 5
+                    self.cast(player, 71)
+                    self.server.tick += 2
+                    self.assertEqual(self.cast_at_npc(player, child), 30)
+                    self.server.tick += 5
+                    player.worn[1] = (2413 if cape == 2412 else 2412, 1)
+                    self.assertEqual(self.cast_at_npc(player, child), 20)
+                    self.server.tick += 5
+                    player.worn[1] = None
+                    self.assertEqual(self.cast_at_npc(player, child), 20)
+                    self.assertEqual(player.varps.get_varbit(12356), hidden)
+
+    def test_charge_pays_once_and_refreshes_only_on_tick_100(self):
+        player = self.charge_player()
+        inv = _get_inv(player)
+        self.assertEqual(self.spells.get_obj_spell(3323).component, 218 << 16 | 71)
+        self.cast(player, 71)
+        self.cast(player, 71)
+        self.assertEqual(player.combat.action_delay, 102)
+        self.assertEqual(player.player_info_state.pending_seq, (811, 0))
+        self.assertEqual(player.combat.charge_until, 700)
+        self.assertEqual(player.varps.get_varp(272), 300)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(effect_codecs.player_spot(1, 111, 100, 0, 0)), 1)
+        self.assertEqual(packets[-3:], [encode_varp(272, 300, "")[:2], encode_varp(3079, 100, "")[:2],
+                                       script_codecs.run_client_script(5931, 3080, 100)])
+        self.server.tick = 199
+        action = player.interaction = object()
+        self.cast(player, 71)
+        self.assertIs(player.interaction, action)
+        self.assertEqual(inv[:3], [(565, 27), (556, 27), (554, 27)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(80) + 180) * 100)
+        self.server.tick = 200
+        self.cast(player, 71)
+        self.assertEqual(inv[:3], [(565, 24), (556, 24), (554, 24)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(80) + 360) * 100)
+        self.assertEqual(player.combat.charge_until, 800)
+        self.server.tick = 700
+        self.tick(player)
+        self.assertEqual(player.varps.get_varp(272), 50)
+
+    def test_charge_failed_refresh_keeps_original_countdown_then_expires_before_combat(self):
+        player = self.charge_player()
+        self.cast(player, 71)
+        for elapsed in range(600):
+            if elapsed == 100:
+                inv = _get_inv(player)
+                inv[2] = (554, 2)
+                self.cast(player, 71)
+                self.assertEqual(inv[:3], [(565, 27), (556, 27), (554, 2)])
+            self.tick(player)
+            self.assertEqual(player.combat.charge_until, 700)
+            self.assertEqual(player.varps.get_varp(272), 300 - elapsed // 2)
+        self.tick(player)
+        self.assertEqual(player.combat.charge_until, 0)
+        self.assertEqual(player.varps.get_varp(272), 0)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args, script_codecs.run_client_script(5931, 3080, 0))
+        player.worn[3], player.worn[1] = (2415, 1), (2412, 1)
+        self.assertEqual(self.cast_at_npc(player, 54), 20)
+
+    def test_charge_refusals(self):
+        self.check_buff_refusals(71, self.charge_player, 80)
+
+    def test_charge_does_not_survive_logout_or_change_the_icon_setting(self):
+        player = self.charge_player()
+        player.varps.set_varbit(12356, 1)
+        self.cast(player, 71)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.charge_player()
+        AccountLoader(repo).apply_varps(restored, repo.load(player.username))
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varp(272), 0)
+        self.assertEqual(restored.combat.charge_until, 0)
+        self.assertEqual(restored.varps.get_varbit(12356), 1)
+        self.cast(restored, 71)
+        self.assertEqual(restored.varps.get_varp(272), 300)
+
+    def test_charge_leaves_other_spell_damage_and_projectiles_unchanged(self):
+        player = self.charge_player()
+        self.cast(player, 71)
+        self.server.tick += 2
+        player.worn[1] = (2412, 1)
+        _get_inv(player)[3:6] = [(558, 1), (560, 2), (562, 4)]
+        with patch("api.combat.attack_manager._broadcast_proj_anim") as projectile:
+            self.assertEqual(self.cast_at_npc(player, 11), 8)
+            self.assertEqual(projectile.call_args.args[1].spotanim, 91)
+            self.server.tick += 5
+            player.varps.set_varbit(VARBIT_SPELLBOOK, 1)
+            self.assertEqual(self.cast_at_npc(player, 90), 21)
+            projectile.assert_called_once()
+        self.assertEqual([hit.delay for hit in player.combat.pending_hits], [2, 2])
+
+    def test_splash_keeps_charge_and_uses_the_failure_graphic(self):
+        player = self.charge_player()
+        self.cast(player, 71)
+        player.worn[3], player.worn[1] = (2415, 1), (2412, 1)
+        self.server.tick += 2
+        with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=True):
+            self.assertEqual(self.cast_at_npc(player, 54), 0)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(effect_codecs.npc_spot(7, 85, 124, 56, 0), packets)
+        self.assertEqual(player.combat.charge_until, 700)
+
+    def test_crumble_undead_still_kills_the_spawn_while_charged(self):
+        player = self.charge_player()
+        self.cast(player, 71)
+        self.server.tick += 2
+        _get_inv(player)[3:5] = [(562, 1), (557, 2)]
+        self.assertEqual(self.cast_at_npc(player, 33, npc_id=8062), 100)
+
+    def test_god_spell_checks_staff_and_queue_timing_for_autocast(self):
+        player = self.charge_player()
+        self.cast(player, 71)
+        self.server.tick += 2
+        player.worn[1] = (21793, 1)
+        player.worn[3] = (2415, 1)
+        inv = _get_inv(player)
+        before = list(inv)
+        npc = Npc(7, 3106, self.defs.npcs[3106], player.cur_x + 1, player.cur_z, 0, hp=100, max_hp=100)
+        player.combat.cast_spell = 55
+        self.assertFalse(magic_attack(self.server, self.equipment, player, player.combat, npc, self.server.tick))
+        self.assertEqual(list(inv), before)
+        self.assertFalse(player.combat.pending_hits)
+        self.server.tick += 5
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        player.worn[3] = (8841, 1)
+        player.varps.set_varbit(275, 1)
+        player.varps.set_varbit(276, 19)
+        with (patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high),
+              patch("api.combat.attack_manager._broadcast_proj_anim") as projectile):
+            self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, self.server.tick))
+            projectile.assert_not_called()
+        hit, = player.combat.pending_hits
+        self.assertEqual((hit.damage, hit.delay), (30, 2))
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(effect_codecs.npc_spot(7, 77, 0, 56, 0), packets)
 
     def arceuus_buff_player(self, index=1):
         player = self.cure_player(index, severity=0)
@@ -1214,6 +1399,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.varps.get_varbit(12414), 0)
                 self.assertEqual(player.varps.get_varp(2972), 0)
                 self.assertEqual(player.combat.ward_of_arceuus_until, 0)
+                self.assertEqual(player.combat.charge_until, 0)
+                self.assertEqual(player.varps.get_varp(272), 0)
 
     def test_arceuus_buff_login_preserves_primed_corruption_and_clears_only_transient_bits(self):
         player = self.arceuus_buff_player()
