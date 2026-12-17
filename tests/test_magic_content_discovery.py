@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
+from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.spells_runes.magic_rune_repos import init_rune_repositories
 from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, init_stats, xp_for_level
 from api.config.refs import components
@@ -19,13 +20,15 @@ from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from engine.events.event_bus import EventBus, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.movement import set_route
 from engine.game.player_queue import delay
+from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs
+from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_full
+from net.protocol import encode_inv_full, encode_varp
 
 
 class MagicContentDiscoveryTest(unittest.TestCase):
@@ -41,7 +44,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def setUp(self):
         attacks = self.attacks = SpellAttackRegistry()
         self.server = SimpleNamespace(
-            tick=100, dumps_loader=self.dumps, entity_defs=self.defs, magic_spell_registry=self.spells,
+            tick=100, _players={}, dumps_loader=self.dumps, entity_defs=self.defs, magic_spell_registry=self.spells,
             magic_rune_manager=self.runes, spell_attack_manager=object(),
             spell_attack_repo=SpellAttackRepository(attacks),
         )
@@ -66,9 +69,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             key = EventBus.compose_key(spell.component, inv_component)
             self.assertTrue(self.bus.contains("if_button_t", key))
 
-    def lunar_player(self, hp=8):
-        player = PlayerSession("tester", 1, None, None, None, Mock(), fully_ready=True,
-                               packet_writer=Mock(), player_info_state=PlayerInfoState(1))
+    def lunar_player(self, hp=8, *, index=1):
+        player = PlayerSession(f"player{index}", index, None, None, None, Mock(), fully_ready=True,
+                               packet_writer=Mock(), player_info_state=PlayerInfoState(index))
+        self.server._players[index] = player
+        self.server._players[1].player_info_state._high_res_set.add(index)
         player.varps = Mock(get_varbit=lambda bit: 2 if bit == VARBIT_SPELLBOOK else 0,
                             flush_changed=lambda: ())
         player.stats = init_stats()
@@ -82,16 +87,14 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         inv[:3] = [(9075, 4), (564, 2), (559, 10)]
         return player
 
-    def cast(self, player, child, target=None):
-        players = {player.player_index: player}
+    def cast(self, player, child, target=None, *, op=1, slot=-1):
         uid = 218 << 16 | child
         if target is None:
-            packet, payload = client_encoders.if_buttonx(uid, 1)
+            packet, payload = client_encoders.if_buttonx(uid, op, slot)
         else:
-            players[target.player_index] = target
             packet, payload = client_encoders.opplayert(uid, -1, -1, target.player_index)
         player.incoming_packets.append((packet[0], payload))
-        dispatcher = InteractionDispatcher(self.defs, Mock(), players=players)
+        dispatcher = InteractionDispatcher(self.defs, Mock(), players=self.server._players)
         dispatcher.bus = self.bus
         inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock())
         inputs.process(player)
@@ -100,6 +103,229 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def tick(self, player):
         self.bus.publish_unbound("player_tick", session=player, tick=self.server.tick)
         self.server.tick += 1
+
+    def cure_player(self, index=1, severity=20):
+        player = self.lunar_player(index=index)
+        player.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
+        store = VarbitStore()
+        store.defs.update({
+            VARBIT_SPELLBOOK: (439, 0, 1), 3923: (638, 12, 12), 5314: (1377, 1, 1),
+            11028: (1320, 31, 31), 4145: (375, 1, 1),
+        })
+        player.varps = PlayerVarps(store)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
+        player.varps.set_varp(POISON_VARP, severity)
+        player.varps.flush_changed()
+        player.combat.poison_next_tick = 100 if severity else 0
+        _get_inv(player)[:4] = [(9075, 4), (564, 4), (563, 4), (557, 20)]
+        return player
+
+    def assert_cured(self, player, *, poison_immunity=0):
+        self.assertEqual(player.varps.get_varp(POISON_VARP), 0)
+        self.assertEqual(player.combat.poison_next_tick, 0)
+        self.assertEqual(player.combat.poison_immune_until, poison_immunity)
+        self.assertEqual(player.combat.venom_immune_until, 0)
+        process_poison(player, player.combat, self.server.tick)
+        self.assertEqual(player.hp, 8)
+
+    def test_cure_me_removes_venom_before_damage_and_recovers_on_third_tick(self):
+        player = self.cure_player(severity=1_000_002)
+        player.interaction = object()
+        player.combat.target_index = 8
+        player.combat.cast_spell = 1
+        self.cast(player, 118)
+        self.assert_cured(player)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.combat.target_index)
+        self.assertIsNone(player.combat.cast_spell)
+        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.player_info_state.pending_seq, (4411, 0))
+        inv = _get_inv(player)
+        self.assertEqual(inv[:4], [(9075, 2), (564, 2), (563, 3), (557, 20)])
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            effect_codecs.player_spot(1, 742, 92, 0, 0),
+            effect_codecs.synth_sound(2884),
+            player_codecs.update_stat(STAT_MAGIC, 79, xp_for_level(79) + 69),
+            encode_varp(POISON_VARP, 0, "")[:2],
+        ])
+        player.varps.set_varp(POISON_VARP, 3)
+        for tick in range(100, 103):
+            self.server.tick = tick
+            self.cast(player, 118)
+            self.assertEqual(player.varps.get_varp(POISON_VARP), 3)
+        self.server.tick = 103
+        self.cast(player, 118)
+        self.assert_cured(player)
+        self.assertEqual(inv[:3], [None, None, (563, 2)])
+
+    def test_cure_interrupts_pending_magic_without_leaving_a_second_cast(self):
+        caster = self.cure_player()
+        caster.magic_task = SimpleNamespace(t=0, cycle=1, count=1, done=0, step=Mock(return_value=False))
+        fire = Mock()
+        caster.magic_pursuit = {
+            "target": lambda player: (player.cur_x, player.cur_z, player.cur_level),
+            "rng": 10, "fire": fire,
+        }
+        set_route(caster, caster.cur_x + 1, caster.cur_z)
+        step = caster.magic_task.step
+        self.cast(caster, 118)
+        self.tick(caster)
+        fire.assert_not_called()
+        step.assert_not_called()
+        self.assertEqual((caster.target_x, caster.target_z), (-1, -1))
+
+    def test_cure_other_only_cures_selected_player_and_pays_once(self):
+        caster, target = self.cure_player(), self.cure_player(2)
+        target.cur_x += 4
+        target.combat.poison_immune_until = 200
+        self.cast(caster, 114, target)
+        self.cast(caster, 114, target)
+        self.assert_cured(target, poison_immunity=200)
+        self.assertEqual(caster.varps.get_varp(POISON_VARP), 20)
+        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
+        inv = _get_inv(caster)
+        self.assertEqual(inv[:4], [(9075, 3), (564, 4), (563, 3), (557, 10)])
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            effect_codecs.synth_sound(2886),
+            player_codecs.update_stat(STAT_MAGIC, 79, xp_for_level(79) + 65),
+            social_codecs.game_message("You have cured the afflictions of player2."),
+        ])
+        self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
+            effect_codecs.player_spot(2, 736, 92, 0, 0),
+            effect_codecs.synth_sound(2889),
+            social_codecs.game_message("Your afflictions have been cured by player1."),
+        ])
+        self.assertEqual(target.varps.flush_changed(), [encode_varp(POISON_VARP, 0, "")])
+
+    def test_cure_group_excludes_caster_healthy_distant_and_other_planes(self):
+        caster = self.cure_player()
+        same_tile = self.cure_player(2)
+        diagonal = self.cure_player(3, 1_000_000)
+        diagonal.cur_x += 1
+        diagonal.cur_z -= 1
+        healthy = self.cure_player(4, 0)
+        distant = self.cure_player(5)
+        distant.cur_z += 2
+        upstairs = self.cure_player(6)
+        upstairs.cur_level += 1
+        self.cast(caster, 122)
+        self.cast(caster, 122)
+        for player in (same_tile, diagonal):
+            self.assert_cured(player)
+            self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+                effect_codecs.player_spot(player.player_index, 736, 92, 0, 0),
+                effect_codecs.synth_sound(2889),
+                social_codecs.game_message("You have been cured of all illnesses!"),
+            ])
+        for player in (healthy, distant, upstairs):
+            player.packet_writer.send_raw.assert_not_called()
+        for player in (caster, distant, upstairs):
+            self.assertEqual(player.varps.get_varp(POISON_VARP), 20)
+        inv = _get_inv(caster)
+        self.assertEqual(inv[:4], [(9075, 2), (564, 2), (563, 2), (557, 20)])
+        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            effect_codecs.synth_sound(2886),
+            player_codecs.update_stat(STAT_MAGIC, 79, xp_for_level(79) + 74),
+            social_codecs.game_message("The spell affected 2 nearby people."),
+        ])
+
+    def test_healthy_cure_refusals_preserve_interaction_and_cost_nothing(self):
+        caster, target = self.cure_player(1, 0), self.cure_player(2, 0)
+        caster.interaction = action = object()
+        for child, message in (
+            (118, "You aren't poisoned."),
+            (114, "player2 is not poisoned."),
+            (122, "There are no players around you whom you can cure."),
+        ):
+            caster.packet_writer.reset_mock()
+            self.cast(caster, child, target if child == 114 else None)
+            self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+                social_codecs.game_message(message),
+            ])
+            self.assertIs(caster.interaction, action)
+            self.assertEqual(caster.combat.action_delay, 0)
+
+    def test_cure_rejects_unavailable_players(self):
+        for reason in ("logout", "loading", "dead", "dying", "missing", "invisible", "plane", "self"):
+            with self.subTest(reason=reason):
+                caster, target = self.cure_player(), self.cure_player(2)
+                if reason == "logout":
+                    target.logged_in = False
+                elif reason == "loading":
+                    target.fully_ready = False
+                elif reason == "dead":
+                    target.hp = 0
+                elif reason == "dying":
+                    target.combat.dying_ticks = 1
+                elif reason == "missing":
+                    del self.server._players[2]
+                elif reason == "invisible":
+                    caster.player_info_state._high_res_set.remove(2)
+                elif reason == "plane":
+                    target.cur_level += 1
+                before = list(_get_inv(caster))
+                self.cast(caster, 114, caster if reason == "self" else target)
+                if reason not in ("invisible", "self"):
+                    self.cast(caster, 122)
+                self.assertEqual(list(_get_inv(caster)), before)
+                self.assertEqual(caster.combat.action_delay, 0)
+                self.assertEqual(target.varps.get_varp(POISON_VARP), 20)
+                target.packet_writer.send_raw.assert_not_called()
+
+    def test_group_and_target_casts_share_cooldown_and_require_full_payment(self):
+        caster, target = self.cure_player(), self.cure_player(2)
+        inv = _get_inv(caster)
+        inv[2] = (563, 1)
+        before = list(inv)
+        self.cast(caster, 122)
+        self.assertEqual(list(inv), before)
+        self.assertEqual(target.varps.get_varp(POISON_VARP), 20)
+        self.cast(caster, 114, target)
+        self.assert_cured(target)
+        inv[2] = (563, 2)
+        target.varps.set_varp(POISON_VARP, 1_000_001)
+        self.server.tick = 104
+        self.cast(caster, 122)
+        self.assertEqual(target.varps.get_varp(POISON_VARP), 1_000_001)
+        self.server.tick = 105
+        self.cast(caster, 122)
+        self.assert_cured(target)
+        self.assertIsNone(inv[2])
+        self.assertEqual(caster.stats[STAT_MAGIC][1], (xp_for_level(79) + 65 + 74) * 100)
+
+    def test_rejected_cures_never_pay_or_change_toxins(self):
+        for reason in ("op", "slot", "delay", "dead", "dying", "defence", "magic", "book", "runes"):
+            with self.subTest(reason=reason):
+                player = self.cure_player()
+                if reason == "delay":
+                    delay(player, 1)
+                elif reason == "dead":
+                    player.hp = 0
+                elif reason == "dying":
+                    player.combat.dying_ticks = 0
+                elif reason == "defence":
+                    player.stats[STAT_DEFENCE][0] = 39
+                elif reason == "magic":
+                    player.stats[STAT_MAGIC][0] = 70
+                elif reason == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                elif reason == "runes":
+                    _get_inv(player)[2] = None
+                before = list(_get_inv(player))
+                player.interaction = action = object()
+                self.cast(player, 118, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(79) * 100)
+                self.assertEqual(player.varps.get_varp(POISON_VARP), 20)
+                self.assertEqual(player.combat.poison_next_tick, 100)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertIs(player.interaction, None if reason in ("magic", "book", "runes") else action)
 
     def arceuus_player(self):
         player = self.lunar_player()
@@ -179,8 +405,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         caster.stats[STAT_MAGIC] = [91, xp_for_level(91) * 100]
         caster.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
         caster.run_energy = 35
-        target = self.lunar_player()
-        target.username, target.player_index, target.run_energy = "other", 2, 27
+        target = self.lunar_player(index=2)
+        target.run_energy = 27
         caster.varps.get_varp.return_value = 999
         target.varps.get_varp.return_value = 500
         inv = _get_inv(caster)
@@ -297,14 +523,13 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         caster.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
         inv = _get_inv(caster)
         inv[:3] = [(9075, 7), (563, 9), (565, 4)]
-        target = self.lunar_player(7)
+        target = self.lunar_player(7, index=2)
         self.bus.publish("player_t", 218 << 16 | 145, session=caster, target=target)
         self.assertEqual((caster.hp, target.hp), (7, 10))
         self.assertEqual(inv[:3], [(9075, 4), (563, 6), (565, 3)])
         self.server.tick += 5
         target.hp = 6
-        other = self.lunar_player(8)
-        self.server._players = {1: caster, 2: target, 3: other}
+        other = self.lunar_player(8, index=3)
         self.bus.publish("if_button", 218 << 16 | 148, session=caster, op=1)
         self.assertEqual((caster.hp, target.hp, other.hp), (2, 8, 10))
         self.assertEqual(inv[:3], [None] * 3)

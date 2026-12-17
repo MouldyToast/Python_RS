@@ -44,7 +44,10 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        if (group, child) in ((593, 48), components.magic_spellbook_dream, components.magic_spellbook_vile_vigour):
+        if (group, child) in (
+            (593, 48), components.magic_spellbook_cure_me, components.magic_spellbook_cure_group,
+            components.magic_spellbook_dream, components.magic_spellbook_vile_vigour,
+        ):
             return self.contains_overlay(group) and op == 1 and slot == -1 and bus.contains("if_button", uid)
         if (group, child) == components.settings_side_settings_open:
             return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)

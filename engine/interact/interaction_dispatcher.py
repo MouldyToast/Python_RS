@@ -129,27 +129,6 @@ class InteractionDispatcher:
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if kind == "player" and op == "t":
-            target = (self.players or {}).get(info["index"])
-            if target is None or target is session:
-                logger.info(f"[{session.username}] {packet_name} index="
-                            f"{info['index']} — no such player")
-                return True
-            logger.info(
-                f"[{session.username}] {packet_name} {target.username} "
-                f"(index {info['index']}) — component "
-                f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
-            handled = False
-            if self.bus is not None:
-                handled = self.bus.publish(
-                    "player_t", info["component"],
-                    session=session, target=target, info=info)
-            if not handled:
-                logger.info(
-                    f"[{session.username}]   ↳ unhandled {packet_name}: "
-                    f"component {info['component'] >> 16}:"
-                    f"{info['component'] & 0xFFFF}")
-            return True
         if op == "examine":
             text = self.defs.get_examine(kind, info["type_id"])
             logger.info(f"[{session.username}] {packet_name} "
@@ -173,6 +152,10 @@ class InteractionDispatcher:
         if (target is None or target is session or not target.logged_in or not target.fully_ready
                 or target.cur_level != session.cur_level
                 or index not in session.player_info_state._high_res_set):
+            return
+        if op == "t":
+            if self.bus is not None:
+                self.bus.publish("player_t", info["component"], session=session, target=target, info=info)
             return
         logger.info("[%s] OPPLAYER%s %s (index %s)", session.username, op, target.username, index)
         if self.bus is not None and self.bus.publish("player_op", op, session=session, target=target, info=info):

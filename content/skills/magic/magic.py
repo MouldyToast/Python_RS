@@ -1,76 +1,9 @@
-"""
-content/skills/magic/magic.py — the Magic skill plugin.
-
-Sitting M1: spellbook teleports for all four books.
-Sitting M2: standard-book utility — jewellery enchantments (Lvl-1…7),
-crossbow bolt enchantments, Superheat Item, Bones to Bananas/Peaches.
-Sitting M3: the targeted-cast spells riding the new OPOBJT/OPPLAYERT
-engine routes — Telekinetic Grab, Teleother ×3 — plus Charge Orbs
-(OPLOCT on the obelisks) and the Charge self-buff.
-
-Cast pipelines mirror OpenRune spell-teleports (M1) and Zenyte
-JewelleryEnchantment / BoltEnchantment / SuperheatItem / BonesTo*
-(M2 — OpenRune carries no utility-spell content), adapted to the
-alchemy.py engine conventions. All CACHE spell resolution goes through
-MagicSpellRegistry (components / levels / rune costs / cast xp are
-cache truth) — the jewellery tier spells arrive via the enum_5280
-sublist walk added by the Sitting-M2 registry patch. Only the bolt
-enchantments carry defs-side levels/runes/xp (no per-bolt spell objs
-exist in rev-239); those are wrapped in synthetic MagicSpell objects
-at startup so MagicRuneManager still does every validation,
-consumption, and failure message uniformly.
-
-Rev-239 UI model for enchantments (osrs-dumps, magic_spellbook_op.cs2):
-the book shows combined "Jewellery Enchantments" / "Crossbow Bolt
-Enchantments" buttons. The jewellery button switches the book to a
-CLIENT-SIDE sublist (param_1883 → %spellbook_sublist redraw) exposing
-the seven tier spells, which then cast as ordinary IF_BUTTONT on their
-own components — so the server sees per-tier casts exactly like
-alchemy. The bolt button has no sublist: its op1 reaches the server,
-which opens the skillmulti chatbox picker (fletching.py's 270 wiring,
-verb 19 "Enchant") and runs a production-task loop of up-to-10-bolt
-casts.
-
-Cast-delay model (matches Zenyte's per-spell lunar delays, in ticks):
-teleports gate+set 5; jewellery enchants gate+set 3; bones-to gate+set
-2; telegrab and teleother gate+set 3; Charge gates+sets 2; superheat
-and the bolt/orb loops GATE on action_delay but set none —
-superheat is famously spam-castable in the live game, yet a pending
-alch/teleport delay still blocks it, which this model reproduces.
-
-Adaptation notes (engine differences, per module convention):
-  - No ProtectedAccess coroutines; the actionDelay gate IS ported.
-  - clearPendingAction + stopAll -> session.interaction = None +
-    combat_commons.cancel(session).
-  - Zenyte auto-repeats jewellery enchants every 5 ticks; the live
-    game casts once per click — one cast per click here (deviation
-    from Zenyte toward live).
-  - Zenyte's superheat fail-splash gfx 339 is roving_mossgiant_impact
-    in rev-239; the engine's SPOT_FAILEDSPELL_IMPACT (85) is used.
-  - Ruby necklace → digsite pendant has no museum-unlock gate (the
-    quest/unlock ledger deviation, masterplan).
-  - No cast sounds in M2 — no grounded synth ids (polish note).
-
-Sitting M3 model. OPOBJT/OPPLAYERT publish obj_t/player_t immediately
-(the OPNPCT shape — see the M3 engine patch), so ranged casts run a
-PURSUIT loop here: each player_tick, path toward the target until
-within 10 tiles WITH projectile line of sight, then fire (Zenyte
-FollowAction: distance < 11 && !isProjectileClipped). Pursuit cancels
-when the player starts any other tracked interaction, when the target
-vanishes/changes plane, or after two stationary ticks without reaching
-range ("I can't reach that."). Known limitation: a plain walk click
-during pursuit is re-routed next tick — breaking off requires clicking
-any op/spell (queue-interrupt semantics land with the input hooks,
-masterplan). Charge orbs ride the existing OPLOCT walk-to machinery
-(loc_u by obelisk loc id, component-checked in the handler) and cast
-adjacent, like the live game.
-"""
-
 __all__ = ["MagicPlugin"]
 
 import dataclasses
 import logging
 import math
+from functools import partial
 
 from api.config import refs
 from api.combat.combat_weapon.special_attack_energy import (
@@ -79,6 +12,7 @@ from api.combat.combat_weapon.special_attack_energy import (
 from api.combat.combat_commons import (
     MagicSpell, MagicSpellType, Spellbook, cancel,
 )
+from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.player_output.output import (
     _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
     _send_player_spotanim, _send_proj_anim, _synth_sound,
@@ -87,9 +21,10 @@ from api.player_output.ui_api import (
     _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
     if_set_events, if_set_text, mes, run_client_script,
 )
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
-    STAT_MAGIC, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
+    STAT_MAGIC, STAT_DEFENCE, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
     STAT_PRAYER, _add_xp, add_run_energy, current_level, heal_hitpoints, set_current_level,
     set_run_energy,
 )
@@ -121,13 +56,10 @@ logger = logging.getLogger("rsprox.magic")
 
 _BOOKS = (standard_defs, ancient_defs, lunar_defs, arceuus_defs)
 
-# Chatbox make menu — interface 270 `skillmulti` wire constants
-# (fletching.py's block verbatim, rev-239 symbols/component.sym).
 SKILLMULTI_IFACE = refs.interfaces.skillmulti
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
-# Spellbook side-tab switch after item-targeted casts (alchemy.py).
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
 
@@ -135,8 +67,6 @@ _INV_ITEMS_COMPONENT = "inventory:items"
 
 
 class _MagicTask:
-    """Duck-typed production-loop task (api.skills.production_task)."""
-
     def __init__(self, count, step, anim, gfx, cycle, anchor, guard):
         self.count = count
         self.step = step
@@ -153,11 +83,8 @@ class MagicPlugin(PluginScript):
     def __init__(self):
         self.server = None
         self.runes = None
-        self._bound = set()          # if_button components (M1)
-        self._bound_t = set()        # if_button_t compose keys (M2)
         self._stafforb_id = -1
         self._teleother_text = ((326, 89), (326, 91))
-        # skillmulti 270 chaining (fletching.py protocol)
         self._route_fn = None
         self._prior_270 = None
         self._forwarding = False
@@ -175,7 +102,6 @@ class MagicPlugin(PluginScript):
         self._route_fn = self._menu_route
         by_sym = getattr(defs, "objs_by_sym", {}) or {}
 
-        # ── Sitting M1: teleports ────────────────────────────────────
         teleports = homes = stubs = 0
         for mod in _BOOKS:
             fx = mod.FX
@@ -227,32 +153,18 @@ class MagicPlugin(PluginScript):
 
         logger.info(f"magic: {teleports} teleports, {homes} home "
                     f"teleports, {stubs} stubs registered")
-
-        # ── Sitting M2: standard utility ─────────────────────────────
         self._register_standard_utility(bus, registry, by_sym, loader)
-
-        # ── Sitting M3: targeted casts + orbs + Charge ───────────────
-        self._register_m3(bus, registry, by_sym, loader)
-
-        # ── Sitting M4: lunar production ─────────────────────────────
+        self._register_targeted_spells(bus, registry, by_sym, loader)
         self._register_lunar(bus, registry, by_sym)
-
-        # ── Sitting M5: lunar targeted + book swap ───────────────────
-        self._register_m5_lunar(bus, registry, by_sym)
-
-        # ── Sitting M6: arceuus utility ──────────────────────────────
+        self._register_lunar_utility(bus, registry, by_sym)
         self._register_arceuus(bus, registry, by_sym)
 
-        from api.skills.production_task import register
-        register("magic_task")
+        production_task.register("magic_task")
         bus.subscribe_unbound("player_tick", self._player_tick)
         bus.subscribe_unbound("session_engine_login", self._reset_vile_vigour)
 
-    # ── registration plumbing ────────────────────────────────────────
-
     @staticmethod
     def _resolve(registry, by_sym, sym):
-        """Spell obj sym → MagicSpell via the cache registry."""
         obj_def = by_sym.get(sym)
         spell = (registry.get_obj_spell(obj_def.id)
                  if obj_def is not None else None)
@@ -260,48 +172,20 @@ class MagicPlugin(PluginScript):
             logger.warning(f"magic: no spell for {sym!r} — skipped")
         return spell
 
-    def _bind(self, bus, component, handler, what):
-        """subscribe with a duplicate guard.
+    @staticmethod
+    def _bind(bus, component, handler, what):
+        if bus.subscribe_if_absent("if_button", component, handler):
+            return True
+        logger.warning("magic: component %s:%s already bound for %s", component >> 16, component & 0xFFFF, what)
+        return False
 
-        bus.subscribe raises on a taken key, which would abort the
-        whole plugin startup mid-loop — a defs slip (or a stale
-        handler in another plugin, cf. the old content/spellbook.py
-        home stub) becomes a loud warning instead of a dead plugin.
-        """
-        if component in self._bound:
-            logger.warning(f"magic: component {component >> 16}:"
-                           f"{component & 0xFFFF} already bound — "
-                           f"{what} skipped")
-            return False
-        try:
-            bus.subscribe("if_button", component, handler)
-        except ValueError:
-            logger.warning(f"magic: component {component >> 16}:"
-                           f"{component & 0xFFFF} taken by another "
-                           f"plugin — {what} skipped")
-            return False
-        self._bound.add(component)
-        return True
-
-    def _bind_t(self, bus, sel_component, tgt_packed, handler, what):
-        """if_button_t (spell-on-item) subscribe with the same guard."""
+    @staticmethod
+    def _bind_t(bus, sel_component, tgt_packed, handler, what):
         key = EventBus.compose_key(sel_component, tgt_packed)
-        if key in self._bound_t:
-            logger.warning(f"magic: spell-on-item key for {what} "
-                           f"already bound — skipped")
-            return False
-        try:
-            bus.subscribe("if_button_t", key, handler)
-        except ValueError:
-            logger.warning(f"magic: spell-on-item key for {what} "
-                           f"taken by another plugin — skipped")
-            return False
-        self._bound_t.add(key)
-        return True
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M2 registration
-    # ════════════════════════════════════════════════════════════════
+        if bus.subscribe_if_absent("if_button_t", key, handler):
+            return True
+        logger.warning("magic: spell-on-item key already bound for %s", what)
+        return False
 
     def _register_standard_utility(self, bus, registry, by_sym, loader):
         comp_ids = getattr(loader, "component_ids", {}) or {}
@@ -919,11 +803,9 @@ class MagicPlugin(PluginScript):
         slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         qty = sub if 1 <= sub <= 28 else 1
 
-        from api.skills.production_task import cancel_others
-
         if tag == "bolt" and 0 <= slot < len(data):
             bolt_id, product_id, xp_tenths, synth = data[slot]
-            cancel_others(session, keep="magic_task")
+            production_task.cancel_others(session, keep="magic_task")
 
             def step(s, bolt_id=bolt_id, product_id=product_id,
                      xp_tenths=xp_tenths, synth=synth):
@@ -943,7 +825,7 @@ class MagicPlugin(PluginScript):
         if tag == "orb" and slot == 0:
             spell, product_id, gfx = data
             orb_id = self._stafforb_id
-            cancel_others(session, keep="magic_task")
+            production_task.cancel_others(session, keep="magic_task")
 
             def step(s, spell=spell, product_id=product_id):
                 return self._orb_step(s, spell, product_id)
@@ -979,8 +861,7 @@ class MagicPlugin(PluginScript):
         return True
 
     def _player_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "magic_task")
+        production_task.tick(session, "magic_task")
         self._pursue(session)
         self._tick_imbue(session)
         self._tick_dream(session)
@@ -1016,7 +897,7 @@ class MagicPlugin(PluginScript):
         elif elapsed % lunar_defs.DREAM_GFX_CYCLE == 0:
             _send_player_spotanim(session, lunar_defs.DREAM_GFX)
 
-    def _register_m3(self, bus, registry, by_sym, loader):
+    def _register_targeted_spells(self, bus, registry, by_sym, loader):
         comp_ids = getattr(loader, "component_ids", {}) or {}
         defs = self.server.entity_defs
         sd = standard_defs
@@ -1522,10 +1403,8 @@ class MagicPlugin(PluginScript):
 
     @staticmethod
     def _check_lunar_def(session):
-        from api.stats.stats import STAT_DEFENCE
-        if session.stats[STAT_DEFENCE][0] < 40:
-            mes(session, "You need a Defence level of at least "
-                         "40 to cast lunar spells.")
+        if current_level(session, STAT_DEFENCE) < 40:
+            mes(session, "You need a Defence level of at least 40 to cast lunar spells.")
             return False
         return True
 
@@ -1863,8 +1742,7 @@ class MagicPlugin(PluginScript):
         session.interaction = None
         cancel(session)
 
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="magic_task")
+        production_task.cancel_others(session, keep="magic_task")
 
         def step(s, _spell=spell):
             return self._bake_pie_step(s, _spell)
@@ -1927,8 +1805,7 @@ class MagicPlugin(PluginScript):
         session.interaction = None
         cancel(session)
 
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="magic_task")
+        production_task.cancel_others(session, keep="magic_task")
 
         def step(s, _spell=spell):
             return self._string_jewel_step(s, _spell)
@@ -2023,107 +1900,76 @@ class MagicPlugin(PluginScript):
         mes(session, msg)
         st.action_delay = tick + 5
 
-# ════════════════════════════════════════════════════════════════
-    # Sitting M5 — Lunar targeted + utility spells
-    # ════════════════════════════════════════════════════════════════
-
-    def _register_m5_lunar(self, bus, registry, by_sym):
-        ld = lunar_defs
+    def _register_lunar_utility(self, bus, registry, by_sym):
         count = 0
-
-        # ── self-cast spells (if_button) ──────────────────────────
-        for sym, handler_name in (
-            ("94_vengeance", "_cast_vengeance"),
-            ("71_cure_me", "_cast_cure_me"),
-            ("74_cure_group", "_cast_cure_group"),
-            ("95_heal_group", "_cast_heal_group"),
-            ("67_npc_contact", "_cast_npc_contact"),
-            ("96_spellbook_swap", "_cast_spellbook_swap"),
+        for sym, handler in (
+            ("94_vengeance", self._cast_vengeance),
+            ("71_cure_me", self._cast_cure),
+            ("74_cure_group", partial(self._cast_cure, group=True)),
+            ("95_heal_group", self._cast_heal_group),
+            ("67_npc_contact", self._cast_npc_contact),
+            ("96_spellbook_swap", self._cast_spellbook_swap),
         ):
             spell = self._resolve(registry, by_sym, sym)
             if spell is None:
                 continue
-            handler = getattr(self, handler_name)
 
-            def _h(session, op=1, _spell=spell, _fn=handler, **_):
-                _fn(session, _spell, op)
+            def cast(session, op=1, sub=-1, spell=spell, handler=handler):
+                if sub == -1:
+                    handler(session, spell, op)
 
-            if self._bind(bus, spell.component, _h, sym):
+            if self._bind(bus, spell.component, cast, sym):
                 count += 1
 
-        # ── player-targeted spells (player_t / OPPLAYERT) ────────
-        for sym, handler_name in (
-            ("93_vengeance_other", "_cast_veng_other"),
-            ("68_cure_other", "_cast_cure_other"),
-            ("92_heal_other", "_cast_heal_other"),
-            ("91_energy_transfer", "_cast_energy_transfer"),
-            ("75_stat_spy", "_cast_stat_spy"),
+        for sym, handler in (
+            ("93_vengeance_other", self._cast_veng_other),
+            ("68_cure_other", self._cast_cure),
+            ("92_heal_other", self._cast_heal_other),
+            ("91_energy_transfer", self._cast_energy_transfer),
+            ("75_stat_spy", self._cast_stat_spy),
         ):
             spell = self._resolve(registry, by_sym, sym)
             if spell is None:
                 continue
-            handler = getattr(self, handler_name)
 
-            def _pt(session, target=None, info=None,
-                    _spell=spell, _fn=handler, **_):
-                _fn(session, target, _spell)
+            def cast_on_player(session, target, info=None, spell=spell, handler=handler):
+                if target is not None:
+                    handler(session, target=target, spell=spell)
 
-            try:
-                bus.subscribe("player_t", spell.component, _pt)
+            if bus.subscribe_if_absent("player_t", spell.component, cast_on_player):
                 count += 1
-            except ValueError:
-                logger.warning(f"magic: player_t key taken — "
-                               f"{sym} off")
+            else:
+                logger.warning("magic: player_t key already bound for %s", sym)
 
-        # ── NPC-targeted (monster examine via OPNPCT) ─────────────
-        # Monster Examine is already in the OPNPCT combat handlers
-        # from the all-spellbook fix (it's type Combat in the cache).
-        # We need a non-combat handler for it. Register on npc_t.
-        me_spell = self._resolve(registry, by_sym,
-                                 "66_monster_examine")
+        me_spell = self._resolve(registry, by_sym, "66_monster_examine")
         if me_spell is not None:
 
-            def _me(session, npc=None, info=None,
-                    _spell=me_spell, **_):
-                self._cast_monster_examine(session, npc, _spell)
+            def examine_monster(session, npc, info=None):
+                self._cast_monster_examine(session, npc, me_spell)
 
-            try:
-                bus.subscribe("npc_t", me_spell.component, _me)
+            if bus.subscribe_if_absent("npc_t", me_spell.component, examine_monster):
                 count += 1
-            except ValueError:
-                # Combat handler already there from allspells fix —
-                # Monster Examine will route through combat and hit
-                # "unregistered spell" gracefully. Log and move on.
-                logger.info("magic: monster_examine npc_t already "
-                            "registered (combat handler)")
+            else:
+                logger.info("magic: monster_examine npc_t already registered")
 
-        # ── spell-on-item (potion share) ──────────────────────────
-        inv_items = getattr(self.server.dumps_loader,
-                            "component_ids", {}).get(
-                                _INV_ITEMS_COMPONENT)
+        inv_items = self.server.dumps_loader.component_ids.get(_INV_ITEMS_COMPONENT)
         if inv_items is not None:
             inv_packed = (inv_items[0] << 16) | inv_items[1]
-            for sym, handler_name in (
-                ("84_statboost_pot_share",
-                 "_cast_boost_pot_share"),
-                ("81_res_pot_share",
-                 "_cast_restore_pot_share"),
+            for sym, handler in (
+                ("84_statboost_pot_share", self._cast_boost_pot_share),
+                ("81_res_pot_share", self._cast_restore_pot_share),
             ):
                 spell = self._resolve(registry, by_sym, sym)
                 if spell is None:
                     continue
-                handler = getattr(self, handler_name)
 
-                def _bt(session, op=1, sub=-1,
-                        _spell=spell, _fn=handler, **_):
-                    _fn(session, _spell, op, sub)
+                def cast_on_item(session, op=1, sub=-1, spell=spell, handler=handler, **_):
+                    handler(session, spell, op, sub)
 
-                if self._bind_t(bus, spell.component,
-                                inv_packed, _bt, sym):
+                if self._bind_t(bus, spell.component, inv_packed, cast_on_item, sym):
                     count += 1
 
-        logger.info(f"magic: {count} lunar targeted spells "
-                    f"registered")
+        logger.info("magic: %s lunar utility spells registered", count)
 
     # ── Vengeance (self) ──────────────────────────────────────────
 
@@ -2190,103 +2036,61 @@ class MagicPlugin(PluginScript):
         mes(target, "You have the power of vengeance!")
         st.action_delay = tick + 5
 
-    # ── Cure Me ───────────────────────────────────────────────────
-
-    def _cast_cure_me(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
+    def _cast_cure(self, session, spell, op=1, *, target=None, group=False):
+        combat = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if op != 1 or combat.action_delay > tick or is_delayed(session):
             return
-        if not self._check_lunar_def(session):
+        if session.hp <= 0 or combat.dying_ticks >= 0 or not self._check_lunar_def(session):
             return
-        ld = lunar_defs
-        from api.mechanics.toxins.player_poison import is_poisoned
-        if not is_poisoned(session):
-            mes(session, "You aren't poisoned.")
-            return
+
+        if group:
+            targets = [player for player in self._nearby_players(session) if is_poisoned(player)]
+            if not targets:
+                mes(session, "There are no players around you whom you can cure.")
+                return
+        else:
+            if target is not None and (target.hp <= 0 or target.combat.dying_ticks >= 0):
+                return
+            recipient = session if target is None else target
+            if not is_poisoned(recipient):
+                if recipient is session:
+                    mes(session, "You aren't poisoned.")
+                else:
+                    mes(session, f"{recipient.username} is not poisoned.")
+                return
+            targets = [recipient]
+
         session.interaction = None
+        if getattr(session, "magic_pursuit", None) is not None:
+            session.magic_pursuit = None
+            clear_route(session)
+        production_task.cancel_others(session)
         cancel(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
-        from api.mechanics.toxins.player_poison import cure_poison
-        cure_poison(session)
-        _play_player_anim(session, st, ld.CURE_ME_ANIM, prio=0)
-        _send_player_spotanim(session, ld.CURE_ME_GFX,
-                              height=ld.CURE_ME_GFX_HEIGHT)
-        _synth_sound(session, ld.CURE_ME_SOUND)
+
+        self_cast = not group and target is None
+        graphic = lunar_defs.CURE_ME_GFX if self_cast else lunar_defs.CURE_TARGET_GFX
+        sound = lunar_defs.CURE_ME_SOUND if self_cast else lunar_defs.CURE_CAST_SOUND
+        _play_player_anim(session, combat, lunar_defs.CURE_ANIM, prio=0)
+        for player in targets:
+            cure_poison(player)
+            _send_player_spotanim(player, graphic, height=lunar_defs.CURE_GFX_HEIGHT)
+            if group:
+                _synth_sound(player, lunar_defs.CURE_TARGET_SOUND)
+                mes(player, "You have been cured of all illnesses!")
+
+        _synth_sound(session, sound)
+        if target is not None:
+            _synth_sound(target, lunar_defs.CURE_TARGET_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
-
-    # ── Cure Other (player_t) ─────────────────────────────────────
-
-    def _cast_cure_other(self, session, target, spell):
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if not self._check_lunar_def(session):
-            return
-        ld = lunar_defs
-        from api.mechanics.toxins.player_poison import (
-            is_poisoned, cure_poison)
-        if not is_poisoned(target):
-            mes(session, f"{target.username} is not poisoned.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        cure_poison(target)
-        _play_player_anim(session, st, ld.CURE_OTHER_ANIM, prio=0)
-        _send_player_spotanim(target, ld.CURE_OTHER_GFX,
-                              height=ld.CURE_OTHER_GFX_HEIGHT)
-        _synth_sound(session, ld.CURE_OTHER_CAST_SOUND)
-        _synth_sound(target, ld.CURE_OTHER_AREA_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(target, f"Your afflictions have been cured by "
-                    f"{session.username}.")
-        mes(session, f"You have cured the afflictions of "
-                     f"{target.username}.")
-        st.action_delay = tick + 5
-
-    # ── Cure Group ────────────────────────────────────────────────
-
-    def _cast_cure_group(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if not self._check_lunar_def(session):
-            return
-        ld = lunar_defs
-        from api.mechanics.toxins.player_poison import (
-            is_poisoned, cure_poison)
-        nearby = self._nearby_players(session, radius=1)
-        targets = [p for p in nearby if is_poisoned(p)]
-        if not targets:
-            mes(session, "There are no players around you whom "
-                         "you can cure.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        for p in targets:
-            cure_poison(p)
-            _send_player_spotanim(p, ld.CURE_GROUP_GFX,
-                                  height=ld.CURE_GROUP_GFX_HEIGHT)
-            _synth_sound(p, ld.CURE_GROUP_AREA_SOUND)
-            mes(p, "You have been cured of all illnesses!")
-        _play_player_anim(session, st, ld.CURE_GROUP_ANIM, prio=0)
-        _synth_sound(session, ld.CURE_GROUP_CAST_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, f"The spell affected {len(targets)} nearby "
-                     f"people.")
-        st.action_delay = tick + 5
+        if group:
+            mes(session, f"The spell affected {len(targets)} nearby people.")
+        elif target is not None:
+            mes(target, f"Your afflictions have been cured by {session.username}.")
+            mes(session, f"You have cured the afflictions of {target.username}.")
+        combat.action_delay = tick + (3 if self_cast else 5)
 
     def _can_transfer_health(self, session):
         if session.combat.action_delay > self.server.tick or not self._check_lunar_def(session):
@@ -2326,8 +2130,7 @@ class MagicPlugin(PluginScript):
     def _cast_heal_group(self, session, spell, op):
         if op != 1 or not self._can_transfer_health(session):
             return
-        nearby = self._nearby_players(session, radius=1)
-        targets = [p for p in nearby if p.hp < p.max_hp]
+        targets = [p for p in self._nearby_players(session) if p.hp < p.max_hp]
         if not targets:
             mes(session, "There are no players around you with "
                          "whom you can share health.")
@@ -2579,29 +2382,14 @@ class MagicPlugin(PluginScript):
                 lunar_defs.SPELLBOOK_SWAP_VARBIT, 2)  # lunar = 2
             mes(session, "Your spellbook has been reset to lunars.")
 
-    # ── Helper: find nearby players within tile radius ────────────
-
-    def _nearby_players(self, session, radius=1):
-        """Find other players within `radius` tiles (Chebyshev)."""
-        result = []
-        players = getattr(self.server, "_players", None)
-        if not players:
-            return result
-        sx, sz, sl = session.cur_x, session.cur_z, session.cur_level
-        for s in players.values():
-            if s is session:
+    def _nearby_players(self, session):
+        for player in self.server._players.values():
+            if player is session or not player.logged_in or not player.fully_ready:
                 continue
-            if getattr(s, "cur_level", -1) != sl:
+            if player.cur_level != session.cur_level or player.hp <= 0 or player.combat.dying_ticks >= 0:
                 continue
-            dx = abs(getattr(s, "cur_x", 0) - sx)
-            dz = abs(getattr(s, "cur_z", 0) - sz)
-            if max(dx, dz) <= radius:
-                result.append(s)
-        return result
-
-# ════════════════════════════════════════════════════════════════
-    # Sitting M6 — Arceuus utility spells
-    # ════════════════════════════════════════════════════════════════
+            if max(abs(player.cur_x - session.cur_x), abs(player.cur_z - session.cur_z)) <= 1:
+                yield player
 
     def _register_arceuus(self, bus, registry, by_sym):
         ad = arceuus_defs

@@ -8,8 +8,8 @@ or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
-boost decay, run energy, stamina, antifire and consumable toxin cures
-are complete. Next, consolidate the existing Lunar cure spells.
+boost decay, run energy, stamina, antifire, consumable toxin cures and
+Lunar cures are complete. Next, check Lunar Heal Other and Heal Group.
 
 ## Scope and references
 
@@ -566,8 +566,8 @@ regressions passed without skips. No manual client run.
   [Consumables](content/consumables/consumables.py) binds durations and
   the venom reduction rule to the existing effects. Removed the two
   factories, separate Antidote++ and Sanfew handlers, Ambrosia's deadline
-  write and Guthix rest's private severity access. Strange fruit and
-  Lunar spells still cure without granting protection.
+  write and Guthix rest's private severity access. Strange fruit
+  cures without granting protection.
 - [CombatState](api/combat/combat_commons/types.py) holds the next hit
   and both immunity deadlines. A shorter dose no longer shortens either
   interval. Death clears protection even without an active infection.
@@ -610,18 +610,69 @@ Reconnect allowed fresh infection. Successful Ambrosia still requires
 a test gate. Python and JavaScript regressions passed without skips.
 No manual client run.
 
-### Next task · Lunar Cure Me, Cure Other and Cure Group
+### Complete · Lunar Cure Me, Cure Other and Cure Group
 
-1. Trace the three registrations in [magic](content/skills/magic/magic.py)
-   through spellbook and player-target input, rune checks, cancellation,
-   target selection and output. Check pinned OpenRune and cache 2796.
-2. Consolidate repeated checks and casting steps in the existing magic
-   script. Keep toxin state in `player_poison`. Preserve each spell's
-   recipients, costs, cooldown, XP, sounds, graphics and messages.
-3. Test healthy, poisoned and envenomed targets, unavailable targets,
-   group range and plane, rejected casts, repeat input and one payment
-   per cast. Verify native input and supported browser casts. The browser
-   player-target selection gap is separate from this server refactor.
+- [MagicPlugin](content/skills/magic/magic.py) binds the three spell
+  symbols to `_cast_cure`. The event bus owns duplicate detection. Removed
+  the plugin's parallel key sets, unused Lunar utility symbol list,
+  separate cast routines and duplicate [effects](content/skills/magic/lunar_defs.py).
+  [Player poison](api/mechanics/toxins/player_poison.py) still clears
+  varp 102 and the next hit without changing immunity.
+- During input, check the caster, action delay, Defence 40 and recipients.
+  A healthy recipient or empty group leaves the current action alone.
+  A cast attempt cancels interaction, combat, production and pending
+  spell pursuit before the rune manager checks book, Magic and payment.
+  Delayed, dead and dying players cannot cast. One successful cast pays
+  once and awards XP once, before combat can apply a due toxin hit.
+- [InteractionDispatcher](engine/interact/interaction_dispatcher.py)
+  sends OPPLAYERT through the same live, ready, visible, same-plane
+  target checks as other player operations. Cure Other excludes the
+  caster. Cure Group and Heal Group share the adjacent player scan.
+  Include the same tile and diagonals, exclude the caster, other planes,
+  loading, logged-out, dead and dying players. No new queue or save state.
+- Compared pinned OpenRune `bdf9e551` in `If3ButtonHandler`,
+  `OpPlayerTHandler`, `PlayerTInteractions`, `VileVigourScript`,
+  `MagicRuneManager`, `PlayerPoison` and `PlayerVenom`. No equivalent
+  Lunar cure script at the pin. Python_RS keeps immediate targeted casts,
+  its combined toxin varp, existing messages and spell rules.
+
+| Spell | Object and component | Runes | Magic XP | Delay |
+|---|---|---|---:|---:|
+| Cure Me | 9113 · 218:118 | 2 astral, 2 cosmic, 1 law | 69 | 3 ticks |
+| Cure Other | 9110 · 218:114 | 1 astral, 1 law, 10 earth | 65 | 5 ticks |
+| Cure Group | 9116 · 218:122 | 2 astral, 2 cosmic, 2 law | 74 | 5 ticks |
+
+**Verification.** Checked cache 2796 hashes, packed spells, widgets,
+sequence 4411, spots 742 and 736 and sounds 2884, 2886 and 2889.
+Compared [TSPS f77cab02](https://github.com/RSPSApp/tsps/tree/f77cab0244d5752c3d43e24857a8f7ce859b91e2)
+`WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+`inboundWorld` and `WidgetTransmitProcessor`. Reproduced dropped browser
+casts, invalid casters, stale recipients and a second pending cast.
+[BrowserWidgetActions](net/browser_widget_actions.py) now admits both
+static Cast buttons on the mounted book with op 1 and a registered handler.
+Automated Chromium and a second native client on the running server at
+(3222, 3218, 0) used seeded levels, runes and toxins. Cure Me cleared venom
+(1102 → 1060), Cure Group cleared the native player's poison, then native
+Cure Other restored the browser orb (1061 → 1060). CS2 script 446 updated
+160:11. Verified costs, XP and messages. No manual client run. Browser
+player targeting remains separate. Native tests cover refusals, repeated
+input, cooldown boundaries, group selection and interruption. Compared
+all keyed registrations with the starting code and checked conflicts.
+Python and JavaScript regressions passed without skips.
+
+### Next task · Lunar Heal Other and Heal Group
+
+1. Trace 9134 (218:145, OPPLAYERT) and 9137 (218:148, IF_BUTTONX)
+   from registration through HP changes and output. Check the pin and
+   cache 2796. Reuse the existing player checks and stats API.
+2. Reproduce unequal deficits, integer remainders and transfers smaller
+   than the group. The current group code subtracts the whole amount
+   before dividing and capping each heal. Verify intended costs before
+   changing distribution. Check delayed or dying casters and targets.
+3. Consolidate the two transfers in place. Test refusals, cooldown,
+   cancellation, HP and XP on both sides, payment once per cast and
+   group range. Verify native input and the browser's static group cast.
+   Keep browser player selection out of scope.
 
 ## Remaining order
 

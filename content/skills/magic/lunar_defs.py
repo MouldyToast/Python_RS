@@ -1,46 +1,3 @@
-"""
-content/skills/magic/lunar_defs.py — Lunar spellbook data.
-
-Sitting M1: teleports.
-Sitting M4: production spells — Bake Pie, Cure Plant, Humidify, Hunter
-Kit, Superglass Make, Tan Leather, String Jewellery, Magic Imbue,
-Fertile Soil, Plank Make, Recharge Dragonstone, Spin Flax, Geomancy,
-Dream.
-
-PURE DATA. Spell obj syms from rev-239 osrs-dumps (enum_1984 walk).
-
-Destination tiles: RuneLite Skretzo/shortest-path
-teleportation_spells.tsv (live-game-verified). Note the Lunar Home
-Teleport lands in the Moonclan village (2113,3915 — same square block
-as the Moonclan Teleport), not at Zenyte's 2086,3913 dock tile; the
-tsv wins.
-
-Cast fx (Zenyte LunarStructure, ids verified rev-239):
-    seq 1816 (the lunar teleport cast — the dump labels it
-    human_teleport_other_impact; every reference server uses 1816
-    here and it is the live cast), spotanim 747 lunar_teleport_spotanim
-    @ height 110.
-
-The Defence-40 lunar gate (MagicSpell.hasDefenceRequirement) applies
-to the M4/M5 spells, NOT to teleports — live-game teleports cast fine
-at any Defence, so M1 does not carry the gate.
-
-M4 fx verified against rev-239 osrs-dumps seq.sym / spotanim.sym /
-synth.sym. Zenyte names (left) → dump names (right):
-  4413 = lunar_human_magic_summon2     746 = quest_lunar_bakepie_spotanim
-  4432 = quest_lunar_cure_plant        748 = quest_lunar_cure_plant_spot
-  6294 = dream_player_humidify_spell  1061 = dream_humidify_spell_spotanim
-  6303 = dream_player_hunter_box_spell 1074 = dream_hunter_spell_spotanim
-  4412 = lunar_human_magic_summon1     729 = quest_lunar_magic_superglass
-  722  = human_castbonestobananas      141 = bonestobananas_casting
-  712  = human_castlowlvlalchemy       322 = lunar_tan_leather
-  6298 = dream_player_make_plank_spell 1063 = dream_plank_make_spell_spotanim
-  7118 = lunar_human_magic_geomancy   1285 = quest_lunar_spellbook_geomancy
-  7627 = dream_spell_start             277 = troll_zeds (dream repeat gfx)
-  7628 = dream_spell_end               730 = quest_lunar_spellbook_string_jewelery_spot_anim
-  282  = lunar_enchant_dragonstone      724 = quest_lunar_spellbook_fertile_soil_spot_anim
-"""
-
 from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
@@ -86,6 +43,7 @@ FX = BookFx(anim=1816, spotanim=747, spotanim_height=110, jump_delay=4)
 # Lunar Home Teleport — no runes, 0 xp, 5-stage choreography.
 HOME = SpellTeleport("01_lunar_home_tele", 2113, 3915)
 
+# Destination coordinates from Skretzo/shortest-path, teleportation_spells.tsv.
 TELEPORTS = (
     SpellTeleport("69_tele_moonclan", 2113, 3915),
     SpellTeleport("71_tele_zmialtar", 2468, 3246),        # Ourania
@@ -381,28 +339,6 @@ DREAM_GFX = 277                 # troll_zeds (zzz bubbles)
 DREAM_GFX_CYCLE = 4             # ticks between gfx plays
 DREAM_HEAL_INTERVAL = 34        # ticks between 1-HP heals
 
-# ══════════════════════════════════════════════════════════════════
-# M5 — Lunar targeted + utility spells
-# ══════════════════════════════════════════════════════════════════
-
-LUNAR_M5_SYMS = (
-    "94_vengeance",
-    "93_vengeance_other",
-    "71_cure_me",
-    "68_cure_other",
-    "74_cure_group",
-    "92_heal_other",
-    "95_heal_group",
-    "91_energy_transfer",
-    "84_statboost_pot_share",
-    "81_res_pot_share",
-    "67_npc_contact",
-    "66_monster_examine",
-    "75_stat_spy",
-    "96_spellbook_swap",
-)
-
-# ── Vengeance ─────────────────────────────────────────────────────
 VENG_ANIM = 8316            # vengeance_spell_anim_nostalling
 VENG_GFX = 725              # quest_lunar_spellbook_vengeance_spot_anim
 VENG_GFX_HEIGHT = 92
@@ -416,27 +352,14 @@ VENG_OTHER_GFX = 726        # quest_lunar_spellbook_vengeance_other
 VENG_OTHER_GFX_HEIGHT = 92
 VENG_OTHER_SOUND = 2908
 
-# ── Cure Me ───────────────────────────────────────────────────────
-CURE_ME_ANIM = 4411
-CURE_ME_GFX = 742           # quest_lunar_cure_me_spot
-CURE_ME_GFX_HEIGHT = 92
+CURE_ANIM = 4411
+CURE_GFX_HEIGHT = 92
+CURE_ME_GFX = 742
 CURE_ME_SOUND = 2884
+CURE_TARGET_GFX = 736
+CURE_CAST_SOUND = 2886
+CURE_TARGET_SOUND = 2889
 
-# ── Cure Other ────────────────────────────────────────────────────
-CURE_OTHER_ANIM = 4411
-CURE_OTHER_GFX = 736        # quest_lunar_spellbook_energy_cure_spot_anim
-CURE_OTHER_GFX_HEIGHT = 92
-CURE_OTHER_CAST_SOUND = 2886
-CURE_OTHER_AREA_SOUND = 2889
-
-# ── Cure Group ────────────────────────────────────────────────────
-CURE_GROUP_ANIM = 4411
-CURE_GROUP_GFX = 736
-CURE_GROUP_GFX_HEIGHT = 92
-CURE_GROUP_CAST_SOUND = 2886
-CURE_GROUP_AREA_SOUND = 2889
-
-# ── Heal Other ────────────────────────────────────────────────────
 HEAL_OTHER_ANIM = 4411
 HEAL_OTHER_GFX = 736
 HEAL_OTHER_GFX_HEIGHT = 92

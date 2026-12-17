@@ -58,7 +58,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.allows_resume(options, 1))
 
     async def test_self_cast_requires_mounted_spellbook_and_registered_static_cast(self):
-        for child in (130, 186):
+        for child in (118, 122, 130, 186):
             with self.subTest(child=child):
                 await self.check_static_cast(218 << 16 | child)
 
