@@ -221,6 +221,8 @@ class CombatState:
     ascension_last_shot_right: bool = False
     last_combat: int = 0
     aggressive_npc_index: int = -1
+    spell_cooldowns: dict[int, int] = field(default_factory=dict)
+    death_charge_charges: int = 0
     ward_of_arceuus_until: int = 0
     poison_next_tick: int = 0
     poison_immune_until: int = 0
@@ -230,6 +232,9 @@ class CombatState:
     zoryas_flow: object = None
     soulreaper_stacks: int = 0
     soulreaper_decay_tick: int = 0
+
+    def spell_ticks_left(self, varbit_id, tick):
+        return max(0, self.spell_cooldowns.get(varbit_id, 0) - tick)
 
 
 def cancel(session):

@@ -21,6 +21,7 @@ from api.player_output.ui_api import (
     _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
     if_set_events, if_set_text, mes, run_client_script, start_buff_timers,
 )
+from api.script.script_dsl import on_op_held_named
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
@@ -47,6 +48,7 @@ from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
 from content.skills.magic import (
     ancient_defs, arceuus_defs, lunar_defs, standard_defs,
 )
+from content.skills.magic.death_charge import end_death_charge, read_rite
 from content.skills.magic.magic_defs import (
     HOME_JUMP_OFFSET, HOME_STAGES, TELEPORT_ACTION_DELAY, TELEPORT_SOUND,
 )
@@ -160,6 +162,7 @@ class MagicPlugin(PluginScript):
         self._register_targeted_spells(bus, registry, by_sym, loader)
         self._register_lunar(bus, registry, by_sym)
         self._register_utility(bus, registry, by_sym)
+        on_op_held_named(bus, 1, "death_charge_scroll", read_rite)
 
         production_task.register("magic_task")
         production_task.register("degrime_pending")
@@ -1981,7 +1984,7 @@ class MagicPlugin(PluginScript):
         if not self._can_cast(session, op):
             return
         active = refs.varbits.magic_imbue_active
-        if self._spell_ticks_left(session, active):
+        if session.combat.spell_ticks_left(active, self.server.tick):
             mes(session, "You've already cast a magic imbue!")
             return
         if not self._begin_cast(session, spell):
@@ -2000,7 +2003,7 @@ class MagicPlugin(PluginScript):
             return
         tick = self.server.tick
         cooldown = refs.varbits.vengeance_timelimit
-        remaining = self._spell_ticks_left(session, cooldown)
+        remaining = session.combat.spell_ticks_left(cooldown, tick)
         if remaining:
             seconds = max(1, int(remaining * 0.6))
             unit = "second" if seconds == 1 else "seconds"
@@ -2519,11 +2522,11 @@ class MagicPlugin(PluginScript):
         self._start_spell_timer(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
         combat.action_delay = tick + 3
 
-    def _begin_arceuus_buff(self, session, spell, op, cooldown, *, cooldown_name=None):
+    def _begin_arceuus_buff(self, session, spell, op, cooldown, *, cooldown_message=None):
         if not self._can_cast(session, op):
             return False
-        if self._spell_ticks_left(session, cooldown):
-            mes(session, f"You can only cast {cooldown_name or spell.name} every 30 seconds.")
+        if session.combat.spell_ticks_left(cooldown, self.server.tick):
+            mes(session, cooldown_message or f"You can only cast {spell.name} every 30 seconds.")
             return False
         if not self._begin_cast(session, spell):
             return False
@@ -2568,7 +2571,8 @@ class MagicPlugin(PluginScript):
 
     def _cast_corruption(self, session, spell, op, *, tier):
         cooldown = refs.varbits.arceuus_corruption_cooldown
-        if not self._begin_arceuus_buff(session, spell, op, cooldown, cooldown_name="corruption spells"):
+        message = "You can only cast corruption spells every 30 seconds."
+        if not self._begin_arceuus_buff(session, spell, op, cooldown, cooldown_message=message):
             return
         _play_player_anim(session, session.combat, arceuus_defs.CORRUPTION_ANIM, prio=0)
         _send_player_spotanim(session, tier.graphic)
@@ -2578,44 +2582,30 @@ class MagicPlugin(PluginScript):
         start_buff_timers(session, self.server.tick, tier.buff, arceuus_defs.CORRUPTION_COOLDOWN_BUFF)
         session.combat.action_delay = self.server.tick + 3
 
-    # ── Death Charge ──────────────────────────────────────────────
-
     def _cast_death_charge(self, session, spell, op):
-        if op != 1:
+        cooldown = refs.varbits.arceuus_death_charge_cooldown
+        message = ("You already have a Death Charge pending on you." if session.combat.death_charge_charges
+                   else "Death Charge is still on cooldown.")
+        if not self._begin_arceuus_buff(session, spell, op, cooldown, cooldown_message=message):
             return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if getattr(session, "death_charge_active", False):
-            mes(session, "You already have a Death Charge pending "
-                         "on you.")
-            return
-        if session.varps.get_varbit(ad.DEATH_CHARGE_COOLDOWN_VARBIT):
-            mes(session, "Death Charge is still on cooldown.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        upgraded = bool(session.varps.get_varbit(refs.varbits.death_charge_scroll_used))
-        session.death_charge_upgraded = upgraded
-        session.death_charge_charges = 2 if upgraded else 1
-        session.death_charge_active = True
-        session.death_charge_until = tick + ad.DEATH_CHARGE_COOLDOWN_TICKS
-        self._start_spell_timer(session, ad.DEATH_CHARGE_COOLDOWN_VARBIT, ad.DEATH_CHARGE_COOLDOWN_TICKS)
-        session.varps.set_varbit(ad.DEATH_CHARGE_ACTIVE_VARBIT, 1)
-        _play_player_anim(session, st, ad.DEATH_CHARGE_ANIM, prio=0)
-        _send_player_spotanim(session, ad.DEATH_CHARGE_UPGRADED_GFX if upgraded else ad.DEATH_CHARGE_GFX)
-        _synth_sound(session, ad.DEATH_CHARGE_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+        upgraded = session.varps.get_varbit(refs.varbits.death_charge_scroll_used)
+        graphic = arceuus_defs.DEATH_CHARGE_UPGRADED_GFX if upgraded else arceuus_defs.DEATH_CHARGE_GFX
+        _play_player_anim(session, session.combat, arceuus_defs.DEATH_CHARGE_ANIM, prio=0)
+        _send_player_spotanim(session, graphic)
+        _synth_sound(session, arceuus_defs.DEATH_CHARGE_SOUND)
         mes(session, "<col=a53fff>Upon the death of your next foe, "
-                     "some of your special attack energy will be "
-                     "restored.</col>")
-        st.action_delay = tick + 3
+                     "some of your special attack energy will be restored.</col>")
+
+        session.combat.death_charge_charges = 2 if upgraded else 1
+        session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 1)
+        self._start_spell_timer(session, cooldown, arceuus_defs.DEATH_CHARGE_COOLDOWN_TICKS)
+        start_buff_timers(session, self.server.tick, arceuus_defs.DEATH_CHARGE_ACTIVE_BUFF,
+                          arceuus_defs.DEATH_CHARGE_COOLDOWN_BUFF)
+        session.combat.action_delay = self.server.tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 0)
+        session.varps.set_varbit(refs.varbits.arceuus_death_charge_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_corruption_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_ward_cooldown, 0)
         session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
@@ -2628,25 +2618,23 @@ class MagicPlugin(PluginScript):
 
     def _start_spell_timer(self, session, varbit_id, ticks):
         session.varps.set_varbit(varbit_id, 1)
-        if not hasattr(session, "spell_cooldowns"):
-            session.spell_cooldowns = {}
-        session.spell_cooldowns[varbit_id] = self.server.tick + ticks
-
-    def _spell_ticks_left(self, session, varbit_id):
-        deadline = getattr(session, "spell_cooldowns", {}).get(varbit_id, 0)
-        return max(0, deadline - self.server.tick)
+        session.combat.spell_cooldowns[varbit_id] = self.server.tick + ticks
 
     def _tick_spell_timers(self, session):
         tick = self.server.tick
         ad = arceuus_defs
 
-        timers = getattr(session, "spell_cooldowns", {})
+        timers = session.combat.spell_cooldowns
         for varbit, deadline in list(timers.items()):
             if tick < deadline:
                 continue
             del timers[varbit]
             session.varps.set_varbit(varbit, 0)
-            if varbit == refs.varbits.arceuus_shadow_veil_active:
+            if varbit == refs.varbits.arceuus_death_charge_cooldown and session.combat.death_charge_charges:
+                end_death_charge(session)
+                _synth_sound(session, ad.DEATH_CHARGE_FADE_SOUND)
+                mes(session, "<col=a53fff>Your Death Charge has faded away.</col>")
+            elif varbit == refs.varbits.arceuus_shadow_veil_active:
                 run_client_script(session, refs.client_scripts.buff_bar_start, ad.SHADOW_VEIL_ACTIVE_BUFF, 0)
                 mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
 
@@ -2655,14 +2643,3 @@ class MagicPlugin(PluginScript):
             session.combat.ward_of_arceuus_until = 0
             run_client_script(session, refs.client_scripts.buff_bar_start, ad.WARD_ACTIVE_BUFF, 0)
             mes(session, "<col=3366ff>Your Ward of Arceuus has expired.</col>")
-
-        dc_until = getattr(session, "death_charge_until", 0)
-        if dc_until and tick >= dc_until:
-            session.death_charge_until = 0
-            session.death_charge_charges = 0
-            _synth_sound(session, ad.DEATH_CHARGE_FADE_SOUND)
-            session.death_charge_active = False
-            session.varps.set_varbit(
-                ad.DEATH_CHARGE_ACTIVE_VARBIT, 0)
-            mes(session, "<col=a53fff>Your Death Charge has faded "
-                         "away.</col>")

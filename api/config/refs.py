@@ -292,6 +292,7 @@ class components:
     magic_spellbook_degrime                           = Comp( 218,  184, "magic_spellbook:degrime")
     magic_spellbook_shadow_veil                       = Comp( 218,  185, "magic_spellbook:shadow_veil")
     magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
+    magic_spellbook_death_charge                      = Comp( 218,  188, "magic_spellbook:death_charge")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
 
     # --- music (239) ---

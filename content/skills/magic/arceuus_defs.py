@@ -94,25 +94,13 @@ GREATER_CORRUPTION = Corruption(primed=2, graphic=1878, sound=5045, buff=4156)
 # DEFERRED to M7 (SpellEffect system integration).
 DARK_LURE_COOLDOWN_VARBIT = refs.varbits.arceuus_dark_lure_cooldown
 
-# ── Mark of Darkness ──────────────────────────────────────────────
-# Cast on NPC (OPNPCT). Sets a flag that boosts arceuus combat
-# spells against the target. Duration = caster's Magic level ticks.
-# Already registered as a combat spell via the allspells fix.
-# DEFERRED to M7 (combat spell effect integration).
-
-# ── Death Charge ──────────────────────────────────────────────────
-# Self-cast: on next NPC kill, restore 15% spec. Duration = Magic
-# level ticks. 101-tick cooldown. Varbits 12138 (CD), 12411 (active).
-DEATH_CHARGE_ANIM = 8970         # human_cast_selfimbue
-DEATH_CHARGE_GFX = 1854          # death_charge_cast_spotanim
+DEATH_CHARGE_ANIM = 8970
+DEATH_CHARGE_GFX = 1854
 DEATH_CHARGE_SOUND = 5034
-DEATH_CHARGE_COOLDOWN_VARBIT = refs.varbits.arceuus_death_charge_cooldown  # arceuus_death_charge_cooldown
-DEATH_CHARGE_ACTIVE_VARBIT = refs.varbits.arceuus_death_charge_active    # arceuus_death_charge_active
+DEATH_CHARGE_ACTIVE_BUFF = 3124
+DEATH_CHARGE_COOLDOWN_BUFF = 3123
 DEATH_CHARGE_COOLDOWN_TICKS = 100
 DEATH_CHARGE_END_GFX = 1855
 DEATH_CHARGE_UPGRADED_GFX = 3288
 DEATH_CHARGE_UPGRADED_END_GFX = 3289
 DEATH_CHARGE_FADE_SOUND = 5056
-
-# ── Resurrect Crops ───────────────────────────────────────────────
-# Spell-on-loc (farming patch). DEFERRED — farming system dependency.

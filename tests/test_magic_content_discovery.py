@@ -13,6 +13,8 @@ from api.bosses.spec.effect import Hit
 from api.combat.attack_registry import SpellAttackRegistry, SpellAttackRepository
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_nvp import _npc_swing
+from api.combat.death.npc_death import process_deaths
+from api.combat.death.npc_death_hooks import NpcDeathHooks
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
@@ -33,7 +35,7 @@ from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus, PluginScan, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
@@ -71,9 +73,13 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         script_dsl.init_resolver(self.dumps, self.defs)
 
-        self.bus = EventBus()
+        self.bus = self.server.bus = EventBus()
+        self.server.npc_death_hooks = NpcDeathHooks()
+        self.server.npc_world = Mock()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("content.skills.magic", self.bus, self.server), 6)
+            scan = PluginScan("content.skills.magic")
+            scan.bind(self.server)
+            self.assertEqual(scan.start(self.bus, self.server), 6)
 
     def test_magic_plugins_register_spells_and_alchemy(self):
         self.assertEqual(len(self.attacks.spell_ids()), 40)
@@ -133,6 +139,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         store = VarbitStore()
         store.defs.update({
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
+            12138: (2972, 6, 6), 12411: (1042, 23, 24), 16269: (4711, 9, 9),
             12136: (2972, 0, 1), 12142: (2974, 18, 31), 12288: (2972, 4, 4), 12293: (2972, 10, 10),
             12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
@@ -187,10 +194,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
-                                   (179, self.ward_player), (180, self.corruption_player),
-                                   (181, self.corruption_player), (182, self.offering_player),
+                                   (179, self.ward_player), (180, self.arceuus_buff_player),
+                                   (181, self.arceuus_buff_player), (182, self.offering_player),
                                    (183, self.offering_player),
-                                   (184, self.degrime_player), (185, self.veil_player)):
+                                   (184, self.degrime_player), (185, self.veil_player),
+                                   (188, self.arceuus_buff_player)):
             with self.subTest(child=child):
                 caster = make_caster()
                 caster.combat.target_index = 9
@@ -684,7 +692,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:3] = [(566, 8), (561, 4), (564, 2)]
         return player
 
-    def corruption_player(self, index=1):
+    def arceuus_buff_player(self, index=1):
         player = self.cure_player(index, severity=0)
         player.ui = InterfaceState()
         player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
@@ -693,13 +701,202 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:4] = [(560, 2), (565, 2), (566, 6), None]
         return player
 
+    def finish_kill(self, killer, *, dx=1, dz=1, plane=0):
+        npc = SimpleNamespace(index=1, type_id=42, cur_x=killer.cur_x + dx, cur_z=killer.cur_z + dz,
+                              level=plane, size=3, killer_ref=lambda: killer, drops_loot=False)
+        self.server.npc_world.get.return_value = npc
+        process_deaths(self.server, {42: SimpleNamespace(respawn_ticks=5)}, self.server._players.values(), [npc])
+        self.assertIsNone(npc.killer_ref)
+
+    def test_death_charge_only_rewards_the_credited_session_and_keeps_cooldown(self):
+        player, other = self.arceuus_buff_player(), self.arceuus_buff_player(2)
+        player.varps.set_varp(300, 800)
+        self.cast(player, 188)
+        self.finish_kill(other)
+        self.assertEqual(player.varps.get_varp(300), 800)
+        self.assertEqual(other.varps.get_varp(300), 0)
+        self.server.tick = 199
+        self.finish_kill(player)
+        self.finish_kill(player)
+        self.cast(player, 188)
+        self.assertEqual(player.varps.get_varp(300), 950)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        self.assertEqual(player.varps.get_varbit(12138), 1)
+        self.server.tick = 200
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12138), 0)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(social_codecs.game_message("Death Charge is still on cooldown."), packets)
+        self.assertEqual(packets.count(script_codecs.run_client_script(5931, 3124, 0)), 1)
+        self.assertEqual(packets.count(effect_codecs.player_spot(1, 1855, 0, 0, 0)), 1)
+        self.assertNotIn(effect_codecs.synth_sound(5056), packets)
+        self.assertNotIn(social_codecs.game_message("<col=a53fff>Your Death Charge has faded away.</col>"), packets)
+
+    def test_upgraded_death_charge_checks_pvp_plane_and_origin_then_ends_on_second_kill(self):
+        player = self.arceuus_buff_player()
+        player.varps.set_varbit(16269, 1)
+        player.varps.set_varp(300, 800)
+        self.cast(player, 188)
+        player.last_combat_pvp = 90
+        self.finish_kill(player)
+        self.server.tick = 101
+        self.finish_kill(player, plane=1)
+        self.finish_kill(player, dx=17)
+        self.finish_kill(player, dz=-17)
+        self.assertEqual(player.varps.get_varp(300), 800)
+        self.finish_kill(player, dx=16, dz=-16)
+        self.assertEqual(player.varps.get_varp(300), 950)
+        self.assertEqual(player.varps.get_varbit(12411), 1)
+        end = effect_codecs.player_spot(1, 3289, 0, 0, 0)
+        self.assertNotIn(end, [call.args for call in player.packet_writer.send_raw.call_args_list])
+        self.finish_kill(player)
+        self.assertEqual(player.varps.get_varp(300), 1000)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        self.assertEqual(player.varps.get_varbit(12138), 1)
+        self.server.tick = 200
+        self.tick(player)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(end), 1)
+        self.assertNotIn(effect_codecs.synth_sound(5056), packets)
+
+    def test_kill_after_boundary_recast_spends_new_charge_even_at_full_energy(self):
+        player = self.arceuus_buff_player()
+        player.varps.set_varp(300, 1000)
+        self.cast(player, 188)
+        self.server.tick = 200
+        self.cast(player, 188)
+        self.finish_kill(player)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varp(300), 1000)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        self.assertEqual(player.varps.get_varbit(12138), 1)
+        player.varps.set_varp(300, 500)
+        self.finish_kill(player)
+        self.assertEqual(player.varps.get_varp(300), 500)
+
+    def test_expired_charge_cannot_restore_before_player_tick(self):
+        player = self.arceuus_buff_player()
+        self.cast(player, 188)
+        self.server.tick = 200
+        self.finish_kill(player)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varp(300), 0)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        self.assertEqual(player.varps.get_varbit(12138), 0)
+        self.assertIn(effect_codecs.synth_sound(5056),
+                      [call.args for call in player.packet_writer.send_raw.call_args_list])
+
+    def test_death_charge_cast_and_recast_on_expiry(self):
+        player = self.arceuus_buff_player()
+        self.assertEqual(self.spells.get_obj_spell(15309).component, 218 << 16 | 188)
+        self.cast(player, 188)
+        self.cast(player, 188)
+        inv = _get_inv(player)
+        self.assertEqual(inv[:3], [(560, 1), (565, 1), (566, 5)])
+        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
+        self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            player_codecs.update_stat(STAT_MAGIC, 85, xp_for_level(85) + 90),
+            effect_codecs.player_spot(1, 1854, 0, 0, 0),
+            effect_codecs.synth_sound(5034),
+            social_codecs.game_message("<col=a53fff>Upon the death of your next foe, "
+                                       "some of your special attack energy will be restored.</col>"),
+            encode_varp(1042, 1 << 23, "")[:2],
+            encode_varp(2972, 1 << 6, "")[:2],
+            encode_varp(3079, 100, "")[:2],
+            script_codecs.run_client_script(5931, 3124, 100),
+            script_codecs.run_client_script(5931, 3123, 100),
+        ])
+        self.server.tick = 199
+        action = player.interaction = object()
+        self.cast(player, 188)
+        self.assertIs(player.interaction, action)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                         social_codecs.game_message("You already have a Death Charge pending on you."))
+        self.tick(player)
+        self.cast(player, 188)
+        self.tick(player)
+        self.assertEqual(inv[:3], [None, None, (566, 4)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 180) * 100)
+        self.assertEqual(player.varps.get_varbit(12138), 1)
+        self.assertEqual(player.varps.get_varbit(12411), 1)
+        self.server.tick = 300
+        self.tick(player)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12138), 0)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(effect_codecs.player_spot(1, 1855, 0, 0, 0)), 1)
+        self.assertEqual(packets.count(effect_codecs.synth_sound(5056)), 1)
+        self.assertEqual(packets.count(social_codecs.game_message(
+            "<col=a53fff>Your Death Charge has faded away.</col>")), 1)
+
+    def test_failed_death_charge_recast_does_not_extend_or_spend(self):
+        player = self.arceuus_buff_player()
+        player.varps.set_varbit(16269, 1)
+        self.cast(player, 188)
+        self.finish_kill(player)
+        self.server.tick = 200
+        _get_inv(player)[1] = None
+        self.cast(player, 188)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12138), 0)
+        self.assertEqual(player.varps.get_varbit(12411), 0)
+        self.assertEqual(_get_inv(player)[:3], [(560, 1), None, (566, 5)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 90) * 100)
+        spots = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        for graphic in (3288, 3289):
+            self.assertEqual(spots.count(effect_codecs.player_spot(1, graphic, 0, 0, 0)), 1)
+
+    def test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers(self):
+        self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={})
+        self.server.combat_system.equip_ctx.server = self.server
+        load_plugins("api.inv_plugin", self.bus, self.server)
+        player = self.arceuus_buff_player()
+        inv = _get_inv(player)
+        inv[4] = inv[5] = (30806, 1)
+        read = client_encoders.if_buttonx(149 << 16, 2, 5, 30806)
+        self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 4, 526))
+        delay(player, 1)
+        self.send_input(player, *read)
+        self.assertEqual(player.varps.get_varbit(16269), 0)
+        self.tick(player)
+        self.send_input(player, *read)
+        self.send_input(player, *read)
+        self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 4, 30806))
+        self.assertEqual(inv[4:6], [(30806, 1), None])
+        self.assertEqual(player.varps.get_varbit(16269), 1)
+        player.varps.set_varp(1042, 2)
+        player.varps.set_varbit(12136, 2)
+        self.cast(player, 188)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.arceuus_buff_player()
+        AccountLoader(repo).apply_varps(restored, repo.load(player.username))
+        self.assertEqual(restored.varps.get_varp(1042), 2 | (1 << 23))
+        self.assertEqual(restored.varps.get_varp(2972), 2 | (1 << 6))
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varp(1042), 2)
+        self.assertEqual(restored.varps.get_varp(2972), 2)
+        self.assertEqual(restored.varps.get_varbit(16269), 1)
+        self.finish_kill(restored)
+        self.assertEqual(restored.varps.get_varp(300), 0)
+        self.cast(restored, 188)
+        self.finish_kill(restored)
+        self.assertEqual(restored.varps.get_varp(300), 150)
+        self.assertEqual(restored.varps.get_varbit(12411), 1)
+        self.assertEqual(restored.varps.get_varbit(12138), 1)
+
     def test_corruption_pays_once_and_starts_the_primed_icon_and_shared_countdown(self):
         for child, obj, primed, xp, spot, sound, buff, remaining in (
             (180, 10511, 1, 75, 1877, 5037, 3118, [(560, 1), (565, 2), (566, 4)]),
             (181, 20762, 2, 95, 1878, 5045, 4156, [(560, 2), (565, 1), (566, 3)]),
         ):
             with self.subTest(child=child):
-                player = self.corruption_player()
+                player = self.arceuus_buff_player()
                 self.assertEqual(self.spells.get_obj_spell(obj).component, 218 << 16 | child)
                 self.cast(player, child)
                 self.cast(player, child)
@@ -721,7 +918,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def test_corruption_replaces_either_tier_on_tick_fifty_before_expiry(self):
         for first, second, primed in ((180, 181, 2), (181, 180, 1)):
             with self.subTest(first=first):
-                player = self.corruption_player()
+                player = self.arceuus_buff_player()
                 self.cast(player, first)
                 self.server.tick += 49
                 player.interaction = action = object()
@@ -744,7 +941,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.varps.flush_changed(), [])
 
     def test_failed_corruption_replacement_keeps_the_first_spell_and_other_players_cooldown(self):
-        first, second = self.corruption_player(), self.corruption_player(2)
+        first, second = self.arceuus_buff_player(), self.arceuus_buff_player(2)
         self.cast(first, 180)
         self.server.tick += 10
         self.cast(second, 181)
@@ -761,7 +958,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(second.varps.get_varp(2972), 2)
 
     def test_corruption_and_ward_keep_incoming_and_outgoing_effects_separate(self):
-        player = self.corruption_player()
+        player = self.arceuus_buff_player()
         incoming = (3 << 18) | (1 << 4) | 2
         player.varps.set_varp(2974, incoming)
         self.cast(player, 181)
@@ -984,8 +1181,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_arceuus_buff_refusals_leave_timers_off(self):
         for child, make_player, minimum in (
-            (179, self.ward_player, 73), (180, self.corruption_player, 64),
-            (181, self.corruption_player, 85), (185, self.veil_player, 47),
+            (179, self.ward_player, 73), (180, self.arceuus_buff_player, 64),
+            (181, self.arceuus_buff_player, 85), (185, self.veil_player, 47),
+            (188, self.arceuus_buff_player, 80),
         ):
             with self.subTest(child=child):
                 self.check_buff_refusals(child, make_player, minimum)
@@ -1018,7 +1216,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.combat.ward_of_arceuus_until, 0)
 
     def test_arceuus_buff_login_preserves_primed_corruption_and_clears_only_transient_bits(self):
-        player = self.corruption_player()
+        player = self.arceuus_buff_player()
         player.varps.set_varp(1042, 2)
         self.cast(player, 180)
         self.server.tick += 3
@@ -1032,7 +1230,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
         logout.queue_logout(player)
         logout.process()
-        restored = self.corruption_player()
+        restored = self.arceuus_buff_player()
         AccountLoader(repo).apply_varps(restored, repo.load(player.username))
         self.assertEqual(restored.varps.get_varp(1042), 2 | (1 << 22))
         self.assertEqual(restored.varps.get_varp(2972), (1 << 10) | (1 << 8) | 17)

@@ -11,7 +11,8 @@ earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
 Magic Imbue, both Arceuus Offering spells, Degrime, Shadow Veil, Ward
-of Arceuus and both Corruption casts are complete. Next, check Death Charge.
+of Arceuus, both Corruption casts and Death Charge are complete. Next,
+check Standard Charge and its god spell damage bonus.
 
 ## Scope and references
 
@@ -1082,18 +1083,85 @@ gained. Casting Lesser worked again. Python and JavaScript regressions
 passed without skips. No manual native client or audio check. The unrelated
 Skills script 5035 warning about opcode 4044 remains.
 
-### Next task · Death Charge
+### Complete · Death Charge and the Rite of vile transference
 
-1. Trace 15309 on 218:188 through `_cast_death_charge`, spell timers,
-   [DeathChargeKillHook](content/skills/magic/death_charge.py) and the
-   pin's `DeathChargeScript` and kill hook. Check how the scroll upgrade
-   (16269) selects one or two charges.
-2. Reconcile the duplicate deadlines and active state with the pin's
-   100-tick expiry. Verify 12138, 12411 and structs 3124 and 3123 through
-   native and browser casts, interruption, failed payment and JSON reload.
-3. Check credited kills, plane, range, PvP grace, capped energy, final
-   charge effects and kills at expiry. Verify that consuming the last
-   charge leaves the cooldown intact and prevents a second fade.
+- [MagicPlugin](content/skills/magic/magic.py) binds object 15309 to
+  native and mounted browser Cast on 218:188, op 1. The shared Arceuus
+  checks reject busy, delayed, dead and dying casters and early repeats
+  before interruption. A cast attempt stops interaction, combat,
+  production and spell pursuit. Arceuus and current Magic 80 are
+  required. Spend one rune each of death, blood and soul for 90 Magic XP
+  and a three-tick action delay.
+- [CombatState](api/combat/combat_commons/types.py) holds the existing
+  spell deadlines and the remaining charge count. Cast and kill checks
+  use `spell_ticks_left`. Cooldown 12138 is the only deadline, at +100.
+  Input can replace it before NPC deaths and player timers on that tick.
+  Failed payment leaves the old cast to expire. Login clears 12138 and
+  12411 after JSON restore. Removed the private deadline, active flag,
+  upgrade copy, varbit aliases and second expiry check.
+- Inventory 149:0 button 2 now delivers Read for the rite (30806)
+  through the existing held operation. Remove one from the clicked slot
+  only on first learning. Varbit 16269 persists in varp 4711. Cast
+  grants one charge before learning and two afterwards. The pin uses
+  custom varbit 64212 for the count. Cache 2796 has no such varbit.
+  Keep 12411 at one while active. CS2 5942 multiplies it by 100.
+- [DeathChargeKillHook](content/skills/magic/death_charge.py) binds
+  itself to the world's existing kill hooks. At death completion only
+  the credited, connected session can benefit. Check the same plane,
+  within 16 tiles of the NPC origin on both axes and more than ten
+  ticks since any recorded PvP combat. Add 150 to special energy up
+  to 1000. Only the last charge ends the active effect. Unused charges
+  expire with one sound and message. Both paths share the end graphic
+  and clear the active display. A spent cast expires silently.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `HeldInteractions`,
+  `MagicRuneManager`, `DeathChargeScript`, `PlayerQueueProcessor`,
+  `NpcDeath`, `DeathChargeKillHook` and `SpecialAttackEnergy`. Python_RS
+  keeps its pending and cooldown messages, coloured feedback, sounds
+  and session timers. The PvP timestamp is only supplied in tests.
+  No new PvP logic, save fields or queues.
+- Compared [TSPS 1b8a4e18](https://github.com/RSPSApp/tsps/tree/1b8a4e188ef5bb078186d1c72a7e9f67072c2f39)
+  widget routing, outgoing actions, `ServerBinaryDecoder`, `inboundWorld`,
+  `OsrsClient` and `WidgetTransmitProcessor`. Checked cache 2796 hashes,
+  spell, scroll, widget, varbits, scripts, structs 3124 and 3123,
+  sequence 8970, spots 1854/1855 and 3288/3289, model 41547, sequences
+  8983/8984 and sounds 5034/5056.
+
+**Verification.** Native packet tests run discovery, payment, cancellation,
+repeat input, both expiry outcomes, credited kills, range, PvP grace,
+energy cap, stale scroll clicks and JSON reload. All previous Magic
+registrations remain. Only Read was added. Compared the other ten
+timed casts with `7c29a83a` through tick +105. Output, inventory,
+stats, energy, flags and deadlines matched.
+
+Automated Chromium through both running servers at (3222, 3218, 0)
+used seeded levels, runes, a scroll and lethal hits on NPC 3106. Read
+consumed the scroll. Cast started two one-minute timers. An early
+repeat spent nothing. The two deaths restored 80% → 95% → 100%.
+Only the second cleared the active timer. The icon recovered after
+100 ticks. Reconnecting during the next cast preserved the upgrade,
+remaining runes and 180 Magic XP gained with both timers clear.
+No manual native client or audio check.
+
+JavaScript regressions passed. Ran Python discovery in batches with
+cache 2796. The live welcome test missed an interaction log on a
+rotated scenery click, also on untouched `7c29a83a`. It passed on
+rerun here. The separate Wizards’ Tower return climb error above
+reproduced on both versions. No skips.
+
+### Next task · Standard Charge
+
+1. Trace object 3323 (`80_charge`) on 218:71 from native and browser
+   input through `_cast_charge`, god spell selection and maximum hit.
+   Check the three spells, Mage Arena cape rule and cache scripts.
+2. Verify why `magic_charge_until` has no reader. Both Python_RS and
+   the pin's `CombatMagicAttributeCollector` read the display preference
+   `buff_charge_spell_disabled` (12356, settings script 4596). Reproduce
+   the result through a real attack before changing it. Hiding a buff
+   must not grant damage.
+3. Reuse existing validation and cancellation. Test payment, recast
+   at +100, duration of 600 ticks, expiry, logout, and the existing
+   +10 maximum hit for eligible casts with both display settings.
+   Keep this distinct from Arceuus Death Charge and orb charging.
 
 ## Remaining order
 
