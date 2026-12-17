@@ -1,47 +1,4 @@
-"""
-autocast_weapons.py — weapon/spell autocast compatibility (Phase 5e of
-magic port).
-
-Mirrors OpenRune api/spells-autocast/:
-  AutocastSpells.kt   -> AutocastSpells (autocast id -> spell,
-                         restricted-spell set)
-  AutocastWeapons.kt  -> AutocastWeapons (canStaffAutocast x2,
-                         canAutocastSpellbook, unsupportedSpellbook-
-                         Message, set/reset, getVarBits)
-
-Server-only OpenRune data embedded here (keyed by obj sym name,
-regenerated from OpenRune-Server .data — do not hand-edit):
-  - enum.autocast_restricted_spells (65510, enums.toml): the 6 spells
-    that need a specific staff to autocast.
-  - param.additional_spell_autocast1/2/3 (65438-65440, items.toml):
-    per-staff extra autocastable spells — 13 staves. This includes
-    OpenRune's quirks verbatim (e.g. only the *_recol Thammaron/
-    Accursed sceptre variants carry flames_of_zamorak; the plain
-    charged objs do not) — mirrored, not fixed.
-  - AncientAutocastWeapons / ArceuusAutocastWeapons sets
-    (AutocastWeapons.kt companion). Syms absent from the rev-239
-    obj.sym resolve as warnings and are skipped.
-  - enum.weapon_last_stance_varbits + varbit.saved_autocast_spell_* /
-    saved_defensive_casting_* (65486-65489): OpenRune persists the
-    per-weapon-category autocast in CUSTOM varbits over custom varps.
-    rsprox's varp table only knows cache varbits and has no cross-
-    login persistence, so StaffVarBits degrades to a per-category
-    storage key and values live in session.saved_autocast
-    ({key: (autocast_id, defensive)}). Same lifetime as every other
-    piece of rsprox player state.
-
-Adaptation notes:
-  - Kotlin overloads canStaffAutocast(player, weapon, id) /
-    canStaffAutocast(weapon, id) become can_staff_autocast (messaging)
-    / can_staff_autocast_silent.
-  - `weapon` parameters are worn-slot tuples (obj_id, count), matching
-    combat_attack_resolver / session.worn.
-  - Weapon category comes from equipment.weapon_fx(obj).category
-    (rsmod objs.toml enricher name, e.g. "Staff"/"BladedStaff") —
-    OpenRune's WeaponCategory.getOrUnarmed(weaponCategory.id).
-"""
-
-__all__ = ["AutocastSpells", "AutocastWeapons", "StaffVarBits",
+__all__ = ["ANCIENT_SCEPTRE_SYMS", "AutocastSpells", "AutocastWeapons", "StaffVarBits",
            "init_autocast_weapons"]
 
 import logging
@@ -51,8 +8,6 @@ from api.combat.combat_commons import Spellbook
 
 logger = logging.getLogger("rsprox.magic")
 
-# OpenRune StaffVarBits(autocastId, defensiveCast) — varbit names
-# collapse to one storage key per weapon category (see module doc).
 StaffVarBits = namedtuple("StaffVarBits", ["key"])
 
 _STAFF_VARBITS = StaffVarBits("staff")               # 65486/65487
@@ -90,14 +45,17 @@ _ADDITIONAL_AUTOCAST_SYMS = {
     "wild_cave_accursed_charged_recol": ("60_flames_of_zamorak",),
 }
 
-# AutocastWeapons.kt AncientAutocastWeapons
-_ANCIENT_WEAPON_SYMS = (
-    "staff_of_zaros", "beta_item_6", "beta_item_7", "beta_item_8",
-    "beta_item_9", "ancient_sceptre", "ancient_sceptre_trouver",
+ANCIENT_SCEPTRE_SYMS = (
+    "ancient_sceptre", "ancient_sceptre_trouver",
     "ancient_sceptre_blood", "ancient_sceptre_ice",
     "ancient_sceptre_smoke", "ancient_sceptre_shadow",
     "ancient_sceptre_blood_trouver", "ancient_sceptre_ice_trouver",
     "ancient_sceptre_smoke_trouver", "ancient_sceptre_shadow_trouver",
+)
+
+_ANCIENT_WEAPON_SYMS = (
+    "staff_of_zaros", "beta_item_6", "beta_item_7", "beta_item_8", "beta_item_9",
+    *ANCIENT_SCEPTRE_SYMS,
     "barrows_ahrim_weapon", "barrows_ahrim_weapon_100",
     "barrows_ahrim_weapon_75", "barrows_ahrim_weapon_50",
     "barrows_ahrim_weapon_25", "barrows_ahrim_weapon_ornament",

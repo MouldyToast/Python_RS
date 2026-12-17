@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Fix Ancient Ice freezes against NPCs.**
+**Continue Magic. Apply Ancient Smoke poison to NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,42 +18,42 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Ancient Ice against NPCs
+## Active task · Ancient Smoke against NPCs
 
-**Reproduced with Ice Rush** (218:84, object 4633). In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), use
-`prepare_hold`, `target_spell`, `process_interaction` and `land_hold`.
-Force an accurate roll. Zero damage at 0% resistance leaves the NPC
-unfrozen. A hit of one freezes it until tick 110 at both 0% and 100%
-resistance.
-[AncientSpellAttack](content/skills/magic/ancient_spells.py) skips
-zero damage and applies a fixed duration without checking resistance.
+**Start with Smoke Rush** (218:92, object 4629). On a cache 2796 server,
+a paid, accurate hit on NPC 3106 at tick 130 took it from 7 to 6 HP at
+132. It is susceptible to poison. The only Smoke branch in
+[AncientSpellAttack._on_land](content/skills/magic/ancient_spells.py)
+logs a message. It never rolls for poison or calls the existing owner.
 
-1. Trace pinned `AncientSpells.hitTarget` and `AncientSpellEffects.applyIce`.
-   Capture Ancient sceptre equipment at cast time. Apply its integer
-   duration bonus (×11/10) to each victim, including area hits.
-2. Use the existing hit and effect lifecycle. Check the same living
-   spawn and assigned caster at impact. Distinguish an accurate zero
-   from a splash. Compare `GraspAttack._bind_on_land` and `freeze_npc`
-   before sharing NPC resistance and immunity checks.
-3. Trace `claimGuaranteedFreeze` before rolling splash. OpenRune's
-   `Callisto.resetFight` grants a one-use bypass of splash, resistance
-   and immunity. Python_RS has a combat card for 6503. Check for an existing
-   fight reset that grants the effect. If absent, record the missing
-   boss behaviour. Do not grant the effect in the spell.
+1. Reproduce through `prepare_hold(92)`, `cast_hold` and `land_hold` in
+   [Magic discovery](tests/test_magic_content_discovery.py). Supply the
+   real [NpcToxins](api/mechanics/toxins/npc_poison.py) as in
+   `CombatSystem.process_npc_main`. Trace pinned `AncientSpells.hitTarget`,
+   `AncientSpellEffects.applySmoke` and `NpcPoison.tryPoison`.
+2. Roll once per accurate victim at impact (1 in 8), including accurate
+   zeroes. Check the original living spawn and assigned caster as for Ice.
+   Capture the sceptre at cast time. Rush/Burst use severity 10 and
+   Blitz/Barrage 20, plus one with a sceptre. The current 2 and 4 represent
+   damage. Check the severity conversion and 30-tick interval.
+3. Reuse `NpcToxins.apply` and its existing processing and cleanup. Keep
+   immunity, venom precedence and stronger poison intact. Check
+   [pending hit order](api/combat/hit/npc_hit_processor.py) before
+   choosing how to pass the effect. Avoid a second timer or toxin store.
 
-**Done when** all four Ice spells use one verified NPC freeze path.
-Cover primary and secondary hits, zero, splash, resistance, immunity,
-gear swaps in flight, death, slot reuse and logout. Verify one payment
-per cast and check XP, damage and timing per victim. Preserve non-Ice
-effects, Grasp and ordinary binds.
+**Done when** all four Smoke spells use the same NPC poison path. Cover
+area targets, missed rolls, splashes, gear swaps, death, slot reuse and
+logout before and after impact. Verify one payment per cast, XP and
+damage per victim, first poison tick and expiry. Preserve Ice, Grasp,
+ordinary binds, Blood, Shadow and existing weapon toxins.
 
 ```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
+python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
 ```
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
-directory. Broaden regressions for shared paths. The Wizards’ Tower
+directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
+Broaden regressions for shared paths. The Wizards’ Tower
 return climb error in `tests.test_climb_links` predates this task.
 
 ## What follows
@@ -64,6 +64,11 @@ verified Magic gap. Keep Magic as the focus until it is complete.
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
   players, god spell drains and arena unlocks, and missing Corruption hit
   consumers. Keep player-target Grasp with the PvP spell path.
+- **Boss gap** · OpenRune's `WildernessBear.resetFight` grants a one-use
+  guaranteed Ice freeze on spawn and respawn for Callisto (6609) and
+  Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
+  cards but no matching reset. Keep the grant with boss content. When
+  available, claim before splash and bypass resistance and immunity once.
 - **Later order** is player and gameplay API → actions and interactions
   (fishing and scenery) → dialogues and interfaces → engine cleanup →
   remaining content. Recheck each against live code before starting.

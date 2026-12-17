@@ -5,15 +5,21 @@ __all__ = [
 ]
 
 import logging
+from dataclasses import dataclass
 
-from api.areas.multiway import in_multiway
+from api.areas.multiway import npc_in_multiway
+from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttack
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
+from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _synth_sound
+from api.spells_autocast.autocast_weapons import ANCIENT_SCEPTRE_SYMS
 from api.stats.stats import heal_hitpoints
+from content.skills.magic.elemental_spells import freeze_on_land
 from engine.events.event_bus import PluginScript
-from engine.game.npc_world import drain_npc_level, freeze_npc, npc_effective_level
+from engine.game.npc_world import NpcWorld, drain_npc_level, npc_effective_level
 from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT
+from engine.routefinder.line_validator import has_line_of_sight
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -94,24 +100,31 @@ ANCIENT_SPELLS = {
 }
 
 
+@dataclass(kw_only=True)
 class AncientSpellAttack(SpellAttack):
+    manager: SpellAttackManager
+    npc_world: NpcWorld
+    players: dict
+    sceptres: frozenset[int]
+    name: str
+    max_hit: int
+    aoe: bool
+    travel: int | None
+    impact: int
+    cast_sound: int
+    hit_sound: int
+    effect: tuple[str, int]
+
     def cast_presentation(self, session, weapon):
         return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
 
-    def __init__(self, manager, npc_world, name, max_hit, aoe,
-                 travel, impact, cast_sound, hit_sound, effect,
-                 effect_arg):
-        self.manager = manager
-        self.npc_world = npc_world
-        self.name = name
-        self.max_hit = max_hit
-        self.aoe = aoe
-        self.travel = travel
-        self.impact = impact
-        self.cast_sound = cast_sound
-        self.hit_sound = hit_sound
-        self.effect = effect
-        self.effect_arg = effect_arg
+    def _cast_effect(self, weapon):
+        effect, ticks = self.effect
+        if effect != "freeze":
+            return self._on_land
+        if weapon and weapon[0] in self.sceptres:
+            ticks = ticks * 11 // 10
+        return freeze_on_land(self.players, self.manager.npc_combat, ticks)
 
     def attack(self, session, target, attack, tick=0):
         manager = self.manager
@@ -121,41 +134,30 @@ class AncientSpellAttack(SpellAttack):
         if cast_result.is_failure:
             return False
 
-        cast_anim, _ = self.cast_presentation(session, attack.weapon)
+        cast_anim, cast_sound = self.cast_presentation(session, attack.weapon)
         _play_player_anim(session, st, cast_anim, ANIM_PRIO_ATTACK)
-        if self.cast_sound is not None:
-            _synth_sound(session, self.cast_sound)
-
+        _synth_sound(session, cast_sound)
         client_delay, hit_delay = manager.spawn_projectile(session, target, self.travel)
-
+        on_land = self._cast_effect(attack.weapon)
         targets = [target]
-        if self.aoe and in_multiway(session):
-            targets += self._aoe_secondaries(target)
+        if self.aoe and npc_in_multiway(target, session):
+            targets.extend(self._aoe_secondaries(session, target))
 
         total_damage = 0
         landed = 0
-        for i, npc in enumerate(targets):
-            primary = (i == 0)
+        for npc in targets:
+            primary = npc is target
             if manager.roll_splash(session, npc, attack, cast_result):
                 self._splash_fx(session, npc, client_delay, primary)
-                manager.queue_splash_hit(session, st, npc,
-                                         client_delay, hit_delay,
-                                         tick=tick)
+                manager.queue_splash_hit(session, st, npc, client_delay, hit_delay, tick=tick)
                 continue
-            damage = manager.roll_max_hit(session, npc, attack,
-                                          cast_result, self.max_hit)
+            damage = manager.roll_max_hit(session, npc, attack, cast_result, self.max_hit)
             total_damage += damage
             landed += 1
-            if self.impact is not None:
-                _send_npc_spotanim(session, npc.index, self.impact,
-                                   height=_IMPACT_HEIGHT,
-                                   delay=client_delay)
-            if primary and self.hit_sound is not None:
-                _synth_sound(session, self.hit_sound, delay=client_delay)
+            manager.play_hit_fx(session, npc, client_delay, None, self.impact, _IMPACT_HEIGHT,
+                                self.hit_sound if primary else None)
             manager.give_combat_xp(session, npc, attack, damage)
-            manager.queue_magic_hit(session, st, npc, damage,
-                                    client_delay, hit_delay, tick=tick,
-                                    on_land=self._on_land)
+            manager.queue_magic_hit(session, st, npc, damage, client_delay, hit_delay, tick=tick, on_land=on_land)
 
         if len(targets) > 1:
             logger.info(f"[{session.username}] {self.name}: "
@@ -164,27 +166,28 @@ class AncientSpellAttack(SpellAttack):
 
         return manager.continue_combat_if_autocast(session)
 
-    def _aoe_secondaries(self, target):
-        """Attackable NPCs whose footprint overlaps the 3x3 centred on
-        the primary target's SW tile, primary excluded, capped so the
-        whole cast hits at most _AOE_MAX_TARGETS."""
+    def _aoe_secondaries(self, session, target):
         world = self.npc_world
-        npc_combat = self.manager.npc_combat
-        tx, tz = target.cur_x, target.cur_z
-        out = []
-        for npc in world.npcs_in_range(tx, tz, target.level, distance=5):
-            if npc.index == target.index or npc.dead:
+        x, z = target.cur_x, target.cur_z
+        victims = []
+        for npc in world.npcs_in_range(x, z, target.level, distance=6):
+            if npc is target or npc.dead or not npc.defn or not npc.defn.raw.get("op2"):
                 continue
-            if npc_combat.get(npc.type_id) is None:
+            if not (x - npc.size <= npc.cur_x <= x + 1 and z - npc.size <= npc.cur_z <= z + 1):
                 continue
-            if (npc.cur_x <= tx + 1
-                    and npc.cur_x + npc.size - 1 >= tx - 1
-                    and npc.cur_z <= tz + 1
-                    and npc.cur_z + npc.size - 1 >= tz - 1):
-                out.append(npc)
-            if len(out) >= _AOE_MAX_TARGETS - 1:
+            if not npc_in_multiway(npc, session):
+                continue
+            if world.collision is not None and not has_line_of_sight(
+                world.collision, target.level, x, z, npc.cur_x, npc.cur_z,
+                target.size, target.size, npc.size, npc.size,
+            ):
+                continue
+            _ensure_npc_hp(self.manager.npc_combat, npc)
+            if npc.hp > 0:
+                victims.append(npc)
+            if len(victims) == _AOE_MAX_TARGETS - 1:
                 break
-        return out
+        return victims
 
     def _splash_fx(self, session, npc, client_delay, primary):
         if primary:
@@ -197,16 +200,13 @@ class AncientSpellAttack(SpellAttack):
     def _on_land(self, session, st, npc, damage, tick):
         if damage <= 0:
             return
-        if self.effect == "heal":
-            heal_hitpoints(session, damage * self.effect_arg // 100)
-        elif self.effect == "freeze":
-            if freeze_npc(npc, self.effect_arg, tick):
-                logger.info(f"[{session.username}] {self.name}: froze "
-                            f"{npc.name} until tick {npc.frozen_until}")
-        elif self.effect == "attack_drain":
+        effect, strength = self.effect
+        if effect == "heal":
+            heal_hitpoints(session, damage * strength // 100)
+        elif effect == "attack_drain":
             defs = self.manager.npc_combat.get(npc.type_id)
             base = defs.attack
-            floor_lvl = base - base * self.effect_arg // 100
+            floor_lvl = base - base * strength // 100
             current = npc_effective_level(npc, defs, "attack")
             if current > floor_lvl:
                 drain_npc_level(npc, defs, "attack",
@@ -214,9 +214,9 @@ class AncientSpellAttack(SpellAttack):
                 logger.info(f"[{session.username}] {self.name}: "
                             f"{npc.name} attack {current} -> "
                             f"{floor_lvl}")
-        elif self.effect == "poison":
+        elif effect == "poison":
             logger.debug(f"ancient_spells: smoke poison stub "
-                         f"({self.effect_arg} dmg, npc {npc.index})")
+                         f"({strength} dmg, npc {npc.index})")
 
 
 class AncientSpellsPlugin(PluginScript):
@@ -231,6 +231,8 @@ class AncientSpellsPlugin(PluginScript):
                            manager is not None)
             return
 
+        objects = server.entity_defs.objs_by_sym
+        sceptres = frozenset(objects[sym].id for sym in ANCIENT_SCEPTRE_SYMS if sym in objects)
         count = 0
         for name, data in ANCIENT_SPELLS.items():
             spell = registry.get_obj_spell(data["obj"])
@@ -239,10 +241,11 @@ class AncientSpellsPlugin(PluginScript):
                                "spell registry — skipping",
                                data["obj"], name)
                 continue
-            effect, effect_arg = data["effect"]
             repo.register(spell.obj, AncientSpellAttack(
                 manager=manager,
                 npc_world=server.npc_world,
+                players=server._players,
+                sceptres=sceptres,
                 name=name,
                 max_hit=data["max_hit"],
                 aoe=data["aoe"],
@@ -250,8 +253,7 @@ class AncientSpellsPlugin(PluginScript):
                 impact=data["impact"],
                 cast_sound=data["cast"],
                 hit_sound=data["hit"],
-                effect=effect,
-                effect_arg=effect_arg,
+                effect=data["effect"],
             ))
             count += 1
         logger.info("ancient_spells: %d ancient spell attacks "

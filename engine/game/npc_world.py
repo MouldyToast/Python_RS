@@ -298,49 +298,28 @@ def drain_npc_level(npc, defs, stat, amount):
     return actual
 
 
-# ── Per-NPC freeze helpers ─────────────────────────────────────────────
-# Mirrors the player-side pattern in combat_effects.py (frozen_until /
-# freeze_immune_until / FREEZE_IMMUNITY_TICKS) for NPC targets of
-# Ancient Magicks ice spells, bind/snare/entangle, and the ZGS
-# "Ice Cleave" special.
-
-NPC_FREEZE_IMMUNITY_TICKS = 5   # == combat_effects.FREEZE_IMMUNITY_TICKS
-                                # (OSRS: 5 ticks / 3s after a hold ends)
+NPC_FREEZE_IMMUNITY_TICKS = 5
 
 
 def is_npc_frozen(npc, tick):
-    """True while a freeze is active."""
     return npc.frozen_until > tick
 
 
 def is_npc_freeze_immune(npc, tick):
-    """True during the implicit post-freeze window (frozen_until +
-    NPC_FREEZE_IMMUNITY_TICKS) or under explicit scripted immunity
-    (freeze_immune_until - set by unfreeze_npc or boss scripts;
-    e.g. an instance script can pin it high to make a boss
-    unfreezable)."""
-    if npc.frozen_until > 0 and \
-            tick < npc.frozen_until + NPC_FREEZE_IMMUNITY_TICKS:
+    if npc.freeze_immune_until > tick:
         return True
-    return npc.freeze_immune_until > tick
+    return npc.frozen_until > 0 and tick < npc.frozen_until + NPC_FREEZE_IMMUNITY_TICKS
 
 
 def freeze_npc(npc, ticks, tick):
-    """Freeze the NPC for `ticks`. Returns False (no-op) if already
-    frozen or immune - the OSRS re-hold rule: a held target can't be
-    held again until the current hold expires AND the immunity window
-    passes. Movement is blocked by the guards in _process_wander and
-    combat_nvp (_npc_chase_step / _npc_escape_step / _npc_step_away);
-    scripted movement via step_npc is deliberately NOT blocked, so
-    instance scripts (ToA croc push, wave lines) keep working."""
-    if is_npc_frozen(npc, tick) or is_npc_freeze_immune(npc, tick):
+    if is_npc_freeze_immune(npc, tick):
         return False
     npc.frozen_until = tick + ticks
+    npc.route_destination = None
     return True
 
 
 def unfreeze_npc(npc, tick):
-    """Release a freeze early and start the immunity window."""
     npc.frozen_until = 0
     npc.freeze_immune_until = tick + NPC_FREEZE_IMMUNITY_TICKS
 

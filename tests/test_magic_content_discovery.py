@@ -1,4 +1,5 @@
 from collections import deque
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -49,7 +50,9 @@ from engine.events.event_bus import EventBus, PluginScan, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
+from engine.game.multiway_areas import init_multiway_areas
 from engine.game.npc_world import Npc, NpcWorld
+from engine.routefinder.collision_flags import WALL_EAST_PROJ_BLOCKER
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -1247,23 +1250,27 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.combat.pending_hits, [])
                 self.assertIsNone(player.interaction)
 
-    def test_grasp_checks_immunity_and_resistance_at_impact_without_blocking_damage(self):
-        for frozen, immune, resistance, roll, held in (
+    def test_grasp_and_ice_check_immunity_and_resistance_on_impact_without_blocking_damage(self):
+        spells = ((178, 24, 4), (84, 16, 8))
+        cases = (
             (110, 0, 0, 0, False), (98, 0, 0, 0, False), (97, 0, 0, 0, True),
-            (0, 103, 0, 0, False), (0, 0, 25, 24, False), (0, 0, 25, 25, True),
-        ):
-            with self.subTest(frozen=frozen, immune=immune, resistance=resistance, roll=roll):
-                player, npc = self.prepare_hold()
-                npc.frozen_until = frozen
-                self.cast_hold(player, npc)
-                npc.freeze_immune_until = immune
+            (0, 103, 0, 0, False), (0, 0, 100, 99, False),
+            (0, 0, 25, 24, False), (0, 0, 25, 25, True),
+        )
+        for (child, damage, duration), (frozen, immune, resistance, roll, held) in product(spells, cases):
+            with self.subTest(child=child, frozen=frozen, immune=immune, resistance=resistance, roll=roll):
+                player, npc = self.prepare_hold(child)
+                self.cast_hold(player, npc, child)
+                npc.frozen_until, npc.freeze_immune_until = frozen, immune
+                npc.route_destination = (3200, 3200)
                 self.server.combat_system.npc_combat[npc.type_id].freeze_resistance = resistance
                 with patch("content.skills.magic.elemental_spells.randrange", return_value=roll):
                     self.land_hold(player)
-                self.assertEqual(npc.hp, 55)
-                self.assertEqual(npc.frozen_until, 106 if held else frozen)
+                self.assertEqual(npc.hp, 79 - damage)
+                self.assertEqual(npc.frozen_until, 102 + duration if held else frozen)
+                self.assertEqual(npc.route_destination, None if held else (3200, 3200))
                 packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
-                self.assertEqual(effect_codecs.npc_spot(7, 1863, 0, 0, 1) in packets, held)
+                self.assertEqual(effect_codecs.npc_spot(7, 1863, 0, 0, 1) in packets, child == 178 and held)
 
     def test_freeze_resistance_is_loaded_for_crab_and_moon_bosses(self):
         path = Path(__file__).resolve().parents[1] / "data/rsmod_npcs.toml"
@@ -1272,11 +1279,12 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(defs.get(npc_id).freeze_resistance, 100)
         self.assertEqual(defs.get(2005).freeze_resistance, 0)
 
-    def test_grasp_requires_the_same_living_spawn_and_caster(self):
-        for case in ("dead", "lethal", "despawn", "replacement", "respawn", "logout", "reassigned"):
-            with self.subTest(case=case):
-                player, npc = self.prepare_hold()
-                self.cast_hold(player, npc)
+    def test_grasp_and_ice_require_the_same_living_spawn_and_caster(self):
+        cases = ("dead", "lethal", "despawn", "replacement", "respawn", "logout", "reassigned")
+        for child, case in product((178, 84), cases):
+            with self.subTest(child=child, case=case):
+                player, npc = self.prepare_hold(child)
+                self.cast_hold(player, npc, child)
                 if case == "dead":
                     npc.dead = True
                 elif case == "lethal":
@@ -1319,17 +1327,119 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.land_hold(player)
                 self.assertEqual((npc.hp, npc.frozen_until), (79 - damage, 102 + duration))
 
-    def test_ice_rush_queues_damage_and_splashes_through_the_same_manager(self):
-        child = self.spells.get_obj_spell(4633).component & 65535
-        for splash in (False, True):
-            with self.subTest(splash=splash):
+    def test_ice_accurate_zero_freezes_with_cast_time_weapon_but_splash_does_not(self):
+        spells = ((84, 8, 8, 3400), (86, 16, 17, 4000), (85, 24, 26, 4600), (87, 32, 35, 5200))
+        for (child, base, boosted, xp), sceptre, splash in product(spells, (False, True), (False, True)):
+            with self.subTest(child=child, sceptre=sceptre, splash=splash):
                 player, npc = self.prepare_hold(child)
-                with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=splash):
+                player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+                player.worn[3] = (27624, 1) if sceptre else None
+                manager = self.server.spell_attack_manager
+                with (patch.object(manager, "roll_splash", return_value=splash),
+                      patch.object(manager, "roll_max_hit", return_value=0)):
                     self.cast_hold(player, npc, child)
+                player.worn[3] = None if sceptre else (27624, 1)
                 hit, = player.combat.pending_hits
                 self.assertEqual(hit.target_life, (npc, npc.spawn_generation))
+                self.assertEqual(hit.delay, 2)
+                self.assertEqual(npc.frozen_until, 0)
                 self.land_hold(player)
-                self.assertEqual((npc.hp, npc.frozen_until), (79, 0) if splash else (63, 110))
+                self.assertEqual(npc.hp, 79)
+                duration = boosted if sceptre else base
+                self.assertEqual(npc.frozen_until, 0 if splash else 102 + duration)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + xp)
+                self.assertEqual(_get_inv(player)[:3], [None] * 3)
+
+    def test_ice_blitz_autocast_sceptres_and_ordinary_ancient_staff(self):
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        for weapon in (27624, 27626, 28260, 28262, 28264, 28266, 28473, 28474, 28475, 28476, 4675):
+            with self.subTest(weapon=weapon):
+                player, npc = self.prepare_hold(85)
+                player.worn[3] = (weapon, 1)
+                player.varps.set_varbit(275, 1)
+                player.varps.set_varbit(276, 42)
+                self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 100))
+                player.worn[3] = None
+                self.land_hold(player)
+                self.assertEqual(npc.frozen_until, 126 if weapon == 4675 else 128)
+
+    def prepare_ice_area(self, child):
+        self.enterContext(patch("engine.game.multiway_areas._index", None))
+        init_multiway_areas()
+        player, target = self.prepare_hold(child)
+        player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+        player.cur_x, player.cur_z = 3101, 3143
+        target.cur_x, target.cur_z = 3101, 3144
+        self.server.combat_system.npc_combat[3106].hitpoints = 40
+        return player, target, self.server.npc_world
+
+    def test_ice_barrage_pays_once_then_resolves_each_victim_on_the_same_tick(self):
+        player, target, world = self.prepare_ice_area(87)
+        player.worn[3] = (28262, 1)
+        for npc_id in (3106, 3106, 3106, 8062, 3106):
+            world._spawn(npc_id, 3102, 3144, 0)
+        damage, zero, splash, resistant, replaced = (world.get(i) for i in range(1, 6))
+        defs = self.server.combat_system.npc_combat
+        defs[8062].hitpoints = 30
+        inv = _get_inv(player)
+        inv[:3] = [(560, 8), (565, 4), (555, 12)]
+        hp_xp = player.stats[STAT_HITPOINTS][1]
+        manager = self.server.spell_attack_manager
+        with (patch.object(manager, "roll_splash", side_effect=lambda _, npc, *_args: npc is splash),
+              patch.object(manager, "roll_max_hit", side_effect=[11, 9, 0, 8, 5])):
+            self.cast_hold(player, target, 87)
+        self.assertEqual(inv[:3], [(560, 4), (565, 2), (555, 6)])
+        self.assertEqual(player.combat.action_delay, 105)
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 5200 + 33 * 200)
+        self.assertEqual(player.stats[STAT_HITPOINTS][1], hp_xp + 33 * 133)
+        self.assertEqual([h.delay for h in player.combat.pending_hits], [2] * 6)
+        player.worn[3] = None
+        defs[8062].freeze_resistance = 100
+        replaced.spawn_generation += 1
+        apply_pending_hits(self.server, defs, {}, player, player.combat, 101)
+        victims = (target, damage, zero, splash, resistant, replaced)
+        self.assertEqual([n.hp for n in victims], [79, 40, 40, 40, 30, 40])
+        self.assertFalse(any(n.frozen_until for n in victims))
+        apply_pending_hits(self.server, defs, {}, player, player.combat, 102)
+        self.assertEqual([n.hp for n in victims], [68, 31, 40, 40, 22, 40])
+        self.assertEqual([n.frozen_until for n in victims], [137, 137, 137, 0, 0, 0])
+        self.assertEqual(player.combat.pending_hits, [])
+
+    def test_ice_burst_spreads_only_to_visible_attackable_multiway_npcs(self):
+        player, target, world = self.prepare_ice_area(86)
+        world.collision = CollisionFlagMap()
+        world.collision.set(3100, 3144, 0, WALL_EAST_PROJ_BLOCKER)
+        world._spawn(3106, 3100, 3144, 0)
+        world._spawn(3106, 3101, 3143, 0)
+        world._spawn(0, 3102, 3144, 0)
+        world._spawn(3106, 3103, 3144, 0)
+        world._spawn(3106, 3102, 3144, 0)
+        self.cast_hold(player, target, 86)
+        self.assertEqual([h.target_index for h in player.combat.pending_hits], [target.index, 5])
+        self.land_hold(player)
+        self.assertEqual((world.get(5).hp, world.get(5).frozen_until), (18, 118))
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 4000 + 44 * 200)
+
+    def test_ice_burst_caps_the_cast_at_nine_including_the_primary(self):
+        player, target, world = self.prepare_ice_area(86)
+        world._next_index = target.index + 1
+        for _ in range(10):
+            world._spawn(3106, 3102, 3144, 0)
+        self.cast_hold(player, target, 86)
+        self.land_hold(player)
+        self.assertEqual([npc.frozen_until for npc in world.npcs.values()], [118] * 9 + [0, 0])
+
+    def test_other_ancient_rush_effects_remain_separate_from_ice(self):
+        for child, damage in ((88, 15), (96, 14), (92, 13)):
+            with self.subTest(child=child):
+                player, npc = self.prepare_hold(child)
+                self.server.combat_system.npc_combat[npc.type_id].attack = 80
+                player.hp = 5
+                self.cast_hold(player, npc, child)
+                self.land_hold(player)
+                self.assertEqual((npc.hp, npc.frozen_until), (79 - damage, 0))
+                self.assertEqual(player.hp, 8 if child == 88 else 5)
+                self.assertEqual(npc.levels["attack"] if npc.levels else 80, 72 if child == 96 else 80)
 
     def charge_player(self):
         player = self.cure_player(severity=0)

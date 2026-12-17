@@ -1,6 +1,7 @@
 __all__ = [
     "DirectSpellAttack",
     "DirectSpellsPlugin",
+    "freeze_on_land",
 ]
 
 import logging
@@ -25,7 +26,7 @@ from content.skills.magic.magic import start_spell_timer
 from engine.events.event_bus import PluginScript
 from engine.game.movement import clear_route
 from engine.game.player_queue import queue_action
-from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune, is_npc_frozen
+from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
 
 logger = logging.getLogger("rsprox.combat")
@@ -124,7 +125,7 @@ class BindSpellAttack(DirectSpellAttack):
     freeze_ticks: int
 
     def attack(self, session, target, attack, tick=0):
-        if is_npc_frozen(target, tick) or is_npc_freeze_immune(target, tick):
+        if is_npc_freeze_immune(target, tick):
             mes(session, "Your target is already held by a magical force.")
             self.manager.stop_combat(session)
             return False
@@ -138,6 +139,21 @@ class BindSpellAttack(DirectSpellAttack):
             freeze_npc(npc, self.freeze_ticks, tick)
 
 
+def freeze_on_land(players, npc_combat, ticks, bind_spot=None):
+    def apply(session, combat, npc, damage, tick):
+        if npc.hp <= 0 or not session.logged_in or players.get(session.player_index) is not session:
+            return
+        resistance = npc_combat.get(npc.type_id).freeze_resistance
+        if resistance > 0 and randrange(100) < resistance:
+            return
+        if not freeze_npc(npc, ticks, tick):
+            return
+        if bind_spot is not None:
+            _send_npc_spotanim(session, npc.index, bind_spot, slot=1)
+
+    return apply
+
+
 @dataclass(kw_only=True)
 class GraspAttack(DirectSpellAttack):
     players: dict
@@ -148,16 +164,8 @@ class GraspAttack(DirectSpellAttack):
     def _roll_effect(self, session, tick):
         marked = session.combat.mark_of_darkness_until > tick
         chance = self.bind_chance * 2 if marked else self.bind_chance
-        return self._bind_on_land if randrange(100) < chance else None
-
-    def _bind_on_land(self, session, combat, npc, damage, tick):
-        if npc.hp <= 0 or not session.logged_in or self.players.get(session.player_index) is not session:
-            return
-        resistance = self.manager.npc_combat.get(npc.type_id).freeze_resistance
-        if resistance > 0 and randrange(100) < resistance:
-            return
-        if freeze_npc(npc, self.freeze_ticks, tick):
-            _send_npc_spotanim(session, npc.index, self.bind_spot, slot=1)
+        if randrange(100) < chance:
+            return freeze_on_land(self.players, self.manager.npc_combat, self.freeze_ticks, self.bind_spot)
 
 
 class NpcOnlyAttack(DirectSpellAttack):
