@@ -131,6 +131,10 @@ class InteractionDispatcher:
         return True
 
     def _handle_player(self, session, op, info):
+        if getattr(session.interaction, "kind", None) == "player":
+            from engine.game.movement import clear_route
+            session.interaction = None
+            clear_route(session)
         index = info["index"]
         target = (self.players or {}).get(index)
         if (target is None or target is session or not target.logged_in or not target.fully_ready
@@ -198,8 +202,7 @@ class InteractionDispatcher:
             bus_event=bus_event,
             bus_key=bus_key,
             bus_kwargs={"npc": npc, "info": info},
-            is_pathing=True,
-            target_npc=npc,
+            pathing_target=npc,
             target_x=npc.cur_x,
             target_z=npc.cur_z,
             target_w=npc.size,
@@ -214,8 +217,6 @@ class InteractionDispatcher:
                   shape=_NPC_REACH_SHAPE, client_request=True)
 
         session.player_info_state.set_face_entity(npc.index)
-        logger.info(f"[{session.username}]   ↳ interaction stored "
-                    f"(pathing, {bus_event}, ap={has_approach_trigger})")
 
     @staticmethod
     def _loc_target_level(session, x):
@@ -449,7 +450,6 @@ class InteractionDispatcher:
                 bus_event=bus_event,
                 bus_key=bus_key,
                 bus_kwargs={"dispatcher": self, "info": info},
-                is_pathing=False,
                 target_x=info["x"],
                 target_z=info["z"],
                 target_w=target_width,

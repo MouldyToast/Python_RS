@@ -11,7 +11,7 @@ __all__ = [
     "CHARGE_RECAST_MSG", "CHARGE_BUFF", "ChargeOrb", "MODE_CHARGE",
     "ORB_ANIM", "ORB_CYCLE", "ORB_MENU_TITLE", "ORB_NO_ORB_MSG",
     "ORB_NOTHING_MSG", "ORB_UNPOWERED_SYM", "TELEGRAB",
-    "TELEOTHER", "TELEOTHER_REACH_MSG", "TeleotherSpell", "Telegrab",
+    "TELEOTHER", "TeleotherSpell", "Telegrab",
     "BOLT_ENCHANTS", "BOLT_ANIM", "BOLT_GFX", "BOLT_CYCLE",
     "BOLT_MENU_TITLE", "BOLT_MSG", "BOLT_NO_BOLTS_MSG", "BOLT_SET_SIZE",
     "BONES_TO", "BONES", "BONES_ANIM", "BONES_GFX", "BONES_DELAY",
@@ -50,10 +50,6 @@ TELEPORTS = (
                   consume_msg="You need a banana to cast this spell."),
 )
 
-# Book entries that get a clean message instead of silence. Teleother
-# ×3 and Teleport to Target are OPPLAYERT-cursor spells — clicking the
-# book icon only arms the cursor client-side for the first two, but
-# Teleport to Target does fire op1, so it gets a stub here.
 STUBS = (
     ("67_house_teleport",
      "You need a player-owned house to use this spell, and "
@@ -365,7 +361,7 @@ TELEGRAB = Telegrab(
 @dataclass(frozen=True)
 class TeleotherSpell:
     sym: str
-    place: str                   # 326:91 destination text
+    place: str
     x: int
     z: int
     level: int = 0
@@ -379,15 +375,13 @@ TELEOTHER = (
 
 TELEOTHER_ANIM = 1818
 TELEOTHER_GFX = 343
-TELEOTHER_DELAY = 3              # Zenyte 2000 ms
-TELEOTHER_RANGE = 10
+TELEOTHER_DELAY = 3
 TELEOTHER_IFACE = refs.interfaces.teleport_other
-TELEOTHER_NAME_COMPONENT = "teleport_other:casters_name"       # 326:89
-TELEOTHER_PLACE_COMPONENT = "teleport_other:teleport_location"  # 326:91
-TELEOTHER_ACCEPT_COMPONENT = "teleport_other:teleport_accept"   # 326:97
-TELEOTHER_DECLINE_COMPONENT = "teleport_other:teleport_decline"  # 326:99
-ACCEPT_AID_VARBIT = refs.varbits.option_acceptaid         # option_acceptaid
-TELEOTHER_REACH_MSG = "I can't reach that."
+TELEOTHER_NAME_COMPONENT = "teleport_other:casters_name"
+TELEOTHER_PLACE_COMPONENT = "teleport_other:teleport_location"
+TELEOTHER_ACCEPT_COMPONENT = "teleport_other:teleport_accept"
+TELEOTHER_DECLINE_COMPONENT = "teleport_other:teleport_decline"
+ACCEPT_AID_VARBIT = refs.varbits.option_acceptaid
 TELEOTHER_NO_AID_MSG = "The other player isn't accepting aid."
 TELEOTHER_BUSY_MSG = "The other player is busy."
 

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Fix Teleother cancellation during approach.**
+**Continue Magic. Cancel Home Teleport when the player walks.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,50 +18,44 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Teleother cancellation during approach
+## Active task · Home Teleport cancellation
 
 **Reproduce through player input.** In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), put
-`mark_player()` on the standard spellbook with one law (563), soul (566)
-and earth (557) rune. Create a target with `cure_player(index=2, severity=0)`,
-an `InterfaceState` and `target.varps.store.defs.update(self.dumps.varbit_defs)`.
-Enable Accept Aid (varbit 4180) and place the target 12 tiles east.
+[Magic discovery tests](tests/test_magic_content_discovery.py), use a
+standard-book player at (3222, 3218, 0) and a walkable strip. The
+`teleother_players()` setup supplies both for a quick reproduction.
+Use `self.cast(player, 6)` for Standard Home Teleport (218:6). Send a
+game walk click one tile east through `send_input`, run `approach_tick`,
+then click the original tile and run another tick. Advance 14 more ticks.
+The player walks both steps, yet still jumps to (3221, 3218, 0).
 
-1. Send `self.cast(player, 67, target)` for Teleother Lumbridge (218:67).
-   Send a game walk click one tile west through `send_input`. Move the
-   target into ten-tile range before the next caster `tick`.
-2. Repeat without the walk click. Queue and process target logout while
-   the spell is pursuing, then advance the caster two tiles and tick.
-3. Both paths consumed all three runes, gave 84 Magic XP and set
-   `pending_teleother` on the original target, even after logout.
+Trace [MagicPlugin](content/skills/magic/magic.py) from spellbook
+discovery through `_cast_home_teleport`, `_home_stage` and the queued
+jump. The token and position checks only notice movement at a scheduled
+stage or on arrival. The walk handler calls `clear_pending_action` →
+`if_close`, which already publishes `dialog_close` and cancels production
+tasks. Check how cancellation and the cast's action delay should end
+together before changing this path.
 
-Trace `InteractionDispatcher._handle_player` → `player_t` →
-[`_op_teleother`](content/skills/magic/magic.py) → `_pursue` →
-`_teleother_fire`. Teleother is the last caller of `_start_pursuit`.
-Walking clears the normal interaction but leaves `magic_pursuit` alive.
-The target check during pursuit only tests `fully_ready`.
+Compare the pin's `SpellTeleportScript.castHomeTeleport` and
+`processHomeTeleport` with `MoveGameClickHandler`, `Player.clearPendingAction`
+and `Player.ifClose`. The player owns the weak queue. Closing clears it.
+`PlayerMovementProcessor` and `EmotesScript` handle the animation reset.
+Reuse the existing Python lifecycle. Preserve the four books' definitions,
+timings and destinations. Keep ordinary paid teleports and accepted
+Teleother jumps independent of Home Teleport cancellation.
 
-The pin has no dedicated Teleother script. Compare `OpPlayerTHandler`,
-`MoveGameClickHandler`, `PlayerInteractionProcessor` and
-`Player.isValidTarget` for route ownership, cancellation, target identity
-and logout. Reuse the existing interaction lifecycle. Preserve Python's
-spell data, ten-tile range, line of sight, Accept Aid and offer interface
-326. Remove the redundant pursuit loop and its cleanup after migrating
-all three Teleother destinations. Leave unrelated player spells alone.
-
-**Done when** walk, replacement input, death, level change, logout and
-player-index reuse before casting cannot spend runes, grant XP, replace
-the new route or open an offer. Check refusal for disabled aid and busy
-targets, valid approach and one payment, and accept/decline on the target.
-
-```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_input tests.test_protocol_movement tests.test_client_route_phase tests.test_protocol_interfaces tests.test_cycle_clock_and_logout tests.test_api_plugin_discovery
-```
+**Done when** walking out and back, a replacement interaction or death
+stops subsequent stages and the jump. A cancelled cast must leave no
+stale lock, must respect a newer action's delay and must never disturb a
+recast or its route. Verify uninterrupted casts on components 6, 108,
+109 and 153, the final teleport restriction check, and no rune or XP
+change. Include Magic discovery, input, movement, queue and logout tests.
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
-Include the modules above in the [regression run](AGENTS.md#verification-and-delivery)
-for shared paths. Full discovery includes them all.
+Follow the [regression guidance](AGENTS.md#verification-and-delivery)
+for shared paths. Full discovery includes the focused modules.
 
 ## What follows
 

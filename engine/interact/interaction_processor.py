@@ -1,13 +1,9 @@
 """Process movement and queued interactions during the player tick."""
 
-import logging
-
 from engine.game.movement import clear_route, process_movement, set_route
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide
-
-logger = logging.getLogger("rsprox.interact")
 
 
 def process_interaction(session, map_loader, bus, tick):
@@ -26,7 +22,7 @@ def process_interaction(session, map_loader, bus, tick):
     interaction.ap_range_called = False
     interaction.persist = False
 
-    interaction_step = _early_step(session, interaction)
+    interaction_step = _step(session, interaction, before_movement=True)
     if interaction_step == "fire_op":
         _fire_op(session, interaction, bus, tick)
     elif interaction_step == "fire_ap":
@@ -44,7 +40,7 @@ def process_interaction(session, map_loader, bus, tick):
         process_movement(session, map_loader)
         return
 
-    if interaction.is_pathing and not interaction.interacted:
+    if interaction.pathing_target is not None and not interaction.interacted:
         _reroute(session, interaction)
 
     process_movement(session, map_loader)
@@ -56,7 +52,7 @@ def process_interaction(session, map_loader, bus, tick):
         if not _validate(session, interaction):
             _clear(session)
             return
-        interaction_step = _late_step(session, interaction)
+        interaction_step = _step(session, interaction, before_movement=False)
         if interaction_step == "fire_op":
             _fire_op(session, interaction, bus, tick)
         elif interaction_step == "fire_ap":
@@ -72,43 +68,15 @@ def process_interaction(session, map_loader, bus, tick):
         _clear(session)
 
 
-def _early_step(session, interaction):
-    """Check triggers before movement. Static target ops wait for the late step."""
-    in_operation_range = _in_op_range(session, interaction)
-    in_approach_range = _in_ap_range(session, interaction)
-
-    if interaction.is_pathing:
-        if in_operation_range and interaction.has_op_trigger:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-    else:
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-
-    return "continue"
-
-
-def _late_step(session, interaction):
-    """Check triggers after movement and report exhausted routes."""
-    in_operation_range = _in_op_range(session, interaction)
-    in_approach_range = _in_ap_range(session, interaction)
-    player_moved = _has_moved(session)
-
-    if interaction.is_pathing:
-        if in_operation_range and interaction.has_op_trigger:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-    else:
-        if in_operation_range and interaction.has_op_trigger and not player_moved:
-            return "fire_op"
-        if in_approach_range and interaction.has_ap_trigger:
-            return "fire_ap"
-
-    if not player_moved and _route_empty(session):
+def _step(session, interaction, *, before_movement):
+    stationary = not before_movement and not _has_moved(session)
+    can_operate = interaction.pathing_target is not None or stationary
+    if interaction.has_op_trigger and can_operate and _in_op_range(session, interaction):
+        return "fire_op"
+    if interaction.has_ap_trigger and _in_ap_range(session, interaction):
+        return "fire_ap"
+    if stationary and _route_empty(session):
         return "unreachable"
-
     return "continue"
 
 
@@ -117,10 +85,8 @@ def _in_op_range(session, interaction):
     from engine.routefinder.reach_strategy import reached
     collision = getattr(session, '_collision_ref', None)
 
-    if interaction.is_pathing:
-        npc = interaction.target_npc
-        if npc is None:
-            return False
+    if interaction.kind == "npc":
+        npc = interaction.pathing_target
         size = npc.size
         if bounds_collide(session.cur_x, session.cur_z,
                           npc.cur_x, npc.cur_z, 1, 1, size, size):
@@ -171,18 +137,11 @@ def _in_ap_range(session, interaction):
     """Check approach distance and line of sight to the target footprint."""
     if interaction.ap_range < 0:
         return False  # A negative approach range waits for the op trigger.
-    if interaction.is_pathing:
-        npc = interaction.target_npc
-        if npc is None:
-            return False
-        target_x, target_z = npc.cur_x, npc.cur_z
-        target_width = target_length = npc.size
-        if bounds_collide(session.cur_x, session.cur_z,
-                          target_x, target_z, 1, 1, target_width, target_length):
-            return False
-    else:
-        target_x, target_z = interaction.target_x, interaction.target_z
-        target_width, target_length = interaction.target_w, interaction.target_l
+    target_x, target_z = interaction.target_x, interaction.target_z
+    target_width, target_length = interaction.target_w, interaction.target_l
+    if interaction.kind == "npc" and bounds_collide(
+            session.cur_x, session.cur_z, target_x, target_z, 1, 1, target_width, target_length):
+        return False
 
     nearest_x = max(target_x, min(session.cur_x, target_x + target_width - 1))
     nearest_z = max(target_z, min(session.cur_z, target_z + target_length - 1))
@@ -193,24 +152,17 @@ def _in_ap_range(session, interaction):
     collision = getattr(session, '_collision_ref', None)
     if collision is None:
         return True
-    return has_line_of_sight(collision, session.cur_level,
-                             session.cur_x, session.cur_z, target_x, target_z,
-                             1, 1, target_width, target_length, extra_flag=BLOCK_PLAYERS)
+    if not has_line_of_sight(collision, session.cur_level, session.cur_x, session.cur_z,
+                             target_x, target_z, 1, 1, target_width, target_length, extra_flag=BLOCK_PLAYERS):
+        return False
+    return interaction.kind != "player" or has_line_of_sight(
+        collision, session.cur_level, target_x, target_z, session.cur_x, session.cur_z, extra_flag=BLOCK_PLAYERS)
 
 
 def _reroute(session, interaction):
-    npc = interaction.target_npc
-    if npc is None:
-        return
-    interaction.target_x = npc.cur_x
-    interaction.target_z = npc.cur_z
-    interaction.target_w = npc.size
-    interaction.target_l = npc.size
-
-    if (session.target_x, session.target_z) != (npc.cur_x, npc.cur_z):
-        # Calling set_route discards the current route and forces a fresh search.
-        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=-2)
+    if (session.target_x, session.target_z) != (interaction.target_x, interaction.target_z):
+        set_route(session, interaction.target_x, interaction.target_z,
+                  interaction.target_w, interaction.target_l, shape=-2)
 
 
 def _publish(session, interaction, bus, tick):
@@ -242,16 +194,16 @@ def _fire_ap(session, interaction, bus, tick):
 
 def _validate(session, interaction):
     if interaction.target_is_present is not None and not interaction.target_is_present():
-        if interaction.kind == "obj":
+        if interaction.kind in ("obj", "player"):
             clear_route(session)
         return False
-    if interaction.is_pathing:
-        npc = interaction.target_npc
-        if npc is None or getattr(npc, "dead", False):
+    target = interaction.pathing_target
+    if interaction.kind == "npc":
+        if target is None or getattr(target, "dead", False) or target.level != session.cur_level:
             return False
-        if npc.level != session.cur_level:
-            return False
-        return True
+        interaction.target_w = interaction.target_l = target.size
+    if target is not None:
+        interaction.target_x, interaction.target_z = target.cur_x, target.cur_z
     return True
 
 

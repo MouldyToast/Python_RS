@@ -16,12 +16,13 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
+from api.player_output.dialogs import register_pausebutton_handler
 from api.player_output.output import (
     _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
     _send_player_spotanim, _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import (
-    _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_open_main,
+    _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_close_sub, if_open_main,
     if_set_events, if_set_text, mes, run_client_script, start_buff_timers,
 )
 from api.script.script_dsl import on_op_held_named
@@ -38,13 +39,13 @@ from engine.game.inv import (
     inv_has_space, inv_remove, inv_send,
 )
 from engine.game.item import item_meta, item_stack
-from engine.game.movement import clear_route, set_route, telejump
+from engine.game.movement import clear_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
 from engine.game.teleport import TeleportType, validate_teleport
-from engine.routefinder.line_validator import has_line_of_sight
+from engine.interact.interaction_ops import start_player_approach
 
 from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
 from content.skills.magic import (
@@ -96,7 +97,6 @@ class MagicPlugin(PluginScript):
         self.server = None
         self.runes = None
         self._stafforb_id = -1
-        self._teleother_text = ((326, 89), (326, 91))
         self._route_fn = None
         self._prior_270 = None
         self._forwarding = False
@@ -367,63 +367,46 @@ class MagicPlugin(PluginScript):
             f"{'on' if superheat_ok else 'OFF'}, {bones_n} bones-to, "
             f"bolt enchants {'on' if bolts_ok else 'OFF'}")
 
-    # ── spell teleports (castSpellTeleport, 1:1 order) ───────────────
-
     def _cast_teleport(self, session, spell, tele, fx, consume_id, op):
         if op == 2 and tele.alt is not None:
             x, z, level = tele.alt
         elif op == 1:
             x, z, level = tele.x, tele.z, tele.level
         else:
-            return   # Configure (op10) etc. — not served in M1
-
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
             return
 
+        if session.combat.action_delay > self.server.tick:
+            return
         denial = validate_teleport(session, TeleportType.STANDARD)
         if denial is not None:
             mes(session, denial)
             return
-
-        if not self._consume_requirements(session, spell, consume_id,
-                                          tele.consume_msg):
+        if not self._consume_requirements(session, spell, consume_id, tele.consume_msg):
             return
-
-        # Casting interrupts combat and any pending interaction.
         session.interaction = None
         cancel(session)
+        self._launch_teleport(session, x, z, level, fx, spell.cast_xp)
 
-        st.action_delay = tick + TELEPORT_ACTION_DELAY
-        _play_player_anim(session, st, fx.anim, prio=0)
-        _send_player_spotanim(session, fx.spotanim,
-                              height=fx.spotanim_height)
+    def _launch_teleport(self, session, x, z, level, fx, cast_xp=0):
+        session.combat.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
+        _play_player_anim(session, session.combat, fx.anim, prio=0)
+        _send_player_spotanim(session, fx.spotanim, height=fx.spotanim_height)
         _synth_sound(session, TELEPORT_SOUND)
 
-        xp_h = int(round(spell.cast_xp * 100))
-        end_anim = fx.end_anim
-
-        def _resolve_jump(s, x=x, z=z, level=level, xp_h=xp_h,
-                          end_anim=end_anim):
-            # processQueuedTeleport: canTeleport re-check at fire time.
-            denial2 = validate_teleport(s, TeleportType.STANDARD)
-            if denial2 is not None:
-                mes(s, denial2)
+        def arrive(player):
+            denial = validate_teleport(player, TeleportType.STANDARD)
+            if denial is not None:
+                mes(player, denial)
                 return
-            telejump(s, x, z, level)
-            if end_anim is not None:
-                _play_player_anim(s, s.combat, end_anim, prio=0)
+            telejump(player, x, z, level)
+            if fx.end_anim is None:
+                player.player_info_state.set_sequence(-1)
             else:
-                # No arrival anim on this book — drop the cast anim so
-                # the client returns to idle (see engine teleport.py).
-                s.player_info_state.set_sequence(-1)
-            if xp_h > 0:
-                _add_xp(s, STAT_MAGIC, xp_h)
+                _play_player_anim(player, player.combat, fx.end_anim, prio=0)
+            if cast_xp > 0:
+                _add_xp(player, STAT_MAGIC, int(round(cast_xp * 100)))
 
-        queue_action(session, delay=fx.jump_delay, callback=_resolve_jump)
-
-    # ── requirement consumption (consumeRequirements) ────────────────
+        queue_action(session, fx.jump_delay, arrive)
 
     def _consume_requirements(self, session, spell, consume_id,
                               consume_msg):
@@ -780,11 +763,8 @@ class MagicPlugin(PluginScript):
 
         session.pending_magic_menu = pending
 
-    # ── 270 chaining (cooking/fletching protocol verbatim) ───────────
-
     def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
+        from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
         cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
         if cur is self._route_fn:
             return
@@ -875,7 +855,6 @@ class MagicPlugin(PluginScript):
 
     def _player_tick(self, session=None, **_):
         production_task.tick(session, "magic_task")
-        self._pursue(session)
         self._tick_dream(session)
         self._tick_degrime(session)
         self._tick_spellbook_swap(session)
@@ -903,7 +882,7 @@ class MagicPlugin(PluginScript):
             _send_player_spotanim(session, lunar_defs.DREAM_GFX)
 
     def _register_targeted_spells(self, bus, registry, by_sym, loader):
-        comp_ids = getattr(loader, "component_ids", {}) or {}
+        comp_ids = loader.component_ids
         defs = self.server.entity_defs
         sd = standard_defs
 
@@ -917,36 +896,22 @@ class MagicPlugin(PluginScript):
             if spell is None:
                 continue
 
-            def to_handler(session, target=None, info=None,
-                           spell=spell, tele=tele, **_):
-                self._op_teleother(session, target, spell, tele)
+            bus.subscribe("player_t", spell.component, self._op_teleother)
+            bus.subscribe("player_ap_t", spell.component, partial(self._offer_teleother, spell=spell, tele=tele))
+            teleother_n += 1
 
-            try:
-                bus.subscribe("player_t", spell.component, to_handler)
-                teleother_n += 1
-            except ValueError:
-                logger.warning(f"magic: player_t key taken — "
-                               f"{tele.sym} off")
-        self._teleother_text = (
-            comp_ids.get(sd.TELEOTHER_NAME_COMPONENT)
-            or (sd.TELEOTHER_IFACE, 89),
-            comp_ids.get(sd.TELEOTHER_PLACE_COMPONENT)
-            or (sd.TELEOTHER_IFACE, 91))
-        for comp_sym, fn in (
-                (sd.TELEOTHER_ACCEPT_COMPONENT, self._teleother_accept),
-                (sd.TELEOTHER_DECLINE_COMPONENT,
-                 self._teleother_decline)):
-            comp = comp_ids.get(comp_sym)
-            if comp is None:
-                logger.warning(f"magic: {comp_sym} unresolved")
-                continue
+        self._teleother_text = (comp_ids[sd.TELEOTHER_NAME_COMPONENT], comp_ids[sd.TELEOTHER_PLACE_COMPONENT])
+        accept = comp_ids[sd.TELEOTHER_ACCEPT_COMPONENT][1]
+        decline = comp_ids[sd.TELEOTHER_DECLINE_COMPONENT][1]
 
-            def btn(session, op=1, fn=fn, **_):
-                fn(session, op)
+        def respond(session, child, sub=-1, op=1):
+            if op == 1 and child in (accept, decline):
+                self._answer_teleother(session, child == accept)
 
-            self._bind(bus, (comp[0] << 16) | comp[1], btn, comp_sym)
+        register_pausebutton_handler(sd.TELEOTHER_IFACE, respond)
+        for child in (accept, decline):
+            self._bind(bus, sd.TELEOTHER_IFACE << 16 | child, partial(respond, child=child), "Teleother")
 
-        # ── Charge Orbs (loc_u on the obelisks) ─────────────────────
         orbs_n = 0
         stafforb = by_sym.get(sd.ORB_UNPOWERED_SYM)
         self._stafforb_id = stafforb.id if stafforb else -1
@@ -978,60 +943,6 @@ class MagicPlugin(PluginScript):
 
         logger.info(
             f"magic: {teleother_n} teleother, {orbs_n} charge orbs")
-
-    def _start_pursuit(self, session, target_fn, fire, rng, reach_msg):
-        """Path toward target_fn() each tick; fire() at rng + LOS.
-
-        Replaces any prior pursuit; the immediate _pursue call makes
-        an already-in-range cast fire on the click tick, like every
-        other spell."""
-        session.magic_pursuit = {"target": target_fn, "fire": fire,
-                                 "rng": rng, "reach": reach_msg,
-                                 "last": None, "stuck": 0}
-        self._pursue(session)
-
-    def _pursue(self, session):
-        p = getattr(session, "magic_pursuit", None)
-        if p is None:
-            return
-        if session.interaction is not None:
-            # The player clicked something else — pursuit yields.
-            session.magic_pursuit = None
-            return
-        tgt = p["target"](session)
-        if tgt is None:
-            session.magic_pursuit = None
-            clear_route(session)
-            return
-        tx, tz, tlvl = tgt
-        if tlvl != session.cur_level:
-            session.magic_pursuit = None
-            clear_route(session)
-            mes(session, p["reach"])
-            return
-        dist = max(abs(session.cur_x - tx), abs(session.cur_z - tz))
-        coll = getattr(session, "_collision_ref", None)
-        los = (dist == 0 or coll is None
-               or has_line_of_sight(coll, session.cur_level,
-                                    session.cur_x, session.cur_z,
-                                    tx, tz))
-        if dist <= p["rng"] and los:
-            session.magic_pursuit = None
-            clear_route(session)
-            p["fire"](session)
-            return
-        pos = (session.cur_x, session.cur_z)
-        if pos == p["last"]:
-            p["stuck"] += 1
-            if p["stuck"] >= 2:
-                session.magic_pursuit = None
-                clear_route(session)
-                mes(session, p["reach"])
-                return
-        else:
-            p["stuck"] = 0
-        p["last"] = pos
-        set_route(session, tx, tz)
 
     def _op_telegrab(self, session, spell, info, **_):
         clear_route(session)
@@ -1070,34 +981,15 @@ class MagicPlugin(PluginScript):
         delay(session, ticks)
         queue_action(session, ticks, pickup)
 
-    def _op_teleother(self, session, target, spell, tele):
-        if target is None:
+    def _op_teleother(self, session, target, info):
+        if self._can_cast(session, 1):
+            start_player_approach(session, target, info, self.server._players, self.server.bus)
+
+    def _offer_teleother(self, session, target, spell, tele, **_):
+        clear_route(session)
+        if not self._can_cast(session, 1):
             return
-        if session.combat.action_delay > self.server.tick:
-            return
-        session.interaction = None
-        cancel(session)
-
-        def target_fn(s, t=target):
-            if not getattr(t, "fully_ready", False):
-                return None
-            return (t.cur_x, t.cur_z, t.cur_level)
-
-        def fire(s, t=target, spell=spell, tele=tele):
-            self._teleother_fire(s, t, spell, tele)
-
-        self._start_pursuit(session, target_fn, fire,
-                            standard_defs.TELEOTHER_RANGE,
-                            standard_defs.TELEOTHER_REACH_MSG)
-
-    def _teleother_fire(self, session, target, spell, tele):
         sd = standard_defs
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        if not getattr(target, "fully_ready", False):
-            return
         if target.varps.get_varbit(sd.ACCEPT_AID_VARBIT) != 1:
             mes(session, sd.TELEOTHER_NO_AID_MSG)
             return
@@ -1107,72 +999,32 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
 
-        st.action_delay = tick + sd.TELEOTHER_DELAY
-        session.player_info_state.set_face_square(target.cur_x,
-                                                  target.cur_z)
-        _play_player_anim(session, st, sd.TELEOTHER_ANIM, prio=0)
+        session.combat.action_delay = self.server.tick + sd.TELEOTHER_DELAY
+        session.player_info_state.set_face_square(target.cur_x, target.cur_z)
+        _play_player_anim(session, session.combat, sd.TELEOTHER_ANIM, prio=0)
         _send_player_spotanim(session, sd.TELEOTHER_GFX)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
 
-        # The offer rides the TARGET's session: interface 326 with the
-        # caster's name and the destination; accept/decline resolve it.
-        target.pending_teleother = (tele.x, tele.z, tele.level,
-                                    tele.place)
+        target.pending_teleother = (tele.x, tele.z, tele.level, tele.place)
         if_open_main(target, sd.TELEOTHER_IFACE)
         name_comp, place_comp = self._teleother_text
         if_set_text(target, name_comp, session.username)
         if_set_text(target, place_comp, tele.place)
 
-    def _teleother_accept(self, session, op):
+    def _answer_teleother(self, session, accepted):
         pending = getattr(session, "pending_teleother", None)
-        session.pending_teleother = None
-        _close_sub(session, MAINMODAL[0], MAINMODAL[1],
-                   f"{standard_defs.TELEOTHER_IFACE}→mainmodal")
-        if pending is None or op != 1:
+        if pending is None:
             return
-        x, z, level, _place = pending
+        session.pending_teleother = None
+        if_close_sub(session, MAINMODAL)
+        if not accepted:
+            return
         denial = validate_teleport(session, TeleportType.STANDARD)
         if denial is not None:
             mes(session, denial)
             return
-        # The standard-book choreography, no runes, no xp — the caster
-        # paid both (Zenyte TELEOTHER_* are plain NORMAL teleports).
-        self._launch_standard_teleport(session, x, z, level)
-
-    def _teleother_decline(self, session, op):
-        session.pending_teleother = None
-        _close_sub(session, MAINMODAL[0], MAINMODAL[1],
-                   f"{standard_defs.TELEOTHER_IFACE}→mainmodal")
-
-    def _launch_standard_teleport(self, session, x, z, level):
-        """Standard-book teleport fx + queued jump, zero xp. The
-        teleother-accept path; _cast_teleport keeps its own copy
-        because its jump closure also carries per-book end-anim and
-        cast-xp variants."""
-        fx = standard_defs.FX
-        st = session.combat
-        st.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
-        _play_player_anim(session, st, fx.anim, prio=0)
-        _send_player_spotanim(session, fx.spotanim,
-                              height=fx.spotanim_height)
-        _synth_sound(session, TELEPORT_SOUND)
-
-        def _jump(s, x=x, z=z, level=level, end_anim=fx.end_anim):
-            denial = validate_teleport(s, TeleportType.STANDARD)
-            if denial is not None:
-                mes(s, denial)
-                return
-            telejump(s, x, z, level)
-            if end_anim is not None:
-                _play_player_anim(s, s.combat, end_anim, prio=0)
-            else:
-                s.player_info_state.set_sequence(-1)
-
-        queue_action(session, delay=fx.jump_delay, callback=_jump)
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 — Charge Orbs
-    # ════════════════════════════════════════════════════════════════
+        x, z, level, _ = pending
+        self._launch_teleport(session, x, z, level, standard_defs.FX)
 
     def _op_obelisk(self, session, info, spell, orb, product_id):
         """loc_u on an obelisk — fires ON ARRIVAL via the OPLOCT
@@ -1864,9 +1716,7 @@ class MagicPlugin(PluginScript):
         return self._check_lunar_def(session)
 
     def _begin_cast(self, session, spell):
-        if getattr(session, "magic_pursuit", None) is not None or (
-                session.combat.target_index is not None and getattr(session.interaction, "is_pathing", False)):
-            session.magic_pursuit = None
+        if getattr(session.interaction, "pathing_target", None) is not None:
             clear_route(session)
         session.interaction = None
         production_task.cancel_others(session)

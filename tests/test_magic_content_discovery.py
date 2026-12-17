@@ -1,3 +1,4 @@
+import asyncio
 from collections import deque
 from itertools import product
 from pathlib import Path
@@ -28,6 +29,7 @@ from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
+from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.spells_autocast.autocast_weapons import init_autocast_weapons
 from api.spells_runes.magic_rune_repos import init_rune_repositories
@@ -56,17 +58,21 @@ from engine.game.multiway_areas import init_multiway_areas
 from engine.game.npc_world import Npc, NpcWorld, npc_effective_level
 from engine.routefinder.collision_flags import WALL_EAST_PROJ_BLOCKER
 from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.route_finding import find_route
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
+from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs, zone_codecs
+from net import client_encoders, effect_codecs, interface_output, player_codecs, script_codecs, social_codecs, zone_codecs
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
-from net.protocol import encode_game_click, encode_inv_full, encode_varp
+from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_varp
 from tests.fixtures import loaded_dumps
 
 
@@ -98,6 +104,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         script_dsl.init_resolver(self.dumps, self.defs)
 
+        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
         self.bus = self.server.bus = EventBus()
         self.server.npc_death_hooks = NpcDeathHooks()
         self.server.npc_world = NpcWorld(entity_defs=self.defs)
@@ -157,7 +166,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         dispatcher = InteractionDispatcher(self.defs, npc_world, players=self.server._players,
                                            ground_objs=self.server.ground_objs)
         dispatcher.bus = self.bus
-        inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock())
+        inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock(),
+                                    packet_registry=self.server.packet_registry)
         inputs.process(player)
         inputs.logout_process.queue_logout.assert_not_called()
 
@@ -227,7 +237,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assert_cured(player)
         self.assertEqual(inv[:3], [None, None, (563, 2)])
 
-    def test_cast_interrupts_combat_production_and_pending_magic(self):
+    def test_cast_interrupts_combat_route_and_production(self):
         for child, make_caster in ((71, self.charge_player), (118, self.cure_player), (133, self.imbue_player),
                                    (175, self.mark_player), (179, self.ward_player), (180, self.arceuus_buff_player),
                                    (181, self.arceuus_buff_player), (182, self.offering_player),
@@ -237,12 +247,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             with self.subTest(child=child):
                 caster = make_caster()
                 caster.combat.target_index = 9
-                caster.interaction = object()
-                step, fire = Mock(), Mock()
+                caster.interaction = SimpleNamespace(pathing_target=object())
+                step = Mock()
                 caster.magic_task = SimpleNamespace(t=0, cycle=1, count=1, done=0, step=step)
-                caster.magic_pursuit = {
-                    "target": lambda p: (p.cur_x, p.cur_z, p.cur_level), "rng": 10, "fire": fire,
-                }
                 set_route(caster, caster.cur_x + 1, caster.cur_z)
                 self.cast(caster, child)
                 self.tick(caster)
@@ -250,7 +257,6 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertIsNone(caster.interaction)
                 self.assertEqual((caster.target_x, caster.target_z), (-1, -1))
                 step.assert_not_called()
-                fire.assert_not_called()
 
     def test_cure_other_only_cures_selected_player_and_pays_once(self):
         caster, target = self.cure_player(), self.cure_player(2)
@@ -732,6 +738,212 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.varps.store.defs.update(self.dumps.varbit_defs)
         _get_inv(player)[:4] = [(566, 8), (554, 14), (564, 2), (562, 2)]
         return player
+
+    def teleother_players(self, distance=12):
+        player = self.mark_player(level=90)
+        player.running = False
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        _get_inv(player)[:4] = [(563, 2), (566, 3), (557, 1), (555, 1)]
+        target = self.cure_player(index=2, severity=0)
+        target.ui = InterfaceState()
+        target.varps.store.defs.update(self.dumps.varbit_defs)
+        target.varps.set_varbit(4180, 1)
+        target.varps.flush_changed()
+        target.cur_x += distance
+        collision = player._collision_ref = CollisionFlagMap()
+        for x in range(player.cur_x - 4, target.cur_x + 2):
+            collision.set(x, player.cur_z, 0, 0)
+
+        def find_path(*args, **kwargs):
+            return find_route(collision, *args, **kwargs)[0]
+
+        loader = SimpleNamespace(collision=collision, find_path=find_path)
+        return player, target, loader
+
+    def approach_tick(self, player, loader):
+        player.prev_x, player.prev_z = player.cur_x, player.cur_z
+        PlayerRouteRequestProcess(loader, Mock()).process([player])
+        main = PlayerMainProcess(self.bus, Mock(), loader, Mock())
+        asyncio.run(main.process(player, self.server.tick))
+        self.server.tick += 1
+
+    def test_teleother_interrupted_approach_never_pays_or_reclaims_route(self):
+        for reason in ("walk", "follow", "stale_click", "logout", "pending_logout", "reuse", "hidden", "loading",
+                       "target_dead", "target_dying", "caster_dead", "caster_dying", "caster_logout",
+                       "target_level", "caster_level"):
+            with self.subTest(reason=reason):
+                player, target, loader = self.teleother_players()
+                before = list(_get_inv(player))
+                self.cast(player, 67, target)
+                self.approach_tick(player, loader)
+                self.assertEqual(target.cur_x - player.cur_x, 11)
+                start = player.cur_x
+                target.cur_x -= 3
+                if reason == "walk":
+                    self.send_input(player, *encode_game_click(MoveGameClick(start - 1, player.cur_z, 0)))
+                elif reason == "follow":
+                    other = self.cure_player(index=3)
+                    other.cur_x = start - 3
+                    self.send_input(player, *client_encoders.opplayer(3, 3))
+                elif reason == "stale_click":
+                    self.send_input(player, *client_encoders.opplayert(218 << 16 | 73, -1, -1, 99))
+                elif reason in ("logout", "pending_logout", "caster_logout"):
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(player if reason == "caster_logout" else target)
+                    if reason != "pending_logout":
+                        logout.process()
+                elif reason == "reuse":
+                    replacement = self.cure_player(index=2, severity=0)
+                    replacement.cur_x = target.cur_x
+                    replacement.varps = target.varps
+                elif reason == "hidden":
+                    player.player_info_state._high_res_set.remove(2)
+                elif reason == "loading":
+                    target.fully_ready = False
+                elif reason.endswith("_dead"):
+                    (player if reason == "caster_dead" else target).hp = 0
+                elif reason.endswith("_dying"):
+                    (player if reason == "caster_dying" else target).combat.dying_ticks = 0
+                else:
+                    (player if reason == "caster_level" else target).cur_level += 1
+                self.approach_tick(player, loader)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(90) * 100)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertIsNone(player.interaction)
+                self.assertEqual(player.cur_x, start - 1 if reason in ("walk", "follow") else start)
+                self.assertEqual(player.target_x, start - 3 if reason == "follow" else -1)
+                self.assertIsNone(getattr(target, "pending_teleother", None))
+                target.packet_writer.send_raw.assert_not_called()
+                if reason == "reuse":
+                    replacement.packet_writer.send_raw.assert_not_called()
+
+    def test_teleother_rechecks_aid_busy_and_cast_requirements_on_arrival(self):
+        for reason in ("aid", "busy", "runes", "cooldown", "sight"):
+            with self.subTest(reason=reason):
+                player, target, loader = self.teleother_players()
+                self.cast(player, 67, target)
+                self.approach_tick(player, loader)
+                target.cur_x -= 2
+                if reason == "aid":
+                    target.varps.set_varbit(4180, 0)
+                elif reason == "busy":
+                    target.pending_teleother = (1, 2, 0, "Existing")
+                elif reason == "runes":
+                    _get_inv(player)[2] = None
+                elif reason == "cooldown":
+                    player.combat.action_delay = self.server.tick + 1
+                else:
+                    loader.collision.set(player.cur_x + 3, player.cur_z, 0, WALL_EAST_PROJ_BLOCKER)
+                    loader.find_path = Mock(return_value=[])
+                before = list(_get_inv(player))
+                self.approach_tick(player, loader)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(90) * 100)
+                self.assertIsNone(player.interaction)
+                self.assertEqual(player.target_x, -1)
+                target.packet_writer.send_raw.assert_not_called()
+                if reason == "busy":
+                    self.assertEqual(target.pending_teleother, (1, 2, 0, "Existing"))
+                if reason in ("aid", "busy"):
+                    message = "The other player isn't accepting aid." if reason == "aid" else "The other player is busy."
+                    packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                    self.assertIn(social_codecs.game_message(message), packets)
+
+    def test_teleother_pays_once_at_ten_tiles_and_only_recipient_can_accept(self):
+        for child, place, x, z, xp, answer in (
+            (67, "Lumbridge", 3221, 3218, 84, "accept"),
+            (73, "Falador", 2964, 3378, 92, "decline"),
+            (78, "Camelot", 2757, 3479, 100, "close"),
+        ):
+            with self.subTest(place=place):
+                player, target, loader = self.teleother_players()
+                inv = _get_inv(player)
+                before = list(inv)
+                self.cast(player, child, target)
+                self.approach_tick(player, loader)
+                self.assertEqual(target.cur_x - player.cur_x, 11)
+                self.assertEqual(list(inv), before)
+                target.packet_writer.send_raw.assert_not_called()
+                self.approach_tick(player, loader)
+                self.assertEqual(target.cur_x - player.cur_x, 10)
+                self.assertEqual(player.target_x, -1)
+                self.assertIsNone(player.interaction)
+                self.assertEqual(player.combat.action_delay, self.server.tick + 2)
+                self.assertEqual(target.pending_teleother, (x, z, 0, place))
+                self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
+                    encode_if_open_sub(326, 161, 16, 0),
+                    interface_output.set_text(326, 89, player.username),
+                    interface_output.set_text(326, 91, place),
+                ])
+                self.approach_tick(player, loader)
+                self.assertEqual(inv[:4], [(563, 1), (566, 1 if child == 78 else 2),
+                                           None if child == 67 else (557, 1), None if child == 73 else (555, 1)])
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + xp) * 100)
+                original = target.cur_x, target.cur_z
+                target_inv = list(_get_inv(target))
+                if answer == "close":
+                    self.send_input(target, *client_encoders.close_modal())
+                else:
+                    button = 97 if answer == "accept" else 99
+                    self.send_input(target, *client_encoders.resume_pause_button(326 << 16 | button, -1))
+                self.assertIsNone(target.pending_teleother)
+                packets = [c.args for c in target.packet_writer.send_raw.call_args_list]
+                self.assertIn(interface_output.close_sub(161, 16), packets)
+                target.packet_writer.reset_mock()
+                self.send_input(target, *client_encoders.if_buttonx(326 << 16 | 97, 1))
+                target.packet_writer.send_raw.assert_not_called()
+                for _ in range(3):
+                    self.tick(target)
+                self.assertEqual((target.cur_x, target.cur_z), original)
+                self.tick(target)
+                self.assertEqual((target.cur_x, target.cur_z), (x, z) if answer == "accept" else original)
+                self.assertEqual(list(_get_inv(target)), target_inv)
+                self.assertEqual(target.stats[STAT_MAGIC][1], xp_for_level(79) * 100)
+
+    def test_teleother_replacement_tracks_new_target_and_survives_caster_logout_after_payment(self):
+        player, first, loader = self.teleother_players()
+        self.cast(player, 67, first)
+        self.approach_tick(player, loader)
+        second = self.cure_player(index=3, severity=0)
+        second.ui = InterfaceState()
+        second.varps.store.defs.update(self.dumps.varbit_defs)
+        second.varps.set_varbit(4180, 1)
+        second.cur_x = player.cur_x + 11
+        self.cast(player, 73, second)
+        second.cur_x -= 2
+        start = player.cur_x
+        self.approach_tick(player, loader)
+        self.assertEqual(player.cur_x, start)
+        first.packet_writer.send_raw.assert_not_called()
+        self.assertEqual(second.pending_teleother, (2964, 3378, 0, "Falador"))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        self.send_input(second, *client_encoders.if_buttonx(326 << 16 | 97, 1))
+        for _ in range(4):
+            self.tick(second)
+        self.assertEqual((second.cur_x, second.cur_z), (2964, 3378))
+
+    def test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival(self):
+        for blocked in (False, True):
+            with self.subTest(blocked=blocked):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                inv = _get_inv(player)
+                inv[:4] = [(563, 1), (556, 3), (554, 1), None]
+                start = player.cur_x, player.cur_z
+                xp = player.stats[STAT_MAGIC][1]
+                self.cast(player, 26)
+                self.assertEqual(inv[:3], [None, None, None])
+                for _ in range(3):
+                    self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z), start)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+                with patch("content.skills.magic.magic.validate_teleport", return_value="Blocked" if blocked else None):
+                    self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z), start if blocked else (3213, 3424))
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp if blocked else xp + 3500)
 
     def telegrab_player(self):
         player = self.mark_player()
@@ -3019,13 +3231,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         caster.interaction = object()
         caster.combat.target_index = 9
         caster.magic_task = object()
-        caster.magic_pursuit = object()
         self.cast(caster, 145, target)
         self.assertEqual((caster.hp, target.hp), (2, 6))
         self.assertIsNone(caster.interaction)
         self.assertIsNone(caster.combat.target_index)
         self.assertIsNone(caster.magic_task)
-        self.assertIsNone(caster.magic_pursuit)
 
     def imbue_player(self):
         player = self.cure_player(severity=0)
@@ -3155,12 +3365,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def test_vengeance_other_interrupts_and_shares_only_the_casters_cooldown(self):
         caster = self.vengeance_player()
         target = self.vengeance_player(2)
-        caster.magic_task = caster.magic_pursuit = caster.interaction = object()
+        caster.magic_task = caster.interaction = object()
         caster.combat.target_index = 9
         self.cast(caster, 146, target)
         self.cast(caster, 146, target)
         self.assertIsNone(caster.magic_task)
-        self.assertIsNone(caster.magic_pursuit)
         self.assertIsNone(caster.interaction)
         self.assertIsNone(caster.combat.target_index)
         self.assertEqual(caster.combat.action_delay, 105)

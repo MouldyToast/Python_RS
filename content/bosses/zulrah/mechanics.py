@@ -97,7 +97,7 @@ class ZulrahFight:
             self.player.combat.target_index = None
             self.player.combat.cast_spell = None
         interaction = self.player.interaction
-        if interaction is not None and interaction.target_npc is self.npc:
+        if interaction is not None and interaction.pathing_target is self.npc:
             self.player.interaction = None
 
     def resurface(self, next_phase):
