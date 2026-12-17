@@ -1,24 +1,31 @@
 from collections import deque
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.character_repository import CharacterRepository
+from api.account.loader.account_loader import AccountLoader
+from api.account.saver.account_saving_service import AccountSavingService
 from api.combat.combat_commons.types import CombatState
 from api.parsers.entity_defs import EntityDefs
 from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
 from content.skills.construction.rooms.superior_garden import _pool_drink
 from config import DATA_DIR
 from content.consumables.consumables import GATES
+from content.items.skillcapes import SkillcapePlugin
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.player_queue import delay
+from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
-from net.protocol import encode_inv_partial
+from net.protocol import encode_inv_partial, encode_varp
 
 
 class FoodTests(unittest.TestCase):
@@ -29,35 +36,49 @@ class FoodTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch("engine.game.inv._STACKABLE", self.stackable))
-        player = self.player = PlayerSession(
-            "tester", 1, None, None, None, Mock(), fully_ready=True,
-            packet_writer=Mock(), player_info_state=PlayerInfoState(1),
+        self.store = VarbitStore()
+        self.store.defs.update({25: (1575, 22, 22), 3981: (277, 0, 5)})
+        bus = EventBus()
+        combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
+        self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
+        combat.equip_ctx = SimpleNamespace(server=self.server)
+        PluginScan(("api.inv_plugin", "api.stats", "content.consumables")).start(bus, self.server)
+        SkillcapePlugin().startup(bus, self.server)
+        self.player = self.new_player("tester", 1)
+        self.inv = _get_inv(self.player)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
+
+    def new_player(self, name, index, loader=None):
+        player = PlayerSession(
+            name, index, None, None, None, Mock(), fully_ready=True,
+            packet_writer=Mock(), player_info_state=PlayerInfoState(index),
         )
-        player.varps = Mock(varps={}, flush_changed=lambda: ())
+        player.varps = PlayerVarps(self.store)
         player.combat = CombatState()
         player.hp, player.max_hp = 20, 60
         player.stats = init_stats()
         player.run_energy = 50
         player.incoming_packets = deque()
         player.inv_transmitted = {INV_INVENTORY}
-        self.inv = _get_inv(player)
-        bus = EventBus()
-        combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
-        self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
-        combat.equip_ctx = SimpleNamespace(server=self.server)
-        PluginScan(("api.inv_plugin", "api.stats", "content.consumables")).start(bus, self.server)
-        bus.publish_unbound("player_login", session=player)
-        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
+        self.server.bus.publish_unbound("player_login", session=player)
+        if loader:
+            loader.apply_varps(player, loader.load(name))
+            player.varps.flush_changed()
+        self.server.bus.publish_unbound("session_engine_login", session=player)
+        return player
+
+    def send_inputs(self, player, *packets):
+        _get_inv(player).clear_modified()
+        player.packet_writer.reset_mock()
+        for packet, payload in packets:
+            player.incoming_packets.append((packet[0], payload))
+        self.inputs.process(player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+        return [call.args for call in player.packet_writer.send_raw.call_args_list]
 
     def click(self, *clicks):
-        self.inv.clear_modified()
-        self.player.packet_writer.reset_mock()
-        for slot, item in clicks:
-            packet, payload = client_encoders.if_buttonx(149 << 16, 2, slot, item)
-            self.player.incoming_packets.append((packet[0], payload))
-        self.inputs.process(self.player)
-        self.inputs.logout_process.queue_logout.assert_not_called()
-        return [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+        packets = [client_encoders.if_buttonx(149 << 16, 2, slot, item) for slot, item in clicks]
+        return self.send_inputs(self.player, *packets)
 
     def update(self, *slots):
         return encode_inv_partial(INV_INVENTORY, self.inv, slots)[:2]
@@ -335,19 +356,111 @@ class FoodTests(unittest.TestCase):
         self.assertNotIn("run_energy", self.player.player.to_save_dict())
 
     def test_agility_cape_and_pool_keep_their_own_effects_at_full_energy(self):
-        from content.items.skillcapes import SkillcapePlugin
-
-        SkillcapePlugin().startup(self.server.bus, self.server)
         self.inv[2] = (9771, 1)
-        packet, payload = client_encoders.if_buttonx(149 << 16, 4, 2, 9771)
-        self.player.incoming_packets.append((packet[0], payload))
-        self.inputs.process(self.player)
+        self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 4, 2, 9771))
         self.assertEqual(self.player.run_energy, 100)
         self.assertEqual(self.player.stamina_until, 300)
         _pool_drink(self.player, info={"id": 29238})
-        self.player.varps.set_varp.assert_called_once_with(300, 1000)
+        self.assertEqual(self.player.varps.get_varp(300), 1000)
         packets = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
         self.assertEqual(packets.count(player_codecs.run_energy(10000)), 1)
+
+    def test_stamina_refresh_at_full_energy_replaces_the_deadline_and_expires_once(self):
+        player = self.player
+        self.inv[3] = (12625, 1)
+        packets = self.click((3, 12625))
+        self.assertEqual(self.inv[3], (12627, 1))
+        self.assertEqual(player.player_info_state.pending_seq, (829, 0))
+        self.assertEqual(packets[-3:], [
+            self.update(3), player_codecs.run_energy(7000), encode_varp(1575, 1 << 22, "")[:2],
+        ])
+        self.assertEqual(player.stamina_until, 300)
+        self.server.tick = 299
+        self.inv[2] = (9772, 1)
+        self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9772))
+        self.assertEqual(player.run_energy, 100)
+        self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
+        self.assertEqual(self.inv[2], (9772, 1))
+        self.assertEqual(player.stamina_until, 499)
+        self.server.bus.publish_unbound("player_tick", session=player, tick=300)
+        self.assertEqual(player.varps.get_varbit(25), 1)
+        self.server.tick = 498
+        packets = self.click((3, 12627))
+        self.assertEqual(self.inv[3], (12629, 1))
+        self.assertEqual(packets[3:], [self.update(3)])
+        self.assertEqual(player.stamina_until, 698)
+        player.packet_writer.reset_mock()
+        for tick in (499, 697, 698, 699):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            self.assertEqual(player.varps.get_varbit(25), int(tick < 698))
+        self.assertEqual(player.stamina_until, 0)
+        self.assertEqual(player.varps.flush_changed(), [encode_varp(1575, 0, "")])
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            social_codecs.game_message("Your stamina potion has expired."),
+        ])
+
+    def test_max_cape_stamina_requires_the_current_inventory_option(self):
+        player = self.player
+        self.inv[3] = (13280, 1)
+        self.inv[4] = (13329, 1)
+        player.interaction = SimpleNamespace(action_state=object())
+        for interface, slot, item in ((149, 0, 13280), (149, 4, 13329), (150, 3, 13280)):
+            with self.subTest(interface=interface, slot=slot):
+                action = client_encoders.if_subop(interface << 16, 6, slot, item, 4)
+                self.assertEqual(self.send_inputs(player, action), [])
+                self.assertIsNotNone(player.interaction)
+                self.assertEqual(player.run_energy, 50)
+                self.assertEqual(player.varps.get_varbit(25), 0)
+        packets = self.send_inputs(player, client_encoders.if_subop(149 << 16, 6, 3, 13280, 4))
+        self.assertEqual(packets, [
+            player_codecs.run_energy(10000),
+            social_codecs.game_message("Your run energy has been fully restored and you feel invigorated."),
+        ])
+        self.assertEqual(player.varps.flush_changed(), [encode_varp(1575, 1 << 22, "")])
+        self.assertIsNone(player.interaction)
+        self.assertEqual(player.run_energy, 100)
+        self.assertEqual(player.stamina_until, 300)
+        self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
+        self.assertEqual(self.inv[3], (13280, 1))
+        self.assertEqual(player.varps.get_varbit(25), 1)
+
+    def test_delayed_or_dying_players_cannot_activate_cape_stamina(self):
+        self.inv[2:4] = [(9771, 1), (13280, 1)]
+        agility = client_encoders.if_buttonx(149 << 16, 4, 2, 9771)
+        max_cape = client_encoders.if_subop(149 << 16, 6, 3, 13280, 4)
+        for hp, dying, ticks in ((0, -1, 0), (20, 0, 0), (20, -1, 1)):
+            self.player.hp = hp
+            self.player.combat.dying_ticks = dying
+            delay(self.player, ticks)
+            self.assertEqual(self.send_inputs(self.player, agility, max_cape), [])
+            self.assertEqual(self.player.stamina_until, 0)
+            self.assertEqual(self.player.run_energy, 50)
+            self.assertIsNone(self.player.player_info_state.pending_seq)
+
+    def test_logout_during_stamina_preserves_other_bits_and_other_players(self):
+        player = self.player
+        other = self.new_player("second", 2)
+        player.varps.set_varp(1575, 17)
+        self.inv[3] = (12625, 1)
+        self.click((3, 12625))
+        self.server.tick = 150
+        _get_inv(other)[3] = (12625, 1)
+        self.send_inputs(other, client_encoders.if_buttonx(149 << 16, 2, 3, 12625))
+        players = {1: player, 2: other}
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(players, Mock(), AccountSavingService(repo), self.server.bus)
+        logout.queue_logout(player)
+        logout.process()
+        self.assertEqual(players, {2: other})
+        self.assertNotIn("stamina_until", repo.load("tester"))
+        restored = self.new_player("tester", 1, AccountLoader(repo))
+        self.server.bus.publish_unbound("player_tick", session=restored, tick=300)
+        self.server.bus.publish_unbound("player_tick", session=other, tick=300)
+        self.assertEqual(restored.varps.get_varp(1575), 17)
+        self.assertEqual(restored.varps.flush_changed(), [encode_varp(1575, 17, "")])
+        restored.packet_writer.send_raw.assert_not_called()
+        self.assertEqual(other.stamina_until, 350)
+        self.assertEqual(other.varps.get_varbit(25), 1)
 
     def test_energy_potion_changes_only_the_clicked_dose_before_feedback(self):
         self.inv[0], self.inv[3] = (3012, 1), (3008, 1)
@@ -416,7 +529,6 @@ class FoodTests(unittest.TestCase):
                 self.server.tick += 3
 
     def test_guthix_rest_returns_a_cup_and_keeps_its_custom_messages(self):
-        self.player.varps.get_varp.return_value = 0
         self.inv[3] = (4421, 1)
         for item, result, message in (
             (4421, 4423, "The potion restores some energy."),

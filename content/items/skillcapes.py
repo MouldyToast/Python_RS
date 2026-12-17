@@ -1,7 +1,5 @@
 __all__ = ["SkillcapePlugin"]
 
-import logging
-
 from api.config import refs
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import (_flush_varps, _play_player_anim,
@@ -9,17 +7,13 @@ from api.player_output.output import (_flush_varps, _play_player_anim,
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_if_subop, on_op_held
 from api.stats.stats import set_run_energy
+from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
+from engine.game.player_queue import is_delayed
 from engine.game.teleport import standard_teleport
-
-logger = logging.getLogger("rsprox.skillcapes")
-
-# ────────────────────────────────────────────────────────────────
-# Cape IDs — (untrimmed, trimmed) pairs.
-# rev-239 osrs-dumps symbols/obj.sym.
-# ────────────────────────────────────────────────────────────────
+from engine.interact.interaction_state import cancel_interaction_action
 
 CAPES = {
     "attack":       (9747, 9748),
@@ -57,26 +51,10 @@ TELE_END_ANIM   = 715      # seq: teleport end (not used until delayed)
 TELE_GFX        = 111      # spotanim: teleport graphic
 TELE_GFX_HEIGHT = 92       # spotanim height (OpenRune constant)
 
-# Stamina / spellbook varbits — defined locally to avoid cross-plugin
-# imports.  Values from rev-239 osrs-dumps varbit.sym.
-VARBIT_STAMINA   = refs.varbits.stamina_active      # stamina orb indicator
-VARBIT_SPELLBOOK = refs.varbits.spellbook    # spellbook (0=std, 1=ancient, 2=lunar, 3=arceuus)
-STAMINA_DURATION = 200     # ticks (same as stamina potion)
+VARBIT_SPELLBOOK = refs.varbits.spellbook
 
-# ────────────────────────────────────────────────────────────────
-# Max cape variant IDs — rev-239 osrs-dumps obj.sym.
-# ────────────────────────────────────────────────────────────────
-
-MAX_CAPE_IDS = frozenset((
-    13280,   # skillcape_max
-    13329,   # skillcape_max_firecape
-    13331,   # skillcape_max_saradomin
-    13333,   # skillcape_max_zamorak
-    13335,   # skillcape_max_guthix
-    13337,   # skillcape_max_anma
-    20760,   # skillcape_max_ardy
-    21285,   # skillcape_max_infernalcape
-))
+MAX_CAPE = 13280
+MAX_CAPE_IDS = frozenset((MAX_CAPE, 13329, 13331, 13333, 13335, 13337, 20760, 21285))
 
 # ────────────────────────────────────────────────────────────────
 # Teleport destinations — coords from OpenRune / OSRS wiki.
@@ -147,31 +125,12 @@ class SkillcapePlugin(PluginScript):
             ("magic",        4, self._magic_check),
         ]
 
-        count = 0
         for skill_name, op, handler in perks:
-            pair = CAPES.get(skill_name)
-            if not pair:
-                continue
-            untrimmed, trimmed = pair
-            on_op_held(bus, op, untrimmed, handler)
-            on_op_held(bus, op, trimmed, handler)
-            count += 1
+            for cape_id in CAPES[skill_name]:
+                on_op_held(bus, op, cape_id, handler)
 
-        # ── Max cape: uses IF_SUBOP (client-side submenus) ────
-        # The client never sends OPHELD for the max cape — it sends
-        # IF_SUBOP with op (iop number) and subop (submenu index)
-        # from the isubop definitions in dump.obj.
-        for cape_id in MAX_CAPE_IDS:
-            on_if_subop(bus, cape_id, 2, self._max_cape_subop)
-            on_if_subop(bus, cape_id, 3, self._max_cape_subop)
-            on_if_subop(bus, cape_id, 4, self._max_cape_subop)
-
-        logger.info(f"SkillcapePlugin: {count} active perk(s) + "
-                    f"{len(MAX_CAPE_IDS)} max cape variants registered")
-
-    # ════════════════════════════════════════════════════════════
-    # Perk handlers
-    # ════════════════════════════════════════════════════════════
+        for op in (2, 3, 4):
+            on_if_subop(bus, MAX_CAPE, op, self._max_cape_subop)
 
     def _fletching_search(self, session=None, **kw):
         """Search → bronze crossbow (9174) + mithril grapple (9419).
@@ -210,11 +169,11 @@ class SkillcapePlugin(PluginScript):
         mes(session, "You search the cape and find a vial of water.")
 
     def _agility_stamina(self, session, **_):
+        if session.hp <= 0 or session.combat.dying_ticks >= 0 or is_delayed(session):
+            return
         set_run_energy(session, 100)
-        session.stamina_until = self.server.tick + STAMINA_DURATION
-        session.varps.set_varbit(VARBIT_STAMINA, 1)
-        _play_player_anim(session, session.combat, SEARCH_ANIM,
-                          prio=0)
+        apply_stamina(session, self.server.tick)
+        _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "Your run energy has been fully restored and "
                      "you feel invigorated.")
 
@@ -314,15 +273,6 @@ class SkillcapePlugin(PluginScript):
         mes(session, f"Your spellbook is currently set to "
                      f"{name}.")
 
-    # ════════════════════════════════════════════════════════════
-    # Max cape — IF_SUBOP dispatcher
-    # ════════════════════════════════════════════════════════════
-    #
-    # The max cape uses isubop (client-side submenus) defined in
-    # dump.obj.  The client sends IF_SUBOP with op (base iop) and
-    # subop (1-based submenu index).  No chat dialogues needed.
-
-    # isubop2 — Teleports
     _TELE_SUBOPS = {
         1:  "warriors_guild",   # Warrior's Guild
         2:  "fishing_guild",    # Fishing Guild
@@ -351,10 +301,8 @@ class SkillcapePlugin(PluginScript):
     _SPELLBOOK_SUBOPS = {1: 0, 2: 1, 3: 2, 4: 3}  # subop → varbit value
     # subop 5 = Check
 
-    def _max_cape_subop(self, session=None, op=-1, subop=-1, **kw):
-        """Dispatch max cape IF_SUBOP by op + subop."""
+    def _max_cape_subop(self, session, op, subop, **_):
         if op == 2:
-            # Teleports
             dest = self._TELE_SUBOPS.get(subop)
             if dest is not None:
                 self._cape_teleport(session, dest)
@@ -365,7 +313,6 @@ class SkillcapePlugin(PluginScript):
                 standard_teleport(session, x, z, level)
                 return
         elif op == 3:
-            # Spellbook
             book_val = self._SPELLBOOK_SUBOPS.get(subop)
             if book_val is not None:
                 current = session.varps.get_varbit(VARBIT_SPELLBOOK)
@@ -381,12 +328,8 @@ class SkillcapePlugin(PluginScript):
                 self._magic_check(session=session)
                 return
         elif op == 4:
-            # Features
             if subop == 1:
-                self._fletching_search(session=session)
-                return
-            if subop == 4:
-                self._agility_stamina(session=session)
-                return
-            # 2 = Ring of Life — blocked (needs ROL passive)
-            # 3 = Commune — blocked (needs Ava's passive)
+                self._fletching_search(session)
+            elif subop == 4:
+                cancel_interaction_action(session)
+                self._agility_stamina(session)

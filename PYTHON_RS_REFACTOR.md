@@ -8,8 +8,8 @@ or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
-boost decay and run energy updates are complete. Next, consolidate
-stamina application, refresh and expiry across potions and capes.
+boost decay, run energy and stamina are complete. Next, consolidate
+ordinary and super antifire countdowns and verify protection on login.
 
 ## Scope and references
 
@@ -469,19 +469,66 @@ total XP script 5035 logged unsupported opcode 4044 at login. All 515
 seeded consumable cases matched prior state and packets with test gates
 enabled. Python and JavaScript regressions passed without skips.
 
-### Next task · Stamina application, refresh and expiry
+### Complete · Stamina application, refresh and expiry
 
-1. Trace Drink 12625 → 12627, Agility cape 9771/9772 and Max cape subop 4.
-   Compare the pinned `PotionEffectService` timer and login handling.
-2. Consolidate the duplicated 200-tick deadline and varbit 25 writes in
-   `_fx_stamina` and `_agility_stamina` with existing consumable expiry.
-   Preserve each caller's validation, inventory, animation and energy
-   effect (potion adds 20, cape restores to full).
-3. Test refresh just before expiry, full energy, one expiry message,
-   independent players and logout during the effect. Check whether saved
-   varp 1575 bit 22 can outlive the transient deadline. Verify the icon
-   and output on both transports. Keep movement costs, passive energy
-   regeneration and new spell mechanics out of scope.
+- [Consumables](content/consumables/consumables.py) owns
+  `apply_stamina(session, tick)`. It replaces the player's deadline with
+  the current tick plus 200 and sets varbit 25. Input precedes the
+  `player_tick` expiry check, so a refresh supersedes the old deadline.
+  Expiry clears the deadline and bit and sends one message. After the
+  saved varps load, `session_engine_login` silently clears the same state.
+  The JSON varp map can contain the active bit without a timer. Other bits
+  of varp 1575 survive and the save format is unchanged.
+- Drink adds 20 energy after the dose change. [Agility and Max capes](content/items/skillcapes.py)
+  restore full energy and play 1376. Both refresh stamina even at 100%.
+  Removed the cape timer constant and icon writes. Dead, dying and delayed
+  players cannot activate the cape perk. Max cape Stamina Boost now cancels
+  an interruptible action like its Agility counterpart.
+- [PlayerInputProcess](engine/process/player_input_process.py) checks the
+  clicked slot for both inventory button types. Only inventory 149:0 can
+  dispatch held submenus. Only 13280 offers the Max cape submenus in the
+  dump and cache 2796. Removed their registrations on seven cosmetic
+  variants while retaining passive checks. Worn actions remain separate.
+- Compared OpenRune `bdf9e551` in `HeldOpScript`, `HeldInteractions`,
+  `IfSubOpHandler`, `ConsumePotionScript`, `PotionEffectData`,
+  `PotionEffectService` and `PotionEffectTimerScript`. OpenRune saves
+  remaining ticks and schedules a warning. Python_RS keeps the temporary
+  effect, existing expiry text and player tick. No buff bar, movement
+  costs or passive energy changes.
+- Compared [TSPS 7868c878](https://github.com/RSPSApp/tsps/tree/7868c87805b24453e2108fc4371f1fe1f8bf1ef8)
+  `WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+  `inboundUi`, `OsrsClient` and `WidgetTransmitProcessor`. TSPS derives
+  bit 25 from run energy state. Python_RS relays the native varp change
+  directly. Bit 22 of 1575 triggers script 447 on 160:26 and procedure
+  454 selects the icon on 160:33, even without an energy change.
+
+**Verification.** Reproduced the stale login bit, wrong interface and
+cosmetic cape activations, delayed and dying activations and missed
+interruption. Native IF_BUTTONX and IF_SUBOP tests cover stale slots,
+9771/9772, refresh one tick before expiry, one expiry message, independent
+players and a JSON logout and reload. Cache 2796 hashes and definitions
+checked. Automated Chromium through both running servers clicked Drink
+12625 → 12627, Agility cape 9771 and Max cape 13280 Features → Stamina
+Boost (button 6, suboption 4). Energy went 35 → 55 → 100. Sprite 1069
+changed to 1092 and reverted with one message after 200 ticks. Activating
+again at full energy and reconnecting restored the normal icon. Focused
+Python and JavaScript regressions passed without skips, including live
+login. Run bank tests with `python -m unittest discover -s tests -p
+'test_bank*.py'` to resolve their shared fixture. No manual client run.
+
+### Next task · Ordinary and super antifire countdowns
+
+1. Trace Drink for 2452, 11951, 21978 and 22209 through the existing
+   consumable effects, [dragonfire protection](api/combat/combat_commons/dragonfire_protection.py)
+   and [Vorkath](content/bosses/vorkath/mechanics.py). Compare pinned
+   `PotionEffectService` application, refresh, logout and login.
+2. Consolidate duplicate application and expiry logic in consumables.
+   Preserve both deadlines, ordinary 30-tick and super 20-tick units,
+   messages and the existing protection rules. Check whether saved
+   varbits 3981 and 6101 can grant protection without a live timer.
+3. Test refresh, overlapping timers, expiry order, combat damage caps
+   and relogging with other bits in varp 277 intact. Verify native and
+   browser updates. Keep unrelated combat and potion effects separate.
 
 ## Remaining order
 

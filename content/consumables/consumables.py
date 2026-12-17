@@ -1,6 +1,6 @@
 """Food and potion handling adapted from Near Reality (Zenyte)."""
 
-__all__ = ["ConsumablesPlugin", "GATES", "register_gate"]
+__all__ = ["ConsumablesPlugin", "GATES", "register_gate", "apply_stamina"]
 
 import logging
 import math
@@ -42,6 +42,7 @@ KARAMBWAN_DELAY = 2
 VARBIT_ANTIFIRE = refs.varbits.antifire_potion
 VARBIT_SUPER_ANTIFIRE = refs.varbits.super_antifire_potion
 VARBIT_STAMINA = refs.varbits.stamina_active
+STAMINA_DURATION = 200
 
 HOLY_WRENCH = 6714
 RING_OF_THE_GODS_I = 13202
@@ -296,10 +297,19 @@ def _fx_super_antifire(ticks):
     return fx
 
 
+def apply_stamina(session, tick):
+    session.stamina_until = tick + STAMINA_DURATION
+    session.varps.set_varbit(VARBIT_STAMINA, 1)
+
+
+def _clear_stamina(session, **_):
+    session.stamina_until = 0
+    session.varps.set_varbit(VARBIT_STAMINA, 0)
+
+
 def _fx_stamina(session, tick):
     add_run_energy(session, 20)
-    session.stamina_until = tick + 200
-    session.varps.set_varbit(VARBIT_STAMINA, 1)
+    apply_stamina(session, tick)
 
 
 def _fx_guthix_rest(session, tick):
@@ -432,6 +442,7 @@ class ConsumablesPlugin(PluginScript):
             for doses_left, obj_id in enumerate(potion.ids):
                 register(obj_id, partial(self._drink, potion, doses_left))
 
+        bus.subscribe_unbound("session_engine_login", _clear_stamina)
         bus.subscribe_unbound("player_tick", self._tick)
         logger.info(f"consumables: {len(FOODS)} foods, "
                     f"{len(INEDIBLE_FOODS)} inedible, {len(POTIONS)} "
@@ -603,10 +614,8 @@ class ConsumablesPlugin(PluginScript):
                 session.varps.set_varbit(
                     VARBIT_SUPER_ANTIFIRE, (remaining + 19) // 20)
 
-        stamina_until = getattr(session, "stamina_until", 0)
-        if stamina_until and tick >= stamina_until:
-            session.stamina_until = 0
-            session.varps.set_varbit(VARBIT_STAMINA, 0)
+        if session.stamina_until and tick >= session.stamina_until:
+            _clear_stamina(session)
             mes(session, "Your stamina potion has expired.")
 
         salt_until = getattr(session, "salt_until", 0)

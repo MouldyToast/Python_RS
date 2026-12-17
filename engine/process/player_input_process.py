@@ -7,6 +7,7 @@ from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
+from api.config.refs import components
 from api.player_output.output import _flush_varps
 from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
@@ -171,13 +172,9 @@ class PlayerInputProcess:
             logger.debug(f"[{session.username}] IF_BUTTON: {component}")
             self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
         elif name == "IF_BUTTONX":
-            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
-                # A preceding operation in the input queue may have changed the slot.
-                inventory = session.invs.get(INV_INVENTORY)
-                slot = info["sub"]
-                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-                if item is None or item[0] != info["obj"]:
-                    return
+            if ((info["interface_id"], info["component_id"]) == components.inventory_items
+                    and info["obj"] >= 0 and not self._matches_inventory_slot(session, info)):
+                return
             component = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(
                 f"[{session.username}] IF_BUTTONX: {component} "
@@ -296,38 +293,28 @@ class PlayerInputProcess:
         # Flush any varp changes back to the client.
         _flush_varps(session)
 
+    @staticmethod
+    def _matches_inventory_slot(session, info):
+        inventory = session.invs.get(INV_INVENTORY)
+        slot = info["sub"]
+        if inventory is None or not 0 <= slot < len(inventory):
+            return False
+        item = inventory[slot]
+        return item is not None and item[0] == info["obj"]
+
     def _handle_if_subop(self, session, info):
-        """IF_SUBOP — submenu option click (rsprot IfSubOp: interface/
-        component/sub/obj/op + subop).
-
-        Dispatches to the "if_subop" bus event keyed on (obj, iop).
-        The packet's ``op`` field uses button-op numbering (same as
-        IF_BUTTONX), not iop numbering.  Convert via
-        BUTTON_OP_TO_HELD_OP so handlers always see iop numbers.
-
-        Content plugins (e.g. skillcapes.py) register handlers via
-        on_if_subop(bus, obj_id, iop, handler) which receive the
-        subop index to determine which submenu entry was clicked.
-        """
         from api.combat.combat_weapon.combat_equipment import BUTTON_OP_TO_HELD_OP
         from engine.events.event_bus import EventBus
-        obj_id = info.get("obj", -1)
-        button_op = info.get("op", -1)
-        if obj_id < 0 or button_op < 0:
+
+        if (info["interface_id"], info["component_id"]) != components.inventory_items:
             return
-        slot, subop = info["sub"], info["subop"]
-        if (info["interface_id"], info["component_id"]) == (149, 0):
-            inventory = session.invs.get(INV_INVENTORY)
-            item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-            if item is None or item[0] != obj_id or not 0 <= subop < 20:
-                return
-        iop = BUTTON_OP_TO_HELD_OP.get(button_op, -1)
-        if iop < 0:
+        op = BUTTON_OP_TO_HELD_OP.get(info["op"])
+        if op is None or not 0 <= info["subop"] < 20 or not self._matches_inventory_slot(session, info):
             return
+        obj_id = info["obj"]
         self.bus.publish(
-            "if_subop", EventBus.compose_key(obj_id, iop),
-            session=session, obj=obj_id, op=iop,
-            subop=subop + 1, sub=slot)
+            "if_subop", EventBus.compose_key(obj_id, op),
+            session=session, obj=obj_id, op=op, subop=info["subop"] + 1, sub=info["sub"])
 
     def _handle_if_buttond(self, session, info):
         """Inventory drag reorder (rsmod IfButtonD -> InvButtonDrag).
