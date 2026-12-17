@@ -15,6 +15,7 @@ from api.combat.combat_commons import (
     MagicSpell, MagicSpellType, Spellbook, cancel,
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
+from api.obj_plugin.obj_take import prepare_take, take_ground_obj
 from api.player_output.output import (
     _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
     _send_player_spotanim, _send_proj_anim, _synth_sound,
@@ -36,7 +37,6 @@ from engine.game.inv import (
     INV_INVENTORY, _get_inv, inv_add, inv_count, inv_has,
     inv_has_space, inv_remove, inv_send,
 )
-from engine.game.ground_obj import get_ground_objs
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import clear_route, set_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
@@ -907,20 +907,10 @@ class MagicPlugin(PluginScript):
         defs = self.server.entity_defs
         sd = standard_defs
 
-        # ── Telekinetic Grab (obj_t) ────────────────────────────────
-        telegrab_ok = False
-        tg = self._resolve(registry, by_sym, sd.TELEGRAB.sym)
-        if tg is not None:
-            def tg_handler(session, info=None, spell=tg, **_):
-                self._op_telegrab(session, spell, info)
+        telegrab = self._resolve(registry, by_sym, sd.TELEGRAB.sym)
+        if telegrab is not None:
+            bus.subscribe("obj_t", telegrab.component, partial(self._op_telegrab, spell=telegrab))
 
-            try:
-                bus.subscribe("obj_t", tg.component, tg_handler)
-                telegrab_ok = True
-            except ValueError:
-                logger.warning("magic: obj_t key taken — telegrab off")
-
-        # ── Teleother ×3 (player_t) + the 326 buttons ───────────────
         teleother_n = 0
         for tele in sd.TELEOTHER:
             spell = self._resolve(registry, by_sym, tele.sym)
@@ -987,12 +977,7 @@ class MagicPlugin(PluginScript):
                                f"{orb.sym} off")
 
         logger.info(
-            f"magic: telegrab {'on' if telegrab_ok else 'OFF'}, "
-            f"{teleother_n} teleother, {orbs_n} charge orbs")
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 — the pursuit loop (ranged targeted casts)
-    # ════════════════════════════════════════════════════════════════
+            f"magic: {teleother_n} teleother, {orbs_n} charge orbs")
 
     def _start_pursuit(self, session, target_fn, fire, rng, reach_msg):
         """Path toward target_fn() each tick; fire() at rng + LOS.
@@ -1048,97 +1033,42 @@ class MagicPlugin(PluginScript):
         p["last"] = pos
         set_route(session, tx, tz)
 
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 — Telekinetic Grab
-    # ════════════════════════════════════════════════════════════════
-
-    def _op_telegrab(self, session, spell, info):
-        if info is None:
+    def _op_telegrab(self, session, spell, info, **_):
+        clear_route(session)
+        if not self._can_cast(session, 1):
             return
-        if session.combat.action_delay > self.server.tick:
+        obj = info["ground_obj"]
+        if self.server.bus.contains("obj_op3", obj.obj_id):
+            mes(session, "Nothing interesting happens.")
             return
-        session.interaction = None
-        cancel(session)
-        obj_id, x, z = info["id"], info["x"], info["z"]
-        level = session.cur_level     # OPOBJT carries no plane
+        if prepare_take(self.server, session, obj) is None:
+            return
+        if not self._begin_cast(session, spell):
+            return
 
-        def target_fn(s, x=x, z=z, level=level):
-            return (x, z, level)
-
-        def fire(s, spell=spell, obj_id=obj_id, x=x, z=z):
-            self._telegrab_fire(s, spell, obj_id, x, z)
-
-        self._start_pursuit(session, target_fn, fire,
-                            standard_defs.TELEGRAB.rng,
-                            standard_defs.TELEGRAB.reach_msg)
-
-    def _telegrab_fire(self, session, spell, obj_id, x, z):
         tg = standard_defs.TELEGRAB
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        reg = get_ground_objs()
-        level = session.cur_level
-        gobj = (reg.find(obj_id, x, z, level,
-                         receiver=session.username)
-                or reg.find(obj_id, x, z, level))
-        if gobj is None:
-            mes(session, tg.gone_msg)
-            return
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-
-        st.action_delay = tick + tg.delay
-        session.player_info_state.set_face_square(x, z)
-        _play_player_anim(session, st, tg.cast_anim, prio=0)
-        _send_player_spotanim(session, tg.cast_gfx,
-                              height=standard_defs.GFX_HEIGHT)
+        session.combat.action_delay = self.server.tick + tg.delay
+        session.player_info_state.set_face_square(obj.x, obj.z)
+        _play_player_anim(session, session.combat, tg.cast_anim, prio=0)
+        _send_player_spotanim(session, tg.cast_gfx, height=standard_defs.GFX_HEIGHT)
         _synth_sound(session, tg.synth)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
 
-        dist = max(abs(session.cur_x - x), abs(session.cur_z - z))
-        end_time = proj_end_time(tg.proj_cfg, dist)
-        hit = max(1, proj_hit_delay(end_time))
+        distance = max(abs(session.cur_x - obj.x), abs(session.cur_z - obj.z))
+        end_time = proj_end_time(tg.proj_cfg, distance)
         _send_proj_anim(session, tg.travel_spot, tg.proj_cfg, end_time,
-                        -(session.player_index + 1),
-                        session.cur_x, session.cur_z,
-                        0, x, z, level)
+                        -(session.player_index + 1), session.cur_x, session.cur_z, 0, *obj.coord_key)
+        _send_map_anim(session, tg.impact_spot, obj.x, obj.z, delay=end_time)
 
-        catch = max(1, hit - 1)
+        def pickup(player):
+            if not player.logged_in or self.server._players.get(player.player_index) is not player:
+                return
+            if player.hp > 0 and player.combat.dying_ticks < 0:
+                take_ground_obj(self.server, player, obj, play_sound=False)
 
-        def _catch(s, x=x, z=z):
-            _send_map_anim(s, tg.impact_spot, x, z)
-
-        def _pickup(s, obj_id=obj_id, x=x, z=z, level=level):
-            reg = get_ground_objs()
-            g = (reg.find(obj_id, x, z, level, receiver=s.username)
-                 or reg.find(obj_id, x, z, level))
-            if g is None or not reg.remove_and_send(s, g):
-                mes(s, tg.gone_msg)     # click→landing race (rsmod
-                return                  # repo.del failure branch)
-            inv = _get_inv(s)
-            if inv_has_space(inv, self.server, g.obj_id, g.count):
-                inv_add(inv, self.server, g.obj_id, g.count)
-                _send_inv(s, INV_INVENTORY, inv)
-            else:
-                # Full backpack pulls the item to the caster's tile
-                # (Zenyte addItem onFailure → spawnFloorItem).
-                dt = getattr(g, "despawn_tick", -1)
-                remaining = (max(1, dt - self.server.tick)
-                             if dt and dt > 0 else -1)
-                reg.spawn_and_send(s, g.obj_id, g.count,
-                                   s.cur_x, s.cur_z, s.cur_level,
-                                   receiver=s.username,
-                                   despawn_ticks=remaining,
-                                   tick=self.server.tick)
-
-        queue_action(session, delay=catch, callback=_catch)
-        queue_action(session, delay=catch + 1, callback=_pickup)
-
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M3 — Teleother
-    # ════════════════════════════════════════════════════════════════
+        ticks = proj_hit_delay(end_time) - 1
+        delay(session, ticks)
+        queue_action(session, ticks, pickup)
 
     def _op_teleother(self, session, target, spell, tele):
         if target is None:
@@ -1158,7 +1088,7 @@ class MagicPlugin(PluginScript):
 
         self._start_pursuit(session, target_fn, fire,
                             standard_defs.TELEOTHER_RANGE,
-                            standard_defs.TELEGRAB.reach_msg)
+                            standard_defs.TELEOTHER_REACH_MSG)
 
     def _teleother_fire(self, session, target, spell, tele):
         sd = standard_defs

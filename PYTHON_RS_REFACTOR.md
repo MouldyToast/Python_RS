@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Fix Telekinetic Grab pickup and validation.**
+**Continue Magic. Fix Teleother cancellation during approach.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,46 +18,44 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Telekinetic Grab
+## Active task · Teleother cancellation during approach
 
-**Reproduce through ground-item input.** In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), use
-`mark_player()` on the standard spellbook. Give the player two law
-runes (563), two air runes (556) and fill the other 26 slots. Put
-a sceptre (27624) one tile east with `GroundObjRegistry.add`. Use the
-same registry for the server and `get_ground_objs()`. Send
-`client_encoders.opobjt(218 << 16 | 30, -1, -1, 27624, x, z)` through
-`send_input` and advance the player queues with `tick`.
+**Reproduce through player input.** In the
+[Magic discovery tests](tests/test_magic_content_discovery.py), put
+`mark_player()` on the standard spellbook with one law (563), soul (566)
+and earth (557) rune. Create a target with `cure_player(index=2, severity=0)`,
+an `InterfaceState` and `target.varps.store.defs.update(self.dumps.varbit_defs)`.
+Enable Accept Aid (varbit 4180) and place the target 12 tiles east.
 
-- Confirmed on revision 243, spell object 3290. A full inventory still
-  costs one of each rune, awards 43 Magic XP and moves the item to the
-  caster's tile. Filling the inventory during flight also moves it.
-- With room, deleting the original and adding the same type on its tile
-  during flight picks up the replacement. A successful grab of an item
-  with metadata loses that metadata.
+1. Send `self.cast(player, 67, target)` for Teleother Lumbridge (218:67).
+   Send a game walk click one tile west through `send_input`. Move the
+   target into ten-tile range before the next caster `tick`.
+2. Repeat without the walk click. Queue and process target logout while
+   the spell is pursuing, then advance the caster two tiles and tick.
+3. Both paths consumed all three runes, gave 84 Magic XP and set
+   `pending_teleother` on the original target, even after logout.
 
-Trace pinned `TelekineticGrabScript.grab`, `take`, `hasRoomFor` and
-`grabInto` through validation, payment, delay and removal. Compare
-`OPOBJT_V2` → `InteractionDispatcher` → `obj_t` → `_op_telegrab` and
-`_telegrab_fire` in [magic.py](content/skills/magic/magic.py). Check
-[ordinary Take](api/obj_plugin/obj_take.py) and the existing
-[ground registry](engine/game/ground_obj.py) before editing.
+Trace `InteractionDispatcher._handle_player` → `player_t` →
+[`_op_teleother`](content/skills/magic/magic.py) → `_pursue` →
+`_teleother_fire`. Teleother is the last caller of `_start_pursuit`.
+Walking clears the normal interaction but leaves `magic_pursuit` alive.
+The target check during pursuit only tests `fully_ready`.
 
-1. Bind the original visible stack at input. Recheck it after approach
-   and at pickup. Reuse `find_visible`, `is_visible` and the existing
-   Take and inventory logic. Check scripted Take restrictions, ownership
-   and capacity before charging. Remove repeated type/coordinate lookups.
-2. Commit the transfer only if the whole stack still fits and the exact
-   object can be removed. Preserve metadata. Remove the full-inventory
-   respawn path. Keep payment and XP at successful cast time.
+The pin has no dedicated Teleother script. Compare `OpPlayerTHandler`,
+`MoveGameClickHandler`, `PlayerInteractionProcessor` and
+`Player.isValidTarget` for route ownership, cancellation, target identity
+and logout. Reuse the existing interaction lifecycle. Preserve Python's
+spell data, ten-tile range, line of sight, Accept Aid and offer interface
+326. Remove the redundant pursuit loop and its cleanup after migrating
+all three Teleother destinations. Leave unrelated player spells alone.
 
-**Done when** tests cover normal and stacked pickups, private/public
-overlap, replacement, metadata, inventory full before and after casting,
-out-of-range approach, interruption and logout. Check rune cost, XP,
-inventory and ground updates. Leave other Magic pursuits alone.
+**Done when** walk, replacement input, death, level change, logout and
+player-index reuse before casting cannot spend runes, grant XP, replace
+the new route or open an offer. Check refusal for disabled aid and busy
+targets, valid approach and one payment, and accept/decline on the target.
 
 ```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_ground_obj_interaction tests.test_protocol_input tests.test_protocol_interfaces tests.test_cycle_clock_and_logout tests.test_api_plugin_discovery tests.test_web_inventory
+python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_input tests.test_protocol_movement tests.test_client_route_phase tests.test_protocol_interfaces tests.test_cycle_clock_and_logout tests.test_api_plugin_discovery
 ```
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796

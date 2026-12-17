@@ -2,7 +2,7 @@
 
 import logging
 
-from engine.game.movement import process_movement, set_route
+from engine.game.movement import clear_route, process_movement, set_route
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide
@@ -242,6 +242,8 @@ def _fire_ap(session, interaction, bus, tick):
 
 def _validate(session, interaction):
     if interaction.target_is_present is not None and not interaction.target_is_present():
+        if interaction.kind == "obj":
+            clear_route(session)
         return False
     if interaction.is_pathing:
         npc = interaction.target_npc

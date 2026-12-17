@@ -106,29 +106,13 @@ class InteractionDispatcher:
                     f"{npc.type_id}")
             return True
         if kind == "loc" and op == "t":
-            # Item-on-loc uses the same walk-to and arrival handling as loc clicks.
             if info["component"] == _INVENTORY_COMPONENT and not _inventory_target_source_matches(session, info):
                 return True
-            info.update(subop=0, op="t")
-            self._handle_locobj(session, "loc", "t", info)
-            return True
+            info["subop"] = 0
         if kind == "obj" and op == "t":
-            # Ground item handlers own range and visibility checks for targeted actions.
-            logger.info(
-                f"[{session.username}] {packet_name} obj {info['id']} @ "
-                f"({info['x']},{info['z']}) — component "
-                f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
-            handled = False
-            if self.bus is not None:
-                handled = self.bus.publish(
-                    "obj_t", info["component"],
-                    session=session, info=info)
-            if not handled:
-                logger.info(
-                    f"[{session.username}]   ↳ unhandled {packet_name}: "
-                    f"component {info['component'] >> 16}:"
-                    f"{info['component'] & 0xFFFF}")
-            return True
+            if self.bus is None or self.ground_objs is None or not self.bus.contains("obj_t", info["component"]):
+                return True
+            info["subop"] = 0
         if op == "examine":
             text = self.defs.get_examine(kind, info["type_id"])
             logger.info(f"[{session.username}] {packet_name} "
@@ -275,6 +259,24 @@ class InteractionDispatcher:
         return is_present
 
     def _handle_locobj(self, session, kind, op, info):
+        from api.combat.combat_commons import cancel
+        from api.player_output.ui_api import clear_pending_action
+        from engine.game.movement import clear_route, set_route
+
+        targeted_obj = kind == "obj" and op == "t"
+        target_is_present = None
+        if kind == "obj" and self.ground_objs is not None:
+            registry = self.ground_objs
+            target = registry.find_visible(info["id"], info["x"], info["z"], session.cur_level, session.username)
+            info["ground_obj"] = target
+            if target is not None:
+                def target_is_present():
+                    return registry.is_visible(target, session.cur_level, session.username)
+            elif targeted_obj:
+                clear_pending_action(session, self.bus)
+                clear_route(session)
+                return
+
         # Resolve the visible variant for dispatch and keep the placed loc for routing.
         if kind == "loc" and info["id"] in self._multiloc_table:
             visible_loc_id = self._resolve_multiloc(session, info["id"])
@@ -326,7 +328,7 @@ class InteractionDispatcher:
             or ("Take" if kind == "obj" and op == 3 else None)
             or f"op{op}"
         )
-        if op == "t":
+        if kind == "loc" and op == "t":
             used_obj_definition = self.defs.objs.get(info.get("obj"))
             op_text = (
                 f"Use {used_obj_definition.name if used_obj_definition else 'obj_' + str(info.get('obj'))}"
@@ -367,7 +369,7 @@ class InteractionDispatcher:
                 target_length = placed_loc_type.get("length", target_length)
                 block_access_flags = placed_loc_type.get("force_approach_flags", 0)
 
-        exact_goal = None
+        exact_goal = (info["x"], info["z"]) if targeted_obj else None
         if kind == "loc":
             info["op"] = op
             from engine.interact.loc_route_goals import LocRoute, route_goal_for
@@ -378,18 +380,16 @@ class InteractionDispatcher:
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
         if exact_goal is not None:
-            from engine.game.movement import set_route
             set_route(session, exact_goal[0], exact_goal[1], client_request=True)
         else:
             self._walk_to_loc(
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
 
-        from api.player_output.ui_api import clear_pending_action
         clear_pending_action(session, self.bus)
+        cancel(session)
         combat = getattr(session, "combat", None)
         if combat is not None:
-            combat.target_index = None
             combat.player_retaliate_queue = []
         # Clearing an absent entity face would consume the slot needed for tile facing.
         player_info = session.player_info_state
@@ -407,7 +407,9 @@ class InteractionDispatcher:
 
         bus_event = None
         bus_key = None
-        if self.bus is not None and op == "t":
+        if targeted_obj:
+            bus_event, bus_key = "obj_t", info["component"]
+        elif self.bus is not None and op == "t":
             if self.bus.contains("loc_u", info["id"]):
                 bus_event, bus_key = "loc_u", info["id"]
             elif self.bus.contains("loc_u_obj", info["obj"]):
@@ -431,7 +433,6 @@ class InteractionDispatcher:
                 if self.bus.contains(text_event, text_key):
                     bus_event, bus_key = text_event, text_key
         if bus_event is not None:
-            target_is_present = None
             if kind == "loc":
                 target_is_present = self._loc_presence_check(session, info)
                 if op == "t" and info.get("component") == _INVENTORY_COMPONENT:
@@ -440,16 +441,6 @@ class InteractionDispatcher:
                     def target_is_present():
                         return (_inventory_target_source_matches(session, info)
                                 and (loc_is_present is None or loc_is_present()))
-            elif self.ground_objs is not None:
-                registry = self.ground_objs
-                target = registry.find_visible(
-                    info["id"], info["x"], info["z"], session.cur_level, session.username,
-                )
-                info["ground_obj"] = target
-                if target is not None:
-                    target_is_present = lambda: registry.is_visible(
-                        target, session.cur_level, session.username,
-                    )
 
             from engine.interact.interaction_state import InteractionState
             session.interaction = InteractionState(
@@ -468,7 +459,7 @@ class InteractionDispatcher:
                 block_access_flags=block_access_flags,
                 exact_goal=exact_goal,
                 has_op_trigger=True,
-                has_ap_trigger=False,
+                has_ap_trigger=targeted_obj,
                 target_is_present=target_is_present,
             )
             logger.info(f"[{session.username}]   ↳ interaction stored "

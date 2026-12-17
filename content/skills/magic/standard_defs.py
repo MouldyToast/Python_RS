@@ -1,57 +1,9 @@
-"""
-content/skills/magic/standard_defs.py — standard spellbook data
-(Sittings M1–M3: teleports, jewellery/bolt enchantments, superheat,
-bones-to, telegrab, teleother, charge orbs, Charge).
-
-PURE DATA. Spell obj syms from rev-239 osrs-dumps (enum_1982 walk +
-the enum_5280→5281→5285 jewellery sublist chain). Levels / rune costs
-/ components / cast xp for every CACHE spell come off the cache via
-MagicSpellRegistry and are never duplicated here; only the bolt
-enchantments carry their own level/runes/xp, because rev-239 has no
-per-bolt spell objs (the book holds one Utility button, obj sym
-50_slayer_dart — a repurposed slot, like the Kourend/Civitas quirks).
-
-Destination tiles: RuneLite Skretzo/shortest-path
-teleportation_spells.tsv (live-game-verified), cross-checked against
-Zenyte SpellbookTeleport.java. One divergence resolved in Zenyte's
-favour: the shortest-path row lists the Watchtower destination on
-plane 0, but the spell verifiably lands on TOP of the tower (wiki +
-Zenyte 2549,3114,2) — the tsv plane is a pathing-graph simplification.
-
-Enchantment tables ported from Zenyte JewelleryEnchantment.java /
-BoltEnchantment.java with every id machine-converted to its rev-239
-sym (zero misses). Zenyte bugs fixed in the port:
-    * ONYX_BOLT level 4 → 87 (typo; onyx jewellery tier level).
-    * Onyx bolt xp 8.7 → 9.7/bolt: bolt xp mirrors the gem's
-      jewellery-tier xp (sapphire 17.5, emerald 37, ruby 59, diamond
-      67, dragonstone 78, onyx 97 — the castxp overlay confirms the
-      jewellery side), so Zenyte's 8.7 and truncated 1.7 are typos.
-    * Topaz-amulet gfx 114 → 115 (every other Lvl-3 item uses 115).
-    * Superheat fail-splash gfx 339 is roving_mossgiant_impact in
-      rev-239 — the correct failed-spell splash is the engine's
-      SPOT_FAILEDSPELL_IMPACT (85); magic.py uses that instead.
-
-Cast fx verified against rev-239 (symbols/seq.sym, spotanim.sym):
-    seq 712 human_castlowlvlalchemy   (ring enchant — Jagex reuses it)
-    seq 719/720/721 human_enchantamuletlvl1/2/3
-    seq 722 human_castbonestobananas  spot 141 bonestobananas_casting
-    seq 723 human_casttelegrab        (superheat shares the reach anim)
-    seq 4462 human_xbow_enchant_arrowtip
-    spot 114/115/116 enchant_amulet_lvl1/2/3, 452 enchant_amulet2_lvl6
-    spot 238 enchant_ring, 148 superheatitem_casting,
-    spot 759 xbows_enchanting_tips_spot
-No cast sounds ship with M2 — neither Zenyte nor OpenRune carries
-grounded synth ids for these spells (masterplan polish note).
-
-enum_1809 (skillmulti verb table, rev-239 config/dump.enum):
-    19 = "Enchant" — the bolt picker's chatbox verb.
-"""
-
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
+from engine.game.proj_types import PROJANIM_BY_NAME
 
 __all__ = [
     "CHARGE_ANIM", "CHARGE_DELAY", "CHARGE_DURATION", "CHARGE_GFX",
@@ -59,7 +11,7 @@ __all__ = [
     "CHARGE_RECAST_MSG", "CHARGE_BUFF", "ChargeOrb", "MODE_CHARGE",
     "ORB_ANIM", "ORB_CYCLE", "ORB_MENU_TITLE", "ORB_NO_ORB_MSG",
     "ORB_NOTHING_MSG", "ORB_UNPOWERED_SYM", "TELEGRAB",
-    "TELEOTHER", "TeleotherSpell", "Telegrab",
+    "TELEOTHER", "TELEOTHER_REACH_MSG", "TeleotherSpell", "Telegrab",
     "BOLT_ENCHANTS", "BOLT_ANIM", "BOLT_GFX", "BOLT_CYCLE",
     "BOLT_MENU_TITLE", "BOLT_MSG", "BOLT_NO_BOLTS_MSG", "BOLT_SET_SIZE",
     "BONES_TO", "BONES", "BONES_ANIM", "BONES_GFX", "BONES_DELAY",
@@ -389,28 +341,7 @@ BONES = (
 )
 
 
-# ════════════════════════════════════════════════════════════════════
-# Sitting M3 — Telekinetic Grab (OPOBJT)
-# ════════════════════════════════════════════════════════════════════
-# Cast on a ground item: pursue until within 10 tiles WITH projectile
-# line of sight (Zenyte TelekineticGrabFollowAction: fire when
-# distance < 11 and not projectile-clipped), then anim 723 + caster
-# gfx 142, projectile 143 to the tile, catch gfx 144 AT the tile one
-# tick before landing, and the pickup on landing — re-resolved
-# against the ground registry ("Too late - It's gone!" on the race).
-# Full inventory pulls the item to the caster's tile instead (Zenyte
-# addItem onFailure → spawnFloorItem). Projectile heights use the
-# engine's validated magic-spell cfg shape with a ground-level end
-# height (Zenyte's raw ctor numbers are unit-ambiguous; the engine
-# cfg is the source of truth for wire units).
-# spotanim.sym: 142 telegrab_casting, 143 telegrab_travel,
-# 144 telegrab_impact. synth 3006 (Zenyte cast sound); the tile-area
-# sound 3007 needs the SOUND_AREA zone payload — polish note.
-
-from dataclasses import dataclass as _dataclass
-
-
-@_dataclass(frozen=True)
+@dataclass(frozen=True)
 class Telegrab:
     sym: str
     cast_anim: int
@@ -419,41 +350,19 @@ class Telegrab:
     impact_spot: int
     proj_cfg: tuple
     synth: int
-    rng: int
     delay: int
-    reach_msg: str
-    gone_msg: str
 
 
 TELEGRAB = Telegrab(
     sym="33_tele_grab",
-    cast_anim=723,               # human_casttelegrab
+    cast_anim=723,
     cast_gfx=142, travel_spot=143, impact_spot=144,
-    proj_cfg=(172, 0, 51, 16, -5, 64, 10),   # PROJ_MAGIC_SPELL shape,
-    synth=3006,                              # ground-level end height
-    rng=10, delay=3,                         # Zenyte 2000 ms
-    reach_msg="I can't reach that.",
-    gone_msg="Too late - It's gone!",
+    proj_cfg=PROJANIM_BY_NAME["magic_spell_low"],
+    synth=3006, delay=3,
 )
 
 
-# ════════════════════════════════════════════════════════════════════
-# Sitting M3 — Teleother Lumbridge / Falador / Camelot (OPPLAYERT)
-# ════════════════════════════════════════════════════════════════════
-# Cast on another player: pursue to 10 tiles + LOS, then check the
-# target accepts aid (varbit 4180 option_acceptaid) and has no
-# teleother offer pending, play anim 1818 + gfx 343, award the cast
-# xp, and open interface 326 (teleport_other) on the TARGET with the
-# caster's name (326:89) and destination (326:91). Accept (326:97)
-# runs the standard-book teleport choreography on the target — the
-# Zenyte TeleportCollection.TELEOTHER_* entries are plain NORMAL
-# teleports — with no runes and no xp (the caster paid both).
-# Decline (326:99) just clears the offer. Destinations are the M1
-# standard-teleport city tiles.
-# seq.sym 1818 human_teleport_other_casting,
-# spotanim.sym 343 teleport_other_casting.
-
-@_dataclass(frozen=True)
+@dataclass(frozen=True)
 class TeleotherSpell:
     sym: str
     place: str                   # 326:91 destination text
@@ -478,6 +387,7 @@ TELEOTHER_PLACE_COMPONENT = "teleport_other:teleport_location"  # 326:91
 TELEOTHER_ACCEPT_COMPONENT = "teleport_other:teleport_accept"   # 326:97
 TELEOTHER_DECLINE_COMPONENT = "teleport_other:teleport_decline"  # 326:99
 ACCEPT_AID_VARBIT = refs.varbits.option_acceptaid         # option_acceptaid
+TELEOTHER_REACH_MSG = "I can't reach that."
 TELEOTHER_NO_AID_MSG = "The other player isn't accepting aid."
 TELEOTHER_BUSY_MSG = "The other player is busy."
 
@@ -495,7 +405,7 @@ TELEOTHER_BUSY_MSG = "The other player is busy."
 # one) gives the classic line. seq 726 human_castchargeorb;
 # spotanims 149/150/151/152 charge{water,wind,earth,fire}orb_casting.
 
-@_dataclass(frozen=True)
+@dataclass(frozen=True)
 class ChargeOrb:
     sym: str
     obelisk_sym: str

@@ -43,11 +43,13 @@ from api.script import script_dsl
 from api.skills import production_task
 from api.skills.skill_registry import SkillRegistry
 from api.spells.magic_spell_registry import MagicSpellRegistry
+from content.skills.cooking.wine_creation import WineCreationPlugin
 from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus, PluginScan, load_plugins
+from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
@@ -62,9 +64,10 @@ from engine.interact.interaction_processor import process_interaction
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs
+from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs, zone_codecs
+from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_full, encode_varp
+from net.protocol import encode_game_click, encode_inv_full, encode_varp
 
 
 class MagicContentDiscoveryTest(unittest.TestCase):
@@ -86,6 +89,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         manager = SpellAttackManager(self.runes, self.equipment, npc_combat, max_hit=max_hit,
                                      accuracy=Mock(roll_spell_accuracy=lambda *_: True))
         self.server = SimpleNamespace(
+            ground_objs=GroundObjRegistry(),
             tick=100, _players={}, dumps_loader=self.dumps, entity_defs=self.defs, magic_spell_registry=self.spells,
             magic_rune_manager=self.runes, spell_attack_manager=manager, spell_attack_registry=attacks,
             spell_attack_repo=SpellAttackRepository(attacks),
@@ -150,7 +154,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def send_input(self, player, packet, payload, *, npc_world=None):
         player.incoming_packets.append((packet[0], payload))
-        dispatcher = InteractionDispatcher(self.defs, npc_world, players=self.server._players)
+        dispatcher = InteractionDispatcher(self.defs, npc_world, players=self.server._players,
+                                           ground_objs=self.server.ground_objs)
         dispatcher.bus = self.bus
         inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock())
         inputs.process(player)
@@ -727,6 +732,175 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.varps.store.defs.update(self.dumps.varbit_defs)
         _get_inv(player)[:4] = [(566, 8), (554, 14), (564, 2), (562, 2)]
         return player
+
+    def telegrab_player(self):
+        player = self.mark_player()
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
+        self.enterContext(patch("engine.game.inv._STACKABLE", None))
+        inv = _get_inv(player)
+        inv[:4] = [(563, 2), (556, 2), None, None]
+        return player, inv
+
+    def target_ground_item(self, player, obj):
+        self.send_input(player, *client_encoders.opobjt(218 << 16 | 30, -1, -1, obj.obj_id, obj.x, obj.z))
+
+    def test_telegrab_charges_on_cast_and_transfers_metadata_on_landing(self):
+        player, inv = self.telegrab_player()
+        ground = self.server.ground_objs
+        obj = ground.add(27624, 1, player.cur_x + 1, player.cur_z, meta={"charges": 17})
+        self.target_ground_item(player, obj)
+        self.assertEqual(inv[:2], [(563, 2), (556, 2)])
+        process_interaction(player, Mock(), self.bus, self.server.tick)
+        self.assertTrue(is_delayed(player))
+        self.assertEqual(inv[:3], [(563, 1), (556, 1), None])
+        self.assertEqual(ground.find_at(*obj.coord_key), [obj])
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(encode_inv_full(INV_INVENTORY, inv)[:2], packets)
+        self.assertIn(player_codecs.update_stat(STAT_MAGIC, 85, xp_for_level(85) + 43), packets)
+        self.assertIn(effect_codecs.map_anim(144, 55, 50, 0, 56), packets)
+        player.packet_writer.reset_mock()
+
+        self.tick(player)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(inv[2], (27624, 1))
+        self.assertEqual(item_meta(inv[2]), {"charges": 17})
+        self.assertFalse(ground.find_at(*obj.coord_key))
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            zone_codecs.obj_del(27624, 1, *obj.coord_key),
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+        ])
+
+    def test_telegrab_full_inventory_checks_whole_stack_before_spending_runes(self):
+        player, inv = self.telegrab_player()
+        inv[2:] = [(4151, 1)] * 26
+        ground = self.server.ground_objs
+        for obj_id, count, slot in ((27624, 1, (4151, 1)), (4151, 2, None), (995, 2, (995, 2147483646))):
+            with self.subTest(obj=obj_id):
+                inv[2] = slot
+                obj = ground.add(obj_id, count, player.cur_x + 1, player.cur_z)
+                self.target_ground_item(player, obj)
+                process_interaction(player, Mock(), self.bus, self.server.tick)
+                self.tick(player)
+                self.assertEqual(inv[:3], [(563, 2), (556, 2), slot])
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100)
+                self.assertEqual(ground.find_at(*obj.coord_key), [obj])
+                ground.delete(obj)
+
+    def test_telegrab_merges_private_coins_in_full_inventory_leaving_public_stack(self):
+        player, inv = self.telegrab_player()
+        inv[2] = (995, 2147483645)
+        inv[3:] = [(4151, 1)] * 25
+        ground = self.server.ground_objs
+        public = ground.add(995, 10, player.cur_x + 1, player.cur_z)
+        private = ground.add(995, 2, *public.coord_key, receiver=player.username)
+        self.target_ground_item(player, private)
+        process_interaction(player, Mock(), self.bus, self.server.tick)
+        self.tick(player)
+        self.assertEqual(inv[2], (995, 2147483647))
+        self.assertEqual(ground.find_at(*public.coord_key), [public])
+
+    def test_telegrab_revalidates_original_stack_after_flight(self):
+        for change in ("replace", "private", "fill", "death", "logout"):
+            with self.subTest(change=change):
+                player, inv = self.telegrab_player()
+                ground = self.server.ground_objs
+                obj = ground.add(27624, 1, player.cur_x + 1, player.cur_z)
+                self.target_ground_item(player, obj)
+                process_interaction(player, Mock(), self.bus, self.server.tick)
+                if change == "replace":
+                    ground.delete(obj)
+                    obj = ground.add(27624, 1, *obj.coord_key)
+                elif change == "private":
+                    obj.receiver = "other"
+                elif change == "fill":
+                    inv[2:] = [(4151, 1)] * 26
+                elif change == "death":
+                    player.hp = 0
+                    player.combat.dying_ticks = 0
+                else:
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(player)
+                    logout.process()
+                player.packet_writer.reset_mock()
+                process_queues(player)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100 + 4300)
+                self.assertEqual(inv[:2], [(563, 1), (556, 1)])
+                self.assertNotIn((27624, 1), inv)
+                self.assertNotIn(zone_codecs.obj_del(27624, 1, *obj.coord_key),
+                                 [c.args for c in player.packet_writer.send_raw.call_args_list])
+                self.assertFalse(ground.find_at(player.cur_x, player.cur_z))
+                self.assertEqual(ground.find_at(*obj.coord_key), [obj])
+                ground.delete(obj)
+
+    def test_telegrab_approach_stops_at_ten_tiles_or_cancels_before_cast(self):
+        for action in ("cast", "walk", "replace"):
+            with self.subTest(action=action):
+                player, inv = self.telegrab_player()
+                player.running = False
+                ground = self.server.ground_objs
+                obj = ground.add(27624, 1, player.cur_x + 12, player.cur_z)
+                collision = player._collision_ref = CollisionFlagMap()
+                for x in range(player.cur_x, obj.x + 1):
+                    collision.set(x, obj.z, 0, 0)
+                loader = Mock(collision=collision, find_path=Mock(return_value=[(obj.x, obj.z)]))
+                self.target_ground_item(player, obj)
+                process_interaction(player, loader, self.bus, self.server.tick)
+                self.assertEqual(obj.x - player.cur_x, 11)
+                self.assertEqual(inv[:2], [(563, 2), (556, 2)])
+                if action == "walk":
+                    self.send_input(player, *encode_game_click(MoveGameClick(player.cur_x, player.cur_z, 0)))
+                elif action == "replace":
+                    ground.delete(obj)
+                    obj = ground.add(27624, 1, *obj.coord_key)
+                self.tick(player)
+                process_interaction(player, loader, self.bus, self.server.tick)
+                self.assertIsNone(player.interaction)
+                self.assertEqual(player.target_x, -1)
+                if action == "cast":
+                    self.assertEqual(obj.x - player.cur_x, 10)
+                    self.assertEqual(inv[:2], [(563, 1), (556, 1)])
+                    for _ in range(3):
+                        self.tick(player)
+                    self.assertIsNone(inv[2])
+                    self.tick(player)
+                    self.assertEqual(inv[2], (27624, 1))
+                else:
+                    self.assertEqual(inv[:2], [(563, 2), (556, 2)])
+                    self.assertEqual(ground.find_at(*obj.coord_key), [obj])
+                    ground.delete(obj)
+
+    def test_telegrab_refuses_hidden_stack_and_requires_sight_before_payment(self):
+        player, inv = self.telegrab_player()
+        ground = self.server.ground_objs
+        obj = ground.add(995, 20, player.cur_x - 1, player.cur_z, receiver="other")
+        self.target_ground_item(player, obj)
+        self.assertIsNone(player.interaction)
+        self.assertEqual(player.target_x, -1)
+
+        obj.receiver = ""
+        collision = player._collision_ref = CollisionFlagMap()
+        collision.set(player.cur_x, player.cur_z, 0, 0)
+        collision.set(obj.x, obj.z, 0, WALL_EAST_PROJ_BLOCKER)
+        self.target_ground_item(player, obj)
+        process_interaction(player, Mock(find_path=Mock(return_value=[])), self.bus, self.server.tick)
+        self.assertEqual(inv[:2], [(563, 2), (556, 2)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100)
+        self.assertEqual(ground.find_at(*obj.coord_key), [obj])
+
+    def test_telegrab_cannot_bypass_unfermented_wine_take(self):
+        WineCreationPlugin().startup(self.bus, self.server)
+        player, inv = self.telegrab_player()
+        obj = self.server.ground_objs.add(1995, 1, player.cur_x + 1, player.cur_z)
+        self.target_ground_item(player, obj)
+        process_interaction(player, Mock(), self.bus, self.server.tick)
+        self.assertEqual(inv[:3], [(563, 2), (556, 2), None])
+        self.assertFalse(getattr(player, "wine_ferment_tick", None))
+        self.send_input(player, *client_encoders.opobj(3, obj.obj_id, obj.x, obj.z))
+        process_interaction(player, Mock(), self.bus, self.server.tick)
+        self.assertEqual(inv[2], (1995, 1))
+        self.assertEqual(player.wine_ferment_tick, 20)
+        self.assertFalse(self.server.ground_objs.find_at(*obj.coord_key))
 
     def demon(self, player):
         definition = self.defs.npcs[2005]

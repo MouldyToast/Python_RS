@@ -1,79 +1,3 @@
-"""
-content/skills/cooking/wine_creation.py — wine making + fermentation
-(roadmap Phase 3), fully standalone.
-
-Auto-discovered by load_plugins("content", ...) alongside the cooking
-pair. Single file — three wines' worth of data doesn't earn a defs
-module (the milk churn takes the same call, roadmap 5c).
-
-Source: the Zenyte WineCreation.java in the reference archive, the
-one Phase-2/3 source we actually hold verbatim. Mechanics ported
-exactly where the file shows them, and flagged below where it
-doesn't:
-
-  SQUEEZING — grapes (or Zamorak's grapes) used on a jug of water
-      opens the quantity menu ("How many wines would you like to
-      ferment?", the Zenyte SkillDialogue question). The run plays
-      anim 7529 + spotanim 47 (rev-239: human_make_wine /
-      cooking_make_wine_spotanim) at every cycle start, first
-      squeeze after 2 ticks, then 1 per tick — Zenyte's delay(2)
-      start and `return 1` cadence. Each squeeze consumes the jug of
-      water AND the grapes and adds the unfermented jug (the wine is
-      IN the jug; no empty comes back), 0 xp, and (re)schedules the
-      20-tick fermentation timer — a batch shares one timer and
-      matures together, exactly as the reference's
-      schedule(20, WINE_FERMENTATION) per squeeze implies.
-
-  FERMENTING — a per-session 20-tick countdown on "player_tick"
-      (roadmap 3d's suggested wiring; the project has no generic
-      TickVariable system). At zero, every unfermented jug IN THE
-      INVENTORY matures: at MATURE_LEVEL+ Cooking each becomes the
-      good wine and awards 200 xp; below, each rolls stat_random
-      individually and failures become the bad product. The
-      transform is silent (live changes the jug with no chat line).
-
-  FLOOR WINE — the reference OVERRIDES Take for the two unfermented
-      ids: floor wine is inert (the timer firing while it lies there
-      does nothing to it), and picking it up re-schedules the full
-      20 ticks. That is the whole anti-drop-reset mechanic — you
-      cannot dodge bad wine by dropping, because pickup restarts the
-      clock. NOTE the roadmap's 3b line about floor wine
-      "transforming in-place" describes behaviour the reference does
-      not contain; the reschedule-on-pickup in its FloorItemPlugin
-      only makes sense if floor wine does NOT ferment, so this port
-      follows the code. The take override mirrors content/
-      obj_take.py's flow step for step (verify -> space -> remove ->
-      add -> pick2 synth), plus the schedule.
-
-Approximations, flagged for a live capture to true up (the Zenyte
-completion handler — the TickVariable expiry side — is NOT in the
-archive; only the roadmap's 3b summary describes it):
-  * The maturity roll below 68: 68+ never fails is enforced by an
-    explicit cutoff (roadmap/wiki fact); beneath it one
-    stat_random(50, 350) per jug approximates the wiki's
-    "improves with level" curve. Both wines use the same model.
-  * Zamorak wine: matures to wine_of_zamorak (245 — what Zamorak's
-    grapes exist to make), fails to the plain jug_bad_wine, 200 xp,
-    same cutoff. The reference names only the ids 20749/20752.
-  * Bank-held wine does not ferment (roadmap scope: inventory +
-    floor).
-
-INTERFACE-270: fourth claimant, same lazy chained claim as
-cooking.py/cooking_combo.py with the same _forwarding reentrancy
-guard — the guard generalises: any forward cycle terminates at the
-first revisited claimant. See cooking_combo.py's module note.
-
-EXCLUSIVITY: starting a squeeze run clears cooking_task /
-smithing_task / cooking_combo_task. The reverse edge (a fresh cook
-displacing a wine run) is left to the movement-anchor cancel — the
-walk to any surface breaks the wine run naturally; noted rather than
-patched to keep this phase's patch surface at zero.
-
-Server-side trust: held_u ids are slot-verified by the dispatcher;
-every squeeze re-checks both inputs; the pausebutton sub is clamped
-1..28; the take handler re-verifies the ground item exists.
-"""
-
 __all__ = ["WineCreationPlugin"]
 
 import logging
@@ -81,10 +5,8 @@ import random
 from dataclasses import dataclass
 
 from api.config import refs
-from api.player_output.output import (_flush_varps, _msg,
-                                      _play_player_anim,
-                                      _send_player_spotanim,
-                                      _synth_sound)
+from api.obj_plugin.obj_take import take_ground_obj
+from api.player_output.output import _flush_varps, _play_player_anim, _send_player_spotanim
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
@@ -94,35 +16,23 @@ from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_has_space, inv_remove, inv_send)
+                             inv_remove, inv_send)
 
 logger = logging.getLogger("rsprox.skills")
 
-# ── wine data (rev-239 syms; ids in comments are the Zenyte ones,
-#    all matching this cache 1:1) ───────────────────────────────────
+ANIM_MAKE_WINE = 7529
+GFX_MAKE_WINE = 47
+JUG_WATER_SYM = "jug_water"
 
-ANIM_MAKE_WINE = 7529       # seq.sym: human_make_wine
-GFX_MAKE_WINE = 47          # spotanim.sym: cooking_make_wine_spotanim
-JUG_WATER_SYM = "jug_water"             # 1937
-
-FERMENT_TICKS = 20          # Zenyte schedule(20, WINE_FERMENTATION)
-MATURE_LEVEL = 68           # never fails at 68+ (roadmap 3b)
-WINE_XP = 200               # per successful jug
-# Below MATURE_LEVEL: one roll per jug. Approximation — see the
-# module doc; the Zenyte completion handler is not in the archive.
+FERMENT_TICKS = 20
+MATURE_LEVEL = 68
+WINE_XP = 200
 ROLL_LOW, ROLL_HIGH = 50, 350
 
 SQUEEZE_MSG = ("You squeeze the grapes into the jug. The wine "
                "begins to ferment.")
 LEVEL_MSG = ("You need a Cooking level of at least {level} to "
              "ferment this wine.")
-
-# obj_take.py's constants, mirrored (the override must feel identical
-# to the default Take it replaces).
-SYNTH_PICK2 = 2582
-MSG_TAKEN = "Too late - it's gone!"
-MSG_INVSPACE = ("You don't have enough inventory space to hold "
-                "that item.")
 
 
 @dataclass(frozen=True)
@@ -198,9 +108,6 @@ class WineCreationPlugin(PluginScript):
             on_op_held_u(bus, rt.grapes_id, jug_id,
                          lambda session=None, _rt=rt, **kw:
                          self._on_pair(session, _rt))
-            # Take override for fermenting floor wine (module doc).
-            # Specific obj_op{n} handlers by id win over obj_take's
-            # generic text handler; 1-5 mirrors obj_take's own span.
             for op in range(1, 6):
                 on_op_obj(bus, op, rt.unfermented_id, self._on_take)
         bus.subscribe_unbound("player_tick", self._on_tick)
@@ -372,9 +279,6 @@ class WineCreationPlugin(PluginScript):
                              f"failed")
 
     def _ferment(self, session):
-        """Mature every unfermented jug in the inventory. Silent —
-        live changes the jug with no chat line. Per-jug roll below
-        the cutoff (module doc)."""
         inv = _get_inv(session)
         changed = False
         level = session.stats[self.STAT][0]
@@ -393,32 +297,6 @@ class WineCreationPlugin(PluginScript):
         if changed:
             inv_send(session, inv)
 
-    # ── the Take override for fermenting floor wine ─────────────
-
     def _on_take(self, session, info, **_):
-        """obj_take.py's default Take flow, step for step, plus the
-        20-tick reschedule when the jug actually lands in the
-        inventory (Zenyte FermentingWineItemTakePlugin: floor wine is
-        inert; pickup restarts the clock — the anti-drop-reset)."""
-        x, z = info["x"], info["z"]
-        level = session.cur_level
-        reg = self.server.ground_objs
-        gobj = info.get("ground_obj")
-        if gobj is None or not reg.is_visible(gobj, level, session.username):
-            _msg(session, MSG_TAKEN)
-            return
-        inv = _get_inv(session)
-        if not inv_has_space(inv, self.server, gobj.obj_id,
-                             gobj.count):
-            _msg(session, MSG_INVSPACE)
-            return
-        if not reg.remove_and_send(session, gobj):
-            _msg(session, MSG_TAKEN)
-            return
-        inv_add(inv, self.server, gobj.obj_id, gobj.count)
-        inv_send(session, inv)
-        _synth_sound(session, SYNTH_PICK2)
-        session.wine_ferment_tick = FERMENT_TICKS
-        logger.info(f"[{session.username}] took fermenting wine "
-                    f"{gobj.obj_id} @ ({x},{z},{level}) — timer "
-                    f"rescheduled")
+        if take_ground_obj(self.server, session, info.get("ground_obj")):
+            session.wine_ferment_tick = FERMENT_TICKS
