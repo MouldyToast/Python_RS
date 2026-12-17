@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Enforce the shared Home Teleport cooldown.**
+**Continue Magic. Start the next batch with the shared Home Teleport cooldown.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -15,10 +15,14 @@ gameplay needs only a content script, definitions and tests.
    Compare callers and implementations for behaviour, ownership, order,
    validation, cancellation and cleanup. Keep Python idiomatic.
    For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
-3. Recheck the findings below against both repositories before editing.
-   Reproduce the failure, implement the fix and exercise the live path.
+3. Work through related changes in the same session. For each change,
+   recheck both repositories, reproduce the gap, migrate all callers and
+   remove obsolete code. Run focused tests through the live path before
+   starting the next change.
 
-## Active task · Home Teleport cooldown
+## Active batch · Magic
+
+### First change · Home Teleport cooldown
 
 **Reproduce through player input.** In the
 [Magic discovery tests](tests/test_magic_content_discovery.py), cast
@@ -50,19 +54,29 @@ must never start or refresh the timer. Preserve the five stages, tick-16
 landing, free cast, cancellation, paid teleports and accepted Teleother.
 Include Magic discovery, account, login and varp output regressions.
 
+### Continue the batch
+
+After the cooldown passes its focused tests, check god spell stat drains
+in [elemental_spells.py](content/skills/magic/elemental_spells.py) and the
+Magic discovery tests against the pin. Verify which targets and hit
+conditions support a drain before implementing it. Keep arena unlocks
+separate. If the rule is unresolved, record the gap and select another
+confirmed Magic change that shares the affected paths or tests.
+
+Continue while related fixes can be completed and verified together.
+Keep unrelated work separate. Reserve time to review and test the whole
+batch before publishing.
+
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
-Follow the [regression guidance](AGENTS.md#verification-and-delivery)
-for shared paths. Full discovery includes the focused modules.
 
 ## What follows
 
-Finish any remaining callers for this task first. Then select the next
-verified Magic gap. Keep Magic as the focus until it is complete.
+Keep Magic as the focus until it is complete.
 
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
-  players, god spell drains and arena unlocks, and missing Corruption hit
-  consumers. Keep player-target Grasp with the PvP spell path.
+  players, arena unlocks and missing Corruption hit consumers. Keep
+  player-target Grasp with the PvP spell path.
 - **Boss gap** · OpenRune's `WildernessBear.resetFight` grants a one-use
   guaranteed Ice freeze on spawn and respawn for Callisto (6609) and
   Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
@@ -79,17 +93,22 @@ verified Magic gap. Keep Magic as the focus until it is complete.
 - Follow AGENTS.md. Refactor in place, default to zero new production
   files, migrate all callers and remove obsolete paths. Preserve standalone
   operation, revision 243, cache 2796, JSON saves and both clients.
-- Fetch, commit and push only to `rev243_refactor`. Fetch again and verify
-  the remote commit and changed files. Never push or merge into `main` or
-  `rev243_testing`. Use the latter only for individual examples or tests.
+- Review the combined diff. Run one final regression pass for the batch
+  following [AGENTS.md](AGENTS.md#verification-and-delivery). Group affected
+  modules for scoped changes or run the full suites for broad changes.
+- Fetch before publishing. Commit and push the verified batch together
+  to `rev243_refactor` only. Fetch again and verify the remote commit and
+  changed files. Never push or merge into `main` or `rev243_testing`.
+  Use the latter only for individual examples or tests.
 - Report `git diff --name-status -M` and `git diff --numstat -M` between
   starting and verified commits. Separate production files and line totals
   (+/−/net) from tests, docs and data. Explain new files, ownership,
   migrated callers, removals, author benefits, checks, failures, skips,
   automated versus manual client coverage and remaining gaps.
-- **Replace the active task on handover.** Leave one concrete next action,
-  its starting evidence and acceptance checks. For unfinished work, name
-  the owner, migrated and remaining callers, removed paths, last verified
-  result and exact resume point. Remove resolved issues. Keep completed
+- **Replace the active batch on handover.** Give the next batch a concrete
+  first change, its evidence and acceptance checks. Identify related
+  candidates to verify next. For unfinished work, name the owner, migrated
+  and remaining callers, removed paths, last verified result and exact
+  resume point. Remove resolved issues. Keep completed
   work, reference comparisons and test logs in commits and change reports.
   Never append a completed-task section or create another handover.

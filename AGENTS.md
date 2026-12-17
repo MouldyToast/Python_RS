@@ -27,10 +27,13 @@ ownership and execution order. Keep the design idiomatic to Python_RS.
 - Keep automatic discovery and narrow dependencies. Avoid speculative
   infrastructure, pass-through wrappers, new global state, manual registration
   and broad server access. Give each responsibility one production owner.
-- Complete one behaviour at a time. Switch its callers, remove the obsolete
-  implementation and verify the live path before starting unrelated work.
-  Remove compatibility paths with their last callers. If blocked, resolve
-  the smallest prerequisite for that same behaviour.
+- By default, batch related changes in the active area that share callers,
+  lifecycle or regression coverage. Start with the handover's first task.
+  Keep unrelated responsibilities and architectural changes separate.
+- Complete each behaviour before starting the next. Migrate all callers,
+  remove superseded code and compatibility paths, and verify the live path.
+  Resolve only prerequisites needed for that behaviour. After a small fix,
+  continue with the next confirmed gap that fits the batch.
 - Preserve gameplay, data, revision 243, cache 2796, existing readers, JSON
   saves, configuration, launch and shutdown commands, both transports and
   lightweight dependencies. Keep client rendering and gameplay data changes
@@ -123,16 +126,21 @@ through its normal entry point when the change crosses modules.
 
 ## Verification and delivery
 
-Run the smallest test that proves the change. Use focused tests for packet
-decoding, movement and actor state. For visual changes, verify the affected
-scene in game or with the relevant local profiler when available. Record the
-reproduction and what was observed.
+Run focused behavioural tests immediately after each change. Cover the
+normal path and relevant failure or interruption cases. Check packet
+decoding, movement and actor state where affected. Fix failures before
+moving on. For visual changes, verify the affected scene in game or with
+the relevant local profiler when available. Record the reproduction and
+what was observed.
 
-During iteration, run the affected cases. For final verification, group the
-affected modules and shared-path regressions in one `python -m unittest`
-invocation. A passing broader run on the same code already covers its
-subsets. For broad changes, use `python -m unittest discover -s tests -t .`
-and `node --test tests/*.mjs`. Report skipped and unavailable checks.
+Review the combined diff and run final regressions once per batch. Choose
+coverage from the combined impact on production paths. For a scoped batch,
+group all affected modules and shared-path regressions in one
+`python -m unittest` invocation. For broad changes, run
+`python -m unittest discover -s tests -t .` and `node --test tests/*.mjs`.
+Full discovery covers the Python subsets. Avoid duplicate runs on unchanged
+code. After fixes, rerun the checks affected by the edits. Report failures,
+skips and unavailable checks.
 
 Reuse parsed definitions from `tests.fixtures` and banking setup from
 `tests.bank_fixture`. Treat shared data as read-only. Copy any definition
@@ -144,9 +152,9 @@ for it or when the change needs a repeatable CI capture or benchmark that local
 verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
-Update the refactor plan with the current owner, migrated callers, removed
-paths, verification, gaps and next concrete task. Fetch before publishing.
-Commit and push verified work to `rev243_refactor` only. Never force-push,
+Update the handover once per batch with the next concrete starting point
+and any unfinished work. Fetch before publishing. Commit and push the
+verified batch together to `rev243_refactor` only. Never force-push,
 overwrite concurrent changes or merge into another branch. Fetch again and
 verify the remote commit and files. Use the plan's reporting checklist for
 implementation changes. Include the commit, checks, skips and remaining work.
