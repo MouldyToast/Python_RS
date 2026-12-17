@@ -12,7 +12,7 @@ from api.combat.combat_weapon.special_attack_energy import (
     MAX_ENERGY, add_special_energy, special_energy, take_special_energy,
 )
 from api.combat.combat_commons import (
-    MagicSpell, MagicSpellType, Spellbook, cancel,
+    COMBAT_ACTIVECOMBAT_DELAY, MagicSpell, MagicSpellType, Spellbook, cancel,
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
@@ -53,7 +53,7 @@ from content.skills.magic import (
 )
 from content.skills.magic.death_charge import end_death_charge, read_rite
 from content.skills.magic.magic_defs import (
-    HOME_JUMP_OFFSET, HOME_STAGES, TELEPORT_ACTION_DELAY, TELEPORT_SOUND,
+    HOME_JUMP_OFFSET, HOME_STAGES, SpellTeleport, TELEPORT_ACTION_DELAY, TELEPORT_SOUND,
 )
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from content.skills.smithing.smithing_defs import (
@@ -77,6 +77,18 @@ _INV_ITEMS_COMPONENT = "inventory:items"
 def start_spell_timer(session, varbit_id, deadline):
     session.varps.set_varbit(varbit_id, 1)
     session.combat.spell_cooldowns[varbit_id] = deadline
+
+
+@dataclasses.dataclass(frozen=True)
+class _HomeTeleport:
+    destination: SpellTeleport
+    origin: tuple[int, int, int]
+    started: int
+    damage_taken: int
+
+    @property
+    def deadline(self):
+        return self.started + HOME_JUMP_OFFSET + 1
 
 
 class _MagicTask:
@@ -143,12 +155,8 @@ class MagicPlugin(PluginScript):
 
             home = self._resolve(registry, by_sym, mod.HOME.sym)
             if home is not None:
-                def home_handler(session, op=1, spell=home,
-                                 tele=mod.HOME, **_):
-                    self._cast_home_teleport(session, spell, tele, op)
-
-                if self._bind(bus, home.component, home_handler,
-                              mod.HOME.sym):
+                handler = partial(self._cast_home_teleport, spell=home, tele=mod.HOME)
+                if self._bind(bus, home.component, handler, mod.HOME.sym):
                     homes += 1
 
             for sym, msg in mod.STUBS:
@@ -173,6 +181,8 @@ class MagicPlugin(PluginScript):
 
         production_task.register("magic_task")
         production_task.register("degrime_pending")
+        bus.subscribe_unbound("dialog_close", self._end_home_teleport)
+        bus.subscribe_unbound("session_logout", self._end_home_teleport)
         bus.subscribe_unbound("player_tick", self._player_tick)
         bus.subscribe_unbound("session_engine_login", self._reset_spell_timers)
 
@@ -428,7 +438,6 @@ class MagicPlugin(PluginScript):
                 return False
 
         if not cast_spell.obj_reqs:
-            # Rune-less spells (home teleports): level/book check only.
             return self.runes.can_cast_spell(session, cast_spell)
         return not self.runes.attempt_cast(session,
                                            cast_spell).is_failure
@@ -446,86 +455,80 @@ class MagicPlugin(PluginScript):
                 return True
         return False
 
-    # ── home teleports (Zenyte HomeTeleportAction choreography) ──────
+    def _home_blocked(self, session):
+        last_combat = session.combat.last_combat
+        in_combat = last_combat > 0 and last_combat + COMBAT_ACTIVECOMBAT_DELAY >= self.server.tick
+        return in_combat or session.target_x >= 0 or getattr(session, "follow_target", None) is not None
 
-    def _cast_home_teleport(self, session, spell, tele, op):
-        if op != 1:
-            return   # op10 = RuneFest anim picker — not served
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
+    def _cast_home_teleport(self, session, spell, tele, op=1, **_):
+        if not self._can_cast(session, op) or not session.logged_in:
             return
-        if getattr(session, "magic_home_tele", None) is not None:
-            return   # one pending choreography at a time
-
+        if self._home_blocked(session):
+            mes(session, "You can't use that teleport at the moment.")
+            return
         denial = validate_teleport(session, TeleportType.STANDARD)
         if denial is not None:
             mes(session, denial)
             return
-
-        # No runes on any home teleport — level/book validation only.
         if not self.runes.can_cast_spell(session, spell):
             return
 
         session.interaction = None
+        production_task.cancel_others(session)
         cancel(session)
-        st.action_delay = tick + HOME_JUMP_OFFSET + 1
+        origin = session.cur_x, session.cur_z, session.cur_level
+        cast = _HomeTeleport(tele, origin, self.server.tick, session.combat.damage_taken)
+        session.magic_home_tele = cast
+        session.combat.action_delay = cast.deadline
+        self._home_stage(session, 0)
 
-        # Per-cast token + start tile: every queued stage checks both,
-        # so moving off the tile fizzles the rest of the sequence and
-        # a stale queue entry from a cancelled cast can never fire
-        # into a newer one.
-        token = object()
-        start = (session.cur_x, session.cur_z, session.cur_level)
-        session.magic_home_tele = token
-
-        for offset, seq, gfx, sound in HOME_STAGES:
-            if offset == 0:
-                self._home_stage(session, token, start, seq, gfx,
-                                 sound)
-            else:
-                def stage(s, seq=seq, gfx=gfx, sound=sound,
-                          token=token, start=start):
-                    self._home_stage(s, token, start, seq, gfx, sound)
-
-                queue_action(session, delay=offset, callback=stage)
-
-        def _jump(s, token=token, start=start, x=tele.x, z=tele.z,
-                  level=tele.level):
-            if getattr(s, "magic_home_tele", None) is not token:
-                return
-            s.magic_home_tele = None
-            if (s.cur_x, s.cur_z, s.cur_level) != start:
-                return
-            denial2 = validate_teleport(s, TeleportType.STANDARD)
-            if denial2 is not None:
-                mes(s, denial2)
-                return
-            telejump(s, x, z, level)
-            s.player_info_state.set_sequence(-1)
-            # Home teleports award no xp (cast_xp 0 in the overlay).
-
-        queue_action(session, delay=HOME_JUMP_OFFSET, callback=_jump)
-
-    def _home_stage(self, session, token, start, seq, gfx, sound):
-        if getattr(session, "magic_home_tele", None) is not token:
-            return
-        if (session.cur_x, session.cur_z, session.cur_level) != start:
-            # The player moved — cancel the remaining stages and free
-            # the action delay so they can act immediately.
-            session.magic_home_tele = None
-            session.combat.action_delay = 0
-            session.player_info_state.set_sequence(-1)
-            return
+    @staticmethod
+    def _home_stage(session, offset):
+        seq, gfx, sound = HOME_STAGES[offset]
         _play_player_anim(session, session.combat, seq, prio=0)
-        if gfx is not None:
-            _send_player_spotanim(session, gfx)
-        if sound is not None:
-            _synth_sound(session, sound)
+        _send_player_spotanim(session, gfx)
+        _synth_sound(session, sound)
 
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M2 — jewellery enchantments
-    # ════════════════════════════════════════════════════════════════
+    @staticmethod
+    def _end_home_teleport(session, *, landed=False, **_):
+        cast = getattr(session, "magic_home_tele", None)
+        if cast is None:
+            return
+        session.magic_home_tele = None
+        if session.combat.action_delay != cast.deadline:
+            return
+        if not landed:
+            session.combat.action_delay = 0
+        if session.logged_in:
+            if session.combat.dying_ticks < 0:
+                session.player_info_state.set_sequence(-1)
+            _send_player_spotanim(session, -1)
+
+    def _tick_home_teleport(self, session):
+        cast = getattr(session, "magic_home_tele", None)
+        if cast is None:
+            return
+        combat = session.combat
+        moved = cast.origin != (session.cur_x, session.cur_z, session.cur_level)
+        if (not session.logged_in or session.hp <= 0 or combat.dying_ticks >= 0
+                or combat.damage_taken != cast.damage_taken or combat.action_delay != cast.deadline
+                or moved or session.interaction is not None or self._home_blocked(session)):
+            self._end_home_teleport(session)
+            return
+
+        elapsed = self.server.tick - cast.started + 1
+        if elapsed in HOME_STAGES:
+            self._home_stage(session, elapsed)
+        if elapsed < HOME_JUMP_OFFSET:
+            return
+        denial = validate_teleport(session, TeleportType.STANDARD)
+        if denial is not None:
+            self._end_home_teleport(session)
+            mes(session, denial)
+            return
+        tele = cast.destination
+        telejump(session, tele.x, tele.z, tele.level)
+        self._end_home_teleport(session, landed=True)
 
     def _cast_enchant(self, session, spell, tier, table, op, sub):
         if op != 1:
@@ -854,6 +857,7 @@ class MagicPlugin(PluginScript):
         return True
 
     def _player_tick(self, session=None, **_):
+        self._tick_home_teleport(session)
         production_task.tick(session, "magic_task")
         self._tick_dream(session)
         self._tick_degrime(session)

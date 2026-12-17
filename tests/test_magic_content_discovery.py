@@ -35,7 +35,7 @@ from api.spells_autocast.autocast_weapons import init_autocast_weapons
 from api.spells_runes.magic_rune_repos import init_rune_repositories
 from api.stats.stats import (
     STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
-    init_stats, xp_for_level,
+    heal_hitpoints, init_stats, xp_for_level,
 )
 from api.config.refs import components
 from api.parsers.entity_defs import EntityDefs
@@ -767,6 +767,129 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         asyncio.run(main.process(player, self.server.tick))
         self.server.tick += 1
 
+    def test_home_teleport_stages_and_free_landing_on_each_book(self):
+        stages = {0: (4847, 800, 193), 5: (4850, 801, 196), 8: (4853, 802, 194),
+                  11: (4855, 803, 195), 14: (4857, 804, None), 16: (-1, -1, None)}
+        for book, child, x, z in ((0, 6, 3221, 3218), (1, 108, 3087, 3504),
+                                  (2, 109, 2113, 3915), (3, 153, 1700, 3882)):
+            with self.subTest(book=book):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, book)
+                player.varps.flush_changed()
+                inv, xp = list(_get_inv(player)), player.stats[STAT_MAGIC][1]
+                start = player.cur_x, player.cur_z, player.cur_level
+                self.cast(player, child)
+                for tick in range(17):
+                    if tick:
+                        self.tick(player)
+                    expected = (x, z, 0) if tick == 16 else start
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), expected)
+                    packets = [player_codecs.reset_map_flag()] if tick == 16 else []
+                    if tick in stages:
+                        seq, spot, sound = stages[tick]
+                        self.assertEqual(player.player_info_state.pending_seq, (seq, 0))
+                        packets.append(effect_codecs.player_spot(1, spot, 0, 0, 0))
+                        if sound is not None:
+                            packets.append(effect_codecs.synth_sound(sound))
+                    else:
+                        self.assertIsNone(player.player_info_state.pending_seq)
+                    self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], packets)
+                    player.player_info_state.pending_seq = None
+                    player.packet_writer.reset_mock()
+                self.assertIsNone(player.magic_home_tele)
+                self.assertEqual(list(_get_inv(player)), inv)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+
+    def test_home_teleport_walk_back_cancels_immediately_and_allows_recast(self):
+        for recast in (False, True):
+            with self.subTest(recast=recast):
+                player, _, loader = self.teleother_players()
+                x, z = player.cur_x, player.cur_z
+                self.cast(player, 6)
+                self.send_input(player, *encode_game_click(MoveGameClick(x + 1, z, 0)))
+                self.assertIsNone(player.magic_home_tele)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                self.assertIn(effect_codecs.player_spot(1, -1, 0, 0, 0),
+                              [c.args for c in player.packet_writer.send_raw.call_args_list])
+                self.approach_tick(player, loader)
+                self.assertEqual(player.cur_x, x + 1)
+                self.send_input(player, *encode_game_click(MoveGameClick(x, z, 0)))
+                self.approach_tick(player, loader)
+                self.assertEqual(player.cur_x, x)
+                player.packet_writer.reset_mock()
+                if recast:
+                    self.cast(player, 6)
+                for _ in range(15):
+                    self.tick(player)
+                self.assertEqual(player.cur_x, x)
+                if recast:
+                    self.assertEqual(player.player_info_state.pending_seq, (4857, 0))
+                    self.tick(player)
+                    self.assertEqual(player.cur_x, 3221)
+                else:
+                    player.packet_writer.send_raw.assert_not_called()
+                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+
+    def test_home_teleport_interruption_before_landing(self):
+        for reason in ("follow", "new_action", "death", "logout", "denied", "hit", "healed_hit"):
+            with self.subTest(reason=reason):
+                player, target, loader = self.teleother_players()
+                x = player.cur_x
+                self.cast(player, 6)
+                for _ in range(15):
+                    self.tick(player)
+                self.assertEqual(player.player_info_state.pending_seq, (4857, 0))
+                if reason == "follow":
+                    self.send_input(player, *client_encoders.opplayer(3, target.player_index))
+                    self.assertIsNone(player.magic_home_tele)
+                    self.approach_tick(player, loader)
+                    self.assertEqual(player.target_x, target.cur_x)
+                elif reason == "new_action":
+                    player.combat.action_delay = self.server.tick + 10
+                    player.player_info_state.set_sequence(714)
+                    self.tick(player)
+                    self.assertEqual(player.player_info_state.pending_seq, (714, 0))
+                    self.assertEqual(player.combat.action_delay, self.server.tick + 9)
+                elif reason == "logout":
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(player)
+                    logout.process()
+                    self.assertIsNone(player.magic_home_tele)
+                    self.tick(player)
+                elif reason == "denied":
+                    with patch("content.skills.magic.magic.validate_teleport", return_value="Blocked"):
+                        self.tick(player)
+                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                else:
+                    apply_typeless_hit(player, player.hp if reason == "death" else 1)
+                    if reason == "healed_hit":
+                        heal_hitpoints(player, 1)
+                    self.tick(player)
+                self.assertEqual(player.cur_x, x + 1 if reason == "follow" else x)
+                self.assertIsNone(player.magic_home_tele)
+                if reason != "new_action":
+                    self.assertEqual(player.combat.action_delay, 0)
+
+    def test_home_teleport_refuses_unavailable_player_without_taking_route(self):
+        for reason in ("moving", "combat", "dying", "delayed"):
+            with self.subTest(reason=reason):
+                player, target, loader = self.teleother_players()
+                if reason == "moving":
+                    self.send_input(player, *encode_game_click(MoveGameClick(target.cur_x, target.cur_z, 0)))
+                elif reason == "combat":
+                    player.combat.last_combat = self.server.tick
+                elif reason == "dying":
+                    player.combat.dying_ticks = 0
+                else:
+                    delay(player, 2)
+                self.cast(player, 6)
+                self.assertIsNone(getattr(player, "magic_home_tele", None))
+                self.assertEqual(player.combat.action_delay, 0)
+                if reason == "moving":
+                    self.approach_tick(player, loader)
+                    self.assertEqual(player.target_x, target.cur_x)
+
     def test_teleother_interrupted_approach_never_pays_or_reclaims_route(self):
         for reason in ("walk", "follow", "stale_click", "logout", "pending_logout", "reuse", "hidden", "loading",
                        "target_dead", "target_dying", "caster_dead", "caster_dying", "caster_logout",
@@ -921,6 +1044,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         logout.queue_logout(player)
         logout.process()
         self.send_input(second, *client_encoders.if_buttonx(326 << 16 | 97, 1))
+        self.send_input(second, *encode_game_click(MoveGameClick(start, second.cur_z, 0)))
         for _ in range(4):
             self.tick(second)
         self.assertEqual((second.cur_x, second.cur_z), (2964, 3378))
@@ -935,6 +1059,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 start = player.cur_x, player.cur_z
                 xp = player.stats[STAT_MAGIC][1]
                 self.cast(player, 26)
+                self.send_input(player, *encode_game_click(MoveGameClick(player.cur_x + 1, player.cur_z, 0)))
                 self.assertEqual(inv[:3], [None, None, None])
                 for _ in range(3):
                     self.tick(player)

@@ -232,6 +232,7 @@ class CombatState:
     zoryas_flow: object = None
     soulreaper_stacks: int = 0
     soulreaper_decay_tick: int = 0
+    damage_taken: int = 0
 
     def spell_ticks_left(self, varbit_id, tick):
         return max(0, self.spell_cooldowns.get(varbit_id, 0) - tick)

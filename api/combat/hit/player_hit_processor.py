@@ -31,7 +31,8 @@ _PROTECT_VARBIT = {
 }
 
 
-def _apply_damage(session, damage, hitmark):
+def _apply_damage(session, combat, damage, hitmark):
+    combat.damage_taken += damage
     set_current_level(session, STAT_HITPOINTS, session.hp - damage)
     info = session.player_info_state
     info.pending_hitsplats.append((hitmark, damage, 0))
@@ -42,7 +43,7 @@ def apply_typeless_hit(session, damage, hitmark=HITMARK_REGULAR_DAMAGE):
     damage = min(damage, session.hp)
     if damage <= 0:
         return
-    _apply_damage(session, damage, hitmark)
+    _apply_damage(session, session.combat, damage, hitmark)
     if session.hp == 0:
         player_death(session, session.combat)
 
@@ -75,7 +76,7 @@ def apply_incoming_hits(server, session, st, tick):
                      else SYNTH_HUMAN_BLOCK_1,
                      delay=PLAYER_HIT_SOUND_DELAY)
         splat = HITMARK_REGULAR_DAMAGE if damage > 0 else HITMARK_ZERO_DAMAGE
-        _apply_damage(session, damage, splat)
+        _apply_damage(session, st, damage, splat)
         if damage > 0 and session.varps.get_varbit(varbits.vengeance_rebound):
             session.varps.set_varbit(varbits.vengeance_rebound, 0)
             reflected = damage * 3 // 4

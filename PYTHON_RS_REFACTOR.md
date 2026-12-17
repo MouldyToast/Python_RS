@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Cancel Home Teleport when the player walks.**
+**Continue Magic. Enforce the shared Home Teleport cooldown.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,39 +18,37 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Home Teleport cancellation
+## Active task · Home Teleport cooldown
 
 **Reproduce through player input.** In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), use a
-standard-book player at (3222, 3218, 0) and a walkable strip. The
-`teleother_players()` setup supplies both for a quick reproduction.
-Use `self.cast(player, 6)` for Standard Home Teleport (218:6). Send a
-game walk click one tile east through `send_input`, run `approach_tick`,
-then click the original tile and run another tick. Advance 14 more ticks.
-The player walks both steps, yet still jumps to (3221, 3218, 0).
+[Magic discovery tests](tests/test_magic_content_discovery.py), cast
+Standard Home Teleport with `self.cast(player, 6)` and advance 16 ticks.
+After landing, varp 892 is still zero. Advance one more tick for the
+action delay, set `VARBIT_SPELLBOOK` to 1 and cast component 108.
+Sequence 4847 starts immediately. This also reproduces through
+`GameCycle.run_cycle` with cache 2796.
 
-Trace [MagicPlugin](content/skills/magic/magic.py) from spellbook
-discovery through `_cast_home_teleport`, `_home_stage` and the queued
-jump. The token and position checks only notice movement at a scheduled
-stage or on arrival. The walk handler calls `clear_pending_action` →
-`if_close`, which already publishes `dialog_close` and cancels production
-tasks. Check how cancellation and the cast's action delay should end
-together before changing this path.
+Keep the rule in [MagicPlugin](content/skills/magic/magic.py).
+Compare `_cast_home_teleport` and `_tick_home_teleport` with the pin's
+`SpellTeleportScript.castHomeTeleport`, `processHomeTeleport` and
+`HomeTeleportTest`. OpenRune checks a shared 30-minute cooldown before
+starting, then records the Unix epoch minute only on successful landing.
+See `ServerConfig.homeTeleportCooldown` and `RuneTime.epochMinute`.
 
-Compare the pin's `SpellTeleportScript.castHomeTeleport` and
-`processHomeTeleport` with `MoveGameClickHandler`, `Player.clearPendingAction`
-and `Player.ifClose`. The player owns the weak queue. Closing clears it.
-`PlayerMovementProcessor` and `EmotesScript` handle the animation reset.
-Reuse the existing Python lifecycle. Preserve the four books' definitions,
-timings and destinations. Keep ordinary paid teleports and accepted
-Teleother jumps independent of Home Teleport cancellation.
+Trace revision 243 varps `aide_tele_timer` (892) and `date_minutes` (3078)
+through `magic_spellbook_showspellactive`, its var listener and
+`buff_bar_get_value` in the dump. Compare the pin's `MapClockScript`
+with the actual login and varp update paths. Verify the client receives
+current minutes and the saved timer. Reuse JSON varp persistence and
+check how login restores it. Keep unrelated clock work out of scope.
 
-**Done when** walking out and back, a replacement interaction or death
-stops subsequent stages and the jump. A cancelled cast must leave no
-stale lock, must respect a newer action's delay and must never disturb a
-recast or its route. Verify uninterrupted casts on components 6, 108,
-109 and 153, the final teleport restriction check, and no rune or XP
-change. Include Magic discovery, input, movement, queue and logout tests.
+**Done when** all four components (6, 108, 109 and 153) share one timer,
+including across logout and login. Verify the remaining-minute message,
+the one-minute case and expiry at 30 minutes with a controlled clock.
+Refusal, interruption, death, logout before landing and final denial
+must never start or refresh the timer. Preserve the five stages, tick-16
+landing, free cast, cancellation, paid teleports and accepted Teleother.
+Include Magic discovery, account, login and varp output regressions.
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
