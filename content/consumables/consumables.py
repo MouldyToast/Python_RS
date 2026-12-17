@@ -18,8 +18,7 @@ from api.stats.stats import (
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.mechanics.toxins.player_poison import (
-    HITMARK_POISON, _set_severity, _severity, cure_poison, is_poisoned,
-    weaken_venom,
+    HITMARK_POISON, apply_antidote, cure_poison, reduce_poison,
 )
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (
@@ -256,32 +255,6 @@ def _fx_zamorak_damage(session, tick):
     apply_typeless_hit(session, int(math.floor(session.hp * 0.12)))
 
 
-def _fx_antipoison(immunity_ticks):
-    def fx(session, tick):
-        if not weaken_venom(session, tick):
-            cure_poison(session)
-        session.poison_immune_until = tick + immunity_ticks
-    return fx
-
-
-def _fx_antidote_pp(session, tick):
-    cure_poison(session)
-    session.poison_immune_until = tick + 1200
-
-
-def _fx_anti_venom(poison_ticks, venom_ticks):
-    def fx(session, tick):
-        cure_poison(session)
-        session.poison_immune_until = tick + poison_ticks
-        session.venom_immune_until = tick + venom_ticks
-    return fx
-
-
-def _fx_sanfew(session, tick):
-    cure_poison(session)
-    session.poison_immune_until = tick + 600
-
-
 def _fx_relicym(session, tick):
     logger.debug(f"[{session.username}] relicym's balm: disease system "
                  f"absent, no effect")
@@ -326,12 +299,7 @@ def _fx_guthix_rest(session, tick):
     if session.hp < session.max_hp + 5:
         mes(session, "The tea boosts your hitpoints.")
     add_run_energy(session, 5)
-    if not weaken_venom(session, tick) and is_poisoned(session):
-        sev = _severity(session) - 1
-        if sev <= 0:
-            cure_poison(session)
-        else:
-            _set_severity(session, sev)
+    reduce_poison(session, tick)
 
 
 def _fx_toa_tears(session, tick):
@@ -342,8 +310,7 @@ def _fx_toa_tears(session, tick):
 
 def _fx_toa_ambrosia(session, tick):
     set_run_energy(session, 100)
-    cure_poison(session)
-    session.poison_immune_until = tick + 1200
+    apply_antidote(session, tick, poison_ticks=1200)
     base = session.max_hp
     set_current_level(session, STAT_HITPOINTS, base + base // 4 + 2)
     prayer = current_level(session, PRAY)
@@ -392,14 +359,14 @@ EFFECTS = {
     "run_rnd_5_10": _fx_run_rnd_5_10,
     "run_30_cure": _fx_run_30_cure,
     "zamorak_damage": _fx_zamorak_damage,
-    "antipoison_150": _fx_antipoison(150),
-    "antipoison_600": _fx_antipoison(600),
-    "antipoison_900": _fx_antipoison(900),
-    "antidote_pp": _fx_antidote_pp,
-    "anti_venom": _fx_anti_venom(1200, 100),
-    "anti_venom_plus": _fx_anti_venom(1500, 300),
-    "ext_anti_venom": _fx_anti_venom(1770, 630),
-    "sanfew": _fx_sanfew,
+    "antipoison_150": partial(apply_antidote, poison_ticks=150, reduce_venom=True),
+    "antipoison_600": partial(apply_antidote, poison_ticks=600, reduce_venom=True),
+    "antipoison_900": partial(apply_antidote, poison_ticks=900, reduce_venom=True),
+    "antidote_pp": partial(apply_antidote, poison_ticks=1200),
+    "anti_venom": partial(apply_antidote, poison_ticks=1200, venom_ticks=100),
+    "anti_venom_plus": partial(apply_antidote, poison_ticks=1500, venom_ticks=300),
+    "ext_anti_venom": partial(apply_antidote, poison_ticks=1770, venom_ticks=630),
+    "sanfew": partial(apply_antidote, poison_ticks=600),
     "relicym": _fx_relicym,
     "antifire_600": partial(_apply_antifire, VARBIT_ANTIFIRE, 600),
     "antifire_1200": partial(_apply_antifire, VARBIT_ANTIFIRE, 1200),

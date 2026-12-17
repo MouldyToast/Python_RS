@@ -1,69 +1,3 @@
-# api/bosses/runtime/effect_interpreter.py — port of OpenRune
-# api/bosses/runtime/EffectInterpreter.kt (verified against 2026-07-14
-# shallow clone)
-"""EffectInterpreter — spec Effects -> our combat primitives.
-
-Sitting-4 core set (the design doc's build-order list): Anim, Sound,
-Spotanim, Hit, Projectile, Delay, Sequence (+ NoOp, trivially).
-Sitting 5 adds Freeze, Poison, StatDrain — routed to
-combat_commons.combat_effects (the dormant Phase 4f freeze state gains
-its caller; poison stays that module's toxin-system stub, same as
-OpenRune's own comment) — and dragonfire/wyvern-ice max-hit capping
-through combat_commons.dragonfire_protection. EVERY
-other variant is a WARN stub — logged once per effect class, skipped,
-never a crash and never a silent fallback to legacy (the swing already
-routed here; a stubbed effect inside it is a content-visible warning).
-
-Engine adaptations (BossDeps -> canonical primitives, per the doc):
-- access.anim / access.spotanim / soundArea -> api.player_output.output
-  _play_npc_anim / _send_npc_spotanim / _synth_sound. Sound.radius is
-  ignored: _synth_sound is session-targeted and this is a single-player
-  server (documented simplification, same class as the legacy paths').
-- access.delay(ticks) suspends a Kotlin coroutine; this server has no
-  NPC coroutine — Delay instead accumulates a CLIENT-CYCLE offset
-  (ticks * 30) applied to the delay field of every subsequent
-  Anim/Sound/Spotanim packet in the same interpretation pass. Hit delays
-  gain the same offset in whole ticks. A Delay before a Projectile only
-  shifts the accompanying FX, not the projectile packet's own start
-  cycle (cfg delay is part of the flight tuple) — WARNed when it occurs;
-  no sitting-4/5 spec does it. Instance sequences can suspend on Wait,
-  which leaves packet offsets to Delay and resumes on the instance queue.
-- queueHit -> st.incoming_hits + the legacy swing's surrounding
-  invariants, in the legacy order: setAttackVars (npc.last_attack,
-  npc.attacking_player, st.last_combat, st.aggressive_npc_index), the
-  player retaliate queue BEFORE the hit, then the IncomingHit, then the
-  player defend anim (swing time for plain Hits, arrival time for
-  projectile hits — combatPlayDefendAnim vs queueMagicHit clientDelay).
-- Projectile carries the full legacy arrival choreography of
-  _npc_swing_projectile: launch spotanim on the NPC at SPOT_CAST_HEIGHT,
-  the PROJANIM packet (flight math from engine.game.proj_types), the hit
-  queued at 1 + end_time // 30 ticks, defend anim + impact spotanim at
-  SPOT_IMPACT_HEIGHT + hit_sound all at delay=end_time — and, for
-  HitType.MAGIC hits that roll 0 damage, the universal magic splash
-  (SPOT_FAILEDSPELL_IMPACT + SYNTH_SPELLFAIL) exactly as the legacy
-  caster path sends it. Non-MAGIC spec types (dragonfire etc.) never
-  splash.
-
-Damage expressions:
-- NpcRoll (defined HERE — an rsprox-py adaptation, not in OpenRune's
-  spec) is the template layer's "same formulas" guarantee: the full
-  legacy NPC roll for the enclosing Hit's style — npc_attack_roll vs the
-  player's style defence roll through combat_formulas, then
-  randint(0, npc_max_hit(...)), else 0. Identical computation AND
-  identical RNG consumption order to _npc_swing/_npc_swing_projectile,
-  which is what the sitting-4 seeded parity test pins.
-- Accuracy(on, miss): OpenRune leaves the accuracy roll unimplemented
-  (they evaluate `on` unconditionally); ours rolls engine accuracy for
-  the Hit's style and picks on/miss — the principled reading of the
-  variant, needed for "hit distribution through the same formulas".
-- Fixed/Roll/Min/Max/PercentOfTargetHp port directly.
-
-Name references arrive PRE-RESOLVED: the interpreter reads ids from the
-RegisteredSpec.resolved table built at registration (never resolves in
-the swing loop). Template-built specs may carry raw ints from our own
-verified data tables (ELEMENTAL_SPELLS, SEQ_*); ints pass through.
-"""
-
 __all__ = ["EffectInterpreter", "NpcRoll"]
 
 import logging
@@ -95,6 +29,7 @@ from api.combat.combat_weapon.combat_equipment import (
     PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
+from api.mechanics.toxins.player_poison import try_poison
 from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim,
     _send_player_spotanim, _synth_sound,
@@ -132,18 +67,10 @@ _warned_stubs = set()
 
 @dataclass(frozen=True)
 class NpcRoll(DamageExpr):
-    """rsprox-py adaptation (see module header): the full legacy NPC
-    formula roll for the enclosing Hit's style. No fields — the style
-    and all levels/bonuses come from the NPC's NpcCombatDef and the
-    player's stance at swing time, exactly as in _npc_swing /
-    _npc_swing_projectile."""
+    pass
 
 
 class EffectInterpreter:
-    """One instance per swing (mirrors OpenRune constructing it inside
-    runCombatTick). `entry` is the RegisteredSpec; `defs` the NPC's
-    NpcCombatDef (the same object the legacy path reads)."""
-
     def __init__(self, equipment, session, st, npc, defs, entry,
                  encounter, tick):
         self.equipment = equipment
@@ -170,8 +97,6 @@ class EffectInterpreter:
                 f"{self.entry.source} — registration must resolve every "
                 f"name (boss_combat.register bug)")
         return resolved
-
-    # -- entry point ---------------------------------------------------------
 
     def run_timed(self, effect):
         """Interpret an instance ability, yielding server ticks at Wait effects."""
@@ -221,20 +146,13 @@ class EffectInterpreter:
         elif isinstance(effect, Delay):
             self._cdelay += effect.ticks * 30
         elif isinstance(effect, Freeze):
-            # Kotlin applyFreeze: if (random.of(outOf) < chance)
-            # CombatEffects.freeze — the dormant Phase 4f state gains
-            # its caller (sitting 5).
             if random.randrange(effect.out_of) < effect.chance:
                 combat_effects.freeze(self.session, effect.ticks,
                                       self.tick)
         elif isinstance(effect, Poison):
-            # Kotlin applyPoison -> CombatEffects.poison -> the real
-            # toxin system (api/mechanics/toxins/player_poison).
             if random.randrange(effect.out_of) < effect.chance:
-                combat_effects.poison(self.session, effect.damage,
-                                      self.tick)
+                try_poison(self.session, initial_damage=effect.damage, tick=self.tick)
         elif isinstance(effect, StatDrain):
-            # Kotlin applyStatDrain: per-entry odds roll -> statDrain.
             for entry in effect.entries:
                 if random.randrange(entry.out_of) < entry.chance:
                     combat_effects.stat_drain(
@@ -250,12 +168,7 @@ class EffectInterpreter:
             name = type(effect).__name__
             if name not in _warned_stubs:
                 _warned_stubs.add(name)
-                logger.warning(
-                    f"bosses: Effect.{name} interpreter support is a "
-                    f"sitting-5/6 stub — skipped (spec from "
-                    f"{self.entry.source})")
-
-    # -- hits -----------------------------------------------------------------
+                logger.warning("Unsupported effect %s in %s", name, self.entry.source)
 
     def _apply_hit(self, hit):
         """Plain (non-projectile) Hit — the melee-shaped path: defend

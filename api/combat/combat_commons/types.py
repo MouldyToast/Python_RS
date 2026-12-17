@@ -227,7 +227,9 @@ class CombatState:
                                         # last hit this player
     aggressive_npc_index: int = -1      # varp.aggressive_npc — NPC index
                                         # that last swung at this player
-    # --- Real player death (Session C) ---
+    poison_next_tick: int = 0
+    poison_immune_until: int = 0
+    venom_immune_until: int = 0
     dying_ticks: int = -1
     cast_spell: int = None
     zoryas_flow: object = None

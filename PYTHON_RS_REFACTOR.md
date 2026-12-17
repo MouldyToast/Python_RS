@@ -8,8 +8,8 @@ or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
-boost decay, run energy, stamina and antifire are complete. Next, consolidate
-how consumables cure poison and venom and grant temporary immunity.
+boost decay, run energy, stamina, antifire and consumable toxin cures
+are complete. Next, consolidate the existing Lunar cure spells.
 
 ## Scope and references
 
@@ -559,18 +559,69 @@ with test deadlines advanced near expiry. Drinking again and reconnecting
 cleared both fields while preserving bit 8. Python and JavaScript
 regressions passed without skips. No manual client run.
 
-### Next task · Poison and venom immunity from consumables
+### Complete · Poison and venom immunity from consumables
 
-1. Trace Drink for antipoison, antidotes, anti-venoms, Sanfew serum and
-   Ambrosia through [consumables](content/consumables/consumables.py)
-   and [player poison](api/mechanics/toxins/player_poison.py). Check
-   related cure and weakening callers and compare pinned OpenRune.
-2. Consolidate repeated immunity writes in the existing owner. Preserve
-   distinct cure, venom reduction and immunity rules, durations and gates.
-   Check how attacks use the current tick and what survives logout.
-3. Verify successful and rejected doses, repeat dosing, infection before
-   and at expiry, independent players, JSON reload and native and browser
-   feedback. Keep unrelated potion and combat effects separate.
+- [Player poison](api/mechanics/toxins/player_poison.py) owns
+  `apply_antidote`, `reduce_poison`, `cure_poison` and infection checks.
+  [Consumables](content/consumables/consumables.py) binds durations and
+  the venom reduction rule to the existing effects. Removed the two
+  factories, separate Antidote++ and Sanfew handlers, Ambrosia's deadline
+  write and Guthix rest's private severity access. Strange fruit and
+  Lunar spells still cure without granting protection.
+- [CombatState](api/combat/combat_commons/types.py) holds the next hit
+  and both immunity deadlines. A shorter dose no longer shortens either
+  interval. Death clears protection even without an active infection.
+  Initial and recurring hits share cleanup so a lethal toxin hit cannot
+  save another hit. Varp 102 still persists active poison or venom in
+  JSON. The first combat tick after login arms the next hit 30 ticks
+  later. Immunity ends with the session. No new save fields or timers.
+- Drink runs during input before NPC and player combat. The
+  [boss interpreter](api/bosses/runtime/effect_interpreter.py) passes the
+  effect tick directly to `try_poison`. Removed the combat forwarding
+  function, zero tick defaults and inert worn-poison stub. NPC cards
+  apply poison on damaging hits at landing. Vorkath and Zulrah check
+  venom immunity at impact. The deadline tick itself allows infection.
+- Compared OpenRune `bdf9e551` in `ConsumePotionScript`, `PotionEffectData`,
+  `PotionEffectService`, `ToxinImmunity`, `PlayerPoison`, `PlayerVenom`
+  and `PlayerPoisonTimerScript`. It saves remaining immunity, uses the
+  last venom hit for conversion and returns before granting protection
+  on conversion. Python_RS retains its dose durations and cure rules.
+  Antipoison, superantipoison and Antidote+ convert venom to severity 26
+  and grant poison protection. Antidote++, Sanfew, Ambrosia and the
+  anti-venoms cure outright. Only anti-venoms grant venom protection.
+  Guthix rest converts venom or subtracts one poison severity point.
+- Cache 2796 and the dump agree on Drink for all dose variants. Compared
+  [TSPS 425a1816](https://github.com/RSPSApp/tsps/tree/425a1816d6c25b5938ceda3ba3312072e2d7d92a)
+  `WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+  `inboundWorld` and `WidgetTransmitProcessor`. The native varp update
+  reaches CS2 script 446 on 160:7 and changes the health indicator on
+  160:11. No custom overlay or protocol change.
+
+**Verification.** Reproduced shorter protection, immunity after respawn
+and stale lethal saves. Native IF_BUTTONX tests cover inventory 149:0
+button 2, stale and repeated clicks, expiry boundaries, player isolation,
+NPC damage, boss effects, death and JSON reload. Single-dose comparisons
+matched the starting code across all doses and strange fruit. Exercised
+King Black Dragon, Vorkath and Zulrah with controlled rolls and timing.
+Automated Chromium through both running servers saw Ambrosia refused
+outside ToA, antipoison 2446 → 175 → 177 and health sprites 1102 → 1061
+→ 1060. Extended anti-venom+ followed by anti-venom kept both deadlines.
+Reconnect allowed fresh infection. Successful Ambrosia still requires
+a test gate. Python and JavaScript regressions passed without skips.
+No manual client run.
+
+### Next task · Lunar Cure Me, Cure Other and Cure Group
+
+1. Trace the three registrations in [magic](content/skills/magic/magic.py)
+   through spellbook and player-target input, rune checks, cancellation,
+   target selection and output. Check pinned OpenRune and cache 2796.
+2. Consolidate repeated checks and casting steps in the existing magic
+   script. Keep toxin state in `player_poison`. Preserve each spell's
+   recipients, costs, cooldown, XP, sounds, graphics and messages.
+3. Test healthy, poisoned and envenomed targets, unavailable targets,
+   group range and plane, rejected casts, repeat input and one payment
+   per cast. Verify native input and supported browser casts. The browser
+   player-target selection gap is separate from this server refactor.
 
 ## Remaining order
 

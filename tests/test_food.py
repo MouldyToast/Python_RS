@@ -7,8 +7,13 @@ from unittest.mock import Mock, patch
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.account.saver.account_saving_service import AccountSavingService
+from api.bosses.runtime.effect_interpreter import EffectInterpreter
+from api.bosses.spec.effect import Poison
+from api.combat.combat import CombatSystem
 from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
-from api.combat.combat_commons.types import CombatState
+from api.combat.combat_commons.types import CombatState, IncomingHit
+from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
+from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.parsers.entity_defs import EntityDefs
 from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
 from content.skills.construction.rooms.superior_garden import _pool_drink
@@ -17,6 +22,7 @@ from content.bosses.vorkath.mechanics import dragon_breath
 from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
 from content.consumables.consumables import GATES
 from content.items.skillcapes import SkillcapePlugin
+from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
@@ -42,7 +48,7 @@ class FoodTests(unittest.TestCase):
         self.store = VarbitStore()
         self.store.defs.update({
             25: (1575, 22, 22), 3981: (277, 0, 5),
-            6101: (277, 15, 20), 4116: (83, 12, 12),
+            6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
         bus = EventBus()
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
@@ -161,6 +167,163 @@ class FoodTests(unittest.TestCase):
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
             player_codecs.update_stat(STAT_HITPOINTS, 21, 1154),
         ])
+
+    def test_antipoison_downgrades_venom_then_cures_before_the_due_hit(self):
+        player = self.player
+        self.assertTrue(try_venom(player, 70))
+        self.assertEqual(player.varps.flush_changed(), [encode_varp(102, 1_000_000, "")])
+        self.inv[3] = (2446, 1)
+        packets = self.click((3, 2446), (3, 175))
+        self.assertEqual(self.inv[3], (175, 1))
+        self.assertEqual(packets[-2:], [self.update(3), encode_varp(102, 26, "")[:2]])
+        process_poison(player, player.combat, 100)
+        self.assertEqual(player.hp, 20)
+        self.server.tick = 130
+        packets = self.click((3, 175))
+        self.assertEqual(packets[-1], encode_varp(102, 0, "")[:2])
+        self.assertEqual(self.inv[3], (177, 1))
+        process_poison(player, player.combat, 130)
+        self.assertEqual(player.hp, 20)
+        self.assertFalse(try_poison(player, initial_damage=3, tick=279))
+        self.assertTrue(try_poison(player, initial_damage=3, tick=280))
+
+    def test_shorter_doses_preserve_both_immunities_and_longer_doses_extend_them(self):
+        player = self.player
+        self.inv[3:6] = [(12905, 1), (12913, 1), (2446, 1)]
+        for tick, slot, item in ((100, 3, 12905), (103, 4, 12913), (106, 3, 12907), (109, 5, 2446)):
+            self.server.tick = tick
+            self.click((slot, item))
+        self.assertFalse(try_venom(player, 402))
+        self.assertTrue(try_venom(player, 403))
+        cure_poison(player)
+        self.assertFalse(try_poison(player, initial_damage=2, tick=1602))
+        self.assertTrue(try_poison(player, initial_damage=2, tick=1603))
+
+    def test_poison_immunity_blocks_only_the_toxin_on_npc_hits_until_landing_tick(self):
+        player = self.player
+        self.inv[3] = (2448, 1)
+        self.click((3, 2448))
+        npc = SimpleNamespace(type_id=poison_scorpion.npc_ids[0], hp=10, dead=False)
+        self.server.npc_world = {1: npc}
+        self.server.combat_system.npc_combat.file_cards = {npc.type_id: {"poisonous": poison_scorpion.poisonous}}
+        player.combat.incoming_hits = [IncomingHit(1, 1, 699), IncomingHit(1, 1, 700)]
+        apply_incoming_hits(self.server, player, player.combat, 699)
+        self.assertEqual((player.hp, player.varps.get_varp(102)), (19, 0))
+        apply_incoming_hits(self.server, player, player.combat, 700)
+        self.assertEqual((player.hp, player.varps.get_varp(102)), (15, 10))
+
+    def test_boss_poison_checks_the_effect_tick_and_protection_is_per_player(self):
+        other = self.new_player("other", 2)
+        self.inv[3] = (5943, 1)
+        self.click((3, 5943))
+        for player, tick, hp in ((self.player, 999, 20), (other, 999, 16), (self.player, 1000, 16)):
+            effect = EffectInterpreter(None, player, player.combat, None, None, None, None, tick)
+            effect.run(Poison(4))
+            self.assertEqual(player.hp, hp)
+
+    def test_full_cures_remove_venom_and_keep_distinct_immunity_intervals(self):
+        for item, poison, venom in (
+            (5952, 1200, 0), (10925, 600, 0), (12905, 1200, 100),
+            (12913, 1500, 300), (29824, 1770, 630), (27347, 1200, 0),
+        ):
+            with self.subTest(item=item), patch.dict(GATES, toa=lambda p: True):
+                player = self.new_player("tester", 1)
+                self.assertTrue(try_venom(player, 90))
+                _get_inv(player)[3] = (item, 1)
+                self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, item))
+                self.assertEqual(player.varps.get_varp(102), 0)
+                self.assertEqual(player.combat.poison_next_tick, 0)
+                if venom:
+                    self.assertFalse(try_venom(player, 99 + venom))
+                self.assertTrue(try_venom(player, 100 + venom))
+                cure_poison(player)
+                self.assertFalse(try_poison(player, initial_damage=3, tick=99 + poison))
+                self.assertTrue(try_poison(player, initial_damage=3, tick=100 + poison))
+
+    def test_refused_ambrosia_and_stale_antivenom_do_not_cure_or_protect(self):
+        player = self.player
+        self.assertTrue(try_venom(player, 90))
+        player.varps.flush_changed()
+        self.inv[3] = (27347, 1)
+        self.assertEqual(self.click((3, 12905)), [])
+        self.assertEqual(self.click((3, 27347)), [
+            social_codecs.game_message("You can only consume this within the Tombs of Amascut."),
+        ])
+        self.assertEqual(self.inv[3], (27347, 1))
+        process_poison(player, player.combat, 120)
+        self.assertEqual(player.hp, 14)
+        cure_poison(player)
+        self.assertTrue(try_poison(player, initial_damage=3, tick=121))
+        self.assertTrue(try_venom(player, 121))
+
+    def test_guthix_rest_reduces_poison_without_postponing_the_next_hit(self):
+        player = self.player
+        self.inv[3] = (4417, 1)
+        self.assertTrue(try_venom(player, 90))
+        self.click((3, 4417))
+        self.assertEqual(player.varps.get_varp(102), 26)
+        self.server.tick = 103
+        self.click((3, 4419))
+        self.assertEqual(player.varps.get_varp(102), 25)
+        hp = player.hp
+        process_poison(player, player.combat, 130)
+        self.assertEqual(player.hp, hp - 5)
+        self.assertTrue(try_poison(player, initial_damage=8, tick=131))
+
+    def test_death_clears_immunity_even_when_no_toxin_is_active(self):
+        player = self.player
+        self.inv[3] = (12913, 1)
+        self.click((3, 12913))
+        apply_typeless_hit(player, player.hp)
+        for tick in range(101, 107):
+            CombatSystem.process_tick(self.server.combat_system, player, tick)
+        self.assertEqual(player.hp, player.max_hp)
+        self.assertTrue(try_poison(player, initial_damage=3, tick=110))
+        self.assertTrue(try_venom(player, 110))
+
+    def test_venom_escalates_after_immunity_ends_and_resists_poison(self):
+        player = self.player
+        self.inv[3] = (12905, 1)
+        self.click((3, 12905))
+        self.assertFalse(try_venom(player, 199))
+        self.assertTrue(try_venom(player, 200))
+        for strike, damage in enumerate((6, 8, 10, 12, 14, 16, 18, 20, 20), start=1):
+            player.hp = player.max_hp
+            tick = 200 + 30 * strike
+            process_poison(player, player.combat, tick - 1)
+            self.assertEqual(player.hp, player.max_hp)
+            process_poison(player, player.combat, tick)
+            self.assertEqual(player.hp, player.max_hp - damage)
+        self.assertFalse(try_poison(player, initial_damage=8, tick=1300))
+
+    def test_lethal_toxin_hit_cannot_leave_another_hit_in_the_save(self):
+        for severity in (25, 1_000_000):
+            with self.subTest(severity=severity):
+                player = self.new_player("tester", 1)
+                player.hp = 1
+                player.varps.set_varp(102, severity)
+                player.combat.poison_next_tick = 130
+                process_poison(player, player.combat, 130)
+                self.assertEqual(player.hp, 0)
+                self.assertEqual(player.player.to_save_dict()["varps"].get(102, 0), 0)
+                self.assertEqual(player.combat.poison_next_tick, 0)
+
+    def test_json_reload_rearms_active_poison_without_restoring_immunity(self):
+        player = self.player
+        self.inv[3] = (2446, 1)
+        self.assertTrue(try_venom(player, 90))
+        self.click((3, 2446))
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess({1: player}, Mock(), AccountSavingService(repo), self.server.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.new_player("tester", 1, AccountLoader(repo))
+        for tick in (150, 179):
+            process_poison(restored, restored.combat, tick)
+            self.assertEqual(restored.hp, 20)
+        process_poison(restored, restored.combat, 180)
+        self.assertEqual(restored.hp, 14)
+        self.assertTrue(try_poison(restored, initial_damage=8, tick=181))
 
     def test_antifire_countdowns_overlap_and_super_expires_first(self):
         player = self.player

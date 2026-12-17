@@ -8,7 +8,6 @@ __all__ = [
     "freeze",
     "is_freeze_immune",
     "is_frozen",
-    "poison",
     "replace_active_prayers",
     "stat_drain",
     "unfreeze",
@@ -49,13 +48,6 @@ def unfreeze(session, tick):
 
 def clear_freeze_immunity(session):
     session.combat.freeze_immune_until = 0
-
-
-def poison(session, damage, tick=0):
-    """OpenRune CombatEffects.poison -> PlayerPoison.tryPoison
-    (initialDamage path)."""
-    from api.mechanics.toxins.player_poison import try_poison
-    return try_poison(session, initial_damage=damage, tick=tick)
 
 
 def stat_drain(session, stat_ids, amount):
