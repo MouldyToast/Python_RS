@@ -2,49 +2,26 @@ __all__ = [
     "ANCIENT_SPELLS",
     "AncientSpellAttack",
     "AncientSpellsPlugin",
-    "BIND_SPELLS",
-    "BindSpellAttack",
-    "BindSpellsPlugin",
 ]
 
 import logging
 
+from api.areas.multiway import in_multiway
 from api.combat.attack_registry import SpellAttack
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
-from api.player_output.output import (
-    _play_player_anim, _send_npc_spotanim, _send_player_spotanim,
-    _synth_sound,
-)
-from api.player_output.ui_api import mes
+from api.player_output.output import _play_player_anim, _send_npc_spotanim, _synth_sound
 from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
-from engine.game.npc_world import (
-    drain_npc_level, freeze_npc, is_npc_freeze_immune, is_npc_frozen,
-    npc_effective_level,
-)
-from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT
+from engine.game.npc_world import drain_npc_level, freeze_npc, npc_effective_level
+from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT
 
 logger = logging.getLogger("rsprox.combat")
 
-# seq.sym — ancients share one anim pair across all 16 spells:
-# single-target tiers (rush/blitz) hunch over, multi-target tiers
-# (burst/barrage) raise both arms. No staff/unarmed variants.
-SEQ_ZAROS_CASTING = 1978            # rush + blitz
-SEQ_ZAROS_VERTICAL_CASTING = 1979   # burst + barrage
-SEQ_HUMAN_CASTENTANGLE = 710        # bind/snare/entangle (all three)
-
-_CAST_SOUND_RADIUS = 8      # same radius the elemental spells use
-_IMPACT_HEIGHT = 0          # ancient + bind impacts engulf the target
-                            # from ground level (ice block / vines),
-                            # unlike elemental impacts at height 124
-_SPLASH_HEIGHT = 124        # attack_manager._SPLASH_HEIGHT
-_AOE_MAX_TARGETS = 9        # burst/barrage cap, primary included
-
-# bind/snare/entangle share the caster graphic + projectile
-# (spotanim.sym: 177 entangle_casting, 178 entangle_travel); only the
-# impact differs per spell (181/180/179).
-_BIND_CAST_SPOT = 177
-_BIND_TRAVEL = 178
+SEQ_ZAROS_CASTING = 1978
+SEQ_ZAROS_VERTICAL_CASTING = 1979
+_IMPACT_HEIGHT = 0
+_SPLASH_HEIGHT = 124
+_AOE_MAX_TARGETS = 9
 
 ANCIENT_SPELLS = {
     "50_smoke_rush":    {"obj": 4629, "max_hit": 13, "aoe": False,
@@ -116,34 +93,17 @@ ANCIENT_SPELLS = {
                        "effect": ("freeze", 32)},
 }
 
-# ── Bind / Snare / Entangle data ───────────────────────────────────────
-# Damage-dealing holds (post-2015: max 2/3/5). Freeze applies on ANY
-# non-splash hit, damage 0 included. snare only has the combined
-# "snare_all" sound (186) in the config names — played at cast, no
-# separate impact sound.
-BIND_SPELLS = {
-    "20_bind":     {"obj": 3283, "max_hit": 2, "freeze_ticks": 8,
-                    "impact": 181, "cast": 101, "hit": 99},
-    "50_snare":    {"obj": 3300, "max_hit": 3, "freeze_ticks": 16,
-                    "impact": 180, "cast": 186, "hit": None},
-    "79_entangle": {"obj": 3322, "max_hit": 5, "freeze_ticks": 24,
-                    "impact": 179, "cast": 151, "hit": 153},
-}
-
-MSG_ALREADY_HELD = "Your target is already held by a magical force."
-
 
 class AncientSpellAttack(SpellAttack):
     def cast_presentation(self, session, weapon):
         return (SEQ_ZAROS_VERTICAL_CASTING if self.aoe else SEQ_ZAROS_CASTING), self.cast_sound
 
-    def __init__(self, manager, server, name, obj_id, max_hit, aoe,
+    def __init__(self, manager, npc_world, name, max_hit, aoe,
                  travel, impact, cast_sound, hit_sound, effect,
                  effect_arg):
         self.manager = manager
-        self.server = server
+        self.npc_world = npc_world
         self.name = name
-        self.obj_id = obj_id
         self.max_hit = max_hit
         self.aoe = aoe
         self.travel = travel
@@ -169,17 +129,16 @@ class AncientSpellAttack(SpellAttack):
         client_delay, hit_delay = manager.spawn_projectile(session, target, self.travel)
 
         targets = [target]
-        if self.aoe and self._in_multiway(session):
+        if self.aoe and in_multiway(session):
             targets += self._aoe_secondaries(target)
 
-        spell_obj = attack.spell.obj
         total_damage = 0
         landed = 0
         for i, npc in enumerate(targets):
             primary = (i == 0)
             if manager.roll_splash(session, npc, attack, cast_result):
                 self._splash_fx(session, npc, client_delay, primary)
-                manager.queue_splash_hit(session, st, npc, spell_obj,
+                manager.queue_splash_hit(session, st, npc,
                                          client_delay, hit_delay,
                                          tick=tick)
                 continue
@@ -194,7 +153,7 @@ class AncientSpellAttack(SpellAttack):
             if primary and self.hit_sound is not None:
                 _synth_sound(session, self.hit_sound, delay=client_delay)
             manager.give_combat_xp(session, npc, attack, damage)
-            manager.queue_magic_hit(session, st, npc, spell_obj, damage,
+            manager.queue_magic_hit(session, st, npc, damage,
                                     client_delay, hit_delay, tick=tick,
                                     on_land=self._on_land)
 
@@ -205,29 +164,19 @@ class AncientSpellAttack(SpellAttack):
 
         return manager.continue_combat_if_autocast(session)
 
-    # -- AoE -----------------------------------------------------------
-    @staticmethod
-    def _in_multiway(session):
-        # Burst/barrage only spread in multiway — single-way areas hit
-        # the primary target only (real single-combat rule).
-        from api.areas.multiway import in_multiway
-        return in_multiway(session)
-
     def _aoe_secondaries(self, target):
         """Attackable NPCs whose footprint overlaps the 3x3 centred on
         the primary target's SW tile, primary excluded, capped so the
         whole cast hits at most _AOE_MAX_TARGETS."""
-        world = self.server.npc_world
+        world = self.npc_world
         npc_combat = self.manager.npc_combat
         tx, tz = target.cur_x, target.cur_z
         out = []
-        # distance=5 over-fetches so large NPCs whose SW tile sits
-        # outside the 3x3 still get the footprint-overlap test.
         for npc in world.npcs_in_range(tx, tz, target.level, distance=5):
             if npc.index == target.index or npc.dead:
                 continue
             if npc_combat.get(npc.type_id) is None:
-                continue            # not attackable — no combat defs
+                continue
             if (npc.cur_x <= tx + 1
                     and npc.cur_x + npc.size - 1 >= tx - 1
                     and npc.cur_z <= tz + 1
@@ -237,15 +186,10 @@ class AncientSpellAttack(SpellAttack):
                 break
         return out
 
-    # -- fx ------------------------------------------------------------
     def _splash_fx(self, session, npc, client_delay, primary):
         if primary:
-            # spellfail spotanim + sound (cast sound already played)
-            self.manager.play_splash_fx(session, npc, client_delay,
-                                        cast_sound=None,
-                                        sound_radius=_CAST_SOUND_RADIUS)
+            self.manager.play_splash_fx(session, npc, client_delay, cast_sound=None)
         else:
-            # secondaries: splash graphic only — no per-target sound
             _send_npc_spotanim(session, npc.index,
                                SPOT_FAILEDSPELL_IMPACT,
                                height=_SPLASH_HEIGHT, delay=client_delay)
@@ -261,111 +205,21 @@ class AncientSpellAttack(SpellAttack):
                             f"{npc.name} until tick {npc.frozen_until}")
         elif self.effect == "attack_drain":
             defs = self.manager.npc_combat.get(npc.type_id)
-            base = getattr(defs, "attack")
+            base = defs.attack
             floor_lvl = base - base * self.effect_arg // 100
             current = npc_effective_level(npc, defs, "attack")
             if current > floor_lvl:
-                # Non-stacking: only ever drains down to the
-                # base-minus-percent floor (wiki: shadow spells don't
-                # stack until the stat restores).
                 drain_npc_level(npc, defs, "attack",
                                 current - floor_lvl)
                 logger.info(f"[{session.username}] {self.name}: "
                             f"{npc.name} attack {current} -> "
                             f"{floor_lvl}")
         elif self.effect == "poison":
-            # NPC poison infrastructure doesn't exist yet (only
-            # NPC→player poison in player_poison.py). Stub per the
-            # handoff — lands with the npc-poison sitting.
             logger.debug(f"ancient_spells: smoke poison stub "
                          f"({self.effect_arg} dmg, npc {npc.index})")
 
 
-class BindSpellAttack(SpellAttack):
-    """Bind / Snare / Entangle: freeze on any non-splash hit + a small
-    independent damage roll (max 2/3/5). Refuses to cast (runes kept)
-    on a target that's held or inside the immunity window."""
-
-    def cast_presentation(self, session, weapon):
-        return SEQ_HUMAN_CASTENTANGLE, self.cast_sound
-
-    def __init__(self, manager, name, obj_id, max_hit, freeze_ticks,
-                 impact, cast_sound, hit_sound):
-        self.manager = manager
-        self.name = name
-        self.obj_id = obj_id
-        self.max_hit = max_hit
-        self.freeze_ticks = freeze_ticks
-        self.impact = impact
-        self.cast_sound = cast_sound
-        self.hit_sound = hit_sound
-
-    def attack(self, session, target, attack, tick=0):
-        return self._cast(session, target, attack, tick)
-
-    def _cast(self, session, target, attack, tick):
-        manager = self.manager
-        st = session.combat
-
-        # Pre-cast refusal — the wiki-documented behavior: no runes
-        # consumed, no xp, cast doesn't happen.
-        if is_npc_frozen(target, tick) \
-                or is_npc_freeze_immune(target, tick):
-            mes(session, MSG_ALREADY_HELD)
-            manager.stop_combat(session)
-            return False
-
-        cast_result = manager.attempt_cast(session, attack, target, tick)
-        if cast_result.is_failure:
-            return False
-
-        _play_player_anim(session, st, SEQ_HUMAN_CASTENTANGLE,
-                          ANIM_PRIO_ATTACK)
-        _send_player_spotanim(session, _BIND_CAST_SPOT,
-                              height=SPOT_CAST_HEIGHT, delay=0)
-
-        client_delay, hit_delay = manager.spawn_projectile(
-            session, target, _BIND_TRAVEL)
-        spell_obj = attack.spell.obj
-
-        if manager.roll_splash(session, target, attack, cast_result):
-            manager.play_splash_fx(session, target, client_delay,
-                                   self.cast_sound,
-                                   sound_radius=_CAST_SOUND_RADIUS)
-            manager.queue_splash_hit(session, st, target, spell_obj,
-                                     client_delay, hit_delay, tick=tick)
-            return manager.continue_combat_if_autocast(session)
-
-        # Hold on ANY successful (non-splash) hit — the damage roll
-        # is independent and may be 0 without cancelling the hold. The
-        # hold applies when the hit LANDS (_hold_on_land), so the
-        # vines appear the same tick the target stops.
-        damage = manager.roll_max_hit(session, target, attack,
-                                      cast_result, self.max_hit)
-        manager.play_hit_fx(session, target, client_delay,
-                            cast_sound=self.cast_sound,
-                            hit_spot=self.impact,
-                            hit_spot_height=_IMPACT_HEIGHT,
-                            hit_sound=self.hit_sound,
-                            sound_radius=_CAST_SOUND_RADIUS)
-        manager.give_combat_xp(session, target, attack, damage)
-        manager.queue_magic_hit(session, st, target, spell_obj, damage,
-                                client_delay, hit_delay, tick=tick,
-                                on_land=self._hold_on_land)
-        return manager.continue_combat_if_autocast(session)
-
-    def _hold_on_land(self, session, st, npc, damage, tick):
-        """PendingHit.on_land — unlike the ice spells, the hold
-        applies on ANY landed non-splash hit, damage 0 included."""
-        if freeze_npc(npc, self.freeze_ticks, tick):
-            logger.info(f"[{session.username}] {self.name}: held "
-                        f"{npc.name} until tick {npc.frozen_until}")
-
-
 class AncientSpellsPlugin(PluginScript):
-    """Registers the 16 Ancient Magicks attacks at plugin startup
-    (auto-discovered by load_plugins — no game_server.py wiring)."""
-
     def startup(self, bus, server):
         registry = getattr(server, "magic_spell_registry", None)
         repo = getattr(server, "spell_attack_repo", None)
@@ -388,9 +242,8 @@ class AncientSpellsPlugin(PluginScript):
             effect, effect_arg = data["effect"]
             repo.register(spell.obj, AncientSpellAttack(
                 manager=manager,
-                server=server,
+                npc_world=server.npc_world,
                 name=name,
-                obj_id=spell.obj,
                 max_hit=data["max_hit"],
                 aoe=data["aoe"],
                 travel=data["travel"],
@@ -403,40 +256,3 @@ class AncientSpellsPlugin(PluginScript):
             count += 1
         logger.info("ancient_spells: %d ancient spell attacks "
                     "registered", count)
-
-
-class BindSpellsPlugin(PluginScript):
-    """Registers Bind / Snare / Entangle at plugin startup."""
-
-    def startup(self, bus, server):
-        registry = getattr(server, "magic_spell_registry", None)
-        repo = getattr(server, "spell_attack_repo", None)
-        manager = getattr(server, "spell_attack_manager", None)
-        if registry is None or repo is None or manager is None:
-            logger.warning("bind_spells: attack layer unavailable "
-                           "(registry=%s repo=%s manager=%s) — skipping",
-                           registry is not None, repo is not None,
-                           manager is not None)
-            return
-
-        count = 0
-        for name, data in BIND_SPELLS.items():
-            spell = registry.get_obj_spell(data["obj"])
-            if spell is None:
-                logger.warning("bind_spells: obj %d (%s) not in the "
-                               "spell registry — skipping",
-                               data["obj"], name)
-                continue
-            repo.register(spell.obj, BindSpellAttack(
-                manager=manager,
-                name=name,
-                obj_id=spell.obj,
-                max_hit=data["max_hit"],
-                freeze_ticks=data["freeze_ticks"],
-                impact=data["impact"],
-                cast_sound=data["cast"],
-                hit_sound=data["hit"],
-            ))
-            count += 1
-        logger.info("bind_spells: %d holding spell attacks registered",
-                    count)

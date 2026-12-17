@@ -17,7 +17,7 @@ from api.combat.combat_formulas.pvn_formulas import PvNMagicAccuracy, PvNMagicMa
 from api.combat.combat_scripts.combat_pvn import magic_attack
 from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.combat.hit.npc_hit_processor import apply_pending_hits
-from api.npc.combat_npc_defs import NpcCombatDef
+from api.npc.combat_npc_defs import NpcCombatDef, NpcCombatDefs
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_nvp import _npc_swing
@@ -36,12 +36,13 @@ from api.stats.stats import (
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs
+from api.parsers.sym_resolve import load_sym_names
 from api.script import script_dsl
 from api.skills import production_task
 from api.skills.skill_registry import SkillRegistry
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from content.skills.herblore.herblore_defs import CLEANING_HERBS
-from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
+from content.skills.magic.ancient_spells import ANCIENT_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus, PluginScan, load_plugins
@@ -97,14 +98,14 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             scan = PluginScan("content.skills.magic")
             scan.bind(self.server)
-            self.assertEqual(scan.start(self.bus, self.server), 6)
+            self.assertEqual(scan.start(self.bus, self.server), 5)
 
     def test_magic_plugins_register_spells_and_alchemy(self):
-        self.assertEqual(len(self.attacks.spell_ids()), 46)
+        self.assertEqual(len(self.attacks.spell_ids()), 49)
         self.assertTrue(self.bus.contains("if_button", 218 << 16 | 175))
-        for obj in (20398, 20399, 20400):
+        for obj in (3283, 3300, 3322, 20398, 20399, 20400, 21826, 21829, 21832):
             self.assertTrue(self.attacks.contains(obj))
-        for data in (*ANCIENT_SPELLS.values(), *BIND_SPELLS.values()):
+        for data in ANCIENT_SPELLS.values():
             self.assertTrue(self.attacks.contains(data["obj"]))
         crumble = self.defs.objs_by_sym["39_crumble_undead"].id
         self.assertIsInstance(self.attacks.get(crumble), CrumbleUndeadAttack)
@@ -952,6 +953,203 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         with patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high):
             self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 359))
         self.assertEqual(player.combat.pending_hits[-1].damage, 17)
+
+    def prepare_hold(self, child=178):
+        player = self.mark_player()
+        spell = self.spells.get_by_component(218 << 16 | child)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, spell.spellbook.value)
+        _get_inv(player)[:4] = [None] * 4
+        for slot, req in enumerate(spell.obj_reqs):
+            _get_inv(player)[slot] = (req.obj, req.count)
+        return player, self.demon(player)
+
+    def cast_hold(self, player, npc, child=178, roll=0):
+        self.target_spell(player, child, npc)
+        self.assertEqual(player.combat.cast_spell, child)
+        with (patch("content.skills.magic.elemental_spells.randrange", return_value=roll),
+              patch("api.combat.attack_manager.random.randint", side_effect=lambda low, high: high)):
+            process_interaction(player, Mock(), self.bus, self.server.tick)
+
+    def land_hold(self, player, tick=100):
+        for now in (tick + 1, tick + 2):
+            apply_pending_hits(self.server, self.server.combat_system.npc_combat, {}, player, player.combat, now)
+        self.assertEqual(player.combat.pending_hits, [])
+
+    def test_grasp_manual_cast_cost_damage_and_graphics(self):
+        for child, runes, xp, damage, launch, ticks in (
+            (176, [(562, 1), (556, 4)], 2250, 12, 1856, 2),
+            (177, [(560, 1), (557, 8)], 3300, 17, 1859, 3),
+            (178, [(565, 1), (554, 12)], 4650, 24, 1862, 4),
+        ):
+            with self.subTest(child=child), patch("api.combat.attack_manager._broadcast_proj_anim") as travel:
+                player, npc = self.prepare_hold(child)
+                self.assertEqual(_get_inv(player)[:2], runes)
+                self.cast_hold(player, npc, child)
+                travel.assert_not_called()
+                self.assertIsNone(player.interaction)
+                self.assertEqual(player.combat.action_delay, 105)
+                self.assertEqual(player.player_info_state.pending_seq, (8972, 0))
+                self.assertEqual(_get_inv(player)[:2], [None, None])
+                hit, = player.combat.pending_hits
+                self.assertEqual((hit.damage, hit.delay), (damage, 2))
+                packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                self.assertIn(effect_codecs.player_spot(1, launch, 0, 0, 0), packets)
+                self.assertIn(effect_codecs.npc_spot(7, launch + 2, 0, 56, 0), packets)
+                bind = effect_codecs.npc_spot(7, launch + 1, 0, 0, 1)
+                for now in (101, 102):
+                    apply_pending_hits(self.server, self.server.combat_system.npc_combat, {}, player, player.combat, now)
+                    self.assertEqual(npc.hp, 79 if now == 101 else 79 - damage)
+                    self.assertEqual(npc.frozen_until, 0 if now == 101 else 102 + ticks)
+                    packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                    self.assertEqual(packets.count(bind), int(now == 102))
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100 + xp + damage * 200)
+
+    def test_grasp_roll_uses_mark_at_cast_even_if_it_expires_in_flight(self):
+        for child, base in ((176, 10), (177, 25), (178, 50)):
+            for marked, chance in ((False, base), (True, 2 * base)):
+                for roll in (chance - 1, chance):
+                    if roll == 100:
+                        continue
+                    with self.subTest(child=child, marked=marked, roll=roll):
+                        self.server.tick = 100
+                        player, npc = self.prepare_hold(child)
+                        player.varps.set_varbit(12406, int(not marked))
+                        if marked:
+                            _get_inv(player)[2:4] = [(566, 1), (564, 1)]
+                            self.cast(player, 175)
+                            self.assertEqual(player.combat.mark_of_darkness_until, 355)
+                        self.server.tick = 354
+                        self.cast_hold(player, npc, child, roll)
+                        self.server.tick = 355
+                        self.tick(player)
+                        self.assertEqual(player.combat.mark_of_darkness_until, 0)
+                        self.land_hold(player, 354)
+                        self.assertLess(npc.hp, 79)
+                        self.assertEqual(npc.frozen_until > 0, roll < chance)
+
+    def test_grasp_autocast_splash_and_accurate_zero(self):
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        for child, slot in ((176, 56), (177, 57), (178, 58)):
+            for splash in (False, True):
+                with self.subTest(child=child, splash=splash):
+                    player, npc = self.prepare_hold(child)
+                    player.worn[3] = (29594, 1)
+                    player.varps.set_varbit(275, 1)
+                    player.varps.set_varbit(276, slot)
+                    with (patch.object(self.server.spell_attack_manager, "roll_splash", return_value=splash),
+                          patch.object(self.server.spell_attack_manager, "roll_max_hit", return_value=0),
+                          patch("content.skills.magic.elemental_spells.randrange", return_value=0) as roll):
+                        self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, 100))
+                        self.assertEqual(roll.call_count, int(not splash))
+                    self.land_hold(player)
+                    self.assertEqual(npc.hp, 79)
+                    self.assertEqual(npc.frozen_until > 0, not splash)
+                    packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                    self.assertEqual(effect_codecs.npc_spot(7, 85, 124, 56, 0) in packets, splash)
+                    self.assertEqual(_get_inv(player)[:2], [None, None])
+
+    def test_grasp_rechecks_level_book_and_runes(self):
+        for reason in ("level", "book", "runes"):
+            with self.subTest(reason=reason):
+                player, npc = self.prepare_hold()
+                self.target_spell(player, 178, npc)
+                self.assertEqual(player.combat.cast_spell, 178)
+                if reason == "level":
+                    player.stats[STAT_MAGIC][0] = 78
+                elif reason == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                else:
+                    _get_inv(player)[1] = (554, 11)
+                before = list(_get_inv(player))
+                process_interaction(player, Mock(), self.bus, 100)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100)
+                self.assertEqual(player.combat.pending_hits, [])
+                self.assertIsNone(player.interaction)
+
+    def test_grasp_checks_immunity_and_resistance_at_impact_without_blocking_damage(self):
+        for frozen, immune, resistance, roll, held in (
+            (110, 0, 0, 0, False), (98, 0, 0, 0, False), (97, 0, 0, 0, True),
+            (0, 103, 0, 0, False), (0, 0, 25, 24, False), (0, 0, 25, 25, True),
+        ):
+            with self.subTest(frozen=frozen, immune=immune, resistance=resistance, roll=roll):
+                player, npc = self.prepare_hold()
+                npc.frozen_until = frozen
+                self.cast_hold(player, npc)
+                npc.freeze_immune_until = immune
+                self.server.combat_system.npc_combat[npc.type_id].freeze_resistance = resistance
+                with patch("content.skills.magic.elemental_spells.randrange", return_value=roll):
+                    self.land_hold(player)
+                self.assertEqual(npc.hp, 55)
+                self.assertEqual(npc.frozen_until, 106 if held else frozen)
+                packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(effect_codecs.npc_spot(7, 1863, 0, 0, 1) in packets, held)
+
+    def test_freeze_resistance_is_loaded_for_crab_and_moon_bosses(self):
+        path = Path(__file__).resolve().parents[1] / "data/rsmod_npcs.toml"
+        defs = NpcCombatDefs(self.defs, path, {}, load_sym_names(self.dumps.path, "obj.sym"))
+        for npc_id in (14779, 13016, 13017, 13018):
+            self.assertEqual(defs.get(npc_id).freeze_resistance, 100)
+        self.assertEqual(defs.get(2005).freeze_resistance, 0)
+
+    def test_grasp_requires_the_same_living_spawn_and_caster(self):
+        for case in ("dead", "lethal", "despawn", "replacement", "respawn", "logout", "reassigned"):
+            with self.subTest(case=case):
+                player, npc = self.prepare_hold()
+                self.cast_hold(player, npc)
+                if case == "dead":
+                    npc.dead = True
+                elif case == "lethal":
+                    npc.hp = 1
+                elif case == "despawn":
+                    self.server.npc_world.get.return_value = None
+                elif case == "replacement":
+                    npc = self.demon(player)
+                elif case == "respawn":
+                    npc.spawn_generation += 1
+                elif case == "logout":
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(player)
+                    logout.process()
+                else:
+                    self.mark_player()
+                self.land_hold(player)
+                if case == "lethal":
+                    self.assertTrue(npc.dead)
+                elif case not in ("logout", "reassigned"):
+                    self.assertEqual(npc.hp, 79)
+                self.assertEqual(npc.frozen_until, 0)
+                self.assertNotIn(effect_codecs.npc_spot(7, 1863, 0, 0, 1),
+                                 [c.args for c in player.packet_writer.send_raw.call_args_list])
+
+    def test_standard_holds_keep_their_projectile_and_reject_immune_targets_before_payment(self):
+        for child, damage, duration in ((23, 2, 8), (42, 3, 16), (69, 5, 24)):
+            with self.subTest(child=child), patch("api.combat.attack_manager._broadcast_proj_anim") as flight:
+                player, npc = self.prepare_hold(child)
+                npc.freeze_immune_until = 101
+                before = list(_get_inv(player))
+                self.cast_hold(player, npc, child)
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100)
+                self.assertEqual(player.combat.pending_hits, [])
+                flight.assert_not_called()
+                player, npc = self.prepare_hold(child)
+                self.cast_hold(player, npc, child)
+                self.assertEqual(flight.call_args.args[1].spotanim, 178)
+                self.land_hold(player)
+                self.assertEqual((npc.hp, npc.frozen_until), (79 - damage, 102 + duration))
+
+    def test_ice_rush_queues_damage_and_splashes_through_the_same_manager(self):
+        child = self.spells.get_obj_spell(4633).component & 65535
+        for splash in (False, True):
+            with self.subTest(splash=splash):
+                player, npc = self.prepare_hold(child)
+                with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=splash):
+                    self.cast_hold(player, npc, child)
+                hit, = player.combat.pending_hits
+                self.assertEqual(hit.target_life, (npc, npc.spawn_generation))
+                self.land_hold(player)
+                self.assertEqual((npc.hp, npc.frozen_until), (79, 0) if splash else (63, 110))
 
     def charge_player(self):
         player = self.cure_player(severity=0)

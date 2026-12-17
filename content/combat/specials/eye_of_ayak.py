@@ -65,7 +65,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
     # CombatFactory adds the NPC-processing tick to the special's pending delay.
     staff.manager.queue_magic_hit(
         session, state, target, damage, 0, HIT_DELAY + 1, tick=tick,
-        on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate, defend_on_impact=True,
+        on_land=landed, splash=not accurate, defend_on_impact=True,
     )
     return staff.manager.continue_combat(session)
 

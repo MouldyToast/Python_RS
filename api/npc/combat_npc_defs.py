@@ -1,14 +1,3 @@
-"""
-combat_npc_defs.py — NPC combat stat database (SeqDurations,
-NpcCombatDef, NpcCombatDefs).  Loads from per-NPC content files
-(content/npcs, injected by api.npc.npc_content_loader) +
-rsmod_npcs.toml + dump.seq.  Sitting D: npc_combat_data.json is a
-build-time intermediate (scraper -> generator) and no longer ships
-to the server.
-
-Extracted from combat.py Phase 2a.
-"""
-
 __all__ = [
     "DEFAULT_ATTACKRATE",
     "DEFAULT_NPC_RESPAWN_TICKS",
@@ -183,6 +172,7 @@ class NpcCombatDef:
     anim_source: str = "humanoid-fallback"
     def_ranged_light: int | None = None
     def_ranged_heavy: int | None = None
+    freeze_resistance: int = 0
 
     def defence_bonus(self, attack_type):
         return {"stab": self.def_stab, "slash": self.def_slash,
@@ -324,9 +314,8 @@ class NpcCombatDefs:
                         or _fci("attack_rate") or DEFAULT_ATTACKRATE)
         d.respawn_ticks = (t.get("respawn_rate", 0) or _fci("respawn")
                            or DEFAULT_NPC_RESPAWN_TICKS)
-        # R4 — OpenRune param.retreat (65422, default -1 → 0 for "never")
-        _retreat = e.param_int(PARAM_RETREAT, -1)
-        d.retreat_hp = max(0, _retreat)
+        d.retreat_hp = max(0, e.param_int(PARAM_RETREAT))
+        d.freeze_resistance = t.get("freeze_resistance", 0)
 
         style_raw = str(fc.get("attack_style") or "").lower()
         if "attack_type" in t:

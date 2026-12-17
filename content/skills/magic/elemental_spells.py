@@ -6,6 +6,7 @@ __all__ = [
 import logging
 from dataclasses import dataclass
 from functools import partial
+from random import randrange
 
 from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import SpellAttack
@@ -15,18 +16,30 @@ from api.combat.combat_scripts.spells_fx_data import (
     CAST_ANIM_BY_TIER, DEMONBANE_SPELLS, ELEMENTAL_SPELLS, GOD_SPELLS, SPELLBOOK_INTERFACE, tier_max_hit,
 )
 from api.parsers.entity_defs import EntityDefs
-from api.player_output.output import _play_player_anim, _send_player_spotanim
+from api.player_output.output import _play_player_anim, _send_npc_spotanim, _send_player_spotanim
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC
 from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
 from engine.events.event_bus import PluginScript
 from engine.game.movement import clear_route
+from engine.game.npc_world import freeze_npc, is_npc_freeze_immune, is_npc_frozen
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
 
 logger = logging.getLogger("rsprox.combat")
 
 _CATEGORY_STAFF = "category_1"
-_CAST_SOUND_RADIUS = 8
+
+BIND_SPELLS = {
+    3283: dict(max_hit=2, freeze_ticks=8, impact=181, cast_sound=101, hit_sound=99),
+    3300: dict(max_hit=3, freeze_ticks=16, impact=180, cast_sound=186),
+    3322: dict(max_hit=5, freeze_ticks=24, impact=179, cast_sound=151, hit_sound=153),
+}
+
+GRASP_SPELLS = {
+    21826: dict(max_hit=12, bind_chance=10, freeze_ticks=2, launch=1856, bind_spot=1857, impact=1858),
+    21829: dict(max_hit=17, bind_chance=25, freeze_ticks=3, launch=1859, bind_spot=1860, impact=1861),
+    21832: dict(max_hit=24, bind_chance=50, freeze_ticks=4, launch=1862, bind_spot=1863, impact=1864),
+}
 
 
 @dataclass(kw_only=True)
@@ -60,6 +73,9 @@ class DirectSpellAttack(SpellAttack):
         return manager.roll_max_hit(session, target, attack,
                                     cast_result, base_max_hit)
 
+    def _roll_effect(self, session, tick):
+        return None
+
     def attack(self, session, target, attack, tick=0):
         manager = self.manager
         combat = session.combat
@@ -75,14 +91,11 @@ class DirectSpellAttack(SpellAttack):
 
         client_delay, hit_delay = manager.spawn_projectile(
             session, target, self.travel)
-        spell_obj = attack.spell.obj
 
         damage = self._roll_damage(session, target, attack, cast_result)
         if damage is None:
-            manager.play_splash_fx(session, target, client_delay,
-                                   self.cast_sound,
-                                   sound_radius=_CAST_SOUND_RADIUS)
-            manager.queue_splash_hit(session, combat, target, spell_obj,
+            manager.play_splash_fx(session, target, client_delay, self.cast_sound)
+            manager.queue_splash_hit(session, combat, target,
                                      client_delay, hit_delay, tick=tick)
             return manager.continue_combat_if_autocast(session)
 
@@ -90,12 +103,53 @@ class DirectSpellAttack(SpellAttack):
                             cast_sound=self.cast_sound,
                             hit_spot=self.impact,
                             hit_spot_height=self.impact_height,
-                            hit_sound=self.hit_sound,
-                            sound_radius=_CAST_SOUND_RADIUS)
+                            hit_sound=self.hit_sound)
         manager.give_combat_xp(session, target, attack, damage)
-        manager.queue_magic_hit(session, combat, target, spell_obj, damage,
-                                client_delay, hit_delay, tick=tick)
+        manager.queue_magic_hit(session, combat, target, damage,
+                                client_delay, hit_delay, tick=tick,
+                                on_land=self._roll_effect(session, tick))
         return manager.continue_combat_if_autocast(session)
+
+
+@dataclass(kw_only=True)
+class BindSpellAttack(DirectSpellAttack):
+    freeze_ticks: int
+
+    def attack(self, session, target, attack, tick=0):
+        if is_npc_frozen(target, tick) or is_npc_freeze_immune(target, tick):
+            mes(session, "Your target is already held by a magical force.")
+            self.manager.stop_combat(session)
+            return False
+        return super().attack(session, target, attack, tick=tick)
+
+    def _roll_effect(self, session, tick):
+        return self._hold_on_land
+
+    def _hold_on_land(self, session, combat, npc, damage, tick):
+        if npc.hp > 0:
+            freeze_npc(npc, self.freeze_ticks, tick)
+
+
+@dataclass(kw_only=True)
+class GraspAttack(DirectSpellAttack):
+    players: dict
+    bind_chance: int
+    freeze_ticks: int
+    bind_spot: int
+
+    def _roll_effect(self, session, tick):
+        marked = session.combat.mark_of_darkness_until > tick
+        chance = self.bind_chance * 2 if marked else self.bind_chance
+        return self._bind_on_land if randrange(100) < chance else None
+
+    def _bind_on_land(self, session, combat, npc, damage, tick):
+        if npc.hp <= 0 or not session.logged_in or self.players.get(session.player_index) is not session:
+            return
+        resistance = self.manager.npc_combat.get(npc.type_id).freeze_resistance
+        if resistance > 0 and randrange(100) < resistance:
+            return
+        if freeze_npc(npc, self.freeze_ticks, tick):
+            _send_npc_spotanim(session, npc.index, self.bind_spot, slot=1)
 
 
 class DemonbaneAttack(DirectSpellAttack):
@@ -155,26 +209,41 @@ class DirectSpellsPlugin(PluginScript):
             ))
             count += 1
 
-        for obj, data in GOD_SPELLS.items():
-            if registry.get_obj_spell(obj) is None:
-                logger.warning("Missing god spell object %d", obj)
-                continue
-            repo.register(obj, DirectSpellAttack(
+        def available_spells(definitions):
+            for obj, data in definitions.items():
+                spell = registry.get_obj_spell(obj)
+                if spell is None:
+                    logger.warning("Missing spell object %d", obj)
+                    continue
+                yield spell, data
+
+        for spell, data in available_spells(BIND_SPELLS):
+            repo.register(spell.obj, BindSpellAttack(
+                manager=manager, entity_defs=server.entity_defs, cast_anim=710,
+                launch=177, travel=178, impact_height=0, **data,
+            ))
+            count += 1
+
+        for spell, data in available_spells(GRASP_SPELLS):
+            repo.register(spell.obj, GraspAttack(
+                manager=manager, entity_defs=server.entity_defs, players=server._players,
+                cast_anim=8972, launch_height=0, impact_height=0, **data,
+            ))
+            count += 1
+
+        for spell, data in available_spells(GOD_SPELLS):
+            repo.register(spell.obj, DirectSpellAttack(
                 manager=manager, entity_defs=server.entity_defs, cast_anim=811,
                 impact=data["impact"], impact_height=0, max_hit=20,
             ))
             count += 1
 
-        for obj, data in DEMONBANE_SPELLS.items():
-            spell = registry.get_obj_spell(obj)
-            if spell is None:
-                logger.warning("Missing demonbane spell object %d", obj)
-                continue
+        for spell, data in available_spells(DEMONBANE_SPELLS):
             attack = DemonbaneAttack(
                 manager=manager, entity_defs=server.entity_defs, cast_anim=DEMONBANE_ANIM,
                 launch_height=0, impact_height=0, **data,
             )
-            repo.register(obj, attack)
+            repo.register(spell.obj, attack)
             bus.subscribe("player_t", spell.component, partial(attack.reject_player, spell=spell))
             count += 1
         logger.info("Registered %d direct spell attacks", count)

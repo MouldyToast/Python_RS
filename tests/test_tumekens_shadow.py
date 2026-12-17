@@ -70,7 +70,6 @@ class TumekensShadowTests(unittest.TestCase):
             xp.assert_called_once_with(player, 20)
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (20, 142, 5))
-            self.assertEqual(queued.kwargs["target_life"], (npc, 4))
             impact.assert_not_called()
             queued.kwargs["on_land"](player, player.combat, npc, 20, 105)
             impact.assert_called_once_with(player, 7, 2127, height=100)

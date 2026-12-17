@@ -208,7 +208,7 @@ class PoweredStaff(MagicWeapon):
 
         self.manager.queue_magic_hit(
             session, state, target, damage, end, self.hit_delay(distance, end), tick=tick,
-            on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=landed, splash=not accurate,
             defend_on_impact=self.defend_on_impact,
         )
         return self.manager.continue_combat(session)

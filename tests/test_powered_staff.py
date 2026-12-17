@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.combat.attack_manager import SpellAttackManager, WeaponAttackManager
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
@@ -55,6 +56,17 @@ class PoweredStaffTests(unittest.TestCase):
     def swing(self):
         player = self.player
         return magic_attack(self.server, self.equipment, player, player.combat, self.target, 100)
+
+    def test_staff_hits_and_splashes_capture_the_original_spawn_in_the_shared_queue(self):
+        spells = SpellAttackManager(None, self.equipment, {})
+        weapons = WeaponAttackManager(self.equipment, {}, spells)
+        npc = Npc(7, 2005, None, 3211, 3200, 0, spawn_generation=4)
+        for splash in (False, True):
+            weapons.queue_magic_hit(self.player, self.player.combat, npc, 0, 56, 2, tick=100,
+                                    splash=splash, defend_on_impact=True)
+            hit = self.player.combat.pending_hits[-1]
+            self.assertEqual(hit.target_life, (npc, 4))
+            self.assertEqual(hit.splash, splash)
 
     def test_equip_checks_earned_magic_at_each_staff_threshold(self):
         accursed_sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
@@ -173,7 +185,6 @@ class PoweredStaffTests(unittest.TestCase):
             synth.assert_not_called()
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (1, 116, 3))
-            self.assertEqual(queued.kwargs["target_life"], (self.target, 4))
             queued.kwargs["on_land"](player, player.combat, self.target, 1, 103)
             impact.assert_called_once_with(player, 7, 2568, height=0)
             self.assertFalse(self.swing())
@@ -268,7 +279,6 @@ class PoweredStaffTests(unittest.TestCase):
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (10, 0, 6))
             self.assertTrue(queued.kwargs["defend_on_impact"])
-            self.assertEqual(queued.kwargs["target_life"], (target, 4))
             queued.kwargs["on_land"](player, player.combat, target, 2, 106)
             self.assertEqual(magic_defence_bonus(defs, target), 3)
             queued.kwargs["on_land"](player, player.combat, target, 7, 106)

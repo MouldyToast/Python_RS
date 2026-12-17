@@ -149,7 +149,7 @@ class ZoryasTome(MagicWeapon):
 
         self.manager.queue_magic_hit(
             session, state, target, damage, projectile.end_time, delay, tick=tick,
-            on_land=resolve, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=resolve, splash=not accurate,
         )
         return True
 

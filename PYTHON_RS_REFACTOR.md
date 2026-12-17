@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Implement and verify the three Arceuus Grasp attacks against NPCs.**
+**Continue Magic. Implement and verify Arceuus Dark Lure against NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,35 +18,34 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Grasp spells against NPCs
+## Active task · Dark Lure
 
-**Verified starting point.** A cache 2796 server boot resolves Ghostly,
-Skeletal and Undead Grasp (218:176–178, objects 21826, 21829, 21832).
-None has a registered attack. The cache supplies requirements. The pinned
-OpenRune `GraspSpells.kt` supplies damage and bind rules.
+**Reproduced on cache 2796.** Native OPNPCT for 218:187 selects object
+15303 (`placeholder_snakepet_orange`). The registry knows level 50,
+one death rune, one nature rune and 60 cast XP. The attack is missing.
+`attack_magic_spell` returns “nothing happens” and keeps both runes.
 
 1. Start in [Magic discovery tests](tests/test_magic_content_discovery.py).
-   Reproduce the missing attack via native OPNPCT, `PvNCombatScript`,
-   `process_interaction` and `attack_magic_spell`. Check autocast too.
-2. Reuse [DirectSpellAttack](content/skills/magic/elemental_spells.py)
-   and `SpellAttackManager` for payment, XP, splash, delayed damage and
-   continuation. Verify animation 8972, the graphics and magic delay
-   against the dump and cache. No travelling graphic.
-3. Trace OpenRune `GraspSpellAttack.cast → queueBind → CombatEffects.freeze`.
-   On a non-splash, sample `session.combat.mark_of_darkness_until` at
-   cast time. Never use icon preference 12406. Base/marked bind chances
-   are 10/20, 25/50 and 50/100 percent. Max hits are 10, 17 and 24.
-   Holds last 2, 3 and 4 ticks respectively.
-4. Inspect `PendingHit.target_life`, `on_land`, `apply_pending_hits` and
-   [freeze_npc](engine/game/npc_world.py). Apply the hold at impact only
-   to the same surviving NPC while the caster remains assigned. Check
-   resistance and immunity at impact. Compare `BindSpellAttack` carefully.
-   Grasp can deal damage even when the target cannot be held.
+   Exercise `PvNCombatScript` through input and `process_interaction`.
+   Trace pinned `DarkLureSpell.kt`, `DarkLureScript`, `NpcExtensions.kt`
+   and the NPC route consumer. Check the player-target refusal too.
+2. Reject cooldown and already-lured targets before payment. A paid
+   cast starts the 17-tick player cooldown (varbit 12289), even on a
+   splash. Verify sequence 8974, graphics 1882–1884 and magic projectile
+   timing against the dump and active cache. Reuse `SpellAttackManager`.
+3. Compare splash with success carefully. Only splash queues a combat
+   hit in OpenRune. Success requests a route to the caster at impact
+   and sets the NPC's lure expiry to impact + 102 ticks. Use existing
+   scheduling and movement. Check the same living spawn and assigned
+   caster. Avoid a zero-damage hit that would cause retaliation.
+4. Inspect [process_retaliates](api/combat/combat_scripts/combat_nvp.py).
+   OpenRune suppresses low-HP retreat while lured. Preserve leash,
+   collision and freeze checks. Verify cooldown and lure expiry on
+   their exact ticks, logout, death, despawn, slot reuse and respawn.
 
-**Done when** all tiers pay and award XP once, reject invalid casts,
-and handle autocast, splash, zero damage, chance boundaries, Mark expiry
-in flight, blocked holds, death, despawn, slot reuse and caster logout.
-Verify the slot-1 bind graphic only appears on a successful hold.
+**Done when** real input covers refusals, one payment and XP award,
+splash, successful movement without damage, retreat suppression and
+cleanup. Recheck the affected combat and movement paths.
 
 ```bash
 python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
@@ -63,7 +62,9 @@ verified Magic gap. Keep Magic as the focus until it is complete.
 
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
   players, god spell drains and arena unlocks, and missing Corruption hit
-  consumers. Keep player-target Grasp with the PvP spell path.
+  consumers. Keep player-target Grasp with the PvP spell path. Compare
+  Ancient Ice resistance and guaranteed freezes with `AncientSpellEffects`
+  before applying `NpcCombatDef.freeze_resistance` there.
 - **Later order** is player and gameplay API → actions and interactions
   (fishing and scenery) → dialogues and interfaces → engine cleanup →
   remaining content. Recheck each against live code before starting.

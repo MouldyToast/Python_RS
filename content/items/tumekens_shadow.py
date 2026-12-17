@@ -328,7 +328,7 @@ class TumekensShadow(MagicWeapon):
         hit_delay = max(1, end // 30) + 1
         manager.queue_magic_hit(
             session, state, target, damage, end, hit_delay, tick=tick,
-            on_land=impact, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=impact, splash=not accurate,
         )
         if charge.fully_uncharged:
             manager.stop_combat(session)

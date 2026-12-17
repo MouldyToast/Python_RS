@@ -68,7 +68,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
 
     staff.manager.queue_magic_hit(
         session, state, target, damage, end, staff.hit_delay(distance, end), tick=tick,
-        on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate,
+        on_land=landed, splash=not accurate,
     )
     return staff.manager.continue_combat(session)
 
