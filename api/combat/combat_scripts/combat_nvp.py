@@ -11,7 +11,7 @@ __all__ = [
     "process_retaliates",
     "process_player_retaliate",
     "npc_combat_tick",
-    "npc_melee_rolls",
+    "npc_style_rolls",
 ]
 
 import logging
@@ -20,13 +20,14 @@ import random
 from engine.game.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
+from api.bosses.runtime.boss_fx import npc_bounds_distance, send_npc_projectile
 from api.bosses.runtime.encounter_registry import encounter_registry
 
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY,
-    FACE_RESET, HitType, IncomingHit, NPC_AGGRESSION_RANGE,
+    FACE_RESET, HitType, IncomingHit,
     NPC_MAX_RANGE, SEQ_HUMAN_CASTSTRIKE, SYNTH_SPELLFAIL,
-    SYNTH_WINDSTRIKE_CAST, SYNTH_WINDSTRIKE_HIT, UNARMED_BLOCK_ANIM,
+    SYNTH_WINDSTRIKE_CAST, SYNTH_WINDSTRIKE_HIT,
 )
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED,
@@ -36,11 +37,11 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim,
-    _send_player_spotanim, _broadcast_proj_anim, _synth_sound,
+    _send_player_spotanim, _synth_sound,
 )
 from api.stats.stats import STAT_DEFENCE, STAT_MAGIC
 from engine.game.proj_types import (
-    ProjAnim,
+    proj_hit_delay,
     PROJ_ARROW, PROJ_MAGIC_SPELL, SPOT_BRONZE_ARROW_TRAVEL,
     SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT,
     SPOT_WINDSTRIKE_CAST, SPOT_WINDSTRIKE_IMPACT,
@@ -59,8 +60,6 @@ from api.combat.combat_formulas.prayer_bonuses import (
 
 NPC_ESCAPE_VALID_DISTANCE = 25
 NPC_ESCAPE_BLOCKED_RESET = 3
-
-from engine.game.proj_types import proj_end_time, proj_hit_delay
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -319,21 +318,9 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc.movement_locked:
             pass  # stationary — skip range/reach, fall through to swing
         elif defs.attack_style in ("ranged", "magic"):
-            # Ranged/magic NPCs swing from within attack_range
-            # (chebyshev to the nearest footprint tile) instead of
-            # melee reach, and don't chase to adjacency.
-            nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
-            nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-            if max(abs(px - nx), abs(pz - nz)) > defs.attack_range:
+            if npc_bounds_distance(npc, px, pz) > defs.attack_range:
                 _npc_chase_step(server, session, npc, tick)
                 continue
-            # Line of sight (move #21). rsmod
-            # NpcInteractionProcessor.isValidApRange: distance first,
-            # then the raycast — and npc line-of-sight is always
-            # computed in REVERSE, i.e. the player is the ray's
-            # source and the npc its destination. Failing it is
-            # treated exactly like being out of range: chase.
-            # collision None is boot-edge only (§60).
             if collision is not None and not has_line_of_sight(
                     collision, npc.level, px, pz,
                     npc.cur_x, npc.cur_z, 1, 1, size, size,
@@ -411,14 +398,33 @@ def _npc_escape_step(server, session, st, npc, tick):
             _npc_disengage(st, npc)
 
 
-def npc_melee_rolls(npc, defs, session, style, bonuses):
-    defence_param = {"stab": PARAM_DEFENCE_STAB, "slash": PARAM_DEFENCE_SLASH}.get(
-        defs.attack_type, PARAM_DEFENCE_CRUSH)
-    atk_roll = npc_attack_roll(npc_effective_level(npc, defs, "attack"), defs.attack_melee)
-    def_roll = player_defence_roll(
-        session.stats[STAT_DEFENCE][0], style, bonuses[defence_param], defence_prayer_pct(session))
-    max_hit = npc_max_hit(npc_effective_level(npc, defs, "strength"), defs.melee_strength)
-    return atk_roll, def_roll, max_hit
+def npc_style_rolls(equipment, session, npc, defs, hit_type):
+    weapon = session.worn[WEARPOS_RIGHTHAND]
+    weapon_id = weapon[0] if weapon else None
+    _, style = equipment.stance_type_style(weapon_id, session.varps.get_varp(43))
+    bonuses = worn_bonuses(equipment, session)
+    defence = session.stats[STAT_DEFENCE][0]
+    prayer = defence_prayer_pct(session)
+
+    if hit_type == HitType.MAGIC:
+        level = npc_effective_level(npc, defs, "magic")
+        attack_roll = npc_attack_roll(level, defs.attack_magic)
+        defence_roll = player_magic_defence_roll(
+            session.stats[STAT_MAGIC][0], defence, style, bonuses[PARAM_DEFENCE_MAGIC],
+            prayer, magic_attack_prayer_pct(session))
+        max_hit = npc_max_hit(level, defs.magic_strength)
+    elif hit_type == HitType.RANGED:
+        level = npc_effective_level(npc, defs, "ranged")
+        attack_roll = npc_attack_roll(level, defs.attack_ranged)
+        defence_roll = player_defence_roll(defence, style, bonuses[PARAM_DEFENCE_RANGED], prayer)
+        max_hit = npc_max_hit(level, defs.ranged_strength)
+    else:
+        defence_param = {"stab": PARAM_DEFENCE_STAB, "slash": PARAM_DEFENCE_SLASH}.get(
+            defs.attack_type, PARAM_DEFENCE_CRUSH)
+        attack_roll = npc_attack_roll(npc_effective_level(npc, defs, "attack"), defs.attack_melee)
+        defence_roll = player_defence_roll(defence, style, bonuses[defence_param], prayer)
+        max_hit = npc_max_hit(npc_effective_level(npc, defs, "strength"), defs.melee_strength)
+    return attack_roll, defence_roll, max_hit
 
 
 def _npc_swing(equipment, session, st, npc, defs, tick):
@@ -434,12 +440,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     _play_npc_anim(st, npc, defs.attack_anim, ANIM_PRIO_ATTACK)
     _synth_sound(session, defs.attack_sound)
 
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    wid = weapon[0] if weapon is not None else None
-    com_mode = session.varps.get_varp(43)
-    _, style = equipment.stance_type_style(wid, com_mode)
-    bonuses = worn_bonuses(equipment, session)
-    atk_roll, def_roll, max_hit = npc_melee_rolls(npc, defs, session, style, bonuses)
+    atk_roll, def_roll, max_hit = npc_style_rolls(equipment, session, npc, defs, HitType.MELEE)
     chance = hit_chance(atk_roll, def_roll)
     damage = roll_npc_damage(npc, st, tick, chance, max_hit)
     npc.last_attack = tick
@@ -452,7 +453,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
         hit_type=HitType.MELEE))
     _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND)
     logger.info(f"[{session.username}] {npc.name} swings ({defs.attack_type}) "
-                f"vs def/{style}: atk={atk_roll} def={def_roll} "
+                f"atk={atk_roll} def={def_roll} "
                 f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
 
 
@@ -471,53 +472,12 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     else:
         _synth_sound(session, defs.attack_sound)
 
-    # Flight time from the bounds distance (nearest footprint tile).
-    size = npc.size
-    px, pz = session.cur_x, session.cur_z
-    nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-    dist = max(abs(px - nx), abs(pz - nz))
     cfg = PROJ_MAGIC_SPELL if magic else PROJ_ARROW
-    travel = (SPOT_WINDSTRIKE_TRAVEL if magic
-              else SPOT_BRONZE_ARROW_TRAVEL)
-    end_time = proj_end_time(cfg, dist)
+    travel = SPOT_WINDSTRIKE_TRAVEL if magic else SPOT_BRONZE_ARROW_TRAVEL
+    end_time = send_npc_projectile(session, npc, travel, cfg)
     hit_delay = proj_hit_delay(end_time)
-    projectile = ProjAnim.from_type(
-        cfg,
-        spotanim=travel,
-        end_time=end_time,
-        source_index=npc.index + 1,
-        target_index=-(session.player_index + 1),
-        start_coord=(npc.level, npc.cur_x, npc.cur_z),
-        end_coord=(npc.level, session.cur_x, session.cur_z),
-    )
-    _broadcast_proj_anim(session, projectile)
-
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    wid = weapon[0] if weapon is not None else None
-    com_mode = session.varps.get_varp(43)
-    _, style = equipment.stance_type_style(wid, com_mode)
-    bonuses = worn_bonuses(equipment, session)
-    if magic:
-        atk_roll = npc_attack_roll(
-            npc_effective_level(npc, defs, "magic"), defs.attack_magic)
-        def_roll = player_magic_defence_roll(
-            session.stats[STAT_MAGIC][0],
-            session.stats[STAT_DEFENCE][0], style,
-            bonuses[PARAM_DEFENCE_MAGIC],
-            defence_prayer_pct(session),
-            magic_attack_prayer_pct(session))
-        max_hit = npc_max_hit(
-            npc_effective_level(npc, defs, "magic"), defs.magic_strength)
-    else:
-        atk_roll = npc_attack_roll(
-            npc_effective_level(npc, defs, "ranged"), defs.attack_ranged)
-        def_roll = player_defence_roll(
-            session.stats[STAT_DEFENCE][0], style,
-            bonuses[PARAM_DEFENCE_RANGED],
-            defence_prayer_pct(session))
-        max_hit = npc_max_hit(
-            npc_effective_level(npc, defs, "ranged"), defs.ranged_strength)
+    hit_type = HitType.MAGIC if magic else HitType.RANGED
+    atk_roll, def_roll, max_hit = npc_style_rolls(equipment, session, npc, defs, hit_type)
     chance = hit_chance(atk_roll, def_roll)
     damage = roll_npc_damage(npc, st, tick, chance, max_hit)
     npc.last_attack = tick
@@ -525,7 +485,6 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     st.last_combat = tick
     st.aggressive_npc_index = npc.index
     st.player_retaliate_queue.append([npc.index, tick + 1])
-    hit_type = HitType.MAGIC if magic else HitType.RANGED
     st.incoming_hits.append(IncomingHit(
         source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
@@ -544,15 +503,11 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
                                   delay=end_time)
             _synth_sound(session, SYNTH_SPELLFAIL, delay=end_time)
     logger.info(f"[{session.username}] {npc.name} casts/shoots "
-                f"({defs.attack_style}) dist={dist} "
+                f"({defs.attack_style}) "
                 f"endTime={end_time}cc hitDelay={hit_delay}t: "
                 f"atk={atk_roll} def={def_roll} "
                 f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
 
-
-# ------------------------------------------------------------------
-# player block anim
-# ------------------------------------------------------------------
 
 def _player_block_anim(equipment, session):
     """Resolve the equipped defender or weapon's block animation."""

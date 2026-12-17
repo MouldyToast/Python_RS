@@ -3,20 +3,26 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
+from api.bosses.runtime.effect_interpreter import EffectInterpreter, NpcRoll
+from api.bosses.spec.damage_expr import Accuracy, Fixed
+from api.bosses.spec.effect import Hit, Projectile
 from api.combat.combat import CombatSystem
+from api.combat.combat_formulas.combat_formulas import hit_chance
+from api.combat.combat_scripts.combat_nvp import _npc_swing
+from api.combat.combat_weapon.combat_equipment import PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED
 from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.mechanics.toxins.npc_poison import NpcToxins
 from api.combat.combat_commons.types import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, IncomingHit, PendingHit,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, HitType, IncomingHit, PendingHit,
 )
 from api.player_output.output import _play_npc_anim, _play_player_anim
-from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS
+from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC
 from content.bosses.vorkath.mechanics import _hit as vorkath_impact
 from api.cheat.bot import BotScript
 from api.mechanics.toxins.npc_burns import NpcBurns
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
-from engine.game.proj_types import PROJ_ARROW, proj_end_time, proj_hit_delay
+from engine.game.proj_types import PROJ_ARROW, PROJ_MAGIC_SPELL, proj_end_time, proj_hit_delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game_cycle import GameCycle
 from engine.process.player_main_process import PlayerMainProcess
@@ -63,9 +69,9 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
             ("_player_block_anim", {"return_value": 602}),
             ("random.random", {"return_value": 0}),
             ("random.randint", {"return_value": 3}),
-            ("_broadcast_proj_anim", {}),
         ):
             self.start_patch(f"api.combat.combat_scripts.combat_nvp.{name}", **kwargs)
+        self.start_patch("api.bosses.runtime.boss_fx._broadcast_proj_anim")
         self.start_patch("api.combat.combat.CombatSystem.process_tick")
 
     def start_patch(self, name, **kwargs):
@@ -139,6 +145,51 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.player.player_info_state.set_sequence.assert_called_once_with(602, end_time)
         await self.cycle.run_cycle()
         self.assertEqual(self.player.hp, 27)
+
+    def test_scripted_and_ordinary_projectiles_use_current_levels_and_player_defences(self):
+        player, npc, defs = self.player, self.npc, self.defs
+        player.cur_x = 3207
+        player.stats[STAT_MAGIC] = (60, 0)
+        player.varps.get_varbit = lambda bit: int(bit == 5465)
+        defs.anim_source = "npcs.toml"
+        defs.magic = defs.ranged = 100
+        defs.attack_magic, defs.attack_ranged = 8, 16
+        defs.magic_strength, defs.ranged_strength = 0, 12
+        npc.levels = {"magic": 40, "ranged": 50}
+        bonuses = {PARAM_DEFENCE_MAGIC: 7, PARAM_DEFENCE_RANGED: 9}
+        effect = EffectInterpreter(self.combat.equipment, player, player.combat, npc, defs, None,
+                                   SimpleNamespace(last_ability_name="projectile"), 100)
+        for style, hit_type, travel, chance, maximum in (
+            ("magic", HitType.MAGIC, PROJ_MAGIC_SPELL, hit_chance(49 * 72, 71 * 71), 5),
+            ("ranged", HitType.RANGED, PROJ_ARROW, hit_chance(59 * 80, 45 * 73), 7),
+        ):
+            landing = 100 + proj_hit_delay(proj_end_time(travel, 7))
+            for roll, damage in ((chance - 0.0001, maximum), (chance + 0.0001, 0)):
+                with (self.subTest(style=style, roll=roll),
+                      patch("api.combat.combat_scripts.combat_nvp.worn_bonuses", return_value=bonuses),
+                      patch("random.random", return_value=roll),
+                      patch("random.randint", side_effect=lambda low, high: high) as rng):
+                    defs.attack_style = style
+                    _npc_swing(self.combat.equipment, player, player.combat, npc, defs, 100)
+                    defs.attack_style = "melee"
+                    effect.run(Projectile(1, travel=travel, hit=Hit(NpcRoll(), style)))
+                    effect.run(Hit(Accuracy(Fixed(9), Fixed(2)), style))
+                    expected = IncomingHit(npc.index, damage, landing, hit_type)
+                    self.assertEqual(player.combat.incoming_hits, [
+                        expected, expected, IncomingHit(npc.index, 9 if damage else 2, 101, hit_type)])
+                    self.assertEqual(rng.call_args_list, [call(0, maximum)] * (2 if damage else 0))
+                    player.combat.incoming_hits.clear()
+
+    async def test_deleting_projectile_source_before_impact_cancels_damage(self):
+        self.defs.attack_style = "ranged"
+        self.player.cur_x = 3207
+        await self.cycle.run_cycle()
+        hit, = self.player.combat.incoming_hits
+        self.npc_world.delete(self.npc)
+        while self.cycle.tick <= hit.land_tick:
+            await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 30)
+        self.assertEqual(self.player.combat.incoming_hits, [])
 
     async def test_other_players_queued_hit_kills_before_npc_swing(self):
         other = self.new_player(2)

@@ -17,22 +17,13 @@ from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND,
     HitType as EngineHitType, IncomingHit, SYNTH_SPELLFAIL,
 )
-from api.combat.combat_formulas.combat_formulas import (
-    hit_chance, npc_attack_roll, npc_max_hit, player_defence_roll,
-    player_magic_defence_roll, roll_npc_damage,
-)
-from api.combat.combat_formulas.prayer_bonuses import (
-    defence_prayer_pct, magic_attack_prayer_pct,
-)
-from api.combat.combat_weapon.combat_equipment import (
-    PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED, WEARPOS_RIGHTHAND, worn_bonuses,
-)
+from api.combat.combat_formulas.combat_formulas import hit_chance, roll_npc_damage
+from api.combat.combat_scripts import combat_nvp
 from api.mechanics.toxins.player_poison import try_poison
 from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim,
     _send_player_spotanim, _synth_sound,
 )
-from api.stats.stats import STAT_DEFENCE, STAT_MAGIC
 from engine.game.proj_types import (
     SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT,
     proj_hit_delay,
@@ -206,8 +197,6 @@ class EffectInterpreter:
         hit_delay = proj.hit_delay
         if hit_delay is None:
             hit_delay = proj_hit_delay(end_time)
-        # Arrival choreography: defend anim at clientDelay (= end_time),
-        # then impact-or-splash FX at the same delay (legacy order).
         queued_hit = self._queue_hit(damage, hit_delay, hit.type, defend_delay=end_time)
         if proj.on_hit_queued is not None:
             proj.on_hit_queued(self, queued_hit)
@@ -220,7 +209,6 @@ class EffectInterpreter:
                 _synth_sound(session, self._rid(proj.hit_sound),
                              delay=end_time)
         elif hit.type is HitType.MAGIC:
-            # Universal magic splash — legacy caster-path parity.
             _send_player_spotanim(session, SPOT_FAILEDSPELL_IMPACT,
                                   height=SPOT_IMPACT_HEIGHT,
                                   delay=end_time)
@@ -254,9 +242,6 @@ class EffectInterpreter:
         return damage
 
     def _queue_hit(self, damage, hit_delay, spec_type, defend_delay):
-        """setAttackVars + retaliate BEFORE the hit + the hit + the
-        player defend anim — verbatim the legacy swing invariants."""
-        from api.combat.combat_scripts.combat_nvp import _player_block_anim
         session, st, npc = self.session, self.st, self.npc
         npc.last_attack = self.tick
         npc.attacking_player = session.player_index
@@ -268,44 +253,19 @@ class EffectInterpreter:
             hit_type=_ENGINE_HIT_TYPE[spec_type])
         st.incoming_hits.append(hit)
         _play_player_anim(session, st,
-                          _player_block_anim(self.equipment, session),
+                          combat_nvp._player_block_anim(self.equipment, session),
                           ANIM_PRIO_DEFEND, delay=defend_delay)
         return hit
 
-    def _style_rolls(self, spec_type):
-        from api.combat.combat_scripts.combat_nvp import npc_melee_rolls
-
-        session, defs, equipment = self.session, self.defs, self.equipment
-        weapon = session.worn[WEARPOS_RIGHTHAND]
-        wid = weapon[0] if weapon is not None else None
-        com_mode = session.varps.get_varp(43)
-        _, style = equipment.stance_type_style(wid, com_mode)
-        bonuses = worn_bonuses(equipment, session)
-        engine_type = _ENGINE_HIT_TYPE[spec_type]
-        if engine_type == EngineHitType.MAGIC:
-            atk = npc_attack_roll(defs.magic, defs.attack_magic)
-            deff = player_magic_defence_roll(
-                session.stats[STAT_MAGIC][0],
-                session.stats[STAT_DEFENCE][0], style,
-                bonuses[PARAM_DEFENCE_MAGIC],
-                defence_prayer_pct(session),
-                magic_attack_prayer_pct(session))
-            mx = npc_max_hit(defs.magic, defs.magic_strength)
-        elif engine_type == EngineHitType.RANGED:
-            atk = npc_attack_roll(defs.ranged, defs.attack_ranged)
-            deff = player_defence_roll(
-                session.stats[STAT_DEFENCE][0], style,
-                bonuses[PARAM_DEFENCE_RANGED],
-                defence_prayer_pct(session))
-            mx = npc_max_hit(defs.ranged, defs.ranged_strength)
-        else:
-            return npc_melee_rolls(self.npc, defs, session, style, bonuses)
-        return atk, deff, mx
-
     def _evaluate_damage(self, expr, spec_type):
-        if isinstance(expr, NpcRoll):
-            attack, defence, max_hit = self._style_rolls(spec_type)
+        if isinstance(expr, (NpcRoll, Accuracy)):
+            attack, defence, max_hit = combat_nvp.npc_style_rolls(
+                self.equipment, self.session, self.npc, self.defs, _ENGINE_HIT_TYPE[spec_type])
             chance = hit_chance(attack, defence)
+            if isinstance(expr, Accuracy):
+                branch = expr.on if random.random() < chance else expr.miss
+                damage, detail = self._evaluate_damage(branch, spec_type)
+                return damage, f"acc(p={chance:.3f}) {detail}"
             damage = roll_npc_damage(self.npc, self.st, self.tick, chance, max_hit)
             return damage, f"atk={attack} def={defence} p={chance:.3f} baseMax={max_hit}"
         if isinstance(expr, Fixed):
@@ -313,12 +273,6 @@ class EffectInterpreter:
         if isinstance(expr, Roll):
             return random.randint(expr.low, expr.high), \
                 f"roll({expr.low},{expr.high})"
-        if isinstance(expr, Accuracy):
-            atk, deff, _ = self._style_rolls(spec_type)
-            p = hit_chance(atk, deff)
-            branch = expr.on if random.random() < p else expr.miss
-            damage, sub = self._evaluate_damage(branch, spec_type)
-            return damage, f"acc(p={p:.3f}) {sub}"
         if isinstance(expr, PercentOfTargetHp):
             return int(self.session.hp * expr.fraction), "pct_hp"
         if isinstance(expr, Min):

@@ -1,4 +1,4 @@
-"""Boss projectile output and attack suppression."""
+"""NPC projectile output and attack suppression."""
 
 __all__ = [
     "PROJANIM_BY_ID",
@@ -17,8 +17,6 @@ from engine.game.proj_types import (
 
 
 def npc_bounds_distance(npc, px, pz):
-    """Chebyshev distance to the nearest tile of the NPC footprint —
-    verbatim the legacy _npc_swing_projectile flight-distance input."""
     size = npc.size
     nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
     nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
@@ -26,7 +24,6 @@ def npc_bounds_distance(npc, px, pz):
 
 
 def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
-    """Send a projectile and return its flight end cycle."""
     if source_tile is None:
         src_index, src_x, src_z = npc.index + 1, npc.cur_x, npc.cur_z
         dist = npc_bounds_distance(npc, session.cur_x, session.cur_z)

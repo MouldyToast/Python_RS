@@ -29,6 +29,14 @@ falls from 79 to 68 HP. The caster reaches 7 HP instead of 8.
 All four tiers give the same result at 99 Magic. Equipping the sceptre
 only after casting correctly gives 7 HP.
 
+For a server reproduction, send Blood Rush through `OPNPCT` against
+a Battle mage (1610) or an Aviansie (3174). With the same 11 damage,
+check the caster at impact, before the NPC retaliates. Both reproduce
+the 7 HP result with the sceptre. Keep healing in the spell callback.
+Ordinary attacks and scripted `NpcRoll` and `Accuracy` effects use
+[combat_nvp.npc_style_rolls](api/combat/combat_scripts/combat_nvp.py)
+for the counterattack.
+
 1. Compare pinned `AncientSpells.hitTarget`, `AncientSpellEffects.applyBlood`
    and `AncientSpellEffectsTest` with
    [AncientSpellAttack._cast_effect](content/skills/magic/ancient_spells.py).
@@ -48,7 +56,7 @@ splash, accurate zero, HP cap, lethal hits, stale targets and logout.
 Check area casts pay once, XP, HP output and the other Ancient effects.
 
 ```bash
-python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options
+python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options tests.test_cycle_npc_combat
 ```
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
