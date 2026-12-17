@@ -8,8 +8,9 @@ from api.bosses.runtime.boss_fx import (
 )
 from api.bosses.spec.damage_expr import Fixed
 from api.bosses.spec.effect import Hit, Projectile
-from api.combat.combat_commons import (
-    HitType, IncomingHit, combat_effects, dragonfire_protection,
+from api.combat.combat_commons import HitType, IncomingHit, combat_effects
+from api.combat.combat_commons.dragonfire_protection import (
+    ANTIFIRE_SHIELDS, antifire_level, wearing_any,
 )
 from api.combat.combat_scripts.combat_nvp import _npc_chase_step
 from api.instances.instance_manager import get_instance_manager
@@ -22,6 +23,7 @@ from api.player_output.ui_api import mes
 from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import proj_end_time, proj_hit_delay
 
+VORKATH_SHIELDS = ANTIFIRE_SHIELDS | {8282, 11710}
 ACID_POOL = 32000
 ACID_POOL_SHAPE = 10
 ZOMBIFIED_SPAWN = 8062
@@ -286,15 +288,9 @@ def dragon_breath(
     effect, spotanim, impact, hit_sound, caps, on_land=None, *, travel=BREATH_TRAVEL,
 ):
     player = effect.session
-    protection = dragonfire_protection
-    # Four units per full protection tier: shield 3, antifire 2,
-    # super antifire 4. Strong breath ignores Protect from Magic.
-    tier = 3 if protection._wearing_any(
-        player, protection.ANTIFIRE_SHIELDS | {8282, 11710}) else 0
-    if player.varps.get_varbit(protection.VARBIT_SUPER_ANTIFIRE_POTION):
-        tier += 4
-    elif player.varps.get_varbit(protection.VARBIT_ANTIFIRE_POTION):
-        tier += 2
+    tier = 2 * antifire_level(player)
+    if wearing_any(player, VORKATH_SHIELDS):
+        tier += 3
     damage = random.randint(0, caps.get(tier, 0))
     effect.run(Projectile(
         spotanim=spotanim, travel=travel, impact=impact,

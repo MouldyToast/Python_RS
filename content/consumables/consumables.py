@@ -41,6 +41,10 @@ KARAMBWAN_DELAY = 2
 
 VARBIT_ANTIFIRE = refs.varbits.antifire_potion
 VARBIT_SUPER_ANTIFIRE = refs.varbits.super_antifire_potion
+ANTIFIRE_COUNTDOWNS = {
+    VARBIT_ANTIFIRE: (30, "antifire"),
+    VARBIT_SUPER_ANTIFIRE: (20, "super antifire"),
+}
 VARBIT_STAMINA = refs.varbits.stamina_active
 STAMINA_DURATION = 200
 
@@ -283,18 +287,24 @@ def _fx_relicym(session, tick):
                  f"absent, no effect")
 
 
-def _fx_antifire(ticks):
-    def fx(session, tick):
-        session.antifire_until = tick + ticks
-        session.varps.set_varbit(VARBIT_ANTIFIRE, ticks // 30)
-    return fx
+def _apply_antifire(varbit, duration, session, tick):
+    session.antifire_deadlines[varbit] = tick + duration
+    _update_antifire(session, varbit, duration)
 
 
-def _fx_super_antifire(ticks):
-    def fx(session, tick):
-        session.super_antifire_until = tick + ticks
-        session.varps.set_varbit(VARBIT_SUPER_ANTIFIRE, ticks // 20)
-    return fx
+def _update_antifire(session, varbit, remaining):
+    interval, name = ANTIFIRE_COUNTDOWNS[varbit]
+    session.varps.set_varbit(varbit, math.ceil(max(0, remaining) / interval))
+    if remaining <= 0:
+        session.antifire_deadlines[varbit] = 0
+        mes(session, f"Your {name} potion has expired.")
+
+
+def _reset_potion_timers(session, **_):
+    _clear_stamina(session)
+    session.antifire_deadlines = dict.fromkeys(ANTIFIRE_COUNTDOWNS, 0)
+    for varbit in ANTIFIRE_COUNTDOWNS:
+        session.varps.set_varbit(varbit, 0)
 
 
 def apply_stamina(session, tick):
@@ -302,7 +312,7 @@ def apply_stamina(session, tick):
     session.varps.set_varbit(VARBIT_STAMINA, 1)
 
 
-def _clear_stamina(session, **_):
+def _clear_stamina(session):
     session.stamina_until = 0
     session.varps.set_varbit(VARBIT_STAMINA, 0)
 
@@ -391,10 +401,10 @@ EFFECTS = {
     "ext_anti_venom": _fx_anti_venom(1770, 630),
     "sanfew": _fx_sanfew,
     "relicym": _fx_relicym,
-    "antifire_600": _fx_antifire(600),
-    "antifire_1200": _fx_antifire(1200),
-    "super_antifire_300": _fx_super_antifire(300),
-    "super_antifire_600": _fx_super_antifire(600),
+    "antifire_600": partial(_apply_antifire, VARBIT_ANTIFIRE, 600),
+    "antifire_1200": partial(_apply_antifire, VARBIT_ANTIFIRE, 1200),
+    "super_antifire_300": partial(_apply_antifire, VARBIT_SUPER_ANTIFIRE, 300),
+    "super_antifire_600": partial(_apply_antifire, VARBIT_SUPER_ANTIFIRE, 600),
     "stamina": _fx_stamina,
     "guthix_rest": _fx_guthix_rest,
     "toa_tears": _fx_toa_tears,
@@ -442,7 +452,7 @@ class ConsumablesPlugin(PluginScript):
             for doses_left, obj_id in enumerate(potion.ids):
                 register(obj_id, partial(self._drink, potion, doses_left))
 
-        bus.subscribe_unbound("session_engine_login", _clear_stamina)
+        bus.subscribe_unbound("session_engine_login", _reset_potion_timers)
         bus.subscribe_unbound("player_tick", self._tick)
         logger.info(f"consumables: {len(FOODS)} foods, "
                     f"{len(INEDIBLE_FOODS)} inedible, {len(POTIONS)} "
@@ -593,26 +603,9 @@ class ConsumablesPlugin(PluginScript):
         if session is None or getattr(session, "stats", None) is None:
             return
 
-        antifire_until = getattr(session, "antifire_until", 0)
-        if antifire_until:
-            remaining = antifire_until - tick
-            if remaining <= 0:
-                session.antifire_until = 0
-                session.varps.set_varbit(VARBIT_ANTIFIRE, 0)
-                mes(session, "Your antifire potion has expired.")
-            else:
-                session.varps.set_varbit(
-                    VARBIT_ANTIFIRE, (remaining + 29) // 30)
-        super_antifire_until = getattr(session, "super_antifire_until", 0)
-        if super_antifire_until:
-            remaining = super_antifire_until - tick
-            if remaining <= 0:
-                session.super_antifire_until = 0
-                session.varps.set_varbit(VARBIT_SUPER_ANTIFIRE, 0)
-                mes(session, "Your super antifire potion has expired.")
-            else:
-                session.varps.set_varbit(
-                    VARBIT_SUPER_ANTIFIRE, (remaining + 19) // 20)
+        for varbit, deadline in session.antifire_deadlines.items():
+            if deadline:
+                _update_antifire(session, varbit, deadline - tick)
 
         if session.stamina_until and tick >= session.stamina_until:
             _clear_stamina(session)

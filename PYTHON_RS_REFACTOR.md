@@ -8,8 +8,8 @@ or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
-boost decay, run energy and stamina are complete. Next, consolidate
-ordinary and super antifire countdowns and verify protection on login.
+boost decay, run energy, stamina and antifire are complete. Next, consolidate
+how consumables cure poison and venom and grant temporary immunity.
 
 ## Scope and references
 
@@ -516,19 +516,61 @@ Python and JavaScript regressions passed without skips, including live
 login. Run bank tests with `python -m unittest discover -s tests -p
 'test_bank*.py'` to resolve their shared fixture. No manual client run.
 
-### Next task · Ordinary and super antifire countdowns
+### Complete · Ordinary and super antifire countdowns
 
-1. Trace Drink for 2452, 11951, 21978 and 22209 through the existing
-   consumable effects, [dragonfire protection](api/combat/combat_commons/dragonfire_protection.py)
-   and [Vorkath](content/bosses/vorkath/mechanics.py). Compare pinned
-   `PotionEffectService` application, refresh, logout and login.
-2. Consolidate duplicate application and expiry logic in consumables.
-   Preserve both deadlines, ordinary 30-tick and super 20-tick units,
-   messages and the existing protection rules. Check whether saved
-   varbits 3981 and 6101 can grant protection without a live timer.
-3. Test refresh, overlapping timers, expiry order, combat damage caps
-   and relogging with other bits in varp 277 intact. Verify native and
-   browser updates. Keep unrelated combat and potion effects separate.
+- [Consumables](content/consumables/consumables.py) handles all doses of
+  2452, 11951, 21978 and 22209 through one application and countdown
+  calculation. Ordinary doses last 600 or 1200 ticks, super doses 300 or
+  600. Drink replaces only the matching deadline before the player tick,
+  even on the expiry tick. Remaining ticks round up in units of 30 for
+  varbit 3981 and 20 for 6101. Simultaneous expiry sends the ordinary
+  message first, once each. Removed the two factories and parallel tick
+  branches.
+- [Dragonfire protection](api/combat/combat_commons/dragonfire_protection.py)
+  and [Vorkath](content/bosses/vorkath/mechanics.py) share the potion
+  level and equipment check. Super takes precedence. The ordinary effect
+  can outlast it. Vorkath keeps its additional shields and breath tables.
+  Removed duplicate varbit IDs, the forwarding reader and obsolete
+  revision and gameplay notes.
+- Compared OpenRune `bdf9e551` in `ConsumePotionScript`, `PotionEffectData`,
+  `PotionEffectService`, `PotionEffectTimerScript`, `DragonfireProtection`
+  and `EffectInterpreter`. OpenRune saves remaining ticks and restores
+  them or clears the fields when absent. Python_RS saves varps without
+  the deadlines. Restoring those fields alone gave indefinite protection.
+  As with stamina, `session_engine_login` now clears them silently after
+  loading the save. No JSON change, new warnings or buff bar.
+- Checked revision 243 definitions and cache 2796 for all dose variants
+  and varp 277 bits 0–5 and 15–20. Compared
+  [TSPS 3784234a](https://github.com/RSPSApp/tsps/tree/3784234ae8d0728e4fcee4729b5762e4baa270ba)
+  `WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+  `inboundWorld` and `TimersOverlay`. TSPS uses custom seconds and type
+  varps for its overlay. Python_RS sends the changed native varp through
+  the browser bridge to the CS2 variable manager.
+
+**Verification.** Reproduced stale protection with all four potions.
+Native IF_BUTTONX tests cover inventory 149:0 option 2, packet changes,
+overlap, refresh, expiry, combat, player isolation and JSON reload.
+Simulated each dose through every tick. Compared damage caps with the
+starting code and ran King Black Dragon and Vorkath abilities through
+the effect interpreter with controlled rolls and projectile transport.
+Automated Chromium against the running servers clicked all four potions,
+observed both counters decrement and refresh, then saw one message each
+with test deadlines advanced near expiry. Drinking again and reconnecting
+cleared both fields while preserving bit 8. Python and JavaScript
+regressions passed without skips. No manual client run.
+
+### Next task · Poison and venom immunity from consumables
+
+1. Trace Drink for antipoison, antidotes, anti-venoms, Sanfew serum and
+   Ambrosia through [consumables](content/consumables/consumables.py)
+   and [player poison](api/mechanics/toxins/player_poison.py). Check
+   related cure and weakening callers and compare pinned OpenRune.
+2. Consolidate repeated immunity writes in the existing owner. Preserve
+   distinct cure, venom reduction and immunity rules, durations and gates.
+   Check how attacks use the current tick and what survives logout.
+3. Verify successful and rejected doses, repeat dosing, infection before
+   and at expiry, independent players, JSON reload and native and browser
+   feedback. Keep unrelated potion and combat effects separate.
 
 ## Remaining order
 

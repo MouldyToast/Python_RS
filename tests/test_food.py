@@ -7,15 +7,18 @@ from unittest.mock import Mock, patch
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.account.saver.account_saving_service import AccountSavingService
+from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
 from api.combat.combat_commons.types import CombatState
 from api.parsers.entity_defs import EntityDefs
 from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
 from content.skills.construction.rooms.superior_garden import _pool_drink
 from config import DATA_DIR
+from content.bosses.vorkath.mechanics import dragon_breath
+from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
 from content.consumables.consumables import GATES
 from content.items.skillcapes import SkillcapePlugin
 from engine.events.event_bus import EventBus, PluginScan
-from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -37,7 +40,10 @@ class FoodTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("engine.game.inv._STACKABLE", self.stackable))
         self.store = VarbitStore()
-        self.store.defs.update({25: (1575, 22, 22), 3981: (277, 0, 5)})
+        self.store.defs.update({
+            25: (1575, 22, 22), 3981: (277, 0, 5),
+            6101: (277, 15, 20), 4116: (83, 12, 12),
+        })
         bus = EventBus()
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
         self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
@@ -55,6 +61,7 @@ class FoodTests(unittest.TestCase):
         )
         player.varps = PlayerVarps(self.store)
         player.combat = CombatState()
+        get_inv(player, INV_WORN)
         player.hp, player.max_hp = 20, 60
         player.stats = init_stats()
         player.run_energy = 50
@@ -145,16 +152,90 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.stats[STAT_ATTACK][0], 69)
         self.assertEqual(player.boost_restore_clock, 75)
 
-    def test_silk_heals_before_expiry_and_antifire_expires_once(self):
+    def test_silk_heals_before_expiry(self):
         player = self.player
-        player.silk_until = player.antifire_until = 101
+        player.silk_until = 101
         for tick in (100, 101, 102):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
-        self.assertEqual((player.hp, player.silk_until, player.antifire_until), (21, 0, 0))
+        self.assertEqual((player.hp, player.silk_until), (21, 0))
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
             player_codecs.update_stat(STAT_HITPOINTS, 21, 1154),
+        ])
+
+    def test_antifire_countdowns_overlap_and_super_expires_first(self):
+        player = self.player
+        self.inv[3:5] = [(2452, 1), (21978, 1)]
+        self.assertEqual(self.click((3, 2452))[-1], encode_varp(277, 20, "")[:2])
+        self.server.tick = 103
+        self.assertEqual(self.click((4, 21978))[-1], encode_varp(277, 20 | 15 << 15, "")[:2])
+        self.assertEqual(self.inv[3:5], [(2454, 1), (21981, 1)])
+        player.packet_writer.reset_mock()
+        previous = player.varps.get_varp(277)
+        for tick, ordinary, super_units, cap in (
+            (122, 20, 15, 0), (123, 20, 14, 0), (129, 20, 14, 0), (130, 19, 14, 0),
+            (402, 10, 1, 0), (403, 10, 0, 50), (699, 1, 0, 50), (700, 0, 0, 65),
+            (701, 0, 0, 65),
+        ):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            value = ordinary | super_units << 15
+            expected = [] if previous == value else [encode_varp(277, value, "")]
+            self.assertEqual(player.varps.flush_changed(), expected, tick)
+            self.assertEqual(resolve_max_hit(player, CHROMATIC, 65), cap, tick)
+            previous = value
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            social_codecs.game_message("Your super antifire potion has expired."),
             social_codecs.game_message("Your antifire potion has expired."),
         ])
+
+    def test_antifire_refresh_on_expiry_replaces_deadlines_and_preserves_message_order(self):
+        player = self.player
+        self.inv[3:7] = [(22209, 1), (11951, 1), (2452, 1), (21978, 1)]
+        self.click((3, 22209))
+        self.server.tick = 103
+        self.click((4, 11951))
+        self.assertEqual(player.varps.get_varp(277), 40 | 30 << 15)
+        self.server.tick = 400
+        self.click((5, 2452))
+        self.server.tick = 700
+        self.click((6, 21978))
+        player.packet_writer.reset_mock()
+        for tick, value in ((700, 10 | 15 << 15), (999, 1 | 1 << 15), (1000, 0), (1303, 0)):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            self.assertEqual(player.varps.get_varp(277), value, tick)
+        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+            social_codecs.game_message("Your antifire potion has expired."),
+            social_codecs.game_message("Your super antifire potion has expired."),
+        ])
+
+    def test_antifire_caps_with_shields_prayer_and_vorkath_breath(self):
+        player = self.player
+        effect = SimpleNamespace(session=player, run=Mock())
+
+        def check_caps(chromatic, metal, ice, regular, special):
+            for kind, cap in ((CHROMATIC, chromatic), (METAL, metal), (WYVERN_ICE, ice)):
+                self.assertEqual(resolve_max_hit(player, kind, 65), cap, kind)
+            with patch("random.randint", side_effect=lambda low, high: high):
+                for caps, cap in ((REGULAR_BREATH_CAPS, regular), (SPECIAL_BREATH_CAPS, special)):
+                    dragon_breath(effect, 393, 157, 156, caps)
+                    self.assertEqual(effect.run.call_args.args[0].hit.damage.value, cap)
+
+        check_caps(65, 65, 65, 70, 72)
+        player.varps.set_varbit(4116, 1)
+        check_caps(10, 65, 20, 70, 72)
+        self.inv[3:5] = [(2452, 1), (21978, 1)]
+        self.click((3, 2452))
+        check_caps(0, 50, 20, 40, 35)
+        player.varps.set_varbit(4116, 0)
+        player.worn[5] = (1540, 1)
+        check_caps(0, 0, 65, 10, 0)
+        self.server.tick = 103
+        self.click((4, 21978))
+        check_caps(0, 0, 65, 0, 0)
+        player.worn[5] = (2890, 1)
+        check_caps(0, 0, 10, 15, 10)
+        self.server.bus.publish_unbound("player_tick", session=player, tick=700)
+        player.worn[5] = (8282, 1)
+        check_caps(65, 65, 65, 20, 15)
 
     def test_salt_expiry_follows_passive_decay_and_preempts_reapplication(self):
         player = self.player
@@ -437,15 +518,22 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(self.player.run_energy, 50)
             self.assertIsNone(self.player.player_info_state.pending_seq)
 
-    def test_logout_during_stamina_preserves_other_bits_and_other_players(self):
+    def test_logout_during_stamina_and_antifire_preserves_other_bits_and_other_players(self):
         player = self.player
         other = self.new_player("second", 2)
         player.varps.set_varp(1575, 17)
-        self.inv[3] = (12625, 1)
-        self.click((3, 12625))
+        player.varps.set_varp(277, 256)
+        for item in (12625, 11951, 22209):
+            self.inv[3] = (item, 1)
+            self.click((3, item))
+            self.server.tick += 3
+        self.assertEqual(player.varps.get_varp(277), 256 | 40 | 30 << 15)
+        self.assertEqual(resolve_max_hit(player, CHROMATIC, 65), 0)
         self.server.tick = 150
-        _get_inv(other)[3] = (12625, 1)
-        self.send_inputs(other, client_encoders.if_buttonx(149 << 16, 2, 3, 12625))
+        for item in (12625, 2452):
+            _get_inv(other)[3] = (item, 1)
+            self.send_inputs(other, client_encoders.if_buttonx(149 << 16, 2, 3, item))
+            self.server.tick += 3
         players = {1: player, 2: other}
         repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
         logout = PlayerLogoutProcess(players, Mock(), AccountSavingService(repo), self.server.bus)
@@ -457,10 +545,16 @@ class FoodTests(unittest.TestCase):
         self.server.bus.publish_unbound("player_tick", session=restored, tick=300)
         self.server.bus.publish_unbound("player_tick", session=other, tick=300)
         self.assertEqual(restored.varps.get_varp(1575), 17)
-        self.assertEqual(restored.varps.flush_changed(), [encode_varp(1575, 17, "")])
+        self.assertEqual(restored.varps.get_varp(277), 256)
+        self.assertEqual(resolve_max_hit(restored, CHROMATIC, 65), 65)
+        self.assertCountEqual(restored.varps.flush_changed(), [
+            encode_varp(1575, 17, ""), encode_varp(277, 256, ""),
+        ])
         restored.packet_writer.send_raw.assert_not_called()
         self.assertEqual(other.stamina_until, 350)
         self.assertEqual(other.varps.get_varbit(25), 1)
+        self.assertEqual(other.varps.get_varbit(3981), 16)
+        self.assertEqual(resolve_max_hit(other, CHROMATIC, 65), 50)
 
     def test_energy_potion_changes_only_the_clicked_dose_before_feedback(self):
         self.inv[0], self.inv[3] = (3012, 1), (3008, 1)
