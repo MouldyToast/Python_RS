@@ -1,28 +1,14 @@
 """Revision-243 bank worn panel and shared deposit-box equipment entry points."""
-from pathlib import Path
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 
-from api.bank import bank_storage, bank_transactions
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.bank import bank_transactions
 from api.config import refs
-from api.inv_plugin.combat_equipment_ops import EquipCtx, equipment_bonus_texts
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import InterfaceState
-from api.player_output.output import _flush_varps
-from api.script import script_dsl
+from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts
 from content.interfaces.bank import bank, deposit_box
-from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
-from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.process.player_input_process import PlayerInputProcess
 from net.interface_output import set_text
 from net.social_codecs import game_message
+from tests.bank_fixture import BankEquipmentFixture
 
 SWORD = (1323, 1)
 OTHER_SWORD = (1277, 1)
@@ -34,61 +20,7 @@ QUIVER = (12, 119)
 BULK = (12, 49)
 
 
-class BankEquipmentFixture:
-    """Revision-243 real input/output fixture shared with bankside tests."""
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        cls.loader = DumpsLoader(root).load()
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.defs = SimpleNamespace(objs=objs, objs_by_sym={
-            obj.sym_name: obj for obj in objs.values() if obj.sym_name},
-            get_examine=lambda kind, obj: f"Examine {obj}")
-        cls.store = VarbitStore()
-        cls.store.load_names(root)
-        by_name = {name: id for id, name in cls.store.varp_names.items()}
-        for id, definition in _parse_config_dump(root / "config/dump.varbit").items():
-            raw = definition.raw
-            if raw.get("basevar") in by_name and "startbit" in raw and "endbit" in raw:
-                cls.store.defs[id] = (by_name[raw["basevar"]], int(raw["startbit"]),
-                                      int(raw["endbit"]))
-
-    def setUp(self):
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.loader, None)
-        self.bus = EventBus()
-        self.server = SimpleNamespace(entity_defs=self.defs, bus=self.bus)
-        self.ctx = EquipCtx(EquipmentDefs(self.defs), self.server, None, None, None)
-        self.server.combat_system = SimpleNamespace(equip_ctx=self.ctx)
-        self.changes = []
-        self.bus.subscribe_unbound("wearpos_change", lambda **_: self.changes.append("changed"))
-        bank.BankOpenScript().startup(self.bus, self.server)
-        self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
-        self.player = Player(username="BankWornTester", varps=PlayerVarps(self.store))
-        self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
-        self.player.current_toplevel = 161
-        self.player.player_info_state = SimpleNamespace()
-        self.output = []
-        self.player.packet_writer = Mock()
-        self.player.packet_writer.send_raw.side_effect = (
-            lambda prot, payload, context: self.output.append((prot, bytes(payload))) or b"")
-        self.player.writer = Mock()
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
-
-    def open(self):
-        bank.open_bank(self.player, self.server)
-        _flush_varps(self.player)
-
-    def click(self, component, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (component[0] << 16) | component[1]))
-        PlayerInputProcess._handle_if_button(self.input, self.player, *component, op, sub)
-
-
-class BankWornTests(BankEquipmentFixture, unittest.TestCase):
+class BankWornTests(BankEquipmentFixture):
     def bonus_packet(self):
         # Retain the existing source-to-destination mapping, including
         # the equipment interface's historical range/magic defence mapping.

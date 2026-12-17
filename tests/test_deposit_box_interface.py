@@ -1,63 +1,21 @@
 """Revision-243 deposit-box handlers through the normal event-bus entry points."""
 
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import call, patch
 
 from api.bank import bank_storage, bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent
-from api.script import script_dsl
-from content.interfaces.bank import bank, bank_item_ops, bank_side_ops, bank_controls, bank_reorder, bank_worn, deposit_box, slot_locks
+from content.interfaces.bank import bank, bank_controls, bank_reorder, bank_worn, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
-from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.bank_fixture import BankEventTestCase
 
 SHARK, NOTE, COINS, SWORD = 385, 386, 995, 1323
 
 
-class DepositBoxInterfaceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(objs=objs, objs_by_sym={
-                obj.sym_name: obj for obj in objs.values() if obj.sym_name}),
-            combat_system=SimpleNamespace(equip_ctx=object()),
-        )
-        cls.dumps_loader = DumpsLoader(root).load()
-
+class DepositBoxInterfaceTests(BankEventTestCase):
     def setUp(self):
-        store = VarbitStore()
-        parents = (867, 1052, 1053, 1793, 3750)
-        for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
-            start = 13 if tab % 2 == 0 else 0
-            store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
-        store.defs[deposit_box.VARBIT_BOX_MODE] = (867, 28, 31)
-        store.defs[bank_controls.VARBIT_REQUESTED_QUANTITY] = (304, 1, 31)
-        store.defs[bank_controls.VARBIT_INSERT_MODE] = (304, 0, 0)
-        store.defs[bank_transactions.VARBIT_LOCKS_IGNORE] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 30, 30)
-        store.defs[slot_locks.VARBIT_LOCKS_SHOWOP] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 31, 31)
-        store.defs[deposit_box.COMP_BOX_SETTING_TOGGLES[deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE]] = (3750, 24, 24)
-        self.player = Player(username="Depositor", varps=PlayerVarps(store))
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
-        self.equip_ctx = self.server.combat_system.equip_ctx
-        self.effects = Mock()
-        self.enterContext(patch.multiple(
-            bank_item_ops, inv_send=self.effects.send, mes=self.effects.message,
-        ))
-        self.enterContext(patch.multiple(
-            bank_side_ops, refresh_side_ops=self.effects.refresh, inv_send=self.effects.send,
-        ))
+        super().setUp()
         self.enterContext(patch.multiple(
             bank_worn, inv_send=self.effects.send, mes=self.effects.message,
             send_bonuses=self.effects.bonuses,
@@ -67,18 +25,9 @@ class DepositBoxInterfaceTests(unittest.TestCase):
             deposit_box, inv_send=self.effects.send, if_open_main_modal=self.effects.open,
             if_set_events=self.effects.grant, count_dialog=self.effects.dialog,
         ))
-        self.enterContext(patch.multiple(
-            slot_locks, if_open_overlay=self.effects.overlay, run_client_script=self.effects.script,
-            if_set_events=self.effects.grant, if_close_sub=self.effects.close,
-        ))
-        self.enterContext(patch.object(bank_controls, "mes", self.effects.message))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.after_equipment_change", self.effects.equipment))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.handle_worn_click", self.effects.worn_click))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.equip_from_inv", self.effects.equip))
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.dumps_loader, None)
-        self.bus = EventBus()
         bank.BankOpenScript().startup(self.bus, self.server)
 
     def click(self, child, **kwargs):

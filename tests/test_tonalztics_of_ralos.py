@@ -1,25 +1,17 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState
 from api.combat.combat_scripts.combat_pvn import swing_ranged
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.hit.npc_hit_processor import apply_pending_hits
-from api.parsers.entity_defs import _parse_config_dump
 from content.combat.spec_attacks import try_spec_attack
 from content.items import tonalztics_of_ralos as ralos
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.game.item import item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class TonalzticsTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class TonalzticsTest(WeaponTestCase):
     def setUp(self):
         self.player = SimpleNamespace(
             username="archer", player_index=0, cur_x=3200, cur_z=3200,

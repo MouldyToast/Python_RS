@@ -2,29 +2,22 @@
 
 from contextlib import ExitStack
 from inspect import getmodule
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_manager import special_attack_manager as manager
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.special_attack_registry import get_spec, standalone_registry
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import (
     STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_STRENGTH, xp_for_level,
 )
 from content.combat import spec_attacks as dispatcher
 from engine.game.npc_world import Npc, npc_effective_level
+from tests.fixtures import WeaponTestCase
 
 
-class WeaponSpecialDispatchTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class WeaponSpecialDispatchTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 0, 300: 1000, 301: 1}
         self.player = SimpleNamespace(

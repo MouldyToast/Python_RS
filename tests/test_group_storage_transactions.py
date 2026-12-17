@@ -1,13 +1,10 @@
 """Regression coverage through the group-storage interface's original entry points."""
 
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
 from api.bank import bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
@@ -18,23 +15,17 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.fixtures import item_definitions, loaded_dumps
 
 SHARK, NOTE, COINS = 385, 386, 995
 FULL = 0x7fffffff
 
 
 class GroupStorageTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        objs = _parse_config_dump(dump)
-        cls.dumps_loader = DumpsLoader(dump.parents[1]).load()
-        cls.server = SimpleNamespace(combat_system=SimpleNamespace(equip_ctx=object()),
-                                     entity_defs=SimpleNamespace(
-            objs=objs, objs_by_sym={obj.sym_name: obj for obj in objs.values() if obj.sym_name},
-        ))
-
     def setUp(self):
+        self.server = SimpleNamespace(entity_defs=item_definitions())
+        self.server.combat_system = SimpleNamespace(equip_ctx=object())
+        self.dumps_loader = loaded_dumps()
         store = VarbitStore()
         store.defs[bank_transactions.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
         store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)

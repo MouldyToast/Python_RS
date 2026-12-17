@@ -72,18 +72,19 @@ class LocTransitionTests(unittest.TestCase):
         door.assert_called_once()
         self.assertIs(door.call_args.kwargs["session"], session)
 
-    def test_reviewed_portal_uses_its_tsps_landing(self):
-        session, move = self._click(6481, 3233, 2888)
-        move.assert_called_once_with(session, 3233, 9312, 0)
+    def test_recorded_portal_and_lever_landings(self):
+        for name, source, destination in (
+            ("portal", (6481, 3233, 2888), (3233, 9312, 0)),
+            ("lever", (1814, 2561, 3311), (3154, 3924, 0)),
+        ):
+            with self.subTest(name=name):
+                session, move = self._click(*source)
+                move.assert_called_once_with(session, *destination)
 
     def test_tsps_landing_wins_at_the_exact_placement(self):
         session, move = self._click(2, 2622, 3392)
         move.assert_called_once_with(session, 2620, 9797, 0)
         self.assertIsNone(self.catalog.entry_for({"id": 2, "x": 2622, "z": 3392}, 1, 1))
-
-    def test_lever_uses_the_same_catalog(self):
-        session, move = self._click(1814, 2561, 3311)
-        move.assert_called_once_with(session, 3154, 3924, 0)
 
     def test_authored_op_is_registered_without_a_dump_label(self):
         self.assertTrue(self.bus.contains("loc_transition_op1", 12743))

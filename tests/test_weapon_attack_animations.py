@@ -1,6 +1,5 @@
-from pathlib import Path
+from copy import copy
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
@@ -16,21 +15,16 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.combat.combat_manager.special_attack_manager import _ranged_setup
 from content.combat.spec_attacks import try_spec_attack
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
-from api.parsers.entity_defs import _parse_config_dump
 from api.player.worn.equipment_checks import is_crystal_bow
 from api.stats.stats import STAT_RANGED
 from engine.game.ground_obj import GroundObjRegistry
 from content.items.blade_of_saeldor import BLADE
 from content.items.bow_of_faerdhinen import BOW
 from engine.game.item import item_meta, item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class WeaponAttackAnimationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class WeaponAttackAnimationTests(WeaponTestCase):
     def test_colossal_blade_gets_shared_two_handed_weapon_styles(self):
         self.assertEqual(self.equipment.weapon_fx(27021).category, "TwoHandedSword")
         for child, attack_type, sequence in ((0, "slash", 407), (2, "crush", 406), (3, "slash", 407)):
@@ -777,8 +771,9 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                         _player_attack_mode(self.equipment, {}, session, CombatState()),
                         ("ranged", distance),
                     )
-        with patch.object(self.equipment.defs.objs[9185], "param_int", return_value=0):
-            equipment = EquipmentDefs(self.equipment.defs)
+        crossbow = copy(self.equipment.defs.objs[9185])
+        with patch.object(crossbow, "param_int", return_value=0):
+            equipment = EquipmentDefs(SimpleNamespace(objs={9185: crossbow}))
             self.assertEqual(equipment.weapon_fx(9185).attack_range, 7)
 
     def test_ranged_formulas_use_the_resolved_style(self):

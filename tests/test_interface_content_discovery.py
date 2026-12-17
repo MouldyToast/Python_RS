@@ -1,12 +1,10 @@
 """Verify the main interface plugins are still discovered and wired after moving."""
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
-from api.parsers.dumps_loader import DumpsLoader
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
@@ -19,13 +17,13 @@ from content.interfaces.tournament_supplies import tournament_supplies
 from engine.events.event_bus import EventBus, load_plugins
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
+from tests.fixtures import loaded_dumps
 
 
 class InterfaceContentDiscoveryTest(unittest.TestCase):
     def test_interface_plugins_register_their_handlers(self):
-        dumps_path = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
         server = SimpleNamespace(
-            dumps_loader=DumpsLoader(dumps_path).load(),
+            dumps_loader=loaded_dumps(),
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
                 equipment=object(), equip_ctx=object(), npc_combat=object(),

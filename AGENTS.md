@@ -128,6 +128,17 @@ decoding, movement and actor state. For visual changes, verify the affected
 scene in game or with the relevant local profiler when available. Record the
 reproduction and what was observed.
 
+During iteration, run the affected cases. For final verification, group the
+affected modules and shared-path regressions in one `python -m unittest`
+invocation. A passing broader run on the same code already covers its
+subsets. For broad changes, use `python -m unittest discover -s tests -t .`
+and `node --test tests/*.mjs`. Report skipped and unavailable checks.
+
+Reuse parsed definitions from `tests.fixtures` and banking setup from
+`tests.bank_fixture`. Treat shared data as read-only. Copy any definition
+you need to change and give each case fresh player, inventory and world
+state. Use named subtests for the same behaviour with different inputs.
+
 Use the manual `WebGL visible draw` GitHub Actions workflow when the user asks
 for it or when the change needs a repeatable CI capture or benchmark that local
 verification cannot provide. Select the scenario for the changed path and link

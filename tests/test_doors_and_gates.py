@@ -5,16 +5,13 @@ from collections import deque
 from copy import deepcopy
 from hashlib import sha256
 import json
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from api.cache.cache_store import CacheStore
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
 from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import EntityDefs
 from api.parsers.multiloc_builder import build_multiloc_table
 from api.script import script_dsl
 from api.stats.stats import STAT_CRAFTING
@@ -28,7 +25,6 @@ from engine.game.player_queue import process_queues
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
-from engine.map.map_loader import GameMapLoader
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.routefinder.collision_map import CollisionFlagMap
@@ -38,7 +34,7 @@ from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf, PacketReader
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
-from web.cache_transport import validate_cache
+from tests.fixtures import MapTestCase
 
 
 METAL_GATE = (Loc(1727, 2816, 3182, 0, 0, 0), Loc(1728, 2816, 3183, 0, 0, 0))
@@ -50,24 +46,15 @@ RELEASE_GATE = (Loc(60763, 3262, 3294, 0, 0, 1), Loc(60760, 3263, 3294, 0, 0, 1)
 LOCKED_DOOR = Loc(9563, 3012, 3189, 0, 0, 2)
 
 
-class DoorAndGateTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.defs = EntityDefs(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
-        cls.cache = CacheStore(TEST_CACHE) if TEST_CACHE else None
-        if cls.cache:
-            cls.addClassCleanup(cls.cache.close)
-            validate_cache(cls.cache)
-
+class DoorAndGateTests(MapTestCase):
     def setUp(self):
+        super().setUp()
         self.bus = EventBus()
         self.messages = self.enterContext(patch("api.player_output.ui_api._message"))
         self.dispatcher = InteractionDispatcher(self.defs, None, players={})
         self.dispatcher.bus = self.bus
-        self.map_loader = GameMapLoader(self.cache) if self.cache else None
-        if self.map_loader:
-            self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types())
-            self.world.loc_angles = self.map_loader.loc_angles
+        if self.cache:
+            self.dispatcher._multiloc_table = build_multiloc_table(self.world.loc_types)
         else:
             palace_locs = {
                 loc_id: {"name": self.defs.locs[loc_id].name, "models": ((15236,),),
@@ -78,14 +65,11 @@ class DoorAndGateTests(unittest.TestCase):
             }
             self.world = LocWorld(CollisionFlagMap(), palace_locs)
             self.map_loader = SimpleNamespace(collision=self.world.collision, find_path=Mock(return_value=[]))
-        self.dispatcher.loc_world = self.world
-        if self.cache:
-            self.dispatcher._multiloc_table = build_multiloc_table(self.world.loc_types)
-        else:
             self.dispatcher._multiloc_table = {
                 loc.id: ("varp", 273, {0: 44052 + index}, 44050 + index)
                 for index, loc in enumerate(AL_KHARID)
             }
+        self.dispatcher.loc_world = self.world
         self.server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
                                       dumps_loader=DumpsLoader(self.defs.path),
                                       map_loader=self.map_loader, combat_system=Mock(),

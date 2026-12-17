@@ -9,11 +9,11 @@ import unittest
 from api.combat.combat_weapon.special_attack_registry import (
     SpecialAttackRegistry, standalone_registry, get_spec, get_special_animation_overrides,
 )
-from api.parsers.entity_defs import _parse_config_dump
 from api.parsers.special_attack_definitions import SPECIAL_ATTACKS_PATH, load_special_attack_definitions
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.dragon_halberd import sweep_spotanim
 from content.combat.specials.zaryte_crossbow import EVOKE
+from tests.fixtures import item_definitions
 
 
 class SpecialAttackDefinitionsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class SpecialAttackDefinitionsTests(unittest.TestCase):
         cls.methods = tuple(cls.registry.methods.values())
         cls.definitions = load_special_attack_definitions()
         cls.data = json.loads(SPECIAL_ATTACKS_PATH.read_text(encoding="utf-8"))
-        cls.objs = _parse_config_dump(root / "data/osrs-dumps/config/dump.obj")
+        cls.objs = item_definitions().objs
         cls.symbols = {
             kind: {int(line.split("\t")[0]) for line in (root / "data/osrs-dumps/symbols" / filename).read_text(encoding="utf-8").splitlines() if line.split("\t")[0].isdigit()}
             for kind, filename in (("seq", "seq.sym"), ("spot", "graphic.sym"), ("synth", "synth.sym"))

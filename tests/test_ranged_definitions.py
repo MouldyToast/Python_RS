@@ -20,14 +20,14 @@ from api.combat.weapon_profile import (
     item_attack_animations, ranged_attack_distance, ranged_launch_profile,
     ranged_profile, uses_melee_strength,
 )
-from api.parsers.entity_defs import _parse_config_dump
+from tests.fixtures import item_definitions
 
 
 class RangedDefinitionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
-        cls.objs = _parse_config_dump(root / "data/osrs-dumps/config/dump.obj")
+        cls.objs = item_definitions().objs
         cls.registrations = json.loads(RANGED_REGISTRATIONS_PATH.read_text(encoding="utf-8"))
         cls.profiles = json.loads(WEAPON_PROFILES_PATH.read_text(encoding="utf-8"))
         cls.symbols = {

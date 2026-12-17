@@ -1,19 +1,18 @@
 """Regression coverage for bank storage, item forms and transactions."""
 
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch, call
 
 from api.bank import bank_item_forms, bank_storage, bank_transactions
 from api.mechanics.service_payment import pay_service_fee
-from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank as banking, bank_looting_bag, bank_side_ops, bank_worn, deposit_box
 from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.fixtures import item_definitions, loaded_dumps
 
 
 SHARK, NOTE, PLACEHOLDER = 385, 386, 15469
@@ -21,26 +20,10 @@ COINS = 995
 
 
 class BankStorageTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        objs = _parse_config_dump(dump)
-        cls.server = SimpleNamespace(entity_defs=SimpleNamespace(
-            objs=objs, objs_by_sym={obj.sym_name: obj for obj in objs.values() if obj.sym_name},
-        ))
-
     def setUp(self):
-        # Revision 243 dump.varbit and varp.sym: two tab sizes per parent
-        # varp, with the selected tab sharing bankcert with withdraw-notes.
+        self.server = SimpleNamespace(entity_defs=item_definitions())
         store = VarbitStore()
-        parents = (867, 1052, 1053, 1793, 3750)
-        for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
-            start = 13 if tab % 2 == 0 else 0
-            store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
-        store.defs[bank_transactions.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
-        store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
-        store.defs[bank_transactions.VARBIT_LOCKS_IGNORE] = (bank_transactions.VARP_BANK_LOCKED_SLOTS, 30, 30)
+        store.defs.update(loaded_dumps().varbit_defs)
         self.player = Player(username="Banker", varps=PlayerVarps(store))
         self.bank = get_inv(self.player, INV_BANK)
 

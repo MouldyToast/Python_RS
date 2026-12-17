@@ -1,27 +1,17 @@
 """Bank tab selection, relocation and reordering via real rev243 input dispatch."""
-from pathlib import Path
-from types import SimpleNamespace
-import unittest
-from unittest.mock import Mock, patch
 
 from api.bank import bank_storage, bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close
-from api.script import script_dsl
 from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_send
+from engine.game.inv import INV_BANK, INV_INVENTORY, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
 from net.protocol import encode_if_set_events, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full
 from net.social_codecs import game_message
+from tests.bank_fixture import BankGridTestCase
 
 COINS = (995, 17)
 SHARK = (385, 1)
@@ -36,63 +26,10 @@ SEARCH = (12, 42)
 EXT_MAIN = 1428
 
 
-class BankTabsReorderTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        cls.loader = DumpsLoader(root).load()
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(objs=objs, objs_by_sym={
-                obj.sym_name: obj for obj in objs.values() if obj.sym_name}),
-            combat_system=None,
-        )
-        cls.store = VarbitStore()
-        cls.store.load_names(root)
-        by_name = {name: id for id, name in cls.store.varp_names.items()}
-        for id, definition in _parse_config_dump(root / "config/dump.varbit").items():
-            raw = definition.raw
-            if raw.get("basevar") in by_name and "startbit" in raw and "endbit" in raw:
-                cls.store.defs[id] = (by_name[raw["basevar"]], int(raw["startbit"]),
-                                      int(raw["endbit"]))
-
+class BankTabsReorderTests(BankGridTestCase):
     def setUp(self):
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.loader, None)
-        self.bus = EventBus()
-        self.server = SimpleNamespace(**vars(self.__class__.server), bus=self.bus)
-        bank.BankOpenScript().startup(self.bus, self.server)
-        self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
-        self.player = Player(username="BankTabsTester", varps=PlayerVarps(self.store))
-        self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
-        self.player.current_toplevel = 161
-        self.output = []
-        self.player.packet_writer = Mock()
-        self.player.packet_writer.send_raw.side_effect = (
-            lambda prot, payload, context: self.output.append((prot, bytes(payload))) or b""
-        )
-        self.player.writer = Mock()
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
+        super().setUp()
         self.seed([COINS], [])
-
-    def seed(self, entries, sizes, selected=0, capacity=62):
-        self.bank[:] = entries + [None] * (self.bank.size - len(entries))
-        for tab in range(1, 10):
-            bank_storage.set_tab_size(self.player, tab, sizes[tab - 1] if tab <= len(sizes) else 0)
-        self.player.bank_capacity = capacity
-        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, selected)
-        bank.open_bank(self.player, self.server)
-        _flush_varps(self.player)
-        self.open_output = list(self.output)
-        self.output.clear()
-
-    def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
-        PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def flush(self):
         _flush_varps(self.player)

@@ -1,7 +1,6 @@
 """Data integrity and real consumers of the shared worn-equipment groups."""
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
@@ -20,19 +19,18 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 from api.combat.ranged.ranged_data import BOW_OF_FAERDHINEN_ARROWS
 from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts
-from api.parsers.entity_defs import _parse_config_dump
 from api.parsers.equipment_group_definitions import (
     EQUIPMENT_GROUPS_PATH, _parse_equipment_groups, load_equipment_groups,
 )
 from api.player.worn import equipment_checks as checks
 from content.items.tumekens_shadow import TUMEKENS_SHADOW
+from tests.fixtures import item_definitions
 
 
 class EquipmentGroupDefinitionsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.objs = _parse_config_dump(dump)
+        cls.objs = item_definitions().objs
         cls.equipment = EquipmentDefs(SimpleNamespace(objs=cls.objs))
         cls.groups = load_equipment_groups()
         cls.magic = CombatMagicAttributeCollector(cls.equipment)

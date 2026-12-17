@@ -60,8 +60,8 @@ python -m unittest -v tests.test_magic_content_discovery tests.test_protocol_inp
 
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
-Broaden regressions for shared paths. The Wizards’ Tower
-return climb error in `tests.test_climb_links` predates this task.
+Include the modules above in the [regression run](AGENTS.md#verification-and-delivery)
+for shared paths. Full discovery includes them all.
 
 ## What follows
 

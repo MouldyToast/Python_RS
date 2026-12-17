@@ -9,16 +9,15 @@ from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, resolve_bas
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
-from api.parsers.entity_defs import _parse_config_dump
 from net.player_info import PlayerInfoState
 from tools.import_tsps_weapon_stances import check_animation_coverage
+from tests.fixtures import item_definitions
 
 
 class ItemGameplayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.objs = _parse_config_dump(path)
+        cls.objs = item_definitions().objs
         cls.equipment = EquipmentDefs(SimpleNamespace(objs=cls.objs))
 
     def test_unarmed_fight_types_and_missing_interfaces(self):

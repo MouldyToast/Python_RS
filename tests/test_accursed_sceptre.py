@@ -1,28 +1,20 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.combat.spec_attacks import try_spec_attack
 from content.items import accursed_sceptre as sceptre
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.item import item_meta, item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class AccursedSceptreTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class AccursedSceptreTests(WeaponTestCase):
     def setUp(self):
         self.registry = WeaponRegistry()
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),

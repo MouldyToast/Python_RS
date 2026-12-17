@@ -36,7 +36,6 @@ from api.stats.stats import (
     init_stats, xp_for_level,
 )
 from api.config.refs import components
-from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs
 from api.parsers.sym_resolve import load_sym_names
 from api.script import script_dsl
@@ -68,13 +67,14 @@ from net import client_encoders, effect_codecs, player_codecs, script_codecs, so
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
 from net.protocol import encode_game_click, encode_inv_full, encode_varp
+from tests.fixtures import loaded_dumps
 
 
 class MagicContentDiscoveryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         path = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        dumps = DumpsLoader(path).load()
+        dumps = loaded_dumps()
         defs = EntityDefs(path).load()
         spells = MagicSpellRegistry().init(dumps, defs)
         cls.spells, cls.defs, cls.dumps = spells, defs, dumps

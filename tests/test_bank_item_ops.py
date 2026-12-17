@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from api.bank import bank_storage, bank_transactions
+from api.bank import bank_transactions
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from content.interfaces.bank import bank_item_ops
@@ -15,7 +15,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from net import script_codecs
 from net.state_codecs import encode_inv_full, encode_inv_partial
 from net.social_codecs import game_message
-from test_bank_worn import BankEquipmentFixture
+from tests.bank_fixture import BankEquipmentFixture
 
 GRID = (12, 12)
 SIDE = (15, 3)
@@ -30,7 +30,7 @@ QTY = bank_controls.VARBIT_QUANTITY_TYPE
 REQUESTED = bank_controls.VARBIT_REQUESTED_QUANTITY
 
 
-class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
+class BankItemOpsTests(BankEquipmentFixture):
     def setUp(self):
         super().setUp()
         self.server.dumps_loader = self.loader

@@ -1,26 +1,19 @@
 import json
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.account.character.character_applier import CharacterApplier
 from api.combat.combat_commons import CombatState
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, worn_bonuses
+from api.combat.combat_weapon.combat_equipment import worn_bonuses
 from api.combat.ranged.blowpipe import BlowpipeState, spend_shot
-from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
 from content.combat.spec_attacks import try_spec_attack
 from content.items.toxic_blowpipe import ToxicBlowpipePlugin
 from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, get_inv
+from tests.fixtures import WeaponTestCase
 
 
-class BlowpipeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class BlowpipeTests(WeaponTestCase):
     def test_two_copies_save_with_their_own_charge_state(self):
         player = Player()
         backpack = get_inv(player, INV_INVENTORY)

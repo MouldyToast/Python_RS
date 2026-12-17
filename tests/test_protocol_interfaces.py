@@ -19,6 +19,7 @@ from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
 from net.browser_widget_actions import BrowserWidgetActions
 from net.protocol_defs_r243 import ClientProt, ServerProt
+from tests.fixtures import loaded_dumps
 
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
@@ -116,16 +117,15 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
 
     async def test_all_settings_button_mounts_native_modal_and_applies_a_setting(self):
         from api.config.refs import varbits
-        from api.parsers.dumps_loader import DumpsLoader
         from content.interfaces.settings_plugin import SettingsPlugin
         from engine.game.varbits import PlayerVarps, VarbitStore
 
-        dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
+        dumps = loaded_dumps()
         bus = EventBus()
         game = SimpleNamespace(bus=bus, dumps_loader=dumps)
         SettingsPlugin().startup(bus, game)
         store = VarbitStore()
-        store.defs = dumps.varbit_defs
+        store.defs.update(dumps.varbit_defs)
         session = self.session
         session.username = "Settings"
         session.varps = PlayerVarps(store)
@@ -191,10 +191,9 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.packets[0][1], interface_codecs.open_sub(134, 548, 41, 0))
 
     def test_browser_settings_catalog_adds_dialogue_row_without_shifting_native_rows(self):
-        from api.parsers.dumps_loader import DumpsLoader
         from content.interfaces.settings_plugin import build_index, catalog, send_settings_catalog
 
-        dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
+        dumps = loaded_dumps()
         self.assertEqual(build_index(dumps), 541)
         self.assertEqual(len(catalog(self.session)[1]), 541)
         browser = SimpleNamespace(browser_client=True)

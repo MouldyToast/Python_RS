@@ -1,6 +1,5 @@
 """Validate shared blowpipe and Ava's recovery configuration and live consumers."""
 
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
@@ -12,16 +11,15 @@ from api.combat.ranged.blowpipe import (
     BlowpipeState, DARTS, LIMIT, PIPES, REJECTED_POISONED_DARTS, SCALES, spend_shot,
 )
 from api.combat.ranged.ranged_data import DART_AMMUNITION, load_ranged_registrations
-from api.parsers.entity_defs import _parse_config_dump
 from content.items.toxic_blowpipe import ToxicBlowpipePlugin
 from engine.game.item import item_meta, item_stack
+from tests.fixtures import item_definitions
 
 
 class RangedSupportDefinitionsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.objs = _parse_config_dump(dump)
+        cls.objs = item_definitions().objs
         cls.data = load_ranged_registrations()
 
     def test_all_added_equipment_symbols_match_revision_243_dump(self):

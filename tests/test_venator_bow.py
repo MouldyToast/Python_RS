@@ -1,28 +1,20 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_ranged
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.weapon_profile import ranged_profile
-from api.parsers.entity_defs import _parse_config_dump
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank as banking
 from content.items import venator_bow as venator
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class VenatorBowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class VenatorBowTests(WeaponTestCase):
     def setUp(self):
         self.registry = WeaponRegistry()
         self.npc_combat = SimpleNamespace(

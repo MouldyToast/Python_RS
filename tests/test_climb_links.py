@@ -1,45 +1,35 @@
 """Revision 243 generic climb routing and multiway arrival against cache 2796."""
 
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT, update_multiway_indicator
-from api.cache.cache_store import CacheStore
-from api.parsers.entity_defs import EntityDefs
 from config import DATA_DIR
 from api.locs.climb_links import DECLARED_LINKS, UP
 from content.generic.locs.ladders import LadderScript
 from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
-from engine.game.loc_world import LocWorld, _zone_queue
+from engine.game.loc_world import _zone_queue
 from engine.game.multiway_areas import MultiwayAreaIndex
 from engine.game.player_queue import process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
-from engine.map.map_loader import GameMapLoader
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
-from web.cache_transport import validate_cache
+from tests.fixtures import MapTestCase
 
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
-class PackedClimbTests(unittest.TestCase):
+class PackedClimbTests(MapTestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cache = CacheStore(Path(TEST_CACHE))
-        cls.addClassCleanup(cls.cache.close)
-        validate_cache(cls.cache)
-        cls.defs = EntityDefs(DATA_DIR / "osrs-dumps").load()
+        super().setUpClass()
         cls.multiway = MultiwayAreaIndex().load(DATA_DIR / "multiway.json")
 
     def setUp(self):
-        self.map_loader = GameMapLoader(self.cache)
-        self.world = LocWorld(self.map_loader.collision, self.map_loader._ensure_loc_types())
-        self.world.loc_angles = self.map_loader.loc_angles
-        self.world.static_locs = self.map_loader.static_locs
+        super().setUp()
         self.dispatcher = InteractionDispatcher(self.defs, None)
         self.dispatcher.loc_world = self.world
         self.bus = EventBus()
@@ -108,6 +98,7 @@ class PackedClimbTests(unittest.TestCase):
 
         player.player_info_state.reset_mock()
         player.prev_x, player.prev_z = player.cur_x, player.cur_z
+        self.map_loader.load_area(player.cur_x, player.cur_z, 6)
         self._click(player, 2148, 3103, 9576)
         player.player_info_state.set_sequence.assert_called_once_with(828, 0)
         process_queues(player)

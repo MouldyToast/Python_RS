@@ -1,24 +1,17 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_pvn import swing_ranged
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NpcToxins
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_PRAYER, STAT_RANGED, xp_for_level
 from content.combat import enchanted_bolts
+from tests.fixtures import WeaponTestCase
 
 
-class EnchantedBoltTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class EnchantedBoltTests(WeaponTestCase):
     def setUp(self):
         self.session = SimpleNamespace(
             hp=50, stats={STAT_RANGED: [99, 0], STAT_PRAYER: [20, xp_for_level(21) * 100]},

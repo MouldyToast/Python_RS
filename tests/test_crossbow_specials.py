@@ -1,27 +1,20 @@
 from contextlib import ExitStack
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState
 from api.combat.combat_weapon.combat_equipment import (
-    EquipmentDefs, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
+    PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
 )
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED
 from content.combat import enchanted_bolts
 from content.combat.spec_attacks import try_spec_attack
 from content.combat.specials import crossbow
 from engine.game.proj_types import ProjAnim
+from tests.fixtures import WeaponTestCase
 
 
-class CrossbowSpecialTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class CrossbowSpecialTests(WeaponTestCase):
     def setUp(self):
         self.values = {43: 1, 300: 1000, 301: 1}
         self.session = SimpleNamespace(

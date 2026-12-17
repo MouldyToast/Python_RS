@@ -1,71 +1,22 @@
 """Revision-243 bank_side_locks (906) through both real bank host registrations."""
 
-from pathlib import Path
-from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
-from api.bank import bank_storage, bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.script import script_dsl
+from api.bank import bank_transactions
 from content.interfaces.bank import bank_item_ops
-from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box, slot_locks
-from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
-from engine.game.varbits import PlayerVarps, VarbitStore
+from content.interfaces.bank import bank, bank_controls, deposit_box, slot_locks
 from engine.process.player_input_process import PlayerInputProcess
+from tests.bank_fixture import BankEventTestCase
 
 SHARK, NOTE, COINS = 385, 386, 995
 LOCKS = bank_transactions.VARP_BANK_LOCKED_SLOTS
 IGNORE = bank_transactions.VARBIT_LOCKS_IGNORE
 
 
-class BankSlotLocksTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(objs=objs, objs_by_sym={
-                obj.sym_name: obj for obj in objs.values() if obj.sym_name}),
-            combat_system=SimpleNamespace(equip_ctx=object()),
-        )
-        cls.dumps_loader = DumpsLoader(root).load()
-
+class BankSlotLocksTests(BankEventTestCase):
     def setUp(self):
-        store = VarbitStore()
-        parents = (867, 1052, 1053, 1793, 3750)
-        for tab, bit in bank_storage.VARBIT_TAB_SIZE.items():
-            start = 13 if tab % 2 == 0 else 0
-            store.defs[bit] = (parents[(tab - 1) // 2], start, start + 12)
-        store.defs[bank_storage.VARBIT_CURRENT_TAB] = (115, 4, 7)
-        store.defs[IGNORE] = (LOCKS, 30, 30)
-        store.defs[slot_locks.VARBIT_LOCKS_SHOWOP] = (LOCKS, 31, 31)
-        self.player = Player(username="LockTester", varps=PlayerVarps(store))
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
-        self.effects = Mock()
-        self.enterContext(patch.multiple(
-            bank_item_ops,
-            inv_send=self.effects.send, mes=self.effects.message,
-        ))
-        self.enterContext(patch.multiple(
-            bank_side_ops, refresh_side_ops=self.effects.refresh, inv_send=self.effects.send,
-        ))
-        self.enterContext(patch.multiple(
-            slot_locks, if_open_overlay=self.effects.overlay, run_client_script=self.effects.script,
-            if_set_events=self.effects.grant, if_close_sub=self.effects.close,
-        ))
-        self.enterContext(patch.object(bank_controls, "mes", self.effects.message))
+        super().setUp()
         self.enterContext(patch("engine.process.player_input_process._flush_varps", self.effects.flush))
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.dumps_loader, None)
-        self.bus = EventBus()
         bank.BankOpenScript().startup(self.bus, self.server)
 
     def click(self, comp, op=1, **kwargs):

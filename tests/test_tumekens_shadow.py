@@ -1,25 +1,18 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.obj_charges.obj_charges import CombatChargeManager, ObjChargeManager
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_MAGIC
 from content.items import tumekens_shadow as shadow
 from engine.events.event_bus import EventBus
+from tests.fixtures import WeaponTestCase
 
 
-class TumekensShadowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class TumekensShadowTests(WeaponTestCase):
     def setUp(self):
         self.charges = ObjChargeManager()
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True), roll_staff_max_hit=Mock(return_value=20))

@@ -1,23 +1,16 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, swing_ranged
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.weapon_profile import bolt_effect_chance_multiplier
-from api.parsers.entity_defs import _parse_config_dump
 from content.combat.enchanted_bolts import BoltHit, roll_bolt_effect
+from tests.fixtures import WeaponTestCase
 
 
-class AscensionCrossbowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class AscensionCrossbowTests(WeaponTestCase):
     def test_range_and_ammunition_compatibility(self):
         session = SimpleNamespace(worn=[None] * 14, varps=Mock())
         session.worn[WEARPOS_RIGHTHAND] = (34681, 1)

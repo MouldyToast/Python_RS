@@ -6,13 +6,13 @@ from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
-from engine.game.inv import INV_BANK, INV_INVENTORY, INV_LOOTING_BAG, get_inv
+from engine.game.inv import INV_INVENTORY, INV_LOOTING_BAG, get_inv
 from engine.game.item import item_stack
 from net.protocol import encode_if_set_events, encode_varp
 from net.protocol_defs_r243 import ServerProt
 from net.state_codecs import encode_inv_full, encode_inv_partial
 from net.social_codecs import game_message
-from test_bank_worn import BankEquipmentFixture
+from tests.bank_fixture import BankEquipmentFixture
 
 BAG = (11941, 1)
 SWORD = (1323, 1)
@@ -25,7 +25,7 @@ DISMISS = (15, 8)
 BOX_GRID = (192, 24)
 
 
-class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
+class BankSideOpsTests(BankEquipmentFixture):
     def setUp(self):
         super().setUp()
         self.bag = get_inv(self.player, INV_LOOTING_BAG)

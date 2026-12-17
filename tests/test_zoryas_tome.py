@@ -1,24 +1,16 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatAttack, CombatState, MagicAttackStyle, PendingHit
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.hit.npc_hit_processor import apply_pending_hits
-from api.parsers.entity_defs import _parse_config_dump
 from content.items import zoryas_tome as tome
 from engine.game.inv import INV_INVENTORY, Inv, inv_count
 from engine.game.item import item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class ZoryasTomeTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class ZoryasTomeTest(WeaponTestCase):
     def setUp(self):
         varps = {43: 3, 300: 1000, 301: 1}
         self.player = SimpleNamespace(

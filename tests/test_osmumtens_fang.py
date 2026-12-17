@@ -1,22 +1,14 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import CombatState
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
 from content.combat.effects import osmumtens_fang as fang
 from content.combat.spec_attacks import try_spec_attack
 from engine.game.npc_world import Npc
+from tests.fixtures import WeaponTestCase
 
 
-class OsmumtensFangTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class OsmumtensFangTests(WeaponTestCase):
     def setUp(self):
         self.player = SimpleNamespace(username="test", cur_x=3222, cur_z=3218, cur_level=0,
                                       worn=[None] * 14, combat=CombatState(), player_index=1)

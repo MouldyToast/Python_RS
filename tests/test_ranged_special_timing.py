@@ -1,21 +1,14 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, PARAM_RANGED_STRENGTH
-from api.parsers.entity_defs import _parse_config_dump
+from api.combat.combat_weapon.combat_equipment import PARAM_RANGED_STRENGTH
 from api.stats.stats import STAT_RANGED
 from content.combat.spec_attacks import try_spec_attack
+from tests.fixtures import WeaponTestCase
 
 
-class RangedSpecialTimingTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class RangedSpecialTimingTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 1, 300: 1000, 301: 1}
         self.player = SimpleNamespace(

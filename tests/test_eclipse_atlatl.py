@@ -1,26 +1,18 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_formulas.pvn_formulas import PvNRangedMaxHit
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED, STAT_STRENGTH
 from api.mechanics.toxins.npc_burns import NpcBurns
 from content.combat.spec_attacks import try_spec_attack
 from content.items.eclipse_atlatl import impact_effect
+from tests.fixtures import WeaponTestCase
 
 
-class EclipseAtlatlTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class EclipseAtlatlTest(WeaponTestCase):
     def setUp(self):
         self.session = SimpleNamespace(
             username="archer", logged_in=True, player_index=1, worn=[None] * 14,
