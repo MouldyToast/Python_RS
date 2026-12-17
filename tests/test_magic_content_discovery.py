@@ -52,7 +52,7 @@ from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
 from engine.game.multiway_areas import init_multiway_areas
-from engine.game.npc_world import Npc, NpcWorld
+from engine.game.npc_world import Npc, NpcWorld, npc_effective_level
 from engine.routefinder.collision_flags import WALL_EAST_PROJ_BLOCKER
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.game.player_queue import delay, is_delayed, process_queues
@@ -97,6 +97,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.bus = self.server.bus = EventBus()
         self.server.npc_death_hooks = NpcDeathHooks()
         self.server.npc_world = NpcWorld(entity_defs=self.defs)
+        self.server.npc_world.npc_combat = npc_combat
         self.server.combat_system = SimpleNamespace(npc_combat=npc_combat, equipment=self.equipment,
                                                     autocast_slot_to_child={}, seq_durations={}, npc_toxins=NpcToxins())
         PvNCombatScript().startup(self.bus, self.server)
@@ -1282,11 +1283,12 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(defs.get(npc_id).freeze_resistance, 100)
         self.assertEqual(defs.get(2005).freeze_resistance, 0)
 
-    def test_grasp_ice_and_smoke_require_the_same_living_spawn_and_caster(self):
+    def test_grasp_ice_smoke_and_shadow_require_the_same_living_spawn_and_caster(self):
         cases = ("dead", "lethal", "despawn", "replacement", "respawn", "logout", "reassigned")
-        for child, case in product((178, 84, 92), cases):
+        for child, case in product((178, 84, 92, 96), cases):
             with self.subTest(child=child, case=case):
                 player, npc = self.prepare_hold(child)
+                self.server.combat_system.npc_combat[npc.type_id].attack = 100
                 self.cast_hold(player, npc, child)
                 if case == "dead":
                     npc.dead = True
@@ -1313,6 +1315,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif case not in ("logout", "reassigned"):
                     self.assertEqual(npc.hp, 79)
                 self.assertEqual(npc.frozen_until, 0)
+                self.assertIsNone(npc.levels)
                 self.assertNotIn(effect_codecs.npc_spot(7, 1863, 0, 0, 1),
                                  [c.args for c in player.packet_writer.send_raw.call_args_list])
 
@@ -1527,6 +1530,121 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.land_hold(player)
         toxins.process(self.server, combat.npc_combat, {}, [player], 110)
         self.assertEqual([n.hitsplats[-1][1] for n in (primary, stronger, venomed)], [2, 4, 6])
+
+    def test_shadow_drains_current_attack_only_at_or_above_base(self):
+        for child, base, current, weapon, damage, expected in (
+            (96, 100, 100, None, 0, 90),
+            (96, 100, 100, 27624, 1, 89),
+            (96, 100, 95, None, 1, 95),
+            (96, 100, 110, None, 1, 100),
+            (98, 99, 99, 28266, 1, 89),
+            (98, 100, 100, None, 1, 90),
+            (97, 100, 100, None, 1, 85),
+            (97, 99, 99, 27624, 0, 83),
+            (99, 100, 100, 4675, 1, 85),
+            (99, 6, 6, 27624, 1, 6),
+        ):
+            with self.subTest(child=child, current=current, weapon=weapon):
+                player, npc = self.prepare_hold(child)
+                player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+                player.worn[3] = (weapon, 1) if weapon else None
+                defs = self.server.combat_system.npc_combat[npc.type_id]
+                defs.attack = base
+                with patch.object(self.server.spell_attack_manager, "roll_max_hit", return_value=damage):
+                    self.cast_hold(player, npc, child)
+                player.worn[3] = None if weapon else (27624, 1)
+                if current != base:
+                    npc.levels = {"attack": current}
+                self.land_hold(player)
+                self.assertEqual(npc.hp, 79 - damage)
+                self.assertEqual(npc_effective_level(npc, defs, "attack"), expected)
+                self.assertEqual(defs.attack, base)
+
+    def test_shadow_barrage_pays_once_and_checks_each_victim_at_impact(self):
+        player, primary, world = self.prepare_ancient_area(99)
+        player.worn[3] = (27624, 1)
+        for _ in range(4):
+            world._spawn(3106, 3102, 3144, 0)
+        zero, splash, drained, stale = (world.get(i) for i in range(1, 5))
+        defs = self.server.combat_system.npc_combat
+        defs[2005].attack = 100
+        defs[3106].attack = 80
+        inv = _get_inv(player)
+        inv[:4] = [(560, 8), (565, 4), (566, 6), (556, 8)]
+        hp_xp = player.stats[STAT_HITPOINTS][1]
+        manager = self.server.spell_attack_manager
+        with (patch.object(manager, "roll_splash", side_effect=lambda _, npc, *_args: npc is splash),
+              patch.object(manager, "roll_max_hit", side_effect=[9, 0, 4, 1])):
+            self.cast_hold(player, primary, 99)
+        self.assertEqual(inv[:4], [(560, 4), (565, 2), (566, 3), (556, 4)])
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 4800 + 14 * 200)
+        self.assertEqual(player.stats[STAT_HITPOINTS][1], hp_xp + 14 * 133)
+        self.assertEqual([h.delay for h in player.combat.pending_hits], [2] * 5)
+        player.worn[3] = None
+        victims = (primary, zero, splash, drained, stale)
+        apply_pending_hits(self.server, defs, {}, player, player.combat, 101)
+        self.assertFalse(any(n.levels for n in victims))
+        drained.levels = {"attack": 79}
+        stale.spawn_generation += 1
+        apply_pending_hits(self.server, defs, {}, player, player.combat, 102)
+        self.assertEqual([n.hp for n in victims], [70, 40, 40, 36, 40])
+        self.assertEqual([npc_effective_level(n, defs[n.type_id], "attack") for n in victims],
+                         [84, 67, 80, 79, 80])
+        self.assertEqual(player.combat.pending_hits, [])
+
+    def test_repeated_shadow_autocast_reduces_ordinary_and_scripted_melee_rolls(self):
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        player, npc = self.prepare_hold(96)
+        defs = self.server.combat_system.npc_combat[npc.type_id]
+        defs.attack = 100
+        player.worn[3] = (27624, 1)
+        player.varps.set_varbit(275, 1)
+        player.varps.set_varbit(276, 32)
+        inv = _get_inv(player)
+        inv[:4] = [(560, 4), (562, 4), (566, 2), (556, 2)]
+        for tick in (100, 105):
+            self.assertTrue(magic_attack(self.server, self.equipment, player, player.combat, npc, tick))
+            self.land_hold(player, tick)
+            self.assertEqual(npc.levels["attack"], 89)
+        self.assertEqual(inv[:4], [None] * 4)
+        effect = EffectInterpreter(self.equipment, player, player.combat, npc, defs, None,
+                                   SimpleNamespace(last_ability_name="melee"), 108)
+        with (patch("api.combat.combat_scripts.combat_nvp.encounter_registry.lookup", return_value=None),
+              patch("api.combat.combat_scripts.combat_nvp.hit_chance", return_value=0) as ordinary,
+              patch("api.bosses.runtime.effect_interpreter.hit_chance", return_value=0) as scripted):
+            _npc_swing(self.equipment, player, player.combat, npc, defs, 108)
+            effect.run(Hit(NpcRoll(), "melee"))
+        self.assertEqual(ordinary.call_args.args[0], (89 + 9) * 64)
+        self.assertEqual(scripted.call_args, ordinary.call_args)
+
+    def test_shadow_recovers_on_the_npc_clock_after_logout_and_resets_on_respawn(self):
+        player, npc = self.prepare_hold(96)
+        world = self.server.npc_world
+        defs = self.server.combat_system.npc_combat[npc.type_id]
+        defs.attack = 100
+        self.cast_hold(player, npc, 96)
+        self.land_hold(player)
+        logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        self.assertFalse(self.server._players)
+        npc.levels["strength"] = defs.strength + 1
+        npc.regen_clock = 1
+        world.process_tick()
+        self.assertEqual(npc.levels["attack"], 90)
+        world.process_tick()
+        self.assertEqual(npc.levels, {"attack": 91})
+        for _ in range(100):
+            world.process_tick()
+        self.assertEqual(npc.levels["attack"], 91)
+        world.process_tick()
+        self.assertEqual(npc.levels["attack"], 92)
+        world.despawn(npc, 1)
+        world.pre_tick(world.tick + 1)
+        world.process_tick()
+        self.assertIs(world.get(npc.index), npc)
+        self.assertIsNone(npc.levels)
+        self.assertEqual(npc_effective_level(npc, defs, "attack"), 100)
 
     def test_blood_and_shadow_rush_effects_remain_separate_from_ice_and_smoke(self):
         for child, damage in ((88, 15), (96, 14)):

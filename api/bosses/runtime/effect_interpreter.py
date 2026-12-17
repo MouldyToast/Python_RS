@@ -25,9 +25,7 @@ from api.combat.combat_formulas.prayer_bonuses import (
     defence_prayer_pct, magic_attack_prayer_pct,
 )
 from api.combat.combat_weapon.combat_equipment import (
-    PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED,
-    PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB, WEARPOS_RIGHTHAND,
-    worn_bonuses,
+    PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED, WEARPOS_RIGHTHAND, worn_bonuses,
 )
 from api.mechanics.toxins.player_poison import try_poison
 from api.player_output.output import (
@@ -274,11 +272,9 @@ class EffectInterpreter:
                           ANIM_PRIO_DEFEND, delay=defend_delay)
         return hit
 
-    # -- damage evaluation ------------------------------------------------------
-
     def _style_rolls(self, spec_type):
-        """(atk_roll, def_roll, max_hit) through combat_formulas for the
-        Hit's style — verbatim the legacy per-style blocks."""
+        from api.combat.combat_scripts.combat_nvp import npc_melee_rolls
+
         session, defs, equipment = self.session, self.defs, self.equipment
         weapon = session.worn[WEARPOS_RIGHTHAND]
         wid = weapon[0] if weapon is not None else None
@@ -302,18 +298,8 @@ class EffectInterpreter:
                 bonuses[PARAM_DEFENCE_RANGED],
                 defence_prayer_pct(session))
             mx = npc_max_hit(defs.ranged, defs.ranged_strength)
-        else:                       # melee (typeless hits never roll)
-            atype = defs.attack_type
-            if atype not in ("stab", "slash", "crush"):
-                atype = "crush"
-            atk = npc_attack_roll(defs.attack, defs.attack_melee)
-            deff = player_defence_roll(
-                session.stats[STAT_DEFENCE][0], style,
-                {"stab": bonuses[PARAM_DEFENCE_STAB],
-                 "slash": bonuses[PARAM_DEFENCE_SLASH],
-                 "crush": bonuses[PARAM_DEFENCE_CRUSH]}[atype],
-                defence_prayer_pct(session))
-            mx = npc_max_hit(defs.strength, defs.melee_strength)
+        else:
+            return npc_melee_rolls(self.npc, defs, session, style, bonuses)
         return atk, deff, mx
 
     def _evaluate_damage(self, expr, spec_type):

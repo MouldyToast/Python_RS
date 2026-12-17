@@ -128,15 +128,24 @@ class AncientSpellAttack(SpellAttack):
         if effect == "freeze":
             ticks = strength * 11 // 10 if sceptre else strength
             return freeze_on_land(self.players, self.manager.npc_combat, ticks)
-        if effect == "poison":
-            severity = strength + 1 if sceptre else strength
 
-            def poison(session, combat, npc, damage, tick):
-                if valid_spell_impact(self.players, session, npc) and randrange(_SMOKE_POISON_CHANCE) == 0:
-                    self.toxins.apply(npc, session, tick, severity)
+        def on_land(session, combat, npc, damage, tick):
+            if effect == "heal":
+                if damage > 0:
+                    heal_hitpoints(session, damage * strength // 100)
+                return
+            if not valid_spell_impact(self.players, session, npc):
+                return
+            if effect == "poison":
+                if randrange(_SMOKE_POISON_CHANCE) == 0:
+                    self.toxins.apply(npc, session, tick, strength + int(sceptre))
+            elif effect == "attack_drain":
+                defs = self.manager.npc_combat.get(npc.type_id)
+                if npc_effective_level(npc, defs, "attack") >= defs.attack:
+                    permille = strength * (11 if sceptre else 10)
+                    drain_npc_level(npc, defs, "attack", defs.attack * permille // 1000)
 
-            return poison
-        return self._on_land
+        return on_land
 
     def attack(self, session, target, attack, tick=0):
         manager = self.manager
@@ -208,24 +217,6 @@ class AncientSpellAttack(SpellAttack):
             _send_npc_spotanim(session, npc.index,
                                SPOT_FAILEDSPELL_IMPACT,
                                height=_SPLASH_HEIGHT, delay=client_delay)
-
-    def _on_land(self, session, st, npc, damage, tick):
-        if damage <= 0:
-            return
-        effect, strength = self.effect
-        if effect == "heal":
-            heal_hitpoints(session, damage * strength // 100)
-        elif effect == "attack_drain":
-            defs = self.manager.npc_combat.get(npc.type_id)
-            base = defs.attack
-            floor_lvl = base - base * strength // 100
-            current = npc_effective_level(npc, defs, "attack")
-            if current > floor_lvl:
-                drain_npc_level(npc, defs, "attack",
-                                current - floor_lvl)
-                logger.info(f"[{session.username}] {self.name}: "
-                            f"{npc.name} attack {current} -> "
-                            f"{floor_lvl}")
 
 
 class AncientSpellsPlugin(PluginScript):

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Continue Magic. Correct Ancient Shadow Attack drains against NPCs.**
+**Continue Magic. Correct Ancient Blood healing against NPCs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -18,40 +18,34 @@ gameplay needs only a content script, definitions and tests.
 3. Recheck the findings below against both repositories before editing.
    Reproduce the failure, implement the fix and exercise the live path.
 
-## Active task · Ancient Shadow against NPCs
+## Active task · Ancient Blood against NPCs
 
-**Reproduce with Shadow Rush** (218:96, object 4630). In the
-[Magic discovery tests](tests/test_magic_content_discovery.py), use
-`prepare_hold(96)`, `cast_hold` and `land_hold`. Set the NPC combat
-definition's base Attack to 100. Set `npc.levels["attack"]` via a fresh
-levels dictionary for each case. Force an accurate roll. These are the
-Attack levels after impact.
+**Reproduce with Blood Rush** (218:88, object 4632). In the
+[Magic discovery tests](tests/test_magic_content_discovery.py), call
+`prepare_hold(88)`, set the caster to 5 of 10 HP and equip Ancient
+sceptre 27624. Force an accurate 11 with `roll_max_hit` during
+`cast_hold`, unequip the sceptre, then call `land_hold`. The demon
+falls from 79 to 68 HP. The caster reaches 7 HP instead of 8.
+All four tiers give the same result at 99 Magic. Equipping the sceptre
+only after casting correctly gives 7 HP.
 
-| Starting Attack | Damage | Weapon at cast | Python_RS | Pinned rule |
-|---:|---:|---|---:|---:|
-| 100 | 0 | None | 100 | 90 |
-| 100 | 1 | Ancient sceptre (27624) | 90 | 89 |
-| 95 | 1 | None | 90 | 95 |
-| 110 | 1 | None | 90 | 100 |
+1. Compare pinned `AncientSpells.hitTarget`, `AncientSpellEffects.applyBlood`
+   and `AncientSpellEffectsTest` with
+   [AncientSpellAttack._cast_effect](content/skills/magic/ancient_spells.py).
+   The heal branch ignores the cast-time sceptre. Compute each victim's
+   heal as `damage * (275 if sceptre else 250) // 1000`, using the spell's
+   configured strength and the same scaling as Shadow. Reuse
+   [heal_hitpoints](api/stats/stats.py) for the cap and stat update.
+2. Trace lethal hits and overkill before changing their behaviour.
+   OpenRune schedules the rolled damage in a world queue before NPC main.
+   [apply_pending_hits](api/combat/hit/npc_hit_processor.py) passes damage
+   capped to remaining HP after the hit. Check caster assignment, spawn
+   identity and timing explicitly. Keep the existing pending hit owner.
 
-1. Trace pinned `AncientSpells.hitTarget` and `AncientSpellEffects.applyShadow`.
-   [AncientSpellAttack._on_land](content/skills/magic/ancient_spells.py)
-   skips accurate zeroes and sets a fixed floor. At impact skip targets
-   below base Attack. Otherwise subtract the drain from current Attack.
-2. Snapshot the sceptre in `_cast_effect`. Rush/Burst use 100 per thousand
-   of base Attack and Blitz/Barrage 150. A sceptre raises those to 110
-   and 165. Round down once after multiplying. Reuse `valid_spell_impact`,
-   `npc_effective_level` and `drain_npc_level`. Keep the existing pending
-   hit checks for NPC identity and spawn generation.
-3. Verify the resulting Attack reaches the NPC melee roll in
-   [combat_nvp](api/combat/combat_scripts/combat_nvp.py). Check regeneration
-   and respawn against the existing stat lifecycle.
-
-**Done when** all four Shadow spells use the same drain rule. Cover
-area hits, splash, accurate zero, gear swaps, rounding, boosted and
-partially drained targets, repeated hits, lethal damage, replacement
-and logout. Check one payment per cast, XP and impact timing. Preserve
-Blood, Smoke, Ice, Grasp and ordinary binds.
+**Done when** Rush, Burst, Blitz and Barrage heal at impact with one
+rounding step per victim. Cover manual casts, autocast, weapon swaps,
+splash, accurate zero, HP cap, lethal hits, stale targets and logout.
+Check area casts pay once, XP, HP output and the other Ancient effects.
 
 ```bash
 python -m unittest -v tests.test_magic_content_discovery tests.test_npc_venom tests.test_protocol_interfaces tests.test_combat_plugin_boot tests.test_api_plugin_discovery tests.test_web_combat_options

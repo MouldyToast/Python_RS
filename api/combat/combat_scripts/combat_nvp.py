@@ -11,6 +11,7 @@ __all__ = [
     "process_retaliates",
     "process_player_retaliate",
     "npc_combat_tick",
+    "npc_melee_rolls",
 ]
 
 import logging
@@ -410,6 +411,16 @@ def _npc_escape_step(server, session, st, npc, tick):
             _npc_disengage(st, npc)
 
 
+def npc_melee_rolls(npc, defs, session, style, bonuses):
+    defence_param = {"stab": PARAM_DEFENCE_STAB, "slash": PARAM_DEFENCE_SLASH}.get(
+        defs.attack_type, PARAM_DEFENCE_CRUSH)
+    atk_roll = npc_attack_roll(npc_effective_level(npc, defs, "attack"), defs.attack_melee)
+    def_roll = player_defence_roll(
+        session.stats[STAT_DEFENCE][0], style, bonuses[defence_param], defence_prayer_pct(session))
+    max_hit = npc_max_hit(npc_effective_level(npc, defs, "strength"), defs.melee_strength)
+    return atk_roll, def_roll, max_hit
+
+
 def _npc_swing(equipment, session, st, npc, defs, tick):
     entry = encounter_registry.lookup(npc.type_id)
     if entry is not None:
@@ -423,25 +434,12 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     _play_npc_anim(st, npc, defs.attack_anim, ANIM_PRIO_ATTACK)
     _synth_sound(session, defs.attack_sound)
 
-    atype = defs.attack_type
-    if atype not in ("stab", "slash", "crush"):
-        atype = "crush"
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
     com_mode = session.varps.get_varp(43)
     _, style = equipment.stance_type_style(wid, com_mode)
     bonuses = worn_bonuses(equipment, session)
-    def_bonus = bonuses[{"stab": PARAM_DEFENCE_STAB,
-                         "slash": PARAM_DEFENCE_SLASH,
-                         "crush": PARAM_DEFENCE_CRUSH}[atype]]
-
-    atk_roll = npc_attack_roll(npc_effective_level(npc, defs, "attack"),
-                               defs.attack_melee)
-    def_roll = player_defence_roll(
-        session.stats[STAT_DEFENCE][0], style, def_bonus,
-        defence_prayer_pct(session))
-    max_hit = npc_max_hit(npc_effective_level(npc, defs, "strength"),
-                          defs.melee_strength)
+    atk_roll, def_roll, max_hit = npc_melee_rolls(npc, defs, session, style, bonuses)
     chance = hit_chance(atk_roll, def_roll)
     damage = roll_npc_damage(npc, st, tick, chance, max_hit)
     npc.last_attack = tick
@@ -453,7 +451,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
         source_index=npc.index, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
     _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND)
-    logger.info(f"[{session.username}] {npc.name} swings ({atype}) "
+    logger.info(f"[{session.username}] {npc.name} swings ({defs.attack_type}) "
                 f"vs def/{style}: atk={atk_roll} def={def_roll} "
                 f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
 

@@ -724,11 +724,9 @@ class GameServer:
             send_message=send_message_game,
             players=self._players, ground_objs=self.ground_objs)
 
-        # Melee combat (Session A) — equipment + player-vs-NPC. Installs
-        # the inventory/worn-slot button handlers, the IF_SETEVENTS entry
-        # for inventory:items, and the OPNPC "Attack" route.
         from api.combat.combat import CombatSystem
         self.combat_system = CombatSystem(self)
+        self.npc_world.npc_combat = self.combat_system.npc_combat
         from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
         self.special_attack_registry = SpecialAttackRegistry()
         self.combat_system.equipment.special_attack_registry = self.special_attack_registry

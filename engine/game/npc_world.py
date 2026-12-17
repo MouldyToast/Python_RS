@@ -62,8 +62,6 @@ _ANGLE_TO_DIR = {
 MOVE_NONE = 0
 MOVE_WALK = 1
 
-# rsmod NpcTypeBuilder.DEFAULT_REGEN_RATE = 100 ticks (line 246) - every
-# NPC uses the default; no npcs.toml overrides exist for regen_rate.
 NPC_REGEN_RATE = 100
 
 
@@ -153,9 +151,7 @@ class Npc:
     escape_target_index: int | None = None
     blocked_ticks: int = 0      # consecutive escape ticks without a
                                 # step (rsmod cyclesWithoutMovement)
-    regen_clock: int = 0        # rsmod Npc.regenClock - counts DOWN to 0;
-                                # starts at 0 so the first regen fires on
-                                # the first process (NpcRegenProcessor.kt)
+    regen_clock: int = 0
     under_player: bool = False  # True on the tick the NPC first detects
                                 # overlap; step away on the NEXT tick.
     # R3 - combat tracking vars (OpenRune NpcProperties.kt varn delegates)
@@ -170,11 +166,7 @@ class Npc:
     # R4 - retaliate queue (moved from CombatState to NPC entity)
     # Each entry: (player_index, fire_tick). OpenRune: Npc.queue("queue.com_retaliate_player", delay)
     retaliate_queue: list = field(default_factory=list)
-    # Per-instance mutable stat levels - lazily initialized on first
-    # drain from the immutable NpcCombatDefs base values. None means
-    # "use base stats". Reset to None on respawn.
-    # Keys: "attack", "strength", "defence", "magic", "ranged"
-    levels: dict = None
+    levels: dict[str, int] | None = None
     defence_bonus_overrides: dict = field(default_factory=dict)
     soul_rend_base_magic_defence: int | None = None
     soul_rend_damage: int = 0
@@ -259,41 +251,22 @@ class Npc:
         self.pending_exact_move = None
 
 
-# ── Per-NPC mutable stat helpers ───────────────────────────────────────
-# OpenRune NPCs carry mutable stat fields that shadow the type-level
-# base stats. These helpers provide the same pattern: lazy-init on
-# first drain, read effective (drained or base), reset on death.
-
 _STAT_FIELDS = ("attack", "strength", "defence", "magic", "ranged")
 
 
 def npc_effective_level(npc, defs, stat):
-    """Return the NPC's current effective level for `stat`.
-    If the NPC has been drained, returns the drained value;
-    otherwise returns the immutable base from NpcCombatDefs."""
     if npc.levels is not None and stat in npc.levels:
         return npc.levels[stat]
     return getattr(defs, stat)
 
 
 def drain_npc_level(npc, defs, stat, amount):
-    """Drain `amount` from the NPC's `stat`, flooring at 0.
-    Lazily initializes the mutable levels dict on first drain.
-    Returns the amount actually drained (may be less if near 0).
-
-    A stat outside _STAT_FIELDS is a no-op returning 0. NPCs carry no
-    prayer level here (dump.npc exposes attack/strength/defence/
-    hitpoints/magic/ranged only), so the BGS drain order can list
-    "prayer" in its real OSRS position - correctly contributing
-    nothing against an NPC, and already literally right when the PvP
-    path lands. Without this guard the "prayer" step would raise
-    AttributeError on getattr(defs, "prayer")."""
-    if stat not in _STAT_FIELDS:
+    if stat not in _STAT_FIELDS or amount <= 0:
         return 0
-    if npc.levels is None:
-        npc.levels = {s: getattr(defs, s) for s in _STAT_FIELDS}
-    current = npc.levels.get(stat, getattr(defs, stat))
+    current = npc_effective_level(npc, defs, stat)
     actual = min(current, amount)
+    if npc.levels is None:
+        npc.levels = {}
     npc.levels[stat] = current - actual
     return actual
 
@@ -405,6 +378,7 @@ class NpcWorld:
     def __init__(self, collision=None, entity_defs=None, npc_types=None):
         # npc_types: dict[int, NpcTypeData] from npc_type_decoder.decode_all_npcs()
         self.npc_types = npc_types or {}
+        self.npc_combat = None
         self.entity_defs = entity_defs      # EntityDefs or None
         self.collision = collision          # CollisionFlagMap (shared)
         self.npcs = {}                      # {index: Npc}
@@ -560,7 +534,7 @@ class NpcWorld:
             npc.spawn_generation += 1
             if npc.max_hp > 0:
                 npc.hp = npc.max_hp
-            npc.levels = None           # reset drained stats to base
+            npc.levels = None
             npc.defence_bonus_overrides.clear()
             npc.soul_rend_base_magic_defence = None
             npc.soul_rend_damage = 0
@@ -648,24 +622,24 @@ class NpcWorld:
         for npc in self.npcs.values():
             npc.clear_tick_state()
 
-    @staticmethod
-    def _process_regen(npc):
-        """Exact port of rsmod NpcRegenProcessor.processStatsRegen():
-        when the per-NPC clock hits 0 it resets to the regen rate and
-        every combat stat steps 1 toward base (stepToward = +/- sign);
-        otherwise the clock decrements. The clock starts at 0, so the
-        first regen fires on the FIRST process - and because the fire
-        tick resets-then-returns (no decrement), the effective period
-        between regens is regenRate + 1 = 101 ticks, replicated exactly.
-        Only hp is tracked here (attack/strength/defence/ranged/magic
-        have no boost or drain sources in this server yet); hp below 0
-        never occurs (death caps damage at remaining hp)."""
-        if npc.regen_clock == 0:
-            npc.regen_clock = NPC_REGEN_RATE
-            if 0 < npc.hp < npc.max_hp:     # stepToward(base) for hp
-                npc.hp += 1
+    def _process_regen(self, npc):
+        if npc.regen_clock:
+            npc.regen_clock -= 1
             return
-        npc.regen_clock -= 1
+        npc.regen_clock = NPC_REGEN_RATE
+        if 0 < npc.hp < npc.max_hp:
+            npc.hp += 1
+        if not npc.levels or self.npc_combat is None:
+            return
+        defs = self.npc_combat.get(npc.type_id)
+        for stat, current in tuple(npc.levels.items()):
+            base = getattr(defs, stat)
+            if abs(base - current) <= 1:
+                del npc.levels[stat]
+            else:
+                npc.levels[stat] += 1 if current < base else -1
+        if not npc.levels:
+            npc.levels = None
 
     def _process_route(self, npc):
         if (npc.movement_locked or is_npc_frozen(npc, self.tick) or self.collision is None
