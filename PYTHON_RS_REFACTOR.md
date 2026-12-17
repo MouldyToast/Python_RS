@@ -9,8 +9,8 @@ or a central registration list.
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
-cures, healing transfers, both Vengeance spells and NPC death handling are complete.
-Next, check Magic Imbue.
+cures, healing transfers, both Vengeance spells, NPC death handling and
+Magic Imbue are complete. Next, check Demonic and Sinister Offering.
 
 ## Scope and references
 
@@ -781,19 +781,60 @@ Chromium and native clients on cache 2796 exercised Vengeance with
 seeded hits, including a disconnect during the second death animation.
 Python and JavaScript regressions passed without skips. No manual run.
 
-### Next task · Magic Imbue
+### Complete · Magic Imbue
 
-1. Trace object 9124 and 218:133 through discovery, input, the player
-   tick and login. Check cache 2796, OpenRune and actual consumers.
-   Reproduce whether varbit 5438 (varp 439 bits 2–3) survives a reload
-   without its 20-tick deadline. Check the browser's static Cast path.
-2. Reuse the existing spell timers and cancellation where applicable.
-   Remove the separate deadline and tick routine once callers migrate.
-   Preserve costs, effects and expiry timing. Keep combination rune
-   gameplay outside this change.
-3. Verify refusals, duplicate clicks, one payment, interruption, expiry,
-   recast on the boundary and JSON reload alongside Vengeance and
-   spellbook selection. Exercise native input and a browser cast.
+- [MagicPlugin](content/skills/magic/magic.py) binds `82_magic_imbue`
+  (9124) with the Lunar utility spells. Native IF_BUTTONX op 1 and
+  [browser Cast](net/browser_widget_actions.py) use the same static
+  button 218:133. The bridge requires the mounted book and a registered
+  handler. The shared caster check rejects delayed, dying and dead
+  players. Imbue retains its Lunar book and Magic 82 requirements.
+  The separate Defence check still applies to Lunar aid spells.
+- An active effect refuses a repeat before interrupting anything.
+  A cast attempt cancels the interaction, combat target, production and
+  pending spell pursuit. The rune manager charges two astral, seven water
+  and seven fire runes once. Success awards 86 Magic XP and delays the
+  next action for three ticks. Imbue and Vengeance share the deadline
+  check. Input at tick 20 can replace the deadline before player timers
+  run. A failed recast leaves the old effect to expire on that tick.
+- The existing spell timer clears varbit 5438. Engine login clears it
+  after JSON restore because the deadline is transient. Only bits 2–3
+  of varp 439 belong to Imbue. Removed the private deadline, tick
+  routine, duplicate varbit alias and unused Lunar production symbol
+  list. No temporary path, save change or new queue.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `MagicImbueEvents`,
+  `MagicRuneManager`, `MagicImbue`, `PlayerQueueProcessor` and
+  `RunecraftAction`. OpenRune replaces a weak queue and announces expiry.
+  Python_RS keeps its active-cast refusal, effects, output order and
+  silent expiry. Combination rune crafting remains outside this change.
+
+**Verification.** Checked cache 2796 hashes, spell, widget, varbits,
+sequence 722, spot 141 (model 3104, sequence 680) and sound 2888.
+Compared [TSPS 5cd29591](https://github.com/RSPSApp/tsps/tree/5cd295911beb81881eefd3c20a1c3c7acc50b56e)
+`WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+`inboundWorld` and `WidgetTransmitProcessor`. Automated Chromium on
+both running servers at (3222, 3218, 0) used seeded levels and runes.
+Two casts each paid once. The first changed varp 439 from 2 → 6 → 2
+and CS2 script 2614 changed icon transparency from 0 → 150 → 0.
+Disconnecting during the second cast and logging back in kept the
+Lunar book, remaining runes and 172 XP gain with a normal icon.
+Native tests cover refusals, interruption, duplicate input, output order,
+both boundary outcomes, Vengeance, spellbook changes and JSON reload.
+Magic registrations matched the starting commit. Python and JavaScript
+regressions passed without skips. No manual client run.
+
+### Next task · Demonic and Sinister Offering
+
+1. Compare `_cast_demonic_offering` and `_cast_sinister_offering` with
+   pinned `OfferingScript`. Trace objects 15346 and 8796 through 218:182
+   and 218:183. Check browser delivery and whether shared varbit 12423
+   survives JSON reload without its deadline.
+2. Reproduce the effects of removing whole slots and calculating Prayer
+   restoration without applying it. Check eligible items, caps, costs
+   and timing against Python_RS data and the pin before changing rules.
+3. Consolidate both casts in place. Verify refusals, cancellation, at
+   most three items in inventory order, one payment, XP, Prayer, shared
+   cooldown, expiry and reconnect through native and browser input.
 
 ## Remaining order
 

@@ -863,18 +863,9 @@ class MagicPlugin(PluginScript):
     def _player_tick(self, session=None, **_):
         production_task.tick(session, "magic_task")
         self._pursue(session)
-        self._tick_imbue(session)
         self._tick_dream(session)
         self._tick_spellbook_swap(session)
         self._tick_spell_timers(session)
-
-    def _tick_imbue(self, session):
-        until = getattr(session, "magic_imbue_until", 0)
-        if until <= 0:
-            return
-        if self.server.tick >= until:
-            session.magic_imbue_until = 0
-            session.varps.set_varbit(lunar_defs.MAGIC_IMBUE_VARBIT, 0)
 
     def _tick_dream(self, session):
         dream = getattr(session, "dream_state", None)
@@ -1328,7 +1319,6 @@ class MagicPlugin(PluginScript):
             ("leather", "_cast_tan_leather"),
             ("76_spin_flax", "_cast_spin_flax"),
             ("77_superglass", "_cast_superglass"),
-            ("82_magic_imbue", "_cast_magic_imbue"),
             ("71_hunter_kit", "_cast_hunter_kit"),
             ("79_dream", "_cast_dream"),
             ("watering_can_dummy", "_cast_geomancy"),
@@ -1616,34 +1606,6 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_CRAFTING, craft_xp_centi)
         st.action_delay = tick + 3
 
-    # ── Magic Imbue ───────────────────────────────────────────────
-
-    def _cast_magic_imbue(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ld = lunar_defs
-        imbue_until = getattr(session, "magic_imbue_until", 0)
-        if imbue_until > tick:
-            mes(session, "You've already cast a magic imbue!")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        session.magic_imbue_until = tick + ld.MAGIC_IMBUE_TICKS
-        session.varps.set_varbit(ld.MAGIC_IMBUE_VARBIT, 1)
-        _play_player_anim(session, st, ld.MAGIC_IMBUE_ANIM, prio=0)
-        _send_player_spotanim(session, ld.MAGIC_IMBUE_GFX,
-                              height=ld.MAGIC_IMBUE_GFX_HEIGHT)
-        _synth_sound(session, ld.MAGIC_IMBUE_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, "You are charged to combine runes!")
-        st.action_delay = tick + 3
-
     # ── Hunter Kit ────────────────────────────────────────────────
 
     def _cast_hunter_kit(self, session, spell, op):
@@ -1699,9 +1661,7 @@ class MagicPlugin(PluginScript):
     def _cast_dream(self, session, spell, op):
         combat = session.combat
         tick = self.server.tick
-        if op != 1 or combat.action_delay > tick or is_delayed(session):
-            return
-        if session.hp <= 0 or combat.dying_ticks >= 0:
+        if not self._can_cast(session, op):
             return
         if session.hp >= session.max_hp:
             mes(session, "You have no need to cast this spell "
@@ -1903,6 +1863,7 @@ class MagicPlugin(PluginScript):
     def _register_lunar_utility(self, bus, registry, by_sym):
         count = 0
         for sym, handler in (
+            ("82_magic_imbue", self._cast_magic_imbue),
             ("94_vengeance", self._cast_vengeance),
             ("71_cure_me", self._cast_cure),
             ("74_cure_group", partial(self._cast_cure, group=True)),
@@ -1971,16 +1932,19 @@ class MagicPlugin(PluginScript):
 
         logger.info("magic: %s lunar utility spells registered", count)
 
+    def _can_cast(self, session, op):
+        combat = session.combat
+        return (op == 1 and combat.action_delay <= self.server.tick and not is_delayed(session)
+                and session.hp > 0 and combat.dying_ticks < 0)
+
     def _can_cast_lunar_aid(self, session, op, target):
-        if op != 1 or session.combat.action_delay > self.server.tick or is_delayed(session):
-            return False
-        if session.hp <= 0 or session.combat.dying_ticks >= 0:
+        if not self._can_cast(session, op):
             return False
         if target is not None and (target.hp <= 0 or target.combat.dying_ticks >= 0):
             return False
         return self._check_lunar_def(session)
 
-    def _begin_lunar_aid(self, session, spell):
+    def _begin_lunar_cast(self, session, spell):
         session.interaction = None
         if getattr(session, "magic_pursuit", None) is not None:
             session.magic_pursuit = None
@@ -1989,18 +1953,37 @@ class MagicPlugin(PluginScript):
         cancel(session)
         return self.runes.attempt_cast(session, spell).is_success
 
+    def _cast_magic_imbue(self, session, spell, op):
+        if not self._can_cast(session, op):
+            return
+        active = refs.varbits.magic_imbue_active
+        if self._spell_ticks_left(session, active):
+            mes(session, "You've already cast a magic imbue!")
+            return
+        if not self._begin_lunar_cast(session, spell):
+            return
+
+        session.varps.set_varbit(active, 1)
+        self._schedule_varbit_clear(session, active, lunar_defs.MAGIC_IMBUE_TICKS)
+        _play_player_anim(session, session.combat, lunar_defs.MAGIC_IMBUE_ANIM, prio=0)
+        _send_player_spotanim(session, lunar_defs.MAGIC_IMBUE_GFX, height=lunar_defs.MAGIC_IMBUE_GFX_HEIGHT)
+        _synth_sound(session, lunar_defs.MAGIC_IMBUE_SOUND)
+        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
+        mes(session, "You are charged to combine runes!")
+        session.combat.action_delay = self.server.tick + 3
+
     def _cast_vengeance(self, session, spell, op=1, *, target=None):
         if not self._can_cast_lunar_aid(session, op, target):
             return
         tick = self.server.tick
         cooldown = refs.varbits.vengeance_timelimit
-        deadline = getattr(session, "spell_cooldowns", {}).get(cooldown, 0)
-        if deadline > tick:
-            seconds = max(1, int((deadline - tick) * 0.6))
+        remaining = self._spell_ticks_left(session, cooldown)
+        if remaining:
+            seconds = max(1, int(remaining * 0.6))
             unit = "second" if seconds == 1 else "seconds"
             mes(session, f"You need to wait another {seconds} {unit} to cast a vengeance.")
             return
-        if not self._begin_lunar_aid(session, spell):
+        if not self._begin_lunar_cast(session, spell):
             return
 
         recipient = session if target is None else target
@@ -2041,7 +2024,7 @@ class MagicPlugin(PluginScript):
                 return
             targets = [recipient]
 
-        if not self._begin_lunar_aid(session, spell):
+        if not self._begin_lunar_cast(session, spell):
             return
 
         self_cast = not group and target is None
@@ -2101,7 +2084,7 @@ class MagicPlugin(PluginScript):
             else:
                 mes(session, "The other player doesn't need healing.")
             return
-        if not self._begin_lunar_aid(session, spell):
+        if not self._begin_lunar_cast(session, spell):
             return
 
         shares = self._healing_shares(injured, session.hp * 3 // 4)
@@ -2577,9 +2560,7 @@ class MagicPlugin(PluginScript):
     def _cast_vile_vigour(self, session, spell, op):
         combat = session.combat
         tick = self.server.tick
-        if op != 1 or combat.action_delay > tick or is_delayed(session):
-            return
-        if session.hp <= 0 or combat.dying_ticks >= 0:
+        if not self._can_cast(session, op):
             return
         if session.run_energy >= 100:
             mes(session, "You're already at maximum run energy.")
@@ -2776,6 +2757,7 @@ class MagicPlugin(PluginScript):
 
     def _reset_spell_timers(self, session, **_):
         session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
+        session.varps.set_varbit(refs.varbits.magic_imbue_active, 0)
         session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)
         session.varps.set_varbit(refs.varbits.vengeance_rebound, 0)
 
@@ -2783,6 +2765,10 @@ class MagicPlugin(PluginScript):
         if not hasattr(session, "spell_cooldowns"):
             session.spell_cooldowns = {}
         session.spell_cooldowns[varbit_id] = self.server.tick + ticks
+
+    def _spell_ticks_left(self, session, varbit_id):
+        deadline = getattr(session, "spell_cooldowns", {}).get(varbit_id, 0)
+        return max(0, deadline - self.server.tick)
 
     def _tick_spell_timers(self, session):
         tick = self.server.tick

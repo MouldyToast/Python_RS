@@ -115,7 +115,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
         store = VarbitStore()
         store.defs.update({
-            VARBIT_SPELLBOOK: (439, 0, 1), 2450: (439, 6, 6), 2451: (439, 7, 7),
+            VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
             12292: (2972, 9, 9), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
         })
@@ -166,21 +166,25 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assert_cured(player)
         self.assertEqual(inv[:3], [None, None, (563, 2)])
 
-    def test_cure_interrupts_pending_magic_without_leaving_a_second_cast(self):
-        caster = self.cure_player()
-        caster.magic_task = SimpleNamespace(t=0, cycle=1, count=1, done=0, step=Mock(return_value=False))
-        fire = Mock()
-        caster.magic_pursuit = {
-            "target": lambda player: (player.cur_x, player.cur_z, player.cur_level),
-            "rng": 10, "fire": fire,
-        }
-        set_route(caster, caster.cur_x + 1, caster.cur_z)
-        step = caster.magic_task.step
-        self.cast(caster, 118)
-        self.tick(caster)
-        fire.assert_not_called()
-        step.assert_not_called()
-        self.assertEqual((caster.target_x, caster.target_z), (-1, -1))
+    def test_cure_and_imbue_interrupt_combat_production_and_pending_magic(self):
+        for child, make_caster in ((118, self.cure_player), (133, self.imbue_player)):
+            with self.subTest(child=child):
+                caster = make_caster()
+                caster.combat.target_index = 9
+                caster.interaction = object()
+                step, fire = Mock(), Mock()
+                caster.magic_task = SimpleNamespace(t=0, cycle=1, count=1, done=0, step=step)
+                caster.magic_pursuit = {
+                    "target": lambda p: (p.cur_x, p.cur_z, p.cur_level), "rng": 10, "fire": fire,
+                }
+                set_route(caster, caster.cur_x + 1, caster.cur_z)
+                self.cast(caster, child)
+                self.tick(caster)
+                self.assertIsNone(caster.combat.target_index)
+                self.assertIsNone(caster.interaction)
+                self.assertEqual((caster.target_x, caster.target_z), (-1, -1))
+                step.assert_not_called()
+                fire.assert_not_called()
 
     def test_cure_other_only_cures_selected_player_and_pays_once(self):
         caster, target = self.cure_player(), self.cure_player(2)
@@ -679,6 +683,101 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIsNone(caster.magic_task)
         self.assertIsNone(caster.magic_pursuit)
 
+    def imbue_player(self):
+        player = self.cure_player(severity=0)
+        player.stats[STAT_MAGIC] = [82, xp_for_level(82) * 100]
+        _get_inv(player)[:4] = [(9075, 4), (555, 14), (554, 14), None]
+        return player
+
+    def test_imbue_pays_once_and_recast_on_expiry_replaces_the_deadline(self):
+        caster = self.imbue_player()
+        self.assertEqual(self.spells.get_obj_spell(9124).component, 218 << 16 | 133)
+        self.cast(caster, 133)
+        self.cast(caster, 133)
+        inv = _get_inv(caster)
+        self.assertEqual(inv[:3], [(9075, 2), (555, 7), (554, 7)])
+        self.assertEqual(caster.combat.action_delay, 103)
+        self.assertEqual(caster.player_info_state.pending_seq, (722, 0))
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            effect_codecs.player_spot(1, 141, 92, 0, 0),
+            effect_codecs.synth_sound(2888),
+            player_codecs.update_stat(STAT_MAGIC, 82, xp_for_level(82) + 86),
+            social_codecs.game_message("You are charged to combine runes!"),
+            encode_varp(439, 6, "")[:2],
+        ])
+        self.server.tick = 119
+        action = caster.interaction = object()
+        self.cast(caster, 133)
+        self.assertIs(caster.interaction, action)
+        self.assertEqual(caster.packet_writer.send_raw.call_args.args,
+                         social_codecs.game_message("You've already cast a magic imbue!"))
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varbit(5438), 1)
+        self.cast(caster, 133)
+        self.tick(caster)
+        self.assertEqual(inv[:3], [None] * 3)
+        self.assertEqual(caster.stats[STAT_MAGIC][1], (xp_for_level(82) + 172) * 100)
+        self.assertEqual(caster.varps.get_varp(439), 6)
+        self.assertEqual(caster.varps.flush_changed(), [])
+        self.server.tick = 139
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varbit(5438), 1)
+        self.tick(caster)
+        self.assertEqual(caster.varps.flush_changed(), [encode_varp(439, 2, "")])
+        self.tick(caster)
+        self.assertEqual(caster.varps.flush_changed(), [])
+
+    def test_failed_imbue_recast_expires_on_time_after_switching_spellbooks(self):
+        caster = self.imbue_player()
+        self.cast(caster, 133)
+        caster.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        self.server.tick = 120
+        self.cast(caster, 133)
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varp(439), 3)
+        self.assertEqual(_get_inv(caster)[:3], [(9075, 2), (555, 7), (554, 7)])
+        self.assertEqual(caster.stats[STAT_MAGIC][1], (xp_for_level(82) + 86) * 100)
+
+    def test_imbue_refusals_do_not_pay_or_activate(self):
+        for reason in ("delay", "dying", "dead", "action", "magic", "book", "runes", "op", "slot"):
+            with self.subTest(reason=reason):
+                caster = self.imbue_player()
+                if reason == "delay":
+                    delay(caster, 2)
+                elif reason == "dying":
+                    caster.combat.dying_ticks = 0
+                elif reason == "dead":
+                    caster.hp = 0
+                elif reason == "action":
+                    caster.combat.action_delay = 101
+                elif reason == "magic":
+                    caster.stats[STAT_MAGIC][0] = 81
+                elif reason == "book":
+                    caster.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                elif reason == "runes":
+                    _get_inv(caster)[2] = (554, 6)
+                before = list(_get_inv(caster))
+                self.cast(caster, 133, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.assertEqual(list(_get_inv(caster)), before)
+                self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(82) * 100)
+                self.assertEqual(caster.varps.get_varbit(5438), 0)
+                self.assertEqual(caster.combat.action_delay, 101 if reason == "action" else 0)
+
+    def test_imbue_expiry_preserves_vengeance_and_spellbook(self):
+        caster = self.vengeance_player()
+        _get_inv(caster)[3:5] = [(555, 7), (554, 7)]
+        self.cast(caster, 147)
+        self.server.tick = 103
+        self.cast(caster, 133)
+        self.assertEqual(caster.varps.get_varp(439), 194 | 4)
+        self.server.tick = 123
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varp(439), 194)
+        self.server.tick = 150
+        self.tick(caster)
+        self.assertEqual(caster.varps.get_varp(439), 66)
+
     def vengeance_player(self, index=1):
         player = self.cure_player(index, severity=0)
         player.stats[STAT_MAGIC] = [94, xp_for_level(94) * 100]
@@ -782,10 +881,13 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(caster.varps.get_varbit(2451), 0)
                 self.assertEqual(target.varps.get_varbit(2450), 0)
 
-    def test_login_clears_saved_vengeance_without_changing_spellbook_or_other_bits(self):
+    def test_login_clears_saved_vengeance_and_imbue_without_changing_spellbook_or_other_bits(self):
         caster = self.vengeance_player()
         caster.varps.set_varp(439, 2 | 256)
+        _get_inv(caster)[3:5] = [(555, 7), (554, 7)]
         self.cast(caster, 147)
+        self.server.tick = 103
+        self.cast(caster, 133)
         repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
         logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
         logout.queue_logout(caster)
@@ -793,7 +895,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertFalse(self.server._players)
         restored = self.vengeance_player()
         AccountLoader(repo).apply_varps(restored, repo.load(caster.username))
-        self.assertEqual(restored.varps.get_varp(439), 2 | 256 | 64 | 128)
+        self.assertEqual(restored.varps.get_varp(439), 2 | 256 | 64 | 128 | 4)
         self.bus.publish_unbound("session_engine_login", session=restored)
         self.assertEqual(restored.varps.get_varp(439), 2 | 256)
         self.cast(restored, 147)

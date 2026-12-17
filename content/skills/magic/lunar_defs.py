@@ -3,7 +3,6 @@ from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
 __all__ = [
     "FX", "HOME", "STUBS", "TELEPORTS",
-    # M4 production fx
     "BAKE_PIE_ANIM", "BAKE_PIE_GFX", "BAKE_PIE_GFX_HEIGHT",
     "BAKE_PIE_CYCLE",
     "CURE_PLANT_ANIM", "CURE_PLANT_GFX", "CURE_PLANT_GFX_HEIGHT",
@@ -18,7 +17,7 @@ __all__ = [
     "STRING_JEWEL_ANIM", "STRING_JEWEL_GFX", "STRING_JEWEL_GFX_HEIGHT",
     "STRING_JEWEL_CYCLE", "STRING_JEWEL_TABLE",
     "MAGIC_IMBUE_ANIM", "MAGIC_IMBUE_GFX", "MAGIC_IMBUE_GFX_HEIGHT",
-    "MAGIC_IMBUE_SOUND", "MAGIC_IMBUE_VARBIT", "MAGIC_IMBUE_TICKS",
+    "MAGIC_IMBUE_SOUND", "MAGIC_IMBUE_TICKS",
     "FERTILE_SOIL_ANIM", "FERTILE_SOIL_GFX", "FERTILE_SOIL_GFX_HEIGHT",
     "PLANK_MAKE_ANIM", "PLANK_MAKE_GFX", "PLANK_MAKE_GFX_HEIGHT",
     "PLANK_MAKE_SOUND", "PLANK_MAKE_TABLE",
@@ -30,13 +29,7 @@ __all__ = [
     "GEOMANCY_SOUND",
     "DREAM_SLEEP_ANIM", "DREAM_WAKE_ANIM", "DREAM_RENDER",
     "DREAM_GFX", "DREAM_GFX_CYCLE", "DREAM_HEAL_INTERVAL",
-    # obj syms for registry lookups
-    "LUNAR_PRODUCTION_SYMS",
 ]
-
-# ══════════════════════════════════════════════════════════════════
-# M1 — Teleports (unchanged from v1)
-# ══════════════════════════════════════════════════════════════════
 
 FX = BookFx(anim=1816, spotanim=747, spotanim_height=110, jump_delay=4)
 
@@ -75,31 +68,6 @@ STUBS = (
 # Teleport to Target (placeholder_caveorb4dot) is the SAME obj in all
 # four book enums — its stub is registered once, from standard_defs.
 
-
-# ══════════════════════════════════════════════════════════════════
-# M4 — Lunar production spells
-# ══════════════════════════════════════════════════════════════════
-
-# Obj sym names for the 14 M4 spells — used by magic.py to resolve
-# MagicSpell from the cache registry.  The enum_1984 walk maps some of
-# these to reused obj entries (leather=1741, caveorb4dot=2529,
-# watering_can_dummy=6797, 79_dream=11148).
-LUNAR_PRODUCTION_SYMS = (
-    "65_bake_pie",
-    "66_cure_plant",
-    "68_humidify",
-    "71_hunter_kit",
-    "77_superglass",
-    "leather",               # Tan Leather — obj 1741
-    "80_string_jewelry",
-    "82_magic_imbue",
-    "83_treat_soil",         # Fertile Soil — obj 9125
-    "86_plank_make",
-    "caveorb4dot",           # Recharge Dragonstone — obj 2529
-    "76_spin_flax",
-    "watering_can_dummy",    # Geomancy — obj 6797
-    "79_dream",
-)
 
 # ── Bake Pie ──────────────────────────────────────────────────────
 # Zenyte BakePie.java: anim 4413, gfx 746@h100, 4-tick cycle.
@@ -250,16 +218,11 @@ STRING_JEWEL_TABLE = {
     1720: 1722,     # unholy symbol (nostringsnake → stringsnake)
 }
 
-# ── Magic Imbue ───────────────────────────────────────────────────
-# Zenyte MagicImbue.java: anim 722, gfx 141@h92, sound 2888.
-# Sets varbit 5438 (magic_imbue_active) for 20 ticks (12 seconds).
-# While active, combination runes craft without a talisman.
-MAGIC_IMBUE_ANIM = 722          # human_castbonestobananas
-MAGIC_IMBUE_GFX = 141           # bonestobananas_casting
+MAGIC_IMBUE_ANIM = 722
+MAGIC_IMBUE_GFX = 141
 MAGIC_IMBUE_GFX_HEIGHT = 92
-MAGIC_IMBUE_SOUND = 2888        # synth_2888
-MAGIC_IMBUE_VARBIT = refs.varbits.magic_imbue_active       # magic_imbue_active
-MAGIC_IMBUE_TICKS = 20          # Zenyte: schedule(20, MAGIC_IMBUE)
+MAGIC_IMBUE_SOUND = 2888
+MAGIC_IMBUE_TICKS = 20
 
 # ── Fertile Soil ──────────────────────────────────────────────────
 # Zenyte FertileSoil.java: anim 4413, gfx 724@h80. Spell-on-loc
