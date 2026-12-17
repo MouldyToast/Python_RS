@@ -13,14 +13,16 @@ from api.combat.combat_commons.types import CombatState
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
+from api.player_output.interfaces import InterfaceState
 from api.spells_runes.magic_rune_repos import init_rune_repositories
-from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, init_stats, xp_for_level
+from api.stats.stats import STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, init_stats, xp_for_level
 from api.config.refs import components
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs
 from api.script import script_dsl
 from api.skills import production_task
 from api.spells.magic_spell_registry import MagicSpellRegistry
+from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
@@ -28,7 +30,7 @@ from engine.events.event_bus import EventBus, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
@@ -101,6 +103,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             packet, payload = client_encoders.if_buttonx(uid, op, slot)
         else:
             packet, payload = client_encoders.opplayert(uid, -1, -1, target.player_index)
+        self.send_input(player, packet, payload)
+
+    def send_input(self, player, packet, payload):
         player.incoming_packets.append((packet[0], payload))
         dispatcher = InteractionDispatcher(self.defs, Mock(), players=self.server._players)
         dispatcher.bus = self.bus
@@ -109,6 +114,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         inputs.logout_process.queue_logout.assert_not_called()
 
     def tick(self, player):
+        process_queues(player)
         self.bus.publish_unbound("player_tick", session=player, tick=self.server.tick)
         self.server.tick += 1
 
@@ -170,7 +176,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_cast_interrupts_combat_production_and_pending_magic(self):
         for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
-                                   (182, self.offering_player), (183, self.offering_player)):
+                                   (182, self.offering_player), (183, self.offering_player),
+                                   (184, self.degrime_player)):
             with self.subTest(child=child):
                 caster = make_caster()
                 caster.combat.target_index = 9
@@ -515,6 +522,140 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(restored, 183)
         self.assertEqual(restored.varps.get_varp(2972), 2049)
         self.assertIsNone(_get_inv(restored)[4])
+
+    def degrime_player(self):
+        player = self.cure_player(severity=0)
+        player.ui = InterfaceState()
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        player.varps.flush_changed()
+        player.stats[STAT_HERBLORE] = [1, xp_for_level(5) * 100]
+        _get_inv(player)[:4] = [(557, 8), (561, 4), (199, 1), (203, 1)]
+        return player
+
+    def test_degrime_pays_once_then_rechecks_slots_after_both_delays(self):
+        player = self.degrime_player()
+        inv = _get_inv(player)
+        magic = player.stats[STAT_MAGIC][1]
+        herblore = player.stats[STAT_HERBLORE][1]
+        set_route(player, player.cur_x + 2, player.cur_z)
+        self.cast(player, 184)
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+        self.assertEqual(inv[:2], [(557, 4), (561, 2)])
+        self.assertEqual(player.player_info_state.pending_seq, (8981, 0))
+        for _ in range(4):
+            self.tick(player)
+            self.assertEqual(player.player_info_state.pending_seq, (8981, 0))
+        player.incoming_packets.append((47, bytes.fromhex("12 ab 85 23 81")))
+        self.cast(player, 184)
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+        self.tick(player)
+        self.assertEqual(player.player_info_state.pending_seq, (8980, 0))
+        self.assertEqual(inv[2], (199, 1))
+        inv[2] = (526, 1)
+        inv[6:9] = [item_stack(201, 2, {"source": 7}), (199, 1), (201, 1)]
+        self.tick(player)
+        self.assertTrue(is_delayed(player))
+        self.assertEqual(player.stats[STAT_MAGIC][1], magic)
+        self.assertEqual(player.stats[STAT_HERBLORE][1], herblore)
+        self.tick(player)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(inv[:4], [(557, 4), (561, 2), (526, 1), (203, 1)])
+        self.assertEqual(inv[6:9], [(251, 2), (249, 1), (251, 1)])
+        self.assertEqual(item_meta(inv[6]), {"source": 7})
+        self.tick(player)
+        self.assertEqual(player.stats[STAT_MAGIC][1], magic + 8300)
+        self.assertEqual(player.stats[STAT_HERBLORE], [1, herblore + 695])
+        effects = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(effects.count(effect_codecs.player_spot(1, 1885, 0, 0, 0)), 1)
+        self.assertEqual(effects.count(effect_codecs.synth_sound(5052)), 1)
+
+    def test_degrime_cleans_each_existing_recipe_at_its_earned_level(self):
+        for herb in CLEANING_HERBS:
+            with self.subTest(grimy=herb.grimy):
+                player = self.degrime_player()
+                xp = xp_for_level(herb.level) * 100
+                player.stats[STAT_HERBLORE] = [1, xp]
+                inv = _get_inv(player)
+                inv[2:4] = [(herb.grimy, 1), None]
+                self.cast(player, 184)
+                for _ in range(7):
+                    self.tick(player)
+                self.assertEqual(inv[2], (herb.clean, 1))
+                self.assertEqual(player.stats[STAT_HERBLORE][1], xp + round(herb.xp * 50))
+
+    def test_degrime_refuses_unsuitable_herbs_invalid_input_and_failed_payment(self):
+        for case in ("empty", "boosted", "op", "slot", "delayed", "dead", "dying", "book", "magic", "runes"):
+            with self.subTest(case=case):
+                player = self.degrime_player()
+                inv = _get_inv(player)
+                if case == "empty":
+                    inv[2:4] = [None, None]
+                elif case == "boosted":
+                    player.stats[STAT_HERBLORE] = [99, 0]
+                elif case == "delayed":
+                    delay(player, 1)
+                elif case == "dead":
+                    player.hp = 0
+                elif case == "dying":
+                    player.combat.dying_ticks = 0
+                elif case == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
+                elif case == "magic":
+                    player.stats[STAT_MAGIC][0] = 69
+                elif case == "runes":
+                    inv[1] = (561, 1)
+                before = list(inv), player.stats.copy()
+                self.cast(player, 184, op=2 if case == "op" else 1, slot=0 if case == "slot" else -1)
+                for _ in range(8):
+                    self.tick(player)
+                self.assertEqual((list(inv), player.stats), before)
+                self.assertIsNone(player.player_info_state.pending_seq)
+
+    def test_degrime_awards_only_magic_when_no_eligible_herbs_remain(self):
+        player = self.degrime_player()
+        magic = player.stats[STAT_MAGIC][1]
+        self.cast(player, 184)
+        player.stats[STAT_HERBLORE] = [10, 0]
+        for _ in range(8):
+            self.tick(player)
+        self.assertEqual(_get_inv(player)[:4], [(557, 4), (561, 2), (199, 1), (203, 1)])
+        self.assertEqual(player.stats[STAT_HERBLORE], [10, 0])
+        self.assertEqual(player.stats[STAT_MAGIC][1], magic + 8300)
+
+    def test_degrime_interrupted_in_either_stage_never_resumes(self):
+        for ticks in (2, 6):
+            for case in ("moved", "plane", "production", "close", "dead", "dying", "logout"):
+                with self.subTest(ticks=ticks, case=case):
+                    player = self.degrime_player()
+                    before = player.stats.copy()
+                    self.cast(player, 184)
+                    for _ in range(ticks):
+                        self.tick(player)
+                    if case == "moved":
+                        player.cur_x += 1
+                    elif case == "plane":
+                        player.cur_level += 1
+                    elif case == "production":
+                        production_task.cancel_others(player, keep="cooking_task")
+                    elif case == "close":
+                        self.send_input(player, *client_encoders.close_modal())
+                    elif case == "dead":
+                        player.hp = 0
+                    elif case == "dying":
+                        player.combat.dying_ticks = 1
+                    else:
+                        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+                        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+                        logout.queue_logout(player)
+                        logout.process()
+                        player = self.degrime_player()
+                        AccountLoader(repo).apply_entity(player, repo.load(player.username))
+                    self.tick(player)
+                    player.hp, player.combat.dying_ticks = 8, -1
+                    for _ in range(7):
+                        self.tick(player)
+                    self.assertEqual(_get_inv(player)[:4], [(557, 4), (561, 2), (199, 1), (203, 1)])
+                    self.assertEqual(player.stats, before)
 
     def test_vile_vigour_spends_current_prayer_once_and_clears_after_17_ticks(self):
         player = self.arceuus_player()

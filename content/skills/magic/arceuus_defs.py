@@ -40,15 +40,12 @@ DEMONIC_OFFERING_SOUND = 5051
 SINISTER_OFFERING_GFX = 1872
 SINISTER_OFFERING_SOUND = 5033
 
-# ── Degrime ───────────────────────────────────────────────────────
-# 2-stage cast: prepare anim (8981) for 4 ticks, then cast anim
-# (8980) + gfx (1885) + sound (5052) at tick 4. Cleans ALL grimy
-# herbs in inventory. Awards half herblore xp per herb.
-DEGRIME_PREPARE_ANIM = 8981      # human_prepare_degrime
-DEGRIME_CAST_ANIM = 8980         # human_spellcast_degrime
-DEGRIME_GFX = 1885               # degrime_cast_spotanim
+DEGRIME_PREPARE_ANIM = 8981
+DEGRIME_CAST_ANIM = 8980
+DEGRIME_GFX = 1885
 DEGRIME_SOUND = 5052
-DEGRIME_PREPARE_TICKS = 4        # ticks before the actual cast
+DEGRIME_PREPARE_TICKS = 4
+DEGRIME_CAST_TICKS = 2
 
 # ── Vile Vigour ───────────────────────────────────────────────────
 # Drains prayer points → restores run energy 1:1 (up to 100).

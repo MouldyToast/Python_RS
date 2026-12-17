@@ -10,8 +10,8 @@ or a central registration list.
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
 cures, healing transfers, both Vengeance spells, NPC death handling,
-Magic Imbue and both Arceuus Offering spells are complete. Next, check
-Degrime.
+Magic Imbue, both Arceuus Offering spells and Degrime are complete.
+Next, check Shadow Veil.
 
 ## Scope and references
 
@@ -878,19 +878,60 @@ cooldown preserved the remaining items and gains of 355 Magic XP and
 1084.5 Prayer XP. Both icons reset. Python and JavaScript regressions
 passed without skips. No manual client run.
 
-### Next task · Degrime
+### Complete · Degrime
 
-1. Trace 15345 and 218:184 against pinned `DegrimeScript`. Reproduce
-   whether the delayed finish can resolve the spell after rune payment.
-   The tick reads `server._obj_by_sym` while registration uses
-   `entity_defs.objs_by_sym`. Check the browser Cast path.
-2. Keep one live completion path in MagicPlugin. Remove the unused
-   local callback and second spell lookup. Compare both animation
-   stages and inventory revalidation against the pin. Preserve existing
-   herb data and check earned Herblore requirements and XP per item.
-3. Verify valid and empty inventories, failed payment, changed slots,
-   delayed input, interruption, death and logout. Exercise native and
-   browser casts and check one payment and reward per successful cast.
+- Native input previously paid for spell 15345 and played the preparation,
+  then the timer looked up a missing server symbol table and dropped the
+  cast. The browser also rejected 218:184. The mounted static Cast action
+  now reaches the same registered MagicPlugin handler through IF_BUTTONX.
+  The handler keeps the resolved spell through completion. Removed the
+  unused closure, second lookup and separate finish path.
+- `_cleanable_herbs` reads earned Herblore and the existing cleaning
+  recipes before payment and again at completion. No suitable herbs
+  means no payment. `_can_cast` and `_begin_cast` handle availability,
+  interruption and one rune attempt. Level 70 Arceuus costs four earth
+  and two nature runes. Existing rune substitutions still apply.
+- Player queues run after input and before the player tick. Count the
+  input tick in the first delay. Prepare with 8981, play 8980, spot 1885
+  and sound 5052 at +4, then grant 83 Magic XP at +6. Convert eligible
+  slots in place with metadata and quantity intact. Grant half normal
+  Herblore XP per item. Removing every eligible herb during the cast
+  leaves only the Magic reward. The next cast can start at +7.
+- Walk input is blocked during the delays. Displacement, plane change,
+  death, modal close and competing production stop the pending cast.
+  Logout drops session-only work. No refund, retry, save field or
+  alternate completion path.
+
+Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `ProtectedAccess.delay`,
+`DegrimeScript`, `MagicRuneManager` and `CleaningHerbsEvents`. Python_RS
+keeps its herb catalogue, slot order, sound and combined XP update.
+Compared [TSPS 3a4eff9d](https://github.com/RSPSApp/tsps/tree/3a4eff9d13851c526b645770099d4c79a9df29a1)
+`WidgetActionRouter`, outgoing widgets, `ServerBinaryDecoder`, `inboundUi`
+and `inboundWorld`. Checked revision 243 definitions, CS2 spellbook
+initialisation and redraw, cache 2796 hashes, packed spell, widget,
+sequences, sound and spot model 41552 with sequence 9002.
+
+**Verification.** Native packet tests cover both delays, all 15 recipes,
+drains and boosts, changed slots, stacks, failed payment, repeat input,
+interruptions and JSON reload. Automated Chromium at (3222, 3218, 0)
+used the running servers and seeded stats and inventory. One cast cleaned
+three herbs, left the higher-level herb alone and awarded 83 Magic and
+4.4 Herblore XP. Repeated and ineligible clicks spent nothing. Disconnect
+during another paid cast preserved the uncleaned herb and previous XP on
+reconnect. Python and JavaScript regressions passed without skips. No
+manual client or audiovisual check.
+
+### Next task · Shadow Veil
+
+1. Trace 15344 and 218:185 against pinned `ShadowVeilScript`. Check browser
+   Cast and consumers of active bit 12414 and cooldown bit 12291. Reproduce
+   logout and reload with both bits set and no running timers.
+2. Compare Python's current Magic duration and 31-tick cooldown with the
+   pin's earned Magic after XP, replaceable expiry, 50-tick cooldown and
+   buff display. Check revision 243 scripts and preserve intentional
+   gameplay differences. Reuse MagicPlugin's cast and timer handling.
+3. Verify both clients, failed payment, boosts, drains, level-up, expiry
+   boundaries, recast and relog. Keep unrelated Thieving work separate.
 
 ## Remaining order
 

@@ -25,23 +25,25 @@ from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
     STAT_MAGIC, STAT_DEFENCE, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
-    STAT_PRAYER, _add_xp, add_run_energy, base_level, current_level, heal_hitpoints,
+    STAT_HERBLORE, STAT_PRAYER, _add_xp, add_run_energy, base_level, current_level, heal_hitpoints,
     set_current_level, set_run_energy,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (
     INV_INVENTORY, _get_inv, inv_add, inv_count, inv_has,
-    inv_has_space, inv_remove,
+    inv_has_space, inv_remove, inv_send,
 )
 from engine.game.ground_obj import get_ground_objs
+from engine.game.item import item_meta, item_stack
 from engine.game.movement import clear_route, set_route, telejump
-from engine.game.player_queue import is_delayed, queue_action
+from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
 from engine.game.teleport import TeleportType, validate_teleport
 from engine.routefinder.line_validator import has_line_of_sight
 
+from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
 from content.skills.magic import (
     ancient_defs, arceuus_defs, lunar_defs, standard_defs,
 )
@@ -160,6 +162,7 @@ class MagicPlugin(PluginScript):
         self._register_utility(bus, registry, by_sym)
 
         production_task.register("magic_task")
+        production_task.register("degrime_pending")
         bus.subscribe_unbound("player_tick", self._player_tick)
         bus.subscribe_unbound("session_engine_login", self._reset_spell_timers)
 
@@ -864,6 +867,7 @@ class MagicPlugin(PluginScript):
         production_task.tick(session, "magic_task")
         self._pursue(session)
         self._tick_dream(session)
+        self._tick_degrime(session)
         self._tick_spellbook_swap(session)
         self._tick_spell_timers(session)
 
@@ -2429,57 +2433,64 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, sound)
         session.combat.action_delay = self.server.tick + 3
 
-    # ── Degrime ───────────────────────────────────────────────────
+    @staticmethod
+    def _cleanable_herbs(session):
+        level = base_level(session.stats, STAT_HERBLORE)
+        for slot, item in enumerate(_get_inv(session)):
+            if item is None:
+                continue
+            herb = CLEAN_BY_GRIMY.get(item[0])
+            if herb and level >= herb.level:
+                yield slot, item, herb
 
     def _cast_degrime(self, session, spell, op):
-        if op != 1:
+        if not self._can_cast(session, op):
             return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
+        if not any(self._cleanable_herbs(session)):
+            mes(session, "You don't have any suitable herbs to clean.")
             return
-        ad = arceuus_defs
-        from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
+        if not self._begin_cast(session, spell):
+            return
+
+        session.follow_target = None
+        if session.target_x >= 0:
+            clear_route(session)
+        origin = session.cur_x, session.cur_z, session.cur_level
+        session.degrime_pending = spell, origin, True
+        _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_PREPARE_ANIM, prio=0)
+        prepare = arceuus_defs.DEGRIME_PREPARE_TICKS + 1
+        delay(session, prepare)
+        session.combat.action_delay = self.server.tick + prepare + arceuus_defs.DEGRIME_CAST_TICKS
+
+    def _tick_degrime(self, session):
+        pending = getattr(session, "degrime_pending", None)
+        if pending is None:
+            return
+        spell, origin, preparing = pending
+        moved = origin != (session.cur_x, session.cur_z, session.cur_level)
+        if moved or session.hp <= 0 or session.combat.dying_ticks >= 0 or not session.logged_in:
+            session.degrime_pending = None
+            return
+        if is_delayed(session):
+            return
+        if preparing:
+            session.degrime_pending = spell, origin, False
+            _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_CAST_ANIM, prio=0)
+            _send_player_spotanim(session, arceuus_defs.DEGRIME_GFX)
+            _synth_sound(session, arceuus_defs.DEGRIME_SOUND)
+            delay(session, arceuus_defs.DEGRIME_CAST_TICKS)
+            return
+
+        session.degrime_pending = None
+        _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
         inv = _get_inv(session)
-        has_grimy = any(s is not None and s[0] in CLEAN_BY_GRIMY
-                        for s in inv)
-        if not has_grimy:
-            mes(session, "You don't have any suitable herbs to "
-                         "clean.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        _play_player_anim(session, st, ad.DEGRIME_PREPARE_ANIM,
-                          prio=0)
-        st.action_delay = tick + ad.DEGRIME_PREPARE_TICKS + 3
-
-        def _finish(s=session, sp=spell):
-            self._degrime_finish(s, sp)
-
-        session.degrime_pending = tick + ad.DEGRIME_PREPARE_TICKS
-
-    def _degrime_finish(self, session, spell):
-        ad = arceuus_defs
-        from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
-        inv = _get_inv(session)
-        herb_xp = 0.0
-        for i, slot in enumerate(inv):
-            if slot is None:
-                continue
-            herb = CLEAN_BY_GRIMY.get(slot[0])
-            if herb is not None:
-                inv[i] = (herb.clean, slot[1])
-                herb_xp += herb.xp / 2.0
-        _send_inv(session, INV_INVENTORY, inv)
-        st = session.combat
-        _play_player_anim(session, st, ad.DEGRIME_CAST_ANIM, prio=0)
-        _send_player_spotanim(session, ad.DEGRIME_GFX)
-        _synth_sound(session, ad.DEGRIME_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        from api.stats.stats import STAT_HERBLORE
-        _add_xp(session, STAT_HERBLORE, int(round(herb_xp * 100)))
+        herb_xp = 0
+        for slot, item, herb in self._cleanable_herbs(session):
+            inv[slot] = item_stack(herb.clean, item[1], item_meta(item))
+            herb_xp += herb.xp * item[1] / 2
+        if herb_xp:
+            inv_send(session, inv)
+            _add_xp(session, STAT_HERBLORE, round(herb_xp * 100))
 
     def _cast_vile_vigour(self, session, spell, op):
         combat = session.combat
@@ -2705,19 +2716,6 @@ class MagicPlugin(PluginScript):
                 if tick >= deadline:
                     session.varps.set_varbit(varbit, 0)
                     del cooldowns[varbit]
-
-        # ── degrime delayed finish ────────────────────────────────
-        pending = getattr(session, "degrime_pending", 0)
-        if pending and tick >= pending:
-            session.degrime_pending = 0
-            # Find the spell for xp
-            registry = self.server.magic_spell_registry
-            by_sym = getattr(self.server, "_obj_by_sym", {})
-            spell = self._resolve(
-                registry, by_sym,
-                "placeholder_skillpethunter_black")
-            if spell is not None:
-                self._degrime_finish(session, spell)
 
         # ── Shadow Veil expiry ────────────────────────────────────
         sv_until = getattr(session, "shadow_veil_until", 0)

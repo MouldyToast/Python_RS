@@ -286,6 +286,7 @@ class components:
     magic_spellbook_heal_group                        = Comp( 218,  148, "magic_spellbook:heal_group")
     magic_spellbook_demonic_offering                  = Comp( 218,  182, "magic_spellbook:demonic_offering")
     magic_spellbook_sinister_offering                 = Comp( 218,  183, "magic_spellbook:sinister_offering")
+    magic_spellbook_degrime                           = Comp( 218,  184, "magic_spellbook:degrime")
     magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
 

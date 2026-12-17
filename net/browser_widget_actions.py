@@ -49,7 +49,7 @@ class BrowserWidgetActions(InterfaceState):
             components.magic_spellbook_dream, components.magic_spellbook_magic_imbue,
             components.magic_spellbook_vengeance, components.magic_spellbook_heal_group,
             components.magic_spellbook_demonic_offering, components.magic_spellbook_sinister_offering,
-            components.magic_spellbook_vile_vigour,
+            components.magic_spellbook_degrime, components.magic_spellbook_vile_vigour,
         ):
             return self.contains_overlay(group) and op == 1 and slot == -1 and bus.contains("if_button", uid)
         if (group, child) == components.settings_side_settings_open:
