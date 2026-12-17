@@ -25,8 +25,8 @@ from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
     STAT_MAGIC, STAT_DEFENCE, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
-    STAT_PRAYER, _add_xp, add_run_energy, current_level, heal_hitpoints, set_current_level,
-    set_run_energy,
+    STAT_PRAYER, _add_xp, add_run_energy, base_level, current_level, heal_hitpoints,
+    set_current_level, set_run_energy,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (
@@ -48,6 +48,7 @@ from content.skills.magic import (
 from content.skills.magic.magic_defs import (
     HOME_JUMP_OFFSET, HOME_STAGES, TELEPORT_ACTION_DELAY, TELEPORT_SOUND,
 )
+from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from content.skills.smithing.smithing_defs import (
     GOLD_XP_WITH_GAUNTLETS, GOLDSMITH_GAUNTLETS, SMELTABLE,
 )
@@ -156,8 +157,7 @@ class MagicPlugin(PluginScript):
         self._register_standard_utility(bus, registry, by_sym, loader)
         self._register_targeted_spells(bus, registry, by_sym, loader)
         self._register_lunar(bus, registry, by_sym)
-        self._register_lunar_utility(bus, registry, by_sym)
-        self._register_arceuus(bus, registry, by_sym)
+        self._register_utility(bus, registry, by_sym)
 
         production_task.register("magic_task")
         bus.subscribe_unbound("player_tick", self._player_tick)
@@ -1860,7 +1860,7 @@ class MagicPlugin(PluginScript):
         mes(session, msg)
         st.action_delay = tick + 5
 
-    def _register_lunar_utility(self, bus, registry, by_sym):
+    def _register_utility(self, bus, registry, by_sym):
         count = 0
         for sym, handler in (
             ("82_magic_imbue", self._cast_magic_imbue),
@@ -1870,6 +1870,15 @@ class MagicPlugin(PluginScript):
             ("95_heal_group", self._cast_heal),
             ("67_npc_contact", self._cast_npc_contact),
             ("96_spellbook_swap", self._cast_spellbook_swap),
+            ("placeholder_skillpethunter_gold", partial(self._cast_offering, ashes=True)),
+            ("poh_temp_limestonebrick", partial(self._cast_offering, ashes=False)),
+            ("placeholder_skillpethunter_black", self._cast_degrime),
+            ("placeholder_snakepet_blue", self._cast_vile_vigour),
+            ("placeholder_skillpethunter_grey", self._cast_shadow_veil),
+            ("placeholder_skillcape_ardy_hood_firecape", self._cast_ward_of_arceuus),
+            ("zanarischoir_dummy", self._cast_lesser_corruption),
+            ("skillcape_ardy_hood_firecape", self._cast_greater_corruption),
+            ("placeholder_vetion_pet2", self._cast_death_charge),
         ):
             spell = self._resolve(registry, by_sym, sym)
             if spell is None:
@@ -1930,7 +1939,18 @@ class MagicPlugin(PluginScript):
                 if self._bind_t(bus, spell.component, inv_packed, cast_on_item, sym):
                     count += 1
 
-        logger.info("magic: %s lunar utility spells registered", count)
+        crops = self._resolve(registry, by_sym, "br_swordfish")
+        if crops is not None:
+            def resurrect_crops(session, op=1, **_):
+                if op == 1:
+                    self._cast_stub_with_fx(
+                        session, crops, "Resurrect Crops requires the farming system to target dead patches."
+                    )
+
+            if self._bind(bus, crops.component, resurrect_crops, "br_swordfish"):
+                count += 1
+
+        logger.info("magic: %s utility spells registered", count)
 
     def _can_cast(self, session, op):
         combat = session.combat
@@ -1944,7 +1964,7 @@ class MagicPlugin(PluginScript):
             return False
         return self._check_lunar_def(session)
 
-    def _begin_lunar_cast(self, session, spell):
+    def _begin_cast(self, session, spell):
         session.interaction = None
         if getattr(session, "magic_pursuit", None) is not None:
             session.magic_pursuit = None
@@ -1960,7 +1980,7 @@ class MagicPlugin(PluginScript):
         if self._spell_ticks_left(session, active):
             mes(session, "You've already cast a magic imbue!")
             return
-        if not self._begin_lunar_cast(session, spell):
+        if not self._begin_cast(session, spell):
             return
 
         session.varps.set_varbit(active, 1)
@@ -1983,7 +2003,7 @@ class MagicPlugin(PluginScript):
             unit = "second" if seconds == 1 else "seconds"
             mes(session, f"You need to wait another {seconds} {unit} to cast a vengeance.")
             return
-        if not self._begin_lunar_cast(session, spell):
+        if not self._begin_cast(session, spell):
             return
 
         recipient = session if target is None else target
@@ -2024,7 +2044,7 @@ class MagicPlugin(PluginScript):
                 return
             targets = [recipient]
 
-        if not self._begin_lunar_cast(session, spell):
+        if not self._begin_cast(session, spell):
             return
 
         self_cast = not group and target is None
@@ -2084,7 +2104,7 @@ class MagicPlugin(PluginScript):
             else:
                 mes(session, "The other player doesn't need healing.")
             return
-        if not self._begin_lunar_cast(session, spell):
+        if not self._begin_cast(session, spell):
             return
 
         shares = self._healing_shares(injured, session.hp * 3 // 4)
@@ -2346,164 +2366,68 @@ class MagicPlugin(PluginScript):
             if max(abs(player.cur_x - session.cur_x), abs(player.cur_z - session.cur_z)) <= 1:
                 yield player
 
-    def _register_arceuus(self, bus, registry, by_sym):
-        ad = arceuus_defs
-        count = 0
-
-        for sym, handler_name in (
-            ("placeholder_skillpethunter_gold", "_cast_demonic_offering"),
-            ("poh_temp_limestonebrick", "_cast_sinister_offering"),
-            ("placeholder_skillpethunter_black", "_cast_degrime"),
-            ("placeholder_snakepet_blue", "_cast_vile_vigour"),
-            ("placeholder_skillpethunter_grey", "_cast_shadow_veil"),
-            ("placeholder_skillcape_ardy_hood_firecape",
-             "_cast_ward_of_arceuus"),
-            ("zanarischoir_dummy", "_cast_lesser_corruption"),
-            ("skillcape_ardy_hood_firecape", "_cast_greater_corruption"),
-            ("placeholder_vetion_pet2", "_cast_death_charge"),
-        ):
-            spell = self._resolve(registry, by_sym, sym)
-            if spell is None:
+    @staticmethod
+    def _pick_offerings(inv, ashes):
+        picked = []
+        remaining = arceuus_defs.OFFERING_LIMIT
+        for slot, item in enumerate(inv):
+            if item is None or item[1] <= 0:
                 continue
-            handler = getattr(self, handler_name)
-
-            def _h(session, op=1, _spell=spell, _fn=handler, **_):
-                _fn(session, _spell, op)
-
-            if self._bind(bus, spell.component, _h, sym):
-                count += 1
-
-        # ── farming-dependent stub ────────────────────────────────
-        rc_spell = self._resolve(registry, by_sym, "br_swordfish")
-        if rc_spell is not None:
-
-            def _stub(session, op=1, _spell=rc_spell, **_):
-                if op != 1:
-                    return
-                self._cast_stub_with_fx(
-                    session, _spell,
-                    "Resurrect Crops requires the farming system "
-                    "to target dead patches.")
-
-            if self._bind(bus, rc_spell.component, _stub,
-                          "br_swordfish"):
-                count += 1
-
-        # ── combat spell stubs (Dark Lure, Mark of Darkness) ─────
-        # Already registered by the allspells fix as combat-type
-        # OPNPCT handlers. Their actual spell effects (aggro lure,
-        # mark buff) need the SpellEffect combat integration from M7.
-
-        logger.info(f"magic: {count} arceuus utility spells "
-                    f"registered")
-
-    # ── Demonic Offering ──────────────────────────────────────────
-
-    def _cast_demonic_offering(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.OFFERING_COOLDOWN_VARBIT):
-            mes(session, "You can only cast offering spells every "
-                         "5 seconds.")
-            return
-        from content.skills.prayer.prayer_defs import ASH_DEFS
-        inv = _get_inv(session)
-        ash_ids = {a.obj_id: a for a in ASH_DEFS}
-        has_ash = any(s is not None and s[0] in ash_ids
-                      for s in inv)
-        if not has_ash:
-            mes(session, "You aren't holding any demonic ashes.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        consumed = 0
-        prayer_restore = 0
-        prayer_xp = 0.0
-        for i, slot in enumerate(inv):
-            if slot is None:
+            bone = ALL_BONE_DEFS.get(item[0])
+            if bone is None or bone.is_ash != ashes:
                 continue
-            ash = ash_ids.get(slot[0])
-            if ash is None:
-                continue
-            inv[i] = None
-            prayer_xp += ash.xp * 3
-            prayer_restore += 2 if ash.xp >= 100 else 1
-            consumed += 1
-            if consumed >= 3:
+            count = min(remaining, item[1])
+            picked.append((slot, bone, count))
+            remaining -= count
+            if not remaining:
                 break
-        _send_inv(session, INV_INVENTORY, inv)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        _add_xp(session, STAT_PRAYER, int(round(prayer_xp * 100)))
-        session.varps.set_varbit(ad.OFFERING_COOLDOWN_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.OFFERING_COOLDOWN_VARBIT,
-            ad.OFFERING_COOLDOWN_TICKS)
-        _play_player_anim(session, st, ad.DEMONIC_OFFERING_ANIM,
-                          prio=0)
-        _send_player_spotanim(session, ad.DEMONIC_OFFERING_GFX)
-        _synth_sound(session, ad.DEMONIC_OFFERING_SOUND)
-        st.action_delay = tick + 3
+        return picked
 
-    # ── Sinister Offering ─────────────────────────────────────────
+    def _cast_offering(self, session, spell, op, *, ashes):
+        if not self._can_cast(session, op):
+            return
+        cooldown = refs.varbits.arceuus_offering_cooldown
+        if session.varps.get_varbit(cooldown):
+            mes(session, "You can only cast offering spells every 5 seconds.")
+            return
 
-    def _cast_sinister_offering(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
-        tick = self.server.tick
-        if st.action_delay > tick:
-            return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.OFFERING_COOLDOWN_VARBIT):
-            mes(session, "You can only cast offering spells every "
-                         "5 seconds.")
-            return
-        from content.skills.prayer.prayer_defs import BONE_DEFS
         inv = _get_inv(session)
-        bone_ids = {b.obj_id: b for b in BONE_DEFS if not b.is_ash}
-        has_bone = any(s is not None and s[0] in bone_ids
-                       for s in inv)
-        if not has_bone:
-            mes(session, "You aren't holding any suitable bones.")
+        picked = self._pick_offerings(inv, ashes)
+        if not picked:
+            missing = "demonic ashes" if ashes else "suitable bones"
+            mes(session, f"You aren't holding any {missing}.")
             return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
+        required = max(bone.offering_level for _, bone, _ in picked)
+        if current_level(session, STAT_PRAYER) < required:
+            mes(session, f"You require a Prayer level of {required} to do that.")
             return
-        consumed = 0
-        prayer_restore = 0
-        prayer_xp = 0.0
-        for i, slot in enumerate(inv):
-            if slot is None:
-                continue
-            bone = bone_ids.get(slot[0])
-            if bone is None:
-                continue
-            inv[i] = None
-            prayer_xp += bone.xp * 3
-            prayer_restore += 2 if bone.xp >= 50 else 1
-            consumed += 1
-            if consumed >= 3:
-                break
+        if not self._begin_cast(session, spell):
+            return
+
+        prayer_xp = 0
+        restore = 0
+        for slot, bone, count in picked:
+            removed = inv_remove(inv, bone.obj_id, count, slot=slot)
+            prayer_xp += removed * bone.xp * arceuus_defs.OFFERING_XP_MULTIPLIER
+            restore += removed * bone.offering_restore
         _send_inv(session, INV_INVENTORY, inv)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        _add_xp(session, STAT_PRAYER, int(round(prayer_xp * 100)))
-        session.varps.set_varbit(ad.OFFERING_COOLDOWN_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.OFFERING_COOLDOWN_VARBIT,
-            ad.OFFERING_COOLDOWN_TICKS)
-        _play_player_anim(session, st, ad.SINISTER_OFFERING_ANIM,
-                          prio=0)
-        _send_player_spotanim(session, ad.SINISTER_OFFERING_GFX)
-        _synth_sound(session, ad.SINISTER_OFFERING_SOUND)
-        st.action_delay = tick + 3
+        _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
+        _add_xp(session, STAT_PRAYER, round(prayer_xp * 100))
+        prayer = current_level(session, STAT_PRAYER)
+        cap = base_level(session.stats, STAT_PRAYER)
+        if prayer < cap:
+            set_current_level(session, STAT_PRAYER, min(cap, prayer + restore))
+
+        session.varps.set_varbit(cooldown, 1)
+        self._schedule_varbit_clear(session, cooldown, arceuus_defs.OFFERING_COOLDOWN_TICKS)
+        if ashes:
+            graphic, sound = arceuus_defs.DEMONIC_OFFERING_GFX, arceuus_defs.DEMONIC_OFFERING_SOUND
+        else:
+            graphic, sound = arceuus_defs.SINISTER_OFFERING_GFX, arceuus_defs.SINISTER_OFFERING_SOUND
+        _play_player_anim(session, session.combat, arceuus_defs.OFFERING_ANIM, prio=0)
+        _send_player_spotanim(session, graphic)
+        _synth_sound(session, sound)
+        session.combat.action_delay = self.server.tick + 3
 
     # ── Degrime ───────────────────────────────────────────────────
 
@@ -2756,6 +2680,7 @@ class MagicPlugin(PluginScript):
         st.action_delay = tick + 3
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.arceuus_offering_cooldown, 0)
         session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
         session.varps.set_varbit(refs.varbits.magic_imbue_active, 0)
         session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)

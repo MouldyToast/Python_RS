@@ -1,34 +1,3 @@
-"""
-content/skills/magic/arceuus_defs.py — Arceuus spellbook data
-(Sitting M1: teleports; M6: utility spells; M7: thralls/reanimation).
-
-PURE DATA. Spell obj syms from rev-239 osrs-dumps (enum_1985 walk).
-The rev-239 book is the REWORKED (2021) Arceuus book — Zenyte predates
-the rework, so its old-book table (Lumbridge Graveyard etc.) is only a
-partial coordinate reference here.
-
-Destination tiles: RuneLite Skretzo/shortest-path
-teleportation_spells.tsv + teleportation_spells_home.tsv
-(live-game-verified). The Respawn Teleport goes to the player's
-respawn point, which on this server is always the Lumbridge death
-respawn (player_death.DEATH_RESPAWN_X/Z = 3221,3218) — wired as a
-plain destination until respawn points become configurable.
-
-Cast fx (Zenyte ArceuusStructure, ids verified rev-239):
-    seq 3865 arceuus_necromancy_anim,
-    spotanim 1296 arceuus_teleport_spotanim.
-
-Cache-sym note (the fletching_defs convention — names that do not
-match the spell): the reworked-book spells reuse repurposed obj slots,
-so the syms are unrelated item names (br_mithril_platebody = Arceuus
-Library, poh_guide_guildtrophy = Respawn, deadman_level99_lamp =
-Arceuus Home). Each entry's dump.obj param_601 name was
-machine-matched against its level before delivery — zero mismatches.
-
-M6 fx verified against rev-239 osrs-dumps seq.sym / spotanim.sym /
-synth.sym / varbit.sym. All varbit names confirmed in symbols.
-"""
-
 from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
@@ -62,41 +31,13 @@ STUBS = (
 )
 
 
-# ══════════════════════════════════════════════════════════════════
-# M6 — Arceuus utility spells
-# ══════════════════════════════════════════════════════════════════
-# Obj syms are reused placeholder items. All verified in enum_1985.
-
-ARCEUUS_M6_SYMS = (
-    "placeholder_skillpethunter_gold",   # Demonic Offering   obj 15346
-    "poh_temp_limestonebrick",           # Sinister Offering  obj 8796
-    "placeholder_skillpethunter_black",  # Degrime            obj 15345
-    "placeholder_snakepet_blue",         # Vile Vigour        obj 15304
-    "placeholder_skillpethunter_grey",   # Shadow Veil        obj 15344
-    "placeholder_snakepet_orange",       # Dark Lure          obj 15303
-    "br_bass",                           # Mark of Darkness   obj 20392
-    "placeholder_skillcape_ardy_hood_firecape",  # Ward       obj 20763
-    "zanarischoir_dummy",                # Lesser Corruption  obj 10511
-    "skillcape_ardy_hood_firecape",      # Greater Corruption obj 20762
-    "placeholder_vetion_pet2",           # Death Charge       obj 15309
-    "br_swordfish",                      # Resurrect Crops    (deferred)
-)
-
-# ── Demonic Offering ──────────────────────────────────────────────
-# Consumes up to 3 demonic ashes, awards 3× prayer xp per ash,
-# restores 1 prayer point per ash (2 for infernal).
-# Shared 10-tick cooldown with Sinister Offering (varbit 12423).
-DEMONIC_OFFERING_ANIM = 8975     # human_cast_offering
-DEMONIC_OFFERING_GFX = 1871      # demonic_offering_cast_spotanim
+OFFERING_LIMIT = 3
+OFFERING_XP_MULTIPLIER = 3
+OFFERING_COOLDOWN_TICKS = 10
+OFFERING_ANIM = 8975
+DEMONIC_OFFERING_GFX = 1871
 DEMONIC_OFFERING_SOUND = 5051
-OFFERING_COOLDOWN_VARBIT = refs.varbits.arceuus_offering_cooldown # arceuus_offering_cooldown
-OFFERING_COOLDOWN_TICKS = 10     # 5 seconds (Zenyte schedule(9))
-
-# ── Sinister Offering ─────────────────────────────────────────────
-# Consumes up to 3 bones, awards 3× prayer xp per bone,
-# restores 1 prayer point per bone (2 for superior dragon/ourg/etc).
-SINISTER_OFFERING_ANIM = 8975
-SINISTER_OFFERING_GFX = 1872     # sinister_offering_cast_spotanim
+SINISTER_OFFERING_GFX = 1872
 SINISTER_OFFERING_SOUND = 5033
 
 # ── Degrime ───────────────────────────────────────────────────────

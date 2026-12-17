@@ -9,8 +9,9 @@ or a central registration list.
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
-cures, healing transfers, both Vengeance spells, NPC death handling and
-Magic Imbue are complete. Next, check Demonic and Sinister Offering.
+cures, healing transfers, both Vengeance spells, NPC death handling,
+Magic Imbue and both Arceuus Offering spells are complete. Next, check
+Degrime.
 
 ## Scope and references
 
@@ -823,18 +824,73 @@ both boundary outcomes, Vengeance, spellbook changes and JSON reload.
 Magic registrations matched the starting commit. Python and JavaScript
 regressions passed without skips. No manual client run.
 
-### Next task · Demonic and Sinister Offering
+### Complete · Demonic and Sinister Offering
 
-1. Compare `_cast_demonic_offering` and `_cast_sinister_offering` with
-   pinned `OfferingScript`. Trace objects 15346 and 8796 through 218:182
-   and 218:183. Check browser delivery and whether shared varbit 12423
-   survives JSON reload without its deadline.
-2. Reproduce the effects of removing whole slots and calculating Prayer
-   restoration without applying it. Check eligible items, caps, costs
-   and timing against Python_RS data and the pin before changing rules.
-3. Consolidate both casts in place. Verify refusals, cancellation, at
-   most three items in inventory order, one payment, XP, Prayer, shared
-   cooldown, expiry and reconnect through native and browser input.
+- [MagicPlugin](content/skills/magic/magic.py) registers Lunar and
+  Arceuus utility buttons in one place. Both Offerings use
+  `_cast_offering` with the ash flag bound at startup. Removed the
+  string-based Arceuus handler lookup, unused symbol list, duplicate
+  cast routines and per-click item maps. The [browser bridge](net/browser_widget_actions.py)
+  sends op 1 on the mounted, registered static buttons through IF_BUTTONX.
+- Pick up to three matching **items** in slot order. Use
+  [BoneDef](content/skills/prayer/prayer_defs.py) for XP, type,
+  `offering_restore` and `offering_level`. Selected superior dragon
+  bones require 70 current Prayer before payment. Invalid input, death,
+  delay, cooldown and an empty selection leave the existing action
+  alone. A cast attempt uses the same cancellation and rune check as
+  Imbue. [BoneBuryScript](content/skills/prayer/prayer.py) registers its
+  altar task for production cancellation so another sacrifice cannot
+  run after the spell.
+- Remove the selected quantities with `inv_remove(..., slot=slot)`.
+  Award triple Prayer XP for the actual removals, then restore one
+  point each, two for infernal ashes and hydra, dagannoth, ourg or
+  superior dragon bones. Cap at the updated earned level and leave
+  boosts alone. Keep the three-tick action delay. Both buttons read
+  varbit 12423 until the player timer clears it at tick +10, after
+  input. Engine login clears bit 11 of varp 2972 after JSON restore.
+  No new save fields, queues or temporary paths.
+
+| Spell | Object | Button | Magic level | Runes | Magic XP |
+|---|---:|---|---:|---|---:|
+| Demonic Offering | 15346 | 218:182 | 84 | 1 soul, 1 wrath | 175 |
+| Sinister Offering | 8796 | 218:183 | 92 | 1 blood, 1 wrath | 180 |
+
+Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `OfferingScript`,
+`PrayerTable`, `MagicRuneManager`, `PlayerStatProperties`,
+`PlayerStatExtensions` and `PlayerQueueProcessor`. Python_RS retains
+its item catalogue, XP, messages, sounds, immediate packet order and
+ten-tick timer. OpenRune queues nine cycles. Compared
+[TSPS 5cd29591](https://github.com/RSPSApp/tsps/tree/5cd295911beb81881eefd3c20a1c3c7acc50b56e)
+`WidgetActionRouter`, `sendWidgetAction`, `ServerBinaryDecoder`,
+`inboundWorld`, `emitSkills` and `WidgetTransmitProcessor`.
+
+**Verification.** Cache 2796 hashes, spells, widgets, varbit, sequence
+8975, spots 1871/1872, sequences 8992/8991, models 41543/41555 and
+sounds 5051/5033 checked. Native casts of all 42 definitions at full
+Prayer matched the starting packets and state. Magic registrations
+matched. Tests cover partial stacks, metadata, invalid actors, failed
+payment, interruption, the level gate, XP thresholds, boosts, shared
+expiry and JSON reload. Automated Chromium through both running servers
+at (3222, 3218, 0) used a seeded inventory and stats. Prayer rose
+12 → 16 → 20. An early second spell spent nothing. Script 2614 dimmed
+both icons and restored them together. Reconnecting during the second
+cooldown preserved the remaining items and gains of 355 Magic XP and
+1084.5 Prayer XP. Both icons reset. Python and JavaScript regressions
+passed without skips. No manual client run.
+
+### Next task · Degrime
+
+1. Trace 15345 and 218:184 against pinned `DegrimeScript`. Reproduce
+   whether the delayed finish can resolve the spell after rune payment.
+   The tick reads `server._obj_by_sym` while registration uses
+   `entity_defs.objs_by_sym`. Check the browser Cast path.
+2. Keep one live completion path in MagicPlugin. Remove the unused
+   local callback and second spell lookup. Compare both animation
+   stages and inventory revalidation against the pin. Preserve existing
+   herb data and check earned Herblore requirements and XP per item.
+3. Verify valid and empty inventories, failed payment, changed slots,
+   delayed input, interruption, death and logout. Exercise native and
+   browser casts and check one payment and reward per successful cast.
 
 ## Remaining order
 

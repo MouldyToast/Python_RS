@@ -6,6 +6,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_loc_u
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_PRAYER
 from content.skills.prayer.prayer_defs import (
@@ -55,6 +56,7 @@ class OfferingTask:
 
 class BoneBuryScript(PluginScript):
     def startup(self, bus, server):
+        production_task.register("offering_task")
         self.tick = 0
         bus.subscribe_unbound("start_cycle", self._start_cycle)
         for obj_id in ALL_BONE_DEFS:

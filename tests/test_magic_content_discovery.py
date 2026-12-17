@@ -23,8 +23,10 @@ from api.skills import production_task
 from api.spells.magic_spell_registry import MagicSpellRegistry
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS, BIND_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
+from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus, load_plugins
 from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -116,7 +118,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         store = VarbitStore()
         store.defs.update({
             VARBIT_SPELLBOOK: (439, 0, 1), 5438: (439, 2, 3), 2450: (439, 6, 6), 2451: (439, 7, 7),
-            12292: (2972, 9, 9), 3923: (638, 12, 12), 5314: (1377, 1, 1),
+            12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1),
         })
         player.varps = PlayerVarps(store)
@@ -166,8 +168,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assert_cured(player)
         self.assertEqual(inv[:3], [None, None, (563, 2)])
 
-    def test_cure_and_imbue_interrupt_combat_production_and_pending_magic(self):
-        for child, make_caster in ((118, self.cure_player), (133, self.imbue_player)):
+    def test_cast_interrupts_combat_production_and_pending_magic(self):
+        for child, make_caster in ((118, self.cure_player), (133, self.imbue_player),
+                                   (182, self.offering_player), (183, self.offering_player)):
             with self.subTest(child=child):
                 caster = make_caster()
                 caster.combat.target_index = 9
@@ -347,6 +350,171 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.run_energy = 85.25
         _get_inv(player)[:3] = [(566, 2), (556, 6), None]
         return player
+
+    def offering_player(self, index=1):
+        player = self.cure_player(index, severity=0)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 3)
+        player.varps.flush_changed()
+        player.stats[STAT_MAGIC] = [92, xp_for_level(92) * 100]
+        player.stats[STAT_PRAYER] = [12, xp_for_level(80) * 100 + 73]
+        _get_inv(player)[:5] = [(566, 2), (565, 2), (21880, 4), (25766, 1), (526, 1)]
+        return player
+
+    def test_offering_rewards_and_effects_for_every_bone_and_ash(self):
+        for obj_id, bone in ALL_BONE_DEFS.items():
+            with self.subTest(obj_id=obj_id):
+                player = self.offering_player()
+                player.stats[STAT_PRAYER][0] = 70
+                inv = _get_inv(player)
+                inv[3:5] = [(obj_id, 1), None]
+                if bone.is_ash:
+                    child, rune_slot, xp, spot, sound = 182, 0, 175, 1871, 5051
+                else:
+                    child, rune_slot, xp, spot, sound = 183, 1, 180, 1872, 5033
+                paid = list(inv)
+                paid[rune_slot] = (paid[rune_slot][0], 1)
+                paid[2] = (21880, 3)
+                prayer_xp = player.stats[STAT_PRAYER][1] + round(bone.xp * 300)
+                prayer = 72 if obj_id in (25778, 4834, 6729, 22786, 22124) else 71
+                self.cast(player, child)
+                self.assertIsNone(inv[3])
+                self.assertEqual(player.stats[STAT_PRAYER], [prayer, prayer_xp])
+                self.assertEqual(player.player_info_state.pending_seq, (8975, 0))
+                self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+                    encode_inv_full(INV_INVENTORY, paid)[:2],
+                    encode_inv_full(INV_INVENTORY, inv)[:2],
+                    player_codecs.update_stat(STAT_MAGIC, 92, xp_for_level(92) + xp),
+                    player_codecs.update_stat(STAT_PRAYER, 70, prayer_xp // 100),
+                    player_codecs.update_stat(STAT_PRAYER, prayer, prayer_xp // 100),
+                    effect_codecs.player_spot(1, spot, 0, 0, 0),
+                    effect_codecs.synth_sound(sound),
+                    encode_varp(2972, 2048, "")[:2],
+                ])
+
+    def test_offerings_pick_three_in_order_and_share_one_cooldown(self):
+        player = self.offering_player()
+        inv = _get_inv(player)
+        inv[5:10] = [(25778, 1), (536, 1), (25769, 1), (25775, 1), (4834, 1)]
+        prayer_xp = player.stats[STAT_PRAYER][1]
+        self.cast(player, 182)
+        self.cast(player, 182)
+        self.assertEqual(inv[:4], [(566, 1), (565, 2), (21880, 3), None])
+        self.assertEqual(inv[4:10], [(526, 1), None, (536, 1), None, (25775, 1), (4834, 1)])
+        self.assertEqual(player.stats[STAT_PRAYER], [16, prayer_xp + 43500])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(92) + 175) * 100)
+        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.varps.get_varbit(12423), 1)
+        self.server.tick = 109
+        player.interaction = action = object()
+        self.cast(player, 183)
+        self.assertIs(player.interaction, action)
+        self.assertEqual(inv[1:3], [(565, 2), (21880, 3)])
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(12423), 1)
+        self.tick(player)
+        self.assertEqual(player.varps.flush_changed(), [encode_varp(2972, 0, "")])
+        self.cast(player, 183)
+        self.assertEqual(inv[:3], [(566, 1), (565, 1), (21880, 2)])
+        self.assertEqual(inv[3:10], [None, None, None, None, None, (25775, 1), None])
+        self.assertEqual(player.stats[STAT_PRAYER], [20, prayer_xp + 43500 + 64950])
+        self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(92) + 355) * 100)
+        self.assertEqual(player.varps.get_varbit(12423), 1)
+
+    def test_offering_keeps_unspent_stack_metadata_and_ignores_fourth_item(self):
+        player = self.offering_player()
+        inv = _get_inv(player)
+        inv[4:7] = [(526, 2), item_stack(6729, 4, {"source": 7}), (22124, 1)]
+        xp = player.stats[STAT_PRAYER][1]
+        self.cast(player, 183)
+        self.assertEqual(inv[4:7], [None, (6729, 3), (22124, 1)])
+        self.assertEqual(item_meta(inv[5]), {"source": 7})
+        self.assertEqual(player.stats[STAT_PRAYER], [16, xp + 40200])
+
+    def test_offering_superior_bones_requires_current_70_before_payment(self):
+        for level in (69, 70):
+            with self.subTest(level=level):
+                player = self.offering_player()
+                player.stats[STAT_PRAYER][0] = level
+                inv = _get_inv(player)
+                inv[5:7] = [(22124, 1), (22786, 1)]
+                before = list(inv)
+                self.cast(player, 183)
+                if level == 69:
+                    self.assertEqual(list(inv), before)
+                    self.assertEqual(player.varps.get_varbit(12423), 0)
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                     social_codecs.game_message("You require a Prayer level of 70 to do that."))
+                else:
+                    self.assertEqual(inv[4:7], [None] * 3)
+                    self.assertEqual(player.stats[STAT_PRAYER][0], 75)
+
+    def test_offering_restores_after_xp_up_to_new_base_and_preserves_boosts(self):
+        for current, expected in ((78, 80), (79, 80), (85, 85)):
+            with self.subTest(current=current):
+                player = self.offering_player()
+                _get_inv(player)[3] = (25778, 1)
+                threshold = xp_for_level(80) * 100
+                player.stats[STAT_PRAYER] = [current, threshold - 33000]
+                self.cast(player, 182)
+                self.assertEqual(player.stats[STAT_PRAYER], [expected, threshold])
+
+    def test_offering_rejections_spend_nothing(self):
+        for reason in ("delay", "action", "dying", "dead", "slot", "op", "empty", "book", "level", "runes"):
+            with self.subTest(reason=reason):
+                player = self.offering_player()
+                inv = _get_inv(player)
+                if reason == "delay":
+                    delay(player, 1)
+                elif reason == "action":
+                    player.combat.action_delay = 101
+                elif reason == "dying":
+                    player.combat.dying_ticks = 0
+                elif reason == "dead":
+                    player.hp = 0
+                elif reason == "empty":
+                    inv[3] = None
+                elif reason == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 2)
+                elif reason == "level":
+                    player.stats[STAT_MAGIC][0] = 83
+                elif reason == "runes":
+                    inv[2] = None
+                before = list(inv), player.stats[STAT_MAGIC][:], player.stats[STAT_PRAYER][:]
+                player.interaction = action = object()
+                self.cast(player, 182, op=2 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
+                self.assertEqual((list(inv), player.stats[STAT_MAGIC], player.stats[STAT_PRAYER]), before)
+                self.assertEqual(player.varps.get_varbit(12423), 0)
+                self.assertIs(player.interaction, None if reason in ("book", "level", "runes") else action)
+
+    def test_offering_cast_stops_the_altar_before_its_next_sacrifice(self):
+        load_plugins("content.skills.prayer", self.bus, self.server)
+        player = self.offering_player()
+        inv = _get_inv(player)
+        inv[5] = (526, 1)
+        self.bus.publish("loc_u", 409, session=player, info={"id": 409, "obj": 526})
+        self.assertIsNone(inv[4])
+        self.cast(player, 182)
+        for _ in range(4):
+            self.tick(player)
+        self.assertEqual(inv[5], (526, 1))
+
+    def test_offering_login_clears_only_transient_bits_and_allows_a_fresh_cast(self):
+        player = self.offering_player()
+        player.varps.set_varp(2972, 1)
+        self.cast(player, 182)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+        logout.queue_logout(player)
+        logout.process()
+        restored = self.offering_player()
+        AccountLoader(repo).apply_varps(restored, repo.load(player.username))
+        self.assertEqual(restored.varps.get_varp(2972), 2049)
+        self.bus.publish_unbound("session_engine_login", session=restored)
+        self.assertEqual(restored.varps.get_varp(2972), 1)
+        self.assertEqual(restored.varps.get_varbit(VARBIT_SPELLBOOK), 3)
+        self.cast(restored, 183)
+        self.assertEqual(restored.varps.get_varp(2972), 2049)
+        self.assertIsNone(_get_inv(restored)[4])
 
     def test_vile_vigour_spends_current_prayer_once_and_clears_after_17_ticks(self):
         player = self.arceuus_player()
