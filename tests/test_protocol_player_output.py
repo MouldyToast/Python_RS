@@ -3,8 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from api.stats.stats import send_stat
-from content.consumables.consumables import send_run_energy
+from api.stats.stats import add_run_energy, send_run_energy, send_stat, set_run_energy
 from content.grand_exchange.grand_exchange import _send_stockmarket_slot
 from api.music.music_system import MusicSystem
 from content.skills.sailing import sailing_helm, sailing_spyglass
@@ -36,6 +35,15 @@ class PlayerOutputTests(unittest.TestCase):
             ((12, 7), "7d0000048280f6"), ((14, 2), "0000"),
             ((14, 2), "04e2"), ((14, 2), "2710"),
         ])
+
+    def test_energy_clamps_percent_and_only_sends_changes(self):
+        self.session.run_energy = 100
+        for percent in (-1, 12.5, 12.5, 101):
+            set_run_energy(self.session, percent)
+        add_run_energy(self.session, 10)
+        add_run_energy(self.session, -10)
+        self.assertEqual(self.session.run_energy, 100)
+        self.assertEqual(self.packets, [((14, 2), "0000"), ((14, 2), "04e2"), ((14, 2), "2710")])
 
     def test_stockmarket_offer_and_reset(self):
         _send_stockmarket_slot(self.session, 7, 9, 0xabcd, 0x01020304, 0x12345678, 123, 456)

@@ -703,6 +703,7 @@ _UI_PACKET_TYPES = {
     ServerProt.UPDATE_INV_FULL[0]: "update_inv_full",
     ServerProt.UPDATE_INV_PARTIAL[0]: "update_inv_partial",
     ServerProt.UPDATE_STAT_V2[0]: "update_stat",
+    ServerProt.UPDATE_RUNENERGY_V2[0]: "run_energy",
 }
 
 

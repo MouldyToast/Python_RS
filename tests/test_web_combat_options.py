@@ -9,7 +9,7 @@ from unittest.mock import patch
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from net import interface_output, interface_codecs
-from net.player_codecs import update_stat
+from net.player_codecs import run_energy, update_stat
 from net.script_codecs import run_client_script
 from api.player_output.output import _send_inv, _send_inv_partial
 from api.stats.stats import xp_for_level
@@ -106,6 +106,13 @@ class CombatOptionsTests(TestCase):
                     tabs.push(active());
                     const states = [read()];
                     const transmit = () => client.widgetTransmitProcessor.processWidgetTransmits();
+                    await send("orbs");
+                    client.stopClientTickLoop();
+                    const orb = child => manager.getWidgetByUid((160 << 16) | child);
+                    const initialEnergy = orb(29).text;
+                    await send("runEnergy");
+                    await transmit();
+                    const energy = [initialEnergy, client.cs2Vm.context.getRunEnergy(), orb(29).text, orb(31).height];
                     await Promise.all([send("scimitar"), send("swordCategory")]);
                     await transmit();
                     states.push(read());
@@ -157,7 +164,7 @@ class CombatOptionsTests(TestCase):
                     await router.handleWidgetAction(widget(67), 1);
                     await send("close");
                     return {
-                        states,
+                        states, energy,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -167,6 +174,8 @@ class CombatOptionsTests(TestCase):
                     };
                 }""", {
                     "loginSetup": packet("run_client_script", run_client_script(876, 0, 0, "Test", "REGULAR")[1]),
+                    "orbs": packet("if_open_sub", interface_codecs.open_sub(160, 161, 33, 1)),
+                    "runEnergy": packet("run_energy", run_energy(4575)[1]),
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
                     "mount": packet("if_open_sub", interface_codecs.open_sub(593, 161, 76, 1)),
                     "close": packet("if_close_sub", interface_output.close_sub(161, 76)[1]),
@@ -194,6 +203,7 @@ class CombatOptionsTests(TestCase):
                 })
             finally:
                 browser.close()
+        self.assertEqual(result["energy"], ["100", 4575, "45", 14])
         self.assertEqual(result["states"], [
             ["Unarmed", ["Punch", "Kick", "Block"], "Auto Retaliate<br>(On)"],
             ["Iron scimitar", ["Chop", "Slash", "Lunge", "Block"], "Auto Retaliate<br>(On)"],

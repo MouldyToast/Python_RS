@@ -90,7 +90,8 @@ from api.player_output.ui_api import (
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
     STAT_MAGIC, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
-    _add_xp, heal_hitpoints, set_current_level,
+    STAT_PRAYER, _add_xp, add_run_energy, current_level, heal_hitpoints, set_current_level,
+    set_run_energy,
 )
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import (
@@ -245,6 +246,7 @@ class MagicPlugin(PluginScript):
         from api.skills.production_task import register
         register("magic_task")
         bus.subscribe_unbound("player_tick", self._player_tick)
+        bus.subscribe_unbound("session_engine_login", self._reset_vile_vigour)
 
     # ── registration plumbing ────────────────────────────────────────
 
@@ -2354,20 +2356,17 @@ class MagicPlugin(PluginScript):
         session.combat.action_delay = self.server.tick + 7
 
     def _cast_energy_transfer(self, session, target, spell):
-        st = session.combat
+        combat = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if combat.action_delay > tick or combat.dying_ticks >= 0:
             return
         if not self._check_lunar_def(session):
             return
-        ld = lunar_defs
         if session.hp <= 10:
-            mes(session, "You need more hitpoints to cast this "
-                         "spell.")
+            mes(session, "You need more hitpoints to cast this spell.")
             return
         if special_energy(session) < MAX_ENERGY:
-            mes(session, "You need 100% special energy to cast "
-                         "this spell.")
+            mes(session, "You need 100% special energy to cast this spell.")
             return
         session.interaction = None
         cancel(session)
@@ -2376,16 +2375,14 @@ class MagicPlugin(PluginScript):
         take_special_energy(session, MAX_ENERGY)
         set_current_level(session, STAT_HITPOINTS, session.hp - 10)
         add_special_energy(target, MAX_ENERGY)
-        target.run_energy = 100
-        _play_player_anim(session, st, ld.ENERGY_TRANS_ANIM, prio=0)
-        _send_player_spotanim(target, ld.ENERGY_TRANS_GFX,
-                              height=ld.ENERGY_TRANS_GFX_HEIGHT)
+        set_run_energy(target, 100)
+        _play_player_anim(session, combat, lunar_defs.ENERGY_TRANS_ANIM, prio=0)
+        _send_player_spotanim(target, lunar_defs.ENERGY_TRANS_GFX,
+                              height=lunar_defs.ENERGY_TRANS_GFX_HEIGHT)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, f"You transfer your energy to "
-                     f"{target.username}.")
-        mes(target, f"{session.username} has transferred their "
-                    f"energy to you.")
-        st.action_delay = tick + 5
+        mes(session, f"You transfer your energy to {target.username}.")
+        mes(target, f"{session.username} has transferred their energy to you.")
+        combat.action_delay = tick + 5
 
     # ── NPC Contact (stub — opens interface 75) ───────────────────
 
@@ -2700,7 +2697,6 @@ class MagicPlugin(PluginScript):
                 break
         _send_inv(session, INV_INVENTORY, inv)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        from api.stats.stats import STAT_PRAYER
         _add_xp(session, STAT_PRAYER, int(round(prayer_xp * 100)))
         session.varps.set_varbit(ad.OFFERING_COOLDOWN_VARBIT, 1)
         self._schedule_varbit_clear(
@@ -2755,7 +2751,6 @@ class MagicPlugin(PluginScript):
                 break
         _send_inv(session, INV_INVENTORY, inv)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        from api.stats.stats import STAT_PRAYER
         _add_xp(session, STAT_PRAYER, int(round(prayer_xp * 100)))
         session.varps.set_varbit(ad.OFFERING_COOLDOWN_VARBIT, 1)
         self._schedule_varbit_clear(
@@ -2819,45 +2814,41 @@ class MagicPlugin(PluginScript):
         from api.stats.stats import STAT_HERBLORE
         _add_xp(session, STAT_HERBLORE, int(round(herb_xp * 100)))
 
-    # ── Vile Vigour ───────────────────────────────────────────────
+    def _reset_vile_vigour(self, session, **_):
+        session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
 
     def _cast_vile_vigour(self, session, spell, op):
-        if op != 1:
-            return
-        st = session.combat
+        combat = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if op != 1 or combat.action_delay > tick or is_delayed(session):
             return
-        ad = arceuus_defs
-        if session.varps.get_varbit(ad.VILE_VIGOUR_COOLDOWN_VARBIT):
-            mes(session, "You can only cast Vile Vigour every "
-                         "10 seconds.")
+        if session.hp <= 0 or combat.dying_ticks >= 0:
             return
-        run = getattr(session, "run_energy", 100)
-        if run >= 100:
+        if session.run_energy >= 100:
             mes(session, "You're already at maximum run energy.")
             return
-        prayer_pts = getattr(session, "prayer_points", 0)
-        if prayer_pts <= 0:
-            mes(session, "You don't have enough prayer points to "
-                         "cast that spell.")
+        cooldown = arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT
+        if session.varps.get_varbit(cooldown):
+            mes(session, "You can only cast Vile Vigour every 10 seconds.")
+            return
+        prayer = current_level(session, STAT_PRAYER)
+        if prayer <= 0:
+            mes(session, "You don't have enough prayer points to cast that spell.")
             return
         session.interaction = None
         cancel(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
-        drain = min(prayer_pts, 100 - int(run))
-        session.prayer_points = prayer_pts - drain
-        session.run_energy = min(100, run + drain)
-        session.varps.set_varbit(ad.VILE_VIGOUR_COOLDOWN_VARBIT, 1)
-        self._schedule_varbit_clear(
-            session, ad.VILE_VIGOUR_COOLDOWN_VARBIT,
-            ad.VILE_VIGOUR_COOLDOWN_TICKS)
-        _play_player_anim(session, st, ad.VILE_VIGOUR_ANIM, prio=0)
-        _send_player_spotanim(session, ad.VILE_VIGOUR_GFX)
-        _synth_sound(session, ad.VILE_VIGOUR_SOUND)
+        spent = min(prayer, math.ceil(100 - session.run_energy))
+        set_current_level(session, STAT_PRAYER, prayer - spent)
+        add_run_energy(session, spent)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
+        _play_player_anim(session, combat, arceuus_defs.VILE_VIGOUR_ANIM, prio=0)
+        _send_player_spotanim(session, arceuus_defs.VILE_VIGOUR_GFX)
+        _synth_sound(session, arceuus_defs.VILE_VIGOUR_SOUND)
+        session.varps.set_varbit(cooldown, 1)
+        self._schedule_varbit_clear(session, cooldown, arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
+        combat.action_delay = tick + 3
 
     # ── Shadow Veil ───────────────────────────────────────────────
 
@@ -3029,8 +3020,6 @@ class MagicPlugin(PluginScript):
     # ── Varbit cooldown scheduler ─────────────────────────────────
 
     def _schedule_varbit_clear(self, session, varbit_id, ticks):
-        """Schedule a varbit to be cleared after `ticks` ticks.
-        Uses a dict on the session to track pending clears."""
         clears = getattr(session, "_varbit_clears", None)
         if clears is None:
             session._varbit_clears = {}
@@ -3038,12 +3027,9 @@ class MagicPlugin(PluginScript):
         clears[varbit_id] = self.server.tick + ticks
 
     def _tick_arceuus_timers(self, session):
-        """Per-tick processor for arceuus cooldown varbits and
-        timed buffs (Shadow Veil, Ward of Arceuus, Death Charge)."""
         tick = self.server.tick
         ad = arceuus_defs
 
-        # ── varbit cooldown clears ────────────────────────────────
         clears = getattr(session, "_varbit_clears", None)
         if clears:
             expired = [vb for vb, t in clears.items() if tick >= t]

@@ -234,6 +234,7 @@ export class OsrsClient {
         if (this.clientState) this.clientState.shiftClickDrop = false;
         this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
+        this.runEnergyUnits = 10000;
         this.widgetListenerErrors = new Set();
         this.nativeCombatMode = 0;
         this.minimapZoom = 4;
@@ -567,6 +568,7 @@ export class OsrsClient {
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
+            getRunEnergy: () => this.runEnergyUnits,
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),

@@ -57,11 +57,15 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
 
-    async def test_dream_requires_mounted_spellbook_and_registered_static_cast(self):
+    async def test_self_cast_requires_mounted_spellbook_and_registered_static_cast(self):
+        for child in (130, 186):
+            with self.subTest(child=child):
+                await self.check_static_cast(218 << 16 | child)
+
+    async def check_static_cast(self, uid):
         ui = BrowserWidgetActions()
         bus = EventBus()
         native = SimpleNamespace(if_buttonx=AsyncMock())
-        uid = 218 << 16 | 130
         cast = {"type": "widget_action", "uid": uid, "op": 1}
 
         async def stream():
@@ -237,6 +241,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui_api.if_open_overlay(self.session, 0x12ab, target)
         ui_api.if_set_events(self.session, target, 0x183, 0x456, MASK)
         ui_api.if_close_sub(self.session, target)
+        self.packets.append(player_codecs.run_energy(4575))
         self.assertEqual(self.packets[:2], [((1, 7), OPEN), ((46, 16), FLAGS)])
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
@@ -254,7 +259,8 @@ assert.deepEqual(decoded, [
     {action:"open_sub", groupId:0x12ab, targetUid:0x23450189, mode:1},
     {action:"set_flags_range", uid:0x23450189, fromSlot:0x183, toSlot:0x456,
      flags:0x12345678, opMask:0x89abcdef | 0},
-    {action:"close_sub", targetUid:0x23450189}
+    {action:"close_sub", targetUid:0x23450189},
+    {units:4575}
 ]);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
@@ -269,7 +275,9 @@ assert.deepEqual(decoded, [
         session._gameframe = SimpleNamespace(toplevel_id=161, overlays=[])
         session.stats = init_stats()
         session.hp = 4
+        session.run_energy = 36.41
         send_login_packets(session)
+        self.assertEqual(self.packets.count(player_codecs.run_energy(3641)), 1)
         self.assertIn(player_codecs.update_stat(STAT_HITPOINTS, 4, 1154), self.packets)
         session.writer.write.assert_not_called()
 

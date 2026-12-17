@@ -18,7 +18,7 @@ from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
-from api.stats.stats import NUM_STATS, send_stat
+from api.stats.stats import NUM_STATS, send_run_energy, send_stat
 
 logger = logging.getLogger("rsprox.login")
 
@@ -235,9 +235,8 @@ def send_login_packets(session, bus=None, *, write=None):
     for stat_id in range(NUM_STATS):
         send_stat(session, stat_id, write=write_packet)
 
-    # 11. Run energy + weight (from rsmod LoginScript.sendRun)
     _send(*player_packets.run_weight(0), "RUNWEIGHT(0)")
-    _send(*player_packets.run_energy(10000), "RUNENERGY(10000)")
+    send_run_energy(session, write=write_packet)
     _send(*player_packets.reset_animations(), "RESET_ANIMS")
     _send(*player_packets.minimap(0), "MINIMAP(0)")
 

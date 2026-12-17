@@ -71,6 +71,9 @@ function decodeWidgetOrVarp(type, bytes) {
             if (reader.offset !== bytes.length || (full && entries.length !== size)) throw new RangeError("Invalid inventory payload");
             return {type: "inventory", payload: {id, entries, size}};
         }
+        case "run_energy":
+            requireLength(bytes, 2);
+            return {type: "run_energy", payload: {units: new ByteBuffer(bytes).readUnsignedShort()}};
         case "update_stat": {
             requireLength(bytes, 7);
             const reader = new ByteBuffer(bytes);

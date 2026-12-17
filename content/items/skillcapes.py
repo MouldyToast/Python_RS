@@ -1,30 +1,3 @@
-"""
-content/items/skillcapes.py — Skillcape perk plugin.
-
-Auto-discovered by load_plugins("content", ...).
-
-Each skillcape perk is an inventory item op (iop3/iop4 in dump.obj).
-This plugin owns all of them in one place — capes are items, not
-skills, so they belong here rather than scattered across each skill's
-plugin.
-
-Perks are data-driven: CAPE_PERKS maps (cape_id, op) → handler.
-Both untrimmed and trimmed variants are registered.  Adding a new
-perk: add one entry to CAPE_PERKS and write the handler.
-
-Reference: OpenRune-Server _shared/plugins/items/*Cape.java
-All IDs verified against rev-239 osrs-dumps.
-
-Daily caps (e.g. fletching cape 3/day) are NOT implemented yet —
-they need a daily-reset infrastructure that applies to all capes
-equally.  When that exists, each handler gets a counter check.
-
-Passive perks (cooking cape burn immunity, crafting cape bank access,
-etc.) are NOT handled here — those are inline checks in the relevant
-skill plugins. This file handles ACTIVE perks: item ops that do
-something when clicked.
-"""
-
 __all__ = ["SkillcapePlugin"]
 
 import logging
@@ -32,14 +5,14 @@ import logging
 from api.config import refs
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import (_flush_varps, _play_player_anim,
-                                      _send, _send_player_spotanim)
+                                      _send_player_spotanim)
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_if_subop, on_op_held
+from api.stats.stats import set_run_energy
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
 from engine.game.teleport import standard_teleport
-from net.player_codecs import run_energy
 
 logger = logging.getLogger("rsprox.skillcapes")
 
@@ -159,17 +132,10 @@ class SkillcapePlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
 
-        # ── Active perks: (skill_name, op, handler) ─────────
-        # op numbers match iop numbering in dump.obj.
-        #   iop3 → op 3
-        #   iop4 → op 4
         perks = [
-            # Phase 1 — search / give-item
             ("fletching",    3, self._fletching_search),
             ("herblore",     3, self._herblore_search),
-            # Phase 2 — stamina boost
             ("agility",      3, self._agility_stamina),
-            # Phase 3 — teleports
             ("strength",     3, self._strength_teleport),
             ("crafting",     3, self._crafting_teleport),
             ("construction", 3, self._construction_teleport),
@@ -177,17 +143,8 @@ class SkillcapePlugin(PluginScript):
             ("fishing",      3, self._fishing_teleport),
             ("fishing",      4, self._fishing_ottos),
             ("hunter",       3, self._hunter_teleport),
-            # Phase 4 — spellbook swap
             ("magic",        3, self._magic_spellbook),
             ("magic",        4, self._magic_check),
-            # Blocked — needs ring-of-life passive:
-            # ("defence",    3, self._defence_toggle_effect),
-            # Blocked — needs respawn point system:
-            # ("defence",    4, self._defence_toggle_respawn),
-            # Blocked — needs Ava's device passive:
-            # ("ranging",    3, self._ranging_commune),
-            # Blocked — needs POH system:
-            # ("construction", 4, self._construction_poh),
         ]
 
         count = 0
@@ -252,18 +209,8 @@ class SkillcapePlugin(PluginScript):
                           prio=0)
         mes(session, "You search the cape and find a vial of water.")
 
-    # ════════════════════════════════════════════════════════════
-    # Phase 2 — Stamina boost (agility cape)
-    # ════════════════════════════════════════════════════════════
-
-    def _agility_stamina(self, session=None, **kw):
-        """Stamina Boost: restore run energy to 100%, apply stamina
-        potion effect (varbit 25, 200-tick window).  The existing
-        ConsumablesPlugin._tick already checks session.stamina_until
-        and clears the varbit on expiry — no new timer needed."""
-        session.run_energy = 100.0
-        units = 10000   # 100.0 * 100
-        _send(session, *run_energy(units), "UPDATE_RUNENERGY(10000)")
+    def _agility_stamina(self, session, **_):
+        set_run_energy(session, 100)
         session.stamina_until = self.server.tick + STAMINA_DURATION
         session.varps.set_varbit(VARBIT_STAMINA, 1)
         _play_player_anim(session, session.combat, SEARCH_ANIM,

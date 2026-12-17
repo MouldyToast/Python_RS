@@ -59,12 +59,13 @@ def _pool_drink(session, info=None, **_):
         return
 
     from api.player_output.ui_api import mes
-    from api.stats.stats import NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level, set_current_level
-    from content.consumables.consumables import _set_run_energy
+    from api.stats.stats import (
+        NUM_STATS, STAT_HITPOINTS, STAT_PRAYER, base_level, set_current_level, set_run_energy,
+    )
 
     session.varps.set_varp(refs.varps.sa_energy, 1000)
     if tier >= 1:
-        _set_run_energy(session, 100.0)
+        set_run_energy(session, 100)
     if tier >= 2:
         prayer = base_level(session.stats, STAT_PRAYER)
         if session.stats[STAT_PRAYER][0] < prayer:

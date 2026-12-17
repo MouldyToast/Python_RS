@@ -41,13 +41,16 @@ __all__ = [
     "add_magic_defensive_xp",
     "add_magic_xp",
     "add_ranged_xp",
+    "add_run_energy",
     "base_level",
     "current_level",
     "heal_hitpoints",
     "init_stats",
+    "send_run_energy",
     "send_stat",
     "set_current_level",
     "set_debug_level",
+    "set_run_energy",
     "xp_for_level",
 ]
 
@@ -154,6 +157,26 @@ def set_current_level(session, stat_id, level):
 def heal_hitpoints(session, amount):
     if amount > 0 and session.hp < session.max_hp:
         set_current_level(session, STAT_HITPOINTS, min(session.hp + amount, session.max_hp))
+
+
+def send_run_energy(session, *, write=None):
+    from net.player_codecs import run_energy
+    from net.session_output import send
+
+    units = max(0, min(10000, round(session.run_energy * 100)))
+    send(session, *run_energy(units), f"UPDATE_RUNENERGY({units})", write=write)
+
+
+def set_run_energy(session, percent):
+    percent = round(max(0.0, min(100.0, percent)), 2)
+    if session.run_energy != percent:
+        session.run_energy = percent
+        send_run_energy(session)
+
+
+def add_run_energy(session, percent):
+    if percent > 0:
+        set_run_energy(session, session.run_energy + percent)
 
 
 def _refresh_combat_level(session):

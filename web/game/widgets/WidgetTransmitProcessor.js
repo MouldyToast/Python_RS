@@ -12,6 +12,8 @@ export class WidgetTransmitProcessor {
         this.pendingByGroup = new WeakMap();
         this.lastChatCycleByWidget = new WeakMap();
         this.chatCycle = 0;
+        this.lastMiscCycleByWidget = new WeakMap();
+        this.miscCycle = 0;
         this.mouseFollowingInput = undefined;
         this.clearChanges();
     }
@@ -25,6 +27,10 @@ export class WidgetTransmitProcessor {
 
     markChatTransmit() {
         this.chatCycle++;
+    }
+
+    markMiscTransmit() {
+        this.miscCycle++;
     }
 
     recordVarpChange(id) {
@@ -44,15 +50,19 @@ export class WidgetTransmitProcessor {
     async processWidgetTransmits() {
         const root = this.widgetManager.root;
         if (!root?.initialized) return;
-        const {changedVarps, overflow, changedInventories, changedStats, chatCycle} = this;
+        const {changedVarps, overflow, changedInventories, changedStats, chatCycle, miscCycle} = this;
         this.clearChanges();
         const visible = widget => !this.widgetManager.isEffectivelyHidden(widget.uid);
         const intersects = (triggers, values) => !triggers?.length || triggers.some(id => values.has(id));
         const hosts = new Map([...this.widgetManager.interfaceParents].map(([uid, parent]) => [parent.group, uid]));
         for (const group of this.widgetManager.groups.values()) {
             if (this.widgetManager.root !== root) return;
-            const chat = chatCycle && this.processChatTransmit(group, chatCycle, visible);
+            const chat = chatCycle && this.processCycleTransmit(
+                group, "onChatTransmit", this.lastChatCycleByWidget, chatCycle, visible);
             if (chat) await chat;
+            const misc = miscCycle && this.processCycleTransmit(
+                group, "onMiscTransmit", this.lastMiscCycleByWidget, miscCycle, visible);
+            if (misc) await misc;
             if (this.widgetManager.root !== root || this.widgetManager.groups.get(group.groupId) !== group) continue;
             const pending = this.pendingByGroup.get(group);
             if (!pending && !changedVarps.length && !changedInventories.size && !changedStats.size) continue;
@@ -77,15 +87,15 @@ export class WidgetTransmitProcessor {
         }
     }
 
-    processChatTransmit(group, chatCycle, visible) {
+    processCycleTransmit(group, event, lastCycle, cycle, visible) {
         const pending = new Set();
         for (const widget of group.widgets.values()) {
-            if ((this.lastChatCycleByWidget.get(widget) ?? 0) >= chatCycle || !visible(widget)) continue;
-            this.lastChatCycleByWidget.set(widget, chatCycle);
-            if (widget.onChatTransmit?.[0] > 0) pending.add(widget);
+            if (!widget[event]?.[0] || (lastCycle.get(widget) ?? 0) >= cycle || !visible(widget)) continue;
+            lastCycle.set(widget, cycle);
+            pending.add(widget);
         }
         if (pending.size) {
-            return this.runListeners(group, "onChatTransmit", widget => pending.has(widget) && visible(widget));
+            return this.runListeners(group, event, widget => pending.has(widget) && visible(widget));
         }
     }
 

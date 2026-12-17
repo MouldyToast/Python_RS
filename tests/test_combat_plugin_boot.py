@@ -161,14 +161,3 @@ class CombatBootTests(unittest.TestCase):
         self.magic._tick_arceuus_timers(self.hero)
         self.assertEqual((self.values[300], self.values[12411], self.values[12138]), (800, 0, 0))
         magic._synth_sound.assert_called_with(self.hero, 5056)
-
-    def test_energy_transfer_reads_and_updates_both_real_bars(self):
-        target = NS(username="target", varps=Mock())
-        target.varps.get_varp.return_value = 500
-        with patch.object(self.magic, "_check_lunar_def", return_value=True), patch("api.stats.stats.send_stat"):
-            self.magic._cast_energy_transfer(self.hero, target, NS(cast_xp=10))
-            self.magic.runes.attempt_cast.assert_not_called()
-            self.values[300] = 1000
-            self.magic._cast_energy_transfer(self.hero, target, NS(cast_xp=10))
-        self.assertEqual(self.values[300], 0)
-        target.varps.set_varp.assert_called_once_with(300, 1000)

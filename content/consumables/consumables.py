@@ -1,7 +1,6 @@
 """Food and potion handling adapted from Near Reality (Zenyte)."""
 
-__all__ = ["ConsumablesPlugin", "GATES", "register_gate",
-           "add_run_energy", "send_run_energy"]
+__all__ = ["ConsumablesPlugin", "GATES", "register_gate"]
 
 import logging
 import math
@@ -11,10 +10,10 @@ from functools import partial
 from api.config import refs
 from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
-from api.player_output.output import _play_player_anim, _synth_sound, _send
+from api.player_output.output import _play_player_anim, _synth_sound
 from api.stats.stats import (
     STAT_HITPOINTS, STAT_PRAYER, base_level, current_level,
-    heal_hitpoints, set_current_level,
+    add_run_energy, heal_hitpoints, set_current_level, set_run_energy,
 )
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY
 from api.combat.hit.player_hit_processor import apply_typeless_hit
@@ -27,7 +26,6 @@ from engine.game.inv import (
     INV_WORN, _get_inv, _stackable_ids, get_inv, inv_add, inv_remove, inv_send,
 )
 from engine.game.player_queue import is_delayed
-from net.player_codecs import run_energy
 
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
@@ -125,25 +123,6 @@ def _apply_boosts(session, boosts):
             delta = amount + int(base * percent) * (1 if amount >= 0 else -1)
             cap = cap_amount + int(base * cap_percent) * (1 if cap_amount >= 0 else -1)
             set_current_level(session, stat, min(current + delta, base + cap))
-
-
-def send_run_energy(session):
-    e = getattr(session, "run_energy", 100.0)
-    units = max(0, min(10000, int(e * 100)))
-    _send(session, *run_energy(units), f"UPDATE_RUNENERGY({units})")
-
-
-def add_run_energy(session, amount):
-    e = getattr(session, "run_energy", 100.0)
-    if e >= 100:
-        return
-    session.run_energy = min(100.0, e + amount)
-    send_run_energy(session)
-
-
-def _set_run_energy(session, value):
-    session.run_energy = max(0.0, min(100.0, float(value)))
-    send_run_energy(session)
 
 
 def _angler_boost(base):
@@ -342,7 +321,7 @@ def _fx_toa_tears(session, tick):
 
 
 def _fx_toa_ambrosia(session, tick):
-    _set_run_energy(session, 100)
+    set_run_energy(session, 100)
     cure_poison(session)
     session.poison_immune_until = tick + 1200
     base = session.max_hp

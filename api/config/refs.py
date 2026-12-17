@@ -279,6 +279,7 @@ class components:
     magic_spellbook_teleport_home_standard             = Comp( 218,    6, "magic_spellbook:teleport_home_standard")
     magic_spellbook_wind_strike                        = Comp( 218,   11, "magic_spellbook:wind_strike")
     magic_spellbook_dream                             = Comp( 218,  130, "magic_spellbook:dream")
+    magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
 
     # --- music (239) ---

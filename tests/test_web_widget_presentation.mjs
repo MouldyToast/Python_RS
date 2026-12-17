@@ -11,6 +11,34 @@ import { WidgetInputController } from "../web/game/widgets/WidgetInputController
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { minMenuSnapshot } from "../web/rs/cs2/minimenu.js";
 
+test("a hidden run orb catches up once with the latest energy and resets on logout", async () => {
+    const client = new OsrsClient();
+    const orb = {uid: (160 << 16) | 26, onMiscTransmit: [447], hidden: true};
+    const group = {groupId: 160, widgets: new Map([[orb.uid, orb]])};
+    const manager = {
+        root: {initialized: true}, groups: new Map([[160, group]]), interfaceParents: new Map(),
+        getWidgetByUid: uid => group.widgets.get(uid), isEffectivelyHidden: () => orb.hidden,
+    };
+    const updates = [];
+    const processor = client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, () => {
+        updates.push(client.runEnergyUnits);
+    });
+    for (const units of [3500, 4575]) {
+        const bytes = Buffer.from([units >> 8, units & 255]).toString("base64");
+        await client.applyServerPacket({type: "run_energy", bytes});
+        await processor.processWidgetTransmits();
+    }
+    assert.deepEqual(updates, []);
+    orb.hidden = false;
+    await processor.processWidgetTransmits();
+    await processor.processWidgetTransmits();
+    assert.deepEqual(updates, [4575]);
+    client.resetWidgetSession();
+    assert.equal(client.runEnergyUnits, 10000);
+    await processor.processWidgetTransmits();
+    assert.deepEqual(updates, [4575]);
+});
+
 test("inventory mouseover restores its primary action on Shift release without pointer movement", async () => {
     const stage = new EventTarget();
     const keyboard = new EventTarget();

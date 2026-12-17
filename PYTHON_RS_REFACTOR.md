@@ -7,9 +7,9 @@ gameplay without requiring knowledge of packet handling, session internals
 or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
-earned levels, current stat updates, Lunar Dream, passive stat recovery
-and boost decay are complete. Next, consolidate run energy changes and
-their output, starting with Drink.
+earned levels, current stat updates, Lunar Dream, passive stat recovery,
+boost decay and run energy updates are complete. Next, consolidate
+stamina application, refresh and expiry across potions and capes.
 
 ## Scope and references
 
@@ -429,21 +429,59 @@ reordered stat rows, death, cape 9768, quick prayers, forced shutdown,
 salt 27343 with a test gate, expiry order, silk and antifire. Focused
 Python and JavaScript regressions passed without skips. No manual run.
 
-### Next task · Run energy state and output
+### Complete · Run energy state and output
 
-1. Trace energy potion 3012 → 3014 through Drink and compare the server
-   value with the native packet and browser orb. Check OpenRune
-   `UpdateRun.energy`, potion effects and `VileVigourScript` at the pin.
-2. Give one existing player API ownership of setting, adding and sending
-   run energy. The pool imports a private consumable setter, the Agility
-   cape sends its own packet, `::energy` only sends a packet and Lunar
-   Energy Transfer only sets a field. Check login and Vile Vigour too.
-   The latter reads `prayer_points` instead of the current Prayer stat.
-   Verify its actual spell binding before changing it.
-3. Preserve percent units, the 0–10000 wire scale and explicit login
-   output. Test partial, full and capped restores, refusals, XP preservation,
-   caster versus target, and both transports. Leave movement costs,
-   passive energy regeneration and new spell mechanics outside this task.
+- `Player.run_energy` holds a transient percentage, initially 100. JSON is
+  unchanged. [stats.py](api/stats/stats.py) owns `set_run_energy`,
+  `add_run_energy` and explicit login output via `send_run_energy`. Restore
+  effects pass a percentage. Only a change sends a packet during play.
+  Login always sends the current value between weight and animation reset.
+- Drink, food, ambrosia, the Agility cape (including Max cape), garden
+  pools, `::energy`, Vile Vigour and Energy Transfer use this path. Removed
+  the consumable helpers, private pool import, cape packet and hardcoded
+  login value. The command now changes the player and Energy Transfer
+  updates the recipient's orb. No transitional callers remain.
+- Compared OpenRune `bdf9e551` in `UpdateRun`, `RunEnergyRestore`,
+  `PotionEffectService` and `VileVigourScript`. Python_RS keeps percent
+  units, existing delays, sound and the spell timer. Vile Vigour really
+  binds object 15304 (`placeholder_snakepet_blue`) to 218:186. It checks
+  full energy, cooldown, current Prayer and the existing cast requirements.
+  After paying runes, spend up to one Prayer per missing percent rounded
+  up, update energy and award Magic XP. Clear varbit 12292 after 17 ticks
+  and on login because the timer is transient. No equivalent Lunar
+  transfer was found at the pin. Keep Python_RS costs and effects.
+- Compared [TSPS 3db4f8c5](https://github.com/RSPSApp/tsps/tree/3db4f8c520030f7afc2b0b75c4b5bfcfb295fa72)
+  from `WidgetActionRouter` and `sendWidgetAction` through packet decoding,
+  `inboundUi`, `OsrsClient` and `WidgetTransmitProcessor`. The bridge relays
+  native UPDATE_RUNENERGY_V2 (14, two big-endian bytes, 0–10000).
+  The VM reads those units. Misc transmit on 160:26 runs cache scripts
+  447 and 449 with opcode 3321 for text 160:29 and fill 160:31.
+
+**Verification.** Reproduced the command, Prayer and relay failures.
+Cache 2796 checked. Automated Chromium against the running server showed
+100 at login, 35 after the command, 45 after Drink (149:0 button 2, slot 3,
+3012 → 3014) and 68 after casting Vile Vigour. Prayer fell from 23 to 0
+with XP unchanged. One soul and three air runes paid for 76 Magic XP.
+Cooldown cleared. Native input tests include refusals, caps, fractional
+energy and Energy Transfer (9133, 218:144, OPPLAYERT). The browser lacks
+player-target spell selection. No manual client run. The unrelated Skills
+total XP script 5035 logged unsupported opcode 4044 at login. All 515
+seeded consumable cases matched prior state and packets with test gates
+enabled. Python and JavaScript regressions passed without skips.
+
+### Next task · Stamina application, refresh and expiry
+
+1. Trace Drink 12625 → 12627, Agility cape 9771/9772 and Max cape subop 4.
+   Compare the pinned `PotionEffectService` timer and login handling.
+2. Consolidate the duplicated 200-tick deadline and varbit 25 writes in
+   `_fx_stamina` and `_agility_stamina` with existing consumable expiry.
+   Preserve each caller's validation, inventory, animation and energy
+   effect (potion adds 20, cape restores to full).
+3. Test refresh just before expiry, full energy, one expiry message,
+   independent players and logout during the effect. Check whether saved
+   varp 1575 bit 22 can outlive the transient deadline. Verify the icon
+   and output on both transports. Keep movement costs, passive energy
+   regeneration and new spell mechanics out of scope.
 
 ## Remaining order
 

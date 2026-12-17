@@ -17,6 +17,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
+from net.protocol_defs_r243 import ClientProt
 from net.protocol import encode_inv_partial
 
 
@@ -32,7 +33,7 @@ class FoodTests(unittest.TestCase):
             "tester", 1, None, None, None, Mock(), fully_ready=True,
             packet_writer=Mock(), player_info_state=PlayerInfoState(1),
         )
-        player.varps = Mock(flush_changed=lambda: ())
+        player.varps = Mock(varps={}, flush_changed=lambda: ())
         player.combat = CombatState()
         player.hp, player.max_hp = 20, 60
         player.stats = init_stats()
@@ -316,6 +317,37 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv[0], (6305, 3))
         self.assertIsNone(self.inv[3])
         self.assertEqual(packets[3:-1], [self.update(0, 3)])
+
+    def test_energy_command_and_drink_share_state_and_suppress_full_restores(self):
+        self.player.incoming_packets.append((ClientProt.CLIENT_CHEAT[0], b"energy 96\0\0"))
+        self.inputs.process(self.player)
+        self.assertEqual(self.player.player.run_energy, 96)
+        self.assertEqual(self.player.packet_writer.send_raw.call_args_list[0].args,
+                         player_codecs.run_energy(9600))
+        self.inv[3] = (3012, 1)
+        packets = self.click((3, 3012))
+        self.assertEqual(self.player.run_energy, 100)
+        self.assertEqual(packets[-2:], [self.update(3), player_codecs.run_energy(10000)])
+        self.server.tick += 3
+        packets = self.click((3, 3014))
+        self.assertEqual(self.inv[3], (229, 1))
+        self.assertNotIn(player_codecs.run_energy(10000), packets)
+        self.assertNotIn("run_energy", self.player.player.to_save_dict())
+
+    def test_agility_cape_and_pool_keep_their_own_effects_at_full_energy(self):
+        from content.items.skillcapes import SkillcapePlugin
+
+        SkillcapePlugin().startup(self.server.bus, self.server)
+        self.inv[2] = (9771, 1)
+        packet, payload = client_encoders.if_buttonx(149 << 16, 4, 2, 9771)
+        self.player.incoming_packets.append((packet[0], payload))
+        self.inputs.process(self.player)
+        self.assertEqual(self.player.run_energy, 100)
+        self.assertEqual(self.player.stamina_until, 300)
+        _pool_drink(self.player, info={"id": 29238})
+        self.player.varps.set_varp.assert_called_once_with(300, 1000)
+        packets = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(player_codecs.run_energy(10000)), 1)
 
     def test_energy_potion_changes_only_the_clicked_dose_before_feedback(self):
         self.inv[0], self.inv[3] = (3012, 1), (3008, 1)

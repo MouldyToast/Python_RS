@@ -189,13 +189,6 @@ async def handle_js5(
 
 @dataclass
 class PlayerSession:
-    """Represents a logged-in player connection (net role).
-
-    Entity state lives on ``self.player`` (api/player/player.py,
-    Phase 6): every attribute named in ENTITY_ATTRS delegates there via
-    __getattr__/__setattr__, so existing call sites (session.cur_x,
-    session.stats, ...) work unchanged. username/player_index stay in
-    the constructor signature but are STORED on the entity."""
     username: str
     player_index: int
     encode_cipher: IsaacRandom
@@ -213,9 +206,6 @@ class PlayerSession:
     ui: object = None           # InterfaceState — set in add_player
     npc_info_state: object = None  # NpcInfoState — set in add_player
 
-    # Entity attribute names delegated to self.player (Phase 6). Must
-    # match the entity_persistent + entity_transient sets in
-    # tools/field_manifest.json.
     ENTITY_ATTRS = frozenset((
         # persistent
         "username", "spawn_x", "spawn_z", "spawn_level",
@@ -223,7 +213,7 @@ class PlayerSession:
         "worn", "stats", "hp", "max_hp", "debug_inv", "invs",
         "_autocast_defensive", "obj_charges", "saved_autocast",
         # transient
-        "player_index", "prev_x", "prev_z", "target_x", "target_z",
+        "player_index", "prev_x", "prev_z", "target_x", "target_z", "run_energy",
         "ctrl_run", "build_center_x", "build_center_z",
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",

@@ -39,6 +39,7 @@ from pathlib import Path
 
 from api.stats.stats import (
     STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, base_level, set_current_level, set_debug_level,
+    set_run_energy,
 )
 
 logger = logging.getLogger("rsprox.commands")
@@ -678,17 +679,10 @@ def cmd_events(session, server, args):
                   f"mask {hex(mask)}.")
 
 
-# ---------------------------------------------------------------------------
-# Misc state
-# ---------------------------------------------------------------------------
-
 @command("energy", usage="[0-100]", help="Set run energy % (default 100)")
 def cmd_energy(session, server, args):
-    from net import player_codecs as player_packets
-    pct = _int(args[0], "energy") if args else 100
-    pct = max(0, min(100, pct))
-    _send(session, *player_packets.run_energy(pct * 100), "UPDATE_RUNENERGY")
-    _msg(session, f"Run energy set to {pct}%.")
+    set_run_energy(session, _int(args[0], "energy") if args else 100)
+    _msg(session, f"Run energy set to {session.run_energy:g}%.")
 
 
 @command("weight", usage="<kg>", help="Set displayed carried weight")
