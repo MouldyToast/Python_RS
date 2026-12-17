@@ -360,20 +360,16 @@ CURE_TARGET_GFX = 736
 CURE_CAST_SOUND = 2886
 CURE_TARGET_SOUND = 2889
 
+HEAL_TARGET_SOUND = 2892
 HEAL_OTHER_ANIM = 4411
 HEAL_OTHER_GFX = 736
 HEAL_OTHER_GFX_HEIGHT = 92
-HEAL_OTHER_PLAYER_SOUND = 2895
-HEAL_OTHER_TARGET_SOUND = 2892
-
-# ── Heal Group ────────────────────────────────────────────────────
-HEAL_GROUP_ANIM = 4409      # quest_lunar_spell_cast_spell_on_group
-HEAL_GROUP_GFX = 745        # quest_lunar_spellbook_heal_group
+HEAL_OTHER_CAST_SOUND = 2895
+HEAL_GROUP_ANIM = 4409
+HEAL_GROUP_GFX = 745
 HEAL_GROUP_GFX_HEIGHT = 90
 HEAL_GROUP_CAST_SOUND = 2894
-HEAL_GROUP_TARGET_SOUND = 2892
 
-# ── Energy Transfer ───────────────────────────────────────────────
 ENERGY_TRANS_ANIM = 4411
 ENERGY_TRANS_GFX = 734      # quest_lunar_spellbook_energy_exchange
 ENERGY_TRANS_GFX_HEIGHT = 100

@@ -517,21 +517,157 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.player_info_state.pending_seq, (836, 0))
         player.packet_writer.send_raw.assert_not_called()
 
-    def test_lunar_healing_transfers_preserve_both_players_hp_xp(self):
-        caster = self.lunar_player(10)
+    def healer(self, hp=10):
+        caster = self.lunar_player(hp)
         caster.stats[STAT_MAGIC] = [95, xp_for_level(95) * 100]
         caster.stats[STAT_DEFENCE] = [40, xp_for_level(40) * 100]
+        _get_inv(caster)[:3] = [(9075, 7), (563, 9), (565, 4)]
+        return caster
+
+    def test_lunar_heals_transfer_hp_once_per_cast_and_preserve_hitpoints_xp(self):
+        caster = self.healer()
         inv = _get_inv(caster)
-        inv[:3] = [(9075, 7), (563, 9), (565, 4)]
         target = self.lunar_player(7, index=2)
-        self.bus.publish("player_t", 218 << 16 | 145, session=caster, target=target)
+        target.cur_x += 4
+        self.cast(caster, 145, target)
+        self.cast(caster, 145, target)
         self.assertEqual((caster.hp, target.hp), (7, 10))
         self.assertEqual(inv[:3], [(9075, 4), (563, 6), (565, 3)])
-        self.server.tick += 5
+        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            player_codecs.update_stat(STAT_HITPOINTS, 7, 1154),
+            effect_codecs.synth_sound(2895),
+            player_codecs.update_stat(STAT_MAGIC, 95, xp_for_level(95) + 101),
+            social_codecs.game_message("You transfer some of your health to player2."),
+        ])
+        self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_HITPOINTS, 10, 1154),
+            effect_codecs.player_spot(2, 736, 92, 0, 0),
+            effect_codecs.synth_sound(2892),
+            social_codecs.game_message("player1 has transferred some of their health to you."),
+        ])
+
+        target.cur_x = caster.cur_x + 1
+        target.cur_z += 1
         target.hp = 6
         other = self.lunar_player(8, index=3)
-        self.bus.publish("if_button", 218 << 16 | 148, session=caster, op=1)
-        self.assertEqual((caster.hp, target.hp, other.hp), (2, 8, 10))
+        caster.packet_writer.reset_mock()
+        target.packet_writer.reset_mock()
+        self.server.tick = 104
+        self.cast(caster, 148)
+        caster.packet_writer.send_raw.assert_not_called()
+        self.server.tick = 105
+        self.cast(caster, 148)
+        self.cast(caster, 148)
+        self.assertEqual((caster.hp, target.hp, other.hp), (2, 9, 10))
         self.assertEqual(inv[:3], [None] * 3)
+        self.assertEqual(caster.combat.action_delay, 112)
+        self.assertEqual(caster.player_info_state.pending_seq, (4409, 0))
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            encode_inv_full(INV_INVENTORY, inv)[:2],
+            player_codecs.update_stat(STAT_HITPOINTS, 2, 1154),
+            effect_codecs.synth_sound(2894),
+            player_codecs.update_stat(STAT_MAGIC, 95, xp_for_level(95) + 225),
+            social_codecs.game_message("The spell affected 2 nearby people."),
+        ])
+        for player in (target, other):
+            self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
+                player_codecs.update_stat(STAT_HITPOINTS, player.hp, 1154),
+                effect_codecs.player_spot(player.player_index, 745, 90, 0, 0),
+                effect_codecs.synth_sound(2892),
+                social_codecs.game_message("player1 has transferred some of their health to you."),
+            ])
         for player in (caster, target, other):
             self.assertEqual(player.stats[STAT_HITPOINTS], [10, 115499])
+
+    def test_group_heal_redistributes_capped_shares_and_only_counts_actual_recipients(self):
+        for hp, before, after in (
+            (10, [9, 4], [10, 10]),
+            (10, [4, 9], [10, 10]),
+            (10, [9, 9], [10, 10]),
+            (10, [4, 4, 4], [7, 6, 6]),
+            (3, [5, 5, 5], [6, 6, 5]),
+        ):
+            with self.subTest(hp=hp, before=before):
+                caster = self.healer(hp)
+                targets = [self.lunar_player(value, index=i) for i, value in enumerate(before, 2)]
+                self.cast(caster, 148)
+                self.assertEqual([p.hp for p in targets], after)
+                self.assertEqual(hp - caster.hp, sum(after) - sum(before))
+                count = sum(a > b for a, b in zip(after, before))
+                message = social_codecs.game_message(f"The spell affected {count} nearby people.")
+                self.assertEqual(caster.packet_writer.send_raw.call_args.args, message)
+                for player, initial in zip(targets, before):
+                    if player.hp == initial:
+                        player.packet_writer.send_raw.assert_not_called()
+
+    def test_heal_group_excludes_unavailable_and_uninjured_players(self):
+        caster = self.healer(8)
+        self.lunar_player(8, index=2).cur_level += 1
+        self.lunar_player(8, index=3).cur_x += 2
+        self.lunar_player(8, index=4).logged_in = False
+        self.lunar_player(8, index=5).fully_ready = False
+        self.lunar_player(8, index=6).combat.dying_ticks = 0
+        self.lunar_player(0, index=7)
+        self.lunar_player(11, index=8)
+        caster.interaction = action = object()
+        self.cast(caster, 148)
+        self.assertIs(caster.interaction, action)
+        self.assertEqual(caster.hp, 8)
+        self.assertEqual(caster.combat.action_delay, 0)
+        self.assertEqual(_get_inv(caster)[:3], [(9075, 7), (563, 9), (565, 4)])
+        self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
+            social_codecs.game_message("There are no players around you with whom you can share health."),
+        ])
+
+    def test_healing_rejections_preserve_hp_runes_and_xp(self):
+        for child in (145, 148):
+            for reason in ("dead", "dying", "delay", "low_hp", "defence", "magic", "book",
+                           "runes", "dead_target", "dying_target", "full"):
+                with self.subTest(child=child, reason=reason):
+                    caster = self.healer()
+                    target = self.lunar_player(4, index=2)
+                    if reason == "dead":
+                        caster.hp = 0
+                    elif reason == "dying":
+                        caster.combat.dying_ticks = 0
+                    elif reason == "delay":
+                        delay(caster, 1)
+                    elif reason == "low_hp":
+                        caster.hp = 2
+                    elif reason == "defence":
+                        caster.stats[STAT_DEFENCE][0] = 39
+                    elif reason == "magic":
+                        caster.stats[STAT_MAGIC][0] = 91
+                    elif reason == "book":
+                        caster.varps.get_varbit = lambda bit: 0
+                    elif reason == "runes":
+                        _get_inv(caster)[2] = None
+                    elif reason == "dead_target":
+                        target.hp = 0
+                    elif reason == "dying_target":
+                        target.combat.dying_ticks = 0
+                    elif reason == "full":
+                        target.hp = 10
+                    before = caster.hp, target.hp, list(_get_inv(caster))
+                    self.cast(caster, child, target if child == 145 else None)
+                    self.assertEqual((caster.hp, target.hp, list(_get_inv(caster))), before)
+                    self.assertEqual(caster.combat.action_delay, 0)
+                    self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(95) * 100)
+                    target.packet_writer.send_raw.assert_not_called()
+
+    def test_heal_other_caps_at_three_quarters_and_interrupts_previous_action(self):
+        caster = self.healer(7)
+        target = self.lunar_player(1, index=2)
+        caster.interaction = object()
+        caster.combat.target_index = 9
+        caster.magic_task = object()
+        caster.magic_pursuit = object()
+        self.cast(caster, 145, target)
+        self.assertEqual((caster.hp, target.hp), (2, 6))
+        self.assertIsNone(caster.interaction)
+        self.assertIsNone(caster.combat.target_index)
+        self.assertIsNone(caster.magic_task)
+        self.assertIsNone(caster.magic_pursuit)

@@ -1906,7 +1906,7 @@ class MagicPlugin(PluginScript):
             ("94_vengeance", self._cast_vengeance),
             ("71_cure_me", self._cast_cure),
             ("74_cure_group", partial(self._cast_cure, group=True)),
-            ("95_heal_group", self._cast_heal_group),
+            ("95_heal_group", self._cast_heal),
             ("67_npc_contact", self._cast_npc_contact),
             ("96_spellbook_swap", self._cast_spellbook_swap),
         ):
@@ -1924,7 +1924,7 @@ class MagicPlugin(PluginScript):
         for sym, handler in (
             ("93_vengeance_other", self._cast_veng_other),
             ("68_cure_other", self._cast_cure),
-            ("92_heal_other", self._cast_heal_other),
+            ("92_heal_other", self._cast_heal),
             ("91_energy_transfer", self._cast_energy_transfer),
             ("75_stat_spy", self._cast_stat_spy),
         ):
@@ -2036,22 +2036,33 @@ class MagicPlugin(PluginScript):
         mes(target, "You have the power of vengeance!")
         st.action_delay = tick + 5
 
-    def _cast_cure(self, session, spell, op=1, *, target=None, group=False):
-        combat = session.combat
-        tick = self.server.tick
-        if op != 1 or combat.action_delay > tick or is_delayed(session):
-            return
-        if session.hp <= 0 or combat.dying_ticks >= 0 or not self._check_lunar_def(session):
-            return
+    def _can_cast_lunar_aid(self, session, op, target):
+        if op != 1 or session.combat.action_delay > self.server.tick or is_delayed(session):
+            return False
+        if session.hp <= 0 or session.combat.dying_ticks >= 0:
+            return False
+        if target is not None and (target.hp <= 0 or target.combat.dying_ticks >= 0):
+            return False
+        return self._check_lunar_def(session)
 
+    def _begin_lunar_aid(self, session, spell):
+        session.interaction = None
+        if getattr(session, "magic_pursuit", None) is not None:
+            session.magic_pursuit = None
+            clear_route(session)
+        production_task.cancel_others(session)
+        cancel(session)
+        return self.runes.attempt_cast(session, spell).is_success
+
+    def _cast_cure(self, session, spell, op=1, *, target=None, group=False):
+        if not self._can_cast_lunar_aid(session, op, target):
+            return
         if group:
             targets = [player for player in self._nearby_players(session) if is_poisoned(player)]
             if not targets:
                 mes(session, "There are no players around you whom you can cure.")
                 return
         else:
-            if target is not None and (target.hp <= 0 or target.combat.dying_ticks >= 0):
-                return
             recipient = session if target is None else target
             if not is_poisoned(recipient):
                 if recipient is session:
@@ -2061,19 +2072,13 @@ class MagicPlugin(PluginScript):
                 return
             targets = [recipient]
 
-        session.interaction = None
-        if getattr(session, "magic_pursuit", None) is not None:
-            session.magic_pursuit = None
-            clear_route(session)
-        production_task.cancel_others(session)
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
+        if not self._begin_lunar_aid(session, spell):
             return
 
         self_cast = not group and target is None
         graphic = lunar_defs.CURE_ME_GFX if self_cast else lunar_defs.CURE_TARGET_GFX
         sound = lunar_defs.CURE_ME_SOUND if self_cast else lunar_defs.CURE_CAST_SOUND
-        _play_player_anim(session, combat, lunar_defs.CURE_ANIM, prio=0)
+        _play_player_anim(session, session.combat, lunar_defs.CURE_ANIM, prio=0)
         for player in targets:
             cure_poison(player)
             _send_player_spotanim(player, graphic, height=lunar_defs.CURE_GFX_HEIGHT)
@@ -2090,73 +2095,71 @@ class MagicPlugin(PluginScript):
         elif target is not None:
             mes(target, f"Your afflictions have been cured by {session.username}.")
             mes(session, f"You have cured the afflictions of {target.username}.")
-        combat.action_delay = tick + (3 if self_cast else 5)
+        session.combat.action_delay = self.server.tick + (3 if self_cast else 5)
 
-    def _can_transfer_health(self, session):
-        if session.combat.action_delay > self.server.tick or not self._check_lunar_def(session):
-            return False
+    @staticmethod
+    def _healing_shares(targets, available):
+        shares = {}
+        while targets and available:
+            share = max(1, available // len(targets))
+            still_injured = []
+            for player in targets:
+                assigned = shares.get(player, 0)
+                missing = player.max_hp - player.hp - assigned
+                amount = min(share, missing)
+                shares[player] = assigned + amount
+                available -= amount
+                if not available:
+                    break
+                if amount < missing:
+                    still_injured.append(player)
+            targets = still_injured
+        return shares
+
+    def _cast_heal(self, session, spell, op=1, *, target=None):
+        if not self._can_cast_lunar_aid(session, op, target):
+            return
         if session.hp <= math.ceil(session.max_hp * 0.11):
             mes(session, "You need more hitpoints to cast this spell.")
-            return False
-        return True
+            return
 
-    def _cast_heal_other(self, session, target, spell):
-        if not self._can_transfer_health(session):
+        group = target is None
+        candidates = self._nearby_players(session) if group else (target,)
+        injured = [player for player in candidates if player.hp < player.max_hp]
+        if not injured:
+            if group:
+                mes(session, "There are no players around you with whom you can share health.")
+            else:
+                mes(session, "The other player doesn't need healing.")
             return
-        if target.hp >= target.max_hp:
-            mes(session, "The other player doesn't need healing.")
+        if not self._begin_lunar_aid(session, spell):
             return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        missing = target.max_hp - target.hp
-        transfer = int(session.hp * 0.75)
-        amount = min(missing, transfer)
-        set_current_level(session, STAT_HITPOINTS, session.hp - amount)
-        heal_hitpoints(target, amount)
-        _play_player_anim(session, session.combat, lunar_defs.HEAL_OTHER_ANIM, prio=0)
-        _send_player_spotanim(target, lunar_defs.HEAL_OTHER_GFX,
-                              height=lunar_defs.HEAL_OTHER_GFX_HEIGHT)
-        _synth_sound(session, lunar_defs.HEAL_OTHER_PLAYER_SOUND)
-        _synth_sound(target, lunar_defs.HEAL_OTHER_TARGET_SOUND)
-        _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, f"You transfer some of your health to "
-                     f"{target.username}.")
-        mes(target, f"{session.username} has transferred some of "
-                    f"their health to you.")
-        session.combat.action_delay = self.server.tick + 5
 
-    def _cast_heal_group(self, session, spell, op):
-        if op != 1 or not self._can_transfer_health(session):
-            return
-        targets = [p for p in self._nearby_players(session) if p.hp < p.max_hp]
-        if not targets:
-            mes(session, "There are no players around you with "
-                         "whom you can share health.")
-            return
-        session.interaction = None
-        cancel(session)
-        if self.runes.attempt_cast(session, spell).is_failure:
-            return
-        total_missing = sum(p.max_hp - p.hp for p in targets)
-        transfer = int(session.hp * 0.75)
-        amount = min(total_missing, transfer)
-        set_current_level(session, STAT_HITPOINTS, session.hp - amount)
-        heal_per = amount // len(targets)
-        for p in targets:
-            heal_hitpoints(p, heal_per)
-            _send_player_spotanim(p, lunar_defs.HEAL_GROUP_GFX,
-                                  height=lunar_defs.HEAL_GROUP_GFX_HEIGHT)
-            _synth_sound(p, lunar_defs.HEAL_GROUP_TARGET_SOUND)
-            mes(p, f"{session.username} has transferred some of "
-                   f"their health to you.")
-        _play_player_anim(session, session.combat, lunar_defs.HEAL_GROUP_ANIM, prio=0)
-        _synth_sound(session, lunar_defs.HEAL_GROUP_CAST_SOUND)
+        shares = self._healing_shares(injured, session.hp * 3 // 4)
+        set_current_level(session, STAT_HITPOINTS, session.hp - sum(shares.values()))
+        feedback = f"{session.username} has transferred some of their health to you."
+        if group:
+            for player, amount in shares.items():
+                heal_hitpoints(player, amount)
+                _send_player_spotanim(player, lunar_defs.HEAL_GROUP_GFX, height=lunar_defs.HEAL_GROUP_GFX_HEIGHT)
+                _synth_sound(player, lunar_defs.HEAL_TARGET_SOUND)
+                mes(player, feedback)
+            _play_player_anim(session, session.combat, lunar_defs.HEAL_GROUP_ANIM, prio=0)
+            _synth_sound(session, lunar_defs.HEAL_GROUP_CAST_SOUND)
+        else:
+            heal_hitpoints(target, shares[target])
+            _play_player_anim(session, session.combat, lunar_defs.HEAL_OTHER_ANIM, prio=0)
+            _send_player_spotanim(target, lunar_defs.HEAL_OTHER_GFX, height=lunar_defs.HEAL_OTHER_GFX_HEIGHT)
+            _synth_sound(session, lunar_defs.HEAL_OTHER_CAST_SOUND)
+            _synth_sound(target, lunar_defs.HEAL_TARGET_SOUND)
+
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        mes(session, f"The spell affected {len(targets)} nearby "
-                     f"people.")
-        session.combat.action_delay = self.server.tick + 7
+        if group:
+            mes(session, f"The spell affected {len(shares)} nearby people.")
+        else:
+            mes(session, f"You transfer some of your health to {target.username}.")
+            mes(target, feedback)
+        session.combat.action_delay = self.server.tick + (7 if group else 5)
 
     def _cast_energy_transfer(self, session, target, spell):
         combat = session.combat

@@ -8,8 +8,9 @@ or a central registration list.
 
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
-boost decay, run energy, stamina, antifire, consumable toxin cures and
-Lunar cures are complete. Next, check Lunar Heal Other and Heal Group.
+boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
+cures and healing transfers are complete. Next, check Vengeance and
+Vengeance Other.
 
 ## Scope and references
 
@@ -660,19 +661,64 @@ input, cooldown boundaries, group selection and interruption. Compared
 all keyed registrations with the starting code and checked conflicts.
 Python and JavaScript regressions passed without skips.
 
-### Next task · Lunar Heal Other and Heal Group
+### Complete · Lunar Heal Other and Heal Group
 
-1. Trace 9134 (218:145, OPPLAYERT) and 9137 (218:148, IF_BUTTONX)
-   from registration through HP changes and output. Check the pin and
-   cache 2796. Reuse the existing player checks and stats API.
-2. Reproduce unequal deficits, integer remainders and transfers smaller
-   than the group. The current group code subtracts the whole amount
-   before dividing and capping each heal. Verify intended costs before
-   changing distribution. Check delayed or dying casters and targets.
-3. Consolidate the two transfers in place. Test refusals, cooldown,
-   cancellation, HP and XP on both sides, payment once per cast and
-   group range. Verify native input and the browser's static group cast.
-   Keep browser player selection out of scope.
+- [MagicPlugin](content/skills/magic/magic.py) binds both spells to
+  `_cast_heal`. The player event supplies the selected player. The
+  static button uses the same one-tile scan as Cure Group. Removed the
+  two transfer routines, their partial validation helper and duplicate
+  recipient sound. Healing and cures share caster and target checks,
+  cancellation and rune payment. A delayed, dead or dying caster cannot
+  pay. Neither spell revives dead or dying players. Full targets and
+  empty groups leave the current action alone. No delayed heal remains.
+- Keep Defence 40 and require HP above 11% of max rounded up. Transfer
+  at most three quarters of current HP rounded down, capped by the total
+  missing HP. Previously the caster could lose seven while restoring four
+  or lose two while restoring none. `_healing_shares` splits evenly,
+  redistributes amounts that would exceed max HP and gives remaining
+  points in the existing player iteration order. Only positive shares
+  count for feedback. The [stats API](api/stats/stats.py) deducts their
+  sum once, then updates each recipient once. Hitpoints XP is unchanged.
+- Heal Other (9134, 218:145) uses OPPLAYERT, three astral, three law and
+  one blood rune, 101 Magic XP and a five-tick action delay. Heal Group
+  (9137, 218:148) uses IF_BUTTONX op 1, four astral, six law and three
+  blood runes, 124 Magic XP and seven ticks. One payment and XP award
+  per cast. [BrowserWidgetActions](net/browser_widget_actions.py) now
+  accepts the registered static group cast on the mounted spellbook.
+- Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `OpPlayerTHandler`,
+  `VileVigourScript`, `MagicRuneManager` and `PlayerStatExtensions`.
+  The pin has no equivalent Lunar healing scripts. Cache 2796 and the
+  dump describe transfers up to 75%. Python_RS retains its HP cost and
+  action delays. TSPS's additional group HP, recipient limit and separate
+  90-second cooldown are outside this refactor. Python_RS does not set
+  `heal_group_timelimit` for the optional cooldown display in script 2614.
+
+**Verification.** Checked cache 2796 hashes, spell definitions, widgets,
+sequences 4409 and 4411, spots 745 and 736 and sounds 2892, 2894 and 2895.
+Compared [TSPS 6957e397](https://github.com/RSPSApp/tsps/tree/6957e397936965ed9db363d2c5bd342b3531aa1d)
+`WidgetActionRouter`, `sendWidgetAction` and `emitSkills`. Python_RS
+decodes UPDATE_STAT_V2 into `OsrsClient.widgetStats` and triggers scripts
+446 and 449 for HP text 160:10. Automated Chromium and two native clients
+at (3222, 3218, 0) with seeded levels and runes went from 10/9/4 HP to
+3/10/10 after one browser Heal Group, then 10/10/3 after native Heal Other.
+Checked messages, HP text, XP and inventory. Native tests cover refusals,
+range, interruption, cooldown, repeat clicks and output order. Compared
+allocations with one-point rounds and rechecked keyed registrations.
+Python and JavaScript regressions passed without skips. No manual run.
+Browser selection of another player remains separate.
+
+### Next task · Vengeance and Vengeance Other
+
+1. Trace 218:147 and 218:146 through registration, input, combat hits,
+   cooldown and login. Check the pin, cache 2796 and the saved varps.
+   Both casts set varbit 2451. Reproduce whether expiry and reconnect
+   leave its indicator active after the caster's deadline has passed.
+2. Consolidate the two casts in place. Keep the cooldown on the caster
+   and the active effect on the recipient. Reuse existing checks and
+   cancellation. Preserve costs, messages, effects and damage rules.
+3. Verify self and other casts, refusals, duplicate input, one payment,
+   expiry, death and logout. Exercise the next qualifying hit and the
+   browser self-cast. Keep player-target selection separate.
 
 ## Remaining order
 
