@@ -16,14 +16,7 @@ class PvNCombatScript(PluginScript):
         npc_combat = combat.npc_combat
 
         def combat_logout(session, **_):
-            world = server.npc_world
-            disengage_on_logout(world, session)
-            state = getattr(session, "combat", None)
-            if state and state.deaths:
-                for npc, ticks in state.deaths:
-                    if world.get(npc.index) is npc:
-                        combat.offline_combat.deaths.append([npc, ticks])
-                state.deaths.clear()
+            disengage_on_logout(server.npc_world, session)
 
         bus.subscribe_unbound("session_logout", combat_logout)
 

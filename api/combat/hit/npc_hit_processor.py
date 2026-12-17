@@ -1,19 +1,3 @@
-"""
-npc_hit_processor.py - player→NPC hits landing (rsmod
-api/npc/hit/processor: StandardNpcHitProcessor.kt).
-
-Extracted from combat_pvn.py (combat decomposition, Extraction 3):
-apply_pending_hits + land_hit (underscore dropped - public API).
-
-NPC main decrements queued hits before NPC swings. Melee damage
-lands one tick after the swing. Damage application, hitsplat, headbar, and
-the instance damage attribution all happen in land_hit - the single
-damage-application point for player→NPC combat.
-
-Cross-group calls:
-  land_hit → start_death (api.combat.death.npc_death) when hp hits 0.
-"""
-
 __all__ = [
     "apply_pending_hits",
     "land_hit",
@@ -129,7 +113,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
     defs = npc_combat.get(npc.type_id)
 
     if npc.hp <= 0:
-        start_death(npc_combat, seq_durations, session, st, npc, defs)
+        start_death(seq_durations, session, st, npc, defs)
     elif toxin_hitmark is None and session is not None:
         _synth_sound(session, defs.defend_sound)
     return tuple(applied)

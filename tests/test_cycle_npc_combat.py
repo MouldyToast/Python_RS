@@ -41,7 +41,6 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.bus = EventBus()
         self.combat = CombatSystem.__new__(CombatSystem)
-        self.combat.offline_combat = CombatState()
         self.combat.npc_toxins = NpcToxins()
         self.combat.burns = NpcBurns()
         self.combat.server = SimpleNamespace(
@@ -150,7 +149,8 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
 
         await self.cycle.run_cycle()
         self.assertTrue(self.npc.dead)
-        self.assertEqual(other.combat.deaths, [[self.npc, 2]])
+        self.assertIs(self.npc.killer_ref(), other)
+        self.assertEqual(self.npc.death_ticks, 2)
         self.assertEqual(self.player.combat.incoming_hits, [])
         self.assertEqual(sequences, [601, 601])
         self.assertEqual(self.npc.anim_priority, 0)
@@ -193,7 +193,8 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player.hp, 26)
         self.assertEqual(self.npc.hp, 0)
         self.assertTrue(self.npc.dead)
-        self.assertEqual(self.player.combat.deaths, [[self.npc, 2]])
+        self.assertIs(self.npc.killer_ref(), self.player)
+        self.assertEqual(self.npc.death_ticks, 2)
         self.assertEqual(self.player.varps.get_varp(439), 130)
 
     async def test_vengeance_ignores_misses_then_kills_and_despawns_the_attacker(self):
@@ -217,6 +218,47 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         await self.cycle.run_cycle()
         self.assertIsNone(self.npc_world.get(1))
         death.assert_called_once_with(npc=self.npc, killer_session=None)
+
+    async def test_burn_kill_cannot_credit_a_replacement_in_the_same_slot(self):
+        self.npc.hp = 1
+        self.npc.regen_clock = 10
+        self.npc.action_delay = 110
+        self.assertTrue(self.combat.burns.apply(self.player, self.npc, 96))
+        death = Mock()
+        self.bus.subscribe_unbound("npc_death", death)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.npc.death_ticks, 2)
+        self.players[1] = self.new_player(1)
+        await self.cycle.run_cycle()
+        death.assert_not_called()
+        await self.cycle.run_cycle()
+        death.assert_called_once_with(npc=self.npc, killer_session=None)
+        self.assertIsNone(self.npc_world.get(1))
+
+    async def test_failed_death_listener_does_not_strand_another_npc(self):
+        self.npc_world._spawn(42, 3200, 3201, 0, stationary=True)
+        second = self.npc_world.get(2)
+        second.hp = second.max_hp = 10
+        self.player.combat.pending_hits = [PendingHit(1, 10, 1), PendingHit(2, 10, 1)]
+        listener = Mock(side_effect=[RuntimeError("failed listener"), None])
+        self.bus.subscribe_unbound("npc_death", listener)
+        await self.cycle.run_cycle()
+        await self.cycle.run_cycle()
+        with self.assertLogs("rsprox.combat", level="ERROR"):
+            await self.cycle.run_cycle()
+        self.assertEqual(listener.call_count, 2)
+        self.assertIsNone(self.npc_world.get(1))
+        self.assertIsNone(self.npc_world.get(2))
+
+    async def test_deleted_dying_npc_cannot_drop_or_respawn(self):
+        await self.reflect_lethal_hit()
+        self.npc_world.delete(self.npc)
+        death = Mock()
+        self.bus.subscribe_unbound("npc_death", death)
+        for _ in range(3):
+            await self.cycle.run_cycle()
+        death.assert_not_called()
+        self.assertEqual(self.npc_world._respawn_queue, [])
 
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110

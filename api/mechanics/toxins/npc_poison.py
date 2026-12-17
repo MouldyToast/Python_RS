@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 import random
 
-from api.combat.combat_commons import CombatState
-from api.combat.death.npc_death import process_deaths
 from api.combat.hit.npc_hit_processor import land_hit
 from api.npc.status_immunities import npc_toxin_immunities
 
@@ -27,7 +25,6 @@ class NpcToxin:
 class NpcToxins:
     def __init__(self):
         self._active = {}
-        self._deaths = {}
 
     def try_blowpipe_venom(self, npc, session, tick):
         """TSPS ToxicBlowpipe.handleAfterHitEffects uses an inclusive 0..3 roll."""
@@ -59,13 +56,9 @@ class NpcToxins:
         return True
 
     def process(self, server, npc_combat, seq_durations, sessions, tick):
-        if not self._active and not self._deaths:
+        if not self._active:
             return
         online = {session.username.lower(): session for session in sessions if session.logged_in}
-        for owner, state in list(self._deaths.items()):
-            process_deaths(server, npc_combat, online.get(owner), state)
-            if not state.deaths:
-                del self._deaths[owner]
 
         for index, status in list(self._active.items()):
             npc = status.npc
@@ -81,11 +74,8 @@ class NpcToxins:
                                if status.venom else status.severity - 1)
             status.next_tick = tick + TICK_INTERVAL
             session = online.get(status.owner)
-            state = session.combat if session is not None else CombatState()
+            state = session.combat if session is not None else None
             land_hit(npc_combat, seq_durations, session, state, npc, damage,
                      toxin_hitmark=NPC_GREEN_HITMARK)
-            if npc.dead:
-                deaths = self._deaths.setdefault(status.owner, CombatState()).deaths
-                deaths.append(state.deaths.pop())
             if npc.dead or status.severity <= 0:
                 del self._active[index]

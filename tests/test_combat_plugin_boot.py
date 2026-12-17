@@ -79,9 +79,12 @@ class CombatBootTests(unittest.TestCase):
         self.end_gfx = self.enterContext(patch.object(death_charge, "_send_player_spotanim"))
 
     def kill(self):
-        state = NS(deaths=[[self.npc, 1]])
-        process_deaths(self.server, {42: self.defs}, self.hero, state)
-        self.assertEqual(state.deaths, [])
+        self.hero.logged_in = True
+        self.npc.index = 1
+        self.npc.killer_ref = lambda: self.hero
+        self.server.npc_world.get.return_value = self.npc
+        process_deaths(self.server, {42: self.defs}, [self.hero], [self.npc])
+        self.assertIsNone(self.npc.killer_ref)
 
     def cast(self, upgraded=False):
         self.values[16269] = int(upgraded)

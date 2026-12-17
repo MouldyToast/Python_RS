@@ -130,7 +130,9 @@ class Npc:
     # combat (combat.py) - hp lazily initialized on first engagement
     hp: int = 0                 # current hitpoints (0 = uninitialized)
     max_hp: int = 0             # NpcCombatDef.hitpoints once engaged
-    dead: bool = False          # playing death anim / awaiting respawn
+    dead: bool = False
+    death_ticks: int = 0
+    killer_ref: object = None
     spawn_generation: int = 0   # distinguishes lives of a reused NPC object
     drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
@@ -634,10 +636,17 @@ class NpcWorld:
     def process_tick(self):
         """Advance NPC world state while retaining pending updates for post-tick."""
         self._process_respawns()
+        finished_deaths = []
         for npc in self.npcs.values():
+            if npc.dead:
+                npc.death_ticks -= 1
+                if npc.death_ticks == 0:
+                    finished_deaths.append(npc)
+                continue
             self._process_regen(npc)
             if npc.teleport_jump is None:
                 self._process_wander(npc)
+        return finished_deaths
 
     def post_tick(self):
         """NpcPostTickProcess - clear per-tick encode state (moved,
@@ -658,8 +667,6 @@ class NpcWorld:
         Only hp is tracked here (attack/strength/defence/ranged/magic
         have no boost or drain sources in this server yet); hp below 0
         never occurs (death caps damage at remaining hp)."""
-        if npc.dead:
-            return
         if npc.regen_clock == 0:
             npc.regen_clock = NPC_REGEN_RATE
             if 0 < npc.hp < npc.max_hp:     # stepToward(base) for hp
@@ -668,8 +675,6 @@ class NpcWorld:
         npc.regen_clock -= 1
 
     def _process_wander(self, npc):
-        if npc.dead:
-            return
         # Follower NPCs (pets) don't wander - they follow their owner
         # via the pet tick processor instead. The follower flag is
         # decoded from cache opcode 122 (npc_type_decoder.py:343-344).

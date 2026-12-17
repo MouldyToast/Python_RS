@@ -214,7 +214,6 @@ class CombatState:
                                 # re-fires every 4, so it loops smoothly
                                 # instead of restarting each swing.
     pending_hits: list = field(default_factory=list)   # [PendingHit, ...]
-    deaths: list = field(default_factory=list)
     # --- NvP (Session B) ---
     incoming_hits: list = field(default_factory=list)   # [IncomingHit, ...]
     engaged_npcs: set = field(default_factory=set)

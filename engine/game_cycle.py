@@ -87,13 +87,13 @@ class GameCycle:
                 self.input_process.process(session)
 
         self.route_request_process.process(active)
-        self.npc_world.process_tick()
+        finished_deaths = self.npc_world.process_tick()
         if self.combat_system is not None:
             combatants = [session for session in active if session.logged_in]
             if combatants and self.bus is not None:
                 self.bus.publish_unbound("npc_combat_participants",
                                          participants=combatants)
-            self.combat_system.process_npc_main(combatants, self.tick)
+            self.combat_system.process_npc_main(combatants, self.tick, finished_deaths)
 
         process_controllers(self.tick)
 

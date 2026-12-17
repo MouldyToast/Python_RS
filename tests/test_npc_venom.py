@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState, PendingHit
+from api.combat.death.npc_death import process_deaths
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
 from engine.game.npc_world import NpcWorld
@@ -81,8 +82,8 @@ class NpcVenomTests(unittest.TestCase):
         self.pulse(130)
         self.assertTrue(self.npc.dead)
         self.assertEqual(self.npc.hitsplats, [(NPC_GREEN_HITMARK, 6, 0)])
-        self.pulse(131)
-        self.pulse(132)
+        for _ in range(2):
+            process_deaths(self.server, self.npc_combat, (), self.world.process_tick())
         self.assertIsNone(self.world.get(self.npc.index))
         self.server.bus.publish_unbound.assert_called_once_with(
             "npc_death", npc=self.npc, killer_session=None)

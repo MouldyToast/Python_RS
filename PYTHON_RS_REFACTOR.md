@@ -9,7 +9,7 @@ or a central registration list.
 **Status.** Doors, transition registration, Bury, Scatter, Eat, Drink,
 earned levels, current stat updates, Lunar Dream, passive stat recovery,
 boost decay, run energy, stamina, antifire, consumable toxin cures, Lunar
-cures, healing transfers, Vengeance and Vengeance Other are complete.
+cures, healing transfers, both Vengeance spells and NPC death handling are complete.
 Next, check Magic Imbue.
 
 ## Scope and references
@@ -726,12 +726,6 @@ Browser selection of another player remains separate.
   quarters rounded down. One damage consumes the effect silently.
   Positive reflection uses [land_hit](api/combat/hit/npc_hit_processor.py)
   for encounter rules, hitsplat, headbar, damage credit and NPC death.
-  Direct HP subtraction left zero-HP attackers alive. Logging out during
-  the animation could then strand a pending death. [PvNCombatScript](api/combat/combat_scripts/pvn_combat_script.py)
-  transfers still-present NPCs and their remaining ticks to the world's
-  [CombatSystem](api/combat/combat.py). The normal death processor
-  finishes them without a killer or offline loot. This also covers
-  ordinary pending kills. No player session is retained.
 - Compared OpenRune `bdf9e551` in `If3ButtonHandler`, `OpPlayerTHandler`,
   `PlayerTInteractions`, `VileVigourScript`, `MagicRuneManager`,
   `StandardNpcHitProcessor` and `NpcDeath`. The pin has no Vengeance
@@ -761,6 +755,31 @@ and reload, death, Redemption and disconnect during a reflected kill.
 Keyed registrations matched the starting commit. Python and JavaScript
 regressions passed without skips. No manual run. Browser player selection
 and the Animation option remain separate.
+
+### Complete · NPC death ownership
+
+- Compared OpenRune `bdf9e551` in `StandardNpcHitProcessor.takeHit`
+  and `NpcDeath`. The NPC queues death on the killing hit and waits
+  for its animation before despawn. Python_RS uses the existing
+  [NPC tick](engine/game/npc_world.py) to count down on each dying NPC.
+  [GameCycle](engine/game_cycle.py) passes only this tick's completed
+  animations to NPC main. Deaths finish in NPC iteration order before
+  burns, queued hits and poison. New kills start counting down next tick.
+- Ordinary hits, Vengeance, burns and toxins use the same
+  [death path](api/combat/death/npc_death.py) through `land_hit`.
+  No player death list, logout transfer, substitute combat state or
+  effect-specific death queues remain. A weak reference identifies the
+  killing session for hooks without keeping it alive. Only the same
+  connected participant can receive drops. Despawn and the death event
+  still run with no killer. Deleted NPCs cannot reappear from a stale
+  countdown. The world retains its existing respawn schedule.
+
+**Verification.** Cycle tests cover simultaneous deaths, a failing
+listener, deleted NPCs, a replaced player slot, reflected damage and
+logout. Tested poison and venom, drop hooks and Death Charge. Automated
+Chromium and native clients on cache 2796 exercised Vengeance with
+seeded hits, including a disconnect during the second death animation.
+Python and JavaScript regressions passed without skips. No manual run.
 
 ### Next task · Magic Imbue
 
