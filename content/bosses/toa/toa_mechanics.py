@@ -1,25 +1,7 @@
-"""
-toa_mechanics.py — ToA room lifecycle state machine.
-
-Layer 2: Builds on toa_scaling.py (Layer 1).
-
-Provides mutable state containers and transition functions.
-Server effects (messages, teleports, anims, packets) are the
-controller's responsibility — this module only mutates state and
-returns information the controller needs to drive effects.
-
-Source: NR TOARaidArea.java (startRoom, completeRoom, resetRoom,
-        handleBarrier, handleTeleportCrystal, sendDeath,
-        turnIntoDeadGhost, checkRoomReset),
-        TOARaidParty.java (setCompletion, leave),
-        toa_foundation_map_v1.md §§ 1-8, 15-16.
-
-Verified against NR rev-239 source on 2026-07-23.
-"""
-
 import random
 
 from api.config import refs
+from api.instances.instance_manager import get_instance_manager
 from content.bosses.toa.toa_scaling import (
     EncounterStage,
     # Encounter metadata
@@ -136,72 +118,42 @@ class RoomState:
         self.name = ""          # set on first start (barrier or crystal)
 
 
-# ======================================================================
-# RaidState — per-instance raid state
-# ======================================================================
-#
-# Source: TOARaidParty fields, TOARaidArea fields, TOAManager session.
-
 class RaidState:
-    """Mutable raid state container.  One per active ToA instance.
-
-    Created when the raid starts (first player enters from lobby).
-    Destroyed when the instance ends.
-    """
-
     def __init__(self, invocations, raid_level, player_usernames):
-        """
-        Args:
-            invocations: [int, int, int] bitfield array from the party.
-            raid_level: sum of active invocation level modifiers.
-            player_usernames: list of usernames at raid creation time.
-        """
-        # ── core identity ──
+        self.game_state = {}
         self.invocations = list(invocations)
         self.raid_level = raid_level
         self.mode = get_raid_mode(raid_level)
 
-        # ── room navigation ──
         self.current_room = "nexus"
-        self.room_states = {}                   # room_key → RoomState
+        self.room_states = {}
 
-        # ── path progression ──
-        self.paths_cleared = set()              # path indices (TOAPath.*)
-        self.current_path = None                # TOAPath.* while in a path
-        self.boss_levels = [0] * TOAPath.COUNT  # per-path boss levels
+        self.paths_cleared = set()
+        self.current_path = None
+        self.boss_levels = [0] * TOAPath.COUNT
 
-        # ── timing ──
-        self.start_tick = 0                     # set on first path entry
-        self.total_time = -1                    # set at completion
+        self.start_tick = 0
+        self.total_time = -1
 
-        # ── death tracking ──
-        self.total_deaths = 0                   # cumulative, all rooms
-        self.team_deaths = 0                    # wipe count
+        self.total_deaths = 0
+        self.team_deaths = 0
         self.permitted_deaths = get_permitted_deaths(invocations)
         self.time_limit_minutes = get_time_limit_minutes(invocations)
         self.failed_time_challenge = False
         self.completed_raid_level = -1
 
-        # ── results ──
-        self.challenge_results = []             # list[ChallengeResult]
+        self.challenge_results = []
 
-        # ── failure ──
         self.tombs_failure = False
 
-        # ── players ──
         self.original_players = list(player_usernames)
-        self.player_states = {}                 # username → PlayerRaidState
-        for uname in player_usernames:
-            self.player_states[uname] = PlayerRaidState(uname)
+        self.player_states = {name: PlayerRaidState(name) for name in player_usernames}
 
-        # ── restriction flags (precomputed once) ──
         self.on_a_diet = is_on_a_diet(invocations)
         self.dehydration_active = is_dehydration(invocations)
         self.overly_draining = is_overly_draining(invocations)
         self.quiet_prayers = is_quiet_prayers(invocations)
         self.deadly_prayers = is_deadly_prayers(invocations)
-
-    # ── helpers ──
 
     def get_or_create_room(self, room_key):
         """Get existing RoomState or create a fresh one."""
@@ -655,43 +607,22 @@ def crystal_check(room, is_ghost):
     return CRYSTAL_ENTER_DIRECT
 
 
-# ======================================================================
-# Consumable restrictions
-# ======================================================================
-#
-# Source: TOARaidArea.eat() lines 437-443,
-#         TOARaidArea.drink() lines 445-454.
+def consumable_refusal(player, *, raid_only, food, restores_hp):
+    manager = get_instance_manager()
+    instance = manager.session_for_player(player) if manager else None
+    name = player.username.lower()
+    raid = getattr(instance, "toa_raid", None)
+    if (raid is None or name not in instance.occupants or name not in raid.original_players
+            or not instance.region.contains(player.cur_x, player.cur_z)):
+        if raid_only:
+            return "You can only consume this within the Tombs of Amascut."
+        return None
+    if food and raid.on_a_diet:
+        return "You've been prevented from consuming food within the Tombs of Amascut"
+    if restores_hp and raid.dehydration_active:
+        return "You've been prevented from drinking this potion within the Tombs of Amascut"
+    return None
 
-def can_eat(raid):
-    """Can the player eat food in this raid?
-
-    Returns (allowed, message_if_blocked).
-    Source: TOARaidArea.eat() lines 437-443.
-    """
-    if raid.on_a_diet:
-        return False, ("You've been prevented from consuming food "
-                       "within the Tombs of Amascut")
-    return True, ""
-
-
-def can_drink_hp_potion(raid):
-    """Can the player drink an HP-restoring potion?
-
-    Returns (allowed, message_if_blocked).
-    The caller must check whether the specific potion boosts HP.
-    Source: TOARaidArea.drink() lines 445-454.
-    """
-    if raid.dehydration_active:
-        return False, ("You've been prevented from drinking this "
-                       "potion within the Tombs of Amascut")
-    return True, ""
-
-
-# ======================================================================
-# Teleport permission
-# ======================================================================
-#
-# Source: TOARaidArea.canTeleport() lines 428-434.
 
 def can_teleport(is_ghost):
     """Can the player teleport?

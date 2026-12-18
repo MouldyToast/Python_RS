@@ -1,18 +1,3 @@
-"""
-content/bosses/toa/instance.py — Tombs of Amascut raid controller.
-
-The controller owns room transitions, raid state, interactions, and puzzles.
-Each boss spec defines how that boss fights.
-
-Sitting 1: skeleton — lobby entry, Nexus doors, room transitions.
-Sitting 2: Crondis puzzle — palm tree spawning, watering interaction,
-           puzzle completion gate, continue to Zebak.
-
-Architecture (non-negotiable):
-  instance_manager.py, instance_settings.py, instance_session.py are
-  NEVER modified for content. This file is self-contained. The controller
-  patches session.spec fields directly before/after calling swap_region().
-"""
 from api.player_output.output import _flush_varps, _send
 import logging
 
@@ -467,8 +452,6 @@ class ToaInstanceScript(InstanceScript):
     key = "toa"
 
     def configure(self, bus, server):
-        self._raids = {}            # inst_id -> raid state dict
-
         # --- Nexus path doors ---
         for loc_id in DOOR_TO_PATH:
             bus.subscribe_if_absent("loc_op1", loc_id,
@@ -556,13 +539,6 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
                                 self._on_osmumten_click)
 
-        # --- Consumable restrictions ---
-        bus.subscribe_unbound("player_eat", self._on_player_eat)
-        bus.subscribe_unbound("player_drink", self._on_player_drink)
-
-    # ------------------------------------------------------------------
-    # Instance entry (overworld lobby → create Nexus)
-    # ------------------------------------------------------------------
     def on_enter_object(self, player):
         mgr = self.manager
         if mgr.session_for_player(player) is not None:
@@ -571,7 +547,6 @@ class ToaInstanceScript(InstanceScript):
 
         party = toa_party.get_party(player.username.lower())
         if party is None:
-            # --- Solo: unchanged behavior + solo HUD ---
             owned = mgr.session_owned_by(self.key, mgr._pid(player))
             if owned is not None:
                 result = mgr.join(player, owned, self._tick(),
@@ -583,11 +558,10 @@ class ToaInstanceScript(InstanceScript):
                 toa_party.open_raid_hud(
                     player,
                     elapsed_ticks=result[1].elapsed_ticks(self._tick()))
-                raid = self._raids.get(result[1].id)
-                if raid is not None:
-                    self.manager._mes(player,
-                        f"You enter the Tombs of Amascut "
-                        f"({raid.mode} Mode)...")
+                raid = result[1].toa_raid
+                self.manager._mes(player,
+                    f"You enter the Tombs of Amascut "
+                    f"({raid.mode} Mode)...")
             return
 
         if player.username.lower() == party.leader:
@@ -601,17 +575,16 @@ class ToaInstanceScript(InstanceScript):
             toa_party.set_party_entered(party)      # Step Inside Now!
             elapsed = inst_session.elapsed_ticks(self._tick())
             toa_party.open_raid_hud(player, party, elapsed_ticks=elapsed)
-            raid = self._raids.get(inst_session.id)
-            if raid is not None:
+            raid = inst_session.toa_raid
+            self.manager._mes(player,
+                f"You enter the Tombs of Amascut "
+                f"({raid.mode} Mode)...")
+            if raid.time_limit_minutes != -1:
                 self.manager._mes(player,
-                    f"You enter the Tombs of Amascut "
-                    f"({raid.mode} Mode)...")
-                if raid.time_limit_minutes != -1:
-                    self.manager._mes(player,
-                        f"Overall time to beat: "
-                        f"<col=ef1020>{raid.time_limit_minutes}:00"
-                        f"</col>. The timer starts upon choosing "
-                        f"your first path.")
+                    f"Overall time to beat: "
+                    f"<col=ef1020>{raid.time_limit_minutes}:00"
+                    f"</col>. The timer starts upon choosing "
+                    f"your first path.")
             for member_name in party.members:
                 if member_name == player.username.lower():
                     continue
@@ -644,46 +617,25 @@ class ToaInstanceScript(InstanceScript):
         else the party finder list."""
         toa_party.on_obelisk_click(session)
 
-    # ------------------------------------------------------------------
-    # Raid state lifecycle
-    # ------------------------------------------------------------------
-    def _on_started(self, instance_id=None, key=None, **_):
+    def _on_started(self, instance_id, key, **_):
         if key != self.key:
             return
-        # Build invocations + raid level from the party (if any)
         session = self.manager.session_for_id(instance_id)
-        invocations = [0, 0, 0]
-        raid_level = 0
-        player_names = []
-        if session is not None:
-            party = toa_party.get_party(session.owner)
-            if party is not None:
-                invocations = list(party.invocations)
-                raid_level = party.raid_level
-                player_names = list(party.members)
-            else:
-                player_names = [session.owner]
-
-        raid = toa_mechanics.RaidState(invocations, raid_level,
-                                        player_names)
-        # game_state holds per-room content state (water levels,
-        # acid tiles, etc.) — separate from lifecycle RoomStates.
-        raid.game_state = {}
-        self._raids[instance_id] = raid
-
-        # Send zeroed HUD varps to prevent client CS2 errors
-        if session is not None:
-            for player in self.manager._players_in(session):
-                self._send_hud_varps(player)
+        party = toa_party.get_party(session.owner)
+        if party is None:
+            raid = toa_mechanics.RaidState([0, 0, 0], 0, [session.owner])
+        else:
+            raid = toa_mechanics.RaidState(party.invocations, party.raid_level, party.members)
+        session.toa_raid = raid
+        for player in self.manager._players_in(session):
+            self._send_hud_varps(player)
         logger.info(f"toa: raid started, session={instance_id}, "
-                     f"rl={raid_level}, mode={raid.mode}")
+                     f"rl={raid.raid_level}, mode={raid.mode}")
         self._start_hp_sync(instance_id)
 
     def _on_ended(self, instance_id=None, key=None, owner_id=None, **_):
         if key != self.key:
             return
-        self._raids.pop(instance_id, None)
-        # Reset the party's entered flag so members can re-enter
         if owner_id is not None:
             try:
                 toa_party.reset_party_entered(owner_id)
@@ -694,8 +646,6 @@ class ToaInstanceScript(InstanceScript):
 
     def _on_player_leave(self, player=None, key=None,
                           instance_id=None, **_):
-        """Close the in-raid HUD and clean up raid state when a
-        player exits the ToA instance."""
         if key != self.key or player is None:
             return
         try:
@@ -703,28 +653,17 @@ class ToaInstanceScript(InstanceScript):
         except Exception:
             logger.exception(f"toa: close_raid_hud failed for "
                              f"{player.username}")
-        # Clean up raid state (remove from original_players etc.)
-        if instance_id is not None:
-            raid = self._raids.get(instance_id)
-            if raid is not None:
-                toa_mechanics.process_leave(
-                    raid, player.username.lower())
+        session = self.manager.session_for_id(instance_id)
+        if session is not None:
+            toa_mechanics.process_leave(session.toa_raid, player.username.lower())
 
-    # ------------------------------------------------------------------
-    # HP orb sync (updates HUD orbs with real HP every 2 ticks)
-    # ------------------------------------------------------------------
-    _HP_SYNC_INTERVAL = 2               # ~1.2 seconds
+    _HP_SYNC_INTERVAL = 2
 
     def _start_hp_sync(self, instance_id):
-        """Self-rescheduling tick: reads each party member's live HP,
-        updates the p0-p7 varbits.  Stops when the raid dict is gone
-        (instance destroyed or ended)."""
         def _tick():
-            if instance_id not in self._raids:
-                return                  # raid ended — stop
             session = self.manager.session_for_id(instance_id)
             if session is None:
-                return                  # instance gone — stop
+                return
             try:
                 toa_party.sync_hp_orbs(session, self.manager)
             except Exception:
@@ -733,36 +672,18 @@ class ToaInstanceScript(InstanceScript):
 
         self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
 
-    # ------------------------------------------------------------------
-    # Room navigation
-    # ------------------------------------------------------------------
     def _go_to_room(self, session, room_key):
-        """Swap the session to a different room. Core primitive."""
         room = ROOMS[room_key]
         session.spec.boss_npcs = list(room.bosses)
         session.spec.npc_spawns = []
         regions = room.region if isinstance(room.region, list) else [room.region]
-        self.manager.swap_region(session, regions, room.enter,
-                                 src_levels=room.src_levels)
-        raid = self._raids.get(session.id)
-        if raid is not None:
-            raid.current_room = room_key
-        logger.info(f"toa: session={session.id} -> {room_key} "
-                     f"(region {room.region})")
-        # Room-enter hooks
-        self._on_room_entered(session, room_key)
-
-    def _on_room_entered(self, session, room_key):
-        """Dispatch to per-room setup after swap_region completes.
-        Creates a lifecycle RoomState (if missing) so barrier/crystal
-        checks have a stage to read."""
-        raid = self._raids.get(session.id)
-        if raid is not None:
-            raid.get_or_create_room(room_key)
-
+        self.manager.swap_region(session, regions, room.enter, src_levels=room.src_levels)
+        raid = session.toa_raid
+        raid.current_room = room_key
+        raid.get_or_create_room(room_key)
+        logger.info(f"toa: session={session.id} -> {room_key} (region {room.region})")
         if room_key == "crondis":
             self._enter_crondis(session)
-        # Zebak: spawned when player uses the teleport crystal, not on entry.
 
     def _on_nexus_door(self, session, info, **_):
         """Click a path door in the Nexus → enter the puzzle room.
@@ -779,23 +700,18 @@ class ToaInstanceScript(InstanceScript):
             return
         room_key = PATH_ROOMS[path_key]
 
-        # Track which path we're on
-        raid = self._raids.get(inst_session.id)
-        if raid is not None:
-            path_index = toa_scaling.ROOM_TO_PATH.get(room_key)
-            raid.current_path = path_index
+        raid = inst_session.toa_raid
+        raid.current_path = toa_scaling.ROOM_TO_PATH.get(room_key)
 
-            # Start the raid timer on first path entry
-            # Source: TOAManager.enter() lines 260-265
-            if raid.start_tick == 0:
-                raid.start_tick = self._tick()
-                if raid.time_limit_minutes != -1:
-                    for p in self.manager._players_in(inst_session):
-                        self.manager._mes(p,
-                            f"Overall time to beat: "
-                            f"<col=ef1020>"
-                            f"{raid.time_limit_minutes}:00</col>. "
-                            f"The timer has started!")
+        if raid.start_tick == 0:
+            raid.start_tick = self._tick()
+            if raid.time_limit_minutes != -1:
+                for p in self.manager._players_in(inst_session):
+                    self.manager._mes(p,
+                        f"Overall time to beat: "
+                        f"<col=ef1020>"
+                        f"{raid.time_limit_minutes}:00</col>. "
+                        f"The timer has started!")
 
         self._go_to_room(inst_session, room_key)
 
@@ -804,9 +720,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
         if not raid.all_paths_cleared():
             self.manager._mes(
                 session,
@@ -822,9 +736,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
         if raid.current_room == "nexus":
             self._confirm_leave(session)
             return
@@ -853,9 +765,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
         current = raid.current_room
         boss_room = PUZZLE_TO_BOSS.get(current)
         if boss_room is None:
@@ -894,9 +804,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
 
         bx = info.get("x") if isinstance(info, dict) else \
              getattr(info, "x", None)
@@ -962,9 +870,7 @@ class ToaInstanceScript(InstanceScript):
         """Spawn the palm + ground water containers, start the croc
         spawner.  Water target scales with party size at room entry:
         175 + 125 per additional occupant (wiki)."""
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
+        raid = session.toa_raid
         occupants = max(1, len(session.occupants))
         raid.game_state["crondis"] = {
             "stage": 0,
@@ -1007,8 +913,8 @@ class ToaInstanceScript(InstanceScript):
         generic ground-item take path)."""
         if session.id not in self.manager.sessions:
             return
-        raid = self._raids.get(session.id)
-        rs = raid.game_state.get("crondis") if raid else None
+        raid = session.toa_raid
+        rs = raid.game_state.get("crondis")
         if rs is None or raid.current_room != "crondis":
             return
         from engine.game.ground_obj import get_ground_objs
@@ -1043,9 +949,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return None, None, None
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return None, None, None
+        raid = inst_session.toa_raid
         return inst_session, raid, raid.game_state.get("crondis")
 
     def _on_fill_container(self, session, info, **_):
@@ -1138,11 +1042,10 @@ class ToaInstanceScript(InstanceScript):
         rs["complete"] = True
         self._sync_palm_stage(inst_session, rs)   # ensure stage 4
         # Transition lifecycle: STARTED → COMPLETED
-        raid = self._raids.get(inst_session.id)
-        if raid is not None:
-            room = raid.get_or_create_room("crondis")
-            if room.stage == toa_scaling.EncounterStage.STARTED:
-                self._do_complete_room(inst_session, raid, room)
+        raid = inst_session.toa_raid
+        room = raid.get_or_create_room("crondis")
+        if room.stage == toa_scaling.EncounterStage.STARTED:
+            self._do_complete_room(inst_session, raid, room)
         # Despawn remaining crocs; spawner self-terminates on complete.
         for idx in list(rs["crocs"]):
             croc = next((n for n in self.manager.npcs_for_instance(
@@ -1363,8 +1266,8 @@ class ToaInstanceScript(InstanceScript):
         palm, bite (drain water) when adjacent to the palm's 5x5."""
         if session.id not in self.manager.sessions:
             return                              # instance gone
-        raid = self._raids.get(session.id)
-        rs = raid.game_state.get("crondis") if raid else None
+        raid = session.toa_raid
+        rs = raid.game_state.get("crondis")
         if (rs is None or rs["complete"]
                 or raid.current_room != "crondis"):
             return                              # spawner terminates
@@ -1456,21 +1359,11 @@ class ToaInstanceScript(InstanceScript):
                  getattr(info, "id", None)
         room_key = CRYSTAL_TO_ROOM.get(loc_id)
 
-        # LOC_CONTINUE_CRYSTAL (45137) is the generic puzzle→boss
-        # crystal — resolve from the current room's path instead
+        raid = inst_session.toa_raid
         if loc_id == LOC_CONTINUE_CRYSTAL and room_key is None:
-            raid = self._raids.get(inst_session.id)
-            if raid is not None:
-                path_idx = toa_scaling.ROOM_TO_PATH.get(
-                    raid.current_room)
-                if path_idx is not None:
-                    room_key = toa_scaling.PATH_TO_BOSS.get(path_idx)
-
+            path_idx = toa_scaling.ROOM_TO_PATH.get(raid.current_room)
+            room_key = toa_scaling.PATH_TO_BOSS.get(path_idx)
         if room_key is None:
-            return
-
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
             return
 
         room = raid.get_or_create_room(room_key)
@@ -1577,7 +1470,7 @@ class ToaInstanceScript(InstanceScript):
             tail.last_direction = 4
 
         # Room state
-        raid = self._raids.get(session.id)
+        raid = session.toa_raid
         rs = raid.game_state.setdefault("zebak", {})
         rs.update({
             "boss_spawned": True,
@@ -1683,8 +1576,10 @@ class ToaInstanceScript(InstanceScript):
     def _zebak_tick(self, session, tick_no):
         """Per-tick loop: tail anim sync, HP-threshold specials,
         acid damage, wave NPC movement."""
-        raid = self._raids.get(session.id)
-        if raid is None or raid.current_room != "zebak":
+        if self.manager.session_for_id(session.id) is None:
+            return
+        raid = session.toa_raid
+        if raid.current_room != "zebak":
             return
         rs = raid.game_state.get("zebak")
         if rs is None or not rs.get("boss_spawned"):
@@ -2066,8 +1961,8 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return None, None, None
-        raid = self._raids.get(inst_session.id)
-        if raid is None or raid.current_room != "zebak":
+        raid = inst_session.toa_raid
+        if raid.current_room != "zebak":
             return None, None, None
         return inst_session, raid, raid.game_state.get("zebak")
 
@@ -2322,19 +2217,14 @@ class ToaInstanceScript(InstanceScript):
         if mgr.npc_despawner is not None:
             mgr.npc_despawner(npc)
 
-    # ------------------------------------------------------------------
-    # NPC death (stub — sitting 3+ wires boss kill gates)
-    # ------------------------------------------------------------------
     def _on_npc_death(self, npc=None, **_):
         if npc is None:
             return
         inst_id = self.manager.instance_for_npc(npc)
-        raid = self._raids.get(inst_id)
-        if raid is None:
-            return
         session = self.manager.session_for_id(inst_id)
-        if session is None:
+        if session is None or session.key != self.key:
             return
+        raid = session.toa_raid
         logger.info(f"toa: npc death type={npc.type_id} "
                      f"session={inst_id} room={raid.current_room}")
 
@@ -2391,9 +2281,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
         # Mark path as cleared (idempotent if already cleared)
         toa_mechanics.mark_path_cleared(raid, raid.current_room)
         # Return to nexus
@@ -2413,9 +2301,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
+        raid = inst_session.toa_raid
         room = raid.get_or_create_room(raid.current_room)
 
         # Check if player is inside the challenge area
@@ -2452,51 +2338,6 @@ class ToaInstanceScript(InstanceScript):
                 else:
                     self._do_raid_failure(inst_session, raid)
 
-    # ------------------------------------------------------------------
-    # Consumable restrictions
-    # ------------------------------------------------------------------
-    def _on_player_eat(self, player=None, **_):
-        """Bus: player_eat — block food if ON_A_DIET is active.
-        Source: TOARaidArea.eat()."""
-        if player is None:
-            return
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
-        allowed, msg = toa_mechanics.can_eat(raid)
-        if not allowed:
-            self.manager._mes(player, msg)
-            # Return value convention: if the bus supports cancellation,
-            # the caller checks for False.  Otherwise this is advisory.
-            return False
-
-    def _on_player_drink(self, player=None, potion_boosts_hp=False,
-                          **_):
-        """Bus: player_drink — block HP potions if DEHYDRATION active.
-        Source: TOARaidArea.drink().
-        The caller must pass potion_boosts_hp=True if the potion
-        has a non-debuff HP boost."""
-        if player is None:
-            return
-        if not potion_boosts_hp:
-            return  # non-HP potions are always allowed
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
-        allowed, msg = toa_mechanics.can_drink_hp_potion(raid)
-        if not allowed:
-            self.manager._mes(player, msg)
-            return False
-
-    # ------------------------------------------------------------------
-    # Player death in ToA
-    # ------------------------------------------------------------------
     def _on_player_death(self, player=None, key=None, **_):
         """Bus: player_death — if this player is in a ToA instance,
         run the ToA death sequence instead of the default."""
@@ -2573,9 +2414,7 @@ class ToaInstanceScript(InstanceScript):
     def _handle_player_death(self, session, player):
         """5-tick death sequence for a ToA player.
         Source: TOARaidArea.sendDeath()."""
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
+        raid = session.toa_raid
         room = raid.get_or_create_room(raid.current_room)
 
         # tick 0: immediate

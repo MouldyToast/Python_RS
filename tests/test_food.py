@@ -14,16 +14,17 @@ from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WY
 from api.combat.combat_commons.types import CombatState, IncomingHit
 from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
-from api.parsers.entity_defs import EntityDefs
+from api.instances.instance_manager import InstanceManager
+from api.instances.instance_region import InstanceRegionManager
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING, init_stats, xp_for_level,
 )
 from content.skills.construction.rooms.superior_garden import _pool_drink
-from config import DATA_DIR
+from content.bosses.toa import toa_party
+from content.bosses.toa.instance import ToaInstanceScript
 from content.bosses.vorkath.mechanics import dragon_breath
 from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
-from content.consumables.consumables import GATES
 from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
@@ -38,19 +39,20 @@ from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
 from net.protocol import encode_inv_full, encode_inv_partial, encode_varp
+from tests.fixtures import item_definitions
 
 
 class FoodTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.defs = EntityDefs(DATA_DIR / "osrs-dumps").load()
+        cls.defs = item_definitions()
         cls.stackable = {item for item, obj in cls.defs.objs.items() if obj.raw.get("stackable") == "yes"}
 
     def setUp(self):
         self.enterContext(patch("engine.game.inv._STACKABLE", self.stackable))
         self.store = VarbitStore()
         self.store.defs.update({
-            25: (1575, 22, 22), 3981: (277, 0, 5),
+            25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
             6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
         bus = EventBus()
@@ -233,8 +235,8 @@ class FoodTests(unittest.TestCase):
         player.stats[STAT_ATTACK] = [50, xp_for_level(50) * 100]
         player.stats[STAT_DEFENCE] = [72, xp_for_level(50) * 100]
         self.inv[3] = (27343, 1)
-        with patch.dict(GATES, toa=lambda player: True):
-            self.click((3, 27343))
+        self.enter_toa()
+        self.click((3, 27343))
         self.assertEqual(self.inv[3], (27345, 1))
         self.assertEqual(player.stats[STAT_ATTACK][0], 69)
         player.stats[STAT_ATTACK][0] = 60
@@ -314,8 +316,11 @@ class FoodTests(unittest.TestCase):
             (5952, 1200, 0), (10925, 600, 0), (12905, 1200, 100),
             (12913, 1500, 300), (29824, 1770, 630), (27347, 1200, 0),
         ):
-            with self.subTest(item=item), patch.dict(GATES, toa=lambda p: True):
+            with self.subTest(item=item):
                 player = self.new_player("tester", 1)
+                if item == 27347:
+                    self.player = player
+                    self.enter_toa()
                 self.assertTrue(try_venom(player, 90))
                 _get_inv(player)[3] = (item, 1)
                 self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, item))
@@ -681,11 +686,10 @@ class FoodTests(unittest.TestCase):
             self.assertIsNone(self.inv[3])
 
     def test_gate_cannot_overwrite_replaced_food_or_doses_or_grant_effects(self):
-        def swap(player):
+        def swap(*args, **kwargs):
             self.inv[3] = (385, 1)
-            return True
 
-        with patch.dict(GATES, wilderness=swap, wilderness_or_ferox=swap, toa=swap):
+        with patch("content.consumables.consumables._consumable_refusal", swap):
             for item in (24589, 24598, 27339, 27341):
                 self.inv[3] = (item, 1)
                 self.assertEqual(self.click((3, item)), [])
@@ -933,26 +937,153 @@ class FoodTests(unittest.TestCase):
 
     def test_final_dose_with_no_container_rejects_invalid_stacks(self):
         self.inv[3] = (27341, 2)
-        with patch.dict(GATES, toa=lambda player: True):
-            self.assertEqual(self.click((3, 27341)), [])
+        self.enter_toa()
+        self.assertEqual(self.click((3, 27341)), [])
         self.assertEqual(self.inv[3], (27341, 2))
         self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
 
+    def enter_toa(self, *invocations, member=None):
+        self.store.defs.update({
+            14345: (3588, 0, 1), 14354: (3589, 10, 13), 14380: (3592, 12, 22),
+        })
+        for slot in range(8):
+            start = 2 + 5 * slot if slot < 6 else 5 * (slot - 6)
+            self.store.defs[14346 + slot] = (3588 if slot < 6 else 3589, start, start + 4)
+            self.store.defs[14362 + slot] = (3590, slot + 2, slot + 2)
+        regions = InstanceRegionManager(Mock(static_locs={}, loc_angles={}))
+        regions._copy_square = Mock()
+        self.server._players = {1: self.player}
+        self.manager = InstanceManager(regions, self.server)
+        self.enterContext(patch("api.instances.instance_manager._manager", self.manager))
+        self.enterContext(patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS"))
+        self.enterContext(patch.object(toa_party, "_server", None))
+        self.enterContext(patch.dict(toa_party._parties, clear=True))
+        self.enterContext(patch.dict(toa_party._player_party, clear=True))
+        self.toa = ToaInstanceScript()
+        self.toa.startup(self.server.bus, self.server)
+        if invocations or member:
+            self.enterContext(patch.object(toa_party, "_next_party_id", 1))
+            party = toa_party.create_party(self.player)
+            if member:
+                self.server._players[2] = member
+                self.assertTrue(toa_party.join_party(member, party))
+            for index, (_, _, _, name) in enumerate(toa_party.INVOCATIONS):
+                if name in invocations:
+                    toa_party._inv_toggle(party, index)
+        self.server.bus.publish("loc_op1", 46089, session=self.player, info={})
+        return self.manager.session_for_player(self.player)
+
+    def assert_refused(self, item, message="You can only consume this within the Tombs of Amascut."):
+        self.inv[3] = (item, 1)
+        self.assertEqual(self.click((3, item)), [social_codecs.game_message(message)])
+        self.assertEqual(self.inv[3], (item, 1))
+        self.assertEqual(self.player.hp, 20)
+        self.assertIsNone(self.player.player_info_state.pending_seq)
+        for field in ("food_delay_until", "potion_delay_until", "adrenaline_until",
+                      "scarab_until", "salt_until"):
+            self.assertEqual(getattr(self.player, field, 0), 0, field)
+
     def test_adrenaline_refusal_then_two_doses_without_a_vial(self):
-        self.inv[3] = (27339, 1)
-        with patch.dict(GATES, toa=lambda player: False):
-            self.assertEqual(self.click((3, 27339)), [
-                social_codecs.game_message("You can only consume this within the Tombs of Amascut."),
-            ])
-        self.assertEqual(self.inv[3], (27339, 1))
-        self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
-        with patch.dict(GATES, toa=lambda player: True):
-            for item, result in ((27339, (27341, 1)), (27341, None)):
-                packets = self.click((3, item), (3, item))
+        self.assert_refused(27339)
+        instance = self.enter_toa()
+        for item, result in ((27339, (27341, 1)), (27341, None)):
+            packets = self.click((3, item), (3, item))
+            self.assertEqual(self.inv[3], result)
+            self.assertEqual(packets[3:], [self.update(3), self.snapshot()])
+            self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
+            self.assertEqual(self.player.potion_delay_until, self.server.tick + 3)
+            if result:
+                self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+                self.assertEqual(instance.toa_raid.current_room, "het")
+                self.assertEqual(self.click((3, 27341)), [])
                 self.assertEqual(self.inv[3], result)
-                self.assertEqual(packets[3:], [self.update(3), self.snapshot()])
-                self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
+            self.server.tick += 3
+
+    def test_all_supply_chains_require_membership_in_the_current_room(self):
+        supplies = ((27315, 27317), (27327, 27329), (27347, 27349),
+                    (27343, 27345), (27335, 27337), (27339, 27341))
+        instance = self.enter_toa()
+        other = self.new_player("other", 2)
+        self.server._players[2] = other
+        self.toa.on_enter_object(other)
+        self.player.cur_x, self.player.cur_z = other.cur_x, other.cur_z
+        for item, _ in supplies:
+            with self.subTest(outside=item):
+                self.assert_refused(item)
+        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3552, 5152)
+        for item, result in supplies:
+            with self.subTest(inside=item):
+                self.inv[3] = (item, 1)
+                self.click((3, item))
+                self.assertEqual(self.inv[3], (result, 1))
                 self.server.tick += 3
+
+    def test_occupying_another_partys_instance_does_not_grant_membership(self):
+        self.enter_toa()
+        other = self.new_player("other", 2)
+        self.server._players[2] = other
+        self.toa.on_enter_object(other)
+        instance = self.manager.session_for_player(other)
+        result = self.manager.join(self.player, instance, self.server.tick, force_access=True)
+        self.toa.complete_instance_entry(self.player, result)
+        self.assertIn("tester", instance.occupants)
+        self.assert_refused(27339)
+
+    def test_exit_revokes_supplies_and_invocations(self):
+        self.enter_toa("On a Diet")
+        self.toa.default_leave_flow(self.player)
+        self.assert_refused(27339)
+        self.inv[3] = (385, 1)
+        self.click((3, 385))
+        self.assertEqual(self.player.hp, 40)
+
+    def test_party_member_can_use_supplies_after_leader_exit(self):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        self.toa.default_leave_flow(self.player)
+        self.assertEqual(instance.toa_raid.original_players, ["member"])
+        self.assert_refused(27339)
+        inv = _get_inv(member)
+        inv[3] = (27339, 1)
+        self.send_inputs(member, client_encoders.if_buttonx(149 << 16, 2, 3, 27339))
+        self.assertEqual(inv[3], (27341, 1))
+
+    def test_logout_revokes_supply_access_before_relogin(self):
+        instance = self.enter_toa()
+        logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.assertNotIn("tester", instance.occupants)
+        self.assertIsNone(self.manager.session_for_id(instance.id))
+        self.player = self.new_player("tester", 1)
+        self.inv = _get_inv(self.player)
+        self.assert_refused(27339)
+
+    def test_teardown_revokes_access_even_at_the_old_tile(self):
+        instance = self.enter_toa()
+        tile = self.player.cur_x, self.player.cur_z
+        self.manager.destroy(instance)
+        self.player.cur_x, self.player.cur_z = tile
+        self.assert_refused(27339)
+
+    def test_on_a_diet_blocks_food_and_combo_food(self):
+        self.enter_toa("On a Diet")
+        for item in (385, 3144):
+            self.assert_refused(item, "You've been prevented from consuming food within the Tombs of Amascut")
+        self.inv[3] = (27315, 1)
+        self.click((3, 27315))
+        self.assertGreater(self.player.hp, 20)
+
+    def test_dehydration_blocks_only_healing_potions(self):
+        self.enter_toa("Dehydration")
+        for item in (6685, 4421, 27315, 27347):
+            self.assert_refused(item, "You've been prevented from drinking this potion within the Tombs of Amascut")
+        self.inv[3] = (385, 1)
+        self.click((3, 385))
+        self.assertEqual(self.player.hp, 40)
+        self.inv[3] = (27327, 1)
+        self.click((3, 27327))
+        self.assertEqual(self.inv[3], (27329, 1))
 
     def test_guthix_rest_returns_a_cup_and_keeps_its_custom_messages(self):
         self.inv[3] = (4421, 1)

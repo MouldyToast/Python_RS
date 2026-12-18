@@ -50,6 +50,12 @@ class PotionDef:
     empty: str | None = "You have finished your potion."
     vial: int | None = 229
 
+    @property
+    def restores_hitpoints(self):
+        return self.effect == "toa_ambrosia" or any(
+            stat == HP and kind != "debuff" for kind, stat, *_ in self.boosts
+        )
+
 
 F = FoodDef
 

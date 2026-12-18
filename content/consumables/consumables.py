@@ -1,6 +1,6 @@
 """Food and potion handling adapted from Near Reality (Zenyte)."""
 
-__all__ = ["ConsumablesPlugin", "GATES", "register_gate", "apply_stamina"]
+__all__ = ["ConsumablesPlugin", "apply_stamina"]
 
 import logging
 import math
@@ -28,9 +28,10 @@ from engine.game.inv import (
     INV_WORN, _get_inv, _stackable_ids, get_inv, inv_add, inv_remove, inv_send,
 )
 
+from content.bosses.toa import toa_mechanics
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
-    PRAY, RNG, STR,
+    PRAY, RNG, STR, FoodDef,
 )
 
 logger = logging.getLogger("rsprox.consumables")
@@ -64,37 +65,27 @@ DEFAULT_EAT_END = "It heals some health."
 
 CONSUME_VERBS = {"eat", "drink", "apply", "crush", "crack"}
 
-GATES = {
-    "nmz_overload": None,
-    "nmz_potion": None,
-    "toa": None,
-    "wilderness": in_wilderness,
-    "wilderness_or_ferox": partial(in_wilderness, include_ferox=True),
-}
 
-GATE_DENY = {
-    "nmz_overload": "You can only sip an overload while in the "
-                    "Nightmare zone.",
-    "nmz_potion": "You can only sip the potion while in the "
-                  "Nightmare zone.",
-    "toa": "You can only consume this within the Tombs of Amascut.",
-    "wilderness": "This blighted item can be used only in the Wilderness.",
-    "wilderness_or_ferox": "The blighted potion can be used only in the Wilderness.",
-}
+def _consumable_refusal(player, item):
+    match item.gate:
+        case "wilderness":
+            if not in_wilderness(player):
+                return "This blighted item can be used only in the Wilderness."
+        case "wilderness_or_ferox":
+            if not in_wilderness(player, include_ferox=True):
+                return "The blighted potion can be used only in the Wilderness."
+        case "nmz_overload":
+            return "You can only sip an overload while in the Nightmare zone."
+        case "nmz_potion":
+            return "You can only sip the potion while in the Nightmare zone."
+        case gate if gate not in (None, "toa"):
+            return "You can't consume that here."
 
-
-def register_gate(name, fn):
-    GATES[name] = fn
-
-
-def _gate_ok(session, gate):
-    if gate is None:
-        return True
-    fn = GATES.get(gate)
-    if fn is None or not fn(session):
-        mes(session, GATE_DENY.get(gate, "You can't consume that here."))
-        return False
-    return True
+    food = isinstance(item, FoodDef)
+    return toa_mechanics.consumable_refusal(
+        player, raid_only=item.gate == "toa", food=food,
+        restores_hp=not food and item.restores_hitpoints,
+    )
 
 
 def _has_prayer_restore_bonus(session):
@@ -397,16 +388,18 @@ class ConsumablesPlugin(PluginScript):
                            f"registered: {sorted(skipped)}")
 
     @staticmethod
-    def _consumable_inventory(session, slot, obj_id, gate):
+    def _consumable_inventory(session, slot, obj_id, definition):
         inv = _get_inv(session)
         if not 0 <= slot < len(inv):
             return None
         item = inv[slot]
         if item is None or item[0] != obj_id or item[1] <= 0:
             return None
-        if not _gate_ok(session, gate) or inv[slot] != item:
+        refusal = _consumable_refusal(session, definition)
+        if refusal:
+            mes(session, refusal)
             return None
-        return inv
+        return inv if inv[slot] == item else None
 
     def _consume_slot(self, inv, slot, obj_id, leftover):
         if leftover is None:
@@ -443,7 +436,7 @@ class ConsumablesPlugin(PluginScript):
               or getattr(session, "potion_delay_until", 0) > tick):
             return
 
-        inv = self._consumable_inventory(session, slot, obj_id, food.gate)
+        inv = self._consumable_inventory(session, slot, obj_id, food)
         if inv is None:
             return
         if not self._consume_slot(inv, slot, obj_id, food.leftover):
@@ -492,7 +485,7 @@ class ConsumablesPlugin(PluginScript):
         if getattr(session, "potion_delay_until", 0) > tick:
             return
 
-        inv = self._consumable_inventory(session, slot, obj_id, potion.gate)
+        inv = self._consumable_inventory(session, slot, obj_id, potion)
         if inv is None:
             return
         leftover = potion.ids[doses_left - 1] if doses_left else potion.vial

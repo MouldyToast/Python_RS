@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the Tombs of Amascut supply check for liquid adrenaline 27339.**
+**Start with liquid adrenaline 27339 and special attack energy costs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,25 +23,36 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut supply access
+## Active batch · Tombs of Amascut timed supply effects
 
-**First change** · In [FoodTests](tests/test_food.py), exercise liquid
-adrenaline 27339 through 149:0 button 2 with a player inside an active
-ToA raid. The test currently substitutes both outcomes. Production
-[`GATES["toa"]`](content/consumables/consumables.py) has no registration.
+**First change** · Drink 27339 through 149:0 button 2 in a real raid
+using [FoodTests.enter_toa](tests/test_food.py). Try weapon 1305 at
+125 energy with the production cost handler. The existing
+[special attack test](tests/test_special_attack_architecture.py) supplies
+its own discount. [ConsumablesPlugin](content/consumables/consumables.py)
+writes `adrenaline_until` but no production code reads it. Both paths in
+[try_spec_attack](content/combat/spec_attacks.py) already call
+[adjusted_cost](api/combat/combat_weapon/special_attack_energy.py).
+Use the existing cost event before affordability and payment. Keep
+Energy Transfer and energy regeneration separate.
 
-Trace OpenRune's `ConsumePotionScript`, `ConsumableActivityAccess`,
-`ToaConsumableGate.isInside` and `ToaRaid.isInside`. The pin requires
-membership in the current raid. Check [ToaInstanceScript](content/bosses/toa/instance.py),
-its raid state, instance manager, occupied region, room changes, exit,
-logout and teardown. Keep the eligibility decision with raid content.
-The Fang's `in_tombs` rectangle alone cannot prove membership.
+Compare OpenRune's `ToaLiquidAdrenalineEffect`, `ToaPotionTimerScript`
+and `SpecialAttackEnergyModifier.adjustedCost`. Check the cost units,
+threshold of 10 and rounding up when halving odd costs. Verify 250
+becomes 125 exactly once, insufficient energy preserves ammunition,
+and an ordinary attack after expiry pays full cost. Test refresh,
+the warning 17 ticks before expiry, expiry at 250 ticks, varbit 14361,
+script 1097 and login/logout cleanup. Check death and raid departure
+against the pin before deciding when to clear effects. Keep supply
+eligibility in [ToA mechanics](content/bosses/toa/toa_mechanics.py).
 
-Verify 27339 becomes 27341, then leaves no vial. Test cooldown, stale
-clicks, another raid, exit and logout. Refusal must preserve the dose,
-timers and effects. Cover all six gated supply chains through the same
-check. Compare On a Diet and Dehydration refusals separately against
-the available invocation state before changing normal food or potions.
+**Related timer checks** · Blessed crystal scarab 27335 writes
+`scarab_until` without a tick consumer. Compare `ToaOverTimeEffect`
+and `ToaConsumableGate.allies` for targeting, intervals, expiry and
+ghost handling. Verify silk dressing and smelling salt cleanup against
+the same session hooks. Check why ToA's logout handler looks up an
+occupant after PlayerLogoutProcess has already removed them before
+changing challenge death or wipe handling.
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified
