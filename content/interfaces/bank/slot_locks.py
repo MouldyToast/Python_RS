@@ -1,7 +1,7 @@
 import logging
 
 from api.bank.bank_transactions import (
-    BANK_LOCK_SLOTS, VARBIT_LOCKS_IGNORE, VARP_BANK_LOCKED_SLOTS,
+    slot_locked, BANK_LOCK_SLOTS, VARBIT_LOCKS_IGNORE, VARP_BANK_LOCKED_SLOTS,
 )
 from api.config import refs
 from api.player_output.interfaces import pack_combined
@@ -98,6 +98,14 @@ def _on_locks_panel_toggle(session, varbit, op):
         return
     current = session.varps.get_varbit(varbit)
     session.varps.set_varbit(varbit, 0 if current else 1)
+
+
+def unlock_empty_slot(session, op, sub):
+    from engine.game.inv import _get_inv
+
+    if op == 10 and _locking_active(session) and slot_locked(session, _get_inv(session), sub):
+        _toggle_slot_lock(session, sub)
+        return True
 
 
 def _toggle_slot_lock(session, slot):

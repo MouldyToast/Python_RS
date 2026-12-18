@@ -169,6 +169,9 @@ class Inv:
 
     # ── rsmod Inventory helpers ─────────────────────────────────────
 
+    def matches(self, slot, obj):
+        return 0 <= slot < self.size and self[slot] is not None and self[slot][0] == obj
+
     def is_empty(self):
         return all(s is None for s in self.slots)
 

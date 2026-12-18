@@ -58,6 +58,7 @@ __all__ = [
     "on_op_worn", "on_op_worn_subop",
     # Interface events
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
+    "on_modal_button", "on_inventory_button",
     "on_if_open", "on_if_close",
     "on_if_button_t", "on_if_drag", "on_if_drag_id",
     # Player lifecycle
@@ -374,17 +375,66 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
+BLANK_OBJECT = 6512
+
+
+def _modal_open(session, modal):
+    return (getattr(session, "logged_in", True)
+            and tuple(getattr(session, "open_modal_ifaces", ()) or ()) == modal)
+
+
+def _dispatch_modal(session, handler, op, *, source=None, sub=-1, obj=-1):
+    from api.player_output.ui_api import CountDialog
+
+    previous = getattr(session, "pending_count_input", None)
+    handled = handler(session, op) if source is None else handler(session, op=op, sub=sub)
+    if handled is False:
+        return
+    prompt = getattr(session, "pending_count_input", None)
+    if isinstance(prompt, CountDialog):
+        if prompt is previous:
+            session.pending_count_input = None
+        elif source is not None:
+            prompt.source = source, sub, obj
+
+
+def on_modal_button(bus, component, modal, handler, *, ops=(1,)):
+    def handle(session, op=1, sub=-1):
+        if sub == -1 and op in ops and _modal_open(session, modal):
+            _dispatch_modal(session, handler, op)
+
+    on_if_button_id(bus, *component, handle)
+
+
 def on_main_button(bus, interface, child, action):
-    """Bind the primary action of a static main-modal button."""
-    def handle(session, op, sub):
-        if op != 1 or sub != -1 or not getattr(session, "logged_in", True):
-            return
-        if getattr(session, "open_modal_ifaces", None) != [interface]:
-            return
+    def handle(session, op):
         session.pending_count_input = None
         action(session)
 
-    on_if_button_id(bus, interface, child, handle)
+    on_modal_button(bus, (interface, child), (interface,), handle)
+
+
+def on_inventory_button(bus, component, modal, inventory, events, handler, *,
+                        empty_slot=None, resync=None):
+    from api.player_output.interfaces import IfEvent
+
+    def handle(session, op, sub, obj):
+        if not _modal_open(session, modal):
+            return True
+        if not 1 <= op <= 32 or not events & (IfEvent.Op1 << (op - 1)):
+            return True
+        source = inventory(session)
+        if not source.matches(sub, obj):
+            if empty_slot and 0 <= sub < source.size and source[sub] is None and obj == BLANK_OBJECT:
+                if empty_slot(session, op, sub):
+                    return True
+            if resync:
+                resync(session, source, op, sub)
+            return True
+        _dispatch_modal(session, handler, op, source=source, sub=sub, obj=obj)
+        return True
+
+    on_if_buttonx_id(bus, *component, handle)
 
 
 def on_configured_button(bus, component, handler):

@@ -5,32 +5,18 @@ from content.interfaces import item_picker
 from content.interfaces.tournament_supplies import tournament_supplies as supplies
 from engine.game.inv import inv_count
 from engine.game.player_queue import process_queues, process_timers
-from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders
-from net.protocol_defs_r243 import ClientProt
-from tests.bank_fixture import BankTestCase
+from tests.bank_fixture import BankPacketTestCase
 
 
-class ItemCatalogueTests(BankTestCase):
+class ItemCatalogueTests(BankPacketTestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch("engine.game.inv._STACKABLE", {995}))
         self.server._tournament_supplies_items = [385]
         supplies.TournamentSuppliesScript().startup(self.bus, self.server)
         item_picker.ItemPickerScript().startup(self.bus, self.server)
-        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None)
-
-    def packet(self, encoded):
-        (opcode, _), payload = encoded
-        self.inputs._handle_client_packet(self.player, opcode, payload)
-
-    def button(self, component, op, slot=-1, item=-1):
-        self.packet(client_encoders.if_buttonx(component[0] << 16 | component[1], op, slot, item))
-
-    def reply(self, amount):
-        self.inputs._handle_client_packet(self.player, ClientProt.RESUME_P_COUNTDIALOG[0],
-                                          amount.to_bytes(4, signed=True))
 
     def ticks(self, count=2):
         for tick in range(count):

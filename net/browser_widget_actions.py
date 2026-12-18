@@ -50,9 +50,11 @@ class BrowserWidgetActions(InterfaceState):
             return op == 1
         if (group, child) in (components.settings_side_settings_open, components.settings_side_houseoptions):
             return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
-        if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
+        if group not in ACTION_INTERFACES or not self.is_open(group):
             return False
         mask = self.events.get(group, {}).get((uid, slot))
+        if not bus.contains("if_button", uid) and not (mask is not None and bus.contains("if_buttonx", uid)):
+            return False
         if mask is None and (group, child) == components.settings_close:
             return slot == -1 and op in (1, 2)
         if mask is None:

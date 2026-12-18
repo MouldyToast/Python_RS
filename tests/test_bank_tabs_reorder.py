@@ -3,7 +3,7 @@
 from api.bank import bank_storage, bank_transactions
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
+from content.interfaces.bank import bank_side_ops, bank_controls, deposit_box
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_INVENTORY, inv_send
 from engine.game.item import item_meta, item_stack
@@ -219,7 +219,7 @@ class BankTabsReorderTests(BankGridTestCase):
         for comp in (SIDE, WORN_SIDE, deposit_box.COMP_BOX_INVENTORY):
             with self.subTest(comp=comp):
                 if comp == deposit_box.COMP_BOX_INVENTORY:
-                    deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+                    deposit_box.open_deposit_box(self.player, self.server)
                 self.backpack[0], self.backpack[2] = SWORD, SHARK
                 inv_send(self.player, self.backpack)
                 bank_side_ops.refresh_side_ops(self.player, self.server)

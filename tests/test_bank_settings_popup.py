@@ -94,7 +94,7 @@ class BankSettingsPopupTests(BankGridTestCase):
         self.player.varps.set_varbit(FORGET_POPUP, 1)
         self.flush()
         # Open through the same callbacks that the loc handler uses.
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.flush()
         self.click(BOX_TOGGLE, op=2)
         self.assertEqual(self.output, [])

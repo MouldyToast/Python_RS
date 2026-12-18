@@ -153,7 +153,7 @@ class BankPlaceholderTests(BankGridTestCase):
     def test_stale_confirmation_after_slot_cleared_only_closes_popup(self):
         self.seed([PLACEHOLDER, COINS], [1])
         self.click(RELEASE_ALL)
-        self.click(GRID, op=2, sub=0)
+        self.click(GRID, op=8, sub=0)
         self.assert_layout([COINS], [])
         self.output.clear()
         self.resume(1)
@@ -207,5 +207,5 @@ class BankPlaceholderTests(BankGridTestCase):
         self.click(TAB, op=7, sub=11)
         self.assertEqual(self.output, [game_message("You don't have any placeholders to release.")])
         self.output.clear()
-        self.click(GRID, op=2, sub=1)
+        self.click(GRID, op=8, sub=1)
         self.assert_layout([COINS, (379, 1)], [1])

@@ -6,7 +6,7 @@ from api.bank import bank_transactions
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from content.interfaces.bank import bank_item_ops
-from content.interfaces.bank import bank, bank_controls, deposit_box
+from content.interfaces.bank import bank_controls, deposit_box
 from content.items import venator_bow
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_INVENTORY
@@ -134,31 +134,32 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.click((12, 23))
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_INSERT_MODE), 1)
 
-    def test_pending_prompt_rereads_slot_and_close_cancels_prompt(self):
+    def test_pending_prompt_rejects_slot_changes_and_close(self):
         self.backpack[0] = COINS
         self.open()
         self.click(SIDE, 7, 0)
-        # Existing semantics: prompt captures the slot, not the item ID.
         self.backpack[0] = SHARK
         self.resume(1)
-        self.assertEqual(self.bank[0], SHARK)
-        self.assertIsNone(self.backpack[0])
+        self.assertIsNone(self.bank[0])
+        self.assertEqual(self.backpack[0], SHARK)
+        self.bank[0] = SHARK
         self.click(GRID, 6, 0)
         self.bank[0] = COINS
         self.resume(2)
-        self.assertEqual(self.backpack[0], (995, 2))
-        self.assertEqual(self.bank[0], (995, 18))
+        self.assertEqual(self.backpack[0], SHARK)
+        self.assertEqual(self.bank[0], COINS)
+        self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
         self.click(GRID, 6, 0)
         if_close(self.player, self.bus)
         self.assertIsNone(self.player.pending_count_input)
         self.resume(3)
-        self.assertEqual(self.bank[0], (995, 18))
+        self.assertEqual(self.bank[0], COINS)
 
     def test_box_custom_amount_remains_independent_and_uses_shared_deposit(self):
         self.backpack[0] = COINS
         self.open()
         self.player.varps.set_varbit(REQUESTED, 9)
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.click(BOX_GRID, 5, 0)
         self.resume(6)
         self.assertEqual(self.bank[0], (995, 6))
@@ -172,6 +173,8 @@ class BankItemOpsTests(BankEquipmentFixture):
         for obj, op in ((PLACEHOLDER[0], 9), (SHARK[0], 11), (SHARK[0], 2)):
             self.bus.subscribe(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_key(obj, op), handler)
         self.click(GRID, 9, 0)
+        self.assertEqual(self.bank[0], PLACEHOLDER)
+        self.click(GRID, 8, 0)
         self.assertEqual(self.bank[0], SHARK)
         self.assertIsNone(self.bank[1])
         handler.assert_not_called()
@@ -227,6 +230,15 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.assertEqual(self.output, [])
         self.click(GRID, 2, -1)
         self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
+
+    def test_empty_grid_slots_cannot_open_quantity_prompt(self):
+        self.open()
+        self.output.clear()
+        for component, op in ((SIDE, 7), (GRID, 6)):
+            for slot in (-1, 1):
+                with self.subTest(component=component, slot=slot):
+                    self.click(component, op, slot)
+                    self.assertIsNone(self.player.pending_count_input)
 
 
 if __name__ == "__main__":

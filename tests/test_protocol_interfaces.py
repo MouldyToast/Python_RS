@@ -13,7 +13,7 @@ from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output, player_codecs
 from content.interfaces import welcome_screen
 from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
-from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
+from content.skills.sailing.sailing_cargo_hold import register_cargo_hold
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
@@ -89,7 +89,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         bus = EventBus()
         cargo = (943 << 16) | 10
         boat = (934 << 16) | 5
-        bus.subscribe("if_button", cargo, Mock())
+        bus.subscribe("if_buttonx", cargo, Mock())
         native = SimpleNamespace(if_buttonx=AsyncMock(), resume_pause_button=AsyncMock())
         ui.record("if_open_sub", interface_codecs.open_sub(943, 161, 18, 0))
         ui.record("if_set_events_v2", interface_codecs.set_events(943, 10, 0, 239, IfEvent.Op3))
@@ -208,6 +208,8 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
 
     def test_cargo_withdraw_uses_the_clicked_slot_and_updates_the_other_inventory(self):
         self.session.sailing_data_slot = 2
+        self.session.sailing_boat = object()
+        self.session.open_modal_ifaces = [943, 944]
         cargo_id = INV_CARGO_HOLD[2]
         legacy = Inv(INV_CARGO_HOLD[1], 240)
         legacy[1] = (995, 90)
@@ -217,15 +219,17 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         backpack = Inv(INV_INVENTORY, 28, stack="always")
         self.session.invs = {legacy.inv_id: legacy, cargo_id: cargo, INV_INVENTORY: backpack}
         self.session.inv_transmitted = {cargo_id}
-        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, set_varp=Mock())
+        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, get_varp=lambda _: cargo_id, set_varp=Mock())
         self.session.username = "rider"
         whitelist = SailingCargoWhitelist(frozenset(), frozenset())
         server = SimpleNamespace(obj_types={}, sailing_content=SimpleNamespace(
-            cargo_whitelist=whitelist,
+            cargo_hold_loc_ids=(), cargo_whitelist=whitelist,
             port_tasks=SimpleNamespace(cargo_item_ids=frozenset()),
         ))
+        bus = EventBus()
+        register_cargo_hold(bus, server)
         with patch("content.skills.sailing.sailing_cargo_hold._flush_varps"):
-            _on_main_withdraw(self.session, server, op=3, sub=1)
+            bus.publish_claimable("if_buttonx", (943 << 16) | 10, session=self.session, op=3, sub=1, obj=995)
         self.assertEqual(legacy[1], (995, 90))
         self.assertEqual(cargo[0], (995, 8))
         self.assertEqual(cargo[1], (995, 12))

@@ -5,7 +5,7 @@ from api.bank import bank_storage, bank_transactions
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
-from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
+from content.interfaces.bank import bank_side_ops, bank_controls, deposit_box
 from engine.game.inv import INV_INVENTORY, INV_LOOTING_BAG, get_inv
 from engine.game.item import item_stack
 from net.protocol import encode_if_set_events, encode_varp
@@ -75,7 +75,7 @@ class BankSideOpsTests(BankEquipmentFixture):
         self.assertEqual(self.worn[3], SWORD)
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.masks(), (0, 4, 0, 0))
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.click(BOX_GRID, 9, 2)
         self.assertEqual(self.worn[12], (11866, 1))
         self.assertIsNone(self.backpack[2])
@@ -208,10 +208,8 @@ class BankSideOpsTests(BankEquipmentFixture):
         self.click(BAG_GRID, 10, 0)
         self.assertEqual(self.output, [game_message("I'd better be careful eating this.")])
         self.output.clear()
-        with self.assertLogs("rsprox.content.bank", level="INFO") as messages:
-            for op in range(1, 9):
-                self.click(BAG_GRID, op, 0)
-        self.assertEqual(len(messages.output), 8)
+        for op in range(1, 9):
+            self.click(BAG_GRID, op, 0)
         self.click(BAG_GRID, 10, -1)
         self.click(BAG_GRID, 10, self.bag.size)
         self.assertEqual(self.output, [])

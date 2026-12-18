@@ -68,7 +68,6 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 """
 
 import logging
-from functools import partial
 
 from api.config import refs
 from api.bank import bank_storage
@@ -245,23 +244,6 @@ def _on_bank_close(session):
     bank_tutorial.on_bank_closed(session)
 
 
-def _deposit_box_actions():
-    """Bind the existing shared operations without a reverse interface import."""
-    return deposit_box.DepositBoxActions(
-        deposit=bank_item_ops.deposit,
-        deposit_inventory=bank_item_ops.on_deposit_inventory,
-        deposit_worn=partial(bank_worn.on_deposit_worn, deposit_all=bank_item_ops.deposit_all),
-        worn_slot_op=partial(bank_worn.on_worn_slot_op,
-                             refresh_side_ops=bank_side_ops.refresh_side_ops),
-        side_extra_op=bank_side_ops.on_side_extra_op,
-        refresh_side_ops=bank_side_ops.refresh_side_ops,
-        drag_side_grid=partial(bank_reorder.on_drag_side_grid,
-                               refresh_side_ops=bank_side_ops.refresh_side_ops),
-        setting_toggle=partial(bank_settings.on_setting_toggle,
-                               refresh_side_ops=bank_side_ops.refresh_side_ops),
-    )
-
-
 class BankOpenScript(PluginScript):
     def startup(self, bus, server):
         # Handlers are published with keyword args and differ between
@@ -308,7 +290,7 @@ class BankOpenScript(PluginScript):
 
         bank_incinerator.register_handlers(bus, server)
 
-        deposit_box.register_handlers(bus, server, equip_ctx, _deposit_box_actions())
+        deposit_box.register_handlers(bus, server, equip_ctx)
 
         bank_tabs.register_search_handler(bus)
 

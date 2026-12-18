@@ -6,7 +6,7 @@ from api.bank import bank_transactions
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, deposit_box, slot_locks
 from engine.process.player_input_process import PlayerInputProcess
-from tests.bank_fixture import BankEventTestCase
+from tests.bank_fixture import BankEventTestCase, clicked_item
 
 SHARK, NOTE, COINS = 385, 386, 995
 LOCKS = bank_transactions.VARP_BANK_LOCKED_SLOTS
@@ -21,6 +21,11 @@ class BankSlotLocksTests(BankEventTestCase):
 
     def click(self, comp, op=1, **kwargs):
         ifid, child = comp[:2]
+        self.player.open_modal_ifaces = [192] if ifid == 192 else [12, 15]
+        if comp in (bank_item_ops.COMP_SIDE_ITEMS, deposit_box.COMP_BOX_INVENTORY):
+            self.assertTrue(self.bus.publish_claimable("if_buttonx", (ifid << 16) | child,
+                            session=self.player, op=op, obj=clicked_item(self.backpack, kwargs["sub"]), **kwargs))
+            return
         self.assertTrue(self.bus.publish("if_button", (ifid << 16) | child,
                                         session=self.player, op=op, **kwargs))
 
@@ -106,10 +111,11 @@ class BankSlotLocksTests(BankEventTestCase):
             self.click(grid, op=10, sub=4)
         self.assertEqual(self.effects.mock_calls, [call.message(self.player, desc)] * 2)
         self.effects.reset_mock()
-        # Extra-op mode allows both hosts to flip even an empty slot's lock.
+        self.backpack[7] = (SHARK, 1)
         self.click(slot_locks.COMP_LOCKS_EXTRAOPTIONS)
         self.click(grids[0], op=10, sub=7)
         self.assertEqual(self.mask(), (1 << 31) | (1 << 7))
+        self.backpack[7] = None
         self.click(grids[1], op=10, sub=7)
         self.assertEqual(self.mask(), 1 << 31)
         self.assertEqual(self.effects.mock_calls, [])

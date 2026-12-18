@@ -171,7 +171,7 @@ class BankWornTests(BankEquipmentFixture):
     def test_deposit_box_single_and_bulk_use_same_real_equipment_updates(self):
         self.worn[3] = SWORD
         self.worn[13] = (882, 17)
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.output.clear()
         child = next(child for child, slot in deposit_box.COMP_BOX_WORN_SLOTS.items() if slot == 3)
         self.click((192, child), 2)

@@ -54,7 +54,6 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             components.magic_spellbook_filtermenu,
             components.orbs_worldmap,
             components.orbs_xp_drops,
-            bank_item_ops.COMP_BANK_ITEMS,
             bank_tabs.COMP_BANK_TABS,
             (bank.IFACE_BANKMAIN, bank_tabs.COMP_SEARCH),
             *((bank.IFACE_BANKMAIN, child) for child in bank_fillers.COMP_FILLER_MODES),
@@ -67,26 +66,32 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POPUP_IN),
             (bank.IFACE_BANKMAIN, bank_storage_popup.COMP_POTIONSTORE_BUTTON),
             (deposit_box.IFACE_DEPOSITBOX, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE),
-            bank_item_ops.COMP_SIDE_ITEMS,
-            bank_looting_bag.COMP_LOOTINGBAG_ITEMS,
             (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_BANKALL),
             (bank.IFACE_BANKSIDE, bank_looting_bag.COMP_LOOTINGBAG_DISMISS),
-            bank_worn.COMP_SIDE_WORNOPS,
             *((bank.IFACE_BANKMAIN, child) for child in bank_worn.COMP_WORN_SLOTS),
             (bank.IFACE_BANKMAIN, bank_worn.COMP_EXTRA_QUIVER_AMMO),
             (bank.IFACE_BANKMAIN, bank_worn.COMP_DEPOSIT_WORN),
             components.bankmain_bank_tut,
             bank_tutorial.COMP_HIGHLIGHT_NEXT,
             bank_tutorial.COMP_HIGHLIGHT_PREV,
-            deposit_box.COMP_BOX_INVENTORY,
             slot_locks.COMP_LOCKS_SLOTS,
             slot_locks.COMP_LOCKS_IGNORE,
             slot_locks.COMP_LOCKS_EXTRAOPTIONS,
+        ):
+            with self.subTest(component=comp):
+                self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+
+        for comp in (
+            bank_item_ops.COMP_BANK_ITEMS,
+            bank_item_ops.COMP_SIDE_ITEMS,
+            bank_looting_bag.COMP_LOOTINGBAG_ITEMS,
+            bank_worn.COMP_SIDE_WORNOPS,
+            deposit_box.COMP_BOX_INVENTORY,
             group_storage.COMP_GROUP_ITEMS,
             group_storage.COMP_GROUP_SIDE_ITEMS,
         ):
             with self.subTest(component=comp):
-                self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+                self.assertTrue(bus.contains("if_buttonx", (comp[0] << 16) | comp[1]))
 
         for comp in (
             item_picker.CANVAS,

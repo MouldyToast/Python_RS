@@ -13,9 +13,11 @@ from api.player_output.output import _flush_varps
 from api.script import script_dsl
 from content.interfaces.bank import bank, bank_controls, bank_item_ops, bank_side_ops, slot_locks
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
+from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
+from net import client_encoders
+from net.protocol_defs_r243 import ClientProt
 from tests.fixtures import item_definitions, loaded_dumps
 
 
@@ -57,8 +59,38 @@ class BankTestCase(TestCase):
         _flush_varps(self.player)
 
     def click(self, component, op=1, sub=-1, player=None):
-        self.assertTrue(self.bus.contains("if_button", (component[0] << 16) | component[1]))
-        PlayerInputProcess._handle_if_button(self.input, player or self.player, *component, op, sub)
+        player = player or self.player
+        packed = (component[0] << 16) | component[1]
+        obj = None
+        if self.bus.contains("if_buttonx", packed) and component[0] in (12, 15, 192):
+            source = {(12, 12): self.bank, (15, 11): get_inv(player, INV_LOOTING_BAG)}.get(
+                component, _get_inv(player))
+            obj = clicked_item(source, sub)
+        else:
+            self.assertTrue(self.bus.contains("if_button", packed))
+        PlayerInputProcess._handle_if_button(self.input, player, *component, op, sub, obj)
+
+
+def clicked_item(inventory, slot):
+    entry = inventory[slot] if 0 <= slot < len(inventory) else None
+    return entry[0] if entry else 6512
+
+
+class BankPacketTestCase(BankTestCase):
+    def setUp(self):
+        super().setUp()
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None)
+
+    def packet(self, encoded):
+        (opcode, _), payload = encoded
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+
+    def button(self, component, op, slot=-1, item=-1):
+        self.packet(client_encoders.if_buttonx(component[0] << 16 | component[1], op, slot, item))
+
+    def reply(self, amount):
+        self.inputs._handle_client_packet(self.player, ClientProt.RESUME_P_COUNTDIALOG[0],
+                                          amount.to_bytes(4, signed=True))
 
 
 class BankGridTestCase(BankTestCase):

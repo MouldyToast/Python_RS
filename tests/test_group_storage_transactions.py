@@ -15,6 +15,7 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.bank_fixture import clicked_item
 from tests.fixtures import item_definitions, loaded_dumps
 
 SHARK, NOTE, COINS = 385, 386, 995
@@ -74,12 +75,12 @@ class GroupStorageTests(unittest.TestCase):
     def test_clicked_slot_drains_first_and_count_spans_slots(self):
         for slot in (0, 2, 5):
             self.backpack[slot] = (SHARK, 1)
-        banking._on_group_side_op(self.player, self.server, 2, 5)
+        banking._group_item_op(self.player, self.server, 2, 5, withdraw=False)
         self.assertIsNone(self.backpack[5])
         self.assertEqual(self.backpack[0], (SHARK, 1))
         self.assertEqual(self.storage[0], (SHARK, 1))
         self.effects.reset_mock()
-        banking._on_group_side_op(self.player, self.server, 3, 2)
+        banking._group_item_op(self.player, self.server, 3, 2, withdraw=False)
         self.assertEqual(self.storage[0], (SHARK, 3))
         self.assertTrue(self.backpack.is_empty())
         self.assert_refreshed()
@@ -130,7 +131,7 @@ class GroupStorageTests(unittest.TestCase):
         self.storage[3], self.storage[6] = (SHARK, 4), (SHARK, 6)
         self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
-        banking._on_group_grid_op(self.player, self.server, banking.GROUP_OP_ALL, 3)
+        banking._group_item_op(self.player, self.server, banking.GROUP_OP_ALL, 3, withdraw=True)
         self.assertIsNone(self.storage[3])
         self.assertEqual(self.storage[6], (SHARK, 6))
         self.assertEqual(self.backpack[0], (NOTE, 4))
@@ -226,6 +227,13 @@ class GroupStorageTests(unittest.TestCase):
         return bus
 
     def click(self, bus, iface, child, **kwargs):
+        self.player.open_modal_ifaces = [12, 15] if iface == 12 else [724, 725]
+        packed = (iface << 16) | child
+        if bus.contains("if_buttonx", packed):
+            source = {12: self.bank, 724: self.storage, 725: self.backpack}[iface]
+            self.assertTrue(bus.publish_claimable("if_buttonx", packed, session=self.player,
+                            obj=clicked_item(source, kwargs["sub"]), **kwargs))
+            return
         self.assertTrue(bus.publish("if_button", (iface << 16) | child,
                                     session=self.player, **kwargs))
 

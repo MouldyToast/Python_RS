@@ -8,7 +8,7 @@ from api.player_output.interfaces import IfEvent
 from content.interfaces.bank import bank, bank_controls, bank_reorder, bank_worn, deposit_box, slot_locks
 from engine.events.event_bus import EventBus
 from engine.game.item import item_stack
-from tests.bank_fixture import BankEventTestCase
+from tests.bank_fixture import BankEventTestCase, clicked_item
 
 SHARK, NOTE, COINS, SWORD = 385, 386, 995, 1323
 
@@ -28,6 +28,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.after_equipment_change", self.effects.equipment))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.handle_worn_click", self.effects.worn_click))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.equip_from_inv", self.effects.equip))
+        self.player.open_modal_ifaces = [192]
         bank.BankOpenScript().startup(self.bus, self.server)
 
     def click(self, child, **kwargs):
@@ -35,7 +36,9 @@ class DepositBoxInterfaceTests(BankEventTestCase):
                                          session=self.player, **kwargs))
 
     def grid(self, op, slot):
-        self.click(deposit_box.COMP_BOX_INVENTORY[1], op=op, sub=slot)
+        self.assertTrue(self.bus.publish_claimable("if_buttonx", (192 << 16) | 24,
+                                                   session=self.player, op=op, sub=slot,
+                                                   obj=clicked_item(self.backpack, slot)))
 
     def transfer_calls(self):
         return [call.send(self.player, self.backpack), call.send(self.player, self.bank),
@@ -77,15 +80,15 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertTrue(self.backpack.is_empty())
         self.assertEqual(self.effects.mock_calls, self.transfer_calls() * 5)
 
-    def test_custom_quantity_callback_preserves_separate_varp_and_re_reads_slot(self):
+    def test_custom_quantity_callback_preserves_separate_varp_and_uses_selected_item(self):
         self.player.varps.set_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY, 19)
         self.click(next(child for child, mode in deposit_box.COMP_BOX_QUANTITY.items() if mode == 3), op=1)
         self.assertEqual(self.effects.mock_calls, [])
+        self.backpack[4] = (NOTE, 12)
         self.grid(deposit_box.BOX_OP_X, 4)
         session, title, reply = self.effects.dialog.call_args.args
         self.assertIs(session, self.player)
         self.assertEqual(title, "Enter amount:")
-        self.backpack[4] = (NOTE, 12)
         reply(7)
         self.assertEqual(self.player.varps.get_varp(deposit_box.VARP_BOX_REQUESTED), 7)
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY), 19)
@@ -98,6 +101,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertTrue(self.backpack.is_empty())
         self.assertEqual(self.effects.mock_calls, self.transfer_calls())
         self.effects.reset_mock()
+        self.backpack[4] = (NOTE, 12)
         self.grid(deposit_box.BOX_OP_X, 4)
         self.effects.dialog.call_args.args[2](-1)
         self.assertEqual(self.player.varps.get_varp(deposit_box.VARP_BOX_REQUESTED), 0)

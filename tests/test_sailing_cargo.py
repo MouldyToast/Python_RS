@@ -77,11 +77,29 @@ class SailingCargoTests(unittest.TestCase):
         ]})
         self.assertEqual([(inv.inv_id, inv.rows[0].count) for inv in saved], [(963, 11), (964, 5)])
 
+    def test_cargo_grid_reply_checks_current_slot_and_boat(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        self.hold[0] = (995, 8)
+        self.session.pending_count_input = None
+        with patch("api.player_output.ui_api._runclientscript"), patch.object(hold, "inv_send"):
+            for change in ("slot", "boat"):
+                with self.subTest(change=change):
+                    self.hold[0] = (995, 8)
+                    bus.publish_claimable("if_buttonx", pack_combined(*hold.COMP_ITEMS),
+                                          session=self.session, op=5, sub=0, obj=995)
+                    if change == "slot":
+                        self.hold[0] = (377, 1)
+                    else:
+                        self.session.sailing_boat = object()
+                    self.session.pending_count_input(1)
+                    self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
+
     def test_withdraw_x_reply_after_boat_switch_does_not_touch_either_hold(self):
         self.hold[0] = (995, 8)
         self.legacy[0] = (995, 20)
         with patch.object(hold, "count_dialog") as dialog:
-            hold._on_main_withdraw(self.session, self.server, op=5, sub=0)
+            hold._cargo_item_op(self.session, self.server, op=5, sub=0, withdraw=True)
         self.session.sailing_data_slot = 1
         dialog.call_args.args[2](5)
         self.assertEqual(self.hold[0], (995, 8))
@@ -156,7 +174,7 @@ class SailingCargoTests(unittest.TestCase):
             patch("engine.game.inv.inv_send"),
             patch.object(tasks, "_refresh_appearance"),
         ):
-            hold._on_main_withdraw(self.session, self.server, op=1, sub=1)
+            hold._cargo_item_op(self.session, self.server, op=1, sub=1, withdraw=True)
         self.assertEqual(self.legacy[1], (crate_id, 1))
         self.assertEqual(self.hold[0], (crate_id, 1))
         self.assertIsNone(self.hold[1])
@@ -176,7 +194,7 @@ class SailingCargoTests(unittest.TestCase):
             patch.object(hold, "mes"),
         ):
             hold._on_deposit_all_inventory(self.session, self.server)
-            hold._do_deposit(self.session, self.server, 1, 377, 1)
+            hold._cargo_item_op(self.session, self.server, op=2, sub=1, withdraw=False)
         self.assertEqual(self.hold[0], (2, 60))
         self.assertEqual(self.hold[29], (377, 1))
         self.assertIsNone(self.hold[30])
@@ -226,8 +244,8 @@ class SailingCargoTests(unittest.TestCase):
             patch.object(hold, "mes") as message,
             patch.object(hold, "count_dialog") as dialog,
         ):
-            hold._on_side_deposit(self.session, self.server, op=2, sub=0)
-            hold._on_side_deposit(self.session, self.server, op=5, sub=0)
+            hold._cargo_item_op(self.session, self.server, op=2, sub=0, withdraw=False)
+            hold._cargo_item_op(self.session, self.server, op=5, sub=0, withdraw=False)
         self.assertEqual(message.call_args_list, [
             call(self.session, "The cargo hold cannot store that item."),
             call(self.session, "The cargo hold cannot store that item."),

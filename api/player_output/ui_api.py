@@ -147,6 +147,8 @@ def _close_sub(session, dest_if, dest_child, ctx):
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
         if len(mounted) == 2:
+            if isinstance(getattr(session, "pending_count_input", None), CountDialog):
+                session.pending_count_input = None
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
     if target == components.chatbox_chatmodal:
         clear_chat_dialog(session)
@@ -299,8 +301,26 @@ def set_count_input(session, callback):
     session.pending_count_input = callback
 
 
+class CountDialog:
+    def __init__(self, session, callback):
+        self.session = session
+        self.modal = getattr(session, "open_modal_ifaces", None)
+        self.callback = callback
+        self.source = None
+
+    def __call__(self, amount):
+        if self.modal is not getattr(self.session, "open_modal_ifaces", None):
+            return
+        if self.source is not None:
+            inventory, slot, obj = self.source
+            if (self.session.invs.get(inventory.inv_id) is not inventory
+                    or not inventory.matches(slot, obj)):
+                return
+        self.callback(amount)
+
+
 def count_dialog(session, title, callback):
-    set_count_input(session, callback)
+    set_count_input(session, CountDialog(session, callback))
     _runclientscript(session, 108, title)
 
 

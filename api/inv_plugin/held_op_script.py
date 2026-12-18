@@ -34,7 +34,7 @@ class HeldOpScript(PluginScript):
             return
         if_close(session, self.bus, from_overlay=True)
         if (inventory_blocked(session) or sel_sub == tgt_sub
-                or not _matches(inv, sel_sub, sel_obj) or not _matches(inv, tgt_sub, tgt_obj)):
+                or not inv.matches(sel_sub, sel_obj) or not inv.matches(tgt_sub, tgt_obj)):
             inv_send(session, inv, force_full=True)
             return
         clear_interaction(session)
@@ -47,16 +47,12 @@ class HeldOpScript(PluginScript):
         mes(session, "Nothing interesting happens.")
 
 
-def _matches(inv, slot, obj):
-    return 0 <= slot < len(inv) and inv[slot] is not None and inv[slot][0] == obj
-
-
 def move_inventory_item(session, sel_sub, sel_obj, tgt_sub, tgt_obj, **_):
     inv = _get_inv(session)
     if not 0 <= tgt_sub < len(inv) or not 0 <= sel_sub < len(inv) or sel_sub == tgt_sub:
         return
     target = inv[tgt_sub]
     target_matches = tgt_obj in (-1, 6512) if target is None else tgt_obj == target[0]
-    if not inventory_blocked(session) and _matches(inv, sel_sub, sel_obj) and target_matches:
+    if not inventory_blocked(session) and inv.matches(sel_sub, sel_obj) and target_matches:
         inv[sel_sub], inv[tgt_sub] = target, inv[sel_sub]
     inv_send(session, inv, force_full=True)

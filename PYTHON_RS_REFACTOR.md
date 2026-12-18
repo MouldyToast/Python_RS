@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with storage grid ownership and delayed quantity replies.**
+**Improve the shared gameplay API and engine first. Start with storage drag validation.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,34 +23,33 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Storage grid buttons and delayed quantities
+## Active batch · Storage drag validation
 
-**First change** · Add a packet regression for the [deposit box](content/interfaces/bank/deposit_box.py)
-using BankTestCase with BankOpenScript registered. On a fresh player
-without an open modal, put a shark (385) in backpack slot 0. IF_BUTTONX
-on 192:24, op 5, sub 0, item 385 opens Deposit-X. Replace slot 0 with
-an iron scimitar (1323) and send RESUME_P_COUNTDIALOG with 1. This
-deposited the scimitar. Split the checks so a legitimately opened
-prompt also rejects a changed item. See [catalogue tests](tests/test_item_catalogues.py)
-for packet helpers and [deposit box tests](tests/test_deposit_box_interface.py)
-for existing transaction coverage.
+**First change** · Add a packet regression to [storage input](tests/test_storage_input.py).
+With BankOpenScript registered and no modal open, put a shark (385) and
+an iron scimitar (1323) in backpack slots 0 and 1. Sending
+`client_encoders.if_buttond(192 << 16 | 24, 0, 1, 995, 1323)` through
+`BankPacketTestCase.packet` swapped them. Split closed-host, stale source
+and stale target cases. Keep the valid swap during Deposit-X test.
 
-1. Trace the pin's If3ButtonHandler, InterfaceEvents, bank side and main
-   handlers, countDialog and inventory checks. Verify the revision-243
-   grid sub, item, operation and placeholder rules. Compare the normal
-   storage opens with [Sailing cargo](content/skills/sailing/sailing_cargo_hold.py)
-   and its boat and slot checks. Use the existing input and UI owners.
-2. Check [bank deposits and withdrawals](content/interfaces/bank/bank_item_ops.py),
-   group storage and leprechaun storage alongside the deposit box.
-   Separate slots that carry item IDs from static tool buttons. Validate
-   the correct main or paired window, operation, slot and item before
-   prompting or transferring. Revalidate on reply. Keep bank rules and
-   inventory mutations with their existing owners.
-3. Cover valid moves, swaps while waiting, replacement, close, duplicate
-   replies and logout. Rejection must preserve inventories, quantity
-   settings and any unrelated prompt. Test paired and standalone hosts
-   through packets. Keep ordinary inventory, overlay and catalogue input
-   independent. A count reply carries only an integer.
+1. Compare the pin's IfButtonDHandler, isDragEnabled and BankInvScript
+   dragSideInv, dragMainInv, dragTab and dragIntoTab with
+   [input dispatch](engine/process/player_input_process.py),
+   [drag registrations](api/script/script_dsl.py) and
+   [bank reordering](content/interfaces/bank/bank_reorder.py).
+   Input already forwards both item IDs. The bank callbacks discard
+   the target ID and the side handler ignores the source ID.
+2. Reuse modal ownership, Inv.matches and existing event masks for the
+   bank, worn view, deposit box and [group storage](content/interfaces/bank/group_storage.py).
+   Check both mounted components and allowed sub ranges. Trace the
+   revision-243 blank object 6512, placeholder IDs, extended drop targets
+   and tab icons separately. Preserve swap, insert, tab compaction,
+   side-op refreshes, group mirrors and optimistic client resync.
+3. Verify valid and rejected IF_BUTTOND packets through both panel types,
+   after close, replacement and logout. Cover stale drags while waiting
+   for a count reply. Keep ordinary backpack drags and item-on-item
+   actions independent. Then inspect remaining tab and overlay controls
+   for open-host and event checks before extending validation.
 
 **Browser follow-up** · BrowserWidgetActions does not currently list
 100 or 300 among its supported widget actions. Verify the browser's
