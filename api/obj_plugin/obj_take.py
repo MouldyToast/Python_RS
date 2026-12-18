@@ -1,7 +1,7 @@
 from api.player_output.output import _msg, _synth_sound
 from api.script.script_dsl import on_op_obj_generic
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_plan_add, inv_send
+from engine.game.inv import _get_inv, inv_plan_exchange, inv_send
 from engine.game.item import item_stack
 
 SYNTH_PICK2 = 2582
@@ -15,7 +15,7 @@ def prepare_take(server, session, obj):
         return None
 
     item = item_stack(obj.obj_id, obj.count, obj.meta)
-    planned = inv_plan_add(_get_inv(session), server, [item])
+    planned = inv_plan_exchange(_get_inv(session), server, (), [item])
     if planned is None:
         _msg(session, MSG_INVSPACE)
         return None

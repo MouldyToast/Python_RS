@@ -32,6 +32,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 
 from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN, inv_add_all
@@ -891,8 +892,7 @@ def _roll_bag(catalog, item_id):
 
 def _open_reward_bag(session, slot, obj_id, *, server, **_):
     from api.player_output.ui_api import mes
-    from engine.game.inv import get_inv, inv_add, inv_send
-    from engine.game.item import item_meta, item_stack
+    from engine.game.inv import get_inv
 
     backpack = get_inv(session, INV_INVENTORY)
     catalog = server.sailing_content.port_task_rewards
@@ -918,15 +918,11 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     reward = pending.get(obj_id)
     if reward is None or not _valid_bag_roll(catalog, obj_id, reward):
         reward = _roll_bag(catalog, obj_id)
-    planned = backpack.copy()
-    planned[slot] = item_stack(obj_id, entry[1] - 1, item_meta(entry)) if entry[1] > 1 else None
-    if inv_add(planned, server, *reward) != reward[1]:
+    if not inv_exchange(session, server, [(obj_id, 1)], [reward], slot=slot):
         pending[obj_id] = reward
         mes(session, "Not enough space in your inventory.")
         return
-    backpack.apply(planned)
     pending.pop(obj_id, None)
-    inv_send(session, backpack)
 
 
 def _forget_port_master(session, **_):

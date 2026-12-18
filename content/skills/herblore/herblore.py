@@ -62,6 +62,7 @@ from api.script.script_dsl import on_op_held, on_op_held_u
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
+from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
@@ -326,8 +327,10 @@ class HerblorePlugin(PluginScript):
         qty = recipe.qty
         if recipe.qty_max > 0:
             qty = self.rng.randint(recipe.qty, recipe.qty_max)
-        inv_remove(inv, recipe.item, 1)
-        inv_add(inv, self.server, recipe.product, qty)
+        costs = [(recipe.item, 1)]
+        if not inv_exchange(session, self.server, costs, [(recipe.product, qty)]):
+            mes(session, "You need some more free inventory space to do this.")
+            return False
         if recipe.xp > 0:
             stat_advance(session, self.STAT, recipe.xp)
         # Message
@@ -336,7 +339,6 @@ class HerblorePlugin(PluginScript):
         else:
             name = self._item_name(recipe.item)
             mes(session, f"You crush the {name}.")
-        inv_send(session, inv)
         return True
 
     # ── unfinished potions ──────────────────────────────────────
@@ -839,14 +841,14 @@ class HerblorePlugin(PluginScript):
             return False
         if session.stats[self.STAT][0] < tar.level:
             return False
-        inv_remove(inv, tar.herb, 1)
-        inv_remove(inv, SWAMP_TAR_ID, TAR_QTY)
-        inv_add(inv, self.server, tar.product, TAR_QTY)
+        costs = [(tar.herb, 1), (SWAMP_TAR_ID, TAR_QTY)]
+        if not inv_exchange(session, self.server, costs, [(tar.product, TAR_QTY)]):
+            mes(session, "You need some more free inventory space to do this.")
+            return False
         if tar.xp > 0:
             stat_advance(session, self.STAT, tar.xp)
         name = self._item_name(tar.product)
         mes(session, f"You mix the {name}.")
-        inv_send(session, inv)
         return True
 
     # ── barbarian mixes ─────────────────────────────────────────

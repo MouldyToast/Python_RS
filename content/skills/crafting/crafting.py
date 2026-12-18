@@ -44,6 +44,7 @@ from api.stats.stats import STAT_CRAFTING
 from engine.events.event_bus import EventBus, PluginScript
 from api.skills.production_task import register as _reg_task, cancel_others
 from content.generic.locs.doors import on_door_op1
+from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import (INV_WORN, _get_inv, get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)
 
@@ -634,26 +635,20 @@ class CraftingPlugin(PluginScript):
         if session.stats[STAT_CRAFTING][0] < req:
             return False
 
-        inv_remove(inv, gem.uncut_id, 1)
-
-        # Semi-precious crush check
-        if gem.gem.crushable and not self._gem_success(
-                session, gem.gem.level):
-            mes(session,
-                f"You mis-hit the chisel and smash the "
-                f"{gem.product_names[slot].lower()} to pieces!")
+        crushed = gem.gem.crushable and not self._gem_success(session, gem.gem.level)
+        output = (CRUSHED_GEM_ID, 1) if crushed else gem.product_ids[slot]
+        if not inv_exchange(session, self.server, [(gem.uncut_id, 1)], [output]):
+            mes(session, "You need some more free inventory space to do this.")
+            return False
+        name = gem.product_names[slot].lower()
+        if crushed:
+            mes(session, f"You mis-hit the chisel and smash the {name} to pieces!")
             stat_advance(session, STAT_CRAFTING, CRUSH_XP)
-            inv_add(inv, self.server, CRUSHED_GEM_ID, 1)
         else:
-            pid, pcount = gem.product_ids[slot]
-            name = gem.product_names[slot].lower()
             if len(gem.product_ids) > 1:
-                name = "amethyst"  # OpenRune special-cases this
+                name = "amethyst"
             mes(session, f"You cut the {name}.")
             stat_advance(session, STAT_CRAFTING, gem.gem.xp)
-            inv_add(inv, self.server, pid, pcount)
-
-        inv_send(session, inv)
         return True
 
     def _gem_success(self, session, requirement):
@@ -2099,17 +2094,11 @@ class CraftingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, jd.mould_id):
             return False
-        for mat_id, mat_qty in jd.materials:
-            if not inv_has(inv, mat_id, mat_qty):
-                return False
         if session.stats[STAT_CRAFTING][0] < jd.level:
             return False
-
-        for mat_id, mat_qty in jd.materials:
-            inv_remove(inv, mat_id, mat_qty)
-        inv_add(inv, self.server, jd.product, jd.product_qty)
+        if not inv_exchange(session, self.server, jd.materials, [(jd.product, jd.product_qty)]):
+            return False
         stat_advance(session, STAT_CRAFTING, jd.xp)
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════

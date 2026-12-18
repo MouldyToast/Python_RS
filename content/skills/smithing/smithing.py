@@ -65,8 +65,8 @@ from api.player_output.ui_api import (_open_sub, SUB_MODAL,
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_SMITHING
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from api.inv_plugin.inventory_api import inv_exchange
+from engine.game.inv import _get_inv, inv_count, inv_has
 from content.skills.smithing.smithing_defs import (
     ANVILS, BAR_ORDER, ENUM_BARS, ENUM_LEVEL, ENUM_QTY, FURNACES,
     GOLD_XP_WITH_GAUNTLETS, GOLDSMITH_GAUNTLETS, GRID, HAMMERS,
@@ -512,18 +512,15 @@ class SmithingPlugin(SkillPlugin):
         return True
 
     def _smith_step(self, session, bar, product):
-        """One anvil cycle. Space is guaranteed: removing >= 1
-        non-stackable bar frees >= 1 slot, and every multi-output
-        product (nails, darts, bolts, ...) is stackable."""
         if not self._can_smith(session, bar, product):
             return False
-        inv = _get_inv(session)
-        inv_remove(inv, bar.obj_id, product.bars)
-        inv_add(inv, self.server, product.obj_id, product.qty)
+        costs = [(bar.obj_id, product.bars)]
+        if not inv_exchange(session, self.server, costs, [(product.obj_id, product.qty)]):
+            mes(session, "You need some more free inventory space to do this.")
+            return False
         stat_advance(session, self.STAT, product.bars * bar.xp)
         mes(session, f"You hammer the {bar.metal} to make "
                      f"{_aan(product.name.lower())}.")
-        inv_send(session, inv)
         return True
 
     # ── furnace: the chatbox smelt menu (skillmulti wire) ───────
@@ -699,24 +696,19 @@ class SmithingPlugin(SkillPlugin):
             double = inv_has(inv, self._double_mould_id)
             bars = 2 if double else 1
             qty = CANNONBALL_DOUBLE_QTY if double else CANNONBALL_QTY
-            inv_remove(inv, self._steel_bar_id, bars)
-            inv_add(inv, self.server, smelt.obj_id, qty)
+            if not inv_exchange(session, self.server, [(self._steel_bar_id, bars)], [(smelt.obj_id, qty)]):
+                mes(session, "You need some more free inventory space to do this.")
+                return False
             stat_advance(session, self.STAT, smelt.xp * bars)
             mes(session, "You make some cannonballs.")
-            inv_send(session, inv)
             return True
 
-        for obj_id, count, _name in smelt.materials:
-            inv_remove(inv, obj_id, count)
-
-        # Iron: 50% bare, guaranteed with a worn ring of forging.
-        # Failure still consumes the ore (live behaviour). The 140-use
-        # ring breakage is deferred — see smithing_defs.
-        success = True
-        if smelt.name.lower().startswith("iron"):
-            success = (self._worn(session, (self._ring_id,))
-                       or self.rng.random() < 0.5)
-
+        success = (not smelt.name.lower().startswith("iron")
+                   or self._worn(session, (self._ring_id,)) or self.rng.random() < 0.5)
+        costs = [(obj, count) for obj, count, _ in smelt.materials]
+        outputs = [(smelt.obj_id, 1)] if success else []
+        if not inv_exchange(session, self.server, costs, outputs):
+            return False
         if success:
             xp = smelt.xp
             if smelt.name.lower().startswith("gold"):
@@ -724,12 +716,10 @@ class SmithingPlugin(SkillPlugin):
                 if (self._worn(session, self._gauntlet_ids)
                         or is_wearing_cape(session, "smithing")):
                     xp = GOLD_XP_WITH_GAUNTLETS
-            inv_add(inv, self.server, smelt.obj_id, 1)
             stat_advance(session, self.STAT, xp)
             first_mat = smelt.materials[0][2].lower()
             mes(session, f"You smelt the {first_mat} in the furnace.")
         else:
             mes(session, "The ore is too impure and you fail to "
                          "refine it.")
-        inv_send(session, inv)
         return True

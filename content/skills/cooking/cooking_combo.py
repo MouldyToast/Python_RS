@@ -13,8 +13,8 @@ from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.cooking_combo_defs import COMBOS
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from api.inv_plugin.inventory_api import inv_exchange
+from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -268,40 +268,25 @@ class CookingComboPlugin(PluginScript):
         tick(session, "cooking_combo_task")
 
     def _make_step(self, session, rt):
-        """One make: gates, alternative pick, space pre-check,
-        consume, returns, product, xp, message. Return False to end
-        the run (missing inputs end silently — the natural stop;
-        gate failures message themselves)."""
         if not self._gate(session, rt):
             return False
         inv = _get_inv(session)
-        # First-present alternative per input group; any group with
-        # no alternative left = out of materials, natural stop.
-        chosen = []
-        for grp in rt.inputs:
-            pick = next(((in_id, ret_id) for in_id, ret_id in grp
-                         if inv_has(inv, in_id)), None)
-            if pick is None:
+        costs, outputs = [], []
+        for group in rt.inputs:
+            for item, returned in group:
+                if inv_has(inv, item):
+                    costs.append((item, 1))
+                    if returned is not None:
+                        outputs.append((returned, 1))
+                    break
+            else:
                 return False
-            chosen.append(pick)
-        # Space: adds (product slots + returned empties) must fit in
-        # free slots plus the slots the consumed inputs free up.
-        adds = rt.combo.qty_out + sum(1 for _, r in chosen
-                                      if r is not None)
-        need = adds - len(chosen)
-        if need > 0 and inv.free_space() < need:
+        outputs.append((rt.product_id, rt.combo.qty_out))
+        if not inv_exchange(session, self.server, costs, outputs):
             mes(session, self.FULL_MSG)
             return False
-
-        for in_id, _ in chosen:
-            inv_remove(inv, in_id, 1)
-        for _, ret_id in chosen:
-            if ret_id is not None:
-                inv_add(inv, self.server, ret_id, 1)
-        inv_add(inv, self.server, rt.product_id, rt.combo.qty_out)
         stat_advance(session, self.STAT, rt.combo.xp)
         mes(session, rt.combo.msg)
-        inv_send(session, inv)
         return True
 
     # ── gates ───────────────────────────────────────────────────

@@ -103,8 +103,8 @@ from api.stats.stats import STAT_RUNECRAFT
 from content.skills.runecrafting.runecrafting_defs import (ALTARS,
                                                            PLAIN_TIARA,
                                                            RC_CAPES)
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from api.inv_plugin.inventory_api import inv_exchange
+from engine.game.inv import _get_inv, inv_count, inv_has
 from engine.game.movement import telejump
 
 logger = logging.getLogger("rsprox.skills")
@@ -295,27 +295,17 @@ class RunecraftingPlugin(SkillPlugin):
                 interaction.keep_alive()
             return
 
-        # action_delay == tick: the batch fires. Recount — the arm
-        # tick's numbers are stale if essence was dropped meanwhile.
         inv = _get_inv(session)
-        removed = 0
-        for ess_id in entry.essence_ids:
-            n = inv_count(inv, ess_id)
-            if n > 0:
-                removed += inv_remove(inv, ess_id, n)
-        if removed <= 0:
-            mes(session, self.NO_ESSENCE_MSG.format(
-                essence=self._essence_name(entry)))
+        costs = [(obj, count) for obj in entry.essence_ids if (count := inv_count(inv, obj))]
+        if not costs:
+            mes(session, self.NO_ESSENCE_MSG.format(essence=self._essence_name(entry)))
             return
-
-        mult = 1
-        if node.mult_div is not None:
-            mult = int(math.floor(level / node.mult_div)) + 1
-        inv_add(inv, self.server, entry.product_id, removed * mult)
-        inv_send(session, inv)
-        # XP per ESSENCE, never per rune — wiki: bonus multiples give
-        # no extra experience (OpenRune divergence #3).
-        stat_advance(session, self.STAT, removed * node.xp)
+        essence = sum(count for _, count in costs)
+        mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
+        if not inv_exchange(session, self.server, costs, [(entry.product_id, essence * mult)]):
+            mes(session, "You need some more free inventory space to do this.")
+            return
+        stat_advance(session, self.STAT, essence * node.xp)
         mes(session, self.BIND_MSG.format(product=node.name))
         # No keep_alive: one batch per click, loop ends here.
 
@@ -372,10 +362,9 @@ class RunecraftingPlugin(SkillPlugin):
                 mes(session, "You need a talisman to bind a tiara "
                              "here.")
                 return
-            inv_remove(inv, plain_tiara_id, 1)
-            inv_remove(inv, tal_id, 1)
-            inv_add(inv, self.server, out_id, 1)
-            inv_send(session, inv)
+            costs = [(plain_tiara_id, 1), (tal_id, 1)]
+            if not inv_exchange(session, self.server, costs, [(out_id, 1)]):
+                return
             stat_advance(session, self.STAT, tiara_xp)
             mes(session, self.TIARA_MSG)
         return _use

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with inventory exchanges.**
+**Improve the shared gameplay API and engine first. Start with delayed inventory exchanges.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,31 +23,39 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Shared inventory exchanges
+## Active batch · Delayed inventory exchanges
 
-**First change** · Start a regression through the Grand Exchange clerk’s
-[set unpack handler](content/grand_exchange/item_sets.py) on 430:0, op1.
-With two noted bronze sets (12961) in slot 0, 24 sharks and three free
-slots, the handler assumes removing one set frees its slot. Reproduced
-with cache 2796. One note remains, 1155, 1117 and 1075 arrive, and 1189
-is lost. Verify the input path, including the clicked slot and item.
-Check the paired pack action on 451:2 and preserve Contents and Examine.
+**First change** · Trace [wine production](content/skills/cooking/wine_creation.py)
+through squeezing, pickup, player ticks and banking. Compare the pin’s
+WineEvents.kt and WineFermentationTest.kt. Python uses one countdown for
+both wines and edits the backpack one jug at a time. The pin restarts a
+20-tick timer per kind and commits each container independently. It marks
+whole-container rollback as unverified against live gameplay.
 
-1. Compare OpenRune’s InvConsumeAndAdd.kt, InvConsumeAndAddTest.kt and
-   SkillingProducts.kt with [inventory operations](engine/game/inv.py),
-   [the player API](api/inv_plugin/inventory_api.py) and actual callers. Reuse Inv.copy,
-   Inv.apply and the strict add path. Stage costs and all outputs together.
-   Honour specific slots, repeated inputs, stack limits and metadata.
-2. Migrate both set operations. Verify a stacked note with three free slots
-   refuses unchanged, four fit, and removing the last note frees its slot.
-   Check duplicate components, stale clicks, retry, packet slots and no
-   partial changes on failure. Preserve the server’s existing set data.
-3. Compare [shipyard crafting](content/skills/sailing/sailing_shipyard_workbench.py),
-   [bag opening](content/skills/sailing/sailing_tasks.py), coin pouches,
-   blowpipe dart swaps and shop stock. Remove duplicate staging where the
-   contract matches. Preserve delayed validation, pending rolls, partial
-   trades and activity-specific feedback. Audit producers that ignore a
-   short inv_add result at the signed stack limit before consuming inputs.
+1. Extend the real pickup path in
+   [test_telegrab_cannot_bypass_unfermented_wine_take](tests/test_magic_content_discovery.py).
+   Verify the tick of the first decrement, repeated mixing, two wine kinds,
+   movement, interface changes and logout. Confirm the current IDs and
+   eligible containers against cache 2796 and the actual bank implementation.
+2. Reuse [inventory_api.py](api/inv_plugin/inventory_api.py) for backpack
+   exchanges and [inv_plan_exchange](engine/game/inv.py) for staged edits.
+   Keep rolls and XP rules in content. Test missing inputs, mixed success
+   and failure, limits, one update per changed container and retries.
+   Count XP only for committed successes. Preserve bank tabs, capacity,
+   placeholders, saves and the independence of backpack and bank. Verify
+   bank behaviour before enabling a new bank path.
+3. Compare delayed exchanges in cooking.py, milk_churning.py and
+   gnome_cocktails.py, including returned containers, burn outcomes and
+   ingredient changes during a delay. Review remaining Crafting and
+   Herblore recipes, especially equipment charges and probabilistic costs.
+   Preserve each activity’s rules and migrate matching staged exchanges.
+   Keep genuinely partial transfers separate from complete exchanges.
+
+**Set interface follow-up** · CS2 8023 also recognises a full set of noted
+components for Pack. Python currently packs the listed unnoted components.
+Verify the intended input preference before extending it. BrowserWidgetActions
+does not currently list 430/451 among its supported widget actions. Verify
+the browser item ID and slot path separately before adding support.
 
 Then review shared actions and interactions, followed by dialogues and
 interfaces. Choose each improvement from repeated work in live scripts.

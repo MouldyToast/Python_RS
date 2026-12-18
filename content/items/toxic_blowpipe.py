@@ -10,7 +10,7 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_plan_exchange, inv_send
 
 
 class ToxicBlowpipePlugin(PluginScript):
@@ -55,9 +55,9 @@ class ToxicBlowpipePlugin(PluginScript):
                 return
             previous = (state.dart_id, state.dart_count) if swapping else None
             state = replace(state, dart_id=material_id, dart_count=(0 if swapping else state.dart_count) + added)
-        planned = inv.copy()
-        planned[second_slot] = (material_id, quantity - added) if added != quantity else None
-        if previous and inv_add(planned, self.server, *previous) != previous[1]:
+        planned = inv_plan_exchange(inv, self.server, [(material_id, added)],
+                                    [previous] if previous else [], slot=second_slot)
+        if planned is None:
             _msg(session, "You need more inventory space to swap the loaded darts.")
             return
         planned[first_slot] = state.write(pipe_item)

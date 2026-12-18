@@ -33,7 +33,7 @@ __all__ = [
     "get_inv",
     "inv_add",
     "inv_add_all",
-    "inv_plan_add",
+    "inv_plan_exchange",
     "inv_slots_missing",
     "inv_count",
     "inv_has",
@@ -335,9 +335,12 @@ def inv_slots_missing(inv, server, items):
     return max(0, needed - inv.free_space())
 
 
-def inv_plan_add(inv, server, items):
+def inv_plan_exchange(inv, server, costs, outputs, *, slot=None):
     planned = inv.copy()
-    for item in items:
+    for obj_id, count in costs:
+        if count <= 0 or inv_remove(planned, obj_id, count, slot=slot) != count:
+            return None
+    for item in outputs:
         obj_id, count = item
         if count <= 0 or inv_add(planned, server, obj_id, count, meta=item_meta(item)) != count:
             return None
@@ -345,7 +348,7 @@ def inv_plan_add(inv, server, items):
 
 
 def inv_add_all(inv, server, items):
-    planned = inv_plan_add(inv, server, items)
+    planned = inv_plan_exchange(inv, server, (), items)
     if planned is None:
         return False
     inv.apply(planned)
@@ -383,7 +386,7 @@ def inv_has(inv, obj_id, count=1):
 
 
 def inv_has_space(inv, server, obj_id, count=1):
-    return inv_plan_add(inv, server, [(obj_id, count)]) is not None
+    return inv_plan_exchange(inv, server, (), [(obj_id, count)]) is not None
 
 
 def _transmitted(session):

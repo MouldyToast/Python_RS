@@ -36,10 +36,18 @@ from content.bosses.toa.instance import ToaInstanceScript
 from content.bosses.vorkath.mechanics import dragon_breath
 from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
 from content.combat.spec_attacks import try_spec_attack
+from content.grand_exchange.item_sets import ItemSetsPlugin
 from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from content.items.tumekens_shadow import TumekensShadowChargingPlugin
 from content.skills.thieving.thieving import ThievingPickpocketPlugin
+from content.skills.cooking.cooking_combo import CookingComboPlugin
+from content.skills.crafting.crafting import CraftingPlugin
+from content.skills.fletching.fletching import AMMO_BY_PAIR, FletchingPlugin
+from content.skills.herblore.herblore import HerblorePlugin
+from content.skills.prayer.ectofuntus import EctofuntusScript, OBJ_ECTOTOKEN, OBJ_BUCKET_EMPTY, OBJ_POT_EMPTY
+from content.skills.runecrafting.runecrafting import RunecraftingPlugin
+from content.skills.smithing.smithing import SmithingPlugin
 from content.skills.hunter.hunter import HunterPlugin, _Trap
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
@@ -89,6 +97,169 @@ class FoodTests(unittest.TestCase):
         self.player = self.new_player("tester", 1)
         self.inv = _get_inv(self.player)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
+
+    def open_sets(self):
+        self.server.obj_types = {
+            12961: SimpleNamespace(certtemplate=799, certlink=12960, name="Bronze set (lg)"),
+            12960: SimpleNamespace(certtemplate=-1, certlink=12961, name="Bronze set (lg)"),
+        }
+        ItemSetsPlugin().startup(self.server.bus, self.server)
+        self.server.bus.publish("npc_op5", 2148, session=self.player)
+        self.assertEqual(self.player.open_modal_ifaces, [451, 430])
+
+    def test_set_unpack_stacked_note_refuses_then_retries_without_losing_shield(self):
+        self.inv[:25] = [(12961, 2)] + [(385, 1)] * 24
+        self.open_sets()
+        unpack = client_encoders.if_buttonx(430 << 16, 1, 0, 12961)
+        before = self.inv[:]
+        packets = self.send_inputs(self.player, unpack)
+        self.assertEqual(self.inv[:], before)
+        self.assertEqual(packets, [social_codecs.game_message("Not enough space in your inventory.")])
+        self.inv[24] = None
+        packets = self.send_inputs(self.player, unpack, unpack)
+        self.assertEqual(self.inv[0], (12961, 1))
+        self.assertEqual(self.inv[24:], [(1155, 1), (1117, 1), (1075, 1), (1189, 1)])
+        self.assertEqual(packets.count(self.update(0, 24, 25, 26, 27)), 1)
+
+    def test_set_unpack_only_consumes_clicked_note_and_rejects_stale_input(self):
+        self.inv[:25] = [(12961, 1)] * 2 + [(385, 1)] * 23
+        self.open_sets()
+        click = client_encoders.if_buttonx(430 << 16, 1, 1, 12961)
+        before = self.inv[:]
+        self.send_inputs(self.player, client_encoders.if_buttonx(430 << 16, 1, 1, 12960),
+                         client_encoders.if_buttonx(430 << 16, 2, 1, 12961))
+        self.assertEqual(self.inv[:], before)
+        self.send_inputs(self.player, click, click)
+        self.assertEqual(self.inv[:2], [(12961, 1), (1155, 1)])
+        self.assertEqual(self.inv[25:], [(1117, 1), (1075, 1), (1189, 1)])
+        self.player.open_modal_ifaces = []
+        before = self.inv[:]
+        self.send_inputs(self.player, client_encoders.if_buttonx(451 << 16 | 2, 1, 13, 12960))
+        self.assertEqual(self.inv[:], before)
+
+    def test_set_pack_examine_contents_and_stale_selection(self):
+        self.open_sets()
+        uid = 451 << 16 | 2
+        pack = client_encoders.if_buttonx(uid, 1, 13, 12960)
+        self.assertIn(b"item 1155", self.send_inputs(self.player, pack)[0][1])
+        examine = client_encoders.if_buttonx(uid, 10, 13, 12960)
+        self.assertIn(b"Bronze set", self.send_inputs(self.player, examine)[0][1])
+        self.inv[:4] = [(1155, 1), (1117, 1), (1075, 1), (1189, 1)]
+        self.assertFalse(self.send_inputs(self.player, client_encoders.if_buttonx(uid, 1, 13, 12962)))
+        self.assertEqual(self.send_inputs(self.player, pack), [self.update(0, 1, 2, 3)])
+        self.assertEqual(self.inv[:4], [(12960, 1), None, None, None])
+
+    def test_production_output_limit_keeps_all_materials_and_xp_until_retry(self):
+        fletching = FletchingPlugin()
+        ammo, = AMMO_BY_PAIR[frozenset((52, 314))]
+        smithing = SmithingPlugin()
+        smithing._hammer_ids = {2347}
+        smithing._steel_bar_id = 2353
+        smithing._cannonball_id = 2
+        smithing._ammo_mould_id = 4
+        bar = SimpleNamespace(obj_id=2349, metal="bronze", xp=12)
+        nails = SimpleNamespace(level=1, obj_id=4819, bars=1, qty=15, name="Bronze nails")
+        balls = SimpleNamespace(level=1, obj_id=2, xp=25)
+        herblore = HerblorePlugin()
+        tar = SimpleNamespace(herb=249, level=1, product=10142, xp=30)
+        runes = RunecraftingPlugin()
+        air = SimpleNamespace(essence_ids=(1436, 7936), product_id=556,
+                              node=SimpleNamespace(name="air", mult_div=None, level=1, xp=5))
+        self.player.combat.action_delay = self.server.tick
+        cases = (
+            (fletching, [(52, 2), (314, 2)], 53, 2, lambda: fletching._on_ammo(
+                self.player, frozenset((52, 314)), 52, 314)),
+            (fletching, [(52, 20), (314, 20)], 53, 15,
+             lambda: fletching._ammo_timed_step(self.player, ammo)),
+            (smithing, [(2349, 1), (2347, 1)], 4819, 15,
+             lambda: smithing._smith_step(self.player, bar, nails)),
+            (smithing, [(2353, 1), (4, 1)], 2, 4,
+             lambda: smithing._smelt_step(self.player, balls)),
+            (herblore, [(249, 1), (1939, 15), (233, 1)], 10142, 15,
+             lambda: herblore._tar_step(self.player, tar)),
+            (runes, [(1436, 1), (7936, 1)], 556, 2, lambda: runes.dispatch(self.player, node=air)),
+        )
+        for plugin, materials, product, amount, step in cases:
+            with self.subTest(product=product, amount=amount):
+                plugin.server = self.server
+                self.inv.clear()
+                self.inv[:len(materials)] = materials
+                self.inv[27] = (product, 2147483648 - amount)
+                self.inv.clear_modified()
+                before, stats = self.inv[:], tuple(self.player.stats[plugin.STAT])
+                step()
+                self.assertEqual(self.inv[:], before)
+                self.assertFalse(self.inv.modified)
+                self.assertEqual(tuple(self.player.stats[plugin.STAT]), stats)
+                self.inv[27] = (product, 2147483647 - amount)
+                step()
+                self.assertEqual(self.inv[27], (product, 2147483647))
+                self.assertNotEqual(tuple(self.player.stats[plugin.STAT]), stats)
+
+    def test_ecto_worship_returns_containers_and_awards_tokens_once_per_tick(self):
+        plugin = EctofuntusScript()
+        plugin.server = self.server
+        self.inv[:] = [(OBJ_BUCKET_EMPTY, 1), (OBJ_POT_EMPTY, 1)] + [(385, 1)] * 26
+        self.player.ecto_bone_id = 526
+        self.player.ecto_bone_status = 2
+        plugin._fill_slime(self.player)
+        plugin._bin_empty(self.player)
+        plugin._worship(self.player)
+        plugin._worship(self.player)
+        self.assertEqual(self.player.ecto_tokens, 5)
+        self.assertEqual(self.inv[:2], [(OBJ_POT_EMPTY, 1), (OBJ_BUCKET_EMPTY, 1)])
+
+    def test_ecto_token_claim_remains_pending_when_stack_would_overflow(self):
+        plugin = EctofuntusScript()
+        plugin.server = self.server
+        self.player.ecto_tokens = 5
+        self.inv[0] = (OBJ_ECTOTOKEN, 2147483646)
+        plugin._ghost_disciple(self.player)
+        self.assertEqual(self.player.ecto_tokens, 5)
+        self.assertEqual(self.inv[0], (OBJ_ECTOTOKEN, 2147483646))
+        self.inv[0] = None
+        plugin._ghost_disciple(self.player)
+        plugin._ghost_disciple(self.player)
+        self.assertEqual(self.inv[0], (OBJ_ECTOTOKEN, 5))
+        self.assertEqual(self.player.ecto_tokens, 0)
+
+    def test_combo_duplicate_inputs_and_byproducts_commit_together(self):
+        plugin = CookingComboPlugin()
+        plugin.server = self.server
+        recipe = SimpleNamespace(inputs=(((995, 1935),), ((995, None),)), product_id=385,
+                                 tool_ids=[], combo=SimpleNamespace(qty_out=1, xp=3, msg="Made", level=1))
+        self.inv[0] = item_stack(995, 1, {"preset": True})
+        self.assertFalse(plugin._make_step(self.player, recipe))
+        self.assertEqual(item_meta(self.inv[0]), {"preset": True})
+        self.inv[0] = item_stack(995, 3, {"preset": True})
+        self.inv[1:27] = [(385, 1)] * 26
+        before = self.inv[:]
+        self.assertFalse(plugin._make_step(self.player, recipe))
+        self.assertEqual(self.inv[:], before)
+        self.inv[26] = None
+        self.assertTrue(plugin._make_step(self.player, recipe))
+        self.assertEqual(self.inv[0], (995, 1))
+        self.assertEqual(item_meta(self.inv[0]), {"preset": True})
+        self.assertEqual(self.inv[26:], [(1935, 1), (385, 1)])
+
+    def test_crafting_stack_overflow_keeps_gem_and_jewellery_materials(self):
+        plugin = CraftingPlugin()
+        plugin.server = self.server
+        gem = SimpleNamespace(uncut_id=21347, gem=SimpleNamespace(level=1, crushable=False, xp=3),
+                              product_ids=[(21350, 15)], product_names=["arrowtips"])
+        jewellery = SimpleNamespace(materials=[(2357, 1)], mould_id=1592, level=1,
+                                    product=825, product_qty=3, xp=3)
+        for material, product, step in (
+            (21347, 21350, lambda: plugin._gem_step(self.player, gem, 0)),
+            (2357, 825, lambda: plugin._jewellery_step(self.player, jewellery)),
+        ):
+            with self.subTest(product=product):
+                self.inv[:3] = [(material, 1), (product, 2147483647), (1592, 1)]
+                self.assertFalse(step())
+                self.assertEqual(self.inv[0], (material, 1))
+                self.inv[1] = None
+                self.assertTrue(step())
+                self.assertEqual(self.inv[0][0], product)
 
     def test_metadata_stack_cannot_accept_plain_rewards(self):
         self.inv[:] = [(385, 1)] * 28

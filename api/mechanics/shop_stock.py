@@ -60,12 +60,6 @@ class ShopStock:
             return None
         return base
 
-    @staticmethod
-    def _copy(inv):
-        work = Inv(inv.inv_id, inv.size, stack=inv.stack, scope="temp")
-        work[:] = inv[:]
-        return work
-
     def buy(self, inv, server, obj, amount):
         price = self.price(server.obj_types, obj, buying=True)
         if price is None or not 0 < amount <= 50:
@@ -76,11 +70,11 @@ class ShopStock:
         amount = min(amount, MAX_COUNT - inv_count(inv, obj))
         if amount <= 0:
             return 0
-        work = self._copy(inv)
+        work = inv.copy()
         moved = inv_add(work, server, obj, amount)
         if moved <= 0 or inv_remove(work, COINS, moved * price) != moved * price:
             return 0
-        inv[:] = work[:]
+        inv.apply(work)
         self.counts[obj] -= moved
         return moved
 
@@ -97,7 +91,7 @@ class ShopStock:
         candidates = [slot]
         if not (typ.stackable or typ.certtemplate > 0 or inv.stack == "always"):
             candidates.extend(i for i in range(len(inv)) if i != slot)
-        work = self._copy(inv)
+        work = inv.copy()
         capacity = min(amount, MAX_COUNT - self.counts[base])
         left = capacity
         for i in candidates:
@@ -115,6 +109,6 @@ class ShopStock:
             return 0
         if payment and inv_add(work, server, COINS, payment) != payment:
             return 0
-        inv[:] = work[:]
+        inv.apply(work)
         self.counts[base] += sold
         return sold

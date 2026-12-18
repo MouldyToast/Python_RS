@@ -56,9 +56,9 @@ from content.skills.fletching.fletching_defs import (
     RANDOM_YIELD_PRODUCTS,
     VARBIT_BROADER_FLETCHING,
 )
+from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -232,8 +232,10 @@ class FletchingPlugin(PluginScript):
         if session.stats[self.STAT][0] < lp.level:
             mes(session, self.LEVEL_MSG.format(level=lp.level))
             return False
-        inv_remove(inv, lp.material, lp.material_qty)
-        inv_add(inv, self.server, lp.product, lp.product_qty)
+        costs = [(lp.material, lp.material_qty)]
+        if not inv_exchange(session, self.server, costs, [(lp.product, lp.product_qty)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, lp.xp)
         pname = self._obj_name(lp.product).lower()
         vowel = pname[0] in "aeiou" if pname else False
@@ -244,7 +246,6 @@ class FletchingPlugin(PluginScript):
             article = "an" if vowel else "a"
             msg = f"You carefully cut the wood into {article} {pname}."
         mes(session, msg)
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -272,13 +273,13 @@ class FletchingPlugin(PluginScript):
             mes(session, f"You need a Fletching level of "
                          f"{bs.level} to string that {kind}.")
             return False
-        inv_remove(inv, bs.unstrung, 1)
-        inv_remove(inv, bs.string, 1)
-        inv_add(inv, self.server, bs.product, 1)
+        costs = [(bs.unstrung, 1), (bs.string, 1)]
+        if not inv_exchange(session, self.server, costs, [(bs.product, 1)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, bs.xp)
         kind = "bow" if bs.string == BOW_STRING else "crossbow"
         mes(session, f"You add a string to the {kind}.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -309,13 +310,13 @@ class FletchingPlugin(PluginScript):
         if session.stats[self.STAT][0] < xa.level:
             mes(session, self.LEVEL_MSG.format(level=xa.level))
             return False
-        inv_remove(inv, xa.stock, 1)
-        inv_remove(inv, xa.limbs, 1)
-        inv_add(inv, self.server, xa.product, 1)
+        costs = [(xa.stock, 1), (xa.limbs, 1)]
+        if not inv_exchange(session, self.server, costs, [(xa.product, 1)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, xa.xp)
         mes(session, "You attach the stock to the limbs and create "
                      "an unstrung crossbow.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -377,63 +378,27 @@ class FletchingPlugin(PluginScript):
         available = min(inv_count(inv, m[0]) // m[1]
                         for m in ammo.materials)
 
-        sets = ammo.type.sets
-
-        if ammo.type.instant or available <= sets:
-            # Instant types always skip dialogue.
-            # Non-instant with small stacks also skip.
-            self._ammo_direct(session, ammo, available)
-        else:
-            # Non-instant with large stacks: "How many sets of N?"
-            self._open_single_menu(session, ammo.product, MODE_MAKE,
-                                   "ammo", (ammo,),
-                                   title=f"How many sets of "
-                                         f"{ammo.type.sets}?")
-
-    def _ammo_direct(self, session, ammo, available):
-        """Process ammunition without dialogue. Used by instant types
-        (all of it at once) and non-instant with small stacks (one
-        batch, capped at type.sets)."""
         if available <= 0:
             mes(session, self.NO_ITEMS_MSG)
-            return
-
-        sets = ammo.type.sets
-
-        if ammo.type.instant:
-            # Instant: process ALL available, in full sets of
-            # type.sets, looping until exhausted.
-            total = available  # make every available item
+        elif ammo.type.instant or available <= ammo.type.sets:
+            self._make_ammo(session, ammo, available)
         else:
-            # Non-instant small stack: one batch, up to type.sets.
-            total = min(available, sets)
-
-        inv = _get_inv(session)
-        for mat_id, mat_qty in ammo.materials:
-            inv_remove(inv, mat_id, total * mat_qty)
-        produced = total * ammo.product_qty
-        inv_add(inv, self.server, ammo.product, produced)
-        stat_advance(session, self.STAT, ammo.xp * produced)
-        self._ammo_message(session, ammo, total)
-        inv_send(session, inv)
+            self._open_single_menu(session, ammo.product, MODE_MAKE, "ammo", (ammo,),
+                                   title=f"How many sets of {ammo.type.sets}?")
 
     def _ammo_timed_step(self, session, ammo):
-        """One batch (type.sets items) of a timed ammo type.
-        Called once per tick cycle by the production loop."""
         inv = _get_inv(session)
-        sets = ammo.type.sets
-        available = min(inv_count(inv, m[0]) // m[1]
-                        for m in ammo.materials)
-        batch = min(available, sets)
-        if batch <= 0:
-            return False
-        for mat_id, mat_qty in ammo.materials:
-            inv_remove(inv, mat_id, batch * mat_qty)
+        available = min(inv_count(inv, item) // qty for item, qty in ammo.materials)
+        return available > 0 and self._make_ammo(session, ammo, min(available, ammo.type.sets))
+
+    def _make_ammo(self, session, ammo, batch):
+        costs = [(item, batch * qty) for item, qty in ammo.materials]
         produced = batch * ammo.product_qty
-        inv_add(inv, self.server, ammo.product, produced)
+        if not inv_exchange(session, self.server, costs, [(ammo.product, produced)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, ammo.xp * produced)
         self._ammo_message(session, ammo, batch)
-        inv_send(session, inv)
         return True
 
     def _ammo_message(self, session, ammo, count):
@@ -515,11 +480,12 @@ class FletchingPlugin(PluginScript):
         if session.stats[self.STAT][0] < btc.level:
             mes(session, self.LEVEL_MSG.format(level=btc.level))
             return False
-        inv_remove(inv, btc.gem, 1)
-        inv_add(inv, self.server, btc.product, btc.product_qty)
+        costs = [(btc.gem, 1)]
+        if not inv_exchange(session, self.server, costs, [(btc.product, btc.product_qty)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, btc.xp)
         mes(session, "You use your chisel to fletch small bolt tips.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -551,10 +517,11 @@ class FletchingPlugin(PluginScript):
             mes(session, f"You need a Fletching level of at least "
                          f"{CELASTRUS_LEVEL} to do that.")
             return False
-        inv_remove(inv, CELASTRUS_BARK, 1)
-        inv_add(inv, self.server, BATTLESTAFF, 1)
+        costs = [(CELASTRUS_BARK, 1)]
+        if not inv_exchange(session, self.server, costs, [(BATTLESTAFF, 1)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, CELASTRUS_XP)
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -579,12 +546,13 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, ACHEY_LOGS):
             return False
-        inv_remove(inv, ACHEY_LOGS, 1)
         qty = random.randint(2, 6)
-        inv_add(inv, self.server, OGRE_SHAFT, qty)
+        costs = [(ACHEY_LOGS, 1)]
+        if not inv_exchange(session, self.server, costs, [(OGRE_SHAFT, qty)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, OGRE_SHAFT_XP)
         mes(session, "You fletch the logs into ogre arrow shafts.")
-        inv_send(session, inv)
         return True
 
     def _on_wolfbone_tips(self, session=None, **kw):
@@ -605,12 +573,13 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, WOLF_BONES):
             return False
-        inv_remove(inv, WOLF_BONES, 1)
         qty = random.randint(2, 6)
-        inv_add(inv, self.server, WOLFBONE_TIPS, qty)
+        costs = [(WOLF_BONES, 1)]
+        if not inv_exchange(session, self.server, costs, [(WOLFBONE_TIPS, qty)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, WOLFBONE_XP)
         mes(session, "You fletch the wolf bone into wolfbone tips.")
-        inv_send(session, inv)
         return True
 
     def _on_comp_ogre_create(self, session=None, **kw):
@@ -629,13 +598,13 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, ACHEY_LOGS) or not inv_has(inv, WOLF_BONES):
             return False
-        inv_remove(inv, ACHEY_LOGS, 1)
-        inv_remove(inv, WOLF_BONES, 1)
-        inv_add(inv, self.server, UNSTRUNG_COMP, 1)
+        costs = [(ACHEY_LOGS, 1), (WOLF_BONES, 1)]
+        if not inv_exchange(session, self.server, costs, [(UNSTRUNG_COMP, 1)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, COMP_OGRE_XP)
         mes(session, "You carefully cut the wood into an unstrung "
                      "composite bow.")
-        inv_send(session, inv)
         return True
 
     def _on_comp_ogre_string(self, session=None, **kw):
@@ -654,13 +623,13 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, UNSTRUNG_COMP) or not inv_has(inv, BOW_STRING):
             return False
-        inv_remove(inv, UNSTRUNG_COMP, 1)
-        inv_remove(inv, BOW_STRING, 1)
-        inv_add(inv, self.server, COMP_OGRE_BOW, 1)
+        costs = [(UNSTRUNG_COMP, 1), (BOW_STRING, 1)]
+        if not inv_exchange(session, self.server, costs, [(COMP_OGRE_BOW, 1)]):
+            mes(session, self.NO_SPACE_MSG)
+            return False
         stat_advance(session, self.STAT, COMP_OGRE_XP)
         mes(session, "You carefully cut the wood into a composite "
                      "ogre bow.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════

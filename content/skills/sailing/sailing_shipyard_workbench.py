@@ -29,9 +29,7 @@ from api.skills.production_task import (
 )
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (
-    Inv, _get_inv, inv_add, inv_count, inv_remove, inv_send,
-)
+from engine.game.inv import _get_inv, inv_count, inv_plan_exchange, inv_send
 
 logger = logging.getLogger("rsprox.sailing.workbench")
 
@@ -50,22 +48,6 @@ def _makeable(inv, recipe):
     return min(inv_count(inv, item) // amount for item, amount in recipe.materials)
 
 
-def _plan_craft(inv, server, recipe):
-    """Stage one whole craft using the normal inventory operations.
-
-    Materials can free slots for output; reject an incomplete exchange
-    without modifying the live inventory or awarding XP.
-    """
-    work = Inv(inv.inv_id, inv.size, stack=inv.stack, scope="temp")
-    work[:] = inv[:]
-    for item, amount in recipe.materials:
-        if inv_remove(work, item, amount) != amount:
-            return None
-    if inv_add(work, server, recipe.product, recipe.amount) != recipe.amount:
-        return None
-    return work
-
-
 def _prepare_craft(session, plugin, recipe):
     """Return a refusal or a complete staged inventory exchange."""
     if not has_build_tools(session, plugin.server.sailing_content.workbench):
@@ -75,7 +57,7 @@ def _prepare_craft(session, plugin, recipe):
     inv = _get_inv(session)
     if _makeable(inv, recipe) < 1:
         return "materials", None
-    work = _plan_craft(inv, plugin.server, recipe)
+    work = inv_plan_exchange(inv, plugin.server, recipe.materials, [(recipe.product, recipe.amount)])
     if work is None:
         return "room", None
     return None, work
@@ -125,8 +107,7 @@ class _Task:
         if reason:
             return False
         inv = _get_inv(session)
-        for slot, item in enumerate(work):
-            inv[slot] = item
+        inv.apply(work)
         stat_advance(session, STAT_CONSTRUCTION, self.recipe.xp)
         inv_send(session, inv)
         mes(session, f"You craft some {self.recipe.name.lower()}.")

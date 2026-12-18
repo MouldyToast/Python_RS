@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from api.combat.combat_commons import (ANIM_PRIO_ATTACK, HitType,
                                        IncomingHit)
 from api.config import refs
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.output import (_play_npc_anim, _play_player_anim,
                                       _send_player_spotanim,
                                       _synth_sound)
@@ -14,7 +15,7 @@ from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_THIEVING
 from engine.game.inv import (_get_inv, inv_add, inv_add_all, inv_count,
-                             inv_has_space, inv_remove, inv_send)
+                             inv_has_space, inv_send)
 from engine.routefinder.line_validator import has_line_of_sight
 
 from content.skills.thieving.thieving_defs import (
@@ -551,35 +552,28 @@ class ThievingPickpocketPlugin(SkillPlugin):
 
     # ── coin pouches (held ops) ─────────────────────────────────
 
-    def _held_open_all(self, session=None, obj_id=None, **_):
-        return self._open_pouches(session, obj_id, open_all=True)
+    def _held_open_all(self, session, obj_id, **_):
+        return self._open_pouches(session, obj_id)
 
-    def _held_open_one(self, session=None, obj_id=None, **_):
-        return self._open_pouches(session, obj_id, open_all=False)
+    def _held_open_one(self, session, obj_id, slot=None, **_):
+        return self._open_pouches(session, obj_id, slot=slot, single=True)
 
-    def _open_pouches(self, session, obj_id, open_all):
-        """CoinPouch.open: each pouch rolls its own coin amount.
-        Opening the whole stack frees its slot for the coins; a
-        partial open must fit the coins beforehand."""
+    def _open_pouches(self, session, obj_id, *, slot=None, single=False):
         inv = _get_inv(session)
         have = inv_count(inv, obj_id)
         if have <= 0:
             return True
-        n = have if open_all else 1
+        n = 1 if single else have
         lo, hi = self._pouches[obj_id]
         coins = sum(self.rng.randint(lo, hi) for _ in range(n))
-        planned = inv.copy()
-        inv_remove(planned, obj_id, n)
-        if inv_add(planned, self.server, self._coins_id, coins) != coins:
+        if not inv_exchange(session, self.server, [(obj_id, n)], [(self._coins_id, coins)], slot=slot):
             mes(session, "You don't have enough inventory space to "
                          "do that.")
             return True
-        inv.apply(planned)
         if n > 1:
             mes(session, f"You open {n} coin pouches and take out "
                          f"{coins} coins.")
         else:
             mes(session, "You open the coin pouch and take out the "
                          "coins.")
-        inv_send(session, inv)
         return True

@@ -15,7 +15,7 @@ from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_plan_add, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_plan_exchange, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
 
@@ -136,7 +136,7 @@ class WarpedSceptre(PoweredStaff):
         if amount <= 0:
             return
         refunds = [(obj_id, amount * quantity) for obj_id, quantity in RUNES]
-        if inv_plan_add(inv, self.server, refunds) is None:
+        if inv_plan_exchange(inv, self.server, (), refunds) is None:
             self.refund_space_message(session)
             return
 
