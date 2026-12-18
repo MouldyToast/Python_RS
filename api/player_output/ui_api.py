@@ -12,7 +12,7 @@ from api.player_output.output import _flush_varps, _send as _send_now
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
-    "clear_main_input", "count_dialog", "set_count_input", "confirm_overlay",
+    "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
@@ -137,6 +137,7 @@ def clear_main_input(session):
     ui = getattr(session, "ui", None)
     if ui is not None:
         for interface in getattr(session, "open_modal_ifaces", ()) or ():
+            ui.close_children(interface)
             ui.clear_events(interface)
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
@@ -151,13 +152,22 @@ def _close_sub(session, dest_if, dest_child, ctx):
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
         if len(mounted) == 2:
+            prompt = getattr(session, "pending_count_input", None)
+            if isinstance(prompt, CountDialog) and prompt.target is not None:
+                if_close_sub(session, prompt.target)
+            for interface in mounted:
+                session.ui.close_children(interface)
             session.ui.clear_events(mounted[1])
-            if isinstance(getattr(session, "pending_count_input", None), CountDialog):
+            if isinstance(prompt, CountDialog):
                 session.pending_count_input = None
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
     if target == components.chatbox_chatmodal:
         clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        ui.close_at_target(pack_combined(dest_if, dest_child))
+    _cancel_overlay_reply(session, target)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
 
@@ -248,6 +258,7 @@ def if_open_main(session, interface_id):
 def if_open_floating_modal(session, interface_id):
     """Mount a modal in the viewport-sized floater slot."""
     target = translate_target(session, *FLOATER)
+    _cancel_overlay_reply(session, FLOATER)
     session.ui.open_modal(interface_id, *target)
     _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
 
@@ -270,16 +281,17 @@ def if_open_side(session, interface_id):
     _open_sub(session, interface_id, *SIDEMODAL, SUB_MODAL, f"{interface_id}→sidemodal")
 
 
-def if_open_overlay(session, interface_id, target=None):
-    """Overlay sub on a (toplevel, child) target; default = floater —
-    same default as OpenRune's single-arg overload.
-    OpenRune: Player.ifOpenOverlay(interf[, target], eventBus)."""
-    t = target or FLOATER
-    _open_sub(session, interface_id, t[0], t[1], SUB_OVERLAY,
-              f"{interface_id}→{t[0]}:{t[1]}")
+def _cancel_overlay_reply(session, target):
+    prompt = getattr(session, "pending_count_input", None)
+    if isinstance(prompt, CountDialog) and prompt.target == target:
+        session.pending_count_input = None
 
 
-# ── closes ─────────────────────────────────────────────────────────
+def if_open_overlay(session, interface_id, target=FLOATER):
+    _cancel_overlay_reply(session, target)
+    session.ui.open_overlay(interface_id, *translate_target(session, *target))
+    _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}")
+
 
 def if_close_sub(session, target, ctx=""):
     """Close whatever occupies the (toplevel, child) slot.
@@ -301,19 +313,20 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-def set_count_input(session, callback):
-    clear_chat_dialog(session)
-    session.pending_count_input = callback
-
-
 class CountDialog:
-    def __init__(self, session, callback):
+    def __init__(self, session, callback, target=None):
+        self.target = target
         self.session = session
         self.modal = getattr(session, "open_modal_ifaces", None)
         self.callback = callback
         self.source = None
 
     def __call__(self, amount):
+        if self.session.pending_count_input is not self:
+            return
+        self.session.pending_count_input = None
+        if not getattr(self.session, "logged_in", True):
+            return
         if self.modal is not getattr(self.session, "open_modal_ifaces", None):
             return
         if self.source is not None:
@@ -321,11 +334,15 @@ class CountDialog:
             if (self.session.invs.get(inventory.inv_id) is not inventory
                     or not inventory.matches(slot, obj)):
                 return
-        self.callback(amount)
+        if self.target is not None:
+            if_close_sub(self.session, self.target)
+        if self.callback is not None:
+            self.callback(amount)
 
 
 def count_dialog(session, title, callback):
-    set_count_input(session, CountDialog(session, callback))
+    clear_chat_dialog(session)
+    session.pending_count_input = CountDialog(session, callback)
     _runclientscript(session, 108, title)
 
 
@@ -333,13 +350,14 @@ POPUPOVERLAY = 289
 CS2_CONFIRM_OVERLAY = 4212
 
 
-def confirm_overlay(session, target, title, text, cancel, confirm, callback):
-    def resume(count):
-        if_close_sub(session, target, "confirm_overlay")
-        callback(count != 0)
+def open_input_overlay(session, interface_id, target, callback=None):
+    if_open_overlay(session, interface_id, target)
+    clear_chat_dialog(session)
+    session.pending_count_input = CountDialog(session, callback, target)
 
-    set_count_input(session, resume)
-    if_open_overlay(session, POPUPOVERLAY, target)
+
+def confirm_overlay(session, target, title, text, cancel, confirm, callback):
+    open_input_overlay(session, POPUPOVERLAY, target, lambda count: callback(count != 0))
     run_client_script(session, CS2_CONFIRM_OVERLAY,
                       f"{title}|{text}|{cancel}|{confirm}",
                       pack_combined(*target))
@@ -347,7 +365,8 @@ def confirm_overlay(session, target, title, text, cancel, confirm, callback):
 
 def if_set_events(session, comp, start, end, mask):
     ui = getattr(session, "ui", None)
-    if ui is not None and comp[0] in (getattr(session, "open_modal_ifaces", ()) or ()):
+    if ui is not None and (comp[0] in (getattr(session, "open_modal_ifaces", ()) or ())
+                           or ui.contains_overlay(comp[0])):
         ui.set_events(*comp, start, end, mask)
     _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
@@ -366,6 +385,9 @@ _CHAT_DIALOG_ATTRS = (
 
 
 def clear_chat_dialog(session):
+    prompt = getattr(session, "pending_count_input", None)
+    if isinstance(prompt, CountDialog) and prompt.target is not None:
+        if_close_sub(session, prompt.target)
     for attr in _CHAT_DIALOG_ATTRS:
         if getattr(session, attr, None) is not None:
             setattr(session, attr, None)

@@ -274,10 +274,7 @@ class PlayerInputProcess:
             _flush_varps(session)
 
     def _handle_resume_countdialog(self, session, count):
-        """Invoke the pending count_dialog callback (ui_api.
-        count_dialog); OpenRune resumes with count.absoluteValue."""
         callback = getattr(session, "pending_count_input", None)
-        session.pending_count_input = None
         if callback is None:
             return
         try:

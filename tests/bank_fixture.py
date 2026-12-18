@@ -11,7 +11,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.script import script_dsl
-from content.interfaces.bank import bank, bank_controls, bank_item_ops, bank_side_ops, slot_locks
+from content.interfaces.bank import bank, bank_controls, bank_item_ops, bank_side_ops
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -63,9 +63,9 @@ class BankTestCase(TestCase):
         packed = (component[0] << 16) | component[1]
         obj = None
         if self.bus.contains("if_buttonx", packed) and component[0] in (12, 15, 192):
-            source = {(12, 12): self.bank, (15, 11): get_inv(player, INV_LOOTING_BAG)}.get(
+            source = {(12, 12): self.bank, (12, 55): self.bank, (15, 11): get_inv(player, INV_LOOTING_BAG)}.get(
                 component, _get_inv(player))
-            obj = clicked_item(source, sub)
+            obj = clicked_item(source, sub - 1 if component == (12, 55) else sub)
         else:
             self.assertTrue(self.bus.contains("if_button", packed))
         PlayerInputProcess._handle_if_button(self.input, player, *component, op, sub, obj)
@@ -136,9 +136,5 @@ class BankEventTestCase(BankTestCase):
         ))
         self.enterContext(patch.multiple(
             bank_side_ops, refresh_side_ops=self.effects.refresh, inv_send=self.effects.send,
-        ))
-        self.enterContext(patch.multiple(
-            slot_locks, if_open_overlay=self.effects.overlay, run_client_script=self.effects.script,
-            if_set_events=self.effects.grant, if_close_sub=self.effects.close,
         ))
         self.enterContext(patch.object(bank_controls, "mes", self.effects.message))

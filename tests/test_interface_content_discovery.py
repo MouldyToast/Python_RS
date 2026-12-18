@@ -58,7 +58,6 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             (bank.IFACE_BANKMAIN, bank_tabs.COMP_SEARCH),
             *((bank.IFACE_BANKMAIN, child) for child in bank_fillers.COMP_FILLER_MODES),
             (bank.IFACE_BANKMAIN, bank_fillers.COMP_FILLER_CONFIRM),
-            bank_incinerator.COMP_INCINERATOR_CONFIRM,
             (bank.IFACE_BANKMAIN, bank_placeholders.COMP_PLACEHOLDER_TOGGLE),
             (bank.IFACE_BANKMAIN, bank_placeholders.COMP_RELEASE_PLACEHOLDERS),
             *((bank.IFACE_BANKMAIN, child) for child in bank_settings.COMP_SETTING_TOGGLES),
@@ -82,6 +81,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
 
         for comp in (
+            bank_incinerator.COMP_INCINERATOR_CONFIRM,
             bank_item_ops.COMP_BANK_ITEMS,
             bank_item_ops.COMP_SIDE_ITEMS,
             bank_looting_bag.COMP_LOOTINGBAG_ITEMS,

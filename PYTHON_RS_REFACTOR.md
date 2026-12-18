@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with bank slot-lock overlays.**
+**Improve the shared gameplay API and engine first. Start with floating overlay controls.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,32 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Bank slot-lock overlay ownership
+## Active batch · Floating overlay controls
 
-**First change** · Add a closed-editor packet regression to
-[storage input](tests/test_storage_input.py). With BankOpenScript registered
-and no panels mounted, `self.button((906, 8), 1, 0)` changed varp 4611
-from 0 to 1. Also try it with the bank open before opening the editor.
-[Slot locks](content/interfaces/bank/slot_locks.py) registers the grid
-and both toggles as raw buttons. The bank and deposit box openers also
-accept input without checking their host.
+**First change** · Add a packet regression for the captain’s log using
+[charting tests](tests/test_sailing_charting_tables.py) and the registration
+in [sailing_charting](content/skills/sailing/sailing_charting.py). With the
+log closed, IF_BUTTONX 935:7 op 2 sub 12 set varbit 18572 to 1. With raid HUD
+481 on the floater, 935:8 op 1 sub 0 removed the HUD. Reproduce through
+PlayerInputProcess with a fresh player, an empty chart catalogue and the
+tool slots from the charting fixture. Do not require real raid entry.
 
-1. Compare the pin's If3ButtonHandler, InterfaceEvents and UserInterfaceMap
-   with [UI operations](api/player_output/ui_api.py), InterfaceState and
-   [script registrations](api/script/script_dsl.py). Trace the bank popup
-   and deposit box popup through open, replacement and close. The generic
-   overlay send currently emits a packet without recording the child at
-   its target. Check the other users of each target before changing it.
-2. Use the existing UI owners to require the correct host and live editor.
-   Check static Op1 on 906:10 and 906:11 separately from the dynamic grant
-   on 906:8 slots 0–27. Trace CS2 7787, 7788 and 7791 and preserve
-   ignore-locks, extra options, side-grid lock actions and reserved bits.
-3. Exercise both hosts via packets, including invalid operations, count
-   dismissal, another popup replacing the editor, side close, reopening
-   and logout. An old reply must not close a replacement. Extend
-   [slot-lock tests](tests/test_bank_slot_locks.py) to mount the editor
-   through each opener before clicking. Then inspect the remaining raw
-   bank and deposit-box settings buttons for the same host checks.
+1. Compare the pin’s If3ButtonHandler, InterfaceEvents, UserInterfaceMap
+   and PlayerInterfaceExtensions with [UI operations](api/player_output/ui_api.py)
+   and [overlay registrations](api/script/script_dsl.py). Check the revision
+   243 log’s static and dynamic grants, including 935:7, 935:16 and 935:8.
+   Verify the actual clickable children and the held item 31986 openers.
+2. Use the shared overlay button checks for live grants. Trace direct closes
+   and replacements on the same floater in the log, skill guide, world map,
+   confirmations and raid HUD. Keep ordinary overlays independent of main
+   modal replies. If an interface must close only its own mount, put that
+   operation with the existing UI owner and migrate all affected callers.
+3. Verify valid open, tab selection, task details and dismissal, invalid
+   operations, replacement in both directions, stale closes and logout.
+   Check fixed and resizable targets and the browser mount mirror. Review
+   raw side-panel overlay sends separately after the floating controls.
 
 **Browser follow-up** · BrowserWidgetActions does not currently list
 100 or 300 among its supported widget actions. Verify the browser's

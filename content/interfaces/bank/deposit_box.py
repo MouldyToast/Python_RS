@@ -4,7 +4,7 @@ from functools import partial
 from api.config import refs
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import count_dialog, if_open_main_modal, if_set_events
-from api.script.script_dsl import on_inventory_button, on_modal_button, on_if_button_id, on_op_loc_generic
+from api.script.script_dsl import on_inventory_button, on_modal_button, on_op_loc_generic
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv, inv_send
 from . import bank_item_ops, bank_reorder, bank_settings, bank_side_ops, bank_worn, slot_locks
 from .bank_controls import _ALL, _DIALOG_TITLE, _OP_SLOTS, _ops
@@ -124,7 +124,7 @@ def register_handlers(bus, server, equip_ctx):
                           lambda session, info=None, _s=server, **_:
                               _on_deposit_box_loc(session, _s, info))
 
-    on_inventory_button(bus, COMP_BOX_INVENTORY, BOX_MODAL, _get_inv, BOX_EVENTS,
+    on_inventory_button(bus, COMP_BOX_INVENTORY, BOX_MODAL, _get_inv,
                         partial(_on_box_grid_op, server=server, equip_ctx=equip_ctx),
                         empty_slot=slot_locks.unlock_empty_slot, resync=bank_side_ops.resync_backpack)
     on_modal_button(bus, (IFACE_DEPOSITBOX, COMP_BOX_DEPOSIT_INV), BOX_MODAL,
@@ -140,20 +140,10 @@ def register_handlers(bus, server, equip_ctx):
     bank_worn.register_worn_slots(bus, BOX_MODAL, {**COMP_BOX_WORN_SLOTS, COMP_BOX_QUIVER_AMMO: 13},
                                  server, equip_ctx, bank_side_ops.refresh_side_ops)
 
-    on_if_button_id(bus, IFACE_DEPOSITBOX, 32,
-                    lambda session, op=1, **_:
-                        logger.info(
-                            f"[{session.username}] deposit box: "
-                            f"'Empty containers' not implemented"))
-    on_if_button_id(bus, IFACE_DEPOSITBOX, COMP_BOX_LOCK_MENU,
-                    lambda session, op=1, **_:
-                        slot_locks._on_locks_button(session, op, COMP_BOX_POPUP))
-
+    on_modal_button(bus, (IFACE_DEPOSITBOX, 32), BOX_MODAL,
+                    lambda session, op: logger.info("[%s] deposit box: 'Empty containers' not implemented",
+                                                    session.username))
+    on_modal_button(bus, (IFACE_DEPOSITBOX, COMP_BOX_LOCK_MENU), BOX_MODAL,
+                    lambda session, op: slot_locks.open_lock_panel(session, COMP_BOX_POPUP))
     bank_reorder.register_backpack_drag(bus, server, COMP_BOX_INVENTORY, BOX_MODAL)
-
-    for _child, _varbit in COMP_BOX_SETTING_TOGGLES.items():
-        on_if_button_id(bus, IFACE_DEPOSITBOX, _child,
-                        lambda session, op=1, _ch=_child,
-                        _vb=_varbit, _s=server, **_:
-                            bank_settings.on_setting_toggle(session, _s, _ch, _vb, op,
-                                                           refresh_side_ops=bank_side_ops.refresh_side_ops))
+    bank_settings.register_toggles(bus, BOX_MODAL, COMP_BOX_SETTING_TOGGLES)

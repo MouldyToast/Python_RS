@@ -2053,7 +2053,7 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(position["anim"][:3], [5538, -1, 5539])
             self.assertNotIn("equipment", position)
         info.clear_pending()
-        self.assertFalse(player.ui.overlays)
+        self.assertEqual(player.ui.overlays, {161 << 16 | 18: toa_party.IF_RAID_HUD})
         packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
         for child in (79, 80):
             self.assertIn(interface_output.close_sub(161, child), packets)

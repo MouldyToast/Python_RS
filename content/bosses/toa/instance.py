@@ -2482,7 +2482,6 @@ class ToaInstanceScript(InstanceScript):
             destination = translate_target(player, *target)
             slot = pack_combined(*destination)
             if slot not in ui.overlays and slot not in ui.modals and not ui.contains_overlay(tab):
-                ui.open_overlay(tab, *destination)
                 if_open_overlay(player, tab, destination)
         state.hidden_tabs.clear()
 

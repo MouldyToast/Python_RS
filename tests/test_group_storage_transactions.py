@@ -232,6 +232,7 @@ class GroupStorageTests(unittest.TestCase):
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
         self.player.ui = InterfaceState()
+        self.player.ui.set_events(*bank_item_ops.COMP_BANK_ITEMS, 0, self.bank.size - 1, bank_item_ops._MASK_BANK_ITEMS)
         self.player.ui.set_events(*banking.COMP_GROUP_ITEMS, 0, self.storage.size - 1, banking._MASK_GROUP_ITEMS)
         self.player.ui.set_events(*banking.COMP_GROUP_SIDE_ITEMS, 0, self.backpack.size - 1, banking._MASK_GROUP_SIDE_ITEMS)
         bus = EventBus()

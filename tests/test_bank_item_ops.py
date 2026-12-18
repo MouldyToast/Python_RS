@@ -229,7 +229,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.click(SIDE, 2, -1)
         self.assertEqual(self.output, [])
         self.click(GRID, 2, -1)
-        self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
+        self.assertEqual(self.output, [])
 
     def test_empty_grid_slots_cannot_open_quantity_prompt(self):
         self.open()

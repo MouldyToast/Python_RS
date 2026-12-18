@@ -56,4 +56,4 @@ def register_handlers(bus, server, *, deposit_all):
     on_modal_button(bus, (IFACE_BANKSIDE, COMP_LOOTINGBAG_BANKALL), BANK_MODAL, deposit)
     on_modal_button(bus, (IFACE_BANKSIDE, COMP_LOOTINGBAG_DISMISS), BANK_MODAL, on_dismiss)
     on_inventory_button(bus, COMP_LOOTINGBAG_ITEMS, BANK_MODAL,
-                        lambda session: get_inv(session, INV_LOOTING_BAG), _MASK_LOOTINGBAG_ITEMS, bag_item)
+                        lambda session: get_inv(session, INV_LOOTING_BAG), bag_item)

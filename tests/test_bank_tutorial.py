@@ -89,6 +89,23 @@ class BankTutorialTests(BankTestCase):
         self.start()  # duplicate button while the tutorial is already active
         self.assertEqual(self.output, [])
 
+    def test_overlay_requires_granted_page_and_pause_buttons(self):
+        self.start()
+        self.output.clear()
+        self.click(NEXT, op=2, sub=9)
+        self.click(NEXT, sub=8)
+        handle_resume_pausebutton(self.player, (*PAUSE, 0), {})
+        handle_resume_pausebutton(self.player, (*NEXT, -1), {})
+        self.assertEqual(self.output, [])
+        self.assertEqual(self.player.bank_tutorial_page, 0)
+        self.open()
+        self.output.clear()
+        self.click(NEXT, sub=9)
+        self.resume()
+        self.assertEqual(self.output, [])
+        self.start()
+        self.assertTrue(self.player.ui.contains_overlay(664))
+
     def test_all_pages_backwards_and_both_bounds_redraw_current_page(self):
         self.start()
         self.output.clear()

@@ -307,7 +307,7 @@ class BankOpenScript(PluginScript):
         # ── storage popup tab + tutorial ─────────────────────────
         # Preserve the original order; the tutorial owns its button
         # and overlay registrations.
-        bank_tutorial.register_open_handler(bus, server)
+        bank_tutorial.register_open_handler(bus)
         bank_storage_popup.register_popup_handlers(bus, server)
         group_storage.register_handlers(bus, server, open_bank)
         bank_storage_popup.register_potionstore_handler(bus)

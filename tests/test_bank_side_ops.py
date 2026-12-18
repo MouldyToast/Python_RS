@@ -82,13 +82,14 @@ class BankSideOpsTests(BankEquipmentFixture):
         self.assertEqual(self.masks(), (0, 0, 0, 0))
         self.assertEqual(self.changes, ["changed", "changed"])
 
-    def test_empty_or_invalid_extra_op_resyncs_backpack_without_mutation(self):
+    def test_extra_op_resyncs_only_granted_empty_slots(self):
         self.backpack[0] = SWORD
         self.open()
         for slot in (-1, 1, self.backpack.size):
             self.output.clear()
             self.click(SIDE, 9, slot)
-            self.assertEqual(self.output, [encode_inv_full(INV_INVENTORY, self.backpack)[:2]])
+            expected = [encode_inv_full(INV_INVENTORY, self.backpack)[:2]] if slot == 1 else []
+            self.assertEqual(self.output, expected)
             self.assertEqual(self.backpack[0], SWORD)
         self.assertEqual(self.changes, [])
 

@@ -1,13 +1,3 @@
-"""Bank tutorial and its screenhighlight (664) lifecycle.
-
-Ownership reference: TSPS main 5e135c45dad4139eecf0931bdb8ed8fcf6b91bbc,
-server/plugins/interface/BankTutorial.plugin.js -> ScreenHighlight.plugin.js.
-This is an extraction of Python_RS's existing bank-only implementation,
-not a port of TSPS's separate generic highlight controller, 16-step data,
-or temporary swap-mode override. Keep the 13 pages, varp/CS2 order, guards,
-pausebutton lifecycle, and ordinary bank reopen behavior unchanged.
-"""
-
 import logging
 
 from api.config import refs
@@ -18,8 +8,8 @@ from api.player_output.ui_api import (
     close_modals, if_close_sub, if_open_main_side_pair, if_open_overlay,
     if_set_events, run_client_script,
 )
-from api.script.script_dsl import on_if_button_id
-from .bank_controls import _ops
+from api.script.script_dsl import on_modal_button, on_overlay_button
+from .bank_controls import BANK_MODAL
 
 logger = logging.getLogger("rsprox.content.bank")
 
@@ -28,11 +18,6 @@ IFACE_BANKSIDE = refs.interfaces.bankside
 
 COMP_BANK_TUT = refs.components.bankmain_bank_tut.child               # bankmain:bank_tut            events=2
 
-# ── bank tutorial ─────────────────────────────────────────────────
-# [rsmod content/interfaces/bank/scripts/BankTutorialScript.kt]
-#
-# The client's own 12:4 handler, [clientscript,script3375], is a
-# sound plus if_setop(1, "") plus if_setonop(null).  It opens nothing.
 IFACE_SCREENHIGHLIGHT = refs.interfaces.screenhighlight         # symbols/interface.sym
 COMP_HIGHLIGHT_PAUSE = refs.components.screenhighlight_pausebutton     # screenhighlight:pausebutton
 COMP_HIGHLIGHT_NEXT = refs.components.screenhighlight_continue     # screenhighlight:continue
@@ -165,78 +150,29 @@ _TUTORIAL_PAGES = (
      30, 30, 10, 40, SETPOS_ABS_LEFT, SETPOS_ABS_TOP, 0),
 )
 
-# ── bank tutorial ─────────────────────────────────────────────────
-
-def _open_bank_no_events(session):
-    """[rsmod Player.openBankWithoutEvents]
-
-    rsmod sets disableIfEvents around ifOpenMainSidePair; here the
-    grants are an explicit call in open_bank, so "without events" is
-    just the pair on its own.  Same (-1, -2) as open_bank — see bank.py for why the transparency is not cosmetic.
-
-    Re-opening is what makes the bank inert for the tutorial's
-    duration: IF_OPENSUB reinitialises the interface and drops the
-    previous open's IF_SETEVENTS grants.
-    """
-    if_open_main_side_pair(session, IFACE_BANKMAIN, IFACE_BANKSIDE,
-                           colour=-1, transparency=-2)
-
 
 def _tutorial_show_page(session, index):
-    """[rsmod BankTutorialScript.showPage]"""
     (text, off_x, off_y, off_h, off_w,
      pos_h, pos_v, hide_box) = _TUTORIAL_PAGES[index]
     session.bank_tutorial_page = index
     session.varps.set_varbit(VARBIT_HINT_STEP, index)
 
-    # THE FLUSH IS LOAD-BEARING.  set_varbit only marks the varp dirty
-    # (varbits.py:199-201); the send is a tick away
-    # (player_main_process.py:46) or, on a button click, AFTER the
-    # handler returns (player_input_process.py:265-268) — while
-    # run_client_script writes straight to the socket via _send_now.
-    # Without this, the client runs 3413 against the PREVIOUS page's
-    # numbers, and BOTH consumers are wrong: [proc,highlight_textbox]
-    # draws "n/N" from %hnt_hint_step and %hnt_hint_max_step, and
-    # [clientscript,highlight_textbox] reads the same two to choose
-    # Continue vs Finish and to grey Previous on page 0.
     _flush_varps(session)
 
     run_client_script(session, CS2_HIGHLIGHT_SCREEN,
                       pack_combined(*COMP_BANK_HIGHLIGHT),
                       off_x, off_y, off_h, off_w, pos_h, pos_v,
                       TUTORIAL_TRANSPARENCY, hide_box)
-    # rsmod's colour = -1 and showCom29 = true.  The third argument is
-    # isLastPage, which [clientscript,highlight_textbox] passes on as
-    # ~highlight_button's $boolean — it is what makes Finish resume the
-    # pausebutton instead of sending another Op1.  The fourth shows
-    # screenhighlight:close (664:29), the X.
     run_client_script(session, CS2_HIGHLIGHT_TEXTBOX, text, -1,
                       1 if index == len(_TUTORIAL_PAGES) - 1 else 0,
                       1, pack_combined(*COMP_BANK_HIGHLIGHT))
 
 
-def _start_bank_tutorial(session, server, op):
-    """Op1 on 12:4 bank_tut.
-    [rsmod BankTutorialScript.selectTutorial + begin]
-
-    Order is rsmod's exactly: noclick, overlay, page-button grants,
-    highlight_start, page 0, pausebutton grant.  The two page-button
-    grants land before [proc,highlight_button] has cc_created sub 9 —
-    that is fine and is what rsmod does, because IF_SETEVENTS stores a
-    range against the component rather than against existing children.
-
-    rsmod's begin() ends in pauseButton(), a suspension.  There are no
-    coroutines here, so the tail (ifClose + openBank) moves into
-    _end_bank_tutorial, which the RESUME_PAUSEBUTTON handler calls.
-    """
-    if op != 1:
+def _start_bank_tutorial(session, op):
+    if session.ui.contains_overlay(IFACE_SCREENHIGHLIGHT):
         return
-    if getattr(session, "bank_tutorial_page", None) is not None:
-        return
-
     close_modals(session)
-    _open_bank_no_events(session)
-    session.bank_tutorial_page = 0
+    if_open_main_side_pair(session, IFACE_BANKMAIN, IFACE_BANKSIDE, colour=-1, transparency=-2)
     session.varps.set_varbit(VARBIT_HINT_MAX_STEP, len(_TUTORIAL_PAGES))
 
     run_client_script(session, CS2_HIGHLIGHT_NOCLICK,
@@ -244,13 +180,10 @@ def _start_bank_tutorial(session, server, op):
     if_open_overlay(session, IFACE_SCREENHIGHLIGHT, COMP_BANK_HIGHLIGHT)
     for _comp in (COMP_HIGHLIGHT_NEXT, COMP_HIGHLIGHT_PREV):
         if_set_events(session, _comp, HIGHLIGHT_BUTTON_SUB,
-                      HIGHLIGHT_BUTTON_SUB, _ops(1))
+                      HIGHLIGHT_BUTTON_SUB, IfEvent.Op1)
     run_client_script(session, CS2_HIGHLIGHT_START,
                       pack_combined(*COMP_BANK_HIGHLIGHT))
     _tutorial_show_page(session, 0)
-    # rsmod ifSetEvents(tutorial_close_button, -1..-1, PauseButton) —
-    # the name is misleading, the component is 664:9 pausebutton, not
-    # 664:29 close.  -1..-1 is the whole-component range.
     if_set_events(session, COMP_HIGHLIGHT_PAUSE, -1, -1,
                   IfEvent.PauseButton)
     logger.info(f"[{session.username}] bank tutorial started "
@@ -258,16 +191,6 @@ def _start_bank_tutorial(session, server, op):
 
 
 def _on_tutorial_page_button(session, delta):
-    """Op1 sub 9 on 664:31 continue / 664:32 previous.
-    [rsmod BankTutorialScript.nextPage / previousPage]
-
-    An out-of-range step REDRAWS the current page rather than being
-    ignored, which is rsmod's `showPage(tutorialPage)` fallback and is
-    not cosmetic: [clientscript,highlight_next] has already run
-    cc_setonop(null) and cc_setop(1, "") on the button it was clicked
-    from, so the button is dead client-side until 3413 rebuilds it.
-    Ignoring the click would strand it.
-    """
     index = getattr(session, "bank_tutorial_page", None)
     if index is None:
         return
@@ -288,54 +211,26 @@ def _end_bank_tutorial(session, server, open_bank):
     if_close_sub(session, COMP_BANK_HIGHLIGHT, "bank tutorial")
     close_modals(session)
     open_bank(session, server)
-    # handle_resume_pausebutton does NOT flush afterwards the way
-    # _handle_if_button does (dialogs.py:111-131), and open_bank's
-    # bank_storage.compress_bank writes tab sizes.  Flush here or they sit until
-    # the next tick and the reopened grid draws pre-compression.
     _flush_varps(session)
 
 
 def on_bank_closed(session):
-    """Drop tutorial state on a real bank close, not on a server reopen."""
-    # Esc during the tutorial closes bankmain out from under the
-    # overlay and publishes if_close, but nothing resumes the
-    # pausebutton — so the page counter would stay live and a later
-    # stray Op1 on 664:31 would redraw an overlay whose parent is
-    # gone.  Dropping the state is the whole fix; the two clear CS2s
-    # are pointless once bankmain has closed.
-    #
-    # This does NOT fire on the tutorial's own transitions:
-    # close_modals sends IF_CLOSESUB and publishes nothing, so only a
-    # client-sent CLOSE_MODAL reaches here.
     session.bank_tutorial_page = None
 
 
-def register_open_handler(bus, server):
-    """Register the bank Help button at its original startup position."""
-    on_if_button_id(bus, IFACE_BANKMAIN, COMP_BANK_TUT,
-                    lambda session, op=1, _s=server, **_:
-                        _start_bank_tutorial(session, _s, op))
+def register_open_handler(bus):
+    on_modal_button(bus, (IFACE_BANKMAIN, COMP_BANK_TUT), BANK_MODAL, _start_bank_tutorial)
 
 
 def register_overlay_handlers(bus, server, open_bank):
-    """Register the screenhighlight inputs without importing bank.py."""
-    # screenhighlight (664).  Both page buttons are granted Op1 on
-    # sub 9 in _start_bank_tutorial — [proc,v2_stone_button_filled]
-    # returns 9, so that is the only clickable sub.
-    on_if_button_id(bus, IFACE_SCREENHIGHLIGHT,
-                    COMP_HIGHLIGHT_NEXT[1],
-                    lambda session, op=1, **_:
-                        _on_tutorial_page_button(session, 1))
-    on_if_button_id(bus, IFACE_SCREENHIGHLIGHT,
-                    COMP_HIGHLIGHT_PREV[1],
-                    lambda session, op=1, **_:
-                        _on_tutorial_page_button(session, -1))
-    # Finish and the X both end in if_resume_pausebutton on 664:9,
-    # so RESUME_PAUSEBUTTON is the single exit.
-    # dialogs.handle_resume_pausebutton calls this POSITIONALLY as
-    # handler(session, child, sub) — the three parameters are
-    # required, not decorative.
-    register_pausebutton_handler(
-        IFACE_SCREENHIGHLIGHT,
-        lambda session, child, sub, _s=server:
-            _end_bank_tutorial(session, _s, open_bank))
+    on_overlay_button(bus, COMP_HIGHLIGHT_NEXT,
+                      lambda session, sub: _on_tutorial_page_button(session, 1), dynamic=True)
+    on_overlay_button(bus, COMP_HIGHLIGHT_PREV,
+                      lambda session, sub: _on_tutorial_page_button(session, -1), dynamic=True)
+
+    def finish(session, child, sub):
+        if (child == COMP_HIGHLIGHT_PAUSE[1] and session.ui.contains_overlay(IFACE_SCREENHIGHLIGHT)
+                and session.ui.has_event(*COMP_HIGHLIGHT_PAUSE, sub, IfEvent.PauseButton)):
+            _end_bank_tutorial(session, server, open_bank)
+
+    register_pausebutton_handler(IFACE_SCREENHIGHLIGHT, finish)

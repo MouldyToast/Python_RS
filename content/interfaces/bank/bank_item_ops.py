@@ -84,8 +84,8 @@ def _prompt_transfer(session, server, slot, transfer):
 def backpack_action(session, server, equip_ctx, op, sub):
     if op == 9:
         return bank_side_ops.on_side_extra_op(session, server, equip_ctx, sub)
-    if slot_locks._locking_active(session):
-        slot_locks._toggle_slot_lock(session, sub)
+    if slot_locks.locking_active(session):
+        slot_locks.toggle_slot_lock(session, sub)
     else:
         _examine(session, server, _get_inv(session), sub)
 
@@ -174,11 +174,11 @@ def on_main_op(session, server, op, sub):
 
 
 def register_grid_handlers(bus, server, equip_ctx):
-    on_inventory_button(bus, COMP_SIDE_ITEMS, BANK_MODAL, _get_inv, _MASK_SIDE_ITEMS,
+    on_inventory_button(bus, COMP_SIDE_ITEMS, BANK_MODAL, _get_inv,
                         partial(on_side_op, server=server, equip_ctx=equip_ctx),
                         empty_slot=slot_locks.unlock_empty_slot, resync=bank_side_ops.resync_backpack)
     on_inventory_button(bus, COMP_BANK_ITEMS, BANK_MODAL, partial(get_inv, inv_id=INV_BANK),
-                        _MASK_BANK_ITEMS, partial(on_main_op, server=server),
+                        partial(on_main_op, server=server),
                         resync=lambda session, bank, op, slot: inv_send(session, bank))
 
 

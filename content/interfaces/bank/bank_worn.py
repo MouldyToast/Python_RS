@@ -191,7 +191,7 @@ def register_handlers(bus, server, equip_ctx, *, deposit, refresh_side_ops):
         on_side_worn_op(session, server, equip_ctx, op, sub,
                         deposit=deposit, refresh_side_ops=refresh_side_ops)
 
-    on_inventory_button(bus, COMP_SIDE_WORNOPS, BANK_MODAL, _get_inv, WORN_EVENTS, worn_side)
+    on_inventory_button(bus, COMP_SIDE_WORNOPS, BANK_MODAL, _get_inv, worn_side)
 
 
 def register_deposit_handler(bus, server, equip_ctx, *, deposit_all):

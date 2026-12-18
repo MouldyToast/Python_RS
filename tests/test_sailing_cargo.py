@@ -11,7 +11,7 @@ from api.sailing.facility_definitions import SailingFacilityDefinition, SailingF
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
 from api.sailing.sailing_state import hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
 from content.skills.sailing.sailing_defs import RAFT_TYPE
-from api.player_output.interfaces import pack_combined
+from api.player_output.interfaces import IfEvent, InterfaceState, pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
 from engine.game.obj_type_decoder import ObjTypeData
@@ -30,6 +30,9 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_region = SimpleNamespace(contains=lambda x, z: x == 6401 and z == 20)
         self.session.cur_x, self.session.cur_z = 6401, 20
         self.session.open_modal_ifaces = [hold.IF_CARGOHOLD, hold.IF_CARGOHOLD_SIDE]
+        self.session.ui = InterfaceState()
+        self.session.ui.set_events(*hold.COMP_ITEMS, 0, 239, hold.HOLD_EVENTS)
+        self.session.ui.set_events(*hold.COMP_SIDE_ITEMS, 0, 27, hold.SIDE_EVENTS)
         self.session.varps.get_varp.return_value = 964
         self.loc_info = {"x": 6401, "z": 20}
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
@@ -76,6 +79,20 @@ class SailingCargoTests(unittest.TestCase):
             {"type": 964, "objs": [{"slot": 239, "obj": 995, "count": 5}]},
         ]})
         self.assertEqual([(inv.inv_id, inv.rows[0].count) for inv in saved], [(963, 11), (964, 5)])
+
+    def test_cargo_controls_require_their_live_slot_grants(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with patch.object(hold, "_on_tool_op") as collect, patch.object(hold, "_on_dismiss_warning") as dismiss:
+            for component, sub, handler in ((hold.COMP_TOOLS, 4, collect), (hold.COMP_SIDE_DISMISS, 0, dismiss)):
+                key = pack_combined(*component)
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub)
+                self.session.ui.set_events(*component, sub, sub, IfEvent.Op1)
+                bus.publish("if_button", key, session=self.session, op=2, sub=sub)
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub + 1)
+                handler.assert_not_called()
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub)
+                handler.assert_called_once()
 
     def test_cargo_grid_reply_checks_current_slot_and_boat(self):
         bus = EventBus()

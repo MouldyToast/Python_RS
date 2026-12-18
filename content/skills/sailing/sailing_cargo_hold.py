@@ -2,7 +2,7 @@ import logging
 from functools import partial
 
 from api.config import refs
-from api.script.script_dsl import on_if_button_id, on_inventory_button, on_modal_button
+from api.script.script_dsl import on_inventory_button, on_modal_button
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps, _synth_sound
 from api.player_output.ui_api import (
@@ -351,11 +351,11 @@ def register_cargo_hold(bus, server):
         _on_deposit_all_inventory(session, server, category=category)
 
     def dismiss(session, op, sub):
-        if op == 1 and sub == 0 and _hold_is_open(session):
+        if _hold_is_open(session):
             _on_dismiss_warning(session)
 
     def tool(session, op, sub):
-        if op == 1 and _hold_is_open(session):
+        if _hold_is_open(session):
             _on_tool_op(session, server, sub)
 
     for child in QUANTITY_BUTTONS:
@@ -364,12 +364,12 @@ def register_cargo_hold(bus, server):
         on_modal_button(bus, (IF_CARGOHOLD, child), HOLD_MODAL, partial(deposit_all, category=category))
 
     on_modal_button(bus, COMP_TOGGLE_STACKS, HOLD_MODAL, lambda session, op: _on_toggle_stacks(session))
-    on_if_button_id(bus, *COMP_TOOLS, tool)
-    on_inventory_button(bus, COMP_SIDE_ITEMS, HOLD_MODAL, _get_inv, SIDE_EVENTS,
+    on_modal_button(bus, COMP_TOOLS, HOLD_MODAL, tool, dynamic=True)
+    on_inventory_button(bus, COMP_SIDE_ITEMS, HOLD_MODAL, _get_inv,
                         partial(_cargo_item_op, server=server, withdraw=False), resync=resync)
-    on_inventory_button(bus, COMP_ITEMS, HOLD_MODAL, _cargo_inventory, HOLD_EVENTS,
+    on_inventory_button(bus, COMP_ITEMS, HOLD_MODAL, _cargo_inventory,
                         partial(_cargo_item_op, server=server, withdraw=True), resync=resync)
-    on_if_button_id(bus, *COMP_SIDE_DISMISS, dismiss)
+    on_modal_button(bus, COMP_SIDE_DISMISS, HOLD_MODAL, dismiss, dynamic=True)
 
     logger.info(f"Sailing cargo hold: {len(server.sailing_content.cargo_hold_loc_ids)} loc IDs / "
                 f"quantity / deposit-all / toggle / tools / deposit / "

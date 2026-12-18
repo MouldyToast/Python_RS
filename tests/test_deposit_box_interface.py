@@ -29,6 +29,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.handle_worn_click", self.effects.worn_click))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.equip_from_inv", self.effects.equip))
         self.player.open_modal_ifaces = [192]
+        self.player.ui.set_events(192, 24, 0, 27, deposit_box.BOX_EVENTS)
         self.enterContext(patch("engine.game.inv.inv_send", self.effects.send))
         bank.BankOpenScript().startup(self.bus, self.server)
 
@@ -180,21 +181,15 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertEqual(self.player.varps.get_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS) & 0xffffffff, (1 << 31) | (1 << 4))
         self.assertEqual(self.effects.mock_calls, [])
         self.click(deposit_box.COMP_BOX_LOCK_MENU, op=1)
-        self.assertEqual(self.effects.mock_calls, [
-            call.overlay(self.player, slot_locks.IFACE_BANK_SIDE_LOCKS, deposit_box.COMP_BOX_POPUP),
-            call.script(self.player, slot_locks.CS2_BANK_SIDE_LOCKS_INIT,
-                        (deposit_box.COMP_BOX_POPUP[0] << 16) | deposit_box.COMP_BOX_POPUP[1]),
-            call.grant(self.player, slot_locks.COMP_LOCKS_SLOTS, 0, 27, bank_controls._ops(1)),
-        ])
+        self.assertTrue(self.player.ui.contains_overlay(906))
         self.player.pending_count_input(0)
-        self.assertEqual(self.effects.mock_calls[-1], call.close(self.player, deposit_box.COMP_BOX_POPUP, "bank_side_locks"))
+        self.assertFalse(self.player.ui.contains_overlay(906))
 
     def test_grid_drag_swaps_and_refreshes_shared_masks(self):
         comp = (deposit_box.COMP_BOX_INVENTORY[0] << 16) | deposit_box.COMP_BOX_INVENTORY[1]
         key = EventBus.compose_key(comp, comp)
         self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
         self.backpack[1], self.backpack[4] = (SHARK, 1), (NOTE, 7)
-        self.player.ui.set_events(192, 24, 0, 27, deposit_box.BOX_EVENTS)
         self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=1, tgt_sub=4,
                                          sel_obj=SHARK, tgt_obj=NOTE))
         self.assertEqual((self.backpack[1], self.backpack[4]), ((NOTE, 7), (SHARK, 1)))

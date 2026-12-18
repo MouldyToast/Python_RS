@@ -59,7 +59,7 @@ __all__ = [
     "on_op_worn", "on_op_worn_subop",
     # Interface events
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
-    "on_modal_button", "on_inventory_button",
+    "on_modal_button", "on_overlay_button", "on_inventory_button",
     "on_if_open", "on_if_close",
     "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
@@ -389,24 +389,49 @@ def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
     if handled is False:
         return
     prompt = getattr(session, "pending_count_input", None)
-    if isinstance(prompt, CountDialog):
+    if isinstance(prompt, CountDialog) and prompt.target is None:
         if prompt is previous:
             session.pending_count_input = None
         elif selection is not None:
             prompt.source = selection
 
 
-def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
+def _button_enabled(session, component, op, sub, dynamic):
     from api.player_output.interfaces import IfEvent
 
+    if not 1 <= op <= 32:
+        return False
+    if not dynamic:
+        return sub == -1
+    return sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1))
+
+
+def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
     def handle(session, op=1, sub=-1):
         if op not in ops or not _modal_open(session, modal):
             return
+        if not _button_enabled(session, component, op, sub, dynamic):
+            return
         if dynamic:
-            if sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1)):
-                _dispatch_modal(session, handler, op=op, sub=sub)
-        elif sub == -1:
+            _dispatch_modal(session, handler, op=op, sub=sub)
+        else:
             _dispatch_modal(session, handler, op)
+
+    on_if_button_id(bus, *component, handle)
+
+
+def on_overlay_button(bus, component, handler, *, dynamic=False):
+    def handle(session, op=1, sub=-1):
+        if op != 1 or not getattr(session, "logged_in", True):
+            return
+        if not session.ui.contains_overlay(component[0]):
+            return
+        if not _button_enabled(session, component, op, sub, dynamic):
+            return
+        if dynamic:
+            handler(session, sub)
+        else:
+            handler(session)
 
     on_if_button_id(bus, *component, handle)
 
@@ -419,15 +444,14 @@ def on_main_button(bus, interface, child, action):
     on_modal_button(bus, (interface, child), (interface,), handle)
 
 
-def on_inventory_button(bus, component, modal, inventory, events, handler, *,
-                        empty_slot=None, resync=None):
-    from api.player_output.interfaces import IfEvent
-
+def on_inventory_button(bus, component, modal, inventory, handler, *,
+                        empty_slot=None, resync=None, slot_offset=0):
     def handle(session, op, sub, obj):
         if not _modal_open(session, modal):
             return True
-        if not 1 <= op <= 32 or not events & (IfEvent.Op1 << (op - 1)):
+        if not _button_enabled(session, component, op, sub, dynamic=True):
             return True
+        sub -= slot_offset
         source = inventory(session)
         if not source.matches(sub, obj):
             if empty_slot and 0 <= sub < source.size and source[sub] is None and obj == BLANK_OBJECT:

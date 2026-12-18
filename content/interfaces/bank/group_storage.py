@@ -207,8 +207,8 @@ def register_handlers(bus, server, open_bank):
                     lambda session, op: _on_gim_storage(session, server, op))
 
     on_inventory_button(bus, COMP_GROUP_ITEMS, GROUP_MODAL, partial(get_inv, inv_id=INV_GROUP_STORAGE),
-                        _MASK_GROUP_ITEMS, partial(_group_item_op, server=server, withdraw=True))
-    on_inventory_button(bus, COMP_GROUP_SIDE_ITEMS, GROUP_MODAL, _get_inv, _MASK_GROUP_SIDE_ITEMS,
+                        partial(_group_item_op, server=server, withdraw=True))
+    on_inventory_button(bus, COMP_GROUP_SIDE_ITEMS, GROUP_MODAL, _get_inv,
                         partial(_group_item_op, server=server, withdraw=False))
     on_modal_button(bus, (IFACE_SHARED_BANK, COMP_GROUP_DEPOSIT_INV), GROUP_MODAL,
                     lambda session, op: _on_group_deposit_inv(session, server))

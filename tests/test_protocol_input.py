@@ -9,7 +9,7 @@ from unittest.mock import Mock, AsyncMock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.held_op_script import HeldOpScript
-from api.player_output import dialogs
+from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
@@ -76,7 +76,9 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         with patch.dict(dialogs.PAUSEBUTTON_HANDLERS, {291: pause}):
             self.send(12, "56042301 0301")
             pause.assert_called_once_with(self.player, 0x456, 387)
-        count = self.player.pending_count_input = Mock()
+        count = Mock()
+        with patch.object(ui_api, "_runclientscript"):
+            ui_api.count_dialog(self.player, "How many?", count)
         string = self.player.pending_string_input = Mock()
         for _ in range(2):
             self.send(58, "ffffff80")

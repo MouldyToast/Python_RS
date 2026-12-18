@@ -292,10 +292,6 @@ def open_task_board(session, dock: DockDef, tables: PortTaskTables):
 # ═══════════════════════════════════════════════════════════════════
 
 def _forget_task_board(session, **_):
-    callback = getattr(session, "_task_board_callback", None)
-    if callback is not None and getattr(session, "pending_count_input", None) is callback:
-        session.pending_count_input = None
-    session._task_board_callback = None
     session._task_board_dbrows = None
     session._task_board_dock = None
 
@@ -305,49 +301,31 @@ def _task_board_open(session):
 
 
 def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
-    from api.player_output.ui_api import (
-        if_open_overlay, run_client_script, set_count_input,
-    )
+    from api.player_output.ui_api import open_input_overlay, run_client_script
+
     board = getattr(session, "_task_board_dbrows", None)
     if board is None or op != 1 or not _task_board_open(session):
         return
-    task_index = sub // TASK_BOARD_WIDGET_STRIDE
-    if task_index < 0 or task_index >= len(board):
+    task_index, child = divmod(sub, TASK_BOARD_WIDGET_STRIDE)
+    if child or not 0 <= task_index < len(board):
         return
     dbrow = board[task_index]
     if dbrow == 0:
         return
 
-    if_open_overlay(session, IF_TASK_INFO, COMP_TASK_BOARD_POPUP)
+    open_input_overlay(session, IF_TASK_INFO, COMP_TASK_BOARD_POPUP,
+                       lambda count: _on_task_accept_decline(session, count, dbrow, server))
     packed_popup = (IF_NOTICEBOARD << 16) | COMP_TASK_BOARD_POPUP[1]
-    run_client_script(session, CS2_TASK_INFO_DRAW,
-                      packed_popup, dbrow, 0, 0)
+    run_client_script(session, CS2_TASK_INFO_DRAW, packed_popup, dbrow, 0, 0)
 
-    def resume(count):
-        if (getattr(session, "_task_board_callback", None) is not resume
-                or getattr(session, "_task_board_dbrows", None) is not board
-                or not _task_board_open(session)):
-            return
-        session._task_board_callback = None
-        _on_task_accept_decline(session, count, dbrow, server)
-
-    session._task_board_callback = resume
-    set_count_input(session, resume)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# ACCEPT / DECLINE
-# ═══════════════════════════════════════════════════════════════════
 
 def _on_task_accept_decline(session, count: int, dbrow: int, server):
-    from api.player_output.ui_api import _close_sub, mes
+    from api.player_output.ui_api import mes
     from api.player_output.output import _flush_varps
 
     board = getattr(session, "_task_board_dbrows", None)
     if not _task_board_open(session) or board is None or dbrow not in board:
         return
-    _close_sub(session, IF_NOTICEBOARD, COMP_TASK_BOARD_POPUP[1],
-               "task_info")
 
     tables = server.sailing_content.port_tasks
     if count == 1:
@@ -1153,7 +1131,7 @@ def _npc_display_name(server, npc_id: int) -> str:
 
 def register_tasks(bus, server):
     """Wire all task handlers onto the event bus."""
-    from api.script.script_dsl import on_if_button_id, on_if_close_id
+    from api.script.script_dsl import on_if_close_id, on_modal_button
 
     tables = server.sailing_content.port_tasks
 
@@ -1162,9 +1140,8 @@ def register_tasks(bus, server):
     for loc_id in _DOCK_BY_NOTICEBOARD:
         bus.subscribe("loc_op1", loc_id, noticeboard_handler)
 
-    # Task list clicks: if_button 941:3
-    on_if_button_id(bus, IF_NOTICEBOARD, COMP_NOTICEBOARD_LIST[1],
-                    partial(_on_task_board_click, server=server))
+    on_modal_button(bus, COMP_NOTICEBOARD_LIST, (IF_NOTICEBOARD,),
+                    partial(_on_task_board_click, server=server), dynamic=True)
     on_if_close_id(bus, IF_NOTICEBOARD, _forget_task_board)
 
     # Register only the operations exposed by each packed visible variant.

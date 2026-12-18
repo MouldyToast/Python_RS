@@ -210,6 +210,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.session.sailing_data_slot = 2
         self.session.sailing_boat = object()
         self.session.open_modal_ifaces = [943, 944]
+        self.session.ui.set_events(943, 10, 0, 239, IfEvent.Op3)
         cargo_id = INV_CARGO_HOLD[2]
         legacy = Inv(INV_CARGO_HOLD[1], 240)
         legacy[1] = (995, 90)

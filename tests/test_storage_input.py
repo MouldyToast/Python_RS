@@ -9,7 +9,8 @@ from content.interfaces.bank import bank, bank_controls, bank_item_ops, deposit_
 from content.skills.farming import leprechaun as tools
 from engine.game.inv import INV_GROUP_STORAGE, INV_PLAYER_TEMP, get_inv
 from engine.process.player_logout_process import PlayerLogoutProcess
-from net import client_encoders
+from net import client_encoders, interface_output, script_codecs
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from tests.bank_fixture import BankPacketTestCase
 
 
@@ -21,6 +22,134 @@ class StorageInputTests(BankPacketTestCase):
 
     def box(self):
         deposit_box.open_deposit_box(self.player, self.server)
+
+    def test_lock_controls_require_the_editor(self):
+        for host in (None, self.open, self.box):
+            if host:
+                host()
+            for child, sub in ((8, 0), (10, -1), (11, -1)):
+                with self.subTest(host=host, child=child):
+                    self.button((906, child), 1, sub)
+                    self.assertEqual(self.player.varps.get_varp(4611), 0)
+
+    def test_closed_hosts_cannot_open_editors_or_change_settings(self):
+        for component in ((12, 141), (192, 34), (12, 130), (12, 40),
+                          (192, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE)):
+            with self.subTest(component=component):
+                self.button(component, 1)
+                self.assertIsNone(self.player.pending_count_input)
+                self.assertEqual(self.output, [])
+
+    def test_lock_editor_packets_and_grants_on_both_hosts(self):
+        for host, opener, popup in ((self.open, (12, 141), bank.COMP_POPUP),
+                                    (self.box, (192, 34), deposit_box.COMP_BOX_POPUP)):
+            with self.subTest(opener=opener):
+                host()
+                self.output.clear()
+                self.button(opener, 2)
+                self.button(opener, 1, 0)
+                self.assertEqual(self.output, [])
+                self.button(opener, 1)
+                self.assertEqual(self.output, [
+                    encode_if_open_sub(906, *popup, 1),
+                    script_codecs.run_client_script(7784, popup[0] << 16 | popup[1]),
+                    encode_if_set_events(906, 8, 0, 27, IfEvent.Op1),
+                ])
+                prompt = self.player.pending_count_input
+                self.assertIsNotNone(prompt)
+                for child, op, sub in ((8, 2, 0), (8, 1, -1), (8, 1, 28), (10, 1, 0), (11, 2, -1)):
+                    self.button((906, child), op, sub)
+                ui_api.if_set_events(self.player, (906, 8), 0, 0, 0)
+                self.button((906, 8), 1, 0)
+                self.assertEqual(self.player.varps.get_varp(4611), 0)
+                self.button((906, 8), 1, 27)
+                self.button((906, 10), 1)
+                self.button((906, 8), 1, 27)
+                self.button((906, 11), 1)
+                self.assertEqual(self.player.varps.get_varp(4611), (1 << 27) | (1 << 30))
+                self.button((906, 10), 1)
+                self.button((906, 8), 1, 27)
+                self.assertIs(self.player.pending_count_input, prompt)
+                self.output.clear()
+                self.reply(0)
+                self.reply(0)
+                self.button((906, 8), 1, 27)
+                self.assertEqual(self.output, [interface_output.close_sub(*popup)])
+                self.assertNotIn(906, self.player.ui.events)
+                self.assertFalse(self.player.ui.contains_overlay(906))
+
+    def test_old_editor_reply_cannot_close_replacement_or_release_placeholders(self):
+        self.bank[0] = (15469, 0)
+        self.open()
+        self.button((12, 141), 1)
+        old = self.player.pending_count_input
+        self.button((12, 140), 1)
+        confirm = self.player.pending_count_input
+        self.assertTrue(self.player.ui.contains_overlay(289))
+        self.assertNotIn(906, self.player.ui.events)
+        self.output.clear()
+        old(1)
+        self.button((906, 10), 1)
+        self.assertIs(self.player.pending_count_input, confirm)
+        self.assertEqual(self.output, [])
+        self.button((12, 141), 1)
+        current = self.player.pending_count_input
+        confirm(1)
+        old(0)
+        self.assertIs(self.player.pending_count_input, current)
+        self.assertEqual(self.bank[0], (15469, 0))
+        self.assertTrue(self.player.ui.contains_overlay(906))
+        self.reply(0)
+
+    def test_editor_cleanup_on_close_side_loss_reopen_replacement_and_logout(self):
+        for action in ("side", "close", "reopen", "replace", "logout"):
+            with self.subTest(action=action):
+                self.open()
+                self.button((12, 141), 1)
+                old = self.player.pending_count_input
+                if action == "side":
+                    ui_api.if_close_sub(self.player, ui_api.SIDEMODAL)
+                elif action == "close":
+                    self.packet(client_encoders.close_modal())
+                elif action == "reopen":
+                    self.open()
+                elif action == "replace":
+                    self.box()
+                else:
+                    PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
+                self.assertIsNone(self.player.pending_count_input)
+                self.assertFalse(self.player.ui.contains_overlay(906))
+                self.assertNotIn(906, self.player.ui.events)
+                self.output.clear()
+                old(0)
+                self.button((906, 8), 1, 0)
+                self.assertEqual(self.output, [])
+                self.assertEqual(self.player.varps.get_varp(4611), 0)
+
+    def test_tutorial_bank_without_grid_grants_cannot_move_items(self):
+        self.bank[0] = (995, 5)
+        self.open()
+        self.button((12, 4), 1)
+        self.assertTrue(self.player.ui.contains_overlay(664))
+        self.button((15, 3), 2, 0, 385)
+        self.button((12, 12), 2, 0, 995)
+        self.assertEqual(self.backpack[:2], [(385, 1), None])
+        self.assertEqual(self.bank[:2], [(995, 5), None])
+
+    def test_destroy_confirmation_requires_bank_grant_and_displayed_item(self):
+        self.bank[0] = (995, 5)
+        self.button((12, 55), 1, 1, 995)
+        self.assertEqual(self.bank[0], (995, 5))
+        self.open()
+        self.button((12, 55), 1, 1, 385)
+        self.button((12, 55), 1, 1, -1)
+        self.assertEqual(self.bank[0], (995, 5))
+        ui_api.if_set_events(self.player, (12, 55), 1, 1, 0)
+        self.button((12, 55), 1, 1, 995)
+        self.assertEqual(self.bank[0], (995, 5))
+        self.open()
+        self.button((12, 55), 1, 1, 995)
+        self.assertIsNone(self.bank[0])
 
     def test_closed_box_cannot_request_deposit(self):
         self.button(deposit_box.COMP_BOX_INVENTORY, 5, 0, 385)

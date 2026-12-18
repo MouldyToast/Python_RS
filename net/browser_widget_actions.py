@@ -27,7 +27,7 @@ class BrowserWidgetActions(InterfaceState):
             open_interface = self.open_overlay if buf.g1_alt3() == 1 else self.open_modal
             open_interface(group, *target)
         elif packet_type == "if_close_sub":
-            self._close_at_target(buf.g4())
+            self.close_at_target(buf.g4())
         elif packet_type == "if_set_events_v2":
             flags = buf.g4_alt2() & 0xffffffff
             start = buf.g2_alt2()

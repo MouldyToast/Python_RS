@@ -65,7 +65,6 @@ class BankIncineratorTests(BankGridTestCase):
         self.worn[3] = (1277, 1)
         pending = Mock()
         self.player.pending_count_input = pending
-        # IF_BUTTONX's obj is not used by the existing normal button route.
         PlayerInputProcess._handle_if_button(
             self.input, self.player, *CONFIRM, 1, 2, obj=COINS[0])
         self.assert_contents([charged, SHARK])
@@ -99,13 +98,13 @@ class BankIncineratorTests(BankGridTestCase):
         self.assertEqual(self.output, [])
         self.assertIsNone(self.player.pending_count_input)
 
-    def test_missing_slot_resends_bank_without_mutation(self):
-        for sub in (-1, 0, 2, self.bank.size + 1):
-            with self.subTest(sub=sub):
-                self.click(CONFIRM, sub=sub)
-                self.assert_contents([COINS])
-                self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
-                self.output.clear()
+    def test_only_granted_empty_slots_resend_the_bank(self):
+        for sub in (-1, 0, self.bank.size + 1):
+            self.click(CONFIRM, sub=sub)
+            self.assertEqual(self.output, [])
+        self.click(CONFIRM, sub=2)
+        self.assert_contents([COINS])
+        self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
 
     def test_final_confirm_subcomponent_maps_to_final_bank_slot(self):
         self.seed([FILLER] * (self.bank.size - 1) + [COINS], [], capacity=self.bank.size)

@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 from api.account.loader.account_loader import AccountLoader
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
+from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import close_modals
 from api.sailing.cargo import INV_CARGO_HOLD
 from api.stats.stats import STAT_SAILING
 from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor, PortTaskRewards
@@ -29,7 +31,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.other = PortTaskDescriptor(102, 11, "Other fixture", 0, 2, 30, 30, 30,
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
-        self.session = SimpleNamespace(username="Fixture", invs={}, open_modal_ifaces=[],
+        self.session = SimpleNamespace(username="Fixture", invs={}, ui=InterfaceState(), open_modal_ifaces=[],
             player_info_state=Mock(combat_level=3), varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
@@ -107,6 +109,10 @@ class TaskLifecycleTests(unittest.TestCase):
             self.assertEqual(set(self.session._task_board_dbrows) - {0}, {101, 102})
             index = self.session._task_board_dbrows.index(101)
             key = (tasks.IF_NOTICEBOARD << 16) | tasks.COMP_NOTICEBOARD_LIST[1]
+            for op, sub in ((2, 0), (1, 1), (1, 5), (1, 48)):
+                with self.subTest(op=op, sub=sub):
+                    bus.publish("if_button", key, session=self.session, op=op, sub=sub)
+                    self.assertIsNone(self.session.pending_count_input)
             self.assertTrue(bus.publish("if_button", key, session=self.session,
                                         op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE))
             self.session.pending_count_input(1)
@@ -133,7 +139,7 @@ class TaskLifecycleTests(unittest.TestCase):
         replacement = self.select(102)
         old(1)
         self.assertEqual(self.slot().task_id, 0)
-        tasks._forget_task_board(self.session)
+        close_modals(self.session)
         self.assertIsNone(self.session.pending_count_input)
         replacement(1)
         self.assertEqual(self.slot().task_id, 0)
