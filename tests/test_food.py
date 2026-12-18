@@ -12,6 +12,8 @@ from api.bosses.spec.effect import Poison
 from api.combat.combat import CombatSystem
 from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
 from api.combat.combat_commons.types import CombatState, IncomingHit
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.special_attack_energy import adjusted_cost
 from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.instances.instance_manager import InstanceManager
@@ -25,17 +27,19 @@ from content.bosses.toa import toa_party
 from content.bosses.toa.instance import ToaInstanceScript
 from content.bosses.vorkath.mechanics import dragon_breath
 from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
+from content.combat.spec_attacks import try_spec_attack
 from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
+from engine.game.npc_world import Npc
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs, social_codecs
+from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
 from net.protocol import encode_inv_full, encode_inv_partial, encode_varp
@@ -53,6 +57,7 @@ class FoodTests(unittest.TestCase):
         self.store = VarbitStore()
         self.store.defs.update({
             25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
+            14361: (3590, 1, 1),
             6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
         bus = EventBus()
@@ -989,7 +994,16 @@ class FoodTests(unittest.TestCase):
         for item, result in ((27339, (27341, 1)), (27341, None)):
             packets = self.click((3, item), (3, item))
             self.assertEqual(self.inv[3], result)
-            self.assertEqual(packets[3:], [self.update(3), self.snapshot()])
+            expected = [self.update(3)]
+            if item == 27339:
+                expected.append(encode_varp(3590, 6, "")[:2])
+            expected.extend([
+                encode_varp(3079, self.server.tick, "")[:2],
+                script_codecs.run_client_script(5931, 4375, self.server.tick + 250),
+                self.snapshot(),
+            ])
+            self.assertEqual(packets[3:], expected)
+            self.assertEqual(self.player.varps.get_varbit(14361), 1)
             self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
             self.assertEqual(self.player.potion_delay_until, self.server.tick + 3)
             if result:
@@ -998,6 +1012,117 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(self.click((3, 27341)), [])
                 self.assertEqual(self.inv[3], result)
             self.server.tick += 3
+
+    def drink_adrenaline(self):
+        instance = self.enter_toa()
+        self.inv[3] = (27339, 1)
+        self.click((3, 27339))
+        self.assertEqual(self.inv[3], (27341, 1))
+        return instance
+
+    def test_adrenaline_discounts_the_actual_special_before_payment_and_expires(self):
+        self.drink_adrenaline()
+        player = self.player
+        player.worn[WEARPOS_RIGHTHAND] = (1305, 1)
+        equipment = EquipmentDefs(self.defs)
+        with patch("content.combat.spec_attacks._generic_melee_spec", return_value=True) as strike:
+            for tick, energy, fired in ((100, 125, True), (350, 125, False), (351, 250, True)):
+                with self.subTest(tick=tick):
+                    self.server.tick = tick
+                    self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+                    player.varps.set_varp(300, energy)
+                    player.varps.set_varp(301, 1)
+                    result = try_spec_attack(self.server, equipment, None, player, player.combat,
+                                             None, "melee", tick)
+                    self.assertIs(result, fired)
+                    self.assertEqual(player.varps.get_varp(300), 0 if fired else energy)
+                    self.assertEqual(player.varps.get_varp(301), 0)
+            self.assertEqual(strike.call_count, 2)
+
+    def test_adrenaline_respects_special_requirements_and_rounds_after_cost_changes(self):
+        self.drink_adrenaline()
+        for cost, expected in ((0, 0), (9, 9), (10, 5), (11, 6), (251, 126)):
+            with self.subTest(cost=cost):
+                self.assertEqual(adjusted_cost(self.server, self.player, cost), expected)
+        self.assertEqual(adjusted_cost(self.server, self.new_player("other", 2), 250), 250)
+        self.server.bus.subscribe_unbound("special_attack_adjust_cost", lambda event: setattr(event, "cost", 101))
+        self.assertEqual(adjusted_cost(self.server, self.player, 250), 51)
+
+    def test_discounted_powershot_still_requires_energy_before_spending_arrows(self):
+        self.drink_adrenaline()
+        player = self.player
+        player.worn[WEARPOS_RIGHTHAND] = (859, 1)
+        player.worn[WEARPOS_QUIVER] = (892, 3)
+        npc = Npc(7, 2790, None, player.cur_x + 1, player.cur_z, 0, hp=80, max_hp=80)
+        equipment = EquipmentDefs(self.defs)
+        with (patch("content.combat.specials.magic_longbow._broadcast_proj_anim"),
+              patch("content.combat.specials.magic_longbow.roll_ranged_hits", return_value=[0]),
+              patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0)):
+            for energy, fired in ((174, False), (175, True)):
+                with self.subTest(energy=energy):
+                    player.varps.set_varp(300, energy)
+                    player.varps.set_varp(301, 1)
+                    result = try_spec_attack(self.server, equipment, {}, player, player.combat,
+                                             npc, "ranged", 100)
+                    self.assertIs(result, fired)
+                    self.assertEqual(player.worn[WEARPOS_QUIVER], (892, 2 if fired else 3))
+                    self.assertEqual(player.varps.get_varp(300), 0 if fired else 174)
+                    self.assertEqual(player.varps.get_varp(301), 0)
+
+    def test_adrenaline_refresh_replaces_warning_and_expiry_and_preserves_party_bits(self):
+        self.drink_adrenaline()
+        player = self.player
+        self.server.tick = 330
+        self.click((3, 27341))
+        player.packet_writer.reset_mock()
+        for tick in (333, 350, 562, 563, 564, 579, 580, 581):
+            self.server.tick = tick
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            self.assertEqual(player.varps.get_varbit(14361), int(tick < 580))
+            self.assertEqual(adjusted_cost(self.server, player, 250), 125 if tick < 580 else 250)
+        self.assertEqual(player.varps.get_varp(3590), 4)
+        self.assertEqual(player.adrenaline_until, 0)
+        self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
+            social_codecs.game_message("The effects of the liquid adrenaline will wear off in 10 seconds."),
+            script_codecs.run_client_script(5931, 4375, 0),
+            social_codecs.game_message("The effects of the liquid adrenaline have worn off."),
+        ])
+
+    def assert_adrenaline_cleared(self):
+        self.assertEqual(self.player.adrenaline_until, 0)
+        self.assertEqual(self.player.varps.get_varbit(14361), 0)
+        self.assertEqual(adjusted_cost(self.server, self.player, 250), 250)
+        packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(script_codecs.run_client_script(5931, 4375, 0)), 1)
+        self.assertNotIn(social_codecs.game_message("The effects of the liquid adrenaline have worn off."), packets)
+
+    def test_adrenaline_clears_on_death(self):
+        self.drink_adrenaline()
+        self.server.combat_system.server = self.server
+        apply_typeless_hit(self.player, self.player.hp)
+        for tick in range(101, 107):
+            CombatSystem.process_tick(self.server.combat_system, self.player, tick)
+        self.assert_adrenaline_cleared()
+
+    def test_adrenaline_clears_when_the_player_leaves(self):
+        self.drink_adrenaline()
+        self.toa.default_leave_flow(self.player)
+        self.assert_adrenaline_cleared()
+
+    def test_adrenaline_clears_on_forced_raid_teardown(self):
+        instance = self.drink_adrenaline()
+        self.manager.destroy(instance)
+        self.assert_adrenaline_cleared()
+
+    def test_logout_clears_adrenaline_once_and_login_resets_stale_varbit(self):
+        self.drink_adrenaline()
+        logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.assert_adrenaline_cleared()
+        self.player.varps.set_varbit(14361, 1)
+        self.server.bus.publish_unbound("session_engine_login", session=self.player)
+        self.assert_adrenaline_cleared()
 
     def test_all_supply_chains_require_membership_in_the_current_room(self):
         supplies = ((27315, 27317), (27327, 27329), (27347, 27349),

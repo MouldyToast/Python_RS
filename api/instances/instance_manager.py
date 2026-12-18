@@ -589,11 +589,11 @@ class InstanceManager:
         for username in [u for u, i in self.player_index.items()
                          if i == session.id]:
             self.player_index.pop(username, None)
-        # Eject any stragglers to the exit
         ex, ez, elevel = session.spec.exit_coord
         for username in list(session.occupants):
             player = self._resolve(username)
             if player is not None:
+                self._notify_leave(player, session)
                 self._telejump(player, ex, ez, elevel)
         session.occupants.clear()
         logger.info(f"instance destroyed: id={session.id} key={session.key}")
@@ -608,20 +608,20 @@ class InstanceManager:
         self._spawn_session_npcs(session, region, spawned, current_tick)
         self.spawned_npcs[session.id] = spawned
 
-    # ------------------------------------------------------------------
-    # Occupancy internals
-    # ------------------------------------------------------------------
-    def _remove_occupant(self, player, session, current_tick):
-        player_id = self._pid(player)
-        session.remove_occupant(player_id, current_tick)
-        self.player_index.pop(player_id, None)
+    def _notify_leave(self, player, session):
         try:
             self._publish("instance_player_leave", player=player,
                           key=session.key, instance_id=session.id,
                           owner_id=session.owner)
         except Exception:
             logger.exception(f"instance_player_leave handler failed "
-                             f"for {player_id} in {session.key}")
+                             f"for {player.username} in {session.key}")
+
+    def _remove_occupant(self, player, session, current_tick):
+        player_id = self._pid(player)
+        session.remove_occupant(player_id, current_tick)
+        self.player_index.pop(player_id, None)
+        self._notify_leave(player, session)
         if (session.spec.destroy_when_empty and not session.is_server_owned
                 and not session.occupants and session.state != GRACE):
             self.destroy(session)

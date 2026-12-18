@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with liquid adrenaline 27339 and special attack energy costs.**
+**Start with blessed crystal scarab 27335 and timed Prayer restoration.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,36 +23,34 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut timed supply effects
+## Active batch · Tombs of Amascut restoration over time
 
-**First change** · Drink 27339 through 149:0 button 2 in a real raid
-using [FoodTests.enter_toa](tests/test_food.py). Try weapon 1305 at
-125 energy with the production cost handler. The existing
-[special attack test](tests/test_special_attack_architecture.py) supplies
-its own discount. [ConsumablesPlugin](content/consumables/consumables.py)
-writes `adrenaline_until` but no production code reads it. Both paths in
-[try_spec_attack](content/combat/spec_attacks.py) already call
-[adjusted_cost](api/combat/combat_weapon/special_attack_energy.py).
-Use the existing cost event before affordability and payment. Keep
-Energy Transfer and energy regeneration separate.
+**First change** · Use [FoodTests.enter_toa](tests/test_food.py) and
+149:0 button 2 to consume 27335 with drained Prayer. Check 27337 then
+the empty slot. [ConsumablesPlugin](content/consumables/consumables.py)
+sets `scarab_until` to tick + 36 but never restores Prayer. Trace
+OpenRune's `ToaPotionEffect`, `ToaOverTimeEffect` and
+`ToaPotionTimerScript`. Restore 8 immediately and every four ticks for
+eight more pulses, with the final pulse and expiry message at +32.
+Test capped restoration, existing overboosts, refresh without stacking,
+and no additional pulse on the starting tick. Check both doses and
+refusals through [ToA mechanics](content/bosses/toa/toa_mechanics.py).
 
-Compare OpenRune's `ToaLiquidAdrenalineEffect`, `ToaPotionTimerScript`
-and `SpecialAttackEnergyModifier.adjustedCost`. Check the cost units,
-threshold of 10 and rounding up when halving odd costs. Verify 250
-becomes 125 exactly once, insufficient energy preserves ammunition,
-and an ordinary attack after expiry pays full cost. Test refresh,
-the warning 17 ticks before expiry, expiry at 250 ticks, varbit 14361,
-script 1097 and login/logout cleanup. Check death and raid departure
-against the pin before deciding when to clear effects. Keep supply
-eligibility in [ToA mechanics](content/bosses/toa/toa_mechanics.py).
+**Shared lifecycle** · Reuse the existing consumable tick, death,
+instance leave, login and logout hooks. Test room changes, forced
+teardown, and another player remaining in the raid. Verify cache
+struct 4374 and the Prayer timer in [CombatOptionsTests](tests/test_web_combat_options.py).
+Ally Prayer restoration belongs to Tears of Elidinis. Compare
+`restoreAlliesPrayer` and `ToaConsumableGate.allies` separately for
+range, level, membership and ghost handling.
 
-**Related timer checks** · Blessed crystal scarab 27335 writes
-`scarab_until` without a tick consumer. Compare `ToaOverTimeEffect`
-and `ToaConsumableGate.allies` for targeting, intervals, expiry and
-ghost handling. Verify silk dressing and smelling salt cleanup against
-the same session hooks. Check why ToA's logout handler looks up an
-occupant after PlayerLogoutProcess has already removed them before
-changing challenge death or wipe handling.
+**Related supply checks** · Silk dressing 27323/27325 is registered as
+ungated food and heals one per tick. Compare the pin's potion path,
+invocations and immediate 5 HP followed by 19 pulses five ticks apart
+before changing its routing. Verify smelling salt cleanup at the same
+boundaries. Check why ToA's logout handler looks up an occupant after
+PlayerLogoutProcess has already removed them before changing challenge
+death or wipe handling.
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified

@@ -12,7 +12,7 @@ from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK, WEARPOS_RING
 from api.config import refs
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES
 from api.script.script_dsl import on_op_held
-from api.player_output.ui_api import mes
+from api.player_output.ui_api import mes, run_client_script, start_buff_timers
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.stats.stats import (
     STAT_HITPOINTS, STAT_PRAYER, base_level, boost_stat, current_level,
@@ -57,6 +57,9 @@ IMBUED_RINGS_OF_THE_GODS = (13202, 25252, 26764)
 POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
 
+ADRENALINE_DURATION = 250
+ADRENALINE_WARNING_LEAD = 17
+ADRENALINE_BUFF = 4375
 SALT_REAPPLY_INTERVAL = 25
 SALT_STATS = (ATT, STR, DEF, MAG, RNG)
 
@@ -241,6 +244,7 @@ def _update_antifire(session, varbit, remaining):
 
 
 def _reset_potion_timers(session, **_):
+    _clear_adrenaline(session)
     _clear_stamina(session)
     session.antifire_deadlines = dict.fromkeys(ANTIFIRE_COUNTDOWNS, 0)
     for varbit in ANTIFIRE_COUNTDOWNS:
@@ -300,7 +304,23 @@ def _fx_toa_scarab(session, tick):
 
 
 def _fx_toa_adrenaline(session, tick):
-    session.adrenaline_until = tick + 250
+    session.adrenaline_until = tick + ADRENALINE_DURATION
+    session.varps.set_varbit(refs.varbits.toa_midraidloot_energy_active, 1)
+    start_buff_timers(session, tick, ADRENALINE_BUFF, duration=session.adrenaline_until)
+
+
+def _clear_adrenaline(session, **_):
+    active = getattr(session, "adrenaline_until", 0)
+    session.adrenaline_until = 0
+    if getattr(session, "varps", None) is not None:
+        session.varps.set_varbit(refs.varbits.toa_midraidloot_energy_active, 0)
+    if active:
+        run_client_script(session, refs.client_scripts.buff_bar_start, ADRENALINE_BUFF, 0)
+
+
+def _on_instance_leave(player, key, **_):
+    if key == "toa":
+        _clear_adrenaline(player)
 
 
 EFFECTS = {
@@ -378,6 +398,10 @@ class ConsumablesPlugin(PluginScript):
 
         bus.subscribe_unbound("session_engine_login", _reset_potion_timers)
         bus.subscribe_unbound("player_tick", self._tick)
+        bus.subscribe_unbound("special_attack_adjust_cost", self._adjust_special_cost)
+        bus.subscribe_unbound("instance_player_leave", _on_instance_leave)
+        bus.subscribe_unbound("session_logout", _clear_adrenaline)
+        bus.subscribe_unbound("player_death_finish", _clear_adrenaline)
         logger.info(f"consumables: {len(FOODS)} foods, "
                     f"{len(INEDIBLE_FOODS)} inedible, {len(POTIONS)} "
                     f"potion chains; "
@@ -520,6 +544,10 @@ class ConsumablesPlugin(PluginScript):
         if end:
             mes(session, end)
 
+    def _adjust_special_cost(self, event):
+        if getattr(event.player, "adrenaline_until", 0) > self.server.tick:
+            event.divisor = 2
+
     def _tick(self, session=None, tick=0, **_):
         if session is None or getattr(session, "stats", None) is None:
             return
@@ -531,6 +559,14 @@ class ConsumablesPlugin(PluginScript):
         if session.stamina_until and tick >= session.stamina_until:
             _clear_stamina(session)
             mes(session, "Your stamina potion has expired.")
+
+        if session.adrenaline_until:
+            remaining = session.adrenaline_until - tick
+            if remaining <= 0:
+                _clear_adrenaline(session)
+                mes(session, "The effects of the liquid adrenaline have worn off.")
+            elif remaining == ADRENALINE_WARNING_LEAD:
+                mes(session, "The effects of the liquid adrenaline will wear off in 10 seconds.")
 
         salt_until = getattr(session, "salt_until", 0)
         if salt_until and tick >= salt_until:

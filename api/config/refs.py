@@ -1438,6 +1438,7 @@ class varbits:
     toa_client_p7 = 14353
     toa_client_partyslot = 14354
     toa_client_partystatus = 14345
+    toa_midraidloot_energy_active = 14361
     toa_client_primary0 = 14362
     toa_client_primary1 = 14363
     toa_client_primary2 = 14364
