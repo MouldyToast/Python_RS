@@ -33,7 +33,7 @@ TELEPORT_TABLETS = (
     "poh_tablet_kourendteleport", "poh_tablet_fortisteleport",
 )
 
-HOME = SpellTeleport("48_home_teleport", 3221, 3218)
+HOME = SpellTeleport("48_home_teleport", 3221, 3218, landing_radius=1)
 
 TELEPORTS = (
     SpellTeleport("25_varrock_teleport", 3213, 3424, alt=(3165, 3479, 0)),
@@ -60,11 +60,8 @@ STUBS = (
      "Boat teleports need boat-location support before they can be cast."),
     ("67_teleport_me_to_boat",
      "Boat teleports need boat-location support before they can be cast."),
-    ("placeholder_caveorb4dot",                          # Teleport to Target —
-     "You have no target to teleport to."),             # the SAME obj sits in
-)                                                        # all four book enums;
-                                                         # this one stub covers
-                                                         # every book.
+    ("placeholder_caveorb4dot", "You have no target to teleport to."),
+)
 
 
 # ════════════════════════════════════════════════════════════════════

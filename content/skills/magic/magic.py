@@ -3,7 +3,6 @@ __all__ = ["MagicPlugin", "start_spell_timer"]
 import dataclasses
 import logging
 import math
-import random
 from functools import partial
 
 from api.config import refs
@@ -48,8 +47,6 @@ from engine.game.proj_types import (
 from engine.game.teleport import can_teleport, land_teleport
 from engine.game.varbits import epoch_minute
 from engine.interact.interaction_ops import start_player_approach
-from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC
-from engine.routefinder.line_validator import has_line_of_walk
 
 from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
 from content.skills.magic import (
@@ -431,25 +428,13 @@ class MagicPlugin(PluginScript):
             if not player.logged_in or player.combat.dying_ticks >= 0:
                 return
             if destination is not None:
-                x, z = self._tablet_landing(destination)
-                if not land_teleport(player, x, z, destination.level):
+                if not land_teleport(player, destination.x, destination.z, destination.level,
+                                     map_loader=self.server.map_loader, radius=1):
                     _send_player_spotanim(player, -1)
             player.player_info_state.set_sequence(-1)
 
         delay(session, TABLET_STAGE_TICKS)
         queue_action(session, TABLET_STAGE_TICKS, absorb)
-
-    def _tablet_landing(self, tele):
-        loader = self.server.map_loader
-        loader.load_area(tele.x, tele.z, radius=1)
-        squares = [(tele.x + dx, tele.z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
-        random.shuffle(squares)
-        for x, z in squares:
-            if loader.collision.get(x, z, tele.level) & (BLOCK_PLAYERS | BLOCK_WALK | GROUND_DECOR | LOC):
-                continue
-            if has_line_of_walk(loader.collision, tele.level, tele.x, tele.z, x, z, extra_flag=BLOCK_PLAYERS):
-                return x, z
-        return tele.x, tele.z
 
     def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, **_):
         if op == 2 and tele.alt is not None:
@@ -473,9 +458,9 @@ class MagicPlugin(PluginScript):
                 return
         elif not self.runes.can_cast_spell(session, spell):
             return
-        self._launch_teleport(session, *destination, fx, spell.cast_xp)
+        self._launch_teleport(session, destination, fx, radius=tele.landing_radius, cast_xp=spell.cast_xp)
 
-    def _launch_teleport(self, session, x, z, level, fx, cast_xp=0):
+    def _launch_teleport(self, session, destination, fx, *, radius=0, cast_xp=0):
         self._interrupt_for_cast(session)
         session.combat.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
         _play_player_anim(session, session.combat, fx.anim, prio=0)
@@ -483,7 +468,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
-            if not land_teleport(player, x, z, level):
+            if not land_teleport(player, *destination, map_loader=self.server.map_loader, radius=radius):
                 return
             if fx.end_anim is None:
                 player.player_info_state.set_sequence(-1)
@@ -565,7 +550,8 @@ class MagicPlugin(PluginScript):
         if elapsed < HOME_JUMP_OFFSET:
             return
         tele = cast.destination
-        landed = land_teleport(session, tele.x, tele.z, tele.level)
+        landed = land_teleport(session, tele.x, tele.z, tele.level,
+                               map_loader=self.server.map_loader, radius=tele.landing_radius)
         if landed:
             session.varps.set_varp(refs.varps.aide_tele_timer, epoch_minute())
         self._end_home_teleport(session, landed=landed)
@@ -1064,7 +1050,7 @@ class MagicPlugin(PluginScript):
         if not accepted or not self._can_cast(session, 1) or not can_teleport(session):
             return
         x, z, level, _ = pending
-        self._launch_teleport(session, x, z, level, standard_defs.FX)
+        self._launch_teleport(session, (x, z, level), standard_defs.FX)
 
     def _op_obelisk(self, session, info, spell, orb, product_id):
         """loc_u on an obelisk — fires ON ARRIVAL via the OPLOCT

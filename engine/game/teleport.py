@@ -1,10 +1,13 @@
 import enum
+import random
 
 from api.player_output.output import _play_player_anim, _send_player_spotanim, clear_map_flag
 from api.player_output.ui_api import mes
 from engine.game import player_queue
 from engine.game.movement import telejump
 from engine.interact.interaction_state import cancel_interaction_action
+from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_TILE
+from engine.routefinder.line_validator import has_line_of_walk
 
 
 class TeleportType(enum.IntEnum):
@@ -39,9 +42,26 @@ def can_teleport(session, tele_type=TeleportType.STANDARD, *, still_valid=None):
     return still_valid is None or still_valid()
 
 
-def land_teleport(session, x, z, level, tele_type=TeleportType.STANDARD, *, still_valid=None):
+def _landing_square(map_loader, x, z, level, radius):
+    map_loader.load_area(x, z, radius=radius)
+    collision = map_loader.collision
+    offsets = range(-radius, radius + 1)
+    squares = [(x + dx, z + dz) for dx in offsets for dz in offsets]
+    random.shuffle(squares)
+    for dest_x, dest_z in squares:
+        if collision.get(dest_x, dest_z, level) & (BLOCK_PLAYERS | BLOCK_TILE):
+            continue
+        if has_line_of_walk(collision, level, x, z, dest_x, dest_z, extra_flag=BLOCK_PLAYERS):
+            return dest_x, dest_z
+    return x, z
+
+
+def land_teleport(session, x, z, level, tele_type=TeleportType.STANDARD, *,
+                  still_valid=None, map_loader=None, radius=0):
     if not can_teleport(session, tele_type, still_valid=still_valid):
         return False
+    if radius:
+        x, z = _landing_square(map_loader, x, z, level, radius)
     telejump(session, x, z, level)
     return True
 

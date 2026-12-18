@@ -20,6 +20,7 @@ class SpellTeleport:
     alt: Optional[Tuple[int, int, int]] = None
     consume_sym: Optional[str] = None
     consume_msg: Optional[str] = None
+    landing_radius: int = 2
 
 
 @dataclass(frozen=True)

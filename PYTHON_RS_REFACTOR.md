@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with landing-square selection for spellbook teleports.**
+**Start with secondary spellbook clicks for Varrock, Camelot and Watchtower.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,37 +23,39 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Spellbook teleport landing squares
+## Active batch · Secondary spellbook teleport operations
 
-**Reproduce through a spellbook click.** In
-[Magic discovery](tests/test_magic_content_discovery.py), use the setup
-from `test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival`.
-Give the player and server map loader the same `CollisionFlagMap`. Set
-`BLOCK_PLAYERS` at (3213, 3424, 0) and leave (3214, 3424, 0) open.
-Cast component 26 on interface 218 and advance four ticks. The spell
-lands on the blocked centre even with a reachable neighbour.
+**Reproduce through both inputs.** Use `InterfacePackets.check_static_cast`
+in [protocol interfaces](tests/test_protocol_interfaces.py). Mount 218
+under 161:82 and register the Magic handlers. Relay `widget_action` for
+children 26, 37 and 50 with slot −1 and ops 1, 2, 3 and 10. Only op 1
+reaches `native.if_buttonx`. The test currently expects op 2 to fail
+even for Varrock.
 
-Trace [MagicPlugin](content/skills/magic/magic.py) from `_cast_teleport`
-through `_launch_teleport` to [land_teleport](engine/game/teleport.py).
-Compare the pin's `SpellTeleportScript.processQueuedTeleport`,
-`processHomeTeleport`, `landingSquare` and `ProtectedAccess.mapFindSquareLineOfWalk`.
-Generalise the existing `_tablet_landing` in place for the Magic callers.
-Keep the selected centre, plane and radius distinct. Load the relevant
-collision area at arrival, check player and walk blocking and use the
-existing line-of-walk validator. Keep one square selector.
+Use [Magic discovery](tests/test_magic_content_discovery.py) to send
+the equivalent native clicks with the correct book, level and runes.
+Op 2 reaches the Grand Exchange, Seers' Village or Yanille. Op 3 does
+nothing even when the client presents it as Cast. Verify the dynamic
+menu with varbits 4585, 4560 and 4548 respectively. Check the complete
+revision-243 `magic_spellbook.if3`, CS2 2615 and its redraw caller.
 
-**Done when** a paid cast can reach the only open tile within the pinned
-radius, avoids wall-separated tiles and falls back to the centre when
-there is no valid candidate. Verify the default radius of two, Lumbridge
-Home and tablet radius of one, and exact Edgeville and Arceuus Home
-destinations. Check other books against the pin before changing them.
-Keep existing coordinates, payment, XP, denial and interruption timing.
-Test a changed collision map during the wait and a raised destination.
-Preserve Teleother's exact landing through the shared launcher unless
-its own reference establishes a different rule. Keep non-Magic jumps
-separate. Cover [tablet and spell inputs](tests/test_magic_content_discovery.py),
-[teleport regressions](tests/test_teleport.py) and
-[browser inventory](tests/test_web_welcome_login.py).
+Start with [MagicPlugin](content/skills/magic/magic.py) and the existing
+[spell definitions](content/skills/magic/standard_defs.py). Compare
+`SpellTeleportScript.castSpellTeleport` and `SpellTeleport.option`
+at the pin. Keep one owner for the supported cast options. Trace
+`WidgetActionRouter` through [relay_input](net/browser_server.py) and
+[BrowserWidgetActions](net/browser_widget_actions.py) before changing
+the shared browser check. Keep the mounted interface, registered
+handler, slot and sub-operation checks. Never enable secondary clicks
+for every spell simply because its primary action exists.
+
+**Done when** valid town and alternate clicks reach the same Magic
+handler on both transports. Verify selected centre, level, payment,
+XP, delay and collision at arrival. Check hidden, unmounted and
+unrelated actions. Configure (op 10) must never cast or consume
+runes. Check other teleport options separately against the pin and
+cache. Preserve existing diary and quest policy. Keep browser entity
+targeting and new unlock systems separate.
 
 Diary-dependent alternate tablet destinations and toggles remain
 deferred. The pin lacks those unlocks. Keep the Varrock diary refusal

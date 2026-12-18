@@ -56,7 +56,9 @@ from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
 from engine.game.multiway_areas import init_multiway_areas
 from engine.game.npc_world import Npc, NpcWorld, npc_effective_level
-from engine.routefinder.collision_flags import BLOCK_PLAYERS, WALL_EAST_PROJ_BLOCKER
+from engine.routefinder.collision_flags import (
+    BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC, WALL_EAST, WALL_EAST_PROJ_BLOCKER, WALL_WEST,
+)
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.route_finding import find_route
 from engine.game.player_queue import delay, is_delayed, process_queues
@@ -96,7 +98,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         manager = SpellAttackManager(self.runes, self.equipment, npc_combat, max_hit=max_hit,
                                      accuracy=Mock(roll_spell_accuracy=lambda *_: True))
         self.server = SimpleNamespace(
-            ground_objs=GroundObjRegistry(),
+            ground_objs=GroundObjRegistry(), map_loader=Mock(collision=CollisionFlagMap()),
             tick=100, _players={}, dumps_loader=self.dumps, entity_defs=self.defs, magic_spell_registry=self.spells,
             magic_rune_manager=self.runes, spell_attack_manager=manager, spell_attack_registry=attacks,
             spell_attack_repo=SpellAttackRepository(attacks),
@@ -1094,6 +1096,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.tick(target)
                 self.assertEqual((target.cur_x, target.cur_z), original)
                 self.tick(target)
+                self.server.map_loader.load_area.assert_not_called()
                 self.assertEqual((target.cur_x, target.cur_z), (x, z) if answer == "accept" else original)
                 self.assertEqual(list(_get_inv(target)), target_inv)
                 self.assertEqual(target.stats[STAT_MAGIC][1], xp_for_level(79) * 100)
@@ -1193,7 +1196,6 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
 
     def enable_held_input(self):
-        self.server.map_loader = Mock(collision=CollisionFlagMap())
         self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={})
         self.server.combat_system.equip_ctx.server = self.server
         self.server.combat_system.equip_ctx.equipment = self.equipment
@@ -1253,6 +1255,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         for _ in range(4):
             self.tick(player)
         self.assertEqual((player.cur_x, player.cur_z), (3214, 3424))
+        self.server.map_loader.load_area.assert_called_once_with(3213, 3424, radius=1)
         self.assertEqual(_get_inv(player)[2:4], [None, (8007, 5)])
 
     def test_tablet_logout_preserves_payment_and_clears_busy_on_login(self):
@@ -1330,6 +1333,83 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.assertEqual(list(inv), snapshot)
                     self.assertEqual((player.cur_x, player.cur_z), start)
 
+    def test_paid_teleport_checks_current_collision_after_the_wait(self):
+        for obstacle in (BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC):
+            with self.subTest(obstacle=obstacle):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                _get_inv(player)[:4] = [(563, 1), (556, 3), (554, 1), None]
+                collision = self.server.map_loader.collision = player._collision_ref = CollisionFlagMap()
+                for x, z in product(range(3211, 3216), range(3422, 3427)):
+                    collision.set(x, z, 0, obstacle)
+                collision.set(3213, 3424, 0, 0)
+                self.server.map_loader.load_area.reset_mock()
+                self.cast(player, 26)
+                for _ in range(3):
+                    self.tick(player)
+                self.server.map_loader.load_area.assert_not_called()
+                collision.set(3213, 3424, 0, obstacle)
+                collision.set(3214, 3424, 0, 0)
+                collision.set(3212, 3424, 0, WALL_EAST)
+                start_x, start_z = player.cur_x, player.cur_z
+                self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z), (3214, 3424))
+                self.server.map_loader.load_area.assert_called_once_with(3213, 3424, radius=2)
+                self.assertEqual(player.player_info_state.pending_teleport, (True, 3214 - start_x, 3424 - start_z, 0))
+                self.assertEqual(player.player_info_state.pending_temp_move_speed, 127)
+
+    def test_teleport_landing_radius_and_plane_follow_the_selected_spell(self):
+        cases = (
+            (0, 26, 2, (3165, 3479, 0), 4, 2),
+            (0, 50, 1, (2549, 3114, 2), 4, 2),
+            (0, 50, 2, (2584, 3097, 0), 4, 2),
+            (1, 100, 1, (3097, 9881, 0), 5, 2),
+            (2, 116, 1, (2113, 3915, 0), 4, 0),
+            (3, 159, 1, (3109, 3351, 0), 4, 2),
+            (0, 6, 1, (3221, 3218, 0), 16, 1),
+            (1, 108, 1, (3087, 3504, 0), 16, 0),
+            (2, 109, 1, (2113, 3915, 0), 16, 0),
+            (3, 153, 1, (1700, 3882, 0), 16, 0),
+        )
+        for book, child, op, (x, z, plane), ticks, radius in cases:
+            with self.subTest(book=book, child=child, op=op):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, book)
+                spell = self.spells.get_by_component(218 << 16 | child)
+                for slot, req in enumerate(spell.obj_reqs):
+                    _get_inv(player)[slot] = (req.obj, req.count)
+                loader = self.server.map_loader
+                loader.load_area.reset_mock()
+                loader.collision = player._collision_ref = CollisionFlagMap()
+                for dx, dz in product(range(-3, 4), repeat=2):
+                    loader.collision.set(x + dx, z + dz, plane, 0)
+                self.cast(player, child, op=op)
+                start = player.cur_x, player.cur_z
+                for _ in range(ticks - 1):
+                    self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z), start)
+                with patch("random.shuffle", lambda tiles: tiles.sort(reverse=True)):
+                    self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x + radius, z + radius, plane))
+                if radius:
+                    loader.load_area.assert_called_once_with(x, z, radius=radius)
+                else:
+                    loader.load_area.assert_not_called()
+
+    def test_teleport_falls_back_to_centre_if_the_only_exit_is_walled(self):
+        player = self.mark_player()
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        _get_inv(player)[:4] = [(563, 1), (556, 3), (554, 1), None]
+        collision = self.server.map_loader.collision
+        for x, z in product(range(3211, 3216), range(3422, 3427)):
+            collision.set(x, z, 0, BLOCK_WALK)
+        collision.set(3214, 3424, 0, WALL_WEST)
+        collision.set(3215, 3424, 0, 0)
+        self.cast(player, 26)
+        for _ in range(4):
+            self.tick(player)
+        self.assertEqual((player.cur_x, player.cur_z), (3213, 3424))
+
     def test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival(self):
         for outcome in ("success", "blocked", "death", "logout", "alternate"):
             with self.subTest(outcome=outcome):
@@ -1339,6 +1419,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 inv[:4] = [(563, 1), (556, 3), (554, 1), None]
                 start = player.cur_x, player.cur_z
                 xp = player.stats[STAT_MAGIC][1]
+                self.server.map_loader.load_area.reset_mock()
                 self.cast(player, 26, op=2 if outcome == "alternate" else 1)
                 self.send_input(player, *encode_game_click(MoveGameClick(player.cur_x + 1, player.cur_z, 0)))
                 self.assertEqual(inv[:3], [None, None, None])
@@ -1354,6 +1435,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
                     self.tick(player)
                 landed = outcome in ("success", "alternate")
+                self.assertEqual(self.server.map_loader.load_area.called, landed)
                 destination = (3165, 3479) if outcome == "alternate" else (3213, 3424)
                 self.assertEqual((player.cur_x, player.cur_z), destination if landed else start)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3500 if landed else xp)

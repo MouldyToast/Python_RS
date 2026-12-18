@@ -7,26 +7,23 @@ __all__ = ["FX", "HOME", "STUBS", "TELEPORTS"]
 
 FX = BookFx(anim=3865, spotanim=1296, spotanim_height=0, jump_delay=4)
 
-# Arceuus Home Teleport — no runes, 0 xp, 5-stage choreography.
-HOME = SpellTeleport("deadman_level99_lamp", 1700, 3882)
+HOME = SpellTeleport("deadman_level99_lamp", 1700, 3882, landing_radius=0)
 
 TELEPORTS = (
-    SpellTeleport("br_mithril_platebody", 1632, 3837),    # Arceuus Library  6
-    SpellTeleport("br_mithril_platelegs", 3109, 3351),    # Draynor Manor   17
-    SpellTeleport("23_teleport_battlefront", 1347, 3740),  # Battlefront    23
-    SpellTeleport("br_greendhide_body", 2979, 3510),      # Mind Altar      28
-    SpellTeleport("poh_guide_guildtrophy", 3221, 3218),   # Respawn         34
-    SpellTeleport("br_greendhide_chaps", 3433, 3459),     # Salve Graveyard 40
-    SpellTeleport("br_moonclan_body", 3548, 3529),        # Fenkenstrain's  48
-    SpellTeleport("br_moonclan_legs", 2500, 3290),        # West Ardougne   61
-    SpellTeleport("br_xeric_body", 3797, 2866),           # Harmony Island  65
-    SpellTeleport("br_xeric_legs", 2981, 3762),           # Cemetery        71
-    SpellTeleport("br_air_staff", 3564, 3315),            # Barrows         83
-    SpellTeleport("br_dragon_helm", 2771, 9102),          # Ape Atoll dung. 90
+    SpellTeleport("br_mithril_platebody", 1632, 3837),   # Arceuus Library
+    SpellTeleport("br_mithril_platelegs", 3109, 3351),   # Draynor Manor
+    SpellTeleport("23_teleport_battlefront", 1347, 3740),
+    SpellTeleport("br_greendhide_body", 2979, 3510),     # Mind Altar
+    SpellTeleport("poh_guide_guildtrophy", 3221, 3218),  # Respawn
+    SpellTeleport("br_greendhide_chaps", 3433, 3459),    # Salve Graveyard
+    SpellTeleport("br_moonclan_body", 3548, 3529),       # Fenkenstrain's Castle
+    SpellTeleport("br_moonclan_legs", 2500, 3290),       # West Ardougne
+    SpellTeleport("br_xeric_body", 3797, 2866),          # Harmony Island
+    SpellTeleport("br_xeric_legs", 2981, 3762),          # Cemetery
+    SpellTeleport("br_air_staff", 3564, 3315),           # Barrows
+    SpellTeleport("br_dragon_helm", 2771, 9102),         # Ape Atoll dungeon
 )
 
-# Teleport to Target (placeholder_caveorb4dot) is the SAME obj in all
-# four book enums — its stub is registered once, from standard_defs.
 STUBS = (
     ("arceuus_minigame_teleport",
      "Minigame teleports aren't implemented on this server yet."),

@@ -33,24 +33,19 @@ __all__ = [
 
 FX = BookFx(anim=1816, spotanim=747, spotanim_height=110, jump_delay=4)
 
-# Lunar Home Teleport — no runes, 0 xp, 5-stage choreography.
-HOME = SpellTeleport("01_lunar_home_tele", 2113, 3915)
+HOME = SpellTeleport("01_lunar_home_tele", 2113, 3915, landing_radius=0)
 
-# Destination coordinates from Skretzo/shortest-path, teleportation_spells.tsv.
 TELEPORTS = (
-    SpellTeleport("69_tele_moonclan", 2113, 3915),
-    SpellTeleport("71_tele_zmialtar", 2468, 3246),        # Ourania
-    SpellTeleport("72_tele_waterbirth", 2546, 3755),
-    SpellTeleport("75_tele_barb_outpost", 2543, 3569),
-    SpellTeleport("78_tele_port_khazard", 2636, 3167),
-    SpellTeleport("85_tele_fish_guild", 2613, 3391),
-    SpellTeleport("87_tele_catherby", 2801, 3449),
-    SpellTeleport("89_tele_ghorrock", 2975, 3938),        # Ice Plateau
-                                                          # (deep wildy)
+    SpellTeleport("69_tele_moonclan", 2113, 3915, landing_radius=0),
+    SpellTeleport("71_tele_zmialtar", 2468, 3246, landing_radius=0),
+    SpellTeleport("72_tele_waterbirth", 2546, 3755, landing_radius=0),
+    SpellTeleport("75_tele_barb_outpost", 2543, 3569, landing_radius=0),
+    SpellTeleport("78_tele_port_khazard", 2636, 3167, landing_radius=0),
+    SpellTeleport("85_tele_fish_guild", 2613, 3391, landing_radius=0),
+    SpellTeleport("87_tele_catherby", 2801, 3449, landing_radius=0),
+    SpellTeleport("89_tele_ghorrock", 2975, 3938, landing_radius=0),
 )
 
-# Tele Group casts need the target-accept prompt (OPPLAYERT sitting) —
-# stubbed with a clean message until then.
 _GROUP_MSG = ("Group teleports need the target-accept prompt before "
               "they can be cast.")
 
@@ -65,8 +60,6 @@ STUBS = (
     ("lunar_minigame_teleport",
      "Minigame teleports aren't implemented on this server yet."),
 )
-# Teleport to Target (placeholder_caveorb4dot) is the SAME obj in all
-# four book enums — its stub is registered once, from standard_defs.
 
 
 # ── Bake Pie ──────────────────────────────────────────────────────
