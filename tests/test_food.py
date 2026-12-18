@@ -18,6 +18,7 @@ from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typel
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.instances.instance_manager import InstanceManager
 from api.instances.instance_region import InstanceRegionManager
+from api.npc.npc_info import NpcInfoState
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
@@ -34,7 +35,7 @@ from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
-from engine.game.npc_world import Npc
+from engine.game.npc_world import Npc, NpcWorld
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
@@ -58,6 +59,7 @@ class FoodTests(unittest.TestCase):
         self.store = VarbitStore()
         self.store.defs.update({
             25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
+            4103: (375, 0, 0), 4111: (83, 7, 7),
             14344: (3587, 2, 11), 14361: (3590, 1, 1),
             6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
@@ -1394,13 +1396,10 @@ class FoodTests(unittest.TestCase):
 
     def test_raid_effects_clear_on_death(self):
         self.activate_raid_effects()
-        self.server.combat_system.server = self.server
         apply_typeless_hit(self.player, self.player.hp)
-        for tick in range(110, 116):
-            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
-            if tick == 111:
-                self.assertEqual(self.player.hp, 0)
-            CombatSystem.process_tick(self.server.combat_system, self.player, tick)
+        self.advance_death(2)
+        self.assertEqual(self.player.hp, 0)
+        self.advance_death(5)
         self.assert_raid_effects_cleared()
 
     def test_raid_effects_clear_when_the_player_leaves(self):
@@ -1482,6 +1481,252 @@ class FoodTests(unittest.TestCase):
         toa_mechanics.start_room(room, raid, self.server.tick, "Test of Strength")
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3680, 5280)
         return instance, room, member
+
+    def advance_death(self, ticks):
+        combat = self.server.combat_system
+        combat.server = self.server
+        for _ in range(ticks):
+            self.server.tick += 1
+            self.manager.tick_reclaim(self.server.tick)
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=self.server.tick)
+            CombatSystem.process_tick(combat, self.player, self.server.tick)
+
+    def start_zebak(self):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        self.toa._go_to_room(instance, "zebak")
+        raid = instance.toa_raid
+        room = raid.get_or_create_room("zebak")
+        toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
+        for player in (self.player, member):
+            player.npc_info_state = NpcInfoState()
+            player.cur_x, player.cur_z = instance.region.to_instance(3934, 5408)
+        self.server.npc_world = NpcWorld()
+
+        def spawn(type_id, x, z):
+            npc = Npc(len(self.manager.npcs_for_instance(instance.id)) + 1, type_id, None, x, z, 0)
+            npc.hp = npc.max_hp = 100
+            return npc
+
+        self.manager.npc_spawn_one = spawn
+        self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
+        self.player.cur_x, self.player.cur_z = member.cur_x, member.cur_z
+        return instance, raid.game_state["zebak"], member
+
+    def test_zebak_acid_lands_after_one_tick_and_kills_through_combat(self):
+        instance, hazards, member = self.start_zebak()
+        player = self.player
+        hazards["acid_tiles"].append((player.cur_x, player.cur_z))
+        player.hp = 5
+        player.combat.poison_immune_until = 200
+        instance.toa_raid.get_player("member").is_ghost = True
+        self.advance_death(2)
+        self.assertEqual(player.hp, 5)
+        self.advance_death(1)
+        self.assertEqual(player.player_info_state.pending_hitsplats, [(65, 5, 0)])
+        self.assertEqual(player.combat.dying_ticks, 1)
+        self.assertEqual(member.hp, 20)
+        self.advance_death(6)
+        self.assertTrue(instance.toa_raid.get_player("tester").is_ghost)
+        self.assertEqual(instance.toa_raid.total_deaths, 1)
+
+    def test_zebak_wave_hits_stacked_players_before_moving(self):
+        instance, hazards, member = self.start_zebak()
+        wave = self.manager.spawn_in_instance(instance, 11738, 3934, 5408)
+        hazards["wave_indices"].append(wave.index)
+        self.advance_death(3)
+        for player in (self.player, member):
+            self.assertIn(player.hp, range(10, 15))
+            self.assertEqual(len(player.player_info_state.pending_hitsplats), 1)
+        self.assertEqual(wave.cur_z, self.player.cur_z - 2)
+        self.assertIn(wave.index, hazards["wave_indices"])
+
+    def test_zebak_roar_shelters_only_the_strip_east_of_a_boulder(self):
+        instance, hazards, member = self.start_zebak()
+        member.cur_z += 1
+        boulder = self.manager.spawn_in_instance(instance, 11737, 3931, 5408)
+        hazards["boulder_indices"].append(boulder.index)
+        hazards.update(special_active=True, special_kind=0, special_tick=-11)
+        member.hp = 60
+        self.advance_death(3)
+        self.assertEqual(self.player.hp, 20)
+        self.assertIn(member.hp, range(30, 41))
+
+    def test_zebak_hit_is_cancelled_on_exit(self):
+        instance, hazards, member = self.start_zebak()
+        hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
+        self.advance_death(2)
+        self.toa.default_leave_flow(self.player)
+        self.advance_death(1)
+        self.assertEqual(self.player.hp, 20)
+        self.assertEqual(self.player.varps.get_varp(102), 0)
+        self.assertEqual(member.varps.get_varp(102), 9)
+
+    def test_zebak_retry_clears_old_hazards_and_stops_old_callbacks(self):
+        instance, hazards, member = self.start_zebak()
+        self.toa.default_leave_flow(member)
+        raid = instance.toa_raid
+        room = raid.room_states["zebak"]
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(7)
+        hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
+        self.manager.schedule(3, lambda: self.toa._spawn_waves(instance, hazards))
+        with patch("engine.game.loc_world._zone_queue") as queue:
+            self.advance_death(2)
+            queue.queue_loc_del.assert_called_once()
+        self.assertNotIn("zebak", raid.game_state)
+        self.assertFalse(self.manager.npcs_for_instance(instance.id))
+        toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
+        self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
+        self.advance_death(2)
+        self.assertEqual(len(self.manager.npcs_for_instance(instance.id)), 2)
+        self.assertFalse(raid.game_state["zebak"]["acid_tiles"])
+        self.assertEqual(raid.team_deaths, 1)
+
+    def test_scabaras_death_uses_room_entry_spread(self):
+        instance = self.enter_toa()
+        self.toa._go_to_room(instance, "scabaras")
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(7)
+        x, z = instance.region.to_source(self.player.cur_x, self.player.cur_z)
+        self.assertEqual(x, 3523)
+        self.assertIn(z, range(5279, 5282))
+
+    def test_het_death_restores_and_ghosts_before_the_wipe_check(self):
+        instance, room, member = self.start_het("Hardcore Run")
+        raid = instance.toa_raid
+        player = self.player
+        member.cur_x, member.cur_z = player.cur_x, player.cur_z
+        state = raid.get_player("tester")
+        state.points = 6000
+        player.stats[STAT_PRAYER] = [2, xp_for_level(50) * 100]
+        player.stats[STAT_SAILING] = [70, xp_for_level(50) * 100]
+        self.inv[3] = (27343, 1)
+        self.click((3, 27343))
+        player.varps.set_varp(83, 1)
+        player.varps.set_varp(301, 1)
+        player.player_info_state.overhead_icon = 1
+        apply_typeless_hit(player, player.hp)
+        self.advance_death(6)
+        self.assertEqual((player.hp, raid.total_deaths), (0, 0))
+        self.advance_death(1)
+        self.assertEqual((player.hp, player.combat.dying_ticks), (60, -1))
+        self.assertEqual(player.varps.get_varp(4517), 1)
+        self.assertEqual((player.regen_clock, player.boost_restore_clock, player.spec_regen_clock), (100, 100, 50))
+        self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+        self.assertEqual((state.individual_deaths, raid.total_deaths, state.points), (1, 1, 4800))
+        self.assertTrue(state.is_ghost)
+        self.assertEqual(player.salt_until, 0)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 1)
+        self.assertEqual(player.stats[STAT_PRAYER][0], 50)
+        self.assertEqual(player.stats[STAT_SAILING][0], 50)
+        self.assertEqual(player.varps.get_varp(83), 0)
+        self.assertEqual(player.varps.get_varp(301), 0)
+        self.assertIsNone(player.player_info_state.overhead_icon)
+        x, z = instance.region.to_source(player.cur_x, player.cur_z)
+        self.assertEqual(x, 3698)
+        self.assertIn(z, range(5279, 5282))
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertNotIn(social_codecs.game_message("Oh dear, you are dead!"), packets)
+        self.assertIn(social_codecs.game_message("You will respawn when your party completes the challenge."), packets)
+        member.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+            "<col=ff0000>tester</col> has died. Total deaths: <col=ff0000>1</col>."), context="INSTANCE_MES")
+        self.advance_death(2)
+        self.assertEqual((raid.team_deaths, room.stage), (0, toa_scaling.EncounterStage.STARTED))
+
+    def test_solo_het_death_retries_after_two_ticks(self):
+        instance, room, member = self.start_het()
+        self.toa.default_leave_flow(member)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(8)
+        raid = instance.toa_raid
+        self.assertTrue(raid.get_player("tester").is_ghost)
+        self.assertEqual(raid.team_deaths, 0)
+        self.advance_death(1)
+        self.assertFalse(raid.get_player("tester").is_ghost)
+        self.assertEqual(raid.team_deaths, 1)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+
+    def test_hardcore_death_exhausts_attempt_and_ejects_party(self):
+        instance, room, member = self.start_het("Hardcore Run")
+        instance.toa_raid.get_player("member").is_ghost = True
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(9)
+        self.assertTrue(instance.toa_raid.tombs_failure)
+        for player in (self.player, member):
+            self.assertIsNone(self.manager.session_for_player(player))
+            self.assertEqual((player.cur_x, player.cur_z, player.cur_level), instance.spec.exit_coord)
+
+    def test_death_in_main_hall_uses_entry_without_ghosting(self):
+        instance = self.enter_toa()
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(9)
+        x, z = instance.region.to_source(self.player.cur_x, self.player.cur_z)
+        self.assertIn(x, range(3550, 3553))
+        self.assertEqual(z, 5161)
+        self.assertFalse(instance.toa_raid.get_player("tester").is_ghost)
+        self.assertEqual(instance.toa_raid.total_deaths, 1)
+
+    def test_room_completed_during_death_uses_challenge_spawn(self):
+        instance, room, member = self.start_het()
+        apply_typeless_hit(self.player, self.player.hp)
+        room.stage = toa_scaling.EncounterStage.COMPLETED
+        self.advance_death(9)
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3667, 5280))
+        self.assertFalse(instance.toa_raid.get_player("tester").is_ghost)
+
+    def test_teardown_during_death_keeps_exit_location(self):
+        instance, room, member = self.start_het()
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(2)
+        self.manager.destroy(instance)
+        self.advance_death(7)
+        self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), instance.spec.exit_coord)
+        self.assertEqual(self.player.hp, self.player.max_hp)
+        self.assertEqual(instance.toa_raid.total_deaths, 0)
+
+    def test_room_change_during_death_does_not_teleport_back(self):
+        instance, room, member = self.start_het()
+        apply_typeless_hit(self.player, self.player.hp)
+        self.toa._go_to_room(instance, "nexus")
+        destination = self.player.cur_x, self.player.cur_z
+        self.advance_death(9)
+        self.assertEqual((self.player.cur_x, self.player.cur_z), destination)
+        self.assertEqual(self.player.hp, self.player.max_hp)
+        self.assertEqual(instance.toa_raid.total_deaths, 0)
+
+    def test_wipe_does_not_follow_room_swap(self):
+        instance, room, member = self.start_het()
+        self.toa.default_leave_flow(member)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(7)
+        self.toa._go_to_room(instance, "nexus")
+        self.advance_death(2)
+        self.assertEqual(instance.toa_raid.team_deaths, 0)
+
+    def test_resolved_death_then_logout_cannot_double_count_or_repeat_wipe(self):
+        instance, room, member = self.start_het()
+        raid = instance.toa_raid
+        raid.get_player("member").is_ghost = True
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(7)
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.tick_reclaim(109)
+        self.assertEqual((raid.total_deaths, raid.team_deaths), (1, 1))
+        self.assertNotIn("tester", raid.player_states)
+        self.assertFalse(raid.get_player("member").is_ghost)
+
+    def test_logout_during_death_only_counts_challenge_logout(self):
+        instance, room, member = self.start_het()
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(2)
+        logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.manager.tick_reclaim(110)
+        self.assertEqual(instance.toa_raid.total_deaths, 1)
+        self.assertNotIn("tester", instance.toa_raid.player_states)
+        self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), instance.spec.exit_coord)
 
     def test_challenge_logout_counts_once_before_save_and_keeps_member_in_room(self):
         instance, room, member = self.start_het()

@@ -98,19 +98,6 @@ def inside_challenge_area(room_key, x, z, level=0):
     return True
 
 
-# ======================================================================
-# 3. Challenge spawn locations + randomization
-# ======================================================================
-#
-# challengeSpawnLocation: where the teleport crystal places the
-# player, and the base coord for death-respawn teleportation.
-#
-# NOT the same as ROOMS.enter (which is the build-area anchor for
-# the instance system).  These are gameplay spawn coords.
-#
-# Source: EncounterType.java constructor args (challengeSpawnLocation,
-#         xRandomize, yRandomize).
-
 CHALLENGE_SPAWNS = {
     "crondis":  (3943, 5280, 0),
     "zebak":    (3941, 5408, 0),
@@ -125,87 +112,25 @@ CHALLENGE_SPAWNS = {
     "tomb":     (3680, 5170, 0),
 }
 
-# Spawn tile randomization — death respawn adds random offset.
-# (max_dx, max_dz): actual offset is random(0, max_d*).
-# Source: EncounterType constructor (xRandomize, yRandomize).
-SPAWN_RANDOMIZATION = {
-    "crondis":  (0, 2),
-    "zebak":    (0, 2),
-    "scabaras": (0, 2),
-    "kephri":   (0, 2),
-    "het":      (0, 2),
-    "akkha":    (0, 2),
-    "apmeken":  (0, 2),
-    "baba":     (0, 2),
-    "wardens1": (2, 0),
-    "wardens2": (2, 0),
-    "nexus":    (2, 0),
-}
-
-# General entry spawn randomization — where the nexus door drops you.
-# Uses the same EncounterType (xRandomize, yRandomize) but off the
-# entry spawnTile, not challengeSpawnLocation.
-# Source: EncounterType.getRandomizedSpawnTile().
 ENTRY_SPAWNS = {
-    "nexus":    (3550, 5161, 0),
-    "crondis":  (3954, 5279, 0),
-    "zebak":    (3958, 5407, 0),
-    "scabaras": (3522, 5279, 0),
-    "kephri":   (3535, 5408, 0),
-    "het":      (3698, 5279, 0),
-    "akkha":    (3698, 5406, 1),
-    "apmeken":  (3792, 5279, 0),
-    "baba":     (3790, 5407, 0),
-    "wardens1": (3807, 5176, 1),
-    "wardens2": (3935, 5168, 1),
-    "tomb":     (3680, 5170, 0),
+    "nexus":    (3550, 5161, 0, 2, 0),
+    "crondis":  (3954, 5279, 0, 0, 2),
+    "zebak":    (3958, 5407, 0, 0, 2),
+    "scabaras": (3523, 5279, 0, 0, 2),
+    "kephri":   (3535, 5408, 0, 0, 2),
+    "het":      (3698, 5279, 0, 0, 2),
+    "akkha":    (3698, 5406, 1, 0, 2),
+    "apmeken":  (3792, 5279, 0, 0, 2),
+    "baba":     (3790, 5407, 0, 0, 2),
+    "wardens1": (3807, 5176, 1, 2, 0),
+    "wardens2": (3935, 5168, 1, 2, 0),
+    "tomb":     (3680, 5170, 0, 0, 0),
 }
-
-ENTRY_RANDOMIZATION = {
-    "nexus":    (2, 0),
-    "crondis":  (0, 2),
-    "zebak":    (0, 2),
-    "scabaras": (0, 2),
-    "kephri":   (0, 2),
-    "het":      (0, 2),
-    "akkha":    (0, 2),
-    "apmeken":  (0, 2),
-    "baba":     (0, 2),
-    "wardens1": (2, 0),
-    "wardens2": (2, 0),
-    "tomb":     (0, 0),
-}
-
-
-def randomized_spawn(room_key):
-    """Death-respawn location: challengeSpawn + random offset.
-
-    Returns (x, z, level).
-    Source: TOARaidArea.sendDeath() → getRandomizedSpawnTile().
-    """
-    base = CHALLENGE_SPAWNS.get(room_key)
-    if base is None:
-        return None
-    dx_max, dz_max = SPAWN_RANDOMIZATION.get(room_key, (0, 0))
-    dx = random.randint(0, dx_max) if dx_max > 0 else 0
-    dz = random.randint(0, dz_max) if dz_max > 0 else 0
-    return (base[0] + dx, base[1] + dz, base[2])
 
 
 def randomized_entry(room_key):
-    """Room-entry location: entrySpawn + random offset.
-
-    Where the nexus door / room transition places the player.
-    Returns (x, z, level).
-    Source: EncounterType.getRandomizedSpawnTile().
-    """
-    base = ENTRY_SPAWNS.get(room_key)
-    if base is None:
-        return None
-    dx_max, dz_max = ENTRY_RANDOMIZATION.get(room_key, (0, 0))
-    dx = random.randint(0, dx_max) if dx_max > 0 else 0
-    dz = random.randint(0, dz_max) if dz_max > 0 else 0
-    return (base[0] + dx, base[1] + dz, base[2])
+    x, z, level, spread_x, spread_z = ENTRY_SPAWNS[room_key]
+    return x + random.randint(0, spread_x), z + random.randint(0, spread_z), level
 
 
 # Outside location — where the player goes on logout/failure/leave.

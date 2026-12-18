@@ -19,7 +19,7 @@ from content.bosses.toa.toa_scaling import (
     # Formulas
     death_point_penalty, compute_completion, format_time,
     get_raid_mode, minutes_to_ticks,
-    randomized_spawn, randomized_entry, randomized_outside,
+    randomized_entry, randomized_outside,
     osmumten_facing, inside_challenge_area,
 )
 
@@ -162,11 +162,10 @@ class RaidState:
         """Sum of all completed room durations."""
         return sum(r.duration_ticks for r in self.challenge_results)
 
-    def can_retry(self):
-        """Can the party retry after a wipe?"""
+    def can_retry(self, extra_wipes=0):
         if self.permitted_deaths == -1:
             return True
-        return self.team_deaths < self.permitted_deaths
+        return self.team_deaths + extra_wipes < self.permitted_deaths
 
     def remaining_attempts(self):
         """Remaining wipe attempts. -1 = unlimited."""
@@ -317,110 +316,15 @@ def complete_messages(info):
     return msgs
 
 
-# ======================================================================
-# Death processing
-# ======================================================================
-#
-# Source: TOARaidArea.sendDeath() lines 477-543.
-#
-# The death SEQUENCE is timed (tick 0/1/5/7) and must be driven by
-# the controller's scheduler.  This module provides the state
-# mutations and data for each phase.
-
-# Tick offsets for the death sequence.
-# Source: sendDeath() — ticks == 1 (anim), ticks == 5 (resolve),
-#         ticks == 7 (wipe check).
-DEATH_ANIM_TICK     = 1
-DEATH_RESOLVE_TICK  = 5     # (4 for Ba-Ba pit fall)
-DEATH_WIPE_TICK     = 7     # (6 for Ba-Ba pit fall)
-
-DEATH_ANIM_PITFALL_TICK    = 1   # same
-DEATH_RESOLVE_PITFALL_TICK = 4
-DEATH_WIPE_PITFALL_TICK    = 6
-
-
-def process_death(raid, room, username, pit_fall=False):
-    """Process the resolve phase of a player death (tick 5/4).
-
-    Mutates raid state (total_deaths) and player state (deaths,
-    points, ghost flag).
-
-    Returns a DeathInfo with data the controller needs:
-    messages to send, spawn location, whether to ghost.
-
-    Source: TOARaidArea.sendDeath() tick 5 block.
-    """
-    player_state = raid.get_player(username)
-
-    # --- State mutations ---
+def process_death(raid, room, username):
+    state = raid.player_states[username]
     raid.total_deaths += 1
-    player_state.individual_deaths += 1
-    player_state.points = death_point_penalty(player_state.points)
-
-    # Determine spawn location and ghost status
-    should_ghost = False
-    spawn = None
-
-    if room.room_key == "nexus" or \
-       room.stage == EncounterStage.STARTED or \
-       room.stage == EncounterStage.NOT_STARTED:
-        # Teleport to randomized entry spawn
-        spawn = randomized_spawn(room.room_key)
-        if room.room_key != "nexus" and \
-           room.stage == EncounterStage.STARTED:
-            should_ghost = True
-            player_state.is_ghost = True
-    else:
-        # Stage == COMPLETED → teleport to challenge spawn (no random)
-        spawn = CHALLENGE_SPAWNS.get(room.room_key)
-
-    # Death message
-    if pit_fall:
-        death_msg = ("<col=ff3045>You're pushed straight into a "
-                     "deep pit! Ouch!</col>")
-    else:
-        death_msg = (f"You have died. Total deaths: "
-                     f"<col=ff0000>{raid.total_deaths}</col>.")
-
-    # Respawn message (if challenge active and others alive)
-    respawn_msg = None
-    if room.stage == EncounterStage.STARTED:
-        # "others alive" is checked by the controller — we provide
-        # both variants and let the controller pick based on
-        # actual challenge-player count.
-        if raid.can_retry():
-            respawn_msg = ("You will respawn when your party "
-                           "completes or fails the challenge.")
-        else:
-            respawn_msg = ("You will respawn when your party "
-                           "completes the challenge.")
-
-    # Announce to other players
-    # Note: NR has a bug where it uses p.getName() (the OTHER player's
-    # name) instead of player.getName().  We use the dying player's name.
-    announce_msg = (f"<col=ff0000>{username}</col> has died. "
-                    f"Total deaths: "
-                    f"<col=ff0000>{raid.total_deaths}</col>.")
-
-    return DeathInfo(
-        username=username,
-        death_msg=death_msg,
-        respawn_msg=respawn_msg,
-        announce_msg=announce_msg,
-        spawn=spawn,
-        should_ghost=should_ghost,
-        pit_fall=pit_fall,
-    )
-
-
-class DeathInfo:
-    """Data returned by process_death() for the controller."""
-    __slots__ = ("username", "death_msg", "respawn_msg",
-                 "announce_msg", "spawn", "should_ghost", "pit_fall")
-
-    def __init__(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
+    state.individual_deaths += 1
+    state.points = death_point_penalty(state.points)
+    state.is_ghost = room.room_key != "nexus" and room.stage == EncounterStage.STARTED
+    if room.stage == EncounterStage.COMPLETED and room.room_key in CHALLENGE_SPAWNS:
+        return CHALLENGE_SPAWNS[room.room_key]
+    return randomized_entry(room.room_key)
 
 
 def check_wipe(raid, room, alive_players_in_challenge):
@@ -526,7 +430,7 @@ def crystal_check(room, is_ghost):
     return CRYSTAL_ENTER_DIRECT
 
 
-def _raid_member(instance, player):
+def is_raid_member(instance, player):
     raid = getattr(instance, "toa_raid", None)
     name = player.username.lower()
     return (raid is not None and name in instance.occupants and name in raid.original_players
@@ -536,10 +440,10 @@ def _raid_member(instance, player):
 def nearby_allies(player):
     manager = get_instance_manager()
     instance = manager.session_for_player(player) if manager else None
-    if not _raid_member(instance, player):
+    if not is_raid_member(instance, player):
         return
     for ally in manager._players_in(instance):
-        if ally is player or not _raid_member(instance, ally):
+        if ally is player or not is_raid_member(instance, ally):
             continue
         state = instance.toa_raid.player_states[ally.username.lower()]
         if state.is_ghost or ally.cur_level != player.cur_level:
@@ -551,7 +455,7 @@ def nearby_allies(player):
 def consumable_refusal(player, *, raid_only, food, restores_hp):
     manager = get_instance_manager()
     instance = manager.session_for_player(player) if manager else None
-    if not _raid_member(instance, player):
+    if not is_raid_member(instance, player):
         if raid_only:
             return "You can only consume this within the Tombs of Amascut."
         return None
@@ -668,23 +572,12 @@ PUSH_SOUND_SCREAM = 5888  # roar push hit
 PUSH_SOUND_WAVE   = 5868  # wave push hit
 
 
-def push_damage(base, damage_factor, is_scream=True):
-    """Compute push damage.
-
-    Push damage always hits (no accuracy roll).
-    Result is random(scaled_base, scaled_base + 10).
-
-    Args:
-        base: 20 for scream push, 8 for wave push.
-        damage_factor: from compute_scaling_factors().
-        is_scream: True for roar, False for wave.
-
-    Source: Zebak.pushPlayer() damage calc.
-    """
+def push_damage(damage_factor):
+    import random
     from content.bosses.toa.toa_scaling import get_max_hit
-    import random as _rand
-    scaled = get_max_hit(base, damage_factor)
-    return _rand.randint(scaled, scaled + 10)
+
+    base = get_max_hit(20, damage_factor)
+    return random.randint(base, base + 10)
 
 
 # ======================================================================

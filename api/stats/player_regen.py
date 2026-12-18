@@ -6,17 +6,19 @@ from api.stats.stats import (
 from engine.events.event_bus import PluginScript
 
 REGEN_INTERVAL = 100
+SPEC_REGEN_INTERVAL = 50
 RAPID_HEAL_VARBIT = 4111
+
+
+def reset_stat_timers(session, **_):
+    session.boost_restore_clock = REGEN_INTERVAL
+    session.regen_clock = REGEN_INTERVAL
 
 
 class StatRegenScript(PluginScript):
     def startup(self, bus, server):
-        on_player_login(bus, self._login)
+        on_player_login(bus, reset_stat_timers)
         bus.subscribe_unbound("player_tick", self._restore_levels)
-
-    def _login(self, session, **_):
-        session.boost_restore_clock = REGEN_INTERVAL
-        session.regen_clock = REGEN_INTERVAL
 
     def _restore_levels(self, session, **_):
         session.boost_restore_clock -= 1

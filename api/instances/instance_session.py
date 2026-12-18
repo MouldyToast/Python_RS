@@ -46,6 +46,7 @@ class InstanceSession:
         self.access_code = access_code      # str when access == "code"
         self.is_server_owned = is_server_owned
 
+        self.death_override = None
         self.damage_contributions = DamageContributions()
         self.occupants = set()              # lowercase usernames
 

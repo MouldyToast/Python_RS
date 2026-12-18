@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the Tombs of Amascut death override.**
+**Start with Tombs of Amascut ghost appearance and party status.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,33 +23,40 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut death handling
+## Active batch · Tombs of Amascut ghost appearance and party status
 
-**First change** · Reproduce with [FoodTests.start_het](tests/test_food.py)
-and a surviving party member. Apply a lethal typeless hit, publish
-player ticks and run CombatSystem.process_tick. The player respawns at
-3221, 3218 with zero raid deaths and no ghost state. The
-[ToA controller](content/bosses/toa/instance.py) subscribes to
-`player_death`, which has no production publisher.
-[finish_death](api/combat/death/player_death.py) publishes
-`player_death_finish` and always performs the standard respawn.
+**First change** · Use [FoodTests.start_het](tests/test_food.py) with
+a surviving member. Apply a lethal typeless hit and advance seven
+ticks. The raid marks the player as a ghost, but the player's
+`npc_transformation` remains None and
+[toa_party._hp_state](content/bosses/toa/toa_party.py) reports 31.
+Compare ToaRaid.makeGhost and revive with the existing
+[PlayerInfoState.set_npc_transformation](net/player_info.py) and
+the live NPC type lookup used by cmd_pnpc. Verify revision 243
+`toa_player_ghost` (11695) against cache 2796. Follow inventory and
+worn equipment overlays through the current gameframe before changing
+tab visibility. Verify appearance for self and another observer.
 
-Compare ToaDeathOverrideHook, ToaDeathScript.raidDeath and
-ToaEncounter.checkRoomReset. Keep shared combat cleanup and the
-ordinary respawn with the existing death owner. Let raid content own
-the in-raid outcome. Replace the unreachable handler and reconcile its
-delayed callbacks with the existing death clock. Check membership,
-room identity and teardown before delayed work. A queued death and
-challenge logout must never count twice or resurrect a departed player.
+Keep one ghost transition with raid content. Check death, revive on
+room completion or retry, voluntary leave, logout, failed raid and
+forced teardown. InstanceManager.destroy removes the session before
+notifying occupants. Do not leave a ghost transformation or closed
+tabs on exit, replace unrelated transformations or change JSON saves.
 
-Verify the surviving party, solo retry, exhausted attempts, main hall
-and completed room. Check stat and supply cleanup, ghost state, spawn
-coordinates, party messages and the two-tick delay before checking a
-wipe. Exercise ordinary deaths, logout before save and raid teardown.
-Keep the existing shared wipe path. Check limited-attempt item retrieval
-and consolation supplies separately against the pin before changing items.
-Zebak damage still uses `hp_current` in the controller. Trace those
-callers through the live hit path before changing encounter damage.
+**Party HUD** · Compare ToaRaidManager.sendHudStates and healthState
+with open_raid_hud and sync_hp_orbs. Trace varbits 14346–14353
+through CS2 6583. The pin uses 0 for empty, 1–27 for health, 30 for
+ghost and 31 for elsewhere. Verify slot ordering and leader departure,
+including the solo case. Check the active raid roster before updating
+clients. Verify the server packets and both client paths.
+
+**Related checks** · Verify ghost targeting and action restrictions
+through actual combat and interaction handlers. Check limited-attempt
+retrieval and honey locust consolation separately before changing
+items. Verify pit-fall callers and the movement, swimming and hazard
+scheduling rules for GreatRoar, TidalWaves and ZebakPoison before
+extending encounter mechanics. Keep content-specific movement and
+damage separate from shared death timing.
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified

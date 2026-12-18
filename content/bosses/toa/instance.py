@@ -1,8 +1,13 @@
 from api.player_output.output import _flush_varps, _send
 import logging
+import random
 
 from api.config import refs
-from api.stats.stats import heal_hitpoints
+from api.combat.hit.player_hit_processor import apply_typeless_hit
+from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
+from api.combat.combat_commons.combat_effects import replace_active_prayers
+from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
+from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from content.bosses.toa import toa_party
@@ -377,12 +382,9 @@ ROAR_REACTION_TICKS = 8        # ticks between landing and roar shockwave
 ROAR_ACID_COUNT     = 12       # acid tiles per vomit volley
 ROAR_BOULDER_COUNT  = 3        # boulders spawned per volley
 ROAR_JUG_COUNT      = 2        # jugs spawned per volley
-ROAR_DAMAGE         = 60       # typeless if not behind boulder when roar hits
-ROAR_SAFE_DIST      = 3        # tiles from boulder center = safe
-
-# --- Acid pool tuning ---
-ACID_DAMAGE        = 6         # per acid tick
-ACID_TICK_INTERVAL = 2         # every N zebak ticks
+ROAR_SAFE_DIST = 3
+ACID_TICK_INTERVAL = 2
+ACID_POISON_SEVERITY = 10
 
 # --- Jug tuning ---
 JUG_CLEAR_RADIUS   = 2         # 5×5 = center ± 2
@@ -445,9 +447,9 @@ register_settings(InstanceSettings(
 ))
 
 
-# ======================================================================
-# Controller
-# ======================================================================
+RAID_RESPAWN_DELAY = 7
+WIPE_CHECK_DELAY = 2
+
 
 class ToaInstanceScript(InstanceScript):
     key = "toa"
@@ -533,7 +535,6 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_unbound("instance_ended", self._on_ended)
         bus.subscribe_unbound("instance_player_leave", self._on_player_leave)
         bus.subscribe_unbound("npc_death", self._on_npc_death)
-        bus.subscribe_unbound("player_death", self._on_player_death)
 
         # --- Osmumten teleport NPC (click to return to nexus) ---
         bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
@@ -627,6 +628,7 @@ class ToaInstanceScript(InstanceScript):
         else:
             raid = toa_mechanics.RaidState(party.invocations, party.raid_level, party.members)
         session.toa_raid = raid
+        session.death_override = self._begin_death
         for player in self.manager._players_in(session):
             self._send_hud_varps(player)
         logger.info(f"toa: raid started, session={instance_id}, "
@@ -1254,9 +1256,6 @@ class ToaInstanceScript(InstanceScript):
                               ANIM_TRAP_IDLE)
 
     def _trap_damage(self, session, strip):
-        import random
-        from api.combat.hit.player_hit_processor import apply_typeless_hit
-
         if session.id not in self.manager.sessions:
             return
         strip_tiles = set(strip[4])
@@ -1402,8 +1401,8 @@ class ToaInstanceScript(InstanceScript):
                 ix, iz = region.to_instance(spawn[0], spawn[1])
                 telejump(session, ix, iz, spawn[2] if len(spawn) > 2 else 0)
 
-            # Dispatch to per-room boss spawner
-            self._on_boss_room_entered(inst_session, raid, room_key)
+            if room_key == "zebak" and "zebak" not in raid.game_state:
+                self._enter_zebak(inst_session)
 
         if action == toa_mechanics.CRYSTAL_CONFIRM:
             from api.player_output.dialogs import choice_dialog
@@ -1415,38 +1414,6 @@ class ToaInstanceScript(InstanceScript):
         else:
             _do_enter()
 
-    def _on_boss_room_entered(self, session, raid, room_key):
-        """Per-room boss spawn dispatch.  Called after the crystal
-        teleports the player into the arena.  Each boss adds its
-        own case here."""
-        if room_key == "zebak":
-            gs = raid.game_state.get("zebak")
-            if gs is None or not gs.get("boss_spawned"):
-                self._enter_zebak(session)
-        # Future bosses:
-        # elif room_key == "kephri":
-        #     self._enter_kephri(session)
-        # elif room_key == "baba":
-        #     self._enter_baba(session)
-        # elif room_key == "akkha":
-        #     self._enter_akkha(session)
-        # elif room_key == "wardens1":
-        #     self._enter_wardens(session)
-
-    # ==================================================================
-    # Zebak boss room — controller-driven mechanics
-    # ==================================================================
-    # Auto-attacks (melee/ranged/magic) → zebak.py boss spec.
-    # Everything else (tail sync, HP-threshold specials, acid pools,
-    # boulders, jugs, tidal waves) → this controller.
-    #
-    # Great Roar sequence (verified against gameplay):
-    #   1. Vomit: 9632 anim + projectiles (2194) to ground tiles
-    #   2. Landing: acid locs + boulders + jugs appear simultaneously
-    #   3. Reaction window: players push jugs, get behind boulders
-    #   4. Roar: 9628 anim + earthquake dust (2184) + damage check
-    #   5. Cleanup: boulders despawn, auto-attacks resume
-
     def _enter_zebak(self, session):
         """Spawn Zebak + tail at arena center.  Initialize fight state
         and start the per-tick controller loop."""
@@ -1455,7 +1422,6 @@ class ToaInstanceScript(InstanceScript):
             logger.warning("toa: no region for zebak spawn")
             return
 
-        # Main body
         npc = self.manager.spawn_in_instance(
             session, ZEBAK_NORMAL, *ZEBAK_SPAWN)
         if npc is None:
@@ -1466,7 +1432,6 @@ class ToaInstanceScript(InstanceScript):
         npc.no_face_target = True
         npc.last_direction = 4
 
-        # Tail (purely visual, same position + size)
         tail = self.manager.spawn_in_instance(
             session, ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN)
         if tail is not None:
@@ -1474,12 +1439,12 @@ class ToaInstanceScript(InstanceScript):
             tail.movement_locked = True
             tail.last_direction = 4
 
-        # Room state
         raid = session.toa_raid
-        rs = raid.game_state.setdefault("zebak", {})
-        rs.update({
-            "boss_spawned": True,
+        path_level = raid.boss_levels[toa_scaling.TOAPath.CRONDIS]
+        _, _, damage_factor, _ = toa_scaling.compute_scaling_factors(raid.raid_level, min(6, path_level))
+        rs = raid.game_state["zebak"] = {
             "zebak_index": npc.index,
+            "damage_factor": damage_factor,
             "tail_index": tail.index if tail else None,
             "last_anim": None,
             # Special-attack tracking
@@ -1499,8 +1464,7 @@ class ToaInstanceScript(InstanceScript):
             "jug_pushes": {},
             "wave_indices": [],
             "wave_direction": 1,
-            "wave_start_z": 0,
-        })
+        }
 
         for player in self.manager._players_in(session):
             player.npc_info_state.render_distance = 124
@@ -1511,7 +1475,7 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: zebak spawned idx={npc.index}, "
                      f"tail idx={tail.index if tail else None}")
         self.manager.schedule(
-            2, lambda: self._zebak_tick(session, 0))
+            2, lambda: self._zebak_tick(session, rs, 0))
 
     # ------------------------------------------------------------------
     # Visual FX helpers
@@ -1578,16 +1542,14 @@ class ToaInstanceScript(InstanceScript):
                 tail = n
         return zebak, tail
 
-    def _zebak_tick(self, session, tick_no):
-        """Per-tick loop: tail anim sync, HP-threshold specials,
-        acid damage, wave NPC movement."""
-        if self.manager.session_for_id(session.id) is None:
-            return
+    def _zebak_active(self, session, rs):
         raid = session.toa_raid
-        if raid.current_room != "zebak":
-            return
-        rs = raid.game_state.get("zebak")
-        if rs is None or not rs.get("boss_spawned"):
+        return (self.manager.session_for_id(session.id) is session and raid.current_room == "zebak"
+                and raid.game_state.get("zebak") is rs
+                and raid.room_states["zebak"].stage == toa_scaling.EncounterStage.STARTED)
+
+    def _zebak_tick(self, session, rs, tick_no):
+        if not self._zebak_active(session, rs):
             return
 
         zebak, tail = self._zebak_npc(session, rs)
@@ -1626,13 +1588,13 @@ class ToaInstanceScript(InstanceScript):
 
             # 4) Wave NPC movement
             if rs["wave_indices"]:
-                self._wave_step(session, rs, tick_no)
+                self._wave_step(session, rs)
 
         except Exception:
             logger.exception("toa: zebak tick error")
 
         self.manager.schedule(
-            1, lambda: self._zebak_tick(session, tick_no + 1))
+            1, lambda: self._zebak_tick(session, rs, tick_no + 1))
 
     # ------------------------------------------------------------------
     # HP-threshold special attack cycle
@@ -1720,7 +1682,6 @@ class ToaInstanceScript(InstanceScript):
         """Pick ROAR_ACID_COUNT target tiles, fire vomit projectiles
         to each.  Store targets in rs['pending_acid'] — LOC_ADD
         happens in _vomit_landing when projectiles arrive."""
-        import random as _rng
         region = self.manager.regions.get(session.id)
         if region is None:
             return
@@ -1735,13 +1696,13 @@ class ToaInstanceScript(InstanceScript):
         attempts = 0
         while len(targets) < ROAR_ACID_COUNT and attempts < 80:
             attempts += 1
-            sx = _rng.randint(ARENA_X_MIN, ARENA_X_MAX)
-            sz = _rng.randint(ARENA_Z_MIN, ARENA_Z_MAX)
+            sx = random.randint(ARENA_X_MIN, ARENA_X_MAX)
+            sz = random.randint(ARENA_Z_MIN, ARENA_Z_MAX)
             ix, iz = region.to_instance(sx, sz)
             if (ix, iz) in boss_tiles or (ix, iz) in existing:
                 continue
             existing.add((ix, iz))
-            targets.append((ix, iz, _rng.choice(ZEBAK_VOMIT_LOCS)))
+            targets.append((ix, iz, random.choice(ZEBAK_VOMIT_LOCS)))
 
         # Fire visual projectiles
         for ix, iz, _ in targets:
@@ -1830,7 +1791,7 @@ class ToaInstanceScript(InstanceScript):
             session,
             "<col=ff0000>The shockwave hits!</col>")
 
-        self._roar_damage_check(session, rs, zebak)
+        self._roar_damage_check(session, rs)
 
     def _spawn_boulders(self, session, rs):
         """Spawn ROAR_BOULDER_COUNT boulder NPCs (11737, HP=150).
@@ -1878,40 +1839,41 @@ class ToaInstanceScript(InstanceScript):
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
         logger.info(f"toa: {len(rs['jug_indices'])} jugs spawned")
 
-    def _roar_damage_check(self, session, rs, zebak):
-        """Players NOT within ROAR_SAFE_DIST of a boulder (with the
-        boulder between them and Zebak) take ROAR_DAMAGE typeless."""
-        from api.combat.combat_commons import HitType
-        boulders = []
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index in rs["boulder_indices"]:
-                boulders.append(n)
-
-        bx = zebak.cur_x + zebak.size // 2
-        bz = zebak.cur_z + zebak.size // 2
-
+    def _challenge_targets(self, session):
+        raid = session.toa_raid
+        room = raid.room_states[raid.current_room]
+        if room.stage != toa_scaling.EncounterStage.STARTED:
+            return
         for player in self.manager._players_in(session):
-            px, pz = player.cur_x, player.cur_z
-            safe = False
-            for boulder in boulders:
-                dist = max(abs(px - boulder.cur_x),
-                           abs(pz - boulder.cur_z))
-                if dist > ROAR_SAFE_DIST:
-                    continue
-                # Boulder must be between player and Zebak
-                bd = abs(boulder.cur_x - bx) + abs(boulder.cur_z - bz)
-                pd = abs(px - bx) + abs(pz - bz)
-                if bd < pd:
-                    safe = True
-                    break
-            if not safe:
-                player.hp_current = max(0,
-                    player.hp_current - ROAR_DAMAGE)
-                player.player_info_state.add_hit(
-                    ROAR_DAMAGE, HitType.TYPELESS)
-                self.manager._mes(player,
-                    "<col=ff0000>The shockwave slams into "
-                    "you!</col>")
+            state = raid.player_states.get(player.username.lower())
+            if (state and not state.is_ghost and player.logged_in and player.combat.dying_ticks < 0
+                    and self._in_challenge(session, room, player)):
+                yield player
+
+    def _queue_zebak_hit(self, session, player, damage, *, acid=False):
+        fight = session.toa_raid.game_state["zebak"]
+
+        def land():
+            if not self._zebak_active(session, fight) or player not in self._challenge_targets(session):
+                return
+            if acid:
+                try_poison(player, tick=self._tick(), severity=ACID_POISON_SEVERITY)
+                apply_typeless_hit(player, damage, HITMARK_POISON)
+            else:
+                apply_typeless_hit(player, damage)
+
+        self.manager.schedule(1, land)
+
+    def _roar_damage_check(self, session, rs):
+        boulders = [npc for npc in self.manager.npcs_for_instance(session.id)
+                    if npc.index in rs["boulder_indices"]]
+        for player in self._challenge_targets(session):
+            if any(player.cur_z == rock.cur_z and 0 <= player.cur_x - rock.cur_x <= ROAR_SAFE_DIST
+                   for rock in boulders):
+                continue
+            damage = toa_mechanics.push_damage(rs["damage_factor"])
+            self._queue_zebak_hit(session, player, damage)
+            self.manager._mes(player, "<col=ff0000>The shockwave slams into you!</col>")
 
     def _cleanup_boulders(self, session, rs):
         """Despawn all active boulders after roar resolves."""
@@ -1921,22 +1883,12 @@ class ToaInstanceScript(InstanceScript):
                 self._despawn_one(session, n)
         rs["boulder_indices"].clear()
 
-    # ------------------------------------------------------------------
-    # Acid pool damage
-    # ------------------------------------------------------------------
-
     def _acid_damage(self, session, rs):
-        """Damage any player standing on an acid tile."""
-        if not rs["acid_tiles"]:
-            return
-        acid_set = set(rs["acid_tiles"])
-        from api.combat.combat_commons import HitType
-        for player in self.manager._players_in(session):
-            if (player.cur_x, player.cur_z) in acid_set:
-                player.hp_current = max(0,
-                    player.hp_current - ACID_DAMAGE)
-                player.player_info_state.add_hit(
-                    ACID_DAMAGE, HitType.TYPELESS)
+        tiles = set(rs["acid_tiles"])
+        for player in self._challenge_targets(session):
+            if (player.cur_x, player.cur_z) in tiles:
+                damage = toa_scaling.get_max_hit(random.randint(6, 10), rs["damage_factor"])
+                self._queue_zebak_hit(session, player, damage, acid=True)
 
     def _clear_acid_area(self, session, rs, center_x, center_z):
         """Remove acid tiles within JUG_CLEAR_RADIUS of center (5×5)."""
@@ -2052,11 +2004,7 @@ class ToaInstanceScript(InstanceScript):
             2, lambda: self._spawn_waves(session, rs))
 
     def _spawn_waves(self, session, rs):
-        """Spawn a line of wave NPCs across the arena (X axis),
-        moving along Z (south → north first, then alternating)."""
-        import random as _rng
-        region = self.manager.regions.get(session.id)
-        if region is None:
+        if not self._zebak_active(session, rs):
             return
 
         direction = rs["wave_direction"]
@@ -2065,7 +2013,7 @@ class ToaInstanceScript(InstanceScript):
         # One NPC per X tile across the full arena width, with
         # WAVE_GAP_COUNT random 1-tile gaps as safe lanes.
         positions = list(range(WAVE_LINE_LENGTH))
-        gaps = set(_rng.sample(
+        gaps = set(random.sample(
             positions, min(WAVE_GAP_COUNT, len(positions))))
 
         # Spawn from the water beyond the arena edge
@@ -2092,43 +2040,22 @@ class ToaInstanceScript(InstanceScript):
             self._cleanup_waves(session, rs)
             self._end_special(rs, zebak)
 
-    def _wave_step(self, session, rs, tick_no):
-        """Move all wave NPCs 1 tile per tick along Z, damage on
-        contact."""
-        import random as _rng
-        from api.combat.combat_commons import HitType
-
-        # direction was flipped when spawning; un-flip to get
-        # the actual movement direction
+    def _wave_step(self, session, rs):
         direction = -rs["wave_direction"]
-
-        alive = []
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index in rs["wave_indices"]:
-                alive.append(n)
-
-        player_positions = {}
-        for player in self.manager._players_in(session):
-            player_positions[(player.cur_x, player.cur_z)] = player
-
-        for wave in alive:
-            new_z = wave.cur_z + direction
-            hit_player = player_positions.get((wave.cur_x, new_z))
-            if hit_player is not None:
-                dmg = _rng.randint(WAVE_DAMAGE_MIN, WAVE_DAMAGE_MAX)
-                hit_player.hp_current = max(0,
-                    hit_player.hp_current - dmg)
-                hit_player.player_info_state.add_hit(
-                    dmg, HitType.TYPELESS)
-
-            dz = 1 if direction > 0 else -1
-            self.manager._server.npc_world.step_npc(wave, 0, dz)
-
-            if ((direction > 0 and wave.cur_z > WAVE_Z_NORTH + 2) or
-                    (direction < 0 and wave.cur_z < WAVE_Z_SOUTH - 2)):
+        targets = list(self._challenge_targets(session))
+        minimum = toa_scaling.get_max_hit(WAVE_DAMAGE_MIN, rs["damage_factor"])
+        maximum = toa_scaling.get_max_hit(WAVE_DAMAGE_MAX, rs["damage_factor"])
+        for wave in list(self.manager.npcs_for_instance(session.id)):
+            if wave.index not in rs["wave_indices"]:
+                continue
+            for player in targets:
+                if (player.cur_x, player.cur_z) == (wave.cur_x, wave.cur_z):
+                    self._queue_zebak_hit(session, player, random.randint(minimum, maximum))
+            self.server.npc_world.step_npc(wave, 0, direction)
+            _, z = session.region.to_source(wave.cur_x, wave.cur_z)
+            if z > WAVE_Z_NORTH + 2 or z < WAVE_Z_SOUTH - 2:
                 self._despawn_one(session, wave)
-                if wave.index in rs["wave_indices"]:
-                    rs["wave_indices"].remove(wave.index)
+                rs["wave_indices"].remove(wave.index)
 
     def _cleanup_waves(self, session, rs):
         """Despawn all remaining wave NPCs."""
@@ -2164,6 +2091,9 @@ class ToaInstanceScript(InstanceScript):
                     tail.anim_delay = 0
             self.manager.schedule(4, _tail_dead)
 
+        self._clear_zebak_hazards(session, rs)
+
+    def _clear_zebak_hazards(self, session, rs):
         from engine.game.loc_world import _zone_queue
         loc_world = getattr(self.manager._server, 'loc_world', None)
         for ax, az in rs.get("acid_tiles", []):
@@ -2185,12 +2115,6 @@ class ToaInstanceScript(InstanceScript):
 
         self._cleanup_waves(session, rs)
 
-        logger.info("toa: zebak death — all sub-NPCs + acid "
-                     "cleaned up")
-
-    # ------------------------------------------------------------------
-    # NPC helpers
-    # ------------------------------------------------------------------
     def _mark_npc_collision(self, npc):
         """Add LOC collision to a stationary NPC's footprint so
         players path around it instead of walking through."""
@@ -2294,19 +2218,6 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: osmumten click, returning to nexus "
                      f"from {raid.current_room}")
 
-    def _on_player_death(self, player=None, key=None, **_):
-        """Bus: player_death — if this player is in a ToA instance,
-        run the ToA death sequence instead of the default."""
-        if player is None:
-            return
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        self._handle_player_death(session, player)
-
-    # ------------------------------------------------------------------
-    # Room completion (called from _on_npc_death on boss kill)
-    # ------------------------------------------------------------------
     def _do_complete_room(self, session, raid, room):
         """Drive the complete_room lifecycle + all per-player effects.
         Source: TOARaidArea.completeRoom()."""
@@ -2357,47 +2268,60 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: room complete '{room.room_key}' "
                      f"duration={info.duration_str}")
 
-    # ------------------------------------------------------------------
-    # Player death sequence (called by the combat system)
-    # ------------------------------------------------------------------
-    def _handle_player_death(self, session, player):
-        """5-tick death sequence for a ToA player.
-        Source: TOARaidArea.sendDeath()."""
+    @staticmethod
+    def _restore_after_death(player):
+        replace_active_prayers(player)
+        cure_poison(player)
+        reset_stat_timers(player)
+        player.spec_regen_clock = SPEC_REGEN_INTERVAL
+        player.varps.set_varp(refs.varps.sa_attack, 0)
+        for stat in player.stats:
+            level = player.max_hp if stat == STAT_HITPOINTS else base_level(player.stats, stat)
+            set_current_level(player, stat, level)
+
+    def _begin_death(self, session, player):
+        if not toa_mechanics.is_raid_member(session, player):
+            return None
+        deaths = refs.varps.tracking_deaths
+        player.varps.set_varp(deaths, player.varps.get_varp(deaths) + 1)
         raid = session.toa_raid
         room = raid.get_or_create_room(raid.current_room)
+        region = session.region
 
-        # tick 0: immediate
-        # (lock + stop handled by the combat system's death flow)
+        def respawn():
+            if not player.logged_in:
+                return
+            self._restore_after_death(player)
+            if (self.manager.session_for_player(player) is not session or session.region is not region
+                    or not toa_mechanics.is_raid_member(session, player)):
+                return
+            self._resolve_death(session, room, player)
 
-        # tick DEATH_RESOLVE (5): state mutation + respawn
-        def _resolve():
-            di = toa_mechanics.process_death(
-                raid, room, player.username.lower())
-            self.manager._mes(player, di.death_msg)
-            if di.respawn_msg is not None:
-                # Only show if other players are alive in challenge
-                alive = self._count_alive_in_challenge(session, raid, room)
-                if alive > 0:
-                    self.manager._mes(player, di.respawn_msg)
-            # Heal + unblock
-            heal_hitpoints(player, player.max_hp)
-            # Teleport to spawn
-            if di.spawn is not None:
-                region = self.manager.regions.get(session.id)
-                if region is not None:
-                    ix, iz = region.to_instance(di.spawn[0], di.spawn[1])
-                    player.cur_x, player.cur_z = ix, iz
-                    player.cur_level = di.spawn[2] if len(di.spawn) > 2 else 0
-                    player.player_info_state.teleported = True
-            # Announce to other players
-            for p in self.manager._players_in(session):
-                if p.username.lower() != player.username.lower():
-                    self.manager._mes(p, di.announce_msg)
+        return RAID_RESPAWN_DELAY, respawn
 
-        self.manager.schedule(toa_mechanics.DEATH_RESOLVE_TICK, _resolve)
+    def _resolve_death(self, session, room, player):
+        raid = session.toa_raid
+        x, z, level = toa_mechanics.process_death(raid, room, player.username.lower())
+        total = f"Total deaths: <col=ff0000>{raid.total_deaths}</col>."
+        self.manager._mes(player, f"You have died. {total}")
+        others = [p for p in self.manager._players_in(session) if p is not player]
+        if any(other is not player for other in self._challenge_targets(session)):
+            outcome = "completes or fails" if raid.can_retry(extra_wipes=1) else "completes"
+            self.manager._mes(player, f"You will respawn when your party {outcome} the challenge.")
+        self.manager._telejump(player, *session.region.to_instance(x, z), level)
+        for other in others:
+            self.manager._mes(other, f"<col=ff0000>{player.username}</col> has died. {total}")
 
-        self.manager.schedule(toa_mechanics.DEATH_WIPE_TICK,
-                              lambda: self._check_wipe(session, raid, room))
+        if room.stage == toa_scaling.EncounterStage.STARTED:
+            region = session.region
+            started = room.challenge_start_tick
+
+            def check_wipe():
+                if (self.manager.session_for_id(session.id) is session and session.region is region
+                        and room.challenge_start_tick == started):
+                    self._check_wipe(session, raid, room)
+
+            self.manager.schedule(WIPE_CHECK_DELAY, check_wipe)
 
     def _check_wipe(self, session, raid, room):
         alive = self._count_alive_in_challenge(session, raid, room)
@@ -2408,8 +2332,15 @@ class ToaInstanceScript(InstanceScript):
             self.manager._message_occupants(session, message)
             self.manager.destroy(session)
             return
+        if room.room_key == "zebak":
+            hazards = raid.game_state.pop("zebak", None)
+            if hazards is not None:
+                self._clear_zebak_hazards(session, hazards)
+                for npc in self._zebak_npc(session, hazards):
+                    if npc is not None:
+                        self._despawn_one(session, npc)
         for player in self.manager._players_in(session):
-            heal_hitpoints(player, player.max_hp)
+            self._restore_after_death(player)
             toa_mechanics.unghost_player(raid, player.username.lower())
             self.manager._mes(player, message)
 

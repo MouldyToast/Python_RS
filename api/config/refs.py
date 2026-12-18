@@ -1035,6 +1035,7 @@ class varps:
     option_nodef            = 172
     option_run              = 173
     option_sounds           = 169
+    tracking_deaths         = 4517
     sa_attack               = 301
     sa_energy               = 300
     lastcastspell           = 108

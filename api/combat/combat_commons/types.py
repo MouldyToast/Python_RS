@@ -228,6 +228,7 @@ class CombatState:
     poison_immune_until: int = 0
     venom_immune_until: int = 0
     dying_ticks: int = -1
+    death_override: tuple[int, Callable] | None = None
     cast_spell: int = None
     zoryas_flow: object = None
     soulreaper_stacks: int = 0

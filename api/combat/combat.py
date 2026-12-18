@@ -30,12 +30,11 @@ from api.mechanics.toxins.npc_poison import NpcToxins
 from api.mechanics.toxins.player_poison import process_poison
 from api.mechanics.toxins.npc_burns import NpcBurns
 from api.combat.hit.player_hit_processor import apply_incoming_hits
-from api.stats.player_regen import regenerate_hitpoints
+from api.stats.player_regen import SPEC_REGEN_INTERVAL, regenerate_hitpoints
 from api.stats.stats import STAT_HITPOINTS, init_stats
 
 logger = logging.getLogger("rsprox.combat")
 
-_SPEC_REGEN_INTERVAL = 50
 _SPEC_REGEN_AMOUNT = 100
 
 
@@ -46,7 +45,7 @@ def _spec_energy_regen(session):
     session.spec_regen_clock = clock - 1
     if session.spec_regen_clock > 0:
         return
-    session.spec_regen_clock = _SPEC_REGEN_INTERVAL
+    session.spec_regen_clock = SPEC_REGEN_INTERVAL
     add_special_energy(session, _SPEC_REGEN_AMOUNT)
 
 
@@ -232,7 +231,7 @@ class CombatSystem:
         session.max_hp = session.stats[STAT_HITPOINTS][0]
         session.hp = session.max_hp
         session.combat = CombatState()
-        session.spec_regen_clock = _SPEC_REGEN_INTERVAL
+        session.spec_regen_clock = SPEC_REGEN_INTERVAL
         session.player_info_state.combat_level = combat_level(session.stats)
 
     # ------------------------------------------------------------------
