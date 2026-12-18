@@ -36,21 +36,23 @@ from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
+from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
-from net.browser_server import browser_player_position
+from net.browser_server import browser_player_position, visible_ground_items
 from net.player_registry import PlayerRegistry
 from net.player_info import PlayerInfoState
-from net.protocol_defs_r243 import ClientProt
+from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.protocol import encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
 from tests.fixtures import item_definitions
 
@@ -1025,6 +1027,7 @@ class FoodTests(unittest.TestCase):
         regions = InstanceRegionManager(Mock(static_locs={}, loc_angles={}))
         regions._copy_square = Mock()
         ghost = NpcTypeData(11695, ready_anim=5538, walk_anim=5539)
+        self.server.ground_objs = GroundObjRegistry()
         self.server.npc_world = NpcWorld(npc_types={ghost.id: ghost})
         self.server._players = {1: self.player}
         self.manager = InstanceManager(regions, self.server)
@@ -1412,6 +1415,23 @@ class FoodTests(unittest.TestCase):
         self.advance_death(5)
         self.assert_raid_effects_cleared()
 
+    def test_raid_exit_clears_supplies_and_bag_but_preserves_notes_and_ordinary_items(self):
+        self.enter_toa()
+        supplies = [27295, 27296, 27297, 27314, 27351, *range(27315, 27350, 2)]
+        for slot, item in enumerate(supplies):
+            self.inv[slot] = (item, 1)
+        self.inv[26] = (27316, 5)
+        self.inv[27] = (385, 1)
+        bag = get_inv(self.player, 810)
+        bag[0] = (27343, 1)
+        self.inv.clear_modified()
+        self.player.packet_writer.reset_mock()
+        self.toa.default_leave_flow(self.player)
+        self.assertFalse(any(bag))
+        self.assertEqual(list(self.inv), [None] * 26 + [(27316, 5), (385, 1)])
+        packets = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(self.update(*range(len(supplies)))), 1)
+
     def test_raid_effects_clear_when_the_player_leaves(self):
         self.activate_raid_effects()
         self.toa.default_leave_flow(self.player)
@@ -1586,6 +1606,7 @@ class FoodTests(unittest.TestCase):
             queue.queue_loc_del.assert_called_once()
         self.assertNotIn("zebak", raid.game_state)
         self.assertFalse(self.manager.npcs_for_instance(instance.id))
+        self.advance_death(3)
         toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
         self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
         self.advance_death(2)
@@ -1791,7 +1812,7 @@ class FoodTests(unittest.TestCase):
         self.advance_death(2)
         self.assertEqual((raid.team_deaths, room.stage), (0, toa_scaling.EncounterStage.STARTED))
 
-    def test_solo_het_death_retries_after_two_ticks(self):
+    def test_solo_het_resets_after_two_ticks_then_revives_and_grants_locusts_three_ticks_later(self):
         instance, room, member = self.start_het()
         self.toa.default_leave_flow(member)
         apply_typeless_hit(self.player, self.player.hp)
@@ -1800,11 +1821,130 @@ class FoodTests(unittest.TestCase):
         self.assertTrue(raid.get_player("tester").is_ghost)
         self.assertEqual(raid.team_deaths, 0)
         self.advance_death(1)
+        self.assertEqual(raid.team_deaths, 1)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.advance_death(2)
+        self.assertTrue(raid.get_player("tester").is_ghost)
+        self.assertIsNone(self.inv[0])
+        self.advance_death(1)
         self.assertFalse(raid.get_player("tester").is_ghost)
         self.assertIsNone(self.player.player_info_state.npc_transformation)
         self.assertEqual(self.player.varps.get_varbit(14346), 27)
-        self.assertEqual(raid.team_deaths, 1)
-        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.assertIn(self.inv[0], [(27351, n) for n in range(4, 7)])
+        self.assertIn(self.update(0), [c.args for c in self.player.packet_writer.send_raw.call_args_list])
+        self.toa.default_leave_flow(self.player)
+        self.assertIsNone(self.inv[0])
+
+    def test_softcore_retry_reports_remaining_attempts_and_grants_locusts(self):
+        instance, _, member = self.start_het("Softcore Run")
+        self.toa.default_leave_flow(member)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertFalse(instance.toa_raid.tombs_failure)
+        self.assertEqual(self.inv[0][0], 27351)
+        self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+            "Your party failed to complete the challenge. You have <col=ef1020>2</col> attempts remaining..."
+        ), context="INSTANCE_MES")
+
+    def test_retry_rolls_once_per_member_and_merges_an_existing_stack(self):
+        instance, _, member = self.start_het()
+        self.inv[4] = (27351, 2)
+        self.toa._set_ghost(instance.toa_raid, member, True)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(11)
+        with patch("content.bosses.toa.toa_scaling.random.randint", side_effect=[4, 6]) as roll:
+            self.advance_death(3)
+        self.assertEqual([c.args for c in roll.call_args_list], [(4, 6), (4, 6)])
+        self.assertEqual(self.inv[4][0], 27351)
+        self.assertEqual(_get_inv(member)[0][0], 27351)
+        self.assertEqual({self.inv[4][1] - 2, _get_inv(member)[0][1]}, {4, 6})
+        self.manager.destroy(instance)
+        self.assertIsNone(self.inv[4])
+        self.assertIsNone(_get_inv(member)[0])
+
+    def test_full_inventory_retry_drop_is_private_and_removed_at_teardown(self):
+        instance, _, member = self.start_het()
+        self.toa.default_leave_flow(member)
+        for slot in range(len(self.inv)):
+            self.inv[slot] = (385, 1)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        ground = self.server.ground_objs
+        tile = self.player.cur_x, self.player.cur_z, self.player.cur_level
+        drop = ground.find_visible(27351, *tile, self.player.username)
+        self.assertIn(drop.count, range(4, 7))
+        self.assertEqual(drop.despawn_tick, self.server.tick + 200)
+        packets = [c.args[1] for c in self.player.packet_writer.send_raw.call_args_list
+                   if c.args[0] == ServerProt.OBJ_ADD_SPECIFIC]
+        self.assertEqual(len(packets), 1)
+        self.assertEqual(int.from_bytes(packets[0][6:10], "big"), drop.count)
+        self.assertEqual(int.from_bytes(packets[0][-2:], "big"), 27351)
+        for viewer in (self.player, member):
+            viewer.visible_zone_keys = {zone_key(*tile)}
+        item, = visible_ground_items(self.server, self.player)
+        self.assertEqual((item["itemId"], item["count"], item["take"]), (27351, drop.count, True))
+        self.assertFalse(list(visible_ground_items(self.server, member)))
+        self.assertIsNone(ground.find_visible(27351, *tile, member.username))
+        self.manager.destroy(instance)
+        self.assertFalse(ground.find_at(*tile))
+
+    def test_retry_with_on_a_diet_revives_without_locusts(self):
+        instance, _, member = self.start_het("On a Diet")
+        self.toa.default_leave_flow(member)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertFalse(instance.toa_raid.get_player("tester").is_ghost)
+        self.assertIsNone(self.inv[0])
+
+    def test_crondis_retry_gives_eight_locusts(self):
+        instance = self.enter_toa()
+        self.server.map_loader = Mock()
+        self.manager.npc_spawn_one = lambda type_id, x, z: Npc(1, type_id, None, x, z, 0)
+        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.toa._go_to_room(instance, "crondis")
+        raid = instance.toa_raid
+        room = raid.room_states["crondis"]
+        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Resourcefulness")
+        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3943, 5280)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertEqual(self.inv[0], (27351, 8))
+
+    def pending_retry(self):
+        instance, _, member = self.start_het()
+        self.toa._set_ghost(instance.toa_raid, member, True)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(10)
+        self.assertEqual(instance.toa_raid.team_deaths, 1)
+        return instance, member
+
+    def test_logout_during_retry_only_cancels_the_departing_players_reward(self):
+        _, member = self.pending_retry()
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.advance_death(3)
+        self.assertIsNone(self.inv[0])
+        self.assertEqual(_get_inv(member)[0][0], 27351)
+
+    def test_leaving_during_retry_cancels_the_reward(self):
+        _, member = self.pending_retry()
+        self.toa.default_leave_flow(self.player)
+        self.advance_death(3)
+        self.assertIsNone(self.inv[0])
+        self.assertEqual(_get_inv(member)[0][0], 27351)
+
+    def test_room_replacement_cancels_pending_retry(self):
+        instance, member = self.pending_retry()
+        self.toa._go_to_room(instance, "nexus")
+        self.advance_death(3)
+        self.assertIsNone(self.inv[0])
+        self.assertIsNone(_get_inv(member)[0])
+
+    def test_forced_teardown_cancels_pending_retry(self):
+        instance, member = self.pending_retry()
+        self.manager.destroy(instance)
+        self.advance_death(3)
+        self.assertIsNone(self.inv[0])
+        self.assertIsNone(_get_inv(member)[0])
 
     def test_hardcore_death_exhausts_attempt_and_ejects_party(self):
         instance, room, member = self.start_het("Hardcore Run")
@@ -1812,6 +1952,8 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(9)
         self.assertTrue(instance.toa_raid.tombs_failure)
+        self.advance_death(3)
+        self.assertIsNone(self.inv[0])
         self.assertIsNone(self.player.player_info_state.npc_transformation)
         for player in (self.player, member):
             self.assertIsNone(self.manager.session_for_player(player))
@@ -1871,7 +2013,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
         self.manager.handle_logout(self.player, self.server.tick)
-        self.manager.tick_reclaim(109)
+        self.advance_death(3)
         self.assertIsNone(self.player.player_info_state.npc_transformation)
         self.assertEqual((raid.total_deaths, raid.team_deaths), (1, 1))
         self.assertNotIn("tester", raid.player_states)
@@ -1893,10 +2035,12 @@ class FoodTests(unittest.TestCase):
         instance, room, member = self.start_het()
         raid = instance.toa_raid
         self.inv[3] = (27343, 1)
+        self.inv[4] = (27351, 5)
         self.click((3, 27343))
         snapshots = []
 
         def snapshot(session, **_):
+            self.assertIsNone(_get_inv(session)[4])
             snapshots.append((self.manager.session_for_player(session) is instance,
                               session.username.lower() in raid.original_players,
                               (session.cur_x, session.cur_z, session.cur_level),
@@ -1922,6 +2066,7 @@ class FoodTests(unittest.TestCase):
         self.manager.handle_logout(self.player, 101)
         self.assertEqual(raid.team_deaths, 1)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.advance_death(3)
         self.assertFalse(raid.get_player("member").is_ghost)
         self.assertEqual(member.hp, member.max_hp)
 
@@ -1931,6 +2076,7 @@ class FoodTests(unittest.TestCase):
         raid.get_player("member").is_ghost = True
         self.manager.handle_logout(self.player, 101)
         self.assertTrue(raid.tombs_failure)
+        self.advance_death(3)
         self.assertIsNone(self.manager.session_for_player(member))
         for player in (member, self.player):
             self.assertEqual((player.cur_x, player.cur_z, player.cur_level), instance.spec.exit_coord)
@@ -1959,9 +2105,35 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = tile
         self.assert_refused(27339)
 
+    def test_honey_locust_restores_combat_stats_and_prayer_without_potion_bonuses(self):
+        self.enter_toa("Dehydration")
+        self.inv[1] = (6714, 1)
+        self.inv[3] = (27351, 3)
+        self.player.combat.action_delay = self.server.tick + 1
+        xp = xp_for_level(60) * 100
+        for stat in (STAT_ATTACK, STAT_STRENGTH, STAT_RANGED, STAT_DEFENCE, STAT_MAGIC,
+                     STAT_PRAYER, STAT_SAILING):
+            self.player.stats[stat] = [10, xp]
+        self.player.stats[STAT_DEFENCE][0] = 55
+        self.player.stats[STAT_RANGED][0] = 70
+        packets = self.click((3, 27351), (3, 27351))
+        self.assertEqual(self.inv[3], (27351, 2))
+        self.assertEqual(self.player.hp, 40)
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 32)
+        for stat in (STAT_ATTACK, STAT_STRENGTH, STAT_MAGIC):
+            self.assertEqual(self.player.stats[stat][0], 33)
+        self.assertEqual(self.player.stats[STAT_DEFENCE][0], 60)
+        self.assertEqual(self.player.stats[STAT_RANGED][0], 70)
+        self.assertEqual(self.player.stats[STAT_SAILING][0], 10)
+        self.assertEqual(self.player.food_delay_until, self.server.tick + 3)
+        self.assertEqual(self.player.combat.action_delay, self.server.tick + 4)
+        self.assertIn(self.update(3), packets)
+        self.assertIn(social_codecs.game_message("You eat the honey locust."), packets)
+        self.assertNotIn(social_codecs.game_message("It heals some health."), packets)
+
     def test_on_a_diet_blocks_food_and_combo_food(self):
         self.enter_toa("On a Diet")
-        for item in (385, 3144):
+        for item in (385, 3144, 27351):
             self.assert_refused(item, "You've been prevented from consuming food within the Tombs of Amascut")
         self.inv[3] = (27315, 1)
         self.click((3, 27315))

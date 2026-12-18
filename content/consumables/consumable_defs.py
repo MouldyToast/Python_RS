@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from api.stats.stats import STAT_SAILING
+from content.bosses.toa.toa_scaling import HONEY_LOCUST
 
 __all__ = [
     "DEFAULT", "FoodDef", "PotionDef", "FOODS", "INEDIBLE_FOODS",
@@ -374,7 +375,14 @@ FOODS = {
              name="COOKED_MYSTERY_MEAT"),
     25958: F(16, combo=True, name="CORRUPTED_PADDLEFISH"),
     25960: F(16, combo=True, name="CRYSTAL_PADDLEFISH"),
-    27351: F(0, boosts=(("boost", HP, 0, 20),), name="HONEY_LOCUST"),
+    HONEY_LOCUST: F(
+        end=None, name="HONEY_LOCUST",
+        boosts=(
+            ("boost", HP, 0, 20),
+            ("restore", PRAY, 0.25, 7),
+            *(("restore", stat, 0.25, 8) for stat in (ATT, STR, DEF, RNG, MAG)),
+        ),
+    ),
     24589: F(22, gate="wilderness", name="BLIGHTED_MANTA_RAY"),
     24592: F(0, effect="anglerfish", end_fn="anglerfish",
              gate="wilderness", name="BLIGHTED_ANGLERFISH"),

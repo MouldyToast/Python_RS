@@ -76,15 +76,10 @@ class ChallengeResult:
         self.room_key = room_key
 
 
-# ======================================================================
-# PlayerRaidState — per-player state within a raid
-# ======================================================================
-#
-# Source: TOAPlayerData.java, TOAManager per-player fields.
-
 class PlayerRaidState:
     __slots__ = ("username", "individual_deaths", "points",
-                 "damage_done", "damage_taken", "is_ghost", "ghost_type", "hidden_tabs")
+                 "damage_done", "damage_taken", "is_ghost", "ghost_type", "hidden_tabs",
+                 "locust_drops")
 
     def __init__(self, username):
         self.username = username
@@ -95,6 +90,7 @@ class PlayerRaidState:
         self.is_ghost = False
         self.ghost_type = None
         self.hidden_tabs = {}
+        self.locust_drops = []
 
 
 # ======================================================================
@@ -167,11 +163,17 @@ class RaidState:
             return True
         return self.team_deaths + extra_wipes < self.permitted_deaths
 
-    def remaining_attempts(self):
-        """Remaining wipe attempts. -1 = unlimited."""
+    def record_wipe(self):
+        self.team_deaths += 1
+        self.tombs_failure = not self.can_retry()
+        if self.tombs_failure:
+            return "You failed to survive the Tombs of Amascut."
         if self.permitted_deaths == -1:
-            return -1
-        return max(0, self.permitted_deaths - self.team_deaths)
+            attempts = "You may try again..."
+        else:
+            remaining = self.permitted_deaths - self.team_deaths
+            attempts = f"You have <col=ef1020>{remaining}</col> attempts remaining..."
+        return f"Your party failed to complete the challenge. {attempts}"
 
     def get_player(self, username):
         """Get or create PlayerRaidState for a username."""
@@ -324,21 +326,6 @@ def process_death(raid, room, username):
     if room.stage == EncounterStage.COMPLETED and room.room_key in CHALLENGE_SPAWNS:
         return CHALLENGE_SPAWNS[room.room_key]
     return randomized_entry(room.room_key)
-
-
-def check_wipe(raid, room, alive_players_in_challenge):
-    if alive_players_in_challenge or room.stage != EncounterStage.STARTED:
-        return None
-    raid.team_deaths += 1
-    if not raid.can_retry():
-        raid.tombs_failure = True
-        return "You failed to survive the Tombs of Amascut."
-
-    room.stage = EncounterStage.NOT_STARTED
-    if raid.permitted_deaths == -1:
-        return "Your party failed to complete the challenge. You may try again..."
-    return ("Your party failed to complete the challenge. You have "
-            f"<col=ff0000>{raid.remaining_attempts()}</col> attempts remaining...")
 
 
 def is_raid_member(instance, player):

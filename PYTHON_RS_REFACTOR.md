@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with Tombs of Amascut retry rewards and honey locusts.**
+**Start with Tombs of Amascut item retrieval after limited attempts.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut retry rewards and honey locusts
+## Active batch · Tombs of Amascut item retrieval after limited attempts
 
-**First change** · Extend [the solo Het retry](tests/test_food.py)
-through the wipe aftermath. Compare ToaEncounter.checkRoomReset and
-ToaDeathScript.wipeAftermath with
-[ToaInstanceScript._check_wipe](content/bosses/toa/instance.py).
-The retry restores players but grants no honey locusts. Verify item
-27351 in cache 2796. The unused CONSOLATION_ITEM in
-[toa_scaling](content/bosses/toa/toa_scaling.py) points at 27288,
-a Keris partisan placeholder. Check the existing food entry and
-ToaHoneyLocustScript before changing consumption.
+**First change** · Extend [the Hardcore failure and challenge logout tests](tests/test_food.py).
+Use start_het("Hardcore Run"), let the other player leave, put five
+sharks (385) in separate slots, apply a lethal hit and advance 12 ticks.
+All five remain in the backpack and inventory 525 is absent. Compare
+ToaDeathScript.wipeAftermath, ToaRaidManager.leave, ToaRetrieval.store,
+ToaRetrievalScript and ToaRetrievalTest with
+[the wipe and leave handlers](content/bosses/toa/instance.py).
+Verify the ordinary keep count and Protect Item snapshot before prayer
+reset. Distinguish exhausted attempts from unsafe logout in a limited
+raid, ordinary retry, voluntary leave and unlimited attempts.
 
-Trace the pin's delay, revive order, random quantity bounds and
-CrondisPuzzleEncounter override. Check On a Diet, exhausted attempts,
-multiple survivors, full inventory and owner drops. Use existing
-inventory and ground item operations. Prevent stale grants on leave,
-logout, room replacement and teardown. Verify removal at raid exit
-against ToaRaidManager.removeRaidItems. Keep JSON saves compatible.
+Trace item selection, equipment, metadata, prices, fees, chest access
+and recovery through the existing inventory and JSON save paths.
+Verify revision 243 gravestone inventory 525, the chest location and
+client actions against cache 2796. Prove recovery across logout and
+relogin before enabling item loss. Keep raid-only cleanup ahead of
+selection. Check capacity, repeat deaths, interrupted collection and
+unavailable price data. Preserve other gameplay and existing saves.
 
-**Related checks** · Verify limited-attempt retrieval separately
-against ToaRetrieval and its tests before changing item loss.
-Check puzzle continuation and Osmumten against ToaRaidScript before
-allowing room changes or granting path credit. Verify pit-fall callers
+**Related checks** · Compare puzzle continuation and Osmumten with
+ToaRaidScript before allowing room changes or granting path credit.
+Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,
 TidalWaves and ZebakPoison before extending encounter mechanics.
 Keep content-specific movement and damage separate from shared death timing.

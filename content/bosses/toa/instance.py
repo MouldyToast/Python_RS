@@ -12,6 +12,8 @@ from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.output import _send
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
+from content.consumables.consumable_defs import POTIONS
+from engine.game.inv import _get_inv, inv_add, inv_has, inv_send
 from engine.game.teleport import register_teleport_validator
 from net.interface_codecs import pack_combined
 
@@ -413,7 +415,17 @@ register_settings(InstanceSettings(
 
 RAID_RESPAWN_DELAY = 7
 WIPE_CHECK_DELAY = 2
+WIPE_RESTORE_DELAY = 3
 
+
+HET_MIRROR = 27296
+APMEKEN_POTION = 27297
+SUPPLY_BAG = 27314
+SUPPLY_BAG_INV = 810
+RAID_ITEMS = {
+    CRONDIS_CONTAINER, HET_MIRROR, APMEKEN_POTION, SUPPLY_BAG, toa_scaling.HONEY_LOCUST,
+    *(item for potion in POTIONS if potion.gate == "toa" for item in potion.ids),
+}
 
 GHOST_TABS = {
     refs.interfaces.inventory: refs.components.toplevel_osrs_stretch_side3,
@@ -616,6 +628,8 @@ class ToaInstanceScript(InstanceScript):
         if username not in raid.original_players:
             return
         self._set_ghost(raid, player, False)
+        self._clear_locust_drops(raid.player_states[username])
+        self._remove_raid_items(player, logout)
         toa_party.close_raid_hud(player)
         if self.manager.session_for_id(instance.id) is None:
             return
@@ -630,6 +644,20 @@ class ToaInstanceScript(InstanceScript):
                 f"Total deaths: <col=ff0000>{raid.total_deaths}</col>.")
         if started and instance.occupants:
             self._check_wipe(instance, raid, room)
+
+    @staticmethod
+    def _remove_raid_items(player, logout):
+        inv = _get_inv(player)
+        removed = False
+        for slot, item in enumerate(inv):
+            if item and item[0] in RAID_ITEMS:
+                inv[slot] = None
+                removed = True
+        if removed and not logout:
+            inv_send(player, inv)
+        bag = player.invs.get(SUPPLY_BAG_INV)
+        if bag is not None:
+            bag.clear()
 
     _HP_SYNC_INTERVAL = 2
 
@@ -653,6 +681,8 @@ class ToaInstanceScript(InstanceScript):
         regions = room.region if isinstance(room.region, list) else [room.region]
         self.manager.swap_region(session, regions, room.enter, src_levels=room.src_levels)
         raid = session.toa_raid
+        for state in raid.player_states.values():
+            self._clear_locust_drops(state)
         raid.current_room = room_key
         raid.get_or_create_room(room_key)
         logger.info(f"toa: session={session.id} -> {room_key} (region {room.region})")
@@ -896,7 +926,6 @@ class ToaInstanceScript(InstanceScript):
 
     def _on_fill_container(self, session, info, **_):
         """Waterfall op1=Fill — needs a container in the inventory."""
-        from engine.game.inv import _get_inv, inv_has
         inst_session, raid, rs = self._crondis_state(session)
         if rs is None or rs["complete"]:
             return
@@ -2251,14 +2280,24 @@ class ToaInstanceScript(InstanceScript):
             self.manager.schedule(WIPE_CHECK_DELAY, check_wipe)
 
     def _check_wipe(self, session, raid, room):
-        alive = self._count_alive_in_challenge(session, raid, room)
-        message = toa_mechanics.check_wipe(raid, room, alive)
-        if message is None:
+        if room.stage != toa_scaling.EncounterStage.STARTED:
             return
-        if raid.tombs_failure:
-            self.manager._message_occupants(session, message)
-            self.manager.destroy(session)
+        players = []
+        for player in self.manager._players_in(session):
+            if not toa_mechanics.is_raid_member(session, player):
+                continue
+            state = raid.player_states[player.username.lower()]
+            if not state.is_ghost or self._in_challenge(session, room, player):
+                return
+            players.append((player, state))
+        if not players:
             return
+
+        room.stage = toa_scaling.EncounterStage.NOT_STARTED
+        message = raid.record_wipe()
+        for player, _ in players:
+            self.manager._mes(player, message)
+
         if room.room_key == "zebak":
             hazards = raid.game_state.pop("zebak", None)
             if hazards is not None:
@@ -2266,21 +2305,48 @@ class ToaInstanceScript(InstanceScript):
                 for npc in self._zebak_npc(session, hazards):
                     if npc is not None:
                         self._despawn_one(session, npc)
-        for player in self.manager._players_in(session):
-            self._restore_after_death(player)
-            self._set_ghost(raid, player, False)
-            self.manager._mes(player, message)
-        toa_party.sync_raid_hud(session, self.manager)
+        region = session.region
+        started = room.challenge_start_tick
+
+        def finish_wipe():
+            if (self.manager.session_for_id(session.id) is not session or session.region is not region
+                    or session.toa_raid is not raid or room.challenge_start_tick != started
+                    or room.stage != toa_scaling.EncounterStage.NOT_STARTED):
+                return
+            for player, state in players:
+                if (not player.logged_in or raid.player_states.get(state.username) is not state
+                        or not toa_mechanics.is_raid_member(session, player)):
+                    continue
+                self._set_ghost(raid, player, False)
+                self._restore_after_death(player)
+                if not raid.tombs_failure and not raid.on_a_diet:
+                    self._give_locusts(player, state, room.room_key)
+            if raid.tombs_failure:
+                self.manager.destroy(session)
+            else:
+                toa_party.sync_raid_hud(session, self.manager)
+
+        self.manager.schedule(WIPE_RESTORE_DELAY, finish_wipe)
+
+    def _give_locusts(self, player, state, room_key):
+        count = toa_scaling.honey_locusts(room_key)
+        inv = _get_inv(player)
+        if inv_add(inv, self.server, toa_scaling.HONEY_LOCUST, count):
+            inv_send(player, inv)
+            return
+        tick = self._tick()
+        drop = self.server.ground_objs.spawn_and_send(
+            player, toa_scaling.HONEY_LOCUST, count, player.cur_x, player.cur_z, player.cur_level,
+            receiver=player.username, despawn_ticks=200, tick=tick)
+        state.locust_drops = [item for item in state.locust_drops if item.despawn_tick > tick]
+        state.locust_drops.append(drop)
+
+    def _clear_locust_drops(self, state):
+        for drop in state.locust_drops:
+            self.server.ground_objs.delete(drop)
+        state.locust_drops.clear()
 
     @staticmethod
     def _in_challenge(session, room, player):
         x, z = session.region.to_source(player.cur_x, player.cur_z)
         return toa_scaling.inside_challenge_area(room.room_key, x, z, player.cur_level)
-
-    def _count_alive_in_challenge(self, session, raid, room):
-        count = 0
-        for player in self.manager._players_in(session):
-            state = raid.player_states.get(player.username.lower())
-            if state and (not state.is_ghost or self._in_challenge(session, room, player)):
-                count += 1
-        return count

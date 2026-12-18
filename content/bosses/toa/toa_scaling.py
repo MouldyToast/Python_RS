@@ -1,16 +1,3 @@
-"""
-toa_scaling.py — ToA foundation layer: static data + pure formulas.
-
-Zero-dependency layer (no imports from our server codebase).
-Everything above (lifecycle, death, barriers) imports from here.
-
-Source: NR TOANPC.java, TOARaidParty.java, TOARaidArea.java,
-        EncounterType.java, TOAPathType.java,
-        toa_foundation_map_v1.md §§ 1-21.
-
-Verified against NR rev-239 source on 2026-07-23.
-"""
-
 import math
 import random
 
@@ -778,8 +765,8 @@ GRACE_ROOM_LEAVE    = 5
 VIEW_DISTANCE_ARENA  = 104   # Player.SCENE_DIAMETER — extended view
 VIEW_DISTANCE_NORMAL = 52    # Player.SMALL_VIEWPORT_RADIUS — default
 
-# Honey locust consolation on room reset (if not on_a_diet and
-# not raid failure).
-CONSOLATION_ITEM    = 27288     # Honey locust
-CONSOLATION_MIN     = 4
-CONSOLATION_MAX     = 6
+HONEY_LOCUST = 27351
+
+
+def honey_locusts(room_key):
+    return 8 if room_key == "crondis" else random.randint(4, 6)
