@@ -40,6 +40,7 @@ Handler signatures:
 import logging
 
 from engine.events.event_bus import EventBus
+from engine.game.inv import BLANK_OBJECT
 
 logger = logging.getLogger("rsprox.dsl")
 
@@ -60,7 +61,7 @@ __all__ = [
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
     "on_modal_button", "on_inventory_button",
     "on_if_open", "on_if_close",
-    "on_if_button_t", "on_if_drag", "on_if_drag_id",
+    "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
     "on_player_login", "on_player_logout", "on_player_init",
     "on_game_startup",
@@ -375,32 +376,36 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
-BLANK_OBJECT = 6512
-
-
 def _modal_open(session, modal):
     return (getattr(session, "logged_in", True)
             and tuple(getattr(session, "open_modal_ifaces", ()) or ()) == modal)
 
 
-def _dispatch_modal(session, handler, op, *, source=None, sub=-1, obj=-1):
+def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
     from api.player_output.ui_api import CountDialog
 
     previous = getattr(session, "pending_count_input", None)
-    handled = handler(session, op) if source is None else handler(session, op=op, sub=sub)
+    handled = handler(session, *args, **kwargs)
     if handled is False:
         return
     prompt = getattr(session, "pending_count_input", None)
     if isinstance(prompt, CountDialog):
         if prompt is previous:
             session.pending_count_input = None
-        elif source is not None:
-            prompt.source = source, sub, obj
+        elif selection is not None:
+            prompt.source = selection
 
 
-def on_modal_button(bus, component, modal, handler, *, ops=(1,)):
+def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
+    from api.player_output.interfaces import IfEvent
+
     def handle(session, op=1, sub=-1):
-        if sub == -1 and op in ops and _modal_open(session, modal):
+        if op not in ops or not _modal_open(session, modal):
+            return
+        if dynamic:
+            if sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1)):
+                _dispatch_modal(session, handler, op=op, sub=sub)
+        elif sub == -1:
             _dispatch_modal(session, handler, op)
 
     on_if_button_id(bus, *component, handle)
@@ -431,7 +436,7 @@ def on_inventory_button(bus, component, modal, inventory, events, handler, *,
             if resync:
                 resync(session, source, op, sub)
             return True
-        _dispatch_modal(session, handler, op, source=source, sub=sub, obj=obj)
+        _dispatch_modal(session, handler, op=op, sub=sub, selection=(source, sub, obj))
         return True
 
     on_if_buttonx_id(bus, *component, handle)
@@ -502,15 +507,38 @@ def on_if_button_t(bus, sel_comp, tgt_comp, handler):
     bus.subscribe("if_button_t", EventBus.compose_key(sel, tgt), handler)
 
 
-def on_if_drag(bus, sel_comp, tgt_comp, handler):
-    """Drag from one component slot to another (inventory swap).
-    OpenRune: onIfOverlayDrag(selectedComponent, targetComponent, action)
+def on_modal_drag(bus, source, target, modal, handler):
+    from api.player_output.interfaces import IfEvent, pack_combined
 
-    """
-    _check_resolver()
-    sel = _resolver.component(sel_comp)
-    tgt = _resolver.component(tgt_comp)
-    bus.subscribe("if_drag", EventBus.compose_key(sel, tgt), handler)
+    def handle(session, sel_sub, tgt_sub, sel_obj, tgt_obj, **_):
+        if not _modal_open(session, modal) or (source == target and sel_sub == tgt_sub):
+            return
+        if not session.ui.has_event(*source, sel_sub, IfEvent.DragTarget):
+            return
+        if not session.ui.has_event(*target, tgt_sub, IfEvent.DragTarget):
+            return
+        _dispatch_modal(session, handler, sel_sub, tgt_sub, sel_obj, tgt_obj)
+
+    on_if_drag_id(bus, pack_combined(*source), pack_combined(*target), handle)
+
+
+def on_inventory_drag(bus, component, modal, inventory, handler, *, resync=None, extended=None):
+    from engine.game.inv import inv_send
+
+    def drag(session, source, target, source_obj, target_obj):
+        items = inventory(session)
+        if items.matches(source, source_obj):
+            if items.matches_drop(target, target_obj):
+                return handler(session, items, source, target)
+            if extended and target >= items.size and target_obj in (-1, BLANK_OBJECT):
+                return extended(session, items, source, target)
+        if resync:
+            resync(session)
+        else:
+            inv_send(session, items, force_full=True)
+        return False
+
+    on_modal_drag(bus, component, component, modal, drag)
 
 
 def on_if_drag_id(bus, sel_packed, tgt_packed, handler):

@@ -1,8 +1,13 @@
+from collections import deque
 from unittest.mock import Mock
+
+from api.bank import bank_storage
+from api.player_output import ui_api
+from api.player_output.interfaces import IfEvent
 
 from content.interfaces.bank import bank, bank_controls, bank_item_ops, deposit_box, group_storage
 from content.skills.farming import leprechaun as tools
-from engine.game.inv import INV_GROUP_STORAGE, get_inv
+from engine.game.inv import INV_GROUP_STORAGE, INV_PLAYER_TEMP, get_inv
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders
 from tests.bank_fixture import BankPacketTestCase
@@ -86,11 +91,119 @@ class StorageInputTests(BankPacketTestCase):
                 self.assertTrue(self.bank.is_empty())
                 self.assertEqual(self.backpack[0], (385, 1))
 
+    def assert_box_drag_rejected(self, source, target):
+        self.backpack[1] = (1323, 1)
+        self.packet(client_encoders.if_buttond(192 << 16 | 24, 0, 1, source, target))
+        self.assertEqual(self.backpack[:2], [(385, 1), (1323, 1)])
+
+    def test_closed_box_rejects_matching_drag(self):
+        self.assert_box_drag_rejected(385, 1323)
+
+    def test_box_rejects_stale_drag_source(self):
+        self.box()
+        self.assert_box_drag_rejected(995, 1323)
+
+    def test_box_rejects_stale_drag_target(self):
+        self.box()
+        self.assert_box_drag_rejected(385, 995)
+
+    def test_drag_checks_both_grants_and_preserves_pending_input_on_rejection(self):
+        self.backpack[1] = (1323, 1)
+        self.box()
+        self.button((192, 24), 5, 0, 385)
+        prompt = self.player.pending_count_input
+        self.assertIsNotNone(prompt)
+        for slot in (0, 1):
+            with self.subTest(slot=slot):
+                ui_api.if_set_events(self.player, (192, 24), slot, slot, IfEvent.Op1)
+                self.assert_box_drag_rejected(385, 1323)
+                ui_api.if_set_events(self.player, (192, 24), slot, slot, deposit_box.BOX_EVENTS)
+        self.assert_box_drag_rejected(385, 995)
+        self.assertIs(self.player.pending_count_input, prompt)
+        self.reply(1)
+        self.assertEqual(self.bank[0], (385, 1))
+
+    def test_tick_checks_panel_at_execution_and_clears_grants_on_close(self):
+        self.box()
+        self.backpack[1] = (1323, 1)
+        drag = client_encoders.if_buttond(192 << 16 | 24, 0, 1, 385, 1323)
+        self.player.logged_in = True
+        self.player.incoming_packets = deque((opcode, payload) for (opcode, _), payload in
+                                             (client_encoders.close_modal(), drag))
+        self.inputs.process(self.player)
+        self.assertFalse(self.player.incoming_packets)
+        self.assertNotIn(192, self.player.ui.events)
+        self.assert_box_drag_rejected(385, 1323)
+        ui_api.if_open_main(self.player, 192)
+        self.assert_box_drag_rejected(385, 1323)
+        self.open()
+        self.assert_box_drag_rejected(385, 1323)
+        self.box()
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
+        self.assertNotIn(192, self.player.ui.events)
+        self.assert_box_drag_rejected(385, 1323)
+
+    def test_both_bank_grids_require_the_pair_and_the_current_items(self):
+        self.backpack[1] = (1323, 1)
+        self.bank[:2] = [(15469, 0), (995, 5)]
+        self.open()
+        for component, items in (((12, 12), self.bank), ((15, 3), self.backpack), ((15, 4), self.backpack)):
+            with self.subTest(component=component):
+                packed = component[0] << 16 | component[1]
+                first, second = items[:2]
+                for source, target in ((-1, second[0]), (first[0], 6512), (first[0], -1)):
+                    self.packet(client_encoders.if_buttond(packed, 0, 1, source, target))
+                    self.assertEqual(items[:2], [first, second])
+                self.packet(client_encoders.if_buttond(packed, 0, 1, first[0], second[0]))
+                self.assertEqual(items[:2], [second, first])
+        ui_api.if_close_sub(self.player, ui_api.SIDEMODAL)
+        self.packet(client_encoders.if_buttond(12 << 16 | 12, 0, 1, 995, 15469))
+        self.assertEqual(self.bank[:2], [(995, 5), (15469, 0)])
+
+    def test_group_grid_and_side_recheck_both_slots_and_restore_the_mirror(self):
+        self.backpack[1] = (1323, 1)
+        storage = get_inv(self.player, INV_GROUP_STORAGE)
+        staged = get_inv(self.player, INV_PLAYER_TEMP)
+        storage[:2] = [(995, 5), (379, 2)]
+        self.player.varps.set_varbit(group_storage.VARBIT_IRONMAN, 4)
+        self.open()
+        self.button((12, group_storage.COMP_GIM_STORAGE), 1)
+        for packed, items in ((724 << 16 | 10, storage), (725 << 16, self.backpack)):
+            with self.subTest(packed=packed):
+                first, second = items[:2]
+                for source, target in ((6512, second[0]), (first[0], 6512)):
+                    staged[0] = None
+                    self.packet(client_encoders.if_buttond(packed, 0, 1, source, target))
+                    self.assertEqual(items[:2], [first, second])
+                    self.assertEqual(list(staged), list(self.backpack))
+                self.packet(client_encoders.if_buttond(packed, 0, 1, first[0], second[0]))
+                self.assertEqual(items[:2], [second, first])
+                self.assertEqual(list(staged), list(self.backpack))
+        self.open()
+        self.packet(client_encoders.if_buttond(724 << 16 | 10, 0, 1, 379, 995))
+        self.packet(client_encoders.if_buttond(725 << 16, 0, 1, 1323, 385))
+        self.assertEqual(storage[:2], [(379, 2), (995, 5)])
+        self.assertEqual(self.backpack[:2], [(1323, 1), (385, 1)])
+
+    def test_tab_collapse_requires_the_mounted_bank_and_granted_operation(self):
+        self.bank[:2] = [(995, 5), (385, 1)]
+        bank_storage.set_tab_size(self.player, 1, 1)
+        self.button((12, 10), 6, 11)
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 1)
+        self.open()
+        ui_api.if_set_events(self.player, (12, 10), 11, 11, IfEvent.Op1)
+        self.button((12, 10), 6, 11)
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 1)
+        self.open()
+        self.button((12, 10), 6, 11)
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 0)
+
     def test_real_backpack_swap_while_waiting_cannot_change_the_deposit(self):
         self.backpack[1] = (1323, 1)
         self.box()
         self.button((192, 24), 5, 0, 385)
         self.packet(client_encoders.if_buttond(192 << 16 | 24, 0, 1, 385, 1323))
+        self.assertIsNone(self.player.pending_count_input)
         self.reply(1)
         self.assertEqual(self.backpack[:2], [(1323, 1), (385, 1)])
         self.assertTrue(self.bank.is_empty())

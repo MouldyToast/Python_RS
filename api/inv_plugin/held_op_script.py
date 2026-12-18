@@ -51,8 +51,6 @@ def move_inventory_item(session, sel_sub, sel_obj, tgt_sub, tgt_obj, **_):
     inv = _get_inv(session)
     if not 0 <= tgt_sub < len(inv) or not 0 <= sel_sub < len(inv) or sel_sub == tgt_sub:
         return
-    target = inv[tgt_sub]
-    target_matches = tgt_obj in (-1, 6512) if target is None else tgt_obj == target[0]
-    if not inventory_blocked(session) and inv.matches(sel_sub, sel_obj) and target_matches:
-        inv[sel_sub], inv[tgt_sub] = target, inv[sel_sub]
+    if not inventory_blocked(session) and inv.matches(sel_sub, sel_obj) and inv.matches_drop(tgt_sub, tgt_obj):
+        inv.reorder(sel_sub, tgt_sub)
     inv_send(session, inv, force_full=True)

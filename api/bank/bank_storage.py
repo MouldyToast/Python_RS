@@ -305,17 +305,6 @@ def _drop_index(bank, from_slot, target, target_empty):
 
 
 def move_slot_to_tab(session, bank, sel_sub, into_tab):
-    """Move one slot into another tab.
-    [rsmod BankInvScript.dragMainInvExtendedSlot]
-
-    Reached two ways — a drop on a tab icon (12:10) and a drop on a
-    tab's extended slot (12:12, subs lastIndex+19..+28).  rsmod routes
-    both here for the same reason.
-
-    True on a move, False for a same-tab drop, None for an out-of-range
-    computed destination. The interface preserves the original resync
-    for each result; the storage API does not send packets.
-    """
     from_tab = tab_of_slot(session, bank, sel_sub)
     if from_tab == into_tab:
         return False
@@ -330,14 +319,7 @@ def move_slot_to_tab(session, bank, sel_sub, into_tab):
         return None
 
     dest = _drop_index(bank, sel_sub, target, bank[target] is None)
-    moved = bank[sel_sub]
-    if sel_sub < dest:
-        for i in range(sel_sub, dest):
-            bank[i] = bank[i + 1]
-    else:
-        for i in range(sel_sub, dest, -1):
-            bank[i] = bank[i - 1]
-    bank[dest] = moved
+    bank.reorder(sel_sub, dest, insert=True)
 
     if from_tab != TAB_ALL:
         set_tab_size(session, from_tab, tab_size(session, from_tab) - 1)

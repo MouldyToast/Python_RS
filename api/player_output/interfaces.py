@@ -164,21 +164,21 @@ class InterfaceState:
         packed = self.get_overlay_target(interface_id)
         if packed is not None:
             del self.overlays[packed]
-            self._clear_events(interface_id)
+            self.clear_events(interface_id)
         return packed
 
     def close_modal(self, interface_id: int) -> int | None:
         packed = self.get_modal_target(interface_id)
         if packed is not None:
             del self.modals[packed]
-            self._clear_events(interface_id)
+            self.clear_events(interface_id)
         return packed
 
     def close_all_modals(self) -> list:
         """Close all modals. Returns list of (packed_target, interface_id)."""
         closed = list(self.modals.items())
         for _, iface in closed:
-            self._clear_events(iface)
+            self.clear_events(iface)
         self.modals.clear()
         return closed
 
@@ -204,12 +204,12 @@ class InterfaceState:
         """Close whatever is at a target slot (overlay or modal)."""
         if packed_target in self.overlays:
             iface = self.overlays.pop(packed_target)
-            self._clear_events(iface)
+            self.clear_events(iface)
         if packed_target in self.modals:
             iface = self.modals.pop(packed_target)
-            self._clear_events(iface)
+            self.clear_events(iface)
 
-    def _clear_events(self, interface_id: int):
+    def clear_events(self, interface_id: int):
         self.events.pop(interface_id, None)
 
 

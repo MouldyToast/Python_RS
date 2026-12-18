@@ -53,6 +53,8 @@ from engine.game.item import item_meta, item_stack
 logger = logging.getLogger("rsprox.inv")
 
 
+BLANK_OBJECT = 6512
+
 INV_INVENTORY = 93
 INV_WORN = 94
 INV_BANK = 95
@@ -171,6 +173,23 @@ class Inv:
 
     def matches(self, slot, obj):
         return 0 <= slot < self.size and self[slot] is not None and self[slot][0] == obj
+
+    def matches_drop(self, slot, obj):
+        if not 0 <= slot < self.size:
+            return False
+        if self[slot] is None:
+            return obj in (-1, BLANK_OBJECT)
+        return self.matches(slot, obj)
+
+    def reorder(self, source, target, *, insert=False):
+        if not insert or abs(target - source) == 1:
+            self[source], self[target] = self[target], self[source]
+            return
+        moved = self[source]
+        step = 1 if source < target else -1
+        for slot in range(source, target, step):
+            self[slot] = self[slot + step]
+        self[target] = moved
 
     def is_empty(self):
         return all(s is None for s in self.slots)

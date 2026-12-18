@@ -11,7 +11,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from net.protocol import encode_if_set_events, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full
 from net.social_codecs import game_message
-from tests.bank_fixture import BankGridTestCase
+from tests.bank_fixture import BankGridTestCase, clicked_item
 
 COINS = (995, 17)
 SHARK = (385, 1)
@@ -35,7 +35,16 @@ class BankTabsReorderTests(BankGridTestCase):
         _flush_varps(self.player)
         self.output.clear()
 
-    def drag(self, src, dst, source, target, obj=-1, target_obj=-1):
+    def drag(self, src, dst, source, target, obj=None, target_obj=None):
+        def item(component, slot):
+            if component == TABS or (component == GRID and slot >= self.bank.size):
+                return -1
+            return clicked_item(self.bank if component == GRID else self.backpack, slot)
+
+        if obj is None:
+            obj = item(src, source)
+        if target_obj is None:
+            target_obj = item(dst, target)
         key = EventBus.compose_key((src[0] << 16) | src[1], (dst[0] << 16) | dst[1])
         self.assertTrue(self.bus.contains("if_drag", key))
         PlayerInputProcess._handle_component_pair(self.input, self.player, dict(
@@ -179,11 +188,11 @@ class BankTabsReorderTests(BankGridTestCase):
         expected = encode_inv_full(INV_BANK, self.bank)[:2]
         for src, dst, a, b in ((GRID, GRID, 0, 1), (GRID, GRID, 3, 2),
                                 (GRID, TABS, 0, 11), (GRID, GRID, 0, EXT_MAIN+1),
-                                (GRID, TABS, 3, 13), (GRID, GRID, -1, EXT_MAIN)):
+                                (GRID, TABS, 3, 13)):
             self.drag(src, dst, a, b)
             self.assertEqual(self.output, [expected])
             self.output.clear()
-        for a, b in ((-1, 0), (0, -1), (0, 0), (0, EXT_MAIN+10)):
+        for a, b in ((-1, EXT_MAIN), (-1, 0), (0, -1), (0, 0), (0, EXT_MAIN+10)):
             self.drag(GRID, GRID, a, b)
             self.assertEqual(self.output, [])
         self.assert_layout([COINS, SHARK, LOBSTER], [1, 1])
@@ -239,3 +248,32 @@ class BankTabsReorderTests(BankGridTestCase):
                 self.output.clear()
                 self.drag(comp, comp, 0, self.backpack.size)
                 self.assertEqual(self.output, [])
+
+    def test_icon_drops_validate_graphics_text_new_tab_and_extended_targets(self):
+        self.seed([PLACEHOLDER, SHARK, SWORD], [1, 1])
+        for src, dst, source, target, item, target_item in (
+            (GRID, TABS, 2, 11, 995, 15469),
+            (GRID, TABS, 2, 11, 1323, 385),
+            (GRID, TABS, 2, 14, 1323, -1),
+            (GRID, GRID, 2, EXT_MAIN + 1, 1323, 385),
+            (GRID, GRID, 2, EXT_MAIN + 3, 1323, -1),
+            (GRID, GRID, 2, EXT_MAIN + 1, 995, -1),
+            (TABS, TABS, 11, 12, 995, 385),
+            (TABS, TABS, 11, 12, 15469, 995),
+        ):
+            with self.subTest(src=src, dst=dst, target=target, item=item, target_item=target_item):
+                self.drag(src, dst, source, target, item, target_item)
+                self.assert_layout([PLACEHOLDER, SHARK, SWORD], [1, 1])
+                self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
+                self.output.clear()
+        self.drag(TABS, TABS, 11, 12, 15469, 385)
+        self.assert_layout([SHARK, PLACEHOLDER, SWORD], [1, 1])
+        self.drag(GRID, GRID, 2, EXT_MAIN + 1, 1323, 6512)
+        self.assert_layout([SHARK, SWORD, PLACEHOLDER], [2, 1])
+
+    def test_grid_to_icon_requires_the_target_grant(self):
+        self.seed([COINS, SHARK], [])
+        self.player.ui.set_events(*TABS, 11, 11, IfEvent.Op1)
+        self.drag(GRID, TABS, 1, 11)
+        self.assert_layout([COINS, SHARK])
+        self.assertEqual(self.output, [])

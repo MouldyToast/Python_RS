@@ -1,21 +1,9 @@
-"""Group-storage item transactions and slot operations, without interface output.
-
-The existing per-player, write-through storage model is intentionally unchanged.
-Unlike personal banking, an empty slot stays empty, no placeholders or tab
-compaction are introduced, and even an empty clicked slot resyncs BOTH shared
-bank containers. The interface owns feedback and its staged backpack mirror.
-
-Ownership reference: TSPS server/plugins/interface/groupstorage/Items.GroupStorage.js
-(7b4e860766b7f15a7c11542d6cd4631ba12e13fd). TSPS uses separate working copies
-and Save; these operations retain Python_RS's live inventory semantics.
-"""
-
 from dataclasses import dataclass
 
 from api.bank import bank_item_forms
 from api.bank.bank_storage import MAX_STACK_SIZE
 from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
-from engine.game.inv import INV_GROUP_STORAGE, Inv, _get_inv, get_inv, inv_add
+from engine.game.inv import INV_GROUP_STORAGE, _get_inv, get_inv, inv_add
 from engine.game.item import item_meta
 
 # dump.inv declares inv_group_temp at 200 — the wiki's maximum — and
@@ -27,22 +15,11 @@ GROUP_STORAGE_SLOTS = 200
 
 @dataclass(frozen=True)
 class GroupTransferResult:
-    """Feedback for one clicked-slot operation; refresh means storage and mirror."""
-
-    storage: Inv
-    backpack: Inv
     messages: tuple[str, ...] = ()
     refresh: bool = False
 
 
 def place(storage, banked_id, *, separate=False):
-    """First slot that can take `banked_id`.  No tabs, no placeholders,
-    no fillers — group storage has none of the three, so this is the
-    whole of bank_storage.bank_place's job here.
-
-    Merges into an existing stack first because 659 is stack="always",
-    exactly like the bank.
-    """
     for i in range(GROUP_STORAGE_SLOTS):
         entry = storage[i]
         if (not separate and entry is not None and entry[0] == banked_id
@@ -55,30 +32,19 @@ def place(storage, banked_id, *, separate=False):
 
 
 def withdraw(session, server, slot, count):
-    """724:10 — group storage into the backpack.
-
-    Modelled on bank_transactions.withdraw() minus the three things group
-    storage does not have: tabs, placeholders and fillers.  Kept separate rather
-    than adding a container argument to bank_transactions.withdraw(),
-    which is entangled with all three.
-
-    Withdraw-as-note applies — [clientscript,shared_bank_init] wires
-    ~bankmain_itemnote to 724:23 against the same bankcert varbit — so
-    the bank_item_forms.cert branch is carried over verbatim.
-    """
     storage = get_inv(session, INV_GROUP_STORAGE)
     backpack = _get_inv(session)
 
     if not 0 <= slot < GROUP_STORAGE_SLOTS:
-        return GroupTransferResult(storage, backpack)
+        return GroupTransferResult()
     entry = storage[slot]
     if entry is None:
-        return GroupTransferResult(storage, backpack, refresh=True)  # resync
+        return GroupTransferResult(refresh=True)
 
     obj_id, held = entry
     count = min(count, held)
     if count < 1:
-        return GroupTransferResult(storage, backpack)
+        return GroupTransferResult()
 
     want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
     give_id = obj_id
@@ -90,11 +56,11 @@ def withdraw(session, server, slot, count):
     existing = sum(s[1] for s in backpack
                    if s is not None and s[0] == give_id)
     if existing + count > MAX_STACK_SIZE:
-        return GroupTransferResult(storage, backpack, ("You don't have enough inventory space.",))
+        return GroupTransferResult(("You don't have enough inventory space.",))
 
     moved = inv_add(backpack, server, give_id, count, meta=item_meta(entry))
     if moved < 1:
-        return GroupTransferResult(storage, backpack, ("You don't have enough inventory space.",))
+        return GroupTransferResult(("You don't have enough inventory space.",))
 
     rest = held - moved
     storage[slot] = (obj_id, rest) if rest > 0 else None
@@ -106,32 +72,25 @@ def withdraw(session, server, slot, count):
         messages.append("You don't have enough inventory space to "
                         "withdraw that many.")
 
-    return GroupTransferResult(storage, backpack, tuple(messages), refresh=True)
+    return GroupTransferResult(tuple(messages), refresh=True)
 
 
 def deposit(session, server, slot, count):
-    """725:0 — backpack into group storage.
-
-    Same count semantics as bank_transactions.deposit(): the request is
-    capped by the backpack TOTAL of that obj, not by the clicked slot, and the
-    clicked slot drains first.  See bank_transactions.deposit for the
-    source on both.
-    """
     storage = get_inv(session, INV_GROUP_STORAGE)
     backpack = _get_inv(session)
 
     if not 0 <= slot < backpack.size:
-        return GroupTransferResult(storage, backpack)
+        return GroupTransferResult()
     entry = backpack[slot]
     if entry is None:
-        return GroupTransferResult(storage, backpack, refresh=True)  # resync
+        return GroupTransferResult(refresh=True)
 
     obj_id = entry[0]
     total = sum(s[1] for s in backpack
                 if s is not None and s[0] == obj_id)
     count = min(count, total)
     if count < 1:
-        return GroupTransferResult(storage, backpack)
+        return GroupTransferResult()
 
     if any(s is not None and s[0] == obj_id and item_meta(s) for s in backpack):
         messages = ()
@@ -152,17 +111,17 @@ def deposit(session, server, slot, count):
                 storage[target] = (obj_id, storage[target][1] + entry[1])
             backpack[i] = None
             count -= entry[1]
-        return GroupTransferResult(storage, backpack, messages, refresh=True)
+        return GroupTransferResult(messages, refresh=True)
 
     banked_id = bank_item_forms.uncert(server, obj_id)
     target = place(storage, banked_id)
     if target is None:
-        return GroupTransferResult(storage, backpack, ("You don't have enough space in your group storage.",))
+        return GroupTransferResult(("You don't have enough space in your group storage.",))
 
     existing = storage[target]
     have = existing[1] if existing is not None else 0
     if have + count > MAX_STACK_SIZE:
-        return GroupTransferResult(storage, backpack, ("You already have a full stack of that item in your group storage.",))
+        return GroupTransferResult(("You already have a full stack of that item in your group storage.",))
 
     left = count
     order = [slot] + [i for i in range(backpack.size) if i != slot]
@@ -179,33 +138,9 @@ def deposit(session, server, slot, count):
 
     moved = count - left
     if moved < 1:
-        return GroupTransferResult(storage, backpack)
+        return GroupTransferResult()
     storage[target] = (banked_id, have + moved)
-    return GroupTransferResult(storage, backpack, refresh=True)
-
-
-def move_stored(storage, sel_sub, tgt_sub, insert):
-    """Move between validated storage slots; adjacent/empty targets always swap."""
-    adjacent = abs(tgt_sub - sel_sub) == 1
-
-    if not insert or adjacent or storage[tgt_sub] is None:
-        storage[sel_sub], storage[tgt_sub] = (storage[tgt_sub],
-                                             storage[sel_sub])
-    else:
-        moved = storage[sel_sub]
-        if sel_sub < tgt_sub:
-            for i in range(sel_sub, tgt_sub):
-                storage[i] = storage[i + 1]
-        else:
-            for i in range(sel_sub, tgt_sub, -1):
-                storage[i] = storage[i - 1]
-        storage[tgt_sub] = moved
-
-
-def move_held(backpack, sel_sub, tgt_sub):
-    """Swap two validated backpack slots regardless of bank insert mode."""
-    backpack[sel_sub], backpack[tgt_sub] = (backpack[tgt_sub],
-                                           backpack[sel_sub])
+    return GroupTransferResult(refresh=True)
 
 
 def compress(storage):

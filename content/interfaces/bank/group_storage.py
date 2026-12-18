@@ -9,7 +9,9 @@ from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (close_modals, count_dialog,
                                       if_open_main_side_pair, if_set_events,
                                       mes, run_client_script)
-from api.script.script_dsl import on_inventory_button, on_modal_button, on_if_button_id, on_if_close_id, on_if_drag
+from api.script.script_dsl import (
+    on_if_button_id, on_if_close_id, on_inventory_button, on_inventory_drag, on_modal_button,
+)
 from engine.game.inv import (INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv,
                              get_inv, inv_send)
 from .bank_controls import (
@@ -75,14 +77,16 @@ _MASK_GROUP_SIDE_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 10)
                           | IfEvent.Depth1 | IfEvent.DragTarget)
 
 
-def _group_send(session, storage, backpack):
+def _group_send(session, *, resync=False):
+    storage = get_inv(session, INV_GROUP_STORAGE)
+    backpack = _get_inv(session)
     staged = get_inv(session, INV_PLAYER_TEMP)
     for i in range(staged.size):
         want = backpack[i] if i < backpack.size else None
         if staged[i] != want:
             staged[i] = want
-    inv_send(session, storage)
-    inv_send(session, staged)
+    inv_send(session, storage, force_full=resync)
+    inv_send(session, staged, force_full=resync)
     session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
 
 
@@ -90,7 +94,7 @@ def _send_group_transfer_feedback(session, result):
     for message in result.messages:
         mes(session, message)
     if result.refresh:
-        _group_send(session, result.storage, result.backpack)
+        _group_send(session)
 
 
 def _group_withdraw(session, server, slot, count):
@@ -131,42 +135,11 @@ def _on_group_deposit_inv(session, server):
             _group_deposit(session, server, slot, _ALL)
 
 
-def _on_group_drag_grid(session, server, sel_sub, tgt_sub, sel_obj):
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not (0 <= sel_sub < GROUP_STORAGE_SLOTS
-            and 0 <= tgt_sub < GROUP_STORAGE_SLOTS):
-        return
-    if sel_sub == tgt_sub:
-        return
-    if storage[sel_sub] is None:
-        logger.info(f"[{session.username}] group storage drag "
-                    f"rejected: slot {sel_sub} is empty")
-        _group_send(session, storage, backpack)
-        return
-
-    insert = bool(session.varps.get_varbit(VARBIT_INSERT_MODE))
-    transactions.move_stored(storage, sel_sub, tgt_sub, insert)
-
-    _group_send(session, storage, backpack)
-
-
-def _on_group_drag_side(session, server, sel_sub, tgt_sub, sel_obj):
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    if not (0 <= sel_sub < backpack.size
-            and 0 <= tgt_sub < backpack.size):
-        return
-    if sel_sub == tgt_sub:
-        return
-    if backpack[sel_sub] is None:
-        _group_send(session, storage, backpack)
-        return
-
-    transactions.move_held(backpack, sel_sub, tgt_sub)
-    _group_send(session, storage, backpack)
+def _reorder_group(session, items, source, target):
+    insert = (items.inv_id == INV_GROUP_STORAGE and items[target] is not None
+              and session.varps.get_varbit(VARBIT_INSERT_MODE))
+    items.reorder(source, target, insert=insert)
+    _group_send(session)
 
 
 def _on_group_compress(session, server, op):
@@ -175,7 +148,7 @@ def _on_group_compress(session, server, op):
     storage = get_inv(session, INV_GROUP_STORAGE)
     if not transactions.compress(storage):
         return
-    _group_send(session, storage, _get_inv(session))
+    _group_send(session)
 
 
 def _on_group_close(session):
@@ -201,7 +174,7 @@ def open_group_storage(session, server):
                   0, GROUP_STORAGE_SLOTS - 1, _MASK_GROUP_ITEMS)
     if_set_events(session, COMP_GROUP_SIDE_ITEMS,
                   0, backpack.size - 1, _MASK_GROUP_SIDE_ITEMS)
-    _group_send(session, storage, backpack)
+    _group_send(session)
     logger.info(f"[{session.username}] group storage opened "
                 f"({storage.occupied_space()}/{GROUP_STORAGE_SLOTS} "
                 f"used)")
@@ -211,8 +184,7 @@ def _on_group_save(session, server, op):
     if op != 1:
         return
     session.varps.set_varbit(VARBIT_GROUP_HASEDITED, 0)
-    _group_send(session, get_inv(session, INV_GROUP_STORAGE),
-                _get_inv(session))
+    _group_send(session)
 
 
 def _on_group_back_to_bank(session, server, op, open_bank):
@@ -253,17 +225,11 @@ def register_handlers(bus, server, open_bank):
                     lambda session, op: _on_group_compress(session, server, op))
     on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SEARCH, lambda session, **_: None)
 
-    on_if_drag(bus, "shared_bank:items", "shared_bank:items",
-               lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-               _s=server, **_:
-                   _on_group_drag_grid(session, _s, sel_sub,
-                                       tgt_sub, sel_obj))
-    on_if_drag(bus, "shared_bank_side:items",
-               "shared_bank_side:items",
-               lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-               _s=server, **_:
-                   _on_group_drag_side(session, _s, sel_sub,
-                                       tgt_sub, sel_obj))
+    resync = partial(_group_send, resync=True)
+    on_inventory_drag(bus, COMP_GROUP_ITEMS, GROUP_MODAL, partial(get_inv, inv_id=INV_GROUP_STORAGE),
+                      _reorder_group, resync=resync)
+    on_inventory_drag(bus, COMP_GROUP_SIDE_ITEMS, GROUP_MODAL, _get_inv,
+                      _reorder_group, resync=resync)
 
     on_if_close_id(bus, IFACE_SHARED_BANK,
                    lambda session, **_: _on_group_close(session))

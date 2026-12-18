@@ -134,6 +134,10 @@ MAIN_MODAL_SETUP = "main_modal_setup"
 
 
 def clear_main_input(session):
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        for interface in getattr(session, "open_modal_ifaces", ()) or ():
+            ui.clear_events(interface)
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
     session.pending_count_input = None
@@ -147,6 +151,7 @@ def _close_sub(session, dest_if, dest_child, ctx):
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
         if len(mounted) == 2:
+            session.ui.clear_events(mounted[1])
             if isinstance(getattr(session, "pending_count_input", None), CountDialog):
                 session.pending_count_input = None
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
@@ -341,10 +346,9 @@ def confirm_overlay(session, target, title, text, cancel, confirm, callback):
 
 
 def if_set_events(session, comp, start, end, mask):
-    """IF_SETEVENTS_V2 on a sub range — immediate send (click-handler
-    context). For LOGIN-time authorization use COMPONENT_EVENTS instead
-    (send_login_packets iterates it).
-    OpenRune: Player.ifSetEvents(internal, range, *events)."""
+    ui = getattr(session, "ui", None)
+    if ui is not None and comp[0] in (getattr(session, "open_modal_ifaces", ()) or ()):
+        ui.set_events(*comp, start, end, mask)
     _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 

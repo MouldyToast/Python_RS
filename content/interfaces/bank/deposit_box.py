@@ -4,7 +4,7 @@ from functools import partial
 from api.config import refs
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import count_dialog, if_open_main_modal, if_set_events
-from api.script.script_dsl import on_inventory_button, on_modal_button, on_if_button_id, on_if_drag, on_op_loc_generic
+from api.script.script_dsl import on_inventory_button, on_modal_button, on_if_button_id, on_op_loc_generic
 from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv, inv_send
 from . import bank_item_ops, bank_reorder, bank_settings, bank_side_ops, bank_worn, slot_locks
 from .bank_controls import _ALL, _DIALOG_TITLE, _OP_SLOTS, _ops
@@ -149,12 +149,7 @@ def register_handlers(bus, server, equip_ctx):
                     lambda session, op=1, **_:
                         slot_locks._on_locks_button(session, op, COMP_BOX_POPUP))
 
-    on_if_drag(bus, "bank_depositbox:inventory",
-               "bank_depositbox:inventory",
-               lambda session, sel_sub=-1, tgt_sub=-1, sel_obj=-1,
-               _s=server, **_:
-                   bank_reorder.on_drag_side_grid(session, _s, sel_sub, tgt_sub, sel_obj,
-                                                  refresh_side_ops=bank_side_ops.refresh_side_ops))
+    bank_reorder.register_backpack_drag(bus, server, COMP_BOX_INVENTORY, BOX_MODAL)
 
     for _child, _varbit in COMP_BOX_SETTING_TOGGLES.items():
         on_if_button_id(bus, IFACE_DEPOSITBOX, _child,

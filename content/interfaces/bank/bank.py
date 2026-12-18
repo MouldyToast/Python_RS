@@ -278,13 +278,12 @@ class BankOpenScript(PluginScript):
 
         bank_tabs.register_handlers(bus, server)
 
-        bank_reorder.register_handlers(bus, server, bank_side_ops.refresh_side_ops)
+        bank_reorder.register_handlers(bus, server)
 
         bank_controls.register_swap_handler(bus)
 
         bank_worn.register_handlers(bus, server, equip_ctx, deposit=bank_item_ops.deposit,
                                     refresh_side_ops=bank_side_ops.refresh_side_ops)
-        bank_reorder.register_worn_handler(bus, server, bank_side_ops.refresh_side_ops)
 
         bank_fillers.register_handlers(bus, server)
 

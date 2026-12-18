@@ -29,6 +29,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.handle_worn_click", self.effects.worn_click))
         self.enterContext(patch("api.inv_plugin.combat_equipment_ops.equip_from_inv", self.effects.equip))
         self.player.open_modal_ifaces = [192]
+        self.enterContext(patch("engine.game.inv.inv_send", self.effects.send))
         bank.BankOpenScript().startup(self.bus, self.server)
 
     def click(self, child, **kwargs):
@@ -193,13 +194,16 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         key = EventBus.compose_key(comp, comp)
         self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
         self.backpack[1], self.backpack[4] = (SHARK, 1), (NOTE, 7)
-        self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=1, tgt_sub=4))
+        self.player.ui.set_events(192, 24, 0, 27, deposit_box.BOX_EVENTS)
+        self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=1, tgt_sub=4,
+                                         sel_obj=SHARK, tgt_obj=NOTE))
         self.assertEqual((self.backpack[1], self.backpack[4]), ((NOTE, 7), (SHARK, 1)))
         self.assertEqual(self.effects.mock_calls, [call.send(self.player, self.backpack),
                                                    call.refresh(self.player, self.server)])
         self.effects.reset_mock()
-        self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=2, tgt_sub=4))
-        self.assertEqual(self.effects.mock_calls, [call.send(self.player, self.backpack)])
+        self.assertTrue(self.bus.publish("if_drag", key, session=self.player, sel_sub=2, tgt_sub=4,
+                                         sel_obj=6512, tgt_obj=SHARK))
+        self.assertEqual(self.effects.mock_calls, [call.send(self.player, self.backpack, force_full=True)])
 
     def test_settings_toggle_and_unimplemented_empty_containers(self):
         bit = deposit_box.COMP_BOX_SETTING_TOGGLES[deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE]

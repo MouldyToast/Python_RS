@@ -6,6 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from api.bank import bank_transactions
 from api.player.player import Player
+from api.player_output.interfaces import InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces.bank import bank_item_ops
@@ -51,7 +52,8 @@ class GroupStorageTests(unittest.TestCase):
         banking._group_withdraw(self.player, self.server, slot, count)
 
     def refresh_calls(self):
-        return [call.send(self.player, self.storage), call.send(self.player, self.staged)]
+        return [call.send(self.player, self.storage, force_full=False),
+                call.send(self.player, self.staged, force_full=False)]
 
     def assert_refreshed(self, *messages):
         self.assertEqual(self.effects.mock_calls,
@@ -189,22 +191,29 @@ class GroupStorageTests(unittest.TestCase):
         self.assertIsNone(self.backpack[4])
         self.assertEqual(list(self.staged), list(self.backpack))
 
+    def drag(self, bus, component, source, target, source_obj, target_obj):
+        packed = component[0] << 16 | component[1]
+        self.assertTrue(bus.publish("if_drag", EventBus.compose_key(packed, packed), session=self.player,
+                                    sel_sub=source, tgt_sub=target, sel_obj=source_obj, tgt_obj=target_obj))
+
     def test_move_and_compress_keep_slots_metadata_and_dirty_tracking(self):
+        bus = self.start_bus()
+        self.player.open_modal_ifaces = [724, 725]
         charged = item_stack(1323, 1, {"charges": 5})
         self.storage[:5] = [(SHARK, 1), None, charged, (COINS, 3), (379, 2)]
         self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
-        banking._on_group_drag_grid(self.player, self.server, 0, 3, 0)
+        self.drag(bus, banking.COMP_GROUP_ITEMS, 0, 3, SHARK, COINS)
         self.assertEqual(list(self.storage)[:5], [None, charged, (COINS, 3), (SHARK, 1), (379, 2)])
         self.assertIs(self.storage[1], charged)
         self.effects.reset_mock()
         # In insert mode an empty target is still a swap.
-        banking._on_group_drag_grid(self.player, self.server, 4, 0, 0)
+        self.drag(bus, banking.COMP_GROUP_ITEMS, 4, 0, 379, 6512)
         self.assertEqual(list(self.storage)[:5], [(379, 2), charged, (COINS, 3), (SHARK, 1), None])
         self.assert_refreshed()
         self.effects.reset_mock()
         # The side panel always swaps, even in insert mode.
         self.backpack[0], self.backpack[3] = (SHARK, 1), (COINS, 3)
-        banking._on_group_drag_side(self.player, self.server, 0, 3, 0)
+        self.drag(bus, banking.COMP_GROUP_SIDE_ITEMS, 0, 3, SHARK, COINS)
         self.assertEqual((self.backpack[0], self.backpack[3]), ((COINS, 3), (SHARK, 1)))
         self.assert_refreshed()
         self.effects.reset_mock()
@@ -222,6 +231,9 @@ class GroupStorageTests(unittest.TestCase):
         self.enterContext(patch.object(script_dsl, "_resolver", None))
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         script_dsl.init_resolver(self.dumps_loader, None)
+        self.player.ui = InterfaceState()
+        self.player.ui.set_events(*banking.COMP_GROUP_ITEMS, 0, self.storage.size - 1, banking._MASK_GROUP_ITEMS)
+        self.player.ui.set_events(*banking.COMP_GROUP_SIDE_ITEMS, 0, self.backpack.size - 1, banking._MASK_GROUP_SIDE_ITEMS)
         bus = EventBus()
         bank.BankOpenScript().startup(bus, self.server)
         return bus
@@ -332,9 +344,7 @@ class GroupStorageTests(unittest.TestCase):
         self.assertEqual(self.storage[0], (SHARK, 4))
         self.assertEqual(self.backpack[0], (NOTE, 1))
         self.effects.reset_mock()
-        comp = (banking.COMP_GROUP_SIDE_ITEMS[0] << 16) | banking.COMP_GROUP_SIDE_ITEMS[1]
-        self.assertTrue(bus.publish("if_drag", EventBus.compose_key(comp, comp),
-                                    session=self.player, sel_sub=0, tgt_sub=3, sel_obj=NOTE))
+        self.drag(bus, banking.COMP_GROUP_SIDE_ITEMS, 0, 3, NOTE, 6512)
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.backpack[3], (NOTE, 1))
         self.assert_refreshed()

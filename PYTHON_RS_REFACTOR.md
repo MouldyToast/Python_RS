@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with storage drag validation.**
+**Improve the shared gameplay API and engine first. Start with bank slot-lock overlays.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,33 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Storage drag validation
+## Active batch · Bank slot-lock overlay ownership
 
-**First change** · Add a packet regression to [storage input](tests/test_storage_input.py).
-With BankOpenScript registered and no modal open, put a shark (385) and
-an iron scimitar (1323) in backpack slots 0 and 1. Sending
-`client_encoders.if_buttond(192 << 16 | 24, 0, 1, 995, 1323)` through
-`BankPacketTestCase.packet` swapped them. Split closed-host, stale source
-and stale target cases. Keep the valid swap during Deposit-X test.
+**First change** · Add a closed-editor packet regression to
+[storage input](tests/test_storage_input.py). With BankOpenScript registered
+and no panels mounted, `self.button((906, 8), 1, 0)` changed varp 4611
+from 0 to 1. Also try it with the bank open before opening the editor.
+[Slot locks](content/interfaces/bank/slot_locks.py) registers the grid
+and both toggles as raw buttons. The bank and deposit box openers also
+accept input without checking their host.
 
-1. Compare the pin's IfButtonDHandler, isDragEnabled and BankInvScript
-   dragSideInv, dragMainInv, dragTab and dragIntoTab with
-   [input dispatch](engine/process/player_input_process.py),
-   [drag registrations](api/script/script_dsl.py) and
-   [bank reordering](content/interfaces/bank/bank_reorder.py).
-   Input already forwards both item IDs. The bank callbacks discard
-   the target ID and the side handler ignores the source ID.
-2. Reuse modal ownership, Inv.matches and existing event masks for the
-   bank, worn view, deposit box and [group storage](content/interfaces/bank/group_storage.py).
-   Check both mounted components and allowed sub ranges. Trace the
-   revision-243 blank object 6512, placeholder IDs, extended drop targets
-   and tab icons separately. Preserve swap, insert, tab compaction,
-   side-op refreshes, group mirrors and optimistic client resync.
-3. Verify valid and rejected IF_BUTTOND packets through both panel types,
-   after close, replacement and logout. Cover stale drags while waiting
-   for a count reply. Keep ordinary backpack drags and item-on-item
-   actions independent. Then inspect remaining tab and overlay controls
-   for open-host and event checks before extending validation.
+1. Compare the pin's If3ButtonHandler, InterfaceEvents and UserInterfaceMap
+   with [UI operations](api/player_output/ui_api.py), InterfaceState and
+   [script registrations](api/script/script_dsl.py). Trace the bank popup
+   and deposit box popup through open, replacement and close. The generic
+   overlay send currently emits a packet without recording the child at
+   its target. Check the other users of each target before changing it.
+2. Use the existing UI owners to require the correct host and live editor.
+   Check static Op1 on 906:10 and 906:11 separately from the dynamic grant
+   on 906:8 slots 0–27. Trace CS2 7787, 7788 and 7791 and preserve
+   ignore-locks, extra options, side-grid lock actions and reserved bits.
+3. Exercise both hosts via packets, including invalid operations, count
+   dismissal, another popup replacing the editor, side close, reopening
+   and logout. An old reply must not close a replacement. Extend
+   [slot-lock tests](tests/test_bank_slot_locks.py) to mount the editor
+   through each opener before clicking. Then inspect the remaining raw
+   bank and deposit-box settings buttons for the same host checks.
 
 **Browser follow-up** · BrowserWidgetActions does not currently list
 100 or 300 among its supported widget actions. Verify the browser's
