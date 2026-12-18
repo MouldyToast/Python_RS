@@ -13,7 +13,7 @@ from api.config import refs
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES
 from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes, run_client_script, start_buff_timers
-from api.player_output.output import _play_player_anim, _synth_sound
+from api.player_output.output import _flush_varps, _play_player_anim, _synth_sound
 from api.stats.stats import (
     STAT_HITPOINTS, STAT_PRAYER, base_level, boost_stat, current_level,
     add_run_energy, heal_hitpoints, set_current_level, set_run_energy,
@@ -58,10 +58,17 @@ POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
 
 ADRENALINE_DURATION = 250
-ADRENALINE_WARNING_LEAD = 17
+TOA_WARNING_LEAD = 17
 ADRENALINE_BUFF = 4375
+SALT_DURATION = 800
 SALT_REAPPLY_INTERVAL = 25
-SALT_STATS = (ATT, STR, DEF, MAG, RNG)
+SALT_BUFF = 4376
+SALT_TIMER = refs.varbits.toa_midraidloot_stats_timer
+TOA_COMBAT_STATS = (ATT, STR, DEF, RNG, MAG)
+TEARS_RESTORES = (
+    *(("restore", stat, 0.25, 3) for stat in TOA_COMBAT_STATS),
+    ("restore", PRAY, 0.25, 10),
+)
 
 DEFAULT_EAT_START = "You eat the %s."
 DEFAULT_EAT_END = "It heals some health."
@@ -264,29 +271,48 @@ def _fx_guthix_rest(session, tick):
 
 
 def _fx_toa_tears(session, tick):
-    cur = current_level(session, PRAY)
-    base = base_level(session.stats, PRAY)
-    set_current_level(session, PRAY, min(base, cur + base // 4 + 10))
+    _apply_boosts(session, TEARS_RESTORES)
+    for ally in toa_mechanics.nearby_allies(session):
+        if current_level(ally, PRAY) < base_level(ally.stats, PRAY):
+            _apply_boosts(ally, (("restore", PRAY, 0.10, 10),))
+            mes(ally, f"{session.username} has restored some of your prayer points.")
 
 
 def _fx_toa_ambrosia(session, tick):
+    for stat, base, percent, amount in (
+        (HP, session.max_hp, 25, 2),
+        (PRAY, base_level(session.stats, PRAY), 20, 5),
+    ):
+        target = base + base * percent // 100 + amount
+        if current_level(session, stat) < target:
+            set_current_level(session, stat, target)
     set_run_energy(session, 100)
     apply_antidote(session, tick, poison_ticks=1200)
-    base = session.max_hp
-    set_current_level(session, STAT_HITPOINTS, base + base // 4 + 2)
-    prayer = current_level(session, PRAY)
-    set_current_level(session, PRAY, prayer + base_level(session.stats, PRAY) // 5 + 5)
 
 
-def _apply_salt(session):
-    for stat in SALT_STATS:
+def _refresh_salts(session, remaining):
+    for stat in TOA_COMBAT_STATS:
         boost_stat(session, stat, 11, 0.16)
+    add_run_energy(session, 25)
+    session.varps.set_varbit(SALT_TIMER, math.ceil(remaining / SALT_REAPPLY_INTERVAL))
 
 
 def _fx_toa_salt(session, tick):
-    session.salt_until = tick + 800
-    session.salt_clock = SALT_REAPPLY_INTERVAL
-    _apply_salt(session)
+    session.salt_until = tick + SALT_DURATION
+    _refresh_salts(session, SALT_DURATION)
+    start_buff_timers(session, tick, SALT_BUFF, duration=session.salt_until)
+
+
+def _clear_salts(session):
+    active = getattr(session, "salt_until", 0)
+    session.salt_until = 0
+    if getattr(session, "varps", None) is not None:
+        session.varps.set_varbit(SALT_TIMER, 0)
+    if active:
+        for stat in TOA_COMBAT_STATS:
+            set_current_level(session, stat, base_level(session.stats, stat))
+        _flush_varps(session)
+        run_client_script(session, refs.client_scripts.buff_bar_start, SALT_BUFF, 0)
 
 
 def _start_restore(session, tick, restore):
@@ -327,6 +353,7 @@ def _clear_adrenaline(session):
 
 
 def _clear_toa_effects(session, **_):
+    _clear_salts(session)
     if not hasattr(session, "toa_restores"):
         session.toa_restores = {}
     for restore in tuple(session.toa_restores):
@@ -584,17 +611,16 @@ class ConsumablesPlugin(PluginScript):
             if remaining <= 0:
                 _clear_adrenaline(session)
                 mes(session, "The effects of the liquid adrenaline have worn off.")
-            elif remaining == ADRENALINE_WARNING_LEAD:
+            elif remaining == TOA_WARNING_LEAD:
                 mes(session, "The effects of the liquid adrenaline will wear off in 10 seconds.")
 
-        salt_until = getattr(session, "salt_until", 0)
-        if salt_until and tick >= salt_until:
-            session.salt_until = 0
-            for stat in SALT_STATS:
-                set_current_level(session, stat, base_level(session.stats, stat))
-            mes(session, "The effects of your smelling salt have worn off, and you feel normal again.")
-        elif salt_until:
-            session.salt_clock -= 1
-            if session.salt_clock <= 0:
-                session.salt_clock = SALT_REAPPLY_INTERVAL
-                _apply_salt(session)
+        if session.salt_until:
+            remaining = session.salt_until - tick
+            if remaining <= 0:
+                _clear_salts(session)
+                mes(session, "The effects of the smelling salts have worn off.")
+            elif remaining == TOA_WARNING_LEAD:
+                mes(session, "The effects of the smelling salts will wear off in 10 seconds.")
+                _refresh_salts(session, remaining)
+            elif remaining < SALT_DURATION and remaining % SALT_REAPPLY_INTERVAL == 0:
+                _refresh_salts(session, remaining)

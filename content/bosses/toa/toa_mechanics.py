@@ -1,5 +1,3 @@
-import random
-
 from api.config import refs
 from api.instances.instance_manager import get_instance_manager
 from content.bosses.toa.toa_scaling import (
@@ -8,9 +6,8 @@ from content.bosses.toa.toa_scaling import (
     CHALLENGE_SPAWNS, CHALLENGE_BOUNDS, ENCOUNTER_MUSIC,
     OUTSIDE_LOCATION, OSMUMTEN_LOCATIONS, OSMUMTEN_NPC_ID,
     GHOST_PLAYER_NPC_ID, TELEPORT_GFX, TELEPORT_SOUND,
-    JINGLE_PUZZLE_COMPLETE, JINGLE_BOSS_KILL, JINGLE_WIPE,
+    JINGLE_PUZZLE_COMPLETE, JINGLE_BOSS_KILL,
     FINAL_ENCOUNTER, PUZZLE_ROOMS, BOSS_ROOMS,
-    CONSOLATION_ITEM, CONSOLATION_MIN, CONSOLATION_MAX,
     GRACE_ROOM_COMPLETE, GRACE_ROOM_LEAVE,
     VIEW_DISTANCE_ARENA, VIEW_DISTANCE_NORMAL,
     # Path system
@@ -262,43 +259,12 @@ def complete_room(room, raid, current_tick):
     )
 
 
-def reset_room(room, raid):
-    """STARTED → NOT_STARTED (wipe).  Resets room for retry.
-
-    Returns a ResetInfo with consolation item data.
-    Source: TOARaidArea.resetRoom() lines 355-365.
-    """
-    room.stage = EncounterStage.NOT_STARTED
-
-    # Honey locust consolation (unless on_a_diet or raid failed)
-    give_consolation = not raid.on_a_diet and not raid.tombs_failure
-    consolation_count = random.randint(CONSOLATION_MIN, CONSOLATION_MAX) \
-                        if give_consolation else 0
-
-    return ResetInfo(
-        give_consolation=give_consolation,
-        consolation_item=CONSOLATION_ITEM,
-        consolation_count=consolation_count,
-        music_track=ENCOUNTER_MUSIC.get("nexus", ""),
-    )
-
-
 class CompleteInfo:
     """Data returned by complete_room() for the controller to act on."""
     __slots__ = ("room_key", "challenge_name", "is_puzzle", "is_final",
                  "duration_ticks", "duration_str", "total_challenge_str",
                  "total_time_str", "mode", "time_limit_minutes",
                  "failed_time_challenge")
-
-    def __init__(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
-
-
-class ResetInfo:
-    """Data returned by reset_room() for the controller to act on."""
-    __slots__ = ("give_consolation", "consolation_item",
-                 "consolation_count", "music_track")
 
     def __init__(self, **kw):
         for k, v in kw.items():
@@ -457,66 +423,19 @@ class DeathInfo:
             setattr(self, k, v)
 
 
-# ======================================================================
-# Wipe detection
-# ======================================================================
-#
-# Source: TOARaidArea.checkRoomReset() lines 553-585.
-
 def check_wipe(raid, room, alive_players_in_challenge):
-    """Check if all players are dead/ghost → wipe.
-
-    Args:
-        raid: RaidState.
-        room: RoomState.
-        alive_players_in_challenge: count of players who are:
-            (a) alive (not finished/disconnected), AND
-            (b) inside the challenge area OR not a ghost.
-            The controller computes this from live player state.
-
-    Returns None if fight continues, otherwise a WipeInfo.
-
-    Source: TOARaidArea.checkRoomReset() lines 553-585.
-    """
-    # Fight continues if any player is alive+in challenge, or
-    # room isn't STARTED.
-    if alive_players_in_challenge > 0:
+    if alive_players_in_challenge or room.stage != EncounterStage.STARTED:
         return None
-    if room.stage != EncounterStage.STARTED:
-        return None
-
-    # ALL players are dead/ghost → WIPE
     raid.team_deaths += 1
-    can_retry = raid.can_retry()
-
-    if can_retry:
-        remaining = raid.remaining_attempts()
-        if raid.permitted_deaths == -1:
-            wipe_msg = ("Your party failed to complete the "
-                        "challenge. You may try again...")
-        else:
-            wipe_msg = ("Your party failed to complete the "
-                        "challenge. You have "
-                        f"<col=ff0000>{remaining}</col> "
-                        "attempts remaining...")
-    else:
-        wipe_msg = None    # controller triggers triggerTOAFailure
+    if not raid.can_retry():
         raid.tombs_failure = True
+        return "You failed to survive the Tombs of Amascut."
 
-    return WipeInfo(
-        can_retry=can_retry,
-        wipe_msg=wipe_msg,
-        jingle=JINGLE_WIPE,
-    )
-
-
-class WipeInfo:
-    """Data returned by check_wipe() for the controller."""
-    __slots__ = ("can_retry", "wipe_msg", "jingle")
-
-    def __init__(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
+    room.stage = EncounterStage.NOT_STARTED
+    if raid.permitted_deaths == -1:
+        return "Your party failed to complete the challenge. You may try again..."
+    return ("Your party failed to complete the challenge. You have "
+            f"<col=ff0000>{raid.remaining_attempts()}</col> attempts remaining...")
 
 
 # ======================================================================
@@ -607,16 +526,36 @@ def crystal_check(room, is_ghost):
     return CRYSTAL_ENTER_DIRECT
 
 
+def _raid_member(instance, player):
+    raid = getattr(instance, "toa_raid", None)
+    name = player.username.lower()
+    return (raid is not None and name in instance.occupants and name in raid.original_players
+            and instance.region.contains(player.cur_x, player.cur_z))
+
+
+def nearby_allies(player):
+    manager = get_instance_manager()
+    instance = manager.session_for_player(player) if manager else None
+    if not _raid_member(instance, player):
+        return
+    for ally in manager._players_in(instance):
+        if ally is player or not _raid_member(instance, ally):
+            continue
+        state = instance.toa_raid.player_states[ally.username.lower()]
+        if state.is_ghost or ally.cur_level != player.cur_level:
+            continue
+        if max(abs(ally.cur_x - player.cur_x), abs(ally.cur_z - player.cur_z)) <= 1:
+            yield ally
+
+
 def consumable_refusal(player, *, raid_only, food, restores_hp):
     manager = get_instance_manager()
     instance = manager.session_for_player(player) if manager else None
-    name = player.username.lower()
-    raid = getattr(instance, "toa_raid", None)
-    if (raid is None or name not in instance.occupants or name not in raid.original_players
-            or not instance.region.contains(player.cur_x, player.cur_z)):
+    if not _raid_member(instance, player):
         if raid_only:
             return "You can only consume this within the Tombs of Amascut."
         return None
+    raid = instance.toa_raid
     if food and raid.on_a_diet:
         return "You've been prevented from consuming food within the Tombs of Amascut"
     if restores_hp and raid.dehydration_active:
@@ -632,58 +571,6 @@ def can_teleport(is_ghost):
     if is_ghost:
         return False, "A mysterious force prevents you from doing that."
     return True, ""
-
-
-# ======================================================================
-# Logout processing
-# ======================================================================
-#
-# Source: TOARaidArea.onLogout() lines 271-283.
-
-def process_logout(raid, room, username, is_inside_challenge):
-    """Process a player logging out during a raid.
-
-    Mutates raid state if the player should count as dead.
-
-    Returns a LogoutInfo with data the controller needs.
-
-    Source: TOARaidArea.onLogout() lines 271-283.
-    """
-    should_die = (room.stage == EncounterStage.STARTED and
-                  is_inside_challenge)
-
-    if should_die:
-        player_state = raid.get_player(username)
-        player_state.individual_deaths += 1
-        raid.total_deaths += 1
-
-    announce_msg = None
-    if should_die:
-        announce_msg = (f"<col=ff0000>{username}</col> has logged "
-                        f"out. Total deaths: "
-                        f"<col=ff0000>{raid.total_deaths}</col>.")
-
-    return LogoutInfo(
-        username=username,
-        should_die=should_die,
-        spawn=randomized_spawn(room.room_key) if should_die
-              else None,
-        announce_msg=announce_msg,
-        encounter_room=room.room_key,
-        was_in_challenge=is_inside_challenge,
-        unlimited_wipes=(raid.permitted_deaths == -1),
-    )
-
-
-class LogoutInfo:
-    """Data returned by process_logout() for the controller."""
-    __slots__ = ("username", "should_die", "spawn", "announce_msg",
-                 "encounter_room", "was_in_challenge",
-                 "unlimited_wipes")
-
-    def __init__(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
 
 
 # ======================================================================
@@ -704,31 +591,12 @@ def mark_path_cleared(raid, room_key):
     return path_index
 
 
-# ======================================================================
-# Player leave (non-logout)
-# ======================================================================
-#
-# Source: TOARaidArea.leave() lines 104-140,
-#         TOARaidParty.leave() lines 138-165.
+def process_leave(raid, username, *, challenge_logout=False):
+    raid.original_players.remove(username)
+    raid.player_states.pop(username, None)
+    if challenge_logout:
+        raid.total_deaths += 1
 
-def process_leave(raid, username):
-    """Process a player voluntarily leaving the raid.
-
-    Mutates raid state: removes from original players, clears
-    player state.
-
-    Source: TOARaidParty.leave() lines 138-165.
-    """
-    if username in raid.original_players:
-        raid.original_players.remove(username)
-    ps = raid.player_states.pop(username, None)
-    if ps is not None:
-        ps.is_ghost = False
-
-
-# ======================================================================
-# Un-ghost a player
-# ======================================================================
 
 def unghost_player(raid, username):
     """Clear ghost state for a player (room complete or wipe reset).

@@ -20,10 +20,11 @@ from api.instances.instance_manager import InstanceManager
 from api.instances.instance_region import InstanceRegionManager
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import (
-    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING, init_stats, xp_for_level,
+    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
+    STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
 )
 from content.skills.construction.rooms.superior_garden import _pool_drink
-from content.bosses.toa import toa_party
+from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
 from content.bosses.toa.instance import ToaInstanceScript
 from content.bosses.vorkath.mechanics import dragon_breath
 from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
@@ -57,7 +58,7 @@ class FoodTests(unittest.TestCase):
         self.store = VarbitStore()
         self.store.defs.update({
             25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
-            14361: (3590, 1, 1),
+            14344: (3587, 2, 11), 14361: (3590, 1, 1),
             6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
         bus = EventBus()
@@ -245,13 +246,64 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv[3], (27345, 1))
         self.assertEqual(player.stats[STAT_ATTACK][0], 69)
         player.stats[STAT_ATTACK][0] = 60
-        for tick in range(100, 124):
+        for tick in range(100, 125):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
         self.assertEqual(player.stats[STAT_ATTACK][0], 60)
-        self.server.bus.publish_unbound("player_tick", session=player, tick=124)
+        self.server.bus.publish_unbound("player_tick", session=player, tick=125)
         self.assertEqual(player.stats[STAT_ATTACK][0], 69)
         self.assertEqual(player.stats[STAT_DEFENCE][0], 72)
-        self.assertEqual(player.boost_restore_clock, 75)
+        self.assertEqual(player.boost_restore_clock, 74)
+
+    def test_salts_stop_on_exit_and_repeated_cleanup_preserves_later_levels(self):
+        self.enter_toa()
+        player = self.player
+        player.stats[STAT_ATTACK] = [50, xp_for_level(50) * 100]
+        self.inv[3] = (27343, 1)
+        self.click((3, 27343))
+        self.toa.default_leave_flow(player)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 50)
+        self.assertEqual(player.salt_until, 0)
+        player.stats[STAT_ATTACK][0] = 20
+        player.stats[STAT_DEFENCE][0] = 15
+        for tick in range(101, 126):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.server.bus.publish_unbound("session_logout", session=player)
+        self.assertEqual(player.stats[STAT_ATTACK][0], 20)
+        self.assertEqual(player.stats[STAT_DEFENCE][0], 15)
+        self.assertEqual(player.run_energy, 75)
+
+    def test_salts_renew_refresh_in_next_room_warn_once_and_expire(self):
+        self.enter_toa()
+        player = self.player
+        self.inv[3] = (27343, 1)
+        packets = self.click((3, 27343))
+        self.assertIn(encode_varp(3587, 32 << 2, "")[:2], packets)
+        self.assertEqual(packets[-1], script_codecs.run_client_script(5931, 4376, 900))
+        self.assertEqual(player.run_energy, 75)
+        self.server.bus.publish("loc_op1", 46164, session=player, info={"id": 46164})
+        self.server.bus.publish_unbound("player_tick", session=player, tick=125)
+        self.assertEqual(player.varps.get_varbit(14344), 31)
+        self.assertEqual(player.run_energy, 100)
+        self.server.tick = 130
+        packets = self.click((3, 27345))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(packets[-1], script_codecs.run_client_script(5931, 4376, 930))
+        player.run_energy = 0
+        for tick in range(130, 932):
+            if tick in (905, 913, 930):
+                player.run_energy = 0
+                player.stats[STAT_ATTACK][0] = 0
+            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
+            self.assertEqual(player.varps.get_varbit(14344), max(0, (954 - tick) // 25), tick)
+            if tick in (150, 155, 905, 913, 930):
+                self.assertEqual(player.run_energy, 0 if tick in (150, 930) else 25, tick)
+            if tick in (905, 913, 930):
+                self.assertEqual(player.stats[STAT_ATTACK][0], 1 if tick == 930 else 11)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(social_codecs.game_message(
+            "The effects of the smelling salts will wear off in 10 seconds.")), 1)
+        self.assertEqual(packets.count(script_codecs.run_client_script(5931, 4376, 0)), 1)
+        self.assertEqual(packets[-1], social_codecs.game_message("The effects of the smelling salts have worn off."))
 
     def test_antipoison_downgrades_venom_then_cures_before_the_due_hit(self):
         player = self.player
@@ -327,6 +379,22 @@ class FoodTests(unittest.TestCase):
                 cure_poison(player)
                 self.assertFalse(try_poison(player, initial_damage=3, tick=99 + poison))
                 self.assertTrue(try_poison(player, initial_damage=3, tick=100 + poison))
+
+    def test_ambrosia_restores_to_boosted_targets_without_stacking_or_lowering(self):
+        self.enter_toa()
+        player = self.player
+        xp = xp_for_level(59) * 100
+        player.stats[STAT_PRAYER] = [1, xp]
+        self.inv[3] = (27347, 1)
+        self.click((3, 27347))
+        self.assertEqual(self.inv[3], (27349, 1))
+        self.assertEqual((player.hp, player.stats[STAT_PRAYER], player.run_energy), (77, [75, xp], 100))
+        player.hp = 80
+        player.stats[STAT_PRAYER][0] = 78
+        self.server.tick += 3
+        self.click((3, 27349))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual((player.hp, player.stats[STAT_PRAYER]), (80, [78, xp]))
 
     def test_refused_ambrosia_and_stale_antivenom_do_not_cure_or_protect(self):
         player = self.player
@@ -494,7 +562,6 @@ class FoodTests(unittest.TestCase):
         for tick in range(1, 100):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
         player.salt_until = 100
-        player.salt_clock = 1
         for tick in (100, 101):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
         self.assertEqual(player.salt_until, 0)
@@ -502,7 +569,8 @@ class FoodTests(unittest.TestCase):
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
             player_codecs.update_stat(STAT_ATTACK, 68, xp_for_level(50)),
             player_codecs.update_stat(STAT_ATTACK, 50, xp_for_level(50)),
-            social_codecs.game_message("The effects of your smelling salt have worn off, and you feel normal again."),
+            script_codecs.run_client_script(5931, 4376, 0),
+            social_codecs.game_message("The effects of the smelling salts have worn off."),
         ])
 
     def test_pool_respects_current_levels_and_separate_hp(self):
@@ -1211,7 +1279,69 @@ class FoodTests(unittest.TestCase):
         self.inv[3] = (27323, 1)
         self.click((3, 27323))
         self.assertEqual(sorted(self.player.toa_restores.values()), [135, 201])
+        self.player.stats[STAT_PRAYER] = [1, xp_for_level(99) * 100]
+        self.server.tick = 107
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=107)
+        self.server.tick = 109
+        self.inv[3] = (27343, 1)
+        self.click((3, 27343))
+        self.assertEqual(self.player.salt_until, 909)
         return instance
+
+    def test_tears_restore_only_combat_and_share_prayer_diagonally(self):
+        member = self.new_player("Member", 2)
+        self.enter_toa(member=member)
+        player = self.player
+        member.cur_x, member.cur_z = player.cur_x + 1, player.cur_z - 1
+        xp = xp_for_level(59) * 100
+        stats = (STAT_ATTACK, STAT_STRENGTH, STAT_DEFENCE, STAT_RANGED, STAT_MAGIC)
+        for stat in (*stats, STAT_SAILING, STAT_PRAYER):
+            player.stats[stat] = [1, xp]
+            member.stats[stat] = [1, xp]
+        self.inv[0] = (6714, 1)
+        self.inv[3] = (27327, 1)
+        member.packet_writer.reset_mock()
+        self.click((3, 27327))
+        self.assertEqual(self.inv[3], (27329, 1))
+        self.assertEqual(player.stats[STAT_PRAYER], [25, xp])
+        self.assertEqual(player.stats[STAT_SAILING], [1, xp])
+        self.assertEqual(player.hp, 20)
+        for stat in stats:
+            self.assertEqual(player.stats[stat], [18, xp])
+            self.assertEqual(member.stats[stat], [1, xp])
+        self.assertEqual(member.stats[STAT_PRAYER], [16, xp])
+        self.assertEqual([c.args for c in member.packet_writer.send_raw.call_args_list], [
+            player_codecs.update_stat(STAT_PRAYER, 16, xp // 100),
+            social_codecs.game_message("tester has restored some of your prayer points."),
+        ])
+        player.stats[STAT_PRAYER][0] = 70
+        member.stats[STAT_PRAYER][0] = 58
+        self.server.tick += 3
+        self.click((3, 27329))
+        self.assertEqual(player.stats[STAT_PRAYER][0], 70)
+        self.assertEqual(member.stats[STAT_PRAYER][0], 59)
+
+    def test_tears_exclude_ineligible_allies(self):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        state = instance.toa_raid.get_player("member")
+        for reason in ("distant", "plane", "ghost", "full", "boosted", "left"):
+            with self.subTest(reason=reason):
+                if reason == "left":
+                    self.toa.default_leave_flow(member)
+                member.cur_x = self.player.cur_x + (2 if reason == "distant" else 0)
+                member.cur_z = self.player.cur_z
+                member.cur_level = self.player.cur_level + int(reason == "plane")
+                state.is_ghost = reason == "ghost"
+                prayer = {"full": 50, "boosted": 60}.get(reason, 1)
+                member.stats[STAT_PRAYER] = [prayer, xp_for_level(50) * 100]
+                member.packet_writer.reset_mock()
+                self.inv[3] = (27333, 1)
+                self.click((3, 27333))
+                self.assertIsNone(self.inv[3])
+                self.assertEqual(member.stats[STAT_PRAYER][0], prayer)
+                member.packet_writer.send_raw.assert_not_called()
+                self.server.tick += 3
 
     def test_scarab_is_independent_for_party_members_after_leader_exit(self):
         member = self.new_player("other", 2)
@@ -1232,15 +1362,16 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.player.varps.get_varbit(14361), 0)
         self.assertEqual(adjusted_cost(self.server, self.player, 250), 250)
         packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
-        for buff in (4373, 4374, 4375):
+        self.assertEqual(self.player.salt_until, 0)
+        self.assertEqual(self.player.varps.get_varbit(14344), 0)
+        for buff in (4373, 4374, 4375, 4376):
             self.assertEqual(packets.count(script_codecs.run_client_script(5931, buff, 0)), 1)
-        for effect in ("silk dressing", "liquid adrenaline", "blessed crystal scarab"):
+        for effect in ("silk dressing", "liquid adrenaline", "blessed crystal scarab", "smelling salts"):
             self.assertNotIn(social_codecs.game_message(f"The effects of the {effect} have worn off."), packets)
 
     def test_scarab_expiry_leaves_silk_and_adrenaline_active(self):
         self.activate_raid_effects()
-        self.player.stats[STAT_PRAYER] = [1, xp_for_level(99) * 100]
-        for tick in range(107, 137):
+        for tick in range(110, 137):
             self.server.tick = tick
             self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
             if tick == 111:
@@ -1251,12 +1382,13 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.player.stats[STAT_PRAYER][0], 65)
         self.assertEqual(adjusted_cost(self.server, self.player, 250), 125)
         self.assertEqual(self.player.varps.get_varbit(14361), 1)
+        self.assertEqual(self.player.varps.get_varbit(14344), 31)
 
     def test_login_cancels_stale_restores_before_the_next_pulse(self):
         self.activate_raid_effects()
         self.player.stats[STAT_PRAYER] = [1, xp_for_level(60) * 100]
         self.server.bus.publish_unbound("session_engine_login", session=self.player)
-        self.server.bus.publish_unbound("player_tick", session=self.player, tick=107)
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=111)
         self.assert_raid_effects_cleared()
         self.assertEqual(self.player.stats[STAT_PRAYER][0], 1)
 
@@ -1288,6 +1420,7 @@ class FoodTests(unittest.TestCase):
         logout.process()
         self.assert_raid_effects_cleared()
         self.player.varps.set_varbit(14361, 1)
+        self.player.varps.set_varbit(14344, 32)
         self.server.bus.publish_unbound("session_engine_login", session=self.player)
         self.assert_raid_effects_cleared()
 
@@ -1339,6 +1472,68 @@ class FoodTests(unittest.TestCase):
         inv[3] = (27339, 1)
         self.send_inputs(member, client_encoders.if_buttonx(149 << 16, 2, 3, 27339))
         self.assertEqual(inv[3], (27341, 1))
+
+    def start_het(self, *invocations):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(*invocations, member=member)
+        self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+        raid = instance.toa_raid
+        room = raid.get_or_create_room("het")
+        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Strength")
+        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3680, 5280)
+        return instance, room, member
+
+    def test_challenge_logout_counts_once_before_save_and_keeps_member_in_room(self):
+        instance, room, member = self.start_het()
+        raid = instance.toa_raid
+        self.inv[3] = (27343, 1)
+        self.click((3, 27343))
+        snapshots = []
+
+        def snapshot(session, **_):
+            snapshots.append((self.manager.session_for_player(session) is instance,
+                              session.username.lower() in raid.original_players,
+                              (session.cur_x, session.cur_z, session.cur_level),
+                              session.salt_until, session.stats[STAT_ATTACK][0], raid.total_deaths))
+
+        self.assertIs(self.manager.session_for_player(self.player), instance)
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3680, 5280))
+        self.server.bus.subscribe_unbound("session_logout", snapshot)
+        logout = PlayerLogoutProcess(self.server._players, Mock(), Mock(save=snapshot), self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.assertEqual(snapshots, [(False, False, instance.spec.exit_coord, 0, 1, 1)] * 2)
+        self.assertEqual(raid.team_deaths, 0)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.assertEqual(instance.occupants, {"member"})
+        member.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+            "<col=ff0000>tester</col> has logged out. Total deaths: <col=ff0000>1</col>."), context="INSTANCE_MES")
+
+    def test_challenge_logout_resets_room_for_remaining_ghost(self):
+        instance, room, member = self.start_het()
+        raid = instance.toa_raid
+        raid.get_player("member").is_ghost = True
+        self.manager.handle_logout(self.player, 101)
+        self.assertEqual(raid.team_deaths, 1)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.assertFalse(raid.get_player("member").is_ghost)
+        self.assertEqual(member.hp, member.max_hp)
+
+    def test_challenge_logout_exhausts_hardcore_attempt(self):
+        instance, room, member = self.start_het("Hardcore Run")
+        raid = instance.toa_raid
+        raid.get_player("member").is_ghost = True
+        self.manager.handle_logout(self.player, 101)
+        self.assertTrue(raid.tombs_failure)
+        self.assertIsNone(self.manager.session_for_player(member))
+        for player in (member, self.player):
+            self.assertEqual((player.cur_x, player.cur_z, player.cur_level), instance.spec.exit_coord)
+
+    def test_logout_outside_challenge_does_not_count_as_death(self):
+        instance, room, member = self.start_het()
+        self.manager.handle_logout(member, 101)
+        self.assertEqual(instance.toa_raid.total_deaths, 0)
+        self.assertEqual(instance.toa_raid.team_deaths, 0)
 
     def test_logout_revokes_supply_access_before_relogin(self):
         instance = self.enter_toa()

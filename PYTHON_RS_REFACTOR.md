@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with smelling salts 27343 and raid effect cleanup.**
+**Start with the Tombs of Amascut death override.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,35 +23,33 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut smelling salts
+## Active batch · Tombs of Amascut death handling
 
-**First change** · Apply 27343 via 149:0 button 2 after
-[FoodTests.enter_toa](tests/test_food.py). Leave before the next
-25-tick refresh, drain Attack and advance through that refresh.
-[ConsumablesPlugin](content/consumables/consumables.py) leaves
-`salt_until` and `salt_clock` running outside the raid. Compare
-ToaSmellingSaltsEffect.clear and Player.statRestore. The pin returns
-the five affected stats to base only when the effect was active.
+**First change** · Reproduce with [FoodTests.start_het](tests/test_food.py)
+and a surviving party member. Apply a lethal typeless hit, publish
+player ticks and run CombatSystem.process_tick. The player respawns at
+3221, 3218 with zero raid deaths and no ghost state. The
+[ToA controller](content/bosses/toa/instance.py) subscribes to
+`player_death`, which has no production publisher.
+[finish_death](api/combat/death/player_death.py) publishes
+`player_death_finish` and always performs the standard respawn.
 
-Use the existing raid supply cleanup hooks. Check death, room changes,
-exit, forced teardown, logout before save, login and repeated cleanup.
-Preserve unrelated boosts when inactive. Verify natural expiry at 800
-ticks, renewal, the 17-tick warning, energy restoration, timer varbit
-and revision-243 buff scripts against the pin and cache. Exercise both
-27343 and 27345 and retain concurrent supply coverage.
+Compare ToaDeathOverrideHook, ToaDeathScript.raidDeath and
+ToaEncounter.checkRoomReset. Keep shared combat cleanup and the
+ordinary respawn with the existing death owner. Let raid content own
+the in-raid outcome. Replace the unreachable handler and reconcile its
+delayed callbacks with the existing death clock. Check membership,
+room identity and teardown before delayed work. A queued death and
+challenge logout must never count twice or resurrect a departed player.
 
-**Related logout check** · PlayerLogoutProcess calls handle_logout
-before saving and publishing session_logout. ToA's _on_toa_logout
-then looks up the instance by player. Reproduce a challenge logout
-and verify membership and coordinates at each step before changing
-wipe handling. Preserve the saved exit location.
-
-**Tears of Elidinis** · Compare 27327 against applyTearsOfElidinis
-and restoreAlliesPrayer. Python_RS can lower overboosted Prayer,
-restores more skills than the pin and omits nearby allies. Verify
-same-raid membership, non-ghost allies, equal plane, Chebyshev range
-one, the ally message and the distinct 25% self and 10% ally formulas.
-Keep the scarab's timed restoration personal.
+Verify the surviving party, solo retry, exhausted attempts, main hall
+and completed room. Check stat and supply cleanup, ghost state, spawn
+coordinates, party messages and the two-tick delay before checking a
+wipe. Exercise ordinary deaths, logout before save and raid teardown.
+Keep the existing shared wipe path. Check limited-attempt item retrieval
+and consolation supplies separately against the pin before changing items.
+Zebak damage still uses `hp_current` in the controller. Trace those
+callers through the live hit path before changing encounter damage.
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified

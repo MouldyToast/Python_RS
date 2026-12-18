@@ -515,8 +515,7 @@ POTIONS = (
       start="You drink some of the nectar. It hurts! This was not made"
             " for mortals."),
     P("toa_tears", (27333, 27331, 27329, 27327),
-      _restore_all(0.25, 3, HP, PRAY), effect="toa_tears", gate="toa",
-      vial=None),
+      effect="toa_tears", gate="toa", vial=None),
     P("toa_ambrosia", (27349, 27347), effect="toa_ambrosia", gate="toa",
       vial=None, start="You drink the ambrosia. You feel reinvigorated."),
     P("toa_salt", (27345, 27343), effect="toa_salt", gate="toa",

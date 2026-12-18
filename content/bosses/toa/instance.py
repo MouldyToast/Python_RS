@@ -2,6 +2,7 @@ from api.player_output.output import _flush_varps, _send
 import logging
 
 from api.config import refs
+from api.stats.stats import heal_hitpoints
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from content.bosses.toa import toa_party
@@ -533,7 +534,6 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_unbound("instance_player_leave", self._on_player_leave)
         bus.subscribe_unbound("npc_death", self._on_npc_death)
         bus.subscribe_unbound("player_death", self._on_player_death)
-        bus.subscribe_unbound("session_logout", self._on_toa_logout)
 
         # --- Osmumten teleport NPC (click to return to nexus) ---
         bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
@@ -644,8 +644,7 @@ class ToaInstanceScript(InstanceScript):
                                  f"owner={owner_id}")
         logger.info(f"toa: raid ended, session={instance_id}")
 
-    def _on_player_leave(self, player=None, key=None,
-                          instance_id=None, **_):
+    def _on_player_leave(self, player, key, instance_id, logout=False, **_):
         if key != self.key or player is None:
             return
         try:
@@ -654,8 +653,22 @@ class ToaInstanceScript(InstanceScript):
             logger.exception(f"toa: close_raid_hud failed for "
                              f"{player.username}")
         session = self.manager.session_for_id(instance_id)
-        if session is not None:
-            toa_mechanics.process_leave(session.toa_raid, player.username.lower())
+        if session is None:
+            return
+        raid = session.toa_raid
+        username = player.username.lower()
+        if username not in raid.original_players:
+            return
+        room = raid.get_or_create_room(raid.current_room)
+        started = room.stage == toa_scaling.EncounterStage.STARTED
+        unsafe = logout and started and self._in_challenge(session, room, player)
+        toa_mechanics.process_leave(raid, username, challenge_logout=unsafe)
+        if unsafe:
+            self.manager._message_occupants(
+                session, f"<col=ff0000>{player.username}</col> has logged out. "
+                f"Total deaths: <col=ff0000>{raid.total_deaths}</col>.")
+        if started and logout:
+            self._check_wipe(session, raid, room)
 
     _HP_SYNC_INTERVAL = 2
 
@@ -818,15 +831,7 @@ class ToaInstanceScript(InstanceScript):
         ps = raid.get_player(session.username.lower())
         is_ghost = ps.is_ghost if ps else False
 
-        # Convert instance coords to source coords for the check
-        region = self.manager.regions.get(inst_session.id)
-        if region is not None:
-            src_x, src_z = region.to_source(session.cur_x, session.cur_z)
-        else:
-            src_x, src_z = session.cur_x, session.cur_z
-        is_inside = toa_scaling.inside_challenge_area(
-            room_key, src_x, src_z, session.cur_level)
-
+        is_inside = self._in_challenge(inst_session, room, session)
         action = toa_mechanics.barrier_check(room, is_ghost, is_inside)
 
         if action == toa_mechanics.BARRIER_BLOCK_GHOST:
@@ -2289,55 +2294,6 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: osmumten click, returning to nexus "
                      f"from {raid.current_room}")
 
-    # ------------------------------------------------------------------
-    # Logout handling
-    # ------------------------------------------------------------------
-    def _on_toa_logout(self, session=None, **_):
-        """Bus: session_logout — if this player is in a ToA raid,
-        process their logout (may count as a death if in-challenge).
-        Source: TOARaidArea.onLogout()."""
-        if session is None:
-            return
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = inst_session.toa_raid
-        room = raid.get_or_create_room(raid.current_room)
-
-        # Check if player is inside the challenge area
-        region = self.manager.regions.get(inst_session.id)
-        if region is not None:
-            src_x, src_z = region.to_source(
-                session.cur_x, session.cur_z)
-        else:
-            src_x, src_z = session.cur_x, session.cur_z
-        is_inside = toa_scaling.inside_challenge_area(
-            room.room_key, src_x, src_z, session.cur_level)
-
-        li = toa_mechanics.process_logout(
-            raid, room, session.username.lower(), is_inside)
-
-        # Announce to remaining players
-        if li.announce_msg is not None:
-            for p in self.manager._players_in(inst_session):
-                if p.username.lower() != session.username.lower():
-                    self.manager._mes(p, li.announce_msg)
-
-        # Remove from raid state
-        toa_mechanics.process_leave(raid, session.username.lower())
-
-        # Wipe check (logout death may be the last player alive)
-        if li.should_die and room.stage == \
-                toa_scaling.EncounterStage.STARTED:
-            alive = self._count_alive_in_challenge(
-                inst_session, raid, room)
-            wipe = toa_mechanics.check_wipe(raid, room, alive)
-            if wipe is not None:
-                if wipe.can_retry:
-                    self._do_room_reset(inst_session, raid, room, wipe)
-                else:
-                    self._do_raid_failure(inst_session, raid)
-
     def _on_player_death(self, player=None, key=None, **_):
         """Bus: player_death — if this player is in a ToA instance,
         run the ToA death sequence instead of the default."""
@@ -2372,19 +2328,12 @@ class ToaInstanceScript(InstanceScript):
         for player in self.manager._players_in(session):
             ps = raid.get_player(player.username.lower())
             is_ghost = ps.is_ghost if ps else False
-            if region is not None:
-                src_x, src_z = region.to_source(
-                    player.cur_x, player.cur_z)
-            else:
-                src_x, src_z = player.cur_x, player.cur_z
-            is_inside = toa_scaling.inside_challenge_area(
-                room.room_key, src_x, src_z, player.cur_level)
-
+            is_inside = self._in_challenge(session, room, player)
             effects = toa_mechanics.complete_room_player_effects(
                 info, is_ghost, is_inside)
 
             if effects["reset_player"]:
-                player.hp_current = player.hp_max
+                heal_hitpoints(player, player.max_hp)
             if effects["block_hits"]:
                 player.invulnerable_ticks = effects["block_hits"]
             if effects["unghost"]:
@@ -2431,7 +2380,7 @@ class ToaInstanceScript(InstanceScript):
                 if alive > 0:
                     self.manager._mes(player, di.respawn_msg)
             # Heal + unblock
-            player.hp_current = player.hp_max
+            heal_hitpoints(player, player.max_hp)
             # Teleport to spawn
             if di.spawn is not None:
                 region = self.manager.regions.get(session.id)
@@ -2447,72 +2396,36 @@ class ToaInstanceScript(InstanceScript):
 
         self.manager.schedule(toa_mechanics.DEATH_RESOLVE_TICK, _resolve)
 
-        # tick DEATH_WIPE (7): wipe check
-        def _wipe_check():
-            alive = self._count_alive_in_challenge(session, raid, room)
-            wipe = toa_mechanics.check_wipe(raid, room, alive)
-            if wipe is None:
-                return  # fight continues
-            if wipe.can_retry:
-                self._do_room_reset(session, raid, room, wipe)
-            else:
-                self._do_raid_failure(session, raid)
+        self.manager.schedule(toa_mechanics.DEATH_WIPE_TICK,
+                              lambda: self._check_wipe(session, raid, room))
 
-        self.manager.schedule(toa_mechanics.DEATH_WIPE_TICK, _wipe_check)
+    def _check_wipe(self, session, raid, room):
+        alive = self._count_alive_in_challenge(session, raid, room)
+        message = toa_mechanics.check_wipe(raid, room, alive)
+        if message is None:
+            return
+        if raid.tombs_failure:
+            self.manager._message_occupants(session, message)
+            self.manager.destroy(session)
+            return
+        for player in self.manager._players_in(session):
+            heal_hitpoints(player, player.max_hp)
+            toa_mechanics.unghost_player(raid, player.username.lower())
+            self.manager._mes(player, message)
+
+    @staticmethod
+    def _in_challenge(session, room, player):
+        x, z = session.region.to_source(player.cur_x, player.cur_z)
+        return toa_scaling.inside_challenge_area(room.room_key, x, z, player.cur_level)
 
     def _count_alive_in_challenge(self, session, raid, room):
-        """Count players who are alive + (inside challenge OR not ghost).
-        Source: TOARaidArea.checkRoomReset() predicate."""
         count = 0
-        region = self.manager.regions.get(session.id)
-        for p in self.manager._players_in(session):
-            ps = raid.player_states.get(p.username.lower())
-            if ps is None:
-                continue
-            if region is not None:
-                src_x, src_z = region.to_source(p.cur_x, p.cur_z)
-            else:
-                src_x, src_z = p.cur_x, p.cur_z
-            in_area = toa_scaling.inside_challenge_area(
-                room.room_key, src_x, src_z, p.cur_level)
-            if in_area or not ps.is_ghost:
+        for player in self.manager._players_in(session):
+            state = raid.player_states.get(player.username.lower())
+            if state and (not state.is_ghost or self._in_challenge(session, room, player)):
                 count += 1
         return count
 
-    # ------------------------------------------------------------------
-    # Room reset (wipe with retry)
-    # ------------------------------------------------------------------
-    def _do_room_reset(self, session, raid, room, wipe):
-        """Fade to black, reset room, un-ghost, give consolation.
-        Source: TOARaidArea.checkRoomReset() + resetRoom()."""
-        reset_info = toa_mechanics.reset_room(room, raid)
-        for p in self.manager._players_in(session):
-            ps = raid.get_player(p.username.lower())
-            p.hp_current = p.hp_max
-            if ps is not None:
-                ps.is_ghost = False
-            self.manager._mes(p, wipe.wipe_msg)
-            if reset_info.give_consolation:
-                pass  # give_item(p, consolation) — future sitting
-        logger.info(f"toa: room reset '{room.room_key}', "
-                     f"team_deaths={raid.team_deaths}")
-
-    # ------------------------------------------------------------------
-    # Raid failure (no retries left)
-    # ------------------------------------------------------------------
-    def _do_raid_failure(self, session, raid):
-        """Raid over — teleport everyone out, clean up.
-        Source: TOAManager.triggerTOAFailure()."""
-        for p in self.manager._players_in(session):
-            self.manager._mes(p,
-                "You failed to survive the Tombs of Amascut.")
-        # Leave triggers instance_player_leave → close_raid_hud
-        self.manager.destroy(session)
-        logger.info(f"toa: raid failure, session={session.id}")
-
-    # ------------------------------------------------------------------
-    # Varps
-    # ------------------------------------------------------------------
     def _send_hud_varps(self, player):
         """Send zeroed HUD transmit varps to prevent CS2 errors.
 

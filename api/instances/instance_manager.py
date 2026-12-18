@@ -388,12 +388,8 @@ class InstanceManager:
         session = self.session_for_player(player)
         if session is not None:
             exit_coord = session.spec.exit_coord
-            self._remove_occupant(player, session, current_tick)
-            # Persist "log back in at the exit": the character save runs
-            # after logout processing, so moving the session coords now
-            # stores the exit tile (OpenRune LOGIN_EXIT_COORD attr).
-            player.cur_x, player.cur_z = exit_coord[0], exit_coord[1]
-            player.cur_level = exit_coord[2]
+            self._remove_occupant(player, session, current_tick, logout=True)
+            player.cur_x, player.cur_z, player.cur_level = exit_coord
             return
         self.cancel_pending_entry(player)
 
@@ -608,20 +604,20 @@ class InstanceManager:
         self._spawn_session_npcs(session, region, spawned, current_tick)
         self.spawned_npcs[session.id] = spawned
 
-    def _notify_leave(self, player, session):
+    def _notify_leave(self, player, session, *, logout=False):
         try:
-            self._publish("instance_player_leave", player=player,
+            self._publish("instance_player_leave", player=player, logout=logout,
                           key=session.key, instance_id=session.id,
                           owner_id=session.owner)
         except Exception:
             logger.exception(f"instance_player_leave handler failed "
                              f"for {player.username} in {session.key}")
 
-    def _remove_occupant(self, player, session, current_tick):
+    def _remove_occupant(self, player, session, current_tick, *, logout=False):
         player_id = self._pid(player)
         session.remove_occupant(player_id, current_tick)
         self.player_index.pop(player_id, None)
-        self._notify_leave(player, session)
+        self._notify_leave(player, session, logout=logout)
         if (session.spec.destroy_when_empty and not session.is_server_owned
                 and not session.occupants and session.state != GRACE):
             self.destroy(session)
