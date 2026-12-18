@@ -13,9 +13,9 @@ export function sendIfTriggerOpLocal(socket, uid, slot, itemId, crc, args) {
     socket.send(JSON.stringify({type: "if_script_trigger", uid, slot, itemId, crc: crc >>> 0, args}));
 }
 
-export function sendInventoryMove(socket, from, to, sourceItem, targetItem) {
+export function sendInventoryMove(socket, from, to, sourceItem, targetItem, uid) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({type: "inventory_move", from, to, sourceItem, targetItem}));
+    socket.send(JSON.stringify({type: "inventory_move", uid, from, to, sourceItem, targetItem}));
     return true;
 }
 

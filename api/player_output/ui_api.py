@@ -18,7 +18,7 @@ __all__ = [
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal",
     "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
-    "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction",
+    "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction", "stop_action",
     "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
@@ -100,10 +100,10 @@ def if_move_gameframe(session, dest):
     source = current_toplevel(session)
     _send_now(session, *interface_output.open_top(dest), f"IF_OPENTOP({dest})")
     mounted = getattr(session, "open_modal_ifaces", ()) or ()
-    standalone_side = len(mounted) == 2 and mounted[0] is None
+    modals = dict(zip(("mainmodal", "sidemodal"), mounted))
     for name, src in FRAME_TARGETS[source].items():
         overlay = pack_combined(source, src) in session.ui.overlays
-        if not overlay and not (name == "sidemodal" and standalone_side):
+        if not overlay and modals.get(name) is None:
             continue
         dst = FRAME_TARGETS[dest].get(name)
         if dst is None:
@@ -462,3 +462,18 @@ def clear_pending_action(session, bus=None):
 def clear_interaction(session):
     session.interaction = None
     session.follow_target = None
+
+
+def stop_action(session, bus, *, reset_animation=False):
+    from api.combat.combat_commons import cancel
+    from engine.game.movement import clear_route
+
+    clear_pending_action(session, bus)
+    cancel(session)
+    session.player_info_state.set_face_entity(-1)
+    clear_route(session)
+    if reset_animation:
+        from api.player_output.output import _send_player_spotanim
+
+        session.player_info_state.set_sequence(-1)
+        _send_player_spotanim(session, -1)

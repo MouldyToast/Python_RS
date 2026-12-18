@@ -59,7 +59,7 @@ __all__ = [
     "on_op_worn", "on_op_worn_subop",
     # Interface events
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
-    "on_modal_button", "on_overlay_button", "on_if_script_trigger", "on_inventory_button",
+    "modal_open", "on_modal_button", "on_overlay_button", "on_if_script_trigger", "on_inventory_button",
     "on_if_open", "on_if_close",
     "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
@@ -373,7 +373,7 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
-def _modal_open(session, modal):
+def modal_open(session, modal):
     return (getattr(session, "logged_in", True)
             and tuple(getattr(session, "open_modal_ifaces", ()) or ()) == modal)
 
@@ -407,7 +407,7 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
     def handle(session, op=1, sub=-1):
         if op not in ops or not getattr(session, "logged_in", True):
             return
-        if not _modal_open(session, modal):
+        if not modal_open(session, modal):
             if modal != (component[0],) or not session.ui.contains_modal(component[0]):
                 return
         if not _button_enabled(session, component, op, sub, dynamic):
@@ -450,7 +450,7 @@ def on_if_script_trigger(bus, component, script, handler, *, arguments, modal=Fa
         if crc != script or len(args) != arguments or not session.logged_in:
             return
         if modal:
-            if not (_modal_open(session, (group,)) or session.ui.contains_modal(group)):
+            if not (modal_open(session, (group,)) or session.ui.contains_modal(group)):
                 return
         elif not session.ui.contains_overlay(group):
             return
@@ -478,7 +478,7 @@ def on_main_button(bus, interface, child, action):
 def on_inventory_button(bus, component, modal, inventory, handler, *,
                         empty_slot=None, resync=None, slot_offset=0):
     def handle(session, op, sub, obj):
-        if not _modal_open(session, modal):
+        if not modal_open(session, modal):
             return True
         if not _button_enabled(session, component, op, sub, dynamic=True):
             return True
@@ -552,7 +552,7 @@ def on_modal_drag(bus, source, target, modal, handler):
     from api.player_output.interfaces import IfEvent, pack_combined
 
     def handle(session, sel_sub, tgt_sub, sel_obj, tgt_obj, **_):
-        if not _modal_open(session, modal) or (source == target and sel_sub == tgt_sub):
+        if not modal_open(session, modal) or (source == target and sel_sub == tgt_sub):
             return
         if not session.ui.has_event(*source, sel_sub, IfEvent.DragTarget):
             return

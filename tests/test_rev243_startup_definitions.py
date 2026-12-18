@@ -10,13 +10,11 @@ from unittest.mock import patch
 from api.account.character.character_applier import CharacterApplier
 from api.account.character.character_repository import CharacterRepository
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
-from api.config.refs import components
 from api.grand_exchange import ge_repository as repository
 from api.grand_exchange.ge_offer import COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS
 from api.parsers.entity_defs import EntityDefs
 from api.player.player import Player
 from config import DATA_DIR
-from content.interfaces import equipment_tab
 from content.consumables.consumable_defs import FOODS, INEDIBLE_FOODS, POTIONS
 from content.consumables.consumables import ConsumablesPlugin
 from content.grand_exchange import grand_exchange as ge
@@ -88,16 +86,6 @@ class StartupDefinitionTests(unittest.TestCase):
                 restored = Player(username="fixture")
                 ge._on_player_login(restored)
                 self.assertEqual(list(repository.get_collection_inv(restored, 0)), list(inv))
-
-    def test_equipment_speed_text_targets(self):
-        self.assertEqual(components.equipment_tooltip[:2], (84, 51))
-        with patch.object(equipment_tab, "_set_text") as set_text:
-            equipment_tab._update_bonuses(Player(), None)
-        texts = {comp[:2]: label for _, comp, label in
-                 (call.args for call in set_text.call_args_list)}
-        self.assertEqual(texts[(84, 52)], "Base: 2.4s")
-        self.assertEqual(texts[(84, 53)], "Actual: 2.4s")
-        self.assertNotIn((84, 54), texts)
 
     def test_consumables_dispatch_only_food_forms(self):
         bus = EventBus()

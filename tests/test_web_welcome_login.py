@@ -65,6 +65,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             await self.verify_chatbox(page)
                             backpack = get_inv(session, INV_INVENTORY)
                             backpack[0:6] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1), (8008, 3)]
+                            await self.verify_equipment(page, session, trace)
                             await self.verify_logout(page, server, session, trace)
                             await self.disconnect(page, server)
 
@@ -155,6 +156,49 @@ class WelcomeLoginTests(unittest.TestCase):
             return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
         }""", arg=[group, child, slot])
         return await handle.json_value()
+
+    async def verify_equipment(self, page, session, trace):
+        await page.mouse.click(*await self.widget_point(page, 161, 63))
+        await page.mouse.click(*await self.widget_point(page, 387, 1))
+        await page.wait_for_function("""() => {
+            const manager = window.testWidgetsOverlay().client.widgetManager;
+            return manager.getWidgetByUid(85 << 16)?.children?.[0]?.itemId === 1323 &&
+                manager.getWidgetByUid((84 << 16) | 24)?.text === "Stab: +0";
+        }""")
+        self.assertEqual(session.open_modal_ifaces, [84, 85])
+        from net.player_codecs import run_weight
+        from net.session_output import send
+        send(session, *run_weight(-7), "UPDATE_RUNWEIGHT")
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
+            .getWidgetByUid((84 << 16) | 50)?.text === "-7 kg" """)
+        send(session, *run_weight(0), "UPDATE_RUNWEIGHT")
+        start = await self.widget_point(page, 85, 0, 0)
+        end = await self.widget_point(page, 85, 0, 6)
+        await page.mouse.move(*start)
+        await page.mouse.down()
+        await page.mouse.move(*end, steps=5)
+        await page.wait_for_function("() => !!window.testWidgetsOverlay().drag")
+        await page.mouse.up()
+        async with asyncio.timeout(10):
+            while session.debug_inv[6] != (1323, 1):
+                await asyncio.sleep(0.05)
+        await page.mouse.click(*end)
+        await page.wait_for_function("""() => {
+            const manager = window.testWidgetsOverlay().client.widgetManager;
+            return manager.getWidgetByUid((84 << 16) | 13)?.children?.[1]?.itemId === 1323 &&
+                manager.getWidgetByUid((84 << 16) | 24)?.text !== "Stab: +0";
+        }""")
+        self.assertEqual(session.worn[3], (1323, 1))
+        await page.mouse.click(*await self.widget_point(page, 84, 13))
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
+            .getWidgetByUid(85 << 16)?.children?.[0]?.itemId === 1323""")
+        self.assertIsNone(session.worn[3])
+        self.assertIn(dict(type="widget_action", uid=85 << 16, slot=6, op=1, itemId=1323), trace["widgetPackets"])
+        await page.mouse.click(*await self.widget_point(page, 84, 3, 11))
+        await page.wait_for_function("""() => {
+            const groups = window.testWidgetsOverlay().client.widgetManager.groups;
+            return !groups.has(84) && !groups.has(85);
+        }""")
 
     async def verify_logout(self, page, server, session, trace):
         await page.mouse.click(*(await self.widget_point(page, 161, 46)))

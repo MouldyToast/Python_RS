@@ -11,12 +11,17 @@ SAILING_INTERFACES = frozenset(
 )
 
 ACTION_INTERFACES = SAILING_INTERFACES | {
-    interfaces.music, interfaces.settings_side, interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
+    interfaces.equipment_side, interfaces.music, interfaces.settings_side, interfaces.all_settings,
+    interfaces.poh_options, interfaces.gravestone_retrieval,
     interfaces.prayerbook, interfaces.quickprayer, interfaces.account_summary,
 }
 
 
 OVERLAY_OPS = {
+    components.wornitems_equipment: (1,),
+    components.wornitems_pricechecker: (1,),
+    components.wornitems_deathkeep: (1,),
+    components.wornitems_call_follower: (1,),
     components.logout_logout: (1,),
     components.logout_world_switcher: (1,),
     components.orbs_prayerbutton: (1, 2),
@@ -58,6 +63,16 @@ class BrowserWidgetActions(InterfaceState):
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
+    def equipment_open(self):
+        main = pack_combined(*components.toplevel_osrs_stretch_mainmodal)
+        side = pack_combined(*components.toplevel_osrs_stretch_sidemodal)
+        return self.modals.get(main) == interfaces.equipment and self.modals.get(side) == interfaces.equipment_side
+
+    def allows_equipment_move(self, uid, source, target):
+        side = components.equipment_side_items
+        return (uid == pack_combined(*side) and self.equipment_open()
+                and all(self.has_event(*side, slot, IfEvent.DragTarget) for slot in (source, target)))
+
     def allows_action(self, uid, op, slot, bus, session):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
@@ -65,6 +80,10 @@ class BrowserWidgetActions(InterfaceState):
         ops = OVERLAY_OPS.get((group, child))
         if ops:
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
+        if (group, child) == components.equipment_side_items:
+            return (self.equipment_open() and op in (1, 10) and slot >= 0
+                    and self.has_event(group, child, slot, IfEvent.Op1 << (op - 1))
+                    and bus.contains("if_buttonx", uid))
         if (group, child) in (components.worldswitcher_close, components.worldswitcher_logout):
             side = pack_combined(*components.toplevel_osrs_stretch_sidemodal)
             return slot == -1 and op == 1 and self.modals.get(side) == group and bus.contains("if_button", uid)

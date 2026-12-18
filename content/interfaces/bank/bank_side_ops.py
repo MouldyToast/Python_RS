@@ -1,6 +1,7 @@
 import logging
 
 from api.bank import bank_item_forms
+from api.combat.combat_weapon.combat_equipment import PARAM_WEAR_OP_INDEX
 from api.config import refs
 from engine.game.inv import _get_inv, inv_send
 
@@ -27,7 +28,6 @@ _ESSENCE_POUCH_DEGRADE = {5511: 5510, 5513: 5512,
 _ESSENCE_POUCH_OBJS = (frozenset(o for o, _ in _ESSENCE_POUCH_BITS)
                        | frozenset(_ESSENCE_POUCH_DEGRADE))
 
-PARAM_WEAR_OP_INDEX = 148
 PARAM_STATIC_EXTRAOP = "param_595"
 
 _CONSUME_OPS = frozenset(("eat", "drink", "heal", "consume",

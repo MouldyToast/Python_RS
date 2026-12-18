@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with equipment tab and stats panel actions.**
+**Improve the shared gameplay API and engine first. Start with fairy ring dial and travel log actions.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,31 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Equipment tab and stats panel actions
+## Active batch · Fairy ring dial and travel log actions
 
-**First change** · Add packet regressions to [the worn equipment tests](tests/test_bank_worn.py).
-Start EquipmentTabPlugin with BankEquipmentFixture, a logged-in player,
-387 mounted on 161:80 and no modal. Put item 1323 in backpack slot 4.
-IF_BUTTONX 85:0 op 1 sub 4 item 1323 currently equips it with the stats
-panel closed. With fresh players, 387:1 op 2 sub -1 opens [84, 85] and
-387:3 op 1 sub 0 opens [464, 233]. Reject each and verify op 1 sub -1
-still opens the intended panel.
+**First change** · Add a packet regression in [the interface tests](tests/test_protocol_interfaces.py).
+Start [FairyRingScript](content/transports/fairy_ring.py) with BankPacketTestCase,
+a logged-in player on root 161 and no modal. IF_BUTTONX 398:19 op 2 sub 0
+currently changes varbit 3985 from 0 to 1 and sets _fairy_ring_code to DIP.
+Reject input while closed. Open via loc 29495 op 2 and test wrong op and
+wrong sub separately. Confirm op 1 sub -1 rotates once with [398, 381] open.
 
-1. Compare [EquipmentTabPlugin](content/interfaces/equipment_tab.py) with
-   EquipmentStats, GuidePriceScript, ItemsKeptOnDeathScript and PetScript.
-   Verify the four static controls on 387 against cache 2796. Use mounted
-   overlay actions. Trace selection through interruption, modal setup,
-   inventory transmission, event grants and bonus refresh.
-2. Bind worn clicks, side inventory actions and drags to their live
-   owners. Check 84/85 together, lost side, replacement, close, logout,
-   stale item IDs, revoked grants, delay and native redraws. Reuse shared
-   inventory and drag operations. Keep 387 worn actions, bank worn slots
-   and deposit-box actions working. Verify one bonus refresh per change.
-3. Trace browser routing before exposing controls. net/browser_server.py
-   currently treats 387 actions as worn slots. Verify root 161 in Chromium
-   and native frame changes separately. Defer price calculation and
-   follower gameplay.
+1. Compare OpenRune FairyRingScript selection, rotation, confirmation,
+   log entries, favourites and close hooks with the world and POH callers.
+   Verify cache 2796 button operations, child IDs and log text ordering
+   around CS2 8156. Replace raw button handlers with shared modal actions.
+2. Check missing or replaced panels, delay, interruption, logout, reopen
+   and stale confirmation. Invalid inputs must leave the code, favourites,
+   pending travel and destination unchanged. Verify one valid journey
+   through movement and cleanup. Preserve existing destinations and saves.
+3. Trace browser routing, mounts and operation grants before enabling
+   input on root 161. Check native frame moves separately. Inspect related
+   paired transport selectors for the same ownership gap before expanding.
+
+**Equipment follow-up** · Check the browser player preview on 84 against
+the cache model and TSPS widget renderer. The character was absent from
+the centre of the panel in Chromium. Keep price calculation and follower
+gameplay separate from panel ownership.
 
 **World switcher follow-up** · World hopping remains separate. Before
 enabling world entries or favourites, verify the world list source,

@@ -389,7 +389,8 @@ class InventoryTests(TestCase):
             {"type": "widget_action", "uid": 602 << 16 | 3, "slot": 0, "op": 2, "itemId": 385},
         ])
         self.assertTrue(result["hiddenAfterUpdate"])
-        self.assertEqual(result["moves"], [[1, 0, 995, -1], [0, 3, 995, -1], [3, 0, 995, -1], [3, 0, 995, -1]])
+        self.assertEqual(result["moves"], [[source, target, 995, -1, 149 << 16]
+                                           for source, target in ((1, 0), (0, 3), (3, 0), (3, 0))])
         self.assertEqual(result["during"], [True, 995, 1])
         self.assertEqual(result["after"], [True, 995, 0])
         self.assertEqual(result["rejected"], [True, 995, 0])

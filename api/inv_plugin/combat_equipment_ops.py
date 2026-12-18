@@ -26,7 +26,7 @@ from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_MAGIC, PARAM_ATTACK_RANGED, PARAM_ATTACK_SLASH,
     PARAM_ATTACK_STAB, PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_MAGIC,
     PARAM_DEFENCE_RANGED, PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB,
-    PARAM_MELEE_STRENGTH, PARAM_PRAYER_BONUS, PARAM_RANGED_STRENGTH,
+    PARAM_MELEE_STRENGTH, PARAM_PRAYER_BONUS, PARAM_RANGED_STRENGTH, PARAM_WEAR_OP_INDEX,
     WEARPOS_HAT, WEARPOS_LEFTHAND, WEARPOS_LEGS,
     WEARPOS_RIGHTHAND, WEARPOS_TORSO, WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
     magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
@@ -114,13 +114,20 @@ def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
     _dispatch_held_op(ctx, session, sub, item, held_op)
 
 
+def _wear_op(equipment, obj):
+    op = equipment.param(obj, PARAM_WEAR_OP_INDEX, 2)
+    return op if 1 <= op <= 5 else 2
+
+
 def _dispatch_held_op(ctx, session, slot, item, held_op):
     obj, count = item
     if ctx.server.bus.publish(f"held_op{held_op}", obj, session=session, slot=slot, obj_id=obj, op=held_op):
         return
     label = ctx.equipment.iops(obj).get(held_op, "").strip().lower()
-    if ctx.equipment.wearpos(obj)[0] is not None and (held_op == 2 or label in ("wear", "wield", "equip")):
-        equip_from_inv(ctx, session, slot)
+    if ctx.equipment.wearpos(obj)[0] is not None and (
+        held_op == _wear_op(ctx.equipment, obj) or label in ("wear", "wield", "equip")
+    ):
+        _equip(ctx, session, slot, item)
     elif label == "drop" or (held_op == 5 and not label):
         drop_from_inv(ctx, session, slot)
     elif label in ("destroy", "release"):
@@ -135,12 +142,17 @@ def equip_from_inv(ctx, session, inv_slot):
     if obj is None or inventory_blocked(session):
         inv_send(session, inv, force_full=True)
         return
+    if ctx.equipment.wearpos(obj[0])[0] is None:
+        _msg(session, "You can't equip that.")
+        return
+    _dispatch_held_op(ctx, session, inv_slot, obj, _wear_op(ctx.equipment, obj[0]))
+
+
+def _equip(ctx, session, inv_slot, obj):
+    inv = _inv(session)
     obj_id, count = obj
     name = ctx.equipment.name(obj_id)
     wp1, wp2, wp3 = ctx.equipment.wearpos(obj_id)
-    if wp1 is None:
-        _msg(session, "You can't wear that.")
-        return
 
     bus = getattr(ctx.server, "bus", None)
     if bus is not None:
@@ -219,22 +231,10 @@ def handle_worn_click(ctx, session, wearpos, op, *, from_overlay=False, obj=-1, 
 
 
 def handle_equip_side_click(ctx, session, sub, op):
-    inv = _inv(session)
-    before = inv[sub] if 0 <= sub < len(inv) else None
-    if before is None or inventory_blocked(session):
-        inv_send(session, inv, force_full=True)
-        return False
-    obj_id = before[0]
     if op == BUTTON_OP_EXAMINE:
-        _msg(session, ctx.equipment.examine(obj_id))
-        return False
-    if op != 1:
-        return False
-    if ctx.equipment.wearpos(obj_id)[0] is None:
-        _msg(session, "You can't equip that.")
-        return False
-    _dispatch_held_op(ctx, session, sub, before, 2)
-    return inv[sub] != before
+        _msg(session, ctx.equipment.examine(_inv(session)[sub][0]))
+    elif op == 1:
+        equip_from_inv(ctx, session, sub)
 
 
 def unequip(ctx, session, wearpos):
@@ -471,8 +471,6 @@ def _update_combat_tab(ctx, session):
 
 
 def equipment_bonus_texts(ctx, session):
-    """{component_name: text} for the equipment-stats interface (84)
-    — consumed by equipment_tab.open_equipment_stats."""
     b = worn_bonuses(ctx.equipment, session)
     weapon = session.worn[WEARPOS_RIGHTHAND]
     speed = ctx.equipment.weapon_fx(weapon[0] if weapon else None).speed
@@ -510,8 +508,6 @@ def equipment_bonus_texts(ctx, session):
         components.equipment_stabdef: f"Stab: {fmt(b[PARAM_DEFENCE_STAB])}",
         components.equipment_slashdef: f"Slash: {fmt(b[PARAM_DEFENCE_SLASH])}",
         components.equipment_crushdef: f"Crush: {fmt(b[PARAM_DEFENCE_CRUSH])}",
-        # rsmod maps def_range -> magicdef component and vice versa
-        # (see _EQUIP_BONUS_TEXTS comments in content/interfaces/equipment_tab.py):
         components.equipment_magicdef: f"Range: {fmt(b[PARAM_DEFENCE_RANGED])}",
         components.equipment_rangedef: f"Magic: {fmt(b[PARAM_DEFENCE_MAGIC])}",
         components.equipment_meleestrength:

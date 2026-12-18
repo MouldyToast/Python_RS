@@ -34,16 +34,15 @@ Movement:
     Each game tick, the follower takes one validated step toward the
     owner (same naive diagonal→horiz→vert as NvP chase). If the
     follower falls >15 tiles behind, it teleports to the owner.
-
-Source: rsmod (RegionRegistry skips follower cleanup, NpcPreTickProcess
-        mapClock sync for follower delay), OpenRune (EquipmentTabScript
-        call_follower TODO), osrs-dumps (varp/varbit/component/script).
 """
 import logging
 import random
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Optional, Union
 
+from api.config.refs import components
+from api.script.script_dsl import on_overlay_button
 from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.content.pets")
@@ -842,30 +841,11 @@ class PetScript(PluginScript):
                 bus.subscribe_if_absent(
                     f"npc_op{_meta_op}", _npc_id, _on_meta)
 
-        # ── Call follower button (equipment tab 387:7) ──────────────
-        # Override the stub in equipment_tab.py. on_if_button_id keys
-        # as bus.subscribe("if_button", (iface << 16) | child, fn).
-        # bus.subscribe raises on duplicate, so direct dict write to
-        # replace the existing stub.
-        from api.config.refs import components
-        comp = components.wornitems_call_follower
-        btn_key = (comp[0] << 16) | comp[1]  # (387 << 16) | 7
-
-        def _on_call_follower(session, op=1, sub=-1, **_):
-            call_follower(session, self.server)
-
-        bus._keyed[("if_button", btn_key)] = _on_call_follower
-
-        # ── Tick hook: follower movement ────────────────────────────
+        on_overlay_button(bus, components.wornitems_call_follower, partial(call_follower, server=server))
         bus.subscribe_unbound("player_tick", self._on_tick)
-
-        # ── Death hook: dismiss pet ─────────────────────────────────
         bus.subscribe_unbound("player_death_finish", self._on_death)
-
-        # ── Logout hook: despawn follower NPC ───────────────────────
         bus.subscribe_unbound("session_logout", self._on_logout)
 
-        # ── Persistence: save/load pet state ────────────────────────
         pr = getattr(server, "persistence_registry", None)
         if pr is not None:
             pr.register(PetPersistence())

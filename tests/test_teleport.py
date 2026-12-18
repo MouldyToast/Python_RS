@@ -65,7 +65,6 @@ class TeleportTests(unittest.TestCase):
         dialogs.register_dialog_packets(server)
         PluginScan("api.inv_plugin").start(self.bus, server)
         combat.equipment_slot_comps = {1: (84, 11)}
-        combat.equipment_bonus_texts.return_value = {}
         EquipmentTabPlugin().startup(self.bus, server)
         SkillcapePlugin().startup(self.bus, server)
         portal_nexus.register_interactions(self.bus)

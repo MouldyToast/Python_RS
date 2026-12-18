@@ -124,11 +124,6 @@ class CombatSystem:
         # enum, the same split rsmod makes with EnumTypeMapResolver.
         self.worn_slot_comps = self._resolve_slot_comps(
             WORN_ENUM_ID, 387, WORN_SLOT_COMPONENTS_FALLBACK)
-        # The equipment-stats screen (84) draws its OWN worn slots,
-        # mapped by the parallel enum 2776. content/interfaces/equipment_tab.py
-        # registers the Remove/Examine handlers against these — the 387
-        # default inventory/worn registrations never covered them,
-        # which is why clicking a slot on that screen did nothing.
         self.equipment_slot_comps = self._resolve_slot_comps(
             EQUIPMENT_STATS_ENUM_ID, 84,
             EQUIPMENT_STATS_SLOT_COMPONENTS_FALLBACK)
@@ -209,15 +204,6 @@ class CombatSystem:
         session.combat = CombatState()
         session.spec_regen_clock = SPEC_REGEN_INTERVAL
         session.player_info_state.combat_level = combat_level(session.stats)
-
-    # ------------------------------------------------------------------
-    # equipment stats — thin wrapper for content/interfaces/equipment_tab.py
-    # ------------------------------------------------------------------
-    def equipment_bonus_texts(self, session):
-        """{component_name: text} for the equipment-stats interface (84)
-        — thin wrapper delegating to combat_equipment_ops."""
-        from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts as _ebt
-        return _ebt(self.equip_ctx, session)
 
     def process_tick(self, session, tick):
         state = getattr(session, "combat", None)

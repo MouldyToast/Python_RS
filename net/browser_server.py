@@ -705,6 +705,7 @@ _UI_PACKET_TYPES = {
     ServerProt.UPDATE_INV_PARTIAL[0]: "update_inv_partial",
     ServerProt.UPDATE_STAT_V2[0]: "update_stat",
     ServerProt.UPDATE_RUNENERGY_V2[0]: "run_energy",
+    ServerProt.UPDATE_RUNWEIGHT[0]: "run_weight",
 }
 
 
@@ -1005,13 +1006,19 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                 await native.message_public(chat_type, colour, effect, pattern, encoded)
             continue
         if message.get("type") == "inventory_move":
+            backpack = interfaces.inventory << 16
+            uid = message.get("uid", backpack)
             source, target = message.get("from"), message.get("to")
             source_item, target_item = message.get("sourceItem"), message.get("targetItem")
-            if (all(type(value) is int for value in (source, target, source_item, target_item))
+            if (all(type(value) is int for value in (uid, source, target, source_item, target_item))
                     and 0 <= source < 28 and 0 <= target < 28 and source != target
-                    and 0 <= source_item < 65535 and -1 <= target_item < 65535
-                    and session.ui.contains_overlay(149)):
-                await native.if_buttond(149 << 16, source, target, source_item, target_item)
+                    and 0 <= source_item < 65535 and -1 <= target_item < 65535):
+                if uid == backpack:
+                    if not session.ui.contains_overlay(interfaces.inventory):
+                        continue
+                elif widget_actions is None or not widget_actions.allows_equipment_move(uid, source, target):
+                    continue
+                await native.if_buttond(uid, source, target, source_item, target_item)
             continue
         if message.get("type") == "inventory_use_on":
             payload = message.get("payload")
@@ -1080,14 +1087,22 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                 if type(item_id) is int and -1 <= item_id < 65535:
                     await native.if_buttonx(uid, op, slot, item_id)
                 continue
-            if uid >> 16 == interfaces.wornitems:
+            group = uid >> 16
+            if group in (interfaces.wornitems, interfaces.equipment):
+                if group == interfaces.equipment:
+                    if widget_actions is None or not widget_actions.equipment_open():
+                        continue
+                    slots = game.combat_system.equipment_slot_comps
+                else:
+                    if not session.ui.contains_overlay(group):
+                        continue
+                    slots = game.combat_system.worn_slot_comps
                 item_id = message.get("itemId", -1)
                 if (slot != -1 or type(item_id) is not int or not -1 <= item_id < 65535
-                        or not session.ui.contains_overlay(interfaces.wornitems)
                         or not game.bus.contains("if_subop" if sub_op_id else "if_buttonx", uid)):
                     continue
-                component = (interfaces.wornitems, uid & 0xffff)
-                wearpos = next((pos for pos, comp in game.combat_system.worn_slot_comps.items()
+                component = (group, uid & 0xffff)
+                wearpos = next((pos for pos, comp in slots.items()
                                 if comp == component), None)
                 item = session.worn[wearpos] if wearpos is not None else None
                 if item is None or item_id not in (-1, item[0]):

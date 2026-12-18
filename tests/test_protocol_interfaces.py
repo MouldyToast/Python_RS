@@ -824,6 +824,38 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
 
+    async def test_browser_equipment_grid_requires_both_panels_and_live_grants(self):
+        game = SimpleNamespace(bus=EventBus())
+        uid = 85 << 16
+        game.bus.subscribe("if_buttonx", uid, Mock())
+        ui = BrowserWidgetActions()
+        native = SimpleNamespace(if_buttonx=AsyncMock(), if_buttond=AsyncMock())
+        click = json.dumps(dict(type="widget_action", uid=uid, op=1, slot=4, itemId=1323))
+        drag = json.dumps({"type": "inventory_move", "uid": uid, "from": 4, "to": 6,
+                           "sourceItem": 1323, "targetItem": -1})
+
+        async def stream():
+            ui.record("if_open_sub", interface_codecs.open_sub(85, 161, 74, 0))
+            flags = IfEvent.Op1 | IfEvent.DragTarget
+            ui.record("if_set_events_v2", interface_codecs.set_events(85, 0, 0, 27, flags))
+            yield click
+            yield drag
+            ui.record("if_open_sub", interface_codecs.open_sub(84, 161, 16, 0))
+            yield click
+            yield drag
+            ui.record("if_set_events_v2", interface_codecs.set_events(85, 0, 6, 6, 0))
+            yield drag
+            ui.record("if_set_events_v2", interface_codecs.set_events(85, 0, 4, 4, 0))
+            yield click
+            ui.record("if_set_events_v2", interface_codecs.set_events(85, 0, 0, 27, flags))
+            ui.record("if_open_sub", interface_codecs.open_sub(464, 161, 16, 0))
+            yield click
+            yield drag
+
+        await relay_input(stream(), native, self.session, game, ui)
+        native.if_buttonx.assert_awaited_once_with(uid, 1, 4, 1323)
+        native.if_buttond.assert_awaited_once_with(uid, 4, 6, 1323, -1)
+
     async def test_browser_logout_preserves_the_control_and_rejects_stale_clicks(self):
         game = SimpleNamespace(bus=EventBus())
         LogoutTabPlugin().startup(game.bus, game)

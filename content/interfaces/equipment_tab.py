@@ -1,136 +1,75 @@
-import logging
+from functools import partial
 
-from api.config import refs
-from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_if_buttonx_id, on_if_drag_id
-from api.player_output.ui_api import _set_text
-from api.config.refs import components
-from api.player_output.interfaces import IfEvent, pack_combined
+from api.combat.combat_commons import COMBAT_ACTIVECOMBAT_DELAY
+from api.config.refs import components, interfaces
+from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts, handle_equip_side_click, inventory_blocked
+from api.inv_plugin.held_op_script import move_inventory_item
+from api.inv_plugin.worn_op_script import register_worn_slots
+from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import (
-    if_open_main_modal, if_open_main_side_pair, if_set_events, mes,
-    interface_inv_init,
+    if_close, if_open_main_modal, if_open_main_side_pair,
+    if_set_events, if_set_text, interface_inv_init, mes, stop_action,
 )
-from engine.game.inv import (
-    INV_CAPACITY, INV_INVENTORY, _get_inv, inv_send,
+from api.script.script_dsl import (
+    modal_open, on_inventory_button, on_modal_drag, on_overlay_button, on_wearpos_change,
 )
+from engine.events.event_bus import PluginScript
+from engine.game.inv import INV_INVENTORY, _get_inv, inv_send
 
-logger = logging.getLogger("rsprox.tabs")
-
-IFACE_EQUIPMENT, IFACE_EQUIPMENT_SIDE = 84, 85
-IFACE_PRICECHECKER, IFACE_PRICECHECKER_SIDE = 464, 233
-IFACE_DEATHKEEP = refs.interfaces.deathkeep
-
-_SIDE_INV_EVENTS = (IfEvent.Op1 | IfEvent.Op10 | IfEvent.Depth1
-                    | IfEvent.DragTarget)
+SIDE = components.equipment_side_items
+STATS = (interfaces.equipment, interfaces.equipment_side)
+GUIDE_PRICES = (interfaces.ge_pricechecker, interfaces.ge_pricechecker_side)
+SIDE_EVENTS = IfEvent.Op1 | IfEvent.Op10 | IfEvent.Depth1 | IfEvent.DragTarget
 
 
-# (component, fallback text). Keyed by Comp so it joins directly against
-# combat_equipment_ops.equipment_bonus_texts() with no name string.
-_EQUIP_BONUS_TEXTS = [
-    (components.equipment_stabatt, "Stab: +0"),
-    (components.equipment_slashatt, "Slash: +0"),
-    (components.equipment_crushatt, "Crush: +0"),
-    (components.equipment_magicatt, "Magic: +0"),
-    (components.equipment_rangeatt, "Range: +0"),
-    (components.equipment_attackspeedbase, "Base: 2.4s"),
-    (components.equipment_attackspeedactual, "Actual: 2.4s"),
-    (components.equipment_stabdef, "Stab: +0"),
-    (components.equipment_slashdef, "Slash: +0"),
-    (components.equipment_crushdef, "Crush: +0"),
-    (components.equipment_magicdef, "Range: +0"),   # rsmod maps def_range → magicdef
-    (components.equipment_rangedef, "Magic: +0"),   # and def_magic → rangedef
-    (components.equipment_meleestrength, "Melee STR: +0"),
-    (components.equipment_rangestrength, "Ranged STR: +0"),
-    (components.equipment_magicdamage, "Magic DMG: +0.0%"),
-    (components.equipment_prayer, "Prayer: +0"),
-    (components.equipment_typemultiplier, "Undead: +0%"),
-    (components.equipment_slayermultiplier, "Slayer: +0%"),
-]
+def refresh_bonuses(ctx, session, wearpos=None):
+    if modal_open(session, STATS):
+        for component, text in equipment_bonus_texts(ctx, session).items():
+            if_set_text(session, component, text)
 
 
-def _update_bonuses(session, combat_system):
-    live = {}
-    try:
-        if (combat_system is not None
-                and getattr(session, "worn", None) is not None):
-            live = combat_system.equipment_bonus_texts(session)
-    except Exception as exc:
-        logger.warning(f"equipment stats: live bonuses failed: {exc}")
-    for comp, fallback in _EQUIP_BONUS_TEXTS:
-        _set_text(session, comp, live.get(comp, fallback))
+def resync_backpack(session, source, op, sub):
+    inv_send(session, source, force_full=True)
 
 
 class EquipmentTabPlugin(PluginScript):
     def startup(self, bus, server):
-        from api.inv_plugin.held_op_script import move_inventory_item
-        from api.inv_plugin.combat_equipment_ops import (
-            handle_equip_side_click, handle_worn_click)
+        combat = server.combat_system
+        ctx = combat.equip_ctx
 
-        combat_system = getattr(server, "combat_system", None)
+        def open_stats(session):
+            if inventory_blocked(session):
+                return
+            stop_action(session, bus, reset_animation=True)
+            if inventory_blocked(session):
+                return
+            backpack = _get_inv(session)
+            if_open_main_side_pair(session, *STATS)
+            interface_inv_init(session, SIDE, INV_INVENTORY, columns=4, rows=7, options=("Equip",), drag_type=1)
+            if_set_events(session, SIDE, 0, backpack.size - 1, SIDE_EVENTS)
+            inv_send(session, backpack, force_full=True)
+            refresh_bonuses(ctx, session)
 
-        mainmodal = components.toplevel_osrs_stretch_mainmodal
-        sidemodal = components.toplevel_osrs_stretch_sidemodal
+        def open_prices(session):
+            if not inventory_blocked(session):
+                if_close(session, bus, from_overlay=True)
+                if_open_main_side_pair(session, *GUIDE_PRICES)
 
-        def open_equipment_stats(session, op, sub=-1, **_):
-            if_open_main_side_pair(session, IFACE_EQUIPMENT,
-                                   IFACE_EQUIPMENT_SIDE)
-            interface_inv_init(session, components.equipment_side_items, INV_INVENTORY,
-                               columns=4, rows=7, options=("Equip",), drag_type=1)
-            if_set_events(session, components.equipment_side_items,
-                          0, INV_CAPACITY - 1, _SIDE_INV_EVENTS)
-            inv_send(session, _get_inv(session), force_full=True)
-            _update_bonuses(session, combat_system)
-            logger.info(f"[{session.username}] equipment stats opened")
+        def open_deathkeep(session):
+            if inventory_blocked(session):
+                return
+            last = session.combat.last_combat
+            if last > 0 and last + COMBAT_ACTIVECOMBAT_DELAY >= server.tick:
+                mes(session, "You cannot view items kept on death while in combat.")
+                return
+            stop_action(session, bus)
+            if not inventory_blocked(session):
+                if_open_main_modal(session, interfaces.deathkeep)
 
-        def open_price_checker(session, op, sub=-1, **_):
-            if_open_main_side_pair(session, IFACE_PRICECHECKER,
-                                   IFACE_PRICECHECKER_SIDE)
-            logger.info(f"[{session.username}] price checker opened")
-
-        def open_deathkeep(session, op, sub=-1, **_):
-            if_open_main_modal(session, IFACE_DEATHKEEP)
-            logger.info(f"[{session.username}] items kept on death opened")
-
-        def call_follower(session, op, sub=-1, **_):
-            mes(session, "You do not have a follower.")
-
-        if mainmodal and sidemodal:
-            for comp, fn in ((components.wornitems_equipment, open_equipment_stats),
-                             (components.wornitems_pricechecker, open_price_checker),
-                             (components.wornitems_deathkeep, open_deathkeep),
-                             (components.wornitems_call_follower, call_follower)):
-                on_if_button_id(bus, *comp, fn)
-
-        equip_ctx = getattr(combat_system, "equip_ctx", None)
-        slot_comps = getattr(combat_system, "equipment_slot_comps", None)
-        if equip_ctx is None:
-            logger.warning("equipment stats: no combat system — worn "
-                           "slot and side-inventory ops disabled")
-            return
-
-        for wearpos, comp in (slot_comps or {}).items():
-            def on_worn(session, op, sub=-1, obj=-1, slot=wearpos):
-                if sub != -1 or IFACE_EQUIPMENT not in getattr(session, "open_modal_ifaces", ()):
-                    return True
-                before = session.worn[slot]
-                handle_worn_click(equip_ctx, session, slot, op, obj=obj)
-                if op == 1 and session.worn[slot] != before:
-                    _update_bonuses(session, combat_system)
-                return True
-
-            on_if_button_id(bus, *comp, on_worn)
-            on_if_buttonx_id(bus, *comp, on_worn)
-
-        def on_side_inv(session, op, sub=-1, **_):
-            if handle_equip_side_click(equip_ctx, session, sub, op):
-                _update_bonuses(session, combat_system)
-
-        on_if_button_id(bus, *components.equipment_side_items,
-                        on_side_inv)
-
-        side = pack_combined(*components.equipment_side_items)
-        on_if_drag_id(bus, side, side, move_inventory_item)
-
-        logger.info(f"equipment tab: {len(slot_comps or {})} stats-screen "
-                    f"worn slots + equipment_side:items ops and drag "
-                    f"registered")
+        on_overlay_button(bus, components.wornitems_equipment, open_stats)
+        on_overlay_button(bus, components.wornitems_pricechecker, open_prices)
+        on_overlay_button(bus, components.wornitems_deathkeep, open_deathkeep)
+        register_worn_slots(bus, ctx, combat.equipment_slot_comps, modal=STATS)
+        on_inventory_button(bus, SIDE, STATS, _get_inv, partial(handle_equip_side_click, ctx), resync=resync_backpack)
+        on_modal_drag(bus, SIDE, SIDE, STATS, move_inventory_item)
+        on_wearpos_change(bus, partial(refresh_bonuses, ctx))

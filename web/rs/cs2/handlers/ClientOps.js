@@ -87,6 +87,7 @@ export function registerClientOps(handlers) {
     });
     handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.context.getStat?.(ctx.popInt())?.xp ?? 0));
     handlers.set(Opcodes.MAP_WORLD, ctx => ctx.pushInt(301));
+    handlers.set(Opcodes.RUNWEIGHT_VISIBLE, ctx => ctx.pushInt(ctx.context.getWeight?.() ?? 0));
     handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.context.getRunEnergy?.() ?? 10000) / 100)));
     handlers.set(Opcodes.VIEWPORT_GETEFFECTIVESIZE, ctx => {
         // The world uses the full canvas in the resizable layout.

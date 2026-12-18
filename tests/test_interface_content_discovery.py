@@ -28,7 +28,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
                 equipment=object(), equip_ctx=object(), npc_combat=object(),
-                inv_comp=components.inventory_items[:2], worn_slot_comps={},
+                inv_comp=components.inventory_items[:2], worn_slot_comps={}, equipment_slot_comps={3: (84, 13)},
                 autocast_slot_to_child={}, seq_durations=object(),
             ),
             gameframe=object(),
@@ -46,7 +46,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         for comp in (
             components.combat_interface_retaliate,
             components.emote_contents,
-            components.equipment_side_items,
+            components.wornitems_equipment,
             components.side_journal_quest_list,
             components.logout_logout,
             components.music_jukebox,
@@ -82,6 +82,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                 self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
 
         for comp in (
+            components.equipment_side_items,
+            components.equipment_slot3,
             bank_incinerator.COMP_INCINERATOR_CONFIRM,
             bank_item_ops.COMP_BANK_ITEMS,
             bank_item_ops.COMP_SIDE_ITEMS,

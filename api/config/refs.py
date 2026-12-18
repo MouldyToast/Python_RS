@@ -78,6 +78,9 @@ class interfaces:
     chatmenu                = 219
     deathkeep               = 4
     equipment               = 84
+    equipment_side          = 85
+    ge_pricechecker         = 464
+    ge_pricechecker_side    = 238
     quickprayer             = 77
     toa_partylist           = 772
     toa_lobby               = 773
@@ -224,7 +227,7 @@ class components:
     # --- equipment_side (85) ---
     # An empty layer in equipment_side.if3 — every child is created by
     # CS2 149 interface_inv_init at open time.
-    equipment_side_items                               = Comp(  85,    0, "equipment_side:items")
+    equipment_side_items                               = Comp(interfaces.equipment_side, 0, "equipment_side:items")
 
     # --- inventory (149) ---
     inventory_items                                    = Comp( 149,    0, "inventory:items")

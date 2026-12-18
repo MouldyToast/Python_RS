@@ -61,7 +61,7 @@ class HeldOpScript(PluginScript):
         mes(session, "Nothing interesting happens.")
 
 
-def move_inventory_item(session, sel_sub, sel_obj, tgt_sub, tgt_obj, **_):
+def move_inventory_item(session, sel_sub, tgt_sub, sel_obj, tgt_obj, **_):
     inv = _get_inv(session)
     if not 0 <= tgt_sub < len(inv) or not 0 <= sel_sub < len(inv) or sel_sub == tgt_sub:
         return

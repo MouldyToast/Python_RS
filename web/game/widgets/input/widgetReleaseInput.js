@@ -37,7 +37,7 @@ export function completeInventoryDrag(client, drag, position, {x, y}, target, se
             dragTarget: moved ? drop : undefined,
         }, undefined, "onDragComplete");
         if (manager.root !== root || !moved) return;
-        if (send(from, to, sourceItem, targetItem)) await client.handleInventorySlotMove(from, to);
+        if (send(from, to, sourceItem, targetItem, parent.uid)) await client.handleInventorySlotMove(from, to);
         else await client.refreshInventoryWidgets();
     });
 }

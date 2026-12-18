@@ -81,6 +81,8 @@ export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
+export const EQUIPMENT_SIDE_GROUP_ID = 85;
+const INTERFACE_INV_INIT = 149;
 export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
@@ -246,6 +248,7 @@ export class OsrsClient {
         this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
         this.runEnergyUnits = 10000;
+        this.playerWeight = 0;
         this.widgetListenerErrors = new Set();
         this.nativeCombatMode = 0;
         this.minimapZoom = 4;
@@ -580,6 +583,7 @@ export class OsrsClient {
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
             getRunEnergy: () => this.runEnergyUnits,
+            getWeight: () => this.playerWeight,
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
@@ -938,7 +942,9 @@ export class OsrsClient {
                 await this.runClientScript(payload.scriptId, payload.args);
             } else if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
                 const buffScript = manager.groups.has(BUFF_BAR_GROUP_ID) && BUFF_BAR_SCRIPTS.has(payload.scriptId);
-                if (buffScript || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
+                const equipmentGrid = payload.scriptId === INTERFACE_INV_INIT &&
+                    payload.args[0] === (EQUIPMENT_SIDE_GROUP_ID << 16) && manager.groups.has(EQUIPMENT_SIDE_GROUP_ID);
+                if (equipmentGrid || buffScript || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
                     await this.runClientScript(payload.scriptId, payload.args);
                 }
             }
@@ -1019,7 +1025,7 @@ export class OsrsClient {
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
         const isXpDrops = target.uid === XP_DROPS_UID && payload.groupId === XP_DROPS_GROUP_ID;
         const isMainModal = target.uid === MAIN_MODAL_UID &&
-            [GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
+            [4, 84, 464, GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&

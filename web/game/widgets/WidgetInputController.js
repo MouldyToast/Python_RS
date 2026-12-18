@@ -11,7 +11,7 @@ import { processWidgetShortcutInput } from "./input/widgetShortcutInput.js";
 import { WidgetActionRouter } from "./WidgetActionRouter.js";
 import { WidgetInteractionController } from "./WidgetInteractionController.js";
 import { sendInventoryMove } from "../../network/serverConnection/outgoing/widgets.js";
-import { INVENTORY_GROUP_ID } from "../OsrsClient.js";
+import { EQUIPMENT_SIDE_GROUP_ID, INVENTORY_GROUP_ID } from "../OsrsClient.js";
 import { getPrimaryWidgetAction } from "./input/widgetPrimaryAction.js";
 import { deriveMenuEntriesForWidget, getWidgetTargetLabel } from "../../widgets/menu/utils.js";
 import { openWidgetMenu, scrollWidgetMenu, updateWidgetMenuHover, widgetMenuEntryAt } from "../../widgets/gl/choose-option.js";
@@ -48,7 +48,8 @@ export class WidgetInputController {
             if (widget) return overlay.hitRects.find(hit => hit.widget === widget);
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
-            widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
+            (widget.groupId === INVENTORY_GROUP_ID || widget.groupId === EQUIPMENT_SIDE_GROUP_ID) &&
+            widget.childIndex >= 0 && widget.itemId >= 0 && !widget.hidden);
         const contextWidget = event => inventoryItem(event) ?? findWidgetAtPoint(overlay, event,
             node => deriveMenuEntriesForWidget(manager(), node).length > 0);
         const inventoryEntries = widget => {

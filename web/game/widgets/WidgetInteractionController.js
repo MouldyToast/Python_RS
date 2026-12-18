@@ -15,7 +15,7 @@ export class WidgetInteractionController {
 
     pickUp(event, widget, x, y, click, offset) {
         const manager = this.client.widgetManager;
-        if (this.held || !widget.onDrag || !(widget.isDraggable || ((manager.getWidgetFlags(widget) >> 17) & 7))) return;
+        if (this.held || !(widget.onDrag || widget.onDragComplete) || !(widget.isDraggable || ((manager.getWidgetFlags(widget) >> 17) & 7))) return;
         const rect = this.overlay.hitRects.find(entry => entry.widget === widget);
         const parentWidget = widget.dragRenderArea ?? manager.getWidgetByUid(widget.parentUid);
         const parent = this.overlay.hitRects.find(entry => entry.widget === parentWidget);
@@ -104,7 +104,7 @@ export class WidgetInteractionController {
                 this.overlay.drag = {widget: held.widget, ...position};
                 this.overlay.requestRender();
             }
-            if (now !== held.lastDragCycle) {
+            if (held.widget.onDrag && now !== held.lastDragCycle) {
                 held.lastDragCycle = now;
                 const widget = held.widget;
                 void this.client.enqueueWidgetWork(() => this.client.executeScriptListener(widget, widget.onDrag, {

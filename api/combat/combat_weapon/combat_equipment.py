@@ -18,6 +18,7 @@ __all__ = [
     "PARAM_ADDITIVE_RANGED_STRENGTH",
     "PARAM_ATTACKRANGE",
     "PARAM_ATTACKRATE",
+    "PARAM_WEAR_OP_INDEX",
     "PARAM_ATTACK_CRUSH",
     "PARAM_ATTACK_MAGIC",
     "PARAM_ATTACK_RANGED",
@@ -139,6 +140,7 @@ PARAM_ATTACKRANGE = 13      # vanilla dump.obj attack-range param
                             # (shortbow param_13=7, tumekens_shadow
                             # param_13=8, matching live ranges)
 PARAM_ATTACKRATE = 14
+PARAM_WEAR_OP_INDEX = 148
 PARAM_DEATH_DROP = 46
 PARAM_MAGIC_STRENGTH = 65
 PARAM_MAGIC_DAMAGE = 299    # ITEM magic damage in 0.1% units (occult
