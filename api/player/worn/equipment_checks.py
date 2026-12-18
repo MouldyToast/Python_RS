@@ -2,7 +2,7 @@ from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW, load_equipm
 from engine.game.item import item_meta, item_stack
 
 __all__ = [
-    "MAX_CAPE", "MAX_CAPE_WORN", "WORN_FORMS", "held_item", "worn_item",
+    "MAX_CAPE", "MAX_CAPE_WORN", "PRAYER_CAPES", "WORN_FORMS", "held_item", "worn_item",
     "is_ahrim_set",
     "is_crystal_body",
     "is_crystal_bow",
@@ -50,6 +50,7 @@ _VIRTUS_TOPS = _GROUPS["virtus_tops"]
 _VIRTUS_LEGS = _GROUPS["virtus_legs"]
 
 
+PRAYER_CAPES = (9759, 9760)
 MAX_CAPE = 13280
 MAX_CAPE_WORN = 13342
 

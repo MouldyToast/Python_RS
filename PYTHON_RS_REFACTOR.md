@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the Prayer cape bonus on prayer potion 139 at 149:0.**
+**Start with the Wilderness check for blighted super restore 24598.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,21 +23,28 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Prayer restoration bonuses
+## Active batch · Blighted consumable access
 
-**First change** · In [FoodTests](tests/test_food.py), set current
-Prayer to 10 and XP to one centi-XP below level 52. Click potion 139
-at 149:0 button 2. Carrying cape 9759 gives 29 instead of 30. Carrying
-ring 13202 gives 30 instead of 29. The unmodified dose gives 29.
+**First change** · In [FoodTests](tests/test_food.py), click 24598
+at 149:0 button 2 without patching the gate. At (3100, 3700, 0) and
+inside Ferox Enclave (3135, 3630, 0) the server refuses the dose.
+[`GATES["wilderness"]`](content/consumables/consumables.py) has no
+production registration. The multi-stat test bypasses the area check.
 
-Compare OpenRune's `PotionEffectService` and `PrayerRestoreBonus` with
-[`_apply_boosts`](content/consumables/consumables.py). Replace the
-combined `_carrying` check with the actual inventory and equipment
-rules. Check both Prayer capes and standard Max forms, carried wrench
-6714 and worn rings 13202, 25252 and 26764 against the revision data.
-Apply two extra percentage points once. Verify single and multi-stat
-potions, stacking, base cap, fractional XP, dose replacement, blocked
-input and unrelated food restores. Keep the perk with consumables.
+Compare OpenRune's `ConsumePotionScript.canDrinkBlighted` and
+`ConsumeFoodScript`. Both accept Wilderness tiles. Only potions
+also accept Ferox. Trace `AreaChecker` and the pin's
+`.data/raw-cache/map/area/wilderness.toml` includes, exclusions,
+planes and `ferox_enclave.toml`. Check existing area and polygon
+code before editing [Wilderness checks](api/areas/wilderness.py).
+Its NPC combat rectangles alone do not establish player eligibility.
+Preserve combat behaviour and keep consumption rules with consumables.
+
+Verify the potion becomes 24601 and restores Prayer from 10 to 30 at
+base 51 or 31 with the bonus. Test food 24589, 24592 and 24595,
+boundaries, dungeons, Ferox, outside refusal, cooldown and stale
+slots. No replacement, effects or delay on refusal. Remove the
+multi-stat test's gate override once the normal path works.
 
 **Unverified Boost actions** · Param 451 exposes Boost on Prayer
 9759–9760 and Hitpoints 9768–9769. The pin only scripts Crafting.

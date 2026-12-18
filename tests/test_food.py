@@ -16,7 +16,9 @@ from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typel
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.parsers.entity_defs import EntityDefs
 from api.player_output.interfaces import InterfaceState
-from api.stats.stats import STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, init_stats, xp_for_level
+from api.stats.stats import (
+    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING, init_stats, xp_for_level,
+)
 from content.skills.construction.rooms.superior_garden import _pool_drink
 from config import DATA_DIR
 from content.bosses.vorkath.mechanics import dragon_breath
@@ -116,6 +118,84 @@ class FoodTests(unittest.TestCase):
             ])
             self.assertEqual(len(packets), 5)
             self.server.tick = self.player.potion_delay_until
+
+    def test_prayer_bonus_depends_on_container_and_does_not_stack(self):
+        xp = xp_for_level(52) * 100 - 1
+        capes = (9759, 9760, 13280, 13342)
+        rings = (13202, 25252, 26764)
+        for carried, back, ring, expected in (
+            *((item, None, None, 30) for item in (6714, *capes)),
+            *((None, cape, None, 30) for cape in capes),
+            *((None, None, ring, 30) for ring in rings),
+            *((ring, None, None, 29) for ring in rings),
+            (None, 13329, 12601, 29),
+            (6714, 9760, 26764, 30),
+        ):
+            with self.subTest(carried=carried, back=back, ring=ring):
+                player = self.new_player("tester", 1)
+                inv = _get_inv(player)
+                if carried:
+                    inv[0] = (carried, 1)
+                if back:
+                    player.worn[1] = (back, 1)
+                if ring:
+                    player.worn[12] = (ring, 1)
+                inv[3] = (139, 1)
+                player.stats[STAT_PRAYER] = [10, xp]
+                packets = self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, 139))
+                self.assertEqual(inv[3], (141, 1))
+                self.assertEqual(player.stats[STAT_PRAYER], [expected, xp])
+                self.assertEqual(packets[-1], player_codecs.update_stat(STAT_PRAYER, expected, xp // 100))
+
+    def test_prayer_bonus_rechecks_equipment_after_cooldown_and_caps_at_base(self):
+        xp = xp_for_level(51) * 100
+        self.player.stats[STAT_PRAYER] = [12, xp]
+        self.inv[3] = (20394, 1)
+        self.click((3, 20394))
+        self.player.worn[1] = (9759, 1)
+        self.click((3, 20395))
+        self.assertEqual(self.inv[3], (20395, 1))
+        self.assertEqual(self.player.stats[STAT_PRAYER], [31, xp])
+        self.server.tick = self.player.potion_delay_until
+        self.click((3, 20395))
+        self.assertEqual(self.player.stats[STAT_PRAYER], [51, xp])
+        self.server.tick = self.player.potion_delay_until
+        self.player.stats[STAT_PRAYER][0] = 53
+        self.click((3, 20396))
+        self.assertEqual(self.player.stats[STAT_PRAYER], [53, xp])
+
+    def test_multi_stat_potions_apply_the_bonus_only_to_prayer(self):
+        xp = xp_for_level(51) * 100
+        for item, leftover, prayer, other in (
+            (3024, 3026, 31, 30), (24598, 24601, 31, 30), (10925, 10927, 30, 29),
+        ):
+            with self.subTest(item=item), patch.dict(GATES, wilderness=lambda player: True):
+                player = self.new_player("tester", 1)
+                player.worn[12] = (25252, 1)
+                inv = _get_inv(player)
+                inv[3] = (item, 1)
+                for stat in (STAT_ATTACK, STAT_PRAYER, STAT_SAILING):
+                    player.stats[stat] = [10, xp]
+                self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, item))
+                self.assertEqual(inv[3], (leftover, 1))
+                self.assertEqual(player.stats[STAT_PRAYER], [prayer, xp])
+                self.assertEqual(player.stats[STAT_ATTACK], [other, xp])
+                self.assertEqual(player.stats[STAT_SAILING], [other, xp])
+                self.assertEqual(player.hp, 20)
+
+    def test_food_and_special_brews_do_not_receive_the_prayer_potion_bonus(self):
+        xp = xp_for_level(51) * 100
+        for item, current, expected in (
+            (247, 10, 11), (2450, 10, 15), (26340, 10, 17), (27629, 10, 17),
+            (26340, 50, 53), (27629, 55, 55),
+        ):
+            with self.subTest(item=item, current=current):
+                player = self.new_player("tester", 1)
+                player.stats[STAT_PRAYER] = [current, xp]
+                _get_inv(player)[0:2] = [(6714, 1), (item, 1)]
+                self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 1, item))
+                self.assertNotEqual(_get_inv(player)[1], (item, 1))
+                self.assertEqual(player.stats[STAT_PRAYER], [expected, xp])
 
     def test_drink_then_passive_recovery_updates_each_changed_stat_once(self):
         player = self.player

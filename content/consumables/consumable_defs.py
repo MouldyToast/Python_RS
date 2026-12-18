@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from api.stats.stats import STAT_SAILING
+
 __all__ = [
     "DEFAULT", "FoodDef", "PotionDef", "FOODS", "INEDIBLE_FOODS",
     "POTIONS",
@@ -406,7 +408,15 @@ _TANGY = "You drink some of your %s. It's a little tangy."
 
 
 def _restore_all(perc, amt, *exclude):
-    return tuple((R, s, perc, amt) for s in range(23) if s not in exclude)
+    return tuple(
+        ("prayer_restore" if stat == PRAY else R, stat, perc, amt)
+        for stat in range(STAT_SAILING + 1) if stat not in exclude
+    )
+
+
+_PRAYER_POTION = (("prayer_restore", PRAY, 0.25, 7),)
+_SUPER_RESTORE = _restore_all(0.25, 8, HP)
+_BREW_PRAYER = (R, PRAY, 0.10, 2, 0.05)
 
 
 POTIONS = (
@@ -437,16 +447,16 @@ POTIONS = (
     P("super_magic", (11729, 11728, 11727, 11726),
       ((B, MAG, 0.15, 5),), gate="nmz_overload"),
     P("ancient_brew", (26346, 26344, 26342, 26340),
-      ((B, MAG, 0.05, 2), ("capped", PRAY, 0.10, 2, 0.05, 0),
+      ((B, MAG, 0.05, 2), _BREW_PRAYER,
        (D, ATT, 0.10, 2), (D, STR, 0.10, 2), (D, DEF, 0.10, 2))),
     P("super_combat", (12701, 12699, 12697, 12695),
       ((B, ATT, 0.15, 5), (B, STR, 0.15, 5), (B, DEF, 0.15, 5))),
-    P("alt_prayer", (20396, 20395, 20394, 20393), ((R, PRAY, 0.25, 7),)),
+    P("alt_prayer", (20396, 20395, 20394, 20393), _PRAYER_POTION),
     P("battlemage", (22458, 22455, 22452, 22449),
       ((B, MAG, 0, 4), (B, DEF, 0.15, 5)), start=_TANGY),
     P("bastion", (22470, 22467, 22464, 22461),
       ((B, RNG, 0.10, 4), (B, DEF, 0.15, 5)), start=_TANGY),
-    P("prayer", (143, 141, 139, 2434), ((R, PRAY, 0.25, 7),)),
+    P("prayer", (143, 141, 139, 2434), _PRAYER_POTION),
     P("antipoison", (179, 177, 175, 2446), effect="antipoison_150"),
     P("superantipoison", (185, 183, 181, 2448), effect="antipoison_600"),
     P("antifire", (2458, 2456, 2454, 2452), effect="antifire_600"),
@@ -471,9 +481,9 @@ POTIONS = (
       effect="super_antifire_600"),
     P("restore", (131, 129, 127, 2430),
       tuple((R, s, 0.30, 10) for s in (DEF, ATT, STR, MAG, RNG))),
-    P("super_restore", (3030, 3028, 3026, 3024), _restore_all(0.25, 8, HP)),
+    P("super_restore", (3030, 3028, 3026, 3024), _SUPER_RESTORE),
     P("sanfew_serum", (10931, 10929, 10927, 10925),
-      _restore_all(0.25, 8, HP), effect="sanfew",
+      _restore_all(0.30, 4, HP), effect="sanfew",
       start="You drink some of your Sanfew serum."),
     P("overload", (11733, 11732, 11731, 11730), gate="nmz_overload"),
     P("guthix_rest", (4423, 4421, 4419, 4417), ((B, HP, 0, 5),),
@@ -482,7 +492,7 @@ POTIONS = (
       end="The potion restores some energy."),
     P("absorption", (11737, 11736, 11735, 11734), gate="nmz_potion"),
     P("forgotten_brew", (27638, 27635, 27632, 27629),
-      ((R, PRAY, 0.25, 8), (B, MAG, 0.08, 3), (D, STR, 0.10, 2),
+      ((B, MAG, 0.08, 3), _BREW_PRAYER, (D, STR, 0.10, 2),
        (D, ATT, 0.10, 2), (D, DEF, 0.10, 2))),
     P("toa_nectar", (27321, 27319, 27317, 27315),
       ((B, HP, 0.15, 3), (D, DEF, 0.05, 5), (D, STR, 0.05, 5),
@@ -508,5 +518,5 @@ POTIONS = (
       start="You drink some of the potion, reducing the energy cost of"
             " your special attacks."),
     P("blighted_super_restore", (24605, 24603, 24601, 24598),
-      effect="blighted_super_restore", gate="wilderness"),
+      _SUPER_RESTORE, gate="wilderness"),
 )

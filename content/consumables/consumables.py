@@ -7,7 +7,9 @@ import math
 import random
 from functools import partial
 
+from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK, WEARPOS_RING
 from api.config import refs
+from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES
 from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound
@@ -47,7 +49,8 @@ VARBIT_STAMINA = refs.varbits.stamina_active
 STAMINA_DURATION = 200
 
 HOLY_WRENCH = 6714
-RING_OF_THE_GODS_I = 13202
+PRAYER_RESTORE_CAPES = (*PRAYER_CAPES, MAX_CAPE, MAX_CAPE_WORN)
+IMBUED_RINGS_OF_THE_GODS = (13202, 25252, 26764)
 
 POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
@@ -92,17 +95,16 @@ def _gate_ok(session, gate):
     return True
 
 
-def _carrying(session, *obj_ids):
-    wanted = set(obj_ids)
-    for inv_id in (None, INV_WORN):
-        inv = _get_inv(session) if inv_id is None \
-            else get_inv(session, INV_WORN)
-        if inv is None:
-            continue
-        for entry in inv:
-            if entry is not None and entry[0] in wanted:
-                return True
-    return False
+def _has_prayer_restore_bonus(session):
+    worn = get_inv(session, INV_WORN)
+    cape = worn[WEARPOS_BACK]
+    ring = worn[WEARPOS_RING]
+    if cape and cape[0] in PRAYER_RESTORE_CAPES:
+        return True
+    if ring and ring[0] in IMBUED_RINGS_OF_THE_GODS:
+        return True
+    return any(item and (item[0] == HOLY_WRENCH or item[0] in PRAYER_RESTORE_CAPES)
+               for item in _get_inv(session))
 
 
 def _apply_boosts(session, boosts):
@@ -112,19 +114,15 @@ def _apply_boosts(session, boosts):
             continue
         current = current_level(session, stat)
         base = session.max_hp if stat == STAT_HITPOINTS else base_level(session.stats, stat)
-        if kind == "restore":
-            if current >= base:
+        if kind in ("restore", "prayer_restore"):
+            cap = base + int(base * limits[0]) if limits else base
+            if current >= cap:
                 continue
-            if stat == STAT_PRAYER and _carrying(session, HOLY_WRENCH, RING_OF_THE_GODS_I):
+            if kind == "prayer_restore" and _has_prayer_restore_bonus(session):
                 percent += 0.02
-            set_current_level(session, stat, min(base, current + amount + base * percent))
+            set_current_level(session, stat, min(cap, current + amount + int(base * percent)))
         elif kind == "debuff":
             set_current_level(session, stat, current - amount - math.floor(current * percent))
-        elif kind == "capped":
-            cap_percent, cap_amount = limits
-            delta = amount + int(base * percent) * (1 if amount >= 0 else -1)
-            cap = cap_amount + int(base * cap_percent) * (1 if cap_amount >= 0 else -1)
-            set_current_level(session, stat, min(current + delta, base + cap))
 
 
 def _angler_boost(base):
@@ -334,13 +332,6 @@ def _fx_toa_adrenaline(session, tick):
     session.adrenaline_until = tick + 250
 
 
-def _fx_blighted_super_restore(session, tick):
-    amount = int(8 + current_level(session, PRAY) * 0.27)
-    _apply_boosts(session, tuple(
-        ("restore", s, 0.25, amount)
-        for s in range(23) if s != HP))
-
-
 EFFECTS = {
     "yum": _fx_yum,
     "yuck": _fx_yuck,
@@ -375,7 +366,6 @@ EFFECTS = {
     "toa_salt": _fx_toa_salt,
     "toa_scarab": _fx_toa_scarab,
     "toa_adrenaline": _fx_toa_adrenaline,
-    "blighted_super_restore": _fx_blighted_super_restore,
 }
 
 

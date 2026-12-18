@@ -4,7 +4,7 @@ from functools import partial
 
 from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
-from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, WORN_FORMS
+from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES, WORN_FORMS
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
@@ -25,7 +25,7 @@ CAPES = {
     "strength":     (9750, 9751),
     "defence":      (9753, 9754),
     "ranged":       (9756, 9757),
-    "prayer":       (9759, 9760),
+    "prayer":       PRAYER_CAPES,
     "magic":        (9762, 9763),
     "runecraft":    (9765, 9766),
     "hitpoints":    (9768, 9769),
