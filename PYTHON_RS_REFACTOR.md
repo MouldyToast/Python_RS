@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the Teleport to house tablet (8013) in Magic.**
+**Start with the Construction and Max cape portal menus in SkillcapePlugin.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,33 +23,38 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · House tablets
+## Active batch · Cape teleport options
 
-**First change** · Route `poh_tablet_teleporttohouse` (8013) through
-[MagicPlugin._register_tablets and _break_tablet](content/skills/magic/magic.py).
-Reproduce with `enable_houses`, `enable_held_input` and `tablet_player(8013)`
-in [Magic discovery](tests/test_magic_content_discovery.py). Load a saved
-Yanille house. Inventory 149:0, slot 3, button ops 2–4 currently return
-"Nothing interesting happens." The tablet is absent from
-[TELEPORT_TABLETS](content/skills/magic/standard_defs.py).
+**First change** · Route the held Construction capes (9789, 9790) and
+Max cape (13280) through one set of named portal destinations in
+[SkillcapePlugin](content/items/skillcapes.py). Reproduce with
+[TeleportTests.send](tests/test_teleport.py) and `client_encoders.if_subop`
+on inventory 149:0, slot 2. Button 4, suboption 2 on either Construction
+cape does nothing. Button 3, suboption 11 on the Max cape starts a
+Rimmington teleport. Construction currently binds a plain button to a
+five-choice dialogue. Max duplicates those five portal entries.
 
-Check dump.obj and cache 2796. Param 608 points to `67_house_teleport`
-(8828). Held ops 1–3 are Break, Inside and Outside. Keep Group separate.
-Check the default against `poh_tele_toggle` (4744) and keep the explicit
-options independent of spellbook op ordering. The pin's
-`TabletTeleportScript.breakTablet` covers static tablets only. Compare
-its timing and clicked-slot payment. Do not pass the house spell's
-unset coordinates to `land_teleport`.
+Check dump.obj, cache 2796 and both clients' actual suboption numbering.
+Home occupies Construction suboption 1 and Max suboption 10. The nine
+named portals follow at 2–10 and 11–19. Compare the pin's
+`SkillcapeTeleportTable.housePortal`, `SkillcapeTeleportScript.teleport`
+and `ItemTeleportCaster.cast`. Do not copy zero-based indexes into the
+one-based input path. Verify coordinates, skill requirements and the
+plain-button caller before changing working destinations or dialogue
+behaviour. Keep portal travel independent of house ownership.
 
-Reuse [ConstructionPlugin.resolve_house_teleport](content/skills/construction/construction.py)
-for eligibility and entry or exit. Keep one arrival check in Magic for
-spells and tablets. Preserve the two tablet stages, interruption handling,
-no Magic or rune requirement, no XP and the exact outside tile. Verify
-both preferences and default building mode, re-entry, missing house,
-unavailable instancing, replaced stack, repeated input, denial at payment
-or landing, death, logout and JSON recovery. Check region cleanup and
-ordinary tablet regressions. Then check the other actual house-entry
-callers against the same ownership and exit rules.
+Reuse `_cape_teleport` and [standard_teleport](engine/game/teleport.py).
+Check both capes, trimmed variants, invalid choices, changed slots,
+action delay, repeated input, denial at departure and landing, death,
+logout and other cape perks. Verify exiting an active house frees its
+region and saves the new destination.
+
+Then check personal Home and worn options. Construction button 6
+(Tele to POH) returns "Nothing interesting happens." Both held Home
+suboptions are silent. The pin only lists named portals. Verify Home
+preference and access rules separately. Keep personal entry and exit
+with [ConstructionPlugin.resolve_house_teleport](content/skills/construction/construction.py)
+and preserve spell and tablet timing and payment.
 
 **Boat spells remain refusal-only.** Before enabling travel on 218:82
 or 218:83, verify when selection type 6 versus 7 applies, eligible docks

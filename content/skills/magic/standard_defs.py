@@ -30,6 +30,7 @@ TELEPORT_TABLETS = (
     "poh_tablet_varrockteleport", "poh_tablet_lumbridgeteleport",
     "poh_tablet_faladorteleport", "poh_tablet_camelotteleport",
     "poh_tablet_ardougneteleport", "poh_tablet_watchtowerteleport",
+    "poh_tablet_teleporttohouse",
     "poh_tablet_kourendteleport", "poh_tablet_fortisteleport",
 )
 

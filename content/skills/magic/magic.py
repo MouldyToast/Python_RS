@@ -404,6 +404,8 @@ class MagicPlugin(PluginScript):
             on_op_held_named(bus, 1, symbol, handler)
             if 2 in tablet.iops:
                 on_op_held_named(bus, 2, symbol, handler)
+            if tele is standard_defs.HOUSE:
+                on_op_held_named(bus, 3, symbol, handler)
 
         def diary_locked(session, **_):
             mes(session, "You must complete the medium, hard or elite tier of the Varrock achievement diary "
@@ -411,9 +413,16 @@ class MagicPlugin(PluginScript):
 
         on_op_held_named(bus, 3, "poh_tablet_varrockteleport", diary_locked)
 
-    def _break_tablet(self, session, slot, obj_id, tele, **_):
+    def _break_tablet(self, session, slot, obj_id, tele, op):
         if session.varps.get_varbit(refs.varbits.busy) or not can_teleport(session):
             return
+        if tele is standard_defs.HOUSE:
+            outside = op == 3 or (op == 1 and bool(session.varps.get_varbit(tele.alt_varbit)))
+            destination = self.server.resolve_house_teleport(session, outside=outside, source="tablet")
+            if destination is None:
+                return
+        else:
+            destination = tele.x, tele.z, tele.level
         stack = _get_inv(session)[slot]
         session.varps.set_varbit(refs.varbits.busy, 1)
         clear_route(session)
@@ -424,6 +433,7 @@ class MagicPlugin(PluginScript):
         def absorb(player):
             inv = _get_inv(player)
             if (not can_teleport(player) or inv[slot] is not stack
+                    or (callable(destination) and not destination(player, check_only=True))
                     or not inv_remove(inv, obj_id, slot=slot)):
                 finish(player)
                 return
@@ -431,16 +441,14 @@ class MagicPlugin(PluginScript):
             _send_player_spotanim(player, TABLET_ABSORB_SPOT)
             _play_player_anim(player, player.combat, TABLET_ABSORB_ANIM, prio=0)
             delay(player, TABLET_STAGE_TICKS)
-            queue_action(player, TABLET_STAGE_TICKS, partial(finish, destination=tele))
+            queue_action(player, TABLET_STAGE_TICKS, partial(finish, paid=True))
 
-        def finish(player, *, destination=None):
+        def finish(player, *, paid=False):
             player.varps.set_varbit(refs.varbits.busy, 0)
             if not player.logged_in or player.combat.dying_ticks >= 0:
                 return
-            if destination is not None:
-                if not land_teleport(player, destination.x, destination.z, destination.level,
-                                     map_loader=self.server.map_loader, radius=1):
-                    _send_player_spotanim(player, -1)
+            if paid and not self._land_teleport(player, destination, radius=1):
+                _send_player_spotanim(player, -1)
             player.player_info_state.set_sequence(-1)
 
         delay(session, TABLET_STAGE_TICKS)
@@ -452,7 +460,7 @@ class MagicPlugin(PluginScript):
         if not tele.allows_op(session, op) or not self._can_cast(session):
             return
         if tele is standard_defs.HOUSE:
-            destination = self.server.resolve_house_teleport(session, outside=op == 2)
+            destination = self.server.resolve_house_teleport(session, outside=op == 2, source="spell")
         else:
             destination = tele.alt if op == 2 else (tele.x, tele.z, tele.level)
         if destination is None or not can_teleport(session):
@@ -472,6 +480,11 @@ class MagicPlugin(PluginScript):
             return
         self._launch_teleport(session, destination, fx, radius=tele.landing_radius, cast_xp=spell.cast_xp)
 
+    def _land_teleport(self, player, destination, *, radius):
+        if callable(destination):
+            return can_teleport(player) and destination(player)
+        return land_teleport(player, *destination, map_loader=self.server.map_loader, radius=radius)
+
     def _launch_teleport(self, session, destination, fx, *, radius=0, cast_xp=0):
         self._interrupt_for_cast(session)
         session.combat.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
@@ -480,10 +493,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
-            if callable(destination):
-                if not can_teleport(player) or not destination(player):
-                    return
-            elif not land_teleport(player, *destination, map_loader=self.server.map_loader, radius=radius):
+            if not self._land_teleport(player, destination, radius=radius):
                 return
             if fx.end_anim is None:
                 player.player_info_state.set_sequence(-1)

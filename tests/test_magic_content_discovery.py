@@ -1211,12 +1211,41 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.server.combat_system.equip_ctx.equipment = self.equipment
         load_plugins("api.inv_plugin", self.bus, self.server)
 
-    def tablet_player(self, tablet=8007):
+    def tablet_player(self, tablet=8007, *, inside=True):
         player = self.arceuus_buff_player()
         player.stats[STAT_MAGIC] = [1, 0]
         player.combat.action_delay = 500
-        _get_inv(player)[2:4] = [(tablet, 1), (tablet, 5)]
+        if tablet == 8013:
+            player.varps.store.defs.update(self.dumps.varbit_defs)
+            self.load_house(player, inside)
+        _get_inv(player)[:4] = [None, None, (tablet, 1), (tablet, 5)]
         return player
+
+    def check_tablet_stages(self, player, tablet, op):
+        inv = _get_inv(player)
+        start = player.cur_x, player.cur_z, player.cur_level
+        click = client_encoders.if_buttonx(149 << 16, op, 3, tablet)
+        self.send_input(player, *click)
+        self.assertEqual(player.player_info_state.pending_seq, (4069, 16))
+        self.assertEqual(player.varps.get_varbit(12393), 1)
+        for tick in range(1, 5):
+            self.send_input(player, *click)
+            self.send_input(player, *client_encoders.if_buttond(149 << 16, 3, 4, tablet, -1))
+            self.tick(player)
+            self.assertEqual(inv[2:5], [(tablet, 1), (tablet, 5 if tick == 1 else 4), None])
+            self.assertEqual(is_delayed(player), tick < 4)
+            self.assertEqual(player.varps.get_varbit(12393), int(tick < 4))
+            if tick < 4:
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), start)
+                self.assertIsNone(getattr(player, "poh_active", None))
+            if tick == 2:
+                self.assertEqual(player.player_info_state.pending_seq, (4071, 0))
+        self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+        self.assertEqual(player.combat.action_delay, 500)
+        self.assertEqual(player.stats[STAT_MAGIC], [1, 0])
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(packets.count(effect_codecs.synth_sound(965, 1, 15)), 1)
+        self.assertEqual(packets.count(effect_codecs.player_spot(1, 678, 0, 0, 0)), 1)
 
     def test_tablets_pay_from_the_clicked_stack_on_tick_two_and_land_on_tick_four(self):
         self.enable_held_input()
@@ -1229,31 +1258,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             for op in (2, 3) if tablet in (8007, 8010, 8012) else (2,):
                 with self.subTest(tablet=tablet, op=op):
                     player = self.tablet_player(tablet)
-                    inv = _get_inv(player)
-                    start = player.cur_x, player.cur_z
-                    click = client_encoders.if_buttonx(149 << 16, op, 3, tablet)
-                    self.send_input(player, *click)
-                    self.assertEqual(player.player_info_state.pending_seq, (4069, 16))
-                    self.assertEqual(player.varps.get_varbit(12393), 1)
-                    for tick in range(1, 5):
-                        self.send_input(player, *click)
-                        self.send_input(player, *client_encoders.if_buttond(149 << 16, 3, 4, tablet, -1))
-                        self.tick(player)
-                        self.assertEqual(inv[2:5], [(tablet, 1), (tablet, 5 if tick == 1 else 4), None])
-                        self.assertEqual(is_delayed(player), tick < 4)
-                        self.assertEqual(player.varps.get_varbit(12393), int(tick < 4))
-                        if tick < 4:
-                            self.assertEqual((player.cur_x, player.cur_z), start)
-                        if tick == 2:
-                            self.assertEqual(player.player_info_state.pending_seq, (4071, 0))
+                    self.check_tablet_stages(player, tablet, op)
                     self.assertLessEqual(max(abs(player.cur_x - x), abs(player.cur_z - z)), 1)
                     self.assertEqual(player.cur_level, level)
-                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
-                    self.assertEqual(player.combat.action_delay, 500)
-                    self.assertEqual(player.stats[STAT_MAGIC], [1, 0])
-                    packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
-                    self.assertEqual(packets.count(effect_codecs.synth_sound(965, 1, 15)), 1)
-                    self.assertEqual(packets.count(effect_codecs.player_spot(1, 678, 0, 0, 0)), 1)
 
     def test_tablet_uses_the_only_reachable_square_and_consumes_the_last_item(self):
         self.enable_held_input()
@@ -1270,26 +1277,31 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_tablet_logout_preserves_payment_and_clears_busy_on_login(self):
         self.enable_held_input()
-        for tick in (1, 3):
-            with self.subTest(tick=tick):
-                player = self.tablet_player()
+        self.enable_houses()
+        for tablet, tick in product((8007, 8013), (1, 3, 4)):
+            with self.subTest(tablet=tablet, tick=tick):
+                player = self.tablet_player(tablet)
                 player.varps.set_varp(3077, 7)
-                self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, 8007))
+                self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, tablet))
                 for _ in range(tick):
                     self.tick(player)
-                repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
-                logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+                logout = PlayerLogoutProcess(self.server._players, Mock(), self.saver, self.bus)
                 logout.queue_logout(player)
                 logout.process()
                 restored = self.arceuus_buff_player()
-                loader = AccountLoader(repo)
-                saved = repo.load(player.username)
-                loader.apply_entity(restored, saved)
-                loader.apply_varps(restored, saved)
+                restored.varps.store.defs.update(self.dumps.varbit_defs)
+                saved = self.repo.load(player.username)
+                self.loader.apply_entity(restored, saved)
+                self.loader.apply_varps(restored, saved)
                 self.bus.publish_unbound("session_engine_login", session=restored)
                 self.assertEqual(restored.varps.get_varp(3077), 7)
-                self.assertEqual(_get_inv(restored)[3], (8007, 5 if tick == 1 else 4))
+                self.assertEqual(_get_inv(restored)[3], (tablet, 5 if tick == 1 else 4))
                 self.assertFalse(is_delayed(restored))
+                self.assertEqual(self.regions.region_count, 0)
+                if tablet == 8013:
+                    self.assertEqual(restored.poh_house.location, "YANILLE")
+                    expected = (2543, 3096, 0) if tick == 4 else (3222, 3218, 0)
+                    self.assertEqual((restored.cur_x, restored.cur_z, restored.cur_level), expected)
 
     def test_tablet_denial_and_varrock_diary_refusal_leave_the_stack_alone(self):
         self.enable_held_input()
@@ -1306,21 +1318,22 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_tablet_cancellation_cannot_charge_another_stack_or_land_later(self):
         self.enable_held_input()
-        for tick in (1, 3):
+        self.enable_houses()
+        for tablet, tick in product((8007, 8013), (1, 3)):
             for cause in ("denial", "death", "logout", "moved", "replaced"):
                 if tick == 3 and cause in ("moved", "replaced"):
                     continue
-                with self.subTest(tick=tick, cause=cause):
-                    player = self.tablet_player()
+                with self.subTest(tablet=tablet, tick=tick, cause=cause):
+                    player = self.tablet_player(tablet)
                     inv = _get_inv(player)
                     start = player.cur_x, player.cur_z
-                    self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, 8007))
+                    self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, tablet))
                     for _ in range(tick):
                         self.tick(player)
                     if cause == "moved":
                         inv[4], inv[3] = inv[3], None
                     elif cause == "replaced":
-                        inv[3] = (8007, 2)
+                        inv[3] = (tablet, 2)
                     elif cause == "death":
                         apply_typeless_hit(player, player.hp)
                         player.player_info_state.set_sequence(836)
@@ -1342,6 +1355,84 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         self.tick(player)
                     self.assertEqual(list(inv), snapshot)
                     self.assertEqual((player.cur_x, player.cur_z), start)
+                    self.assertEqual(self.regions.region_count, 0)
+
+    def test_house_tablet_break_uses_preference_and_explicit_options_override_it(self):
+        self.enable_held_input()
+        self.enable_houses()
+        for inside, build, op in product((False, True), (False, True), (2, 3, 4)):
+            with self.subTest(inside=inside, build=build, op=op):
+                player = self.tablet_player(8013, inside=inside)
+                player.varps.set_varbit(14670, int(build))
+                self.check_tablet_stages(player, 8013, op)
+                self.assertEqual(player.varps.get_varbit(4744), int(not inside))
+                if op == 3 or (op == 2 and inside):
+                    active = player.poh_active
+                    self.assertEqual(active.house.build_mode, build)
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
+                                     (active.region.base_x + 18, active.region.base_z + 20, 1))
+                    self.bus.publish("loc_op1", 4525, session=player, info={"id": 4525})
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+                self.assertEqual(self.regions.region_count, 0)
+
+    def test_house_tablet_reentry_then_outside_releases_each_region(self):
+        self.enable_held_input()
+        self.enable_houses()
+        player = self.tablet_player(8013)
+        self.bus.publish("loc_op3", 15482, session=player, info={"id": 15482})
+        for op in (3, 4):
+            old = player.poh_active.region
+            with patch.object(instance_region, "MAX_ROWS", 0):
+                self.send_input(player, *client_encoders.if_buttonx(149 << 16, op, 3, 8013))
+                for _ in range(4):
+                    self.tick(player)
+            self.assertFalse(self.regions.is_active(old))
+            self.assertEqual(self.regions.region_count, int(op == 3))
+        self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+        self.assertEqual(_get_inv(player)[3], (8013, 3))
+
+    def test_house_tablet_checks_ownership_and_capacity_before_break_payment_and_landing(self):
+        self.enable_held_input()
+        self.enable_houses()
+        for reason, tick in product(("missing", "full"), (0, 1, 3)):
+            with self.subTest(reason=reason, tick=tick):
+                player = self.tablet_player(8013)
+                click = client_encoders.if_buttonx(149 << 16, 2, 3, 8013)
+                if tick:
+                    self.send_input(player, *click)
+                    for _ in range(tick):
+                        self.tick(player)
+                if reason == "missing":
+                    player.poh_house = None
+                rows = 0 if reason == "full" else instance_region.MAX_ROWS
+                with patch.object(instance_region, "MAX_ROWS", rows):
+                    if not tick:
+                        self.send_input(player, *click)
+                        self.assertIsNone(player.player_info_state.pending_seq)
+                        message = b"use this tablet" if reason == "missing" else b"Instancing is not available"
+                        packets = player.packet_writer.send_raw.call_args_list
+                        self.assertTrue(any(message in call.args[1] for call in packets))
+                    for _ in range(5):
+                        self.tick(player)
+                self.assertEqual(_get_inv(player)[3], (8013, 4 if tick == 3 else 5))
+                self.assertEqual(player.varps.get_varbit(12393), 0)
+                self.assertEqual((player.cur_x, player.cur_z), (3222, 3218))
+                self.assertEqual(self.regions.region_count, 0)
+                if reason == "missing":
+                    self.assertIsNone(player.poh_house)
+
+    def test_house_tablet_group_does_not_break_and_outside_needs_no_instance(self):
+        self.enable_held_input()
+        self.enable_houses()
+        player = self.tablet_player(8013)
+        self.send_input(player, *client_encoders.if_buttonx(149 << 16, 6, 3, 8013))
+        self.assertFalse(is_delayed(player))
+        with patch.object(instance_region, "_manager", None):
+            self.send_input(player, *client_encoders.if_buttonx(149 << 16, 4, 3, 8013))
+            for _ in range(4):
+                self.tick(player)
+        self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+        self.assertEqual(_get_inv(player)[3], (8013, 4))
 
     def enable_houses(self):
         self.enterContext(patch.dict(COMMANDS))
@@ -1355,16 +1446,19 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.saver = AccountSavingService(self.repo, self.server.persistence_registry)
         self.loader = AccountLoader(self.repo, persistence_registry=self.server.persistence_registry)
 
+    def load_house(self, player, inside):
+        saved = {"construction": {"location": "YANILLE", "tele_inside": inside, "build_mode": False},
+                 "varps": {1047: (int(inside) << 23) | 7}}
+        self.loader.apply_entity(player, saved)
+        self.loader.apply_varps(player, saved)
+        self.assertEqual(player.varps.get_varp(1047), (int(not inside) << 23) | 7)
+
     def house_player(self, *, owned=True, inside=True):
         player = self.mark_player(level=40)
         player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
         player.ui.open_overlay(116, 161, 87)
         if owned:
-            saved = {"construction": {"location": "YANILLE", "tele_inside": inside, "build_mode": False},
-                     "varps": {1047: (int(inside) << 23) | 7}}
-            self.loader.apply_entity(player, saved)
-            self.loader.apply_varps(player, saved)
-            self.assertEqual(player.varps.get_varp(1047), (int(not inside) << 23) | 7)
+            self.load_house(player, inside)
         player.varps.flush_changed()
         _get_inv(player)[:4] = [(563, 1), (556, 1), (557, 1), None]
         return player

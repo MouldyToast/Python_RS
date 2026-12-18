@@ -427,28 +427,28 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             return None
         return manager
 
-    def resolve_house_teleport(self, session, *, outside):
+    def resolve_house_teleport(self, session, *, outside, source):
         house = getattr(session, "poh_house", None)
         if house is None:
             if outside:
                 mes(session, "You need to purchase a house before you can teleport outside it.")
             else:
-                mes(session, "You need to purchase a house before you can use this spell.")
-            return None
-        if not outside and self._entry_manager(session) is None:
+                mes(session, f"You need to purchase a house before you can use this {source}.")
             return None
 
         build_mode = bool(session.varps.get_varbit(refs.varbits.poh_teleport_building_mode))
 
-        def land(player):
+        def land(player, *, check_only=False):
             if getattr(player, "poh_house", None) is not house:
                 return False
+            if check_only:
+                return outside or self._entry_manager(player) is not None
             if outside:
                 self.leave_house(player, outside=True)
                 return True
             return self.enter_house(player, build_mode)
 
-        return land
+        return land if land(session, check_only=True) else None
 
     def enter_house(self, session, build_mode=None, spawn=None):
         mgr = self._entry_manager(session)
