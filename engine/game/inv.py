@@ -32,6 +32,9 @@ __all__ = [
     "_stackable_ids",
     "get_inv",
     "inv_add",
+    "inv_add_all",
+    "inv_plan_add",
+    "inv_slots_missing",
     "inv_count",
     "inv_has",
     "inv_has_space",
@@ -127,27 +130,6 @@ def verify_inv_sizes(server):
 
 
 class Inv:
-    """One inventory container.  [rsmod: game/inv/Inventory.kt]
-
-    rsmod's Inventory carries `type: UnpackedInvType`, so size, stack
-    rule and scope travel with the container instead of being known at
-    every call site.  Same here.
-
-      slots    -- [(obj_id, count) | None] * size
-      modified -- slot indices changed since the last transmit
-                  (rsmod Inventory.modifiedSlots BitSet).  Written by
-                  __setitem__; nothing reads it yet.
-      stack    -- "normal" | "always" | "never"   (InvStackType).
-                  The bank is "always": every obj stacks there
-                  regardless of its own stackable flag.
-      scope    -- "perm" | "temp" | "shared"      (InvScope).  Only
-                  "perm" containers are saved.
-
-    The dunder surface exists so the ~150 existing
-    `session.worn[...]` / `session.debug_inv[...]` sites keep working
-    against a container object instead of a list.
-    """
-
     __slots__ = ("inv_id", "size", "stack", "scope", "slots", "modified")
 
     def __init__(self, inv_id, size, stack="normal", scope="perm"):
@@ -157,8 +139,6 @@ class Inv:
         self.scope = scope
         self.slots = [None] * size
         self.modified = set()
-
-    # ── list-compatible surface ─────────────────────────────────────
 
     def __len__(self):
         return self.size
@@ -219,9 +199,16 @@ class Inv:
                 self.slots[i] = None
                 self.modified.add(i)
 
+    def copy(self):
+        planned = Inv(self.inv_id, self.size, stack=self.stack, scope="temp")
+        planned.slots = self.slots.copy()
+        return planned
+
+    def apply(self, planned):
+        for slot in planned.modified:
+            self[slot] = planned[slot]
+
     def clear_modified(self):
-        """[rsmod Inventory.clearModifiedSlots] — called after a
-        transmit.  No caller yet; see the patch header."""
         self.modified.clear()
 
 
@@ -255,25 +242,6 @@ _STACKABLE = None   # obj ids that occupy ONE slot regardless of count
 
 
 def _stackable_ids(server):
-    """Lazily build the set of obj ids that merge into a single
-    inventory slot.
-
-    rsmod UnpackedObjType.isStackable:
-        (stackable || certtemplate > 0) && objvar.isEmpty()
-
-    The certtemplate half is the part the cache never spells out. A
-    noted item carries NO stackable opcode — obj 1520 `cert_willow_logs`
-    is literally just `certlink` + `certtemplate`. The client stacks it
-    because ItemComposition.toNote() copies the note template (obj 799)
-    over the type and forces isStackable = 1. 4,642 obj ids in rev 239
-    are notes and NOT ONE of them sets opcode 11 / `stackable=yes`, so
-    testing that flag alone gives every note its own slot.
-
-    Primary source is server.obj_types — the binary decode_all_objs()
-    registry built at startup, which carries `stackable` (opcode 11)
-    and `certtemplate` (opcode 98) directly. The dump.obj text parse
-    stays as the fallback for a server booted without a decoded cache;
-    it applies the same two-part rule."""
     global _STACKABLE
     if _STACKABLE is not None:
         return _STACKABLE
@@ -310,64 +278,78 @@ def _stackable_ids(server):
     return _STACKABLE
 
 
-# ───────────────────────────────────────────────────────────────
-# Container operations  [rsmod: api/invtx (subset)]
-#
-# Every one takes the container explicitly, as rsmod's
-# Player.invAdd(inv, type, count) does. Content code calls these
-# instead of touching inv.slots.
-#
-# `server` is required only where stackability matters
-# (_stackable_ids needs dumps_loader); containers carry no server ref.
-# `session` is required only by inv_send, which needs somewhere to
-# write the packet.
-#
-# NOT IMPLEMENTED: stack == "never" (rsmod InvStackType.Never). No
-# container uses it, and what it should mean for an obj that is itself
-# stackable is a decision rather than a derivation. Anything that sets
-# it today will silently get "normal" behaviour.
-# ───────────────────────────────────────────────────────────────
+MAX_STACK_SIZE = 0x7FFFFFFF
+
+
+def _stack_slot(inv, obj_id, limit):
+    for slot in range(limit):
+        item = inv[slot]
+        if item and item[0] == obj_id and not item_meta(item):
+            return slot
+    return None
+
+
+def _stacks(inv, server, obj_id):
+    return inv.stack == "always" or obj_id in _stackable_ids(server)
+
 
 def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
-    """Add item(s) to a container. Stackables merge into an existing
-    stack (or claim one free slot); non-stackables take one slot each.
-    Returns the number actually added (0 if full).
-    slot_limit bounds the usable prefix of a fixed-size inventory.
-    Does NOT send — call inv_send() after a batch of changes.
-
-    A container with stack == "always" merges everything regardless of
-    the obj's own flag — rsmod InvEdits.kt gives the bank
-    InvStackType.Always, and Inventory.count() reads
-    `singleStack = type.stack == Always || objType.isStackable`.
-    Inert until INV_STACK has an entry."""
     limit = inv.size if slot_limit is None else min(inv.size, slot_limit)
-    if limit <= 0:
+    if count <= 0 or limit <= 0 or (meta and count != 1):
         return 0
-    if meta:
-        free = inv.first_free(limit)
-        if free is None or count != 1:
+    if not meta and _stacks(inv, server, obj_id):
+        slot = _stack_slot(inv, obj_id, limit)
+        if slot is not None:
+            count = min(count, MAX_STACK_SIZE - inv[slot][1])
+            if count <= 0:
+                return 0
+            inv[slot] = (obj_id, inv[slot][1] + count)
+            return count
+        slot = inv.first_free(limit)
+        if slot is None:
             return 0
-        inv[free] = item_stack(obj_id, count, meta)
-        return count
-    if inv.stack == "always" or obj_id in _stackable_ids(server):
-        for i in range(limit):
-            slot = inv[i]
-            if slot is not None and slot[0] == obj_id and not item_meta(slot):
-                inv[i] = (obj_id, slot[1] + count)
-                return count
-        free = inv.first_free(limit)
-        if free is None:
-            return 0
-        inv[free] = (obj_id, count)
+        count = min(count, MAX_STACK_SIZE)
+        inv[slot] = (obj_id, count)
         return count
     placed = 0
-    for _ in range(count):
-        free = inv.first_free(limit)
-        if free is None:
-            break
-        inv[free] = (obj_id, 1)
-        placed += 1
+    for slot in range(limit):
+        if inv[slot] is None:
+            inv[slot] = item_stack(obj_id, 1, meta)
+            placed += 1
+            if placed == count:
+                break
     return placed
+
+
+def inv_slots_missing(inv, server, items):
+    needed = 0
+    stacks = set()
+    for item in items:
+        obj_id, count = item
+        if item_meta(item) or not _stacks(inv, server, obj_id):
+            needed += count
+        elif obj_id not in stacks:
+            stacks.add(obj_id)
+            if _stack_slot(inv, obj_id, inv.size) is None:
+                needed += 1
+    return max(0, needed - inv.free_space())
+
+
+def inv_plan_add(inv, server, items):
+    planned = inv.copy()
+    for item in items:
+        obj_id, count = item
+        if count <= 0 or inv_add(planned, server, obj_id, count, meta=item_meta(item)) != count:
+            return None
+    return planned
+
+
+def inv_add_all(inv, server, items):
+    planned = inv_plan_add(inv, server, items)
+    if planned is None:
+        return False
+    inv.apply(planned)
+    return True
 
 
 def inv_remove(inv, obj_id, count=1, *, slot=None):
@@ -401,15 +383,7 @@ def inv_has(inv, obj_id, count=1):
 
 
 def inv_has_space(inv, server, obj_id, count=1):
-    """True if inv_add(inv, server, obj_id, count) would fully fit:
-    stackables need an existing stack OR one free slot; non-stackables
-    need `count` free slots. Mirrors inv_add's always-stack rule."""
-    free = inv.free_space()
-    if inv.stack == "always" or obj_id in _stackable_ids(server):
-        if any(slot is not None and slot[0] == obj_id for slot in inv):
-            return True
-        return free >= 1
-    return free >= count
+    return inv_plan_add(inv, server, [(obj_id, count)]) is not None
 
 
 def _transmitted(session):
@@ -423,21 +397,6 @@ def _transmitted(session):
 
 
 def inv_send(session, inv, force_full=False, other=False):
-    """Send a container: full on the first transmit, changed slots
-    after.  [rsmod Player.startInvTransmit / Inventory.modifiedSlots]
-
-    Driven by Inv.modified.  Nothing outside this module writes
-    Inv.slots, and all three writes here mark, so the record is
-    complete.
-
-    An empty modified set on an already-transmitted container sends
-    FULL, not nothing.  bank.py's four 'rsmod resendSlot — resync'
-    sites (1314, 1590, 2259, 2395) reject a client action WITHOUT
-    mutating anything — their job is to overwrite what the client drew
-    speculatively, and a partial carrying zero slots would leave it
-    wrong with nothing logged anywhere.  The DEBUG line names any hot
-    path worth converting to an explicit slot mark later.
-    """
     from api.player_output.output import _send_inv, _send_inv_partial
     sent = _transmitted(session)
     slots = sorted(inv.modified)

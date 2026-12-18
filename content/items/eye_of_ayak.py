@@ -12,10 +12,10 @@ from api.script.script_dsl import (
 )
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import ProjAnimType
@@ -175,7 +175,7 @@ class EyeOfAyak(PoweredStaff):
             if option != 1 or owned_slot is None:
                 return
             refunds = [(obj, count * quantity) for obj, quantity in RECIPES[material]]
-            if not refund_resources(inv, self.server, refunds):
+            if not inv_add_all(inv, self.server, refunds):
                 mes(session, "You don't have enough inventory space to uncharge the Eye of Ayak.")
                 return
             inv[owned_slot] = self.with_charges(item, 0)
@@ -193,7 +193,7 @@ class EyeOfAyak(PoweredStaff):
             if option != 1 or owned_slot is None:
                 return
             inv[owned_slot] = None
-            if not refund_resources(inv, self.server, [(DEMON_TEAR, DISMANTLE_TEARS)]):
+            if not inv_add_all(inv, self.server, [(DEMON_TEAR, DISMANTLE_TEARS)]):
                 inv[owned_slot] = item
                 mes(session, "You don't have enough inventory space to do that.")
                 return

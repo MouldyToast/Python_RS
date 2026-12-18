@@ -12,9 +12,9 @@ from api.player_output.output import _flush_varps, _send, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_logout
 from api.stats.stats import STAT_MAGIC, base_level
-from content.items.powered_staff import PRESET_TEXT, PoweredStaff, refund_resources, restricted
+from content.items.powered_staff import PRESET_TEXT, PoweredStaff, restricted
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
@@ -225,7 +225,7 @@ class AccursedSceptre(PoweredStaff):
     def uncharge_now(self, session, inv, slot, item):
         paid = (item_meta(item) or {}).get(DEPOSIT_META) is True
         returned = charges(item) + (ACTIVATION_ETHER if paid else 0)
-        if returned and not refund_resources(inv, self.server, [(ETHER, returned)]):
+        if returned and not inv_add_all(inv, self.server, [(ETHER, returned)]):
             mes(session, "You don't have enough inventory space to uncharge your sceptre.")
             return
         changes = {CHARGES_KEY: None, DEPOSIT_META: None}
@@ -271,7 +271,7 @@ class AccursedSceptre(PoweredStaff):
 
     def dismantle_thammarons_now(self, session, inv, slot, item):
         inv[slot] = None
-        if not refund_resources(inv, self.server, [(ETHER, DISMANTLE_ETHER)]):
+        if not inv_add_all(inv, self.server, [(ETHER, DISMANTLE_ETHER)]):
             inv[slot] = item
             mes(session, "You don't have enough inventory space to dismantle your sceptre.")
             return

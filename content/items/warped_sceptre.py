@@ -12,10 +12,10 @@ from api.script.script_dsl import (
 )
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, refunds_fit, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_plan_add, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
 from net.interface_output import trigger_on_dialog_abort
 
@@ -136,7 +136,7 @@ class WarpedSceptre(PoweredStaff):
         if amount <= 0:
             return
         refunds = [(obj_id, amount * quantity) for obj_id, quantity in RUNES]
-        if not refunds_fit(inv, refunds):
+        if inv_plan_add(inv, self.server, refunds) is None:
             self.refund_space_message(session)
             return
 
@@ -145,7 +145,7 @@ class WarpedSceptre(PoweredStaff):
             owned_slot = self.find_staff(inv, staff)
             if option != 1 or owned_slot is None:
                 return
-            if not refund_resources(inv, self.server, refunds):
+            if not inv_add_all(inv, self.server, refunds):
                 self.refund_space_message(session)
                 return
             updated = self.with_charges(staff, 0)

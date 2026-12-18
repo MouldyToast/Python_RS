@@ -6,7 +6,7 @@ from api.player_output.output import _msg
 from api.player_output.ui_api import count_dialog
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 
 UNCHARGED = 28919
@@ -121,10 +121,7 @@ class TonalzticsOfRalosPlugin(PluginScript):
         def confirm(choice):
             if choice != 1 or inv[slot] is not item:
                 return
-            stack = next((entry for entry in inv if entry and entry[0] == SPLINTERS and not item_meta(entry)), None)
-            if ((stack is not None and stack[1] + amount > 0x7fffffff)
-                    or (stack is None and not inv.has_free_space())
-                    or inv_add(inv, self.server, SPLINTERS, amount) != amount):
+            if not inv_add_all(inv, self.server, [(SPLINTERS, amount)]):
                 _msg(session, "You don't have enough inventory space to uncharge your Tonalztics of Ralos.")
                 return
             inv[slot] = with_charges(item, 0)

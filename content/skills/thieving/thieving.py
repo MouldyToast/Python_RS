@@ -13,7 +13,7 @@ from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_THIEVING
-from engine.game.inv import (_get_inv, inv_add, inv_count,
+from engine.game.inv import (_get_inv, inv_add, inv_add_all, inv_count,
                              inv_has_space, inv_remove, inv_send)
 from engine.routefinder.line_validator import has_line_of_sight
 
@@ -163,18 +163,17 @@ class ThievingStallsPlugin(SkillPlugin):
                 interaction.keep_alive()
             return
 
-        # Payout tick. Archive order: xp, loot, guards, empty stall.
+        picked = self._roll_loot(entry)
+        if picked and not inv_add_all(inv, self.server, [picked]):
+            mes(session, self.FULL_MSG)
+            return
         stat_advance(session, self.STAT, kind.xp)
         from content.pets.pet import try_skilling_pet
         try_skilling_pet(session, self.server, self.STAT,
                          kind.name.replace("'", "") + "_stall")
-        picked = self._roll_loot(entry)
-        if picked is not None:
-            obj_id, amount = picked
-            if inv_add(inv, self.server, obj_id, amount) > 0:
-                mes(session, f"You steal "
-                             f"{self._obj_name(obj_id)}.")
-                inv_send(session, inv)
+        if picked:
+            mes(session, f"You steal {self._obj_name(picked[0])}.")
+            inv_send(session, inv)
         self._check_guards(session, st, tick)
         self._deplete(session, info, entry)
         # No keep_alive: the stall is now empty; the interaction ends.
@@ -436,15 +435,15 @@ class ThievingPickpocketPlugin(SkillPlugin):
 
     def _succeed(self, session, inv, rp, name):
         pocket = rp.pocket
+        rogue_find = self.rng.randint(1, ROGUE_FIND_DENOM) == 1
+        loot = self._roll_loot(rp, self._double_loot(session))
+        if not inv_add_all(inv, self.server, loot):
+            mes(session, self.FULL_MSG.format(name=name))
+            return
         mes(session, f"You pick the {name}'s pocket.")
         stat_advance(session, self.STAT, pocket.xp)
-        if self.rng.randint(1, ROGUE_FIND_DENOM) == 1:
+        if rogue_find:
             self._rogue_find(session, inv)
-        double = self._double_loot(session)
-        for obj_id, amount in self._roll_loot(rp, double):
-            if inv_add(inv, self.server, obj_id, amount) <= 0:
-                # TODO(thieving-overflow): archive drops to the floor.
-                break
         inv_send(session, inv)
         if ((rp.pouch_id is not None
                 and inv_count(inv, rp.pouch_id)
@@ -548,7 +547,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
             return False
         if rp.loot[0][0] != rp.pouch_id:
             return False
-        return inv_count(inv, rp.pouch_id) > 0
+        return inv_has_space(inv, self.server, rp.pouch_id)
 
     # ── coin pouches (held ops) ─────────────────────────────────
 
@@ -569,17 +568,14 @@ class ThievingPickpocketPlugin(SkillPlugin):
         n = have if open_all else 1
         lo, hi = self._pouches[obj_id]
         coins = sum(self.rng.randint(lo, hi) for _ in range(n))
-        if n < have and not inv_has_space(inv, self.server,
-                                          self._coins_id):
+        planned = inv.copy()
+        inv_remove(planned, obj_id, n)
+        if inv_add(planned, self.server, self._coins_id, coins) != coins:
             mes(session, "You don't have enough inventory space to "
                          "do that.")
             return True
-        inv_remove(inv, obj_id, n)
-        if inv_add(inv, self.server, self._coins_id, coins) <= 0:
-            inv_add(inv, self.server, obj_id, n)    # restore
-            mes(session, "You don't have enough inventory space to "
-                         "do that.")
-        elif n > 1:
+        inv.apply(planned)
+        if n > 1:
             mes(session, f"You open {n} coin pouches and take out "
                          f"{coins} coins.")
         else:

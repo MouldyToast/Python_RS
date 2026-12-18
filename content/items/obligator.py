@@ -11,9 +11,9 @@ from api.npc.combat_npc_defs import _ensure_npc_hp, melee_defence_bonus
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_login
-from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, restricted, take_plain
+from content.items.powered_staff import PRESET_TEXT, plain_amount, restricted, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, inv_count, inv_send
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 
 
@@ -213,7 +213,7 @@ class ObligatorPlugin(PluginScript):
             return
         refunds = [(obj, left * amount // BATCH_CHARGES) for obj, amount in MATERIALS.items()
                    if left * amount >= BATCH_CHARGES]
-        if not refund_resources(inv, self.server, refunds):
+        if not inv_add_all(inv, self.server, refunds):
             mes(session, "Your inventory is too full to hold the shards and runes.")
             return
         inv[slot] = with_charges(inv[slot], 0)

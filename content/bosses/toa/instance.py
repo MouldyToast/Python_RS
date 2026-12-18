@@ -9,6 +9,7 @@ from api.config import refs
 from api.grand_exchange.ge_price_manager import get_guide_price
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
+from api.inv_plugin import inv_add_or_drop
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
 from api.player.worn.equipment_checks import held_item
@@ -2563,16 +2564,11 @@ class ToaInstanceScript(InstanceScript):
 
     def _give_locusts(self, player, state, room_key):
         count = toa_scaling.honey_locusts(room_key)
-        inv = _get_inv(player)
-        if inv_add(inv, self.server, toa_scaling.HONEY_LOCUST, count):
-            inv_send(player, inv)
-            return
-        tick = self._tick()
-        drop = self.server.ground_objs.spawn_and_send(
-            player, toa_scaling.HONEY_LOCUST, count, player.cur_x, player.cur_z, player.cur_level,
-            receiver=player.username, despawn_ticks=200, tick=tick)
-        state.locust_drops = [item for item in state.locust_drops if item.despawn_tick > tick]
-        state.locust_drops.append(drop)
+        drops = inv_add_or_drop(player, self.server, [(toa_scaling.HONEY_LOCUST, count)])
+        if drops:
+            tick = self._tick()
+            state.locust_drops = [item for item in state.locust_drops if item.despawn_tick > tick]
+            state.locust_drops.extend(drops)
 
     def _clear_locust_drops(self, state):
         for drop in state.locust_drops:

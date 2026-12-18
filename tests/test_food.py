@@ -11,6 +11,8 @@ from api.account.saver.account_saving_service import AccountSavingService
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.spec.effect import Poison
 from api.combat.combat import CombatSystem
+from api.inv_plugin import inv_add_or_drop, inv_grant
+from api.obj_charges.obj_charges import ObjChargeManager
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
 from api.combat.combat_commons.types import CombatState, IncomingHit
@@ -36,10 +38,13 @@ from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
 from content.combat.spec_attacks import try_spec_attack
 from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
+from content.items.tumekens_shadow import TumekensShadowChargingPlugin
+from content.skills.thieving.thieving import ThievingPickpocketPlugin
+from content.skills.hunter.hunter import HunterPlugin, _Trap
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_add, inv_has_space
 from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
@@ -84,6 +89,146 @@ class FoodTests(unittest.TestCase):
         self.player = self.new_player("tester", 1)
         self.inv = _get_inv(self.player)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda op: False), bus, None, Mock())
+
+    def test_metadata_stack_cannot_accept_plain_rewards(self):
+        self.inv[:] = [(385, 1)] * 28
+        self.inv[0] = item_stack(995, 1, {"preset": True})
+        self.assertEqual(inv_add(self.inv, self.server, 995, 5), 0)
+        self.assertFalse(inv_has_space(self.inv, self.server, 995, 5))
+
+    def test_hunter_counts_only_mergeable_stacks_and_reserves_repeated_loot_once(self):
+        hunter = HunterPlugin()
+        hunter.server = self.server
+        trap = SimpleNamespace(style="deadfall", prey=SimpleNamespace(loot=[(314, 1, 5)]))
+        self.inv[:] = [(385, 1)] * 28
+        self.inv[0] = item_stack(314, 1, {"preset": True})
+        self.assertEqual(hunter._slots_missing(self.player, trap), 1)
+        self.inv[0] = None
+        trap.prey.loot.append((314, 2, 3))
+        self.assertEqual(hunter._slots_missing(self.player, trap), 0)
+
+    def test_reward_batch_rejects_partial_changes_and_sends_exact_fit_once(self):
+        self.inv[:] = [(385, 1)] * 27 + [None]
+        self.inv.clear_modified()
+        self.player.packet_writer.reset_mock()
+        items = [(995, 3), (995, 4), (385, 1)]
+        self.assertFalse(inv_grant(self.player, self.server, items))
+        self.assertFalse(self.inv.modified)
+        self.assertIsNone(self.inv[27])
+        self.player.packet_writer.send_raw.assert_not_called()
+        self.inv[26] = None
+        self.assertTrue(inv_grant(self.player, self.server, items))
+        self.assertEqual(self.inv[26:], [(995, 7), (385, 1)])
+        self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list],
+                         [self.update(26, 27)])
+
+    def test_partial_rewards_drop_only_excess_and_expire_on_tick(self):
+        self.server.ground_objs = ground = GroundObjRegistry()
+        self.inv[:] = [(385, 1)] * 27 + [None]
+        self.inv[0] = (995, 2147483646)
+        self.inv.clear_modified()
+        self.assertFalse(inv_grant(self.player, self.server, [(995, 1), (995, 1)]))
+        self.assertFalse(self.inv.modified)
+        drops = inv_add_or_drop(self.player, self.server, [(385, 3), (995, 4)])
+        self.assertEqual(self.inv[27], (385, 1))
+        self.assertEqual(self.inv[0], (995, 2147483647))
+        self.assertEqual([(d.obj_id, d.count, d.receiver) for d in drops],
+                         [(385, 2, "tester"), (995, 3, "tester")])
+        self.assertFalse(ground.tick(299))
+        self.assertEqual(ground.tick(300), drops)
+        self.assertFalse(ground.tick(301))
+
+    def test_hunter_delay_rechecks_trap_and_never_pays_twice(self):
+        hunter = HunterPlugin()
+        hunter.server = self.server
+        self.server.loc_world = Mock()
+        self.server.ground_objs = ground = GroundObjRegistry()
+        kind = SimpleNamespace(item_id=10008, d=SimpleNamespace(player_anim=5212, take_synth=1))
+        x, z = self.player.cur_x, self.player.cur_z
+        for interrupted in (True, False):
+            with self.subTest(interrupted=interrupted):
+                trap = _Trap("tester", "portable", kind, x, z, self.player.cur_level,
+                             10, 0, [], [(x, z)])
+                trap.state = "collapsed"
+                hunter._index_trap(trap)
+                info = dict(x=x, z=z)
+                hunter._op_check(self.player, info, self.server.tick)
+                due = self.player.combat.action_delay
+                self.assertGreater(due, self.server.tick)
+                if interrupted:
+                    hunter._remove_trap(trap)
+                else:
+                    self.inv[:] = [(385, 1)] * 28
+                self.server.tick = due
+                hunter._op_check(self.player, info, due)
+                hunter._op_check(self.player, info, due)
+                self.assertNotIn((10008, 1), self.inv)
+                self.assertEqual([d.obj_id for d in ground.find_at(x, z, self.player.cur_level)],
+                                 [] if interrupted else [10008])
+                self.server.tick += 1
+
+    def test_shadow_refund_preserves_metadata_and_charges_until_both_runes_fit(self):
+        self.server.obj_charges = ObjChargeManager()
+        TumekensShadowChargingPlugin().startup(self.server.bus, self.server)
+        self.player.obj_charges = {"tumeken_charges": 2}
+        self.inv[:] = [(385, 1)] * 27 + [None]
+        self.inv[0] = (27275, 1)
+        self.inv[1] = item_stack(566, 1, {"preset": True})
+        click = client_encoders.if_buttonx(149 << 16, 7, 0, 27275)
+        self.send_inputs(self.player, click)
+        self.assertEqual(self.player.obj_charges["tumeken_charges"], 2)
+        self.assertIsNone(self.inv[27])
+        self.inv[26] = None
+        self.send_inputs(self.player, click, click)
+        self.assertEqual(self.inv[0], (27277, 1))
+        self.assertEqual(self.player.obj_charges["tumeken_charges"], 0)
+        self.assertEqual(item_meta(self.inv[1]), {"preset": True})
+        self.assertEqual(self.inv[26:], [(566, 4), (562, 10)])
+
+    def test_pouch_open_rejects_partial_coin_stack_then_uses_freed_slot(self):
+        plugin = ThievingPickpocketPlugin()
+        plugin.server = self.server
+        plugin._pouches = {22521: (3, 3)}
+        plugin._coins_id = 995
+        self.inv[:] = [(385, 1)] * 28
+        self.inv[0] = (22521, 2)
+        self.inv[1] = (995, 2147483646)
+        self.inv.clear_modified()
+        plugin._held_open_all(session=self.player, obj_id=22521)
+        self.assertFalse(self.inv.modified)
+        self.assertEqual(self.inv[:2], [(22521, 2), (995, 2147483646)])
+        self.inv[1] = item_stack(995, 1, {"preset": True})
+        plugin._held_open_one(session=self.player, obj_id=22521)
+        self.assertEqual(self.inv[0], (22521, 2))
+        plugin._held_open_all(session=self.player, obj_id=22521)
+        self.assertEqual(self.inv[0], (995, 6))
+        self.assertEqual(item_meta(self.inv[1]), {"preset": True})
+
+    def test_doubled_pouch_and_coins_must_fit_before_pickpocket_xp(self):
+        plugin = ThievingPickpocketPlugin()
+        plugin.server = self.server
+        plugin._pouches = {22521: (3, 3)}
+        plugin._coins_id = 995
+        plugin._rogue_worn = set()
+        plugin.rng = Mock(randint=lambda low, high: high)
+        node = SimpleNamespace(pocket=SimpleNamespace(level=1, success_level=1, xp=8, randomize=False),
+                               loot=[(22521, 1, 1, 1)], pre_rolls=[], total_weight=1, pouch_id=22521)
+        npc = SimpleNamespace(dead=False, name="Man")
+        self.inv[:] = [(385, 1)] * 27 + [None]
+        before = tuple(self.player.stats[plugin.STAT])
+        with patch.object(plugin, "_success", return_value=True), patch.object(plugin, "_double_loot", return_value=True):
+            plugin.dispatch(self.player, node, npc)
+            self.server.tick += 1
+            plugin.dispatch(self.player, node, npc)
+            self.assertIsNone(self.inv[27])
+            self.assertEqual(tuple(self.player.stats[plugin.STAT]), before)
+            self.inv[26] = None
+            self.server.tick += 1
+            plugin.dispatch(self.player, node, npc)
+            self.server.tick += 1
+            plugin.dispatch(self.player, node, npc)
+        self.assertEqual(self.inv[26:], [(22521, 1), (995, 3)])
+        self.assertNotEqual(tuple(self.player.stats[plugin.STAT]), before)
 
     def new_player(self, name, index, loader=None):
         player = PlayerSession(

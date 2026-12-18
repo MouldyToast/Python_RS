@@ -4,6 +4,7 @@ from functools import partial
 
 from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
+from api.inv_plugin import inv_grant
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES, WORN_FORMS
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
@@ -16,8 +17,7 @@ from api.stats.stats import (
 )
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_has,
-                             inv_has_space, inv_send)
+from engine.game.inv import _get_inv, inv_has
 from engine.game.teleport import TELE_DELAY, standard_teleport
 
 CAPES = {
@@ -175,24 +175,18 @@ class SkillcapePlugin(PluginScript):
             mes(session, "You already have a crossbow and a mith "
                          "grapple with you.")
             return
-        if inv.free_space() < 2:
+        if not inv_grant(session, self.server, [(CROSSBOW, 1), (GRAPPLE, 1)]):
             mes(session, "You need some more free inventory space.")
             return
-        inv_add(inv, self.server, CROSSBOW, 1)
-        inv_add(inv, self.server, GRAPPLE, 1)
-        inv_send(session, inv)
         _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "You search the cape and find a bronze crossbow "
                      "and mithril grapple.")
 
     def _herblore_search(self, session, **_):
         VIAL_OF_WATER = 227
-        inv = _get_inv(session)
-        if not inv_has_space(inv, self.server, VIAL_OF_WATER, 1):
+        if not inv_grant(session, self.server, [(VIAL_OF_WATER, 1)]):
             mes(session, "You need some more free inventory space.")
             return
-        inv_add(inv, self.server, VIAL_OF_WATER, 1)
-        inv_send(session, inv)
         _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "You search the cape and find a vial of water.")
 

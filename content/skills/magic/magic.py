@@ -893,8 +893,7 @@ class MagicPlugin(PluginScript):
                      inv_count(inv, bolt_id))
         if amount <= 0:
             return False
-        if not (inv_has(inv, product_id)
-                or inv_has_space(inv, self.server, product_id, 1)):
+        if not inv_has_space(inv, self.server, product_id, amount):
             mes(session, "You need some more free inventory space "
                          "to do this.")
             return False

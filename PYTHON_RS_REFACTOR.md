@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with inventory rewards.**
+**Improve the shared gameplay API and engine first. Start with inventory exchanges.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Shared inventory rewards
+## Active batch · Shared inventory exchanges
 
-**First change** · Compare OpenRune’s `Player.invAddAll` and
-`Player.invAddOrDrop` with [inventory operations](engine/game/inv.py)
-and the [inventory API](api/inv_plugin/). Trace how [Hunter](content/skills/hunter/hunter.py)
-handles trap returns and how [Tombs](content/bosses/toa/instance.py) grants
-honey locusts. Both implement inventory insertion and private ground drops.
-[Skillcape searches](content/items/skillcapes.py) require the entire reward
-to fit. Preserve each caller’s choice of behaviour.
+**First change** · Start a regression through the Grand Exchange clerk’s
+[set unpack handler](content/grand_exchange/item_sets.py) on 430:0, op1.
+With two noted bronze sets (12961) in slot 0, 24 sharks and three free
+slots, the handler assumes removing one set frees its slot. Reproduced
+with cache 2796. One note remains, 1155, 1117 and 1075 arrive, and 1189
+is lost. Verify the input path, including the clicked slot and item.
+Check the paired pack action on 451:2 and preserve Contents and Examine.
 
-1. Start with a regression test for a full backpack containing coins with
-   item metadata. `inv_has_space` reports room for more coins even though
-   `inv_add` cannot merge them. Check Hunter’s capacity calculation too.
-2. Make capacity checks and insertion use the same engine stacking rules.
-   Let scripts request a complete grant or a grant with overflow dropped
-   for the player. Reuse the existing inventory and ground item owners.
-3. Find and migrate every caller of the affected behaviour. Remove local
-   capacity calculations and duplicate grant logic. Keep reward selection,
-   activity-specific messages and raid cleanup decisions in content.
-4. Verify exact fit, repeated stacks, refusal without partial changes,
-   private overflow ownership and expiry, inventory updates and interrupted
-   actions. Check that retries cannot duplicate rewards.
+1. Compare OpenRune’s InvConsumeAndAdd.kt, InvConsumeAndAddTest.kt and
+   SkillingProducts.kt with [inventory operations](engine/game/inv.py),
+   [the player API](api/inv_plugin/) and actual callers. Reuse Inv.copy,
+   Inv.apply and the strict add path. Stage costs and all outputs together.
+   Honour specific slots, repeated inputs, stack limits and metadata.
+2. Migrate both set operations. Verify a stacked note with three free slots
+   refuses unchanged, four fit, and removing the last note frees its slot.
+   Check duplicate components, stale clicks, retry, packet slots and no
+   partial changes on failure. Preserve the server’s existing set data.
+3. Compare [shipyard crafting](content/skills/sailing/sailing_shipyard_workbench.py),
+   [bag opening](content/skills/sailing/sailing_tasks.py), coin pouches,
+   blowpipe dart swaps and shop stock. Remove duplicate staging where the
+   contract matches. Preserve delayed validation, pending rolls, partial
+   trades and activity-specific feedback. Audit producers that ignore a
+   short inv_add result at the signed stack limit before consuming inputs.
 
-Finish this responsibility before moving to related inventory exchanges.
 Then review shared actions and interactions, followed by dialogues and
 interfaces. Choose each improvement from repeated work in live scripts.
 Verify the API through those scripts and address engine dependencies as

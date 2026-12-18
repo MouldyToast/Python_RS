@@ -13,7 +13,7 @@ from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile, tile_distance
 
-from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.inv import INV_INVENTORY, _get_inv, inv_add_all
 from api.player_output.output import (
     _broadcast_proj_anim, _observers_of, _play_player_anim, _send_inv,
     _send_npc_spotanim, _send_player_spotanim, _synth_sound,
@@ -82,20 +82,6 @@ def _inv_del(inv, obj_id, count):
     return True
 
 
-def _inv_add_stackable(inv, obj_id, count):
-    """Merge into an existing stack or take the first free slot
-    (invAddOrDrop with pre-checked space; runes are stackable)."""
-    for i, slot in enumerate(inv):
-        if slot is not None and slot[0] == obj_id:
-            inv[i] = (obj_id, slot[1] + count)
-            return True
-    for i, slot in enumerate(inv):
-        if slot is None:
-            inv[i] = (obj_id, count)
-            return True
-    return False
-
-
 class TumekensShadowChargingPlugin(PluginScript):
     def __init__(self):
         self.charges = None
@@ -106,6 +92,7 @@ class TumekensShadowChargingPlugin(PluginScript):
             logger.warning("tumekens_charging: obj_charges service "
                            "unavailable — skipping")
             return
+        self.server = server
         self.charges = charges
         charges.register_varobj(VAROBJ, 0, 14)
         charges.register_variants(charged=TUMEKENS_SHADOW, uncharged=TUMEKENS_SHADOW_UNCHARGED)
@@ -228,26 +215,12 @@ class TumekensShadowChargingPlugin(PluginScript):
             self.charges.remove_all_charges(session, inv, slot, VAROBJ)
             return
 
-        space_req = 2
-        if _inv_total(inv, SOULRUNE) > 0:
-            space_req -= 1
-        if _inv_total(inv, CHAOSRUNE) > 0:
-            space_req -= 1
-        free = sum(1 for s in inv if s is None)
-        if free < space_req:
+        soul = curr * SOUL_PER_CHARGE
+        chaos = curr * CHAOS_PER_CHARGE
+        if not inv_add_all(inv, self.server, [(SOULRUNE, soul), (CHAOSRUNE, chaos)]):
             mes(session, _MSG_NO_SPACE)
             return
-
-        # choice2 confirmation skipped — no dialogue engine (see doc).
-        removed = self.charges.remove_all_charges(session, inv, slot,
-                                                  VAROBJ)
-        if removed <= 0:
-            return
-        soul = removed * SOUL_PER_CHARGE
-        chaos = removed * CHAOS_PER_CHARGE
-        _inv_add_stackable(inv, SOULRUNE, soul)
-        _inv_add_stackable(inv, CHAOSRUNE, chaos)
-        _send_inv(session, INV_INVENTORY, inv)
+        self.charges.remove_all_charges(session, inv, slot, VAROBJ)
         mes(session, f"You uncharge your Tumeken's shadow, regaining "
                      f"{soul:,} soul runes and {chaos:,} chaos runes "
                      f"in the process.")

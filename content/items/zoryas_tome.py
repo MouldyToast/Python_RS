@@ -16,7 +16,7 @@ from api.player_output.output import (
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import add_magic_defensive_xp, add_magic_xp
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
@@ -219,16 +219,10 @@ class ZoryasTomePlugin(PluginScript):
         if not count:
             _msg(session, "Your Zorya's tome has no charges to remove.")
             return
-        free = inv.free_space()
-        for rune, quantity in RUNES:
-            stack = next((item for item in inv if item and item[0] == rune and not item_meta(item)), None)
-            if stack is None:
-                free -= 1
-            if free < 0 or (stack is not None and stack[1] + quantity * count > 0x7fffffff):
-                _msg(session, "Your inventory is too full to hold the runes.")
-                return
-        for rune, quantity in RUNES:
-            inv_add(inv, self.server, rune, quantity * count)
+        refunds = [(rune, quantity * count) for rune, quantity in RUNES]
+        if not inv_add_all(inv, self.server, refunds):
+            _msg(session, "Your inventory is too full to hold the runes.")
+            return
         inv[slot] = with_charges(tome, 0)
         inv_send(session, inv)
         _msg(session, f"You uncharge your Zorya's tome, regaining {count * 3:,} astral and {count * 2:,} nature runes.")

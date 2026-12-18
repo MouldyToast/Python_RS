@@ -11,7 +11,6 @@ from api.player_output.output import (
 )
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
-from engine.game.inv import inv_add
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
@@ -43,25 +42,6 @@ def take_plain(inv, obj_id, amount):
         left = item[1] - take
         inv[slot] = item_stack(obj_id, left, item_meta(item)) if left else None
         amount -= take
-
-
-def refunds_fit(inv, refunds):
-    """Check all stackable refunds before adding any of them."""
-    stacks = {}
-    for item in inv:
-        if item and not item_meta(item):
-            stacks.setdefault(item[0], item[1])
-    if sum(obj_id not in stacks for obj_id, _ in refunds) > inv.free_space():
-        return False
-    return all(stacks.get(obj_id, 0) + count <= 0x7fffffff for obj_id, count in refunds)
-
-
-def refund_resources(inv, server, refunds):
-    if not refunds_fit(inv, refunds):
-        return False
-    for obj_id, count in refunds:
-        inv_add(inv, server, obj_id, count)
-    return True
 
 
 class PoweredStaff(MagicWeapon):

@@ -34,7 +34,7 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
 from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
-from engine.game.inv import INV_INVENTORY, INV_WORN
+from engine.game.inv import INV_INVENTORY, INV_WORN, inv_add_all
 from api.mechanics.task_slots import TaskSlot
 from api.sailing.cargo import INV_CARGO_HOLD, active_cargo_capacity, cargo_inventory_id
 from api.sailing.port_task_tables import PortTaskTables
@@ -732,7 +732,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
             backpack = get_inv(s, INV_INVENTORY)
             pending = _reward_state(s).unclaimed
             for item_id in rewards:
-                if not _try_add_reward(backpack, server, (item_id, 1)):
+                if not inv_add_all(backpack, server, [(item_id, 1)]):
                     pending.append(item_id)
             if rewards:
                 inv_send(s, backpack)
@@ -860,32 +860,6 @@ def _roll_task_rewards(catalog, task):
     return (bag, catalog.shark_paint) if random.random() < 1 / 36 else (bag,)
 
 
-def _inventory_copy(inv):
-    from engine.game.inv import Inv
-
-    planned = Inv(inv.inv_id, inv.size, stack=inv.stack, scope="temp")
-    planned[:] = inv[:]
-    return planned
-
-
-def _add_planned_reward(planned, server, reward):
-    from engine.game.inv import inv_add
-
-    # The shared inventory primitive does not enforce the signed packet
-    # stack cap itself. Check it before committing this entire reward.
-    item, count = reward
-    return (inv_add(planned, server, item, count) == count
-            and all(entry[1] <= 0x7fffffff for entry in planned if entry is not None))
-
-
-def _try_add_reward(inv, server, reward):
-    planned = _inventory_copy(inv)
-    if not _add_planned_reward(planned, server, reward):
-        return False
-    inv[:] = planned[:]
-    return True
-
-
 def _valid_bag_roll(catalog, item_id, reward):
     bounds = catalog.coin_range(item_id)
     if bounds is not None:
@@ -917,7 +891,7 @@ def _roll_bag(catalog, item_id):
 
 def _open_reward_bag(session, slot, obj_id, *, server, **_):
     from api.player_output.ui_api import mes
-    from engine.game.inv import get_inv, inv_send
+    from engine.game.inv import get_inv, inv_add, inv_send
     from engine.game.item import item_meta, item_stack
 
     backpack = get_inv(session, INV_INVENTORY)
@@ -944,14 +918,13 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     reward = pending.get(obj_id)
     if reward is None or not _valid_bag_roll(catalog, obj_id, reward):
         reward = _roll_bag(catalog, obj_id)
-    planned = _inventory_copy(backpack)
+    planned = backpack.copy()
     planned[slot] = item_stack(obj_id, entry[1] - 1, item_meta(entry)) if entry[1] > 1 else None
-    if not _add_planned_reward(planned, server, reward):
+    if inv_add(planned, server, *reward) != reward[1]:
         pending[obj_id] = reward
         mes(session, "Not enough space in your inventory.")
         return
-    # One atomic inventory replacement, consuming just the clicked bag.
-    backpack[:] = planned[:]
+    backpack.apply(planned)
     pending.pop(obj_id, None)
     inv_send(session, backpack)
 
@@ -993,7 +966,7 @@ def _claim_rewards(session, npc, *, server, **_):
     kept = []
     for item_id in pending:
         # TSPS Claim-rewards needs a free slot even for a stackable bag.
-        if not backpack.has_free_space() or not _try_add_reward(backpack, server, (item_id, 1)):
+        if not backpack.has_free_space() or not inv_add_all(backpack, server, [(item_id, 1)]):
             kept.append(item_id)
     if len(kept) != len(pending):
         pending[:] = kept

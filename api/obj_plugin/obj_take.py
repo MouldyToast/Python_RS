@@ -1,10 +1,10 @@
 from api.player_output.output import _msg, _synth_sound
 from api.script.script_dsl import on_op_obj_generic
 from engine.events.event_bus import PluginScript
-from engine.game.inv import Inv, _get_inv, inv_add, inv_send
+from engine.game.inv import _get_inv, inv_plan_add, inv_send
+from engine.game.item import item_stack
 
 SYNTH_PICK2 = 2582
-MAX_STACK_SIZE = 0x7FFFFFFF
 MSG_TAKEN = "Too late - it's gone!"
 MSG_INVSPACE = "You don't have enough inventory space to hold that item."
 
@@ -14,13 +14,9 @@ def prepare_take(server, session, obj):
         _msg(session, MSG_TAKEN)
         return None
 
-    inv = _get_inv(session)
-    planned = Inv(inv.inv_id, inv.size, stack=inv.stack, scope="temp")
-    planned[:] = inv
-    planned.clear_modified()
-    placed = inv_add(planned, server, obj.obj_id, obj.count, meta=obj.meta)
-    overflow = any(planned[slot][1] > MAX_STACK_SIZE for slot in planned.modified)
-    if placed <= 0 or placed != obj.count or overflow:
+    item = item_stack(obj.obj_id, obj.count, obj.meta)
+    planned = inv_plan_add(_get_inv(session), server, [item])
+    if planned is None:
         _msg(session, MSG_INVSPACE)
         return None
     return planned
@@ -36,8 +32,7 @@ def take_ground_obj(server, session, obj, *, play_sound=True):
         return False
 
     inv = _get_inv(session)
-    for slot in planned.modified:
-        inv[slot] = planned[slot]
+    inv.apply(planned)
     registry.send_obj_del(session, obj.obj_id, obj.count, *obj.coord_key)
     inv_send(session, inv)
     if play_sound:

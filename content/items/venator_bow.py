@@ -16,7 +16,7 @@ from api.player_output.output import _broadcast_proj_anim, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import EventBus, PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import ProjAnimType
 from engine.game.projectile import create_projectile
@@ -214,9 +214,7 @@ class VenatorBowPlugin(PluginScript):
         amount = charges(bow)
         if not amount:
             return
-        stack = next((item for item in inv if item and item[0] == ESSENCE and not item_meta(item)), None)
-        if ((stack is not None and stack[1] + amount > 0x7fffffff)
-                or inv_add(inv, self.server, ESSENCE, amount) != amount):
+        if not inv_add_all(inv, self.server, [(ESSENCE, amount)]):
             mes(session, "You don't have enough inventory space to uncharge your venator bow.")
             return
         inv[slot] = with_charges(bow, 0)

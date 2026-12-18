@@ -17,9 +17,9 @@ from api.player_output.output import _flush_varps, _play_npc_anim, _play_player_
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_loc, on_op_loc_u, on_op_worn
 from api.stats.stats import add_combat_xp
-from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, take_plain
+from content.items.powered_staff import PRESET_TEXT, plain_amount, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 
 
@@ -285,7 +285,7 @@ class ScytheOfViturPlugin(PluginScript):
             return
         inv = _get_inv(session)
         runes = sets * RUNES_PER_VIAL
-        if not refund_resources(inv, self.server, [(BLOOD_RUNE, runes), (NOTED_VIAL_OF_BLOOD, sets)]):
+        if not inv_add_all(inv, self.server, [(BLOOD_RUNE, runes), (NOTED_VIAL_OF_BLOOD, sets)]):
             mes(session, "You don't have enough inventory space.")
             return
         inv_send(session, inv)

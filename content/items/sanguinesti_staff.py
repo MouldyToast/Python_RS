@@ -6,10 +6,10 @@ from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 
 BLOOD_RUNE = 565
@@ -104,7 +104,7 @@ class SanguinestiStaff(PoweredStaff):
             mes(session, "Your Sanguinesti staff has no charges to remove.")
             return
         runes = count * RUNES_PER_CHARGE
-        if not refund_resources(inv, self.server, [(BLOOD_RUNE, runes)]):
+        if not inv_add_all(inv, self.server, [(BLOOD_RUNE, runes)]):
             mes(session, "Your inventory is too full to hold the blood runes.")
             return
         inv[slot] = self.with_charges(staff, 0)

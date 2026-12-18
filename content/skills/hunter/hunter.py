@@ -1,195 +1,13 @@
-"""
-content/skills/hunter/hunter.py — Hunter skill plugin (Phases 1+2:
-portable traps, deadfalls, net traps — levels 1→73+).
-
-Standalone PluginScript (NOT a GatheringLocPlugin, because hunter is
-neither verb-on-static-loc nor production — it is a trap state
-machine). Closest architectural siblings: firemaking.py (dynamic loc
-placement + player_tick task) and thieving.py (interaction keep_alive
-+ st.action_delay two-phase loc actions).
-
-Ported from the Zenyte hunter source (Kris, 25-01/04/2020):
-    hunter/Hunter.java                       (per-player trap list,
-                                              one-deadfall cap,
-                                              logout cleanup)
-    hunter/object/HunterTrap.java            (state machine, tick
-                                              consumers, failNetTrap
-                                              chain)
-    hunter/plugins/ItemTrapSetupAction.java  (portable lay flow)
-    hunter/plugins/HunterTrapItem.java       (Lay op wiring)
-    hunter/actions/CheckPlacedTrap.java      (check + reset)
-    hunter/actions/DismantlePlacedTrap.java  (dismantle)
-    hunter/actions/CreateDeadfallAction.java (deadfall build)
-    hunter/actions/CreateNetTrapAction.java  (net build + consumer
-                                              chain)
-    hunter/npc/HunterNPC.java                (prey AI + success
-                                              formula)
-    hunter/npc/BirdHunterNPC.java            (snare dive sequence)
-    hunter/npc/BoxTrapHunterNPC.java         (box dive + directional
-                                              loc pick)
-    hunter/npc/DeadfallHunterNPC.java        (kebbit dive + falling
-                                              boulder side pick)
-    hunter/npc/NetTrapHunterNPC.java         (salamander walk-on
-                                              sequence)
-    hunter/object/plugin/*.java              (op routing per loc)
-    hunter/node/NetTrap.java                 (sapling families +
-                                              tree anims)
-
-ARCHITECTURAL DEVIATION — no invisible dummy NPCs. Zenyte spawns an
-invisible dummy NPC under/beside every trap purely so its aggression
-system has an entity for prey to target, and so HunterUtils.findTrap
-can locate a trap from a clicked object by scanning for the dummy.
-This engine has neither of those constraints: a coordinate-keyed trap
-registry (the same server-side state pattern doors and farming use)
-is the lookup, and prey engagement is driven trap-side. Zenyte's
-per-NPC "1-in-7 per tick, find dummies within 3 tiles" scan inverts
-to a per-trap "1-in-7 per candidate prey within 3 tiles" scan on the
-owner's tick — distance is symmetric and the per-(npc, tick) engage
-probability is identical, so the observable behaviour matches.
-
-Trap styles:
-    PORTABLE (bird snare, box trap) — lay-anywhere from the item
-        (iop1/ground op4); shape 10 rot 2; the item returns on
-        check/dismantle and floor-drops on collapse/logout.
-    DEADFALL — knife + any logs on the map boulder (19215, a 2x1
-        loc); the built/trapping/full states inherit the boulder's
-        shape+angle; nothing returns (logs are spent); the boulder
-        itself is the "collapsed" id, so every teardown restores the
-        map by construction. One deadfall per player on top of the
-        global cap.
-    NET — rope + small fishing net on a map sapling; the sapling
-        swaps to TWO 1x1 locs (bent tree on the tree tile, staked
-        net one tile off in direction (N,E,S,W)[angle]); the
-        catching/full/failing/failed states are single length-2 locs
-        anchored at the SW-most tile of the pair (angle 0/1 → tree,
-        else net). Rope + net return on check/dismantle and
-        floor-drop on collapse/logout. A salamander escape runs
-        Zenyte's failNetTrap chain: counter jumps to 301, the
-        failing loc finalises to the failed loc at 302, and the
-        failed net collapses (materials dropped) at 401.
-    PITFALL — knife + any logs on an uncovered map pit (16 fixed
-        2x2 multiloc pits, species baked into the pit id). State is
-        a PER-PLAYER VARBIT on the pit's own multivar (0 empty, 1
-        covered, 3/4 caught-by-side — Zenyte's sendBit), so
-        ownership is implicit and two players can trap one pit
-        independently; nothing enters the loc-swap path or the
-        shared tile registry. The single consumer fires at 3
-        minutes; a catch resets it. Tease a big cat with the
-        teasing stick (op1=Tease — they carry no Attack op) and it
-        force-targets you in real combat; Jump the covered pit
-        (anim 3067, ±3 tiles perpendicular via the queued-telejump
-        primitive) and one tick later the beast runs to the pit
-        edge, rolls, and either walks in (die anim, growl, varbit
-        3/4 picked by travel direction with 3↔4 flipped at angles
-        1/2) or leaps 4 tiles across under the paired-projectile
-        visual (Jagex's own trick — NPCs cannot exactmove) and
-        resumes attacking. Dismantle pays big bones + exactly ONE
-        fur (50/50 perfect/shabby), XP, and the caught message with
-        Zenyte's "!" suffix.
-
-Phase 3 source files: PitfallObject.java, PitfallNPC.java,
-PitfallHunterNPC.java, CreatePitfallAction.java,
-DismantlePitfallAction.java, plus HunterUtils teased-NPC plumbing.
-
-Shared mechanics:
-    - Traps count ticks on their owner's player_tick. Prey ignore a
-      trap for its first 15 ticks; an untouched ACTIVE trap falls
-      over at tick 100; any collapse resets the counter to 101 so
-      decay lands at 201 — 60s after the last state change.
-    - Engagement: an idle matching prey within 3 tiles of the scan
-      tile (the net tile for net traps, the anchor otherwise)
-      engages with a 1-in-7 roll per tick, owner level permitting.
-      The catch is rolled AT ENGAGEMENT (Zenyte checkTraps):
-          p = rate/255 + max(0, lvl-req) * (1-rate/255)
-                                           / (neverFail-req)
-    - Arrival: birds and salamanders reach the exact target tile;
-      box prey and kebbits stop within 1 tile. Dive anims: bird
-      land 5171 / rise 5172; box success/fail per species; kebbit
-      5275/5277; salamanders play none and vanish on net contact
-      (Zenyte walkOnNet despawns before the loc swap). The
-      trap-snap sound plays on both outcomes; the creature sound on
-      success only.
-    - Check: thieving's two-phase shape — anim + 2-tick
-      action_delay + keep_alive, then payout: style returns (trap
-      item / nothing / rope+net), loot, XP, skilling-pet roll,
-      "You've caught a X." Dismantle: anim + message, returns 1
-      tick later. Reset (box + net): check payout then a fresh
-      same-tile lay 2 ticks later. Investigate: flavour text.
-    - Logout: every trap tears down; portable items and net
-      materials drop at the trap tiles for the owner.
-
-Integration points:
-    held_op1 / obj_op4        — portable Lay (dump.obj iop1/op4)
-    on_op_loc 1/2             — per trap-state loc id (dump.loc ops)
-    on_op_loc_u               — knife/logs on the boulder, rope/net
-                                on the saplings (plugin-owns-the-loc
-                                shape; rejects other items with
-                                "Nothing interesting happens.")
-    bus "player_tick"         — lay/build/relay tasks, trap timers,
-                                prey AI (all owner-driven)
-    on_player_logout          — trap teardown
-    LocWorld place/swap/remove_loc + live_loc_is — trap visuals +
-                                map shape/angle + set-trap races
-    _send_loc_anim_to         — sapling bend (5266, owner-local)
-    GroundObjRegistry         — setup floor item + drops
-    NpcWorld                  — prey lookup, validated steps, despawn
-    production_task           — "_hunter_lay" mutex slot
-    stat_advance              — STAT_HUNTER XP
-    try_skilling_pet          — pet roll on check
-
-Deviations from Zenyte (beyond the dummy-NPC removal):
-    - Failed birds play the rise anim but do not fly 1-5 tiles north.
-    - Prey walk with a greedy validated step (open hunter ground)
-      instead of a full pathfinder; a 25-tick engage timeout and an
-      8-blocked-step bail-out cover the stuck cases. Birds obey walk
-      clipping rather than projectile clipping.
-    - Dismantling a trap mid-dive disengages the prey instead of
-      letting it finish a failure sequence on the vanishing trap.
-    - Trap-event sounds and the sapling-bend loc anim are
-      owner-local (no area broadcast helper exposed yet).
-    - Reset re-lays on the TRAP's tiles: our reach walks the player
-      adjacent, Zenyte's TileStrategy walked them onto the tile.
-    - Timer consumers race an in-flight dismantle exactly like
-      Zenyte, settled dupe-free by a removed-guard at the payout.
-    - A kebbit escape removes the deadfall immediately (boulder
-      restored) instead of Zenyte's 60s empty-collapsed lingering —
-      the collapsed id IS the boulder, so the two are visually
-      identical, and immediate removal avoids a re-set collision
-      Zenyte leaves open.
-    - Anchored builds (2 ticks deadfall, 1 tick net) are not
-      movement-cancellable — Zenyte locks the player for the same
-      window; materials are refunded if the map loc was raced away.
-    - Corrected two Zenyte source bugs: NetTrap.RED pointed at the
-      orange salamander type, and the shared logs-setup gate
-      checked PITFALL's level 31 for deadfalls (true gate: 23).
-    - The +1 wilderness trap bonus waits for the W1-W5 sittings.
-    - Phase 3: the player's pit jump is anim + queued telejump
-      rather than a smooth EXACT_MOVE tween — the extended-info
-      block is unimplemented engine-wide (flagged as its own
-      sitting; agility wants it too). The beast's leap visual is
-      carried by the projectiles exactly as in Zenyte/OSRS while
-      the real NPC is force-stepped across (steps bypass
-      validation deliberately — the pit clips). Beast approach uses
-      the greedy stepper (walk pace, not Zenyte's run) with the
-      usual timeout; the calculateDestination player-side
-      sub-conditions (degenerate same-side skips) are dropped.
-      Teasing-stick item-on-NPC is not wired (the engine publishes
-      no npc_u event yet) — the Tease op is the path. Beasts keep
-      their no-damage Zenyte semantics only insofar as they carry
-      no Attack op; their own hits ride the normal nvp pipeline.
-
-Deferred to later phases (Zenyte files present in the source drop,
-untouched here): implings + butterflies + Puro-Puro, birdhouses,
-aerial fishing, trap smoking/baiting (Investigate references it),
-area sounds, EXACT_MOVE player force-movement.
-"""
+"""Hunter trap mechanics adapted from Zenyte Hunter by Kris (2020)."""
 
 __all__ = ["HunterPlugin"]
 
 import logging
 import random
 
+from api.inv_plugin import inv_add_or_drop
 from engine.events.event_bus import PluginScript
+from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
                                    on_player_logout, resolve_sym)
@@ -627,7 +445,6 @@ class HunterPlugin(PluginScript):
             return
 
         # ── consume the item ─────────────────────────────────────
-        from engine.game.inv import (_get_inv, inv_send, inv_remove)
         inv = _get_inv(session)
         if ground_gobj is not None:
             from engine.game.ground_obj import get_ground_objs
@@ -728,7 +545,6 @@ class HunterPlugin(PluginScript):
         if info is None or self._deadfall is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used != self._knife_id and used not in self._log_ids:
@@ -767,7 +583,6 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_ONE_DEADFALL)
             return
 
-        from engine.game.inv import _get_inv, inv_count, inv_send
         inv = _get_inv(session)
         if inv_count(inv, self._knife_id) < 1:
             _mes(session, hd.MSG_NEED_LOGS)
@@ -812,7 +627,7 @@ class HunterPlugin(PluginScript):
         shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
                                       df.boulder_id)
         if shape is None or (bt.x, bt.z, bt.level) in self._at:
-            self._refund(session, bt.refund)
+            inv_add_or_drop(session, self.server, bt.refund)
             return
         lw.swap_loc(bt.x, bt.z, bt.level, df.boulder_id, shape,
                     angle, df.built_id)
@@ -841,7 +656,6 @@ class HunterPlugin(PluginScript):
         if nk is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used not in (self._rope_id, self._netitem_id):
@@ -859,8 +673,6 @@ class HunterPlugin(PluginScript):
             return              # a build is already mid-flight
         if (x, z, lvl) in self._at:
             return
-        from engine.game.inv import (_get_inv, inv_count, inv_remove,
-                                     inv_send)
         inv = _get_inv(session)
         if (inv_count(inv, self._rope_id) < 1
                 or inv_count(inv, self._netitem_id) < 1):
@@ -907,7 +719,7 @@ class HunterPlugin(PluginScript):
         shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
                                       nk.young_id)
         if shape is None or (bt.x, bt.z, bt.level) in self._at:
-            self._refund(session, bt.refund)
+            inv_add_or_drop(session, self.server, bt.refund)
             return
         dx, dz = NET_TILE_OFFSET.get(angle, (0, 1))
         nx, nz = bt.x + dx, bt.z + dz
@@ -924,7 +736,7 @@ class HunterPlugin(PluginScript):
                 self._fall_over(owner_session, existing)
                 self._prune_owner(existing.owner)
             else:
-                self._refund(session, bt.refund)
+                inv_add_or_drop(session, self.server, bt.refund)
                 return
 
         lw.remove_loc(bt.x, bt.z, bt.level, nk.young_id, shape,
@@ -1380,7 +1192,6 @@ class HunterPlugin(PluginScript):
         if pit is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used != self._knife_id and used not in self._log_ids:
@@ -1416,7 +1227,6 @@ class HunterPlugin(PluginScript):
             return
         if self._has_max_traps(session, level):
             return
-        from engine.game.inv import _get_inv, inv_count, inv_send
         inv = _get_inv(session)
         if inv_count(inv, self._knife_id) < 1:
             _mes(session, hd.MSG_NEED_LOGS)
@@ -1459,7 +1269,7 @@ class HunterPlugin(PluginScript):
         from content.skills.hunter.hunter_defs import VB_PIT_SET
         owner = getattr(session, "username", "")
         if (bt.x, bt.z, bt.level, owner) in self._pits:
-            self._refund(session, bt.refund)
+            inv_add_or_drop(session, self.server, bt.refund)
             return
         trap = _Trap(owner, "pitfall", bt.kind, bt.x, bt.z,
                      bt.level, bt.shape, bt.angle, placed=[],
@@ -1524,7 +1334,6 @@ class HunterPlugin(PluginScript):
         rp = self._pitprey_by_npc.get(npc.type_id)
         if rp is None:
             return
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), self._stick_id) < 1:
             _mes(session, hd.MSG_NEED_TEASING_FMT.format(
                 name=rp.name))
@@ -1738,7 +1547,6 @@ class HunterPlugin(PluginScript):
         if st.action_delay < tick:
             if trap.prey is not None:
                 # bones + one fur — both non-stackable.
-                from engine.game.inv import _get_inv
                 if _get_inv(session).free_space() < 2:
                     _mes(session, hd.MSG_NO_SPACE_FMT.format(
                         count=2, s="s"))
@@ -1764,8 +1572,7 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, hd.PIT_TAKE_SYNTH)
         if rp is not None:
             fur = self.rng.choice((rp.shabby_id, rp.perfect_id))
-            self._give_or_drop(session, self._big_bones_id, 1)
-            self._give_or_drop(session, fur, 1)
+            inv_add_or_drop(session, self.server, [(self._big_bones_id, 1), (fur, 1)])
             stat_advance(session, STAT_HUNTER, rp.d.xp)
             try:
                 from content.pets.pet import try_skilling_pet
@@ -1835,15 +1642,8 @@ class HunterPlugin(PluginScript):
             if interaction is not None:
                 interaction.keep_alive()
             return
-        # payout: the style returns, take sound, teardown. The
-        # removed-guard settles the fall-over race: if a consumer
-        # tore the trap down during the 1-tick wait, the returns are
-        # already on the floor.
-        if trap.state == "removed":
-            return
         from api.player_output.output import _synth_sound
-        for obj_id, amount in self._style_returns(trap):
-            self._give_or_drop(session, obj_id, amount)
+        inv_add_or_drop(session, self.server, self._style_returns(trap))
         _synth_sound(session, self._style_take(trap))
         self._remove_trap(trap)
 
@@ -1886,9 +1686,6 @@ class HunterPlugin(PluginScript):
                 interaction.keep_alive()
             return
 
-        # ── payout (CheckPlacedTrap.processWithDelay) ────────────
-        if trap.state != "collapsed":
-            return
         from api.player_output.output import _synth_sound
         from api.stats.stats import STAT_HUNTER
         from api.skills.skill_xp import stat_advance
@@ -1896,23 +1693,13 @@ class HunterPlugin(PluginScript):
         style = trap.style
         kind = trap.kind
         take = self._style_take(trap)
-        returns = self._style_returns(trap)
         tree_x, tree_z, lvl = trap.x, trap.z, trap.level
         self._remove_trap(trap)
-        for obj_id, amount in returns:
-            self._give_or_drop(session, obj_id, amount)
+        inv_add_or_drop(session, self.server, self._rewards(trap))
         _synth_sound(session, take)
         _mes(session, hd.MSG_DISMANTLE)
         if prey is not None:
-            if style == "net":
-                self._give_or_drop(session, prey.item_id, 1)
-                xp, pet_key, name = prey.d.xp, prey.d.key, prey.name
-            else:
-                for obj_id, mn, mx in prey.loot:
-                    self._give_or_drop(session, obj_id,
-                                       self.rng.randint(mn, mx))
-                xp, pet_key, name = (prey.d.xp, prey.d.key,
-                                     prey.name)
+            xp, pet_key, name = prey.d.xp, prey.d.key, prey.name
             stat_advance(session, STAT_HUNTER, xp)
             try:
                 from content.pets.pet import try_skilling_pet
@@ -2072,10 +1859,6 @@ class HunterPlugin(PluginScript):
         session._hunter_lay = None
         session._hunter_relay = None
 
-    def _refund(self, session, refund):
-        for obj_id, amount in refund:
-            self._give_or_drop(session, obj_id, amount)
-
     def _has_max_traps(self, session, level):
         """HunterUtils.hasMaxTrapsLaid — 1 + level//20. The +1
         wilderness bonus lands with the W1-W5 sittings."""
@@ -2126,51 +1909,19 @@ class HunterPlugin(PluginScript):
                 set_route(session, x + dx, z + dz)
                 return
 
+    def _rewards(self, trap, *, maximum=False):
+        yield from self._style_returns(trap)
+        if trap.prey is None:
+            return
+        if trap.style == "net":
+            yield trap.prey.item_id, 1
+        else:
+            for obj_id, low, high in trap.prey.loot:
+                yield obj_id, high if maximum else self.rng.randint(low, high)
+
     def _slots_missing(self, session, trap):
-        """CheckPlacedTrap.start's slot arithmetic: how many MORE
-        free slots the payout needs. Stackables (both portable trap
-        items are, in rev-239; so are feathers and chinchompas) cost
-        one slot only when none are held."""
-        from engine.game.inv import (_get_inv, inv_count,
-                                     _stackable_ids)
-        inv = _get_inv(session)
-        stackable = _stackable_ids(self.server)
-        items = list(self._style_returns(trap))
-        if trap.prey is not None:
-            if trap.style == "net":
-                items.append((trap.prey.item_id, 1))
-            else:
-                items += [(obj_id, mx)
-                          for (obj_id, _mn, mx) in trap.prey.loot]
-        needed = 0
-        for obj_id, amount in items:
-            if obj_id in stackable:
-                if inv_count(inv, obj_id) == 0:
-                    needed += 1
-            else:
-                needed += amount
-        return max(0, needed - inv.free_space())
+        return inv_slots_missing(_get_inv(session), self.server, self._rewards(trap, maximum=True))
 
-    def _give_or_drop(self, session, obj_id, amount):
-        """Inventory.addOrDrop: overflow lands under the player."""
-        from content.skills.hunter.hunter_defs import FLOOR_ITEM_TICKS
-        from engine.game.inv import _get_inv, inv_add, inv_send
-        inv = _get_inv(session)
-        added = inv_add(inv, self.server, obj_id, amount)
-        if added > 0:
-            inv_send(session, inv)
-        left = amount - added
-        if left > 0:
-            from engine.game.ground_obj import get_ground_objs
-            get_ground_objs().spawn_and_send(
-                session, obj_id, left, session.cur_x, session.cur_z,
-                level=session.cur_level,
-                receiver=getattr(session, "username", ""),
-                despawn_ticks=FLOOR_ITEM_TICKS,
-                tick=self.server.tick)
-
-
-# ── module helpers ───────────────────────────────────────────────
 
 def _article(name):
     return "an" if name[:1] in "aeiou" else "a"
