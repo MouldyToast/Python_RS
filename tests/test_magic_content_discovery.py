@@ -3150,6 +3150,31 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:4] = [(565, 30), (556, 30), (554, 30), None]
         return player
 
+    def test_bolt_menu_enchants_one_selected_batch_after_three_ticks(self):
+        from content.skills.magic.standard_defs import BOLT_ENCHANTS
+        from engine.game.inv import inv_count
+
+        player = self.charge_player()
+        player.varps.store.defs[10670] = self.dumps.varbit_defs[10670]
+        inv = _get_inv(player)
+        objects = self.defs.objs_by_sym
+        bolt = objects[BOLT_ENCHANTS[0].bolt_sym].id
+        product = objects[BOLT_ENCHANTS[0].product_sym].id
+        inv[:4] = [(bolt, 20), (564, 2), (556, 4), None]
+        spell = self.spells.get_obj_spell(objects["50_slayer_dart"].id)
+        self.cast(player, spell.component & 0xffff)
+        uid = 270 << 16 | components.skillmulti_a.child
+        self.send_input(player, *client_encoders.resume_pause_button(uid, 1))
+        self.tick(player)
+        self.tick(player)
+        self.assertEqual(inv_count(inv, bolt), 20)
+        self.tick(player)
+        self.assertEqual(inv_count(inv, product), 10)
+        self.assertEqual(inv_count(inv, bolt), 10)
+        self.assertEqual(inv_count(inv, 564), 1)
+        self.assertEqual(inv_count(inv, 556), 2)
+        self.assertIsNone(player.magic_task)
+
     def cast_at_npc(self, player, child, npc_id=3106):
         npc = Npc(7, npc_id, self.defs.npcs[npc_id], player.cur_x + 1, player.cur_z, 0, hp=100, max_hp=100)
         combat = player.combat

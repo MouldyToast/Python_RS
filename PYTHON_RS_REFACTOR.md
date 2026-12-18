@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with quantity replies for skill menus.**
+**Improve the shared gameplay API and engine first. Start with button validation for production interfaces.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,32 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Skill menu replies and cancellation
+## Active batch · Production interface buttons and Make-X
 
-**First change** · Reproduce a stale quantity reply in
-[the recipe tests](tests/test_recipe_exchanges.py). Put two pairs of grapes
-(1987) and water (1937) in the backpack, use IF_BUTTONT to open interface
-270, call if_close, then send RESUME_PAUSEBUTTON for the first item with
-quantity 2. The pending wine menu survives close and two player ticks
-later the first jug becomes unfermented wine (1995).
+**First change** · Extend [the recipe tests](tests/test_recipe_exchanges.py)
+with a closed gold jewellery interface. Register Crafting, use a gold bar
+on a furnace, send CLOSE_MODAL, then IF_BUTTONX op 1 on 446:61 (Make 5).
+With a fresh player, pending_craft_jewellery is cleared but varp 2224
+changes from 1 to 5. The quantity handler receives the interface ID and
+ignores it. Test product selection and Make-X after closure as well.
 
-1. Trace [wine](content/skills/cooking/wine_creation.py) and
-   [churning](content/skills/cooking/milk_churning.py) through
-   [dialogs](api/player_output/dialogs.py) and [if_close](api/player_output/ui_api.py).
-   Neither menu is in _PENDING_DIALOG_ATTRS. Compare openSkillMulti in
-   SkillingMenu.kt and ifClose / cancelActiveDialog in
-   PlayerInterfaceExtensions.kt at the pin.
-2. Give the existing dialogue API ownership of the player's active
-   selection and its lifetime. Trace every interface 270 caller, including
-   Smithing's startup handler and the lazy _prior_270 forwarding chains.
-   Migrate them together and remove displaced handlers, forwarding guards
-   and redundant pending fields. Keep recipe eligibility in content.
-3. Verify valid child and quantity decoding, two players using different
-   menus concurrently, replacement, invalid and duplicate replies, close,
-   movement and logout through real packets. A stale reply must never
-   start production, spend inputs or grant XP. Preserve first and repeat
-   ticks and independent fermentation. Then check other shared quantity
-   and dialogue interfaces for the same ownership problem.
+1. Trace [Crafting](content/skills/crafting/crafting.py) interfaces 446
+   and 6 and [Smithing](content/skills/smithing/smithing.py) interface 312
+   through [input](engine/process/player_input_process.py), if_open_main,
+   [InterfaceState](api/player_output/interfaces.py) and close. Compare
+   the pin's button dispatch, UI ownership and ProtectedAccess.countDialog.
+   Check which main-modal opens actually populate the tracking state
+   before relying on it. Preserve valid overlays and inventory actions.
+2. Consolidate repeated quantity selection and validation in the existing
+   owners. Use the active interface to validate each button and any later
+   numeric reply. Keep material, tool and level checks in the skill.
+   Exercise valid quantities, close, replacement, logout, repeated clicks
+   and delayed RESUME_P_COUNTDIALOG through packets. A stale action must
+   leave the current interface, quantity, inventory, XP and tasks unchanged.
+3. Check tanning (324) and other shared numeric prompts for the same
+   problem. Review direct pending_count_input writers in bank slot locks
+   and Sailing task boards against count_dialog and confirm_overlay.
+   Keep the separate interface 270 pause-button path covered by recipe tests.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.

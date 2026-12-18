@@ -3,11 +3,8 @@ __all__ = ["CookingComboPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player_output.dialogs import skill_menu
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -18,16 +15,6 @@ from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
-
-# ════════════════════════════════════════════════════════════════
-# Chatbox make menu — interface 270 `skillmulti` wire constants.
-# cooking.py's block verbatim (see its note on the rev-239
-# component.sym authority); only the mode varies per combo group
-# (enum_1809: 22 "Make", 12 "Cut").
-# ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass(frozen=True)
@@ -54,11 +41,6 @@ class CookingComboPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        # ONE stable bound-method object for the 270 chain
-        # (cooking.py's identity-check convention).
-        self._route_fn = self._menu_route
-        self._prior_270 = None      # displaced 270 handler
-        self._forwarding = False    # reentrancy guard (module doc)
 
         # Resolve sym names -> ids ONCE, here, loudly — a missing sym
         # is a startup error naming it (resolve_sym raises KeyError),
@@ -123,11 +105,10 @@ class CookingComboPlugin(PluginScript):
     def _on_pair(self, session, group):
         """A registered obj pair was used together. Menu or instant
         make, cooking.py's dispatch shape."""
-        session.pending_combo_menu = None       # fresh flow
         if len(group) == 1 and self._max_makes(session, group[0]) <= 1:
             self._begin(session, group[0], 1)
             return
-        self._open_make_menu(session, group[:MENU_CAP])
+        self._open_make_menu(session, group)
 
     def _max_makes(self, session, rt):
         """How many makes the inventory supports (alternatives in an
@@ -136,87 +117,11 @@ class CookingComboPlugin(PluginScript):
         return min(sum(inv_count(inv, in_id) for in_id, _ in grp)
                    for grp in rt.inputs)
 
-    # ── the chatbox make menu (skillmulti wire) ─────────────────
-
     def _open_make_menu(self, session, entries):
-        """Open interface 270 with `entries` (list of _Combo, <= 18).
-        cooking.py's _open_cook_menu wire verbatim; the mode comes
-        from the group (Make 22 / Cut 12) and the buttons draw the
-        PRODUCT."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "makemenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        title = ("How many would you like to make?"
-                 if len(entries) == 1
-                 else "What would you like to make?")
-        names = "|".join([title] + [e.name for e in entries])
-        objs = [e.product_id for e in entries]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          entries[0].combo.mode, names, 28, *objs, 28)
-
-        for i in range(len(entries)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_combo_menu = list(entries)
-
-    def _claim_pausebutton(self):
-        """cooking.py's lazy chained claim (see its module note); the
-        forward is reentrancy-guarded here — module doc."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a make menu is pending, otherwise forwarded once —
-        the _forwarding guard stops a two-lazy-claimant cycle from
-        recursing (module doc)."""
-        if getattr(session, "pending_combo_menu", None) is not None:
-            self._make_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _make_resume(self, session, child, sub):
-        """child identifies the product slot, sub = quantity chosen
-        client-side (0 arrives in no-quantity modes — treated as 1)."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        pending = getattr(session, "pending_combo_menu", None)
-        session.pending_combo_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "makemenu")
-        if pending is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(pending)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, pending[slot], qty)
+        title = "How many would you like to make?" if len(entries) == 1 else "What would you like to make?"
+        skill_menu(session, title, entries[0].combo.mode,
+                   [(item.product_id, item.name, item) for item in entries],
+                   self._begin)
 
     # ── the make loop ───────────────────────────────────────────
 

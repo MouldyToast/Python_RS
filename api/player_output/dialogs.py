@@ -1,6 +1,6 @@
 import logging
 
-from api.config.refs import components, interfaces
+from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
 from engine.game.player_queue import is_delayed
@@ -22,6 +22,43 @@ CS2_CHAT_ONSETUPCHANGE = 924
 
 def _show_chatmodal(session):
     _send(session, *interface_output.set_hide(*CHAT_MODAL, False), "chatmodal")
+
+
+def skill_menu(session, title, mode, options, callback, *, max_qty=28):
+    """Show (item ID, label, recipe) options and call callback(player, recipe, quantity)."""
+    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
+
+    options = list(options)[:len(SKILLMULTI_ITEMS)]
+    if not options:
+        return
+    items, labels, recipes = zip(*options)
+    max_qty = min(28, max(1, max_qty))
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
+    _flush_varps(session)
+    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
+    _open_sub(session, interfaces.skillmulti, *CHAT_MODAL, SUB_MODAL, "skillmulti")
+    run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
+    padding = (-1,) * (len(SKILLMULTI_ITEMS) - len(items))
+    run_client_script(session, client_scripts.skillmulti_setup, mode, "|".join((title, *labels)),
+                      max_qty, *items, *padding, max_qty)
+    for button in SKILLMULTI_ITEMS[:len(items)]:
+        if_set_events(session, button, start=0, end=max_qty, mask=EV_PAUSEBUTTON)
+    session.pending_skill_menu = (recipes, max_qty, callback)
+
+
+def _skill_menu_continue(session, child, sub):
+    from api.player_output.ui_api import _close_sub
+
+    pending = getattr(session, "pending_skill_menu", None)
+    if pending is None:
+        return
+    recipes, max_qty, callback = pending
+    slot = SKILLMULTI_ITEM_INDEX.get(child)
+    if slot is None or slot >= len(recipes) or not 0 <= sub <= 28:
+        return
+    _close_sub(session, *CHAT_MODAL, "skillmulti")
+    if not is_delayed(session):
+        callback(session, recipes[slot], min(max_qty, max(1, sub)))
 
 
 def choice_dialog(session, title, options, callback):
@@ -93,7 +130,6 @@ def _head_dialogue_continue(session, iface, child):
     pending = getattr(session, "pending_head_dialogue", None)
     if pending is None or pending[0] != (iface, child):
         return
-    session.pending_head_dialogue = None
     _close_sub(session, *CHAT_MODAL, "head_dialogue")
     _, callback = pending
     if callback is not None:
@@ -124,14 +160,16 @@ def mesbox(session, text, callback):
                   start=-1, end=-1, mask=EV_PAUSEBUTTON)
     if_set_text(session, MESSAGEBOX_CONTINUE, "Click here to continue")
     run_client_script(session, 1508, "0")
-    session.pending_mesbox_callback = callback
+    session.pending_mesbox_callback = (callback,)
 
 
 def _mesbox_continue(session, child, sub):
     from api.player_output.ui_api import _close_sub
+    pending = getattr(session, "pending_mesbox_callback", None)
+    if pending is None:
+        return
+    (cb,) = pending
     _close_sub(session, *CHAT_MODAL, "messagebox")
-    cb = getattr(session, "pending_mesbox_callback", None)
-    session.pending_mesbox_callback = None
     if cb is not None:
         try:
             cb()
@@ -187,7 +225,6 @@ def _double_item_statement_continue(session, child, sub):
     pending = getattr(session, "pending_item_statement", None)
     if child != 4 or pending is None or len(pending) != 2 or pending[1] != 11:
         return
-    session.pending_item_statement = None
     _close_sub(session, *CHAT_MODAL, "objectbox_double")
     if pending[0] is not None:
         pending[0]()
@@ -199,7 +236,6 @@ def _item_statement_continue(session, child, sub):
     pending = getattr(session, "pending_item_statement", None)
     if child != OBJECTBOX_UNIVERSE[1] or pending is None or len(pending) != 1:
         return
-    session.pending_item_statement = None
     _close_sub(session, *CHAT_MODAL, "objectbox")
     (callback,) = pending
     if callback is not None:
@@ -208,13 +244,16 @@ def _item_statement_continue(session, child, sub):
 
 def string_dialog(session, title, callback):
     """Chatbox text-entry.  callback(text)."""
-    from api.player_output.ui_api import run_client_script
+    from api.player_output.ui_api import clear_chat_dialog, run_client_script
+
+    clear_chat_dialog(session)
     run_client_script(session, CS2_MESLAYER_MODE9, title, 0)
     session.pending_string_input = callback
     logger.info(f"[{session.username}] string_dialog '{title}'")
 
 
 PAUSEBUTTON_HANDLERS = {
+    interfaces.skillmulti: _skill_menu_continue,
     CHATMENU_INTERFACE: _chatmenu_continue,
     MESSAGEBOX_INTERFACE: _mesbox_continue,
     OBJECTBOX_INTERFACE: _item_statement_continue,
@@ -252,7 +291,9 @@ def handle_resume_stringdialog(session, text, players):
 
 
 def name_dialog(session, title, callback):
-    from api.player_output.ui_api import run_client_script
+    from api.player_output.ui_api import clear_chat_dialog, run_client_script
+
+    clear_chat_dialog(session)
     session.pending_name_input = callback
     run_client_script(session, 109, title)
 

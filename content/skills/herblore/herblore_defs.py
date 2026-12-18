@@ -44,7 +44,6 @@ TICK TIMINGS (from OpenRune weakQueue calls):
 
 from dataclasses import dataclass
 
-from api.config import refs
 
 __all__ = [
     "ANIM_MIX", "ANIM_GRIND", "ANIM_CUT",
@@ -59,8 +58,7 @@ __all__ = [
     "FINISHED_BY_ITEM", "FINISHED_EXCLUDE",
     "ComplexPotion", "COMPLEX_POTIONS",
     "HerbTar", "HERB_TARS", "SWAMP_TAR_ID", "TAR_QTY",
-    "MODE_MAKE", "SKILLMULTI_IFACE",
-    "CS2_SKILLMULTI_SETUP", "MENU_CAP",
+    "MODE_MAKE",
 ]
 
 # ── animations ─────────────────────────────────────────────────
@@ -184,15 +182,7 @@ GRINDING_RECIPES = [
 # Index: {item_id: GrindRecipe}
 GRIND_BY_ITEM = {r.item: r for r in GRINDING_RECIPES}
 
-# ── interface-270 skillmulti constants ─────────────────────────
-# Shared by all herblore subsystems that open a make-X menu.
-# Exact same wire as cooking.py / cooking_combo.py / smithing.py.
-# Verified against rev-239 osrs-dumps: symbols/component.sym
-# 270:15..32 = skillmulti:a..r, cs2 2046/2048/2052.
-SKILLMULTI_IFACE     = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MODE_MAKE            = 22    # enum_1809 val=22 "Make"
-MENU_CAP             = len(refs.SKILLMULTI_ITEMS)
+MODE_MAKE = 22
 
 
 # ══════════════════════════════════════════════════════════════

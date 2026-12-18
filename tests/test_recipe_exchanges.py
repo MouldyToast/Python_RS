@@ -157,7 +157,8 @@ class RecipeTests(BankTestCase):
             with self.subTest(burned=burned, full=full):
                 self.backpack[:] = [(cake.raw_id, 1)] + [(385, 1)] * 26 + [None]
                 before = self.player.stats[STAT_COOKING][1]
-                plugin._begin(self.player, cake, surface, 1)
+                plugin._open_cook_menu(self.player, [cake], surface)
+                self.reply(1)
                 self.ticks(3)
                 if full:
                     self.backpack[27] = (385, 1)
@@ -192,7 +193,8 @@ class RecipeTests(BankTestCase):
         drink = next(rt for rt in plugin._cocktails if rt.cocktail.garnish_at_pour)
         items = [(obj, 1) for obj, qty in drink.ingredient_ids for _ in range(qty)]
         self.backpack[:len(items) + 1] = [(plugin._shaker_id, 1), *items]
-        plugin._mix(self.player, drink)
+        self.bus.publish("held_op1", plugin._shaker_id, session=self.player)
+        self.reply(0, slot=plugin._cocktails.index(drink))
         self.assertEqual(self.backpack[0], (drink.mixed_id, 1))
         self.backpack[1] = (plugin._glass_id, 1)
         self.bus.publish("held_op1", drink.mixed_id, session=self.player)
@@ -221,7 +223,8 @@ class RecipeTests(BankTestCase):
             with self.subTest(roll=roll):
                 self.backpack[:3] = [(item.material, 1), (1733, 1), (1734, 2)]
                 with patch.object(plugin.rng, "randint", return_value=roll) as rng:
-                    plugin._start_leather(self.player, item, (0, LEATHER_CATEGORIES[0], ()), 1)
+                    plugin._open_leather_menu(self.player, [item], (0, LEATHER_CATEGORIES[0], ()))
+                    self.reply(1)
                     self.ticks(4)
                     rng.assert_called_once_with(0, 5)
                 self.assertEqual(self.backpack[:3], [(item.product, 1), (1733, 1), (1734, 1 + roll)])
@@ -297,9 +300,7 @@ class RecipeTests(BankTestCase):
     def test_wine_quantity_packet_and_exact_repeat_ticks(self):
         self.backpack[2:6] = [(1987, 1), (1937, 1)] * 2
         self.use(1987, 1937)
-        uid = (270 << 16) | refs.SKILLMULTI_ITEMS[0].child
-        (opcode, _), payload = client_encoders.resume_pause_button(uid, 2)
-        self.inputs._handle_client_packet(self.player, opcode, payload)
+        self.reply(2)
         with (patch("api.player_output.output._play_player_anim") as animate,
               patch("api.player_output.output._send_player_spotanim") as effect):
             for expected, starts in ((0, 1), (1, 1), (2, 2), (2, 2)):
@@ -412,8 +413,8 @@ class RecipeTests(BankTestCase):
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
         self.backpack[:3] = [(plugin._ammo_mould_id, 1), (plugin._steel_bar_id, 1),
                              (plugin._steel_bar_id, 1)]
-        self.player.pending_smelt_items = [plugin._cannonball_smelt]
-        plugin._smelt_resume(self.player, refs.SKILLMULTI_ITEMS[0].child, 2)
+        plugin.dispatch(self.player, node="furnace")
+        self.reply(2)
         with patch("api.player_output.output._play_player_anim") as animate:
             for tick in range(1, 17):
                 self.ticks(1)
@@ -434,9 +435,7 @@ class RecipeTests(BankTestCase):
         plugin.startup(self.bus, self.server)
         self.player.stats[plugin.STAT] = [5, xp_for_level(5) * 100]
         self.use(50, 1777)
-        uid = (270 << 16) | refs.SKILLMULTI_ITEMS[0].child
-        (opcode, _), payload = client_encoders.resume_pause_button(uid, 1)
-        self.inputs._handle_client_packet(self.player, opcode, payload)
+        self.reply(1)
         self.ticks(1)
         self.assertEqual(self.backpack[:2], [(50, 1), (1777, 1)])
         self.ticks(1)
@@ -445,13 +444,13 @@ class RecipeTests(BankTestCase):
 
     def test_immediate_potion_repeats_only_at_four_ticks_and_respects_count(self):
         from content.skills.herblore.herblore import HerblorePlugin
-        from content.skills.herblore.herblore_defs import FINISHED_POTIONS
 
         herbs = HerblorePlugin()
         herbs.startup(self.bus, self.server)
         self.player.stats[herbs.STAT] = [3, xp_for_level(3) * 100]
         self.backpack[:6] = [(91, 1), (221, 1)] * 3
-        herbs._begin_finished(self.player, FINISHED_POTIONS[0], 2)
+        self.use(91, 221)
+        self.reply(2)
         self.assertEqual(inv_count(self.backpack, 121), 1)
         self.ticks(3)
         self.assertEqual(inv_count(self.backpack, 121), 1)
@@ -499,3 +498,153 @@ class RecipeTests(BankTestCase):
             self.assertEqual(inv_count(self.backpack, 1511), 2 if tick < 10 else 1)
         self.assertIsNone(self.player._campfire_tend_task)
         self.assertEqual(self.player.stats[STAT_FIREMAKING][1], 200 * plugin._logs[1511].xp)
+
+    def reply(self, quantity, slot=0, player=None):
+        uid = (270 << 16) | refs.SKILLMULTI_ITEMS[slot].child
+        (opcode, _), payload = client_encoders.resume_pause_button(uid, quantity)
+        self.inputs._handle_client_packet(player or self.player, opcode, payload)
+
+    def wine_menu(self):
+        self.backpack[2:4] = [(1987, 1), (1937, 1)]
+        self.use(1987, 1937)
+
+    def test_closed_wine_menu_cannot_restart_production(self):
+        self.wine_menu()
+        before = self.backpack[:]
+        (opcode, _), payload = client_encoders.close_modal()
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        self.reply(2)
+        self.ticks(22)
+        self.assertEqual(self.backpack[:], before)
+        self.assertEqual(self.player.stats[STAT_COOKING][1], xp_for_level(99) * 100)
+
+    def test_walk_cancels_menu_before_route_advances(self):
+        from net.packet_framing import JagBuf
+        from net.protocol_defs_r243 import ClientProt
+
+        self.wine_menu()
+        self.player.running = False
+        move = JagBuf()
+        move.p2(3204)
+        move.p2_alt3(3200)
+        move.p1_alt1(0)
+        self.inputs._handle_client_packet(self.player, ClientProt.MOVE_GAMECLICK[0], bytes(move.data[:move.pos]))
+        self.assertEqual(self.player.target_x, 3204)
+        self.reply(2)
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 1987), 2)
+
+    def test_logout_discards_unanswered_menu(self):
+        self.wine_menu()
+        logout = PlayerLogoutProcess({1: self.player}, Mock(), None, self.bus)
+        logout.queue_logout(self.player)
+        self.reply(2)
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 1987), 2)
+        self.assertIsNone(self.player.pending_skill_menu)
+
+    def test_invalid_replies_and_duplicate_do_not_change_the_run(self):
+        self.wine_menu()
+        for quantity, slot in ((2, 1), (29, 0), (65535, 0)):
+            with self.subTest(quantity=quantity, slot=slot):
+                self.reply(quantity, slot)
+                self.assertIsNotNone(self.player.pending_skill_menu)
+                self.assertIsNone(getattr(self.player, "wine_task", None))
+        self.reply(1)
+        self.ticks(1)
+        self.reply(2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 1995), 1)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 1995), 1)
+
+    def test_chat_replacement_drops_both_old_skill_and_old_message_callbacks(self):
+        self.wine_menu()
+        callback = Mock()
+        dialogs.mesbox(self.player, "Continue", callback)
+        self.reply(2)
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 1987), 2)
+        self.wine_menu()
+        (opcode, _), payload = client_encoders.resume_pause_button((229 << 16) | 4, 0)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        callback.assert_not_called()
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 1995), 1)
+
+    def test_two_players_use_different_menus_and_only_latest_selection_survives(self):
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+        from engine.game.inv import _get_inv
+
+        MilkChurningPlugin().startup(self.bus, self.server)
+        churn = script_dsl.resolve_sym("loc", "dairy_churn")
+        other, _ = self.new_player("Churn")
+        other.combat = CombatState()
+        other.player_info_state = PlayerInfoState(2)
+        other.stats = init_stats()
+        other.stats[STAT_COOKING] = [99, xp_for_level(99) * 100]
+        _get_inv(other)[0] = (6697, 1)
+        self.bus.publish("loc_op1", churn, session=self.player)
+        self.wine_menu()
+        self.bus.publish("loc_op1", churn, session=other)
+        self.reply(1, slot=2)
+        self.reply(2)
+        self.reply(1, slot=2, player=other)
+        self.ticks(3)
+        for _ in range(8):
+            self.bus.publish_unbound("player_tick", session=other)
+        self.assertEqual(inv_count(self.backpack, 1995), 2)
+        self.assertEqual(_get_inv(other)[0], (1985, 1))
+
+    def test_flour_and_water_select_dough_by_displayed_slot(self):
+        from content.skills.cooking.cooking_combo import CookingComboPlugin
+
+        plugin = CookingComboPlugin()
+        plugin.startup(self.bus, self.server)
+        self.use(1933, 1929)
+        entries = plugin._groups[frozenset((1933, 1929))]
+        self.reply(1, slot=1)
+        self.ticks(entries[1].combo.delay)
+        self.assertEqual(inv_count(self.backpack, entries[1].product_id), 1)
+
+    def test_count_prompt_and_skill_menu_replace_each_other(self):
+        from api.player_output.ui_api import count_dialog
+        from net.protocol_defs_r243 import ClientProt
+
+        callback = Mock()
+        self.wine_menu()
+        recipe = self.player.pending_skill_menu[0][0]
+        count_dialog(self.player, "How many?", callback)
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 1987), 2)
+        self.wine._open_wine_menu(self.player, recipe)
+        self.inputs._handle_client_packet(self.player, ClientProt.RESUME_P_COUNTDIALOG[0], (2).to_bytes(4))
+        callback.assert_not_called()
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 1995), 1)
+
+    def test_wheel_and_loom_keep_their_modes_and_selected_recipes(self):
+        from api.player_output import ui_api
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        plugin = CraftingPlugin()
+        plugin.server = self.server
+        production_task.bind(self.bus, "crafting_task")
+        self.player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
+        for action, mode, materials, slot, ticks, product in (
+            (plugin._on_spin_wheel_op, 16, [(1779, 1)], 1, 5, 1777),
+            (plugin._on_loom_op, 35, [(5933, 1)] * 6, 0, 3, 5376),
+        ):
+            with self.subTest(action=action.__name__):
+                self.backpack.clear()
+                self.backpack[:len(materials)] = materials
+                with patch.object(ui_api, "run_client_script", wraps=ui_api.run_client_script) as scripts:
+                    action(self.player)
+                setup = scripts.call_args.args
+                self.assertEqual((setup[1], setup[2], setup[5 + slot]), (2046, mode, product))
+                self.reply(1, slot=slot)
+                self.ticks(ticks)
+                self.assertEqual(inv_count(self.backpack, product), 1)

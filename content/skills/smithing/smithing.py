@@ -3,14 +3,9 @@ __all__ = ["SmithingPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.config import refs
-from api.player_output.output import (_flush_varps, _play_player_anim,
-                                      _synth_sound)
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      close_modals, count_dialog,
-                                      if_open_main_modal,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player_output.dialogs import skill_menu
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import close_modals, count_dialog, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -28,12 +23,6 @@ from content.skills.smithing.smithing_defs import (
 
 logger = logging.getLogger("rsprox.skills")
 
-# ════════════════════════════════════════════════════════════════
-# Chatbox smelt menu — interface 270 `skillmulti` wire constants.
-# Verified against rev-239 osrs-dumps (cs2 2046/2048/2052/2054).
-# ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_SMELT = 13                 # enum_1809 op text "Smelt"; quantity
                                 # row on (enum_5178 default true),
                                 # free X on (enum_1810 default true)
@@ -200,7 +189,6 @@ class SmithingPlugin(SkillPlugin):
 
     def _register_hooks(self, bus, server):
         from api.parsers.component_names import COMPONENT_EVENTS
-        from api.player_output.dialogs import register_pausebutton_handler
         from api.player_output.interfaces import IfEvent
         from api.script.script_dsl import on_if_button_id
 
@@ -240,11 +228,6 @@ class SmithingPlugin(SkillPlugin):
             def handler(session=None, _child=child, **_):
                 self._product_click(session, _child)
             on_if_button_id(bus, SMITHING_IFACE, child, handler)
-
-        # The smelt menu's reply path (dialogs' seam for non-chatmenu
-        # pausebutton interfaces — ToA partylist uses it the same way).
-        register_pausebutton_handler(SKILLMULTI_IFACE,
-                                     self._smelt_resume)
 
         production_task.bind(bus, "smithing_task")
 
@@ -314,7 +297,6 @@ class SmithingPlugin(SkillPlugin):
             session.varps.set_varp(QUANTITY_VARP, 1)
         _flush_varps(session)
         if_open_main_modal(session, SMITHING_IFACE)
-
 
     # ── anvil: open the smithing interface ──────────────────────
 
@@ -429,52 +411,10 @@ class SmithingPlugin(SkillPlugin):
                      f"{_aan(product.name.lower())}.")
         return True
 
-    # ── furnace: the chatbox smelt menu (skillmulti wire) ───────
-
     def _open_smelt(self, session):
-        """Open interface 270 with the 8 standard bars.
-
-        Wire (verified against rev-239 cs2 2046 + the itembutton
-        procs; steps 1/2/4 are choice_dialog's chat-modal dance):
-          1. varbit 10670 chatmodal_unclamp = 1, flush
-          2. RUNCLIENTSCRIPT 2379 (chatbox reset background)
-          3. IF_OPENSUB 270 → chatbox:chatmodal (162:567), Modal
-          4. RUNCLIENTSCRIPT 924 (~chat_onsetupchange)
-          5. RUNCLIENTSCRIPT 2046:
-                 (mode, "Title|name1|…", max_qty,
-                  obj0..obj17 (−1 = null terminator), suggested_qty)
-             The cs2 splits the string on '|': title first, then one
-             name per item; item count derives from the first null.
-          6. IF_SETEVENTS for each skillmulti item, subs 0..28, PauseButton — the
-             draw proc creates 29 hidden ccs per item button so the
-             click resumes with %skillmulti_quantity as the sub.
-        """
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "smeltmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join(["What would you like to smelt?"]
-                         + [s.name for s in self._smelt])
-        objs = [s.obj_id for s in self._smelt]
-        objs += [-1] * (len(refs.SKILLMULTI_ITEMS) - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_SMELT, names, 28, *objs, 28)
-
-        for i in range(len(self._smelt)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_smelt_items = list(self._smelt)
+        skill_menu(session, "What would you like to smelt?", MODE_SMELT,
+                   [(item.obj_id, item.name, item) for item in self._smelt],
+                   self._start_smelt)
 
     # ── furnace: cannonball pre-emption ─────────────────────────
 
@@ -488,57 +428,12 @@ class SmithingPlugin(SkillPlugin):
                 and inv_has(inv, self._steel_bar_id))
 
     def _open_cannonball(self, session):
-        """Open interface 270 with just the cannonball product.
-        Same skillmulti wire as _open_smelt but single item."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
+        smelt = self._cannonball_smelt
+        skill_menu(session, "How many bars would you like to smith?", MODE_SMELT,
+                   [(smelt.obj_id, smelt.name, smelt)],
+                   self._start_smelt)
 
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "smeltmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        items = [self._cannonball_smelt]
-        names = "|".join(["How many bars would you like to smith?"]
-                         + [s.name for s in items])
-        objs = [s.obj_id for s in items]
-        objs += [-1] * (len(refs.SKILLMULTI_ITEMS) - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_SMELT, names, 28, *objs, 28)
-
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_smelt_items = items
-
-    # ── furnace: smelt menu resume (shared by both paths) ──────
-
-    def _smelt_resume(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for skillmulti: child identifies the item slot
-        (which item), sub = quantity chosen client-side (0 arrives in
-        no-quantity modes — treated as 1).  Both _open_smelt and
-        _open_cannonball stash their item list on the session; the
-        slot indexes into that list."""
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        items = getattr(session, "pending_smelt_items", None)
-        session.pending_smelt_items = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "smeltmenu")
-        if items is None:
-            return
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        if not (0 <= slot < len(items)):
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-
-        smelt = items[slot]
+    def _start_smelt(self, session, smelt, qty):
         if not self._can_smelt(session, smelt):
             return
         is_cball = smelt.obj_id == self._cannonball_id

@@ -2,11 +2,8 @@ __all__ = ["FletchingPlugin"]
 
 import logging
 
-from api.config import refs
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import (_close_sub, _open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player_output.dialogs import skill_menu
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -33,14 +30,6 @@ from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
-# ════════════════════════════════════════════════════════════════
-# Chatbox make menu — interface 270 `skillmulti` wire constants.
-# cooking.py's block verbatim (rev-239 symbols/component.sym).
-# ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
-
 
 class FletchingPlugin(PluginScript):
     STAT = STAT_FLETCHING
@@ -54,9 +43,6 @@ class FletchingPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         # Knife + log
         for log_id in LOG_BY_ID:
@@ -155,9 +141,6 @@ class FletchingPlugin(PluginScript):
             self._on_bolt_tip(session, btc)
         return handler
 
-    # ════════════════════════════════════════════════════════════
-    # LOG CUTTING — knife + log → skillmulti menu
-    # ════════════════════════════════════════════════════════════
 
     def _on_knife_log(self, session, log_id):
         name, products = LOG_BY_ID[log_id]
@@ -167,14 +150,9 @@ class FletchingPlugin(PluginScript):
         if not inv_has(inv, KNIFE):
             return
 
-        # Single product (teak/mahogany) → quantity menu, not
-        # multi-product. Multi → skillmulti.
-        if len(products) == 1:
-            self._open_single_menu(session, products[0].product,
-                                   MODE_MAKE, "log_cut", products)
-        else:
-            self._open_multi_menu(session, products, MODE_MAKE,
-                                  "log_cut")
+        title = "How many would you like to make?" if len(products) == 1 else "What would you like to make?"
+        skill_menu(session, title, MODE_MAKE,
+                   [(p.product, self._obj_name(p.product), p) for p in products], self._start_log_cut)
 
     def _log_cut_step(self, session, lp):
         """One log cut: level gate, consume log(s), add product, xp,
@@ -214,8 +192,9 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, bs.unstrung) or not inv_has(inv, bs.string):
             return
-        self._open_single_menu(session, bs.product, MODE_STRING,
-                               "bow_string", (bs,))
+        skill_menu(session, "How many would you like to make?", MODE_STRING,
+                   [(bs.product, self._obj_name(bs.product), bs)],
+                   self._start_bow_string)
 
     def _string_step(self, session, bs):
         inv = _get_inv(session)
@@ -250,8 +229,9 @@ class FletchingPlugin(PluginScript):
         if xa.needs_hammer and not inv_has(inv, HAMMER):
             mes(session, self.HAMMER_MSG)
             return
-        self._open_single_menu(session, xa.product, MODE_MAKE,
-                               "xbow_asm", (xa,))
+        skill_menu(session, "How many would you like to make?", MODE_MAKE,
+                   [(xa.product, self._obj_name(xa.product), xa)],
+                   self._start_xbow_asm)
 
     def _xbow_asm_step(self, session, xa):
         inv = _get_inv(session)
@@ -336,8 +316,9 @@ class FletchingPlugin(PluginScript):
         elif ammo.type.instant or available <= ammo.type.sets:
             self._make_ammo(session, ammo, available)
         else:
-            self._open_single_menu(session, ammo.product, MODE_MAKE, "ammo", (ammo,),
-                                   title=f"How many sets of {ammo.type.sets}?")
+            skill_menu(session, f'How many sets of {ammo.type.sets}?', MODE_MAKE,
+                       [(ammo.product, self._obj_name(ammo.product), ammo)],
+                       self._start_ammo)
 
     def _ammo_timed_step(self, session, ammo):
         inv = _get_inv(session)
@@ -420,11 +401,9 @@ class FletchingPlugin(PluginScript):
             return
         if not inv_has(inv, CHISEL):
             return
-        self._open_single_menu(session, btc.product, MODE_CUT,
-                               "bolt_tip", (btc,),
-                               title=f"How many sets of "
-                                     f"{btc.product_qty} will you "
-                                     f"make?")
+        skill_menu(session, f'How many sets of {btc.product_qty} will you make?', MODE_CUT,
+                   [(btc.product, self._obj_name(btc.product), btc)],
+                   self._start_bolt_tip)
 
     def _bolt_tip_step(self, session, btc):
         inv = _get_inv(session)
@@ -456,8 +435,9 @@ class FletchingPlugin(PluginScript):
         if not inv_has(inv, KNIFE):
             mes(session, "You need a knife to fletch this.")
             return
-        self._open_single_menu(session, BATTLESTAFF, MODE_MAKE,
-                               "celastrus", None)
+        skill_menu(session, "How many would you like to make?", MODE_MAKE,
+                   [(BATTLESTAFF, self._obj_name(BATTLESTAFF), None)],
+                   self._start_celastrus)
 
     def _celastrus_step(self, session):
         inv = _get_inv(session)
@@ -489,10 +469,9 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, ACHEY_LOGS) or not inv_has(inv, KNIFE):
             return
-        self._open_single_menu(session, OGRE_SHAFT, MODE_MAKE,
-                               "ogre_shaft", None,
-                               title="How many logs do you wish to "
-                                     "fletch?")
+        skill_menu(session, 'How many logs do you wish to fletch?', MODE_MAKE,
+                   [(OGRE_SHAFT, self._obj_name(OGRE_SHAFT), None)],
+                   self._start_ogre_shaft)
 
     def _ogre_shaft_step(self, session):
         import random
@@ -516,10 +495,9 @@ class FletchingPlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, WOLF_BONES) or not inv_has(inv, CHISEL):
             return
-        self._open_single_menu(session, WOLFBONE_TIPS, MODE_CUT,
-                               "wolfbone", None,
-                               title="How many bones do you wish to "
-                                     "fletch?")
+        skill_menu(session, 'How many bones do you wish to fletch?', MODE_CUT,
+                   [(WOLFBONE_TIPS, self._obj_name(WOLFBONE_TIPS), None)],
+                   self._start_wolfbone)
 
     def _wolfbone_step(self, session):
         import random
@@ -544,8 +522,9 @@ class FletchingPlugin(PluginScript):
         if not inv_has(inv, ACHEY_LOGS) or not inv_has(inv, WOLF_BONES):
             mes(session, self.NO_ITEMS_MSG)
             return
-        self._open_single_menu(session, UNSTRUNG_COMP, MODE_MAKE,
-                               "comp_create", None)
+        skill_menu(session, "How many would you like to make?", MODE_MAKE,
+                   [(UNSTRUNG_COMP, self._obj_name(UNSTRUNG_COMP), None)],
+                   self._start_comp_create)
 
     def _comp_create_step(self, session):
         inv = _get_inv(session)
@@ -569,8 +548,9 @@ class FletchingPlugin(PluginScript):
         if not inv_has(inv, UNSTRUNG_COMP) or not inv_has(inv, BOW_STRING):
             mes(session, self.NO_ITEMS_MSG)
             return
-        self._open_single_menu(session, COMP_OGRE_BOW, MODE_STRING,
-                               "comp_string", None)
+        skill_menu(session, "How many would you like to make?", MODE_STRING,
+                   [(COMP_OGRE_BOW, self._obj_name(COMP_OGRE_BOW), None)],
+                   self._start_comp_string)
 
     def _comp_string_step(self, session):
         inv = _get_inv(session)
@@ -585,196 +565,75 @@ class FletchingPlugin(PluginScript):
                      "ogre bow.")
         return True
 
-    # ════════════════════════════════════════════════════════════
-    # Interface 270 — skillmulti menu (shared wire)
-    # ════════════════════════════════════════════════════════════
+    def _start_log_cut(self, session, lp, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=lambda s: self._log_cut_step(s, lp),
+            anim=ANIM_FLETCH, cycle=3,
+            guard=lambda s: inv_has(
+                _get_inv(s), lp.material, lp.material_qty))
 
-    def _open_multi_menu(self, session, products, mode, tag):
-        """Open the multi-product skillmulti menu (log cutting with
-        2+ products). `products` is a tuple of LogProduct."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
+    def _start_bow_string(self, session, bs, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=lambda s: self._string_step(s, bs),
+            anim=bs.anim, cycle=2,
+            guard=lambda s: (
+                inv_has(_get_inv(s), bs.unstrung)
+                and inv_has(_get_inv(s), bs.string)))
 
-        self._claim_pausebutton()
+    def _start_xbow_asm(self, session, xa, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=lambda s: self._xbow_asm_step(s, xa),
+            cycle=2,
+            guard=lambda s: (
+                inv_has(_get_inv(s), xa.stock)
+                and inv_has(_get_inv(s), xa.limbs)))
 
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
+    def _start_bolt_tip(self, session, btc, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=lambda s: self._bolt_tip_step(s, btc),
+            anim=btc.anim, cycle=4,
+            guard=lambda s: inv_has(
+                _get_inv(s), btc.gem))
 
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "fletchmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
+    def _start_ammo(self, session, ammo, qty):
+        arrow = ammo.type == AmmoType.ARROW
+        production_task.start(session, "fletching_task", count=qty,
+            step=lambda player: self._ammo_timed_step(player, ammo),
+            anim=None if arrow else ANIM_FLETCH, cycle=1 if arrow else 2,
+            guard=lambda player: all(inv_has(_get_inv(player), obj, amount)
+                                     for obj, amount in ammo.materials))
 
-        title = "What would you like to make?"
-        names = "|".join([title] +
-                         [self._obj_name(p.product) for p in products])
-        objs = [p.product for p in products]
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
+    def _start_celastrus(self, session, _, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=self._celastrus_step,
+            anim=ANIM_FLETCH, cycle=4,
+            guard=lambda s: inv_has(_get_inv(s), CELASTRUS_BARK))
 
-        for i in range(len(products)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
+    def _start_ogre_shaft(self, session, _, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=self._ogre_shaft_step,
+            anim=ANIM_FLETCH, cycle=3,
+            guard=lambda s: inv_has(_get_inv(s), ACHEY_LOGS))
 
-        session.pending_fletch_menu = (tag, list(products))
+    def _start_wolfbone(self, session, _, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=self._wolfbone_step,
+            anim=ANIM_FLETCH, cycle=3,
+            guard=lambda s: inv_has(_get_inv(s), WOLF_BONES))
 
-    def _open_single_menu(self, session, product_id, mode, tag, data,
-                          title=None):
-        """Open a single-product quantity menu."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
+    def _start_comp_create(self, session, _, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=self._comp_create_step,
+            anim=ANIM_FLETCH, cycle=3,
+            guard=lambda s: (inv_has(_get_inv(s), ACHEY_LOGS)
+                             and inv_has(_get_inv(s), WOLF_BONES)))
 
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "fletchmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        pname = self._obj_name(product_id)
-        if title is None:
-            title = "How many would you like to make?"
-        names = "|".join([title, pname])
-        objs = [product_id] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
-
-        if_set_events(session,
-                      refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_fletch_menu = (tag, list(data) if data else [])
-
-    # ── 270 chaining ────────────────────────────────────────────
-
-    def _claim_pausebutton(self):
-        """Lazy-claim the 270 slot — cooking.py protocol verbatim."""
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270 while chained:
-        ours when a fletch menu is pending, otherwise forwarded to
-        the displaced handler."""
-        if getattr(session, "pending_fletch_menu", None) is not None:
-            self._menu_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _menu_resume(self, session, child, sub):
-        """child identifies the product slot, sub = quantity chosen."""
-        from api.player_output.dialogs import CHAT_MODAL
-
-        pending = getattr(session, "pending_fletch_menu", None)
-        session.pending_fletch_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1],
-                   "fletchmenu")
-        if pending is None:
-            return
-
-        tag, data = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        qty = sub if 1 <= sub <= 28 else 1
-
-        if tag == "log_cut":
-            if 0 <= slot < len(data):
-                lp = data[slot]
-                production_task.start(session, "fletching_task", count=qty,
-                    step=lambda s, _lp=lp: self._log_cut_step(s, _lp),
-                    anim=ANIM_FLETCH, cycle=3,
-                    guard=lambda s, _lp=lp: inv_has(
-                        _get_inv(s), _lp.material, _lp.material_qty))
-
-        elif tag == "bow_string":
-            if data:
-                bs = data[0]
-                production_task.start(session, "fletching_task", count=qty,
-                    step=lambda s, _bs=bs: self._string_step(s, _bs),
-                    anim=bs.anim, cycle=2,
-                    guard=lambda s, _bs=bs: (
-                        inv_has(_get_inv(s), _bs.unstrung)
-                        and inv_has(_get_inv(s), _bs.string)))
-
-        elif tag == "xbow_asm":
-            if data:
-                xa = data[0]
-                production_task.start(session, "fletching_task", count=qty,
-                    step=lambda s, _xa=xa: self._xbow_asm_step(s, _xa),
-                    cycle=2,
-                    guard=lambda s, _xa=xa: (
-                        inv_has(_get_inv(s), _xa.stock)
-                        and inv_has(_get_inv(s), _xa.limbs)))
-
-        elif tag == "bolt_tip":
-            if data:
-                btc = data[0]
-                production_task.start(session, "fletching_task", count=qty,
-                    step=lambda s, _btc=btc: self._bolt_tip_step(s, _btc),
-                    anim=btc.anim, cycle=4,
-                    guard=lambda s, _btc=btc: inv_has(
-                        _get_inv(s), _btc.gem))
-
-        elif tag == "ammo":
-            if data:
-                ammo = data[0]
-                arrow = ammo.type == AmmoType.ARROW
-                production_task.start(session, "fletching_task", count=qty,
-                    step=lambda player: self._ammo_timed_step(player, ammo),
-                    anim=None if arrow else ANIM_FLETCH, cycle=1 if arrow else 2,
-                    guard=lambda player: all(inv_has(_get_inv(player), obj, amount)
-                                             for obj, amount in ammo.materials))
-
-        elif tag == "celastrus":
-            production_task.start(session, "fletching_task", count=qty,
-                step=self._celastrus_step,
-                anim=ANIM_FLETCH, cycle=4,
-                guard=lambda s: inv_has(_get_inv(s), CELASTRUS_BARK))
-
-        elif tag == "ogre_shaft":
-            production_task.start(session, "fletching_task", count=qty,
-                step=self._ogre_shaft_step,
-                anim=ANIM_FLETCH, cycle=3,
-                guard=lambda s: inv_has(_get_inv(s), ACHEY_LOGS))
-
-        elif tag == "wolfbone":
-            production_task.start(session, "fletching_task", count=qty,
-                step=self._wolfbone_step,
-                anim=ANIM_FLETCH, cycle=3,
-                guard=lambda s: inv_has(_get_inv(s), WOLF_BONES))
-
-        elif tag == "comp_create":
-            production_task.start(session, "fletching_task", count=qty,
-                step=self._comp_create_step,
-                anim=ANIM_FLETCH, cycle=3,
-                guard=lambda s: (inv_has(_get_inv(s), ACHEY_LOGS)
-                                 and inv_has(_get_inv(s), WOLF_BONES)))
-
-        elif tag == "comp_string":
-            production_task.start(session, "fletching_task", count=qty,
-                step=self._comp_string_step,
-                anim=COMP_OGRE_STRING_ANIM, cycle=2,
-                guard=lambda s: (inv_has(_get_inv(s), UNSTRUNG_COMP)
-                                 and inv_has(_get_inv(s), BOW_STRING)))
+    def _start_comp_string(self, session, _, qty):
+        production_task.start(session, "fletching_task", count=qty,
+            step=self._comp_string_step,
+            anim=COMP_OGRE_STRING_ANIM, cycle=2,
+            guard=lambda s: (inv_has(_get_inv(s), UNSTRUNG_COMP)
+                             and inv_has(_get_inv(s), BOW_STRING)))
 
     def _obj_name(self, obj_id):
         defn = self.server.entity_defs.objs.get(obj_id)

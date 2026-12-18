@@ -16,14 +16,14 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
-from api.player_output.dialogs import register_pausebutton_handler
+from api.player_output.dialogs import register_pausebutton_handler, skill_menu
 from api.player_output.output import (
-    _flush_varps, _play_player_anim, _send_inv, _send_map_anim,
-    _send_player_spotanim, _send_proj_anim, _synth_sound,
+    _play_player_anim, _send_inv, _send_map_anim, _send_player_spotanim,
+    _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import (
-    _close_sub, _open_sub, MAINMODAL, SUB_MODAL, if_close_sub, if_open_main,
-    if_set_events, if_set_text, mes, run_client_script, start_buff_timers,
+    MAINMODAL, if_close_sub, if_open_main, if_set_text,
+    mes, run_client_script, start_buff_timers,
 )
 from api.script.script_dsl import on_op_held_named
 from api.spells_autocast.autocast_weapons import set_spellbook
@@ -66,9 +66,6 @@ logger = logging.getLogger("rsprox.magic")
 
 _BOOKS = (standard_defs, ancient_defs, lunar_defs, arceuus_defs)
 
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
@@ -104,9 +101,6 @@ class MagicPlugin(PluginScript):
         self.server = None
         self.runes = None
         self._stafforb_id = -1
-        self._route_fn = None
-        self._prior_270 = None
-        self._forwarding = False
 
     def startup(self, bus, server):
         registry = getattr(server, "magic_spell_registry", None)
@@ -118,7 +112,6 @@ class MagicPlugin(PluginScript):
             return
         self.server = server
         self.runes = runes
-        self._route_fn = self._menu_route
         by_sym = getattr(defs, "objs_by_sym", {}) or {}
 
         destinations = {}
@@ -751,9 +744,6 @@ class MagicPlugin(PluginScript):
         mes(session, f"You convert {len(slots)} x bones to {noun}.")
         st.action_delay = tick + standard_defs.BONES_DELAY
 
-    # ════════════════════════════════════════════════════════════════
-    # Sitting M2 — crossbow bolt enchantments (skillmulti picker)
-    # ════════════════════════════════════════════════════════════════
 
     def _op_bolt_menu(self, session, entries, op):
         if op != 1:
@@ -767,107 +757,17 @@ class MagicPlugin(PluginScript):
             return
         session.interaction = None
         cancel(session)
-        show = avail[:MENU_CAP]
-        self._open_menu(session, standard_defs.BOLT_MENU_TITLE,
-                        standard_defs.MODE_ENCHANT,
-                        [e[1] for e in show], ("bolt", show))
+        skill_menu(session, standard_defs.BOLT_MENU_TITLE, standard_defs.MODE_ENCHANT,
+                   [(entry[1], self._obj_name(entry[1]), entry) for entry in avail],
+                   self._start_bolts)
 
-    def _open_menu(self, session, title, mode, product_ids, pending):
-        """fletching.py's skillmulti opener, magic-tagged. Shared by
-        the bolt picker (verb 19 Enchant) and the orb quantity menu
-        (verb 11 Charge)."""
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "magicmenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join([title] +
-                         [self._obj_name(p) for p in product_ids])
-        objs = list(product_ids)
-        objs += [-1] * (MENU_CAP - len(objs))
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          mode, names, 28, *objs, 28)
-
-        for i in range(len(product_ids)):
-            if_set_events(session,
-                          refs.SKILLMULTI_ITEMS[i],
-                          start=0, end=28, mask=EV_PAUSEBUTTON)
-
-        session.pending_magic_menu = pending
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_magic_menu", None) is not None:
-            self._menu_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _menu_resume(self, session, child, sub):
-        """child identifies the bolt slot, sub = number of casts."""
-        from api.player_output.dialogs import CHAT_MODAL
-
-        pending = getattr(session, "pending_magic_menu", None)
-        session.pending_magic_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "magicmenu")
-        if pending is None:
-            return
-        tag, data = pending
-        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
-        qty = sub if 1 <= sub <= 28 else 1
-
-        if tag == "bolt" and 0 <= slot < len(data):
-            bolt_id, product_id, xp_tenths, synth = data[slot]
-
-            def step(s, bolt_id=bolt_id, product_id=product_id,
-                     xp_tenths=xp_tenths, synth=synth):
-                return self._bolt_step(s, bolt_id, product_id,
-                                       xp_tenths, synth)
-
-            production_task.start(session, "magic_task",
-                count=qty, step=step,
-                anim=standard_defs.BOLT_ANIM,
-                gfx=standard_defs.BOLT_GFX,
-                cycle=standard_defs.BOLT_CYCLE,
-                guard=lambda s, bolt_id=bolt_id: inv_has(_get_inv(s),
-                                                         bolt_id))
-            return
-
-        if tag == "orb" and slot == 0:
-            spell, product_id, gfx = data
-            orb_id = self._stafforb_id
-
-            def step(s, spell=spell, product_id=product_id):
-                return self._orb_step(s, spell, product_id)
-
-            production_task.start(session, "magic_task",
-                count=qty, step=step,
-                anim=standard_defs.ORB_ANIM, gfx=gfx,
-                cycle=standard_defs.ORB_CYCLE,
-                guard=lambda s, orb_id=orb_id: inv_has(_get_inv(s),
-                                                       orb_id))
+    def _start_bolts(self, session, entry, qty):
+        bolt_id, product_id, xp_tenths, synth = entry
+        production_task.start(session, "magic_task", count=qty,
+            step=lambda player: self._bolt_step(player, bolt_id, product_id, xp_tenths, synth),
+            anim=standard_defs.BOLT_ANIM, gfx=standard_defs.BOLT_GFX,
+            cycle=standard_defs.BOLT_CYCLE,
+            guard=lambda player: inv_has(_get_inv(player), bolt_id))
 
     def _bolt_step(self, session, bolt_id, product_id, xp_tenths,
                    synth):
@@ -1075,9 +975,16 @@ class MagicPlugin(PluginScript):
         if not inv_has(_get_inv(session), self._stafforb_id):
             mes(session, standard_defs.ORB_NO_ORB_MSG)
             return
-        self._open_menu(session, standard_defs.ORB_MENU_TITLE,
-                        standard_defs.MODE_CHARGE, [product_id],
-                        ("orb", (spell, product_id, orb.gfx)))
+        skill_menu(session, standard_defs.ORB_MENU_TITLE, standard_defs.MODE_CHARGE,
+                   [(product_id, self._obj_name(product_id), (spell, product_id, orb.gfx))],
+                   self._start_orbs)
+
+    def _start_orbs(self, session, entry, qty):
+        spell, product_id, gfx = entry
+        production_task.start(session, "magic_task", count=qty,
+            step=lambda player: self._orb_step(player, spell, product_id),
+            anim=standard_defs.ORB_ANIM, gfx=gfx, cycle=standard_defs.ORB_CYCLE,
+            guard=lambda player: inv_has(_get_inv(player), self._stafforb_id))
 
     def _orb_step(self, session, spell, product_id):
         # attempt_cast consumes 3 cosmic + 30 elemental + the

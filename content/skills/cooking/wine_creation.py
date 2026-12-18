@@ -4,13 +4,10 @@ import logging
 import random
 from dataclasses import dataclass
 
-from api.config import refs
+from api.player_output.dialogs import skill_menu
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
-from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (_open_sub, SUB_MODAL,
-                                      if_set_events, mes,
-                                      run_client_script)
+from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u, on_op_obj, resolve_sym
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -55,10 +52,7 @@ WINES = [
 ]
 
 
-SKILLMULTI_IFACE = refs.interfaces.skillmulti
-CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22
-MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass(frozen=True)
@@ -77,9 +71,6 @@ class WineCreationPlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
         self.rng = random.Random()
-        self._route_fn = self._menu_route
-        self._prior_270 = None
-        self._forwarding = False
 
         jug_id = self._jug_id = resolve_sym("obj", JUG_WATER_SYM)
         for w in WINES:
@@ -109,7 +100,6 @@ class WineCreationPlugin(PluginScript):
         return defn.name
 
     def _on_pair(self, session, rt):
-        session.pending_wine_menu = None
         inv = _get_inv(session)
         possible = min(inv_count(inv, rt.grapes_id),
                        inv_count(inv, self._jug_id))
@@ -119,62 +109,9 @@ class WineCreationPlugin(PluginScript):
         self._open_wine_menu(session, rt)
 
     def _open_wine_menu(self, session, rt):
-        from api.player_output.dialogs import (
-            CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND,
-            CS2_CHAT_ONSETUPCHANGE, EV_PAUSEBUTTON,
-            VARBIT_CHATMODAL_UNCLAMP)
-
-        self._claim_pausebutton()
-
-        session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
-        _flush_varps(session)
-
-        run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-        _open_sub(session, SKILLMULTI_IFACE, CHAT_MODAL[0],
-                  CHAT_MODAL[1], SUB_MODAL, "winemenu")
-        run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-        names = "|".join(["How many wines would you like to ferment?",
-                          rt.name])
-        objs = [rt.unfermented_id] + [-1] * (MENU_CAP - 1)
-        run_client_script(session, CS2_SKILLMULTI_SETUP,
-                          MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
-                      start=0, end=28, mask=EV_PAUSEBUTTON)
-        session.pending_wine_menu = rt
-
-    def _claim_pausebutton(self):
-        from api.player_output.dialogs import (
-            PAUSEBUTTON_HANDLERS, register_pausebutton_handler)
-        cur = PAUSEBUTTON_HANDLERS.get(SKILLMULTI_IFACE)
-        if cur is self._route_fn:
-            return
-        self._prior_270 = cur
-        register_pausebutton_handler(SKILLMULTI_IFACE, self._route_fn)
-
-    def _menu_route(self, session, child, sub):
-        if getattr(session, "pending_wine_menu", None) is not None:
-            self._wine_resume(session, child, sub)
-            return
-        if self._prior_270 is None or self._forwarding:
-            return
-        self._forwarding = True
-        try:
-            self._prior_270(session, child, sub)
-        finally:
-            self._forwarding = False
-
-    def _wine_resume(self, session, child, sub):
-        from api.player_output.dialogs import CHAT_MODAL
-        from api.player_output.ui_api import _close_sub
-
-        rt = getattr(session, "pending_wine_menu", None)
-        session.pending_wine_menu = None
-        _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "winemenu")
-        if rt is None or child != refs.SKILLMULTI_ITEMS[0].child:
-            return
-        qty = sub if 1 <= sub <= 28 else 1
-        self._begin(session, rt, qty)
+        skill_menu(session, "How many wines would you like to ferment?", MODE_MAKE,
+                   [(rt.unfermented_id, rt.name, rt)],
+                   self._begin)
 
     def _begin(self, session, rt, count):
         if session.stats[self.STAT][0] < rt.recipe.level:

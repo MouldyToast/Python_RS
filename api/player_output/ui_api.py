@@ -14,7 +14,7 @@ __all__ = [
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
     "if_close_sub", "close_modals",
-    "if_close", "if_close_modals", "has_modal", "clear_pending_action", "clear_interaction",
+    "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction",
     "if_set_text", "if_set_events",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
@@ -121,7 +121,7 @@ def _runclientscript(session, script_id, *args):
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
-        session.pending_choice_input = None
+        clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
               f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
@@ -129,7 +129,7 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
 
 def _close_sub(session, dest_if, dest_child, ctx):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
-        session.pending_choice_input = None
+        clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
@@ -277,11 +277,7 @@ def if_set_text(session, comp, text):
 
 
 def count_dialog(session, title, callback):
-    """Numeric-entry chatbox dialog (OpenRune ProtectedAccess.
-    countDialog): RUNCLIENTSCRIPT 108 (meslayer_mode7) opens the
-    client's count input; the reply arrives as RESUME_P_COUNTDIALOG
-    and game_server invokes `callback(abs(count))`. No coroutines —
-    one pending callback per session; a new dialog replaces it."""
+    clear_chat_dialog(session)
     session.pending_count_input = callback
     _runclientscript(session, 108, title)
 
@@ -319,6 +315,7 @@ def confirm_overlay(session, target, title, text, cancel, confirm,
         if_close_sub(_s, _t, "confirm_overlay")
         _cb(count != 0)
 
+    clear_chat_dialog(session)
     session.pending_count_input = _resume
     if_open_overlay(session, POPUPOVERLAY, target)
     run_client_script(session, CS2_CONFIRM_OVERLAY,
@@ -335,36 +332,26 @@ def if_set_events(session, comp, start, end, mask):
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
-_PENDING_DIALOG_ATTRS = (
-    # dialogs.py
+_CHAT_DIALOG_ATTRS = (
+    "pending_skill_menu",
     "pending_choice_input",
     "pending_head_dialogue",
     "pending_mesbox_callback",
     "pending_item_statement",
     "pending_string_input",
     "pending_name_input",
-    # ui_api.py (count_dialog / confirm_overlay)
     "pending_count_input",
-    # skill menus (interface 270 skillmulti + chatmenu)
-    "pending_fletch_menu",
-    "pending_herb_menu",
-    "pending_cook_menu",
-    "pending_combo_menu",
-    "pending_smelt_items",
-    "pending_magic_menu",
-    "pending_craft_gem",
-    "pending_craft_bstaff",
-    "pending_craft_leather",
-    "pending_craft_lshield",
-    "pending_craft_glass",
-    "pending_craft_pottery",
-    "pending_craft_spin",
-    "pending_craft_weave",
-    "pending_craft_mglass",
-    "pending_craft_soda",
+)
+
+
+def clear_chat_dialog(session):
+    for attr in _CHAT_DIALOG_ATTRS:
+        if getattr(session, attr, None) is not None:
+            setattr(session, attr, None)
+
+
+_PENDING_DIALOG_ATTRS = (
     "pending_craft_jewellery",
-    # shipyard workbench
-    "_pending_workbench",
     # combat equipment (destroy dialog)
     "pending_destroy",
     # construction build menu
@@ -379,7 +366,7 @@ _PENDING_DIALOG_ATTRS = (
 
 def has_modal(session):
     return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
-            or any(getattr(session, attr, None) is not None for attr in _PENDING_DIALOG_ATTRS))
+            or any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS + _PENDING_DIALOG_ATTRS))
 
 
 def if_close_modals(session, bus=None):
