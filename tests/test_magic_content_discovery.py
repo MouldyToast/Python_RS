@@ -38,7 +38,7 @@ from api.player_output.interfaces import InterfaceState
 from api.spells_autocast.autocast_weapons import init_autocast_weapons
 from api.spells_runes.magic_rune_repos import init_rune_repositories
 from api.stats.stats import (
-    STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
+    STAT_COOKING, STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
     heal_hitpoints, init_stats, xp_for_level,
 )
 from api.config.refs import components, varbits
@@ -2111,11 +2111,18 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.target_ground_item(player, obj)
         process_interaction(player, Mock(), self.bus, self.server.tick)
         self.assertEqual(inv[:3], [(563, 2), (556, 2), None])
-        self.assertFalse(getattr(player, "wine_ferment_tick", None))
+        self.assertFalse(getattr(player, "_action_queue", None))
         self.send_input(player, *client_encoders.opobj(3, obj.obj_id, obj.x, obj.z))
         process_interaction(player, Mock(), self.bus, self.server.tick)
         self.assertEqual(inv[2], (1995, 1))
-        self.assertEqual(player.wine_ferment_tick, 20)
+        player.stats[STAT_COOKING] = [99, xp_for_level(99) * 100]
+        player.cur_x += 1
+        for _ in range(19):
+            self.tick(player)
+        self.assertEqual(inv[2], (1995, 1))
+        self.tick(player)
+        self.assertEqual(inv[2], (1993, 1))
+        self.assertEqual(player.stats[STAT_COOKING][1], (xp_for_level(99) + 200) * 100)
         self.assertFalse(self.server.ground_objs.find_at(*obj.coord_key))
 
     def demon(self, player):

@@ -1,3 +1,4 @@
+from api.bank.bank_storage import exchange_banked_items
 from engine.game import inv as inventory
 from engine.game.item import item_meta
 
@@ -17,6 +18,15 @@ def inv_exchange(session, server, costs, outputs, *, slot=None):
         return False
     inv.apply(planned)
     inventory.inv_send(session, inv)
+    return True
+
+
+def bank_exchange(session, server, costs, outputs):
+    bank = inventory.get_inv(session, inventory.INV_BANK)
+    if not exchange_banked_items(session, server, bank, costs, outputs):
+        return False
+    if bank.inv_id in getattr(session, "inv_transmitted", ()):
+        inventory.inv_send(session, bank)
     return True
 
 

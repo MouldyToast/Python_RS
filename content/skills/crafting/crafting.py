@@ -1,30 +1,3 @@
-"""
-content/skills/crafting/crafting.py — Crafting, standalone plugin.
-
-Auto-discovered by load_plugins("content", ...) like Cooking and
-Smithing. Two files (this + crafting_defs.py), no api/skills
-additions.
-
-SITTING 1 (S1): Item-on-item crafts — gem cutting, amulet stringing,
-battlestaff attaching, limestone brick. All pure held_u triggers with
-no loc interaction.
-
-SITTING 2–5 (future): leather, glassblowing, pottery, spinning,
-weaving, molten glass, jewellery (gold/silver interfaces), tanning,
-crafting guild door.
-
-INTERFACE-270 SHARING: gem cutting (amethyst) and battlestaff
-attaching use the chatbox skillmulti menu. Same lazy-claim + chain
-pattern as cooking.py (see that module's docstring for the full
-contract). This is the FOURTH 270 claimant (after Smithing,
-Cooking, CookingCombo); the forwarding reentrancy guard handles the
-chain depth.
-
-Reference: OpenRune content/skills/crafting/CraftingDefinitions.java
-and content/skills/crafting/actions/ for all mechanics; rev-239
-osrs-dumps for every id.
-"""
-
 __all__ = ["CraftingPlugin"]
 
 from net import interface_output
@@ -45,8 +18,7 @@ from engine.events.event_bus import EventBus, PluginScript
 from api.skills.production_task import register as _reg_task, cancel_others
 from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
-from engine.game.inv import (INV_WORN, _get_inv, get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_count, inv_has
 
 from content.skills.crafting.crafting_defs import (
 
@@ -693,16 +665,10 @@ class CraftingPlugin(PluginScript):
                     entry = e
                     break
 
-        inv = _get_inv(session)
-        if not inv_has(inv, string_id) or not inv_has(inv, unstrung_id):
+        if not inv_exchange(session, self.server, [(string_id, 1), (unstrung_id, 1)], [(entry.product_id, 1)]):
             return
-
-        inv_remove(inv, string_id, 1)
-        inv_remove(inv, unstrung_id, 1)
-        inv_add(inv, self.server, entry.product_id, 1)
         stat_advance(session, STAT_CRAFTING, AMULET_STRING_XP)
         mes(session, "You string the amulet.")
-        inv_send(session, inv)
 
     # ════════════════════════════════════════════════════════════
     # BATTLESTAFF ATTACHING
@@ -798,23 +764,16 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _bstaff_step(self, session, bstaff):
-        """One battlestaff craft. Return False to end the run."""
-        inv = _get_inv(session)
-        if not inv_has(inv, bstaff.orb_id) \
-                or not inv_has(inv, BATTLESTAFF_ID):
-            return False
-
         level = session.stats[STAT_CRAFTING][0]
         if level < bstaff.data.level:
             return False
 
-        inv_remove(inv, bstaff.orb_id, 1)
-        inv_remove(inv, BATTLESTAFF_ID, 1)
-        inv_add(inv, self.server, bstaff.product_id, 1)
+        costs = [(bstaff.orb_id, 1), (BATTLESTAFF_ID, 1)]
+        if not inv_exchange(session, self.server, costs, [(bstaff.product_id, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, bstaff.data.xp)
         orb_name = self._obj_name(bstaff.orb_id).lower()
         mes(session, f"You attach the battlestaff to the {orb_name}.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -839,25 +798,23 @@ class CraftingPlugin(PluginScript):
 
         _play_player_anim(session, session.combat, LIMESTONE_ANIM,
                           prio=0)
-        inv_remove(inv, LIMESTONE_ID, 1)
-
         spread = LIMESTONE_MAX_SUCCESS - LIMESTONE_BASE_SUCCESS
         per_level = spread / LIMESTONE_MAX_SUCCESS_LEVEL
         prob = LIMESTONE_BASE_SUCCESS + (level * per_level)
-        if self.rng.random() <= prob:
+        success = self.rng.random() <= prob
+        product = self._limestone_brick_id if success else self._rock_id
+        if not inv_exchange(session, self.server, [(LIMESTONE_ID, 1)], [(product, 1)]):
+            return
+        if success:
             stat_advance(session, STAT_CRAFTING, LIMESTONE_SUCCESS_XP)
-            inv_add(inv, self.server, self._limestone_brick_id, 1)
             mes(session,
                 "You use the chisel on the limestone and carve it "
                 "into a building block.")
         else:
             stat_advance(session, STAT_CRAFTING, LIMESTONE_FAIL_XP)
-            inv_add(inv, self.server, self._rock_id, 1)
             mes(session,
                 "You use the chisel on the limestone but fail to "
                 "carve it into a building block.")
-
-        inv_send(session, inv)
 
     # ════════════════════════════════════════════════════════════
     # Interface-270 lazy claim + chain (cooking.py pattern)
@@ -948,15 +905,10 @@ class CraftingPlugin(PluginScript):
                 f"craft snelms.")
             return
 
-        inv = _get_inv(session)
-        if not inv_has(inv, shell_id):
+        if not inv_exchange(session, self.server, [(shell_id, 1)], [(recipe[1], 1)]):
             return
-
-        inv_remove(inv, shell_id, 1)
-        inv_add(inv, self.server, recipe[1], 1)
         stat_advance(session, STAT_CRAFTING, SNELM_XP)
         mes(session, "You craft the shell into a snelm.")
-        inv_send(session, inv)
 
     # ════════════════════════════════════════════════════════════
     # BROODOO SHIELD CRAFTING
@@ -992,32 +944,22 @@ class CraftingPlugin(PluginScript):
                 "broodoo shield.")
             return
 
-        # Count nails across all types
-        total_nails = sum(inv_count(inv, n) for n in NAIL_IDS)
-        if total_nails < 8:
-            mes(session, "You need eight nails to make a "
-                "broodoo shield.")
-            return
-
-        # Consume materials
-        inv_remove(inv, mask_id, 1)
-        inv_remove(inv, SNAKESKIN_ID, 2)
-
-        # Remove 8 nails, consuming lowest-tier first
+        costs = [(mask_id, 1), (SNAKESKIN_ID, 2)]
         remaining = 8
         for nail_id in NAIL_IDS:
-            if remaining <= 0:
-                break
-            have = inv_count(inv, nail_id)
-            take = min(have, remaining)
-            if take > 0:
-                inv_remove(inv, nail_id, take)
+            take = min(inv_count(inv, nail_id), remaining)
+            if take:
+                costs.append((nail_id, take))
                 remaining -= take
-
-        inv_add(inv, self.server, recipe[1], 1)
+            if not remaining:
+                break
+        if remaining:
+            mes(session, "You need eight nails to make a broodoo shield.")
+            return
+        if not inv_exchange(session, self.server, costs, [(recipe[1], 1)]):
+            return
         stat_advance(session, STAT_CRAFTING, BROODOO_XP)
         mes(session, "You craft the mask into a broodoo shield.")
-        inv_send(session, inv)
 
     # ════════════════════════════════════════════════════════════
     # LEATHER CRAFTING
@@ -1158,7 +1100,6 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _leather_step(self, session, item, cat_meta):
-        """One leather craft. Return False to end the run."""
         inv = _get_inv(session)
 
         if not inv_has(inv, item.material, item.mat_count):
@@ -1176,22 +1117,18 @@ class CraftingPlugin(PluginScript):
         if level < item.level:
             return False
 
-        # Consume materials
-        inv_remove(inv, item.material, item.mat_count)
-
-        # Thread consumption: 1-in-6 chance (OpenRune: Utils.random(5)==0)
+        if cat_meta.tool in ("chisel", "imcando") and not inv_has(inv, cat_meta.trigger_id):
+            return False
+        costs = [(item.material, item.mat_count)]
         if cat_meta.uses_thread and self.rng.randint(0, 5) == 0:
-            inv_remove(inv, THREAD_ID, 1)
-
-        # Extra tool consumption (studs are consumed; imcando hammer isn't)
+            costs.append((THREAD_ID, 1))
         if cat_meta.tool == "studs":
-            inv_remove(inv, STUDS_ID, 1)
-
-        inv_add(inv, self.server, item.product, 1)
+            costs.append((STUDS_ID, 1))
+        if not inv_exchange(session, self.server, costs, [(item.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, item.xp)
         name = self._obj_name(item.product).lower()
         mes(session, f"You make a {name}.")
-        inv_send(session, inv)
         return True
 
     def _leather_material_msg(self, session, item):
@@ -1314,20 +1251,12 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _lshield_step(self, session, shield):
-        """One leather shield craft."""
-        inv = _get_inv(session)
-        for mat_id, mat_qty in ((shield.frame, 1),
-                                (shield.leather, 2),
-                                (shield.nails, 15)):
-            if not inv_has(inv, mat_id, mat_qty):
-                return False
-
-        inv_remove(inv, shield.frame, 1)
-        inv_remove(inv, shield.leather, 2)
-        inv_remove(inv, shield.nails, 15)
-        inv_add(inv, self.server, shield.product, 1)
+        if session.stats[STAT_CRAFTING][0] < shield.level or not inv_has(_get_inv(session), HAMMER_ID):
+            return False
+        costs = [(shield.frame, 1), (shield.leather, 2), (shield.nails, 15)]
+        if not inv_exchange(session, self.server, costs, [(shield.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, shield.xp)
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1414,23 +1343,19 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _glass_step(self, session, glass):
-        """One glassblowing craft."""
-        inv = _get_inv(session)
-        if not inv_has(inv, MOLTEN_GLASS_ID):
+        if not inv_has(_get_inv(session), GLASSBLOWING_PIPE_ID):
             return False
-
         level = session.stats[STAT_CRAFTING][0]
         if level < glass.level:
             return False
 
-        inv_remove(inv, MOLTEN_GLASS_ID, 1)
-        inv_add(inv, self.server, glass.product, 1)
+        if not inv_exchange(session, self.server, [(MOLTEN_GLASS_ID, 1)], [(glass.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, glass.xp)
         name = self._obj_name(glass.product).lower()
         vowel = name[0] in "aeiou"
         mes(session,
             f"You make {'an' if vowel else 'a'} {name}.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1597,17 +1522,13 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _pottery_shape_step(self, session, ps):
-        inv = _get_inv(session)
-        if not inv_has(inv, SOFT_CLAY_ID):
-            return False
         if session.stats[STAT_CRAFTING][0] < ps.level:
             return False
-        inv_remove(inv, SOFT_CLAY_ID, 1)
-        inv_add(inv, self.server, ps.product, 1)
+        if not inv_exchange(session, self.server, [(SOFT_CLAY_ID, 1)], [(ps.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, ps.xp)
         name = self._obj_name(ps.product).replace("Unfired ", "").lower()
         mes(session, f"You make the clay into a {name}.")
-        inv_send(session, inv)
         return True
 
     def _start_pottery_fire(self, session, pf, count):
@@ -1626,17 +1547,13 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _pottery_fire_step(self, session, pf):
-        inv = _get_inv(session)
-        if not inv_has(inv, pf.material):
-            return False
         if session.stats[STAT_CRAFTING][0] < pf.level:
             return False
-        inv_remove(inv, pf.material, 1)
-        inv_add(inv, self.server, pf.product, 1)
+        if not inv_exchange(session, self.server, [(pf.material, 1)], [(pf.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, pf.xp)
         name = self._obj_name(pf.material).replace("Unfired ", "").lower()
         mes(session, f"You remove the {name} from the oven.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1727,10 +1644,9 @@ class CraftingPlugin(PluginScript):
             return False
         if session.stats[STAT_CRAFTING][0] < sp.level:
             return False
-        inv_remove(inv, mat_id, 1)
-        inv_add(inv, self.server, sp.product, 1)
+        if not inv_exchange(session, self.server, [(mat_id, 1)], [(sp.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, sp.xp)
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1809,16 +1725,12 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _weave_step(self, session, wv):
-        inv = _get_inv(session)
-        if not inv_has(inv, wv.material, wv.mat_count):
-            return False
         if session.stats[STAT_CRAFTING][0] < wv.level:
             return False
-        inv_remove(inv, wv.material, wv.mat_count)
-        inv_add(inv, self.server, wv.product, 1)
+        if not inv_exchange(session, self.server, [(wv.material, wv.mat_count)], [(wv.product, 1)]):
+            return False
         stat_advance(session, STAT_CRAFTING, wv.xp)
         name = self._obj_name(wv.product).lower()
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1884,17 +1796,12 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _mglass_step(self, session):
-        inv = _get_inv(session)
-        if not (inv_has(inv, SODA_ASH_ID) and
-                inv_has(inv, BUCKET_OF_SAND_ID)):
+        costs = [(SODA_ASH_ID, 1), (BUCKET_OF_SAND_ID, 1)]
+        if not inv_exchange(session, self.server, costs, [(MOLTEN_GLASS_ID, 1)]):
             return False
-        inv_remove(inv, SODA_ASH_ID, 1)
-        inv_remove(inv, BUCKET_OF_SAND_ID, 1)
-        inv_add(inv, self.server, MOLTEN_GLASS_ID, 1)
         stat_advance(session, STAT_CRAFTING, MOLTEN_GLASS_XP)
         mes(session, "You heat the sand and soda ash in the furnace "
             "to make glass.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1962,13 +1869,9 @@ class CraftingPlugin(PluginScript):
         session.crafting_task = task
 
     def _soda_step(self, session):
-        inv = _get_inv(session)
-        if not inv_has(inv, SEAWEED_ID):
+        if not inv_exchange(session, self.server, [(SEAWEED_ID, 1)], [(SODA_ASH_ID, 1)]):
             return False
-        inv_remove(inv, SEAWEED_ID, 1)
-        inv_add(inv, self.server, SODA_ASH_ID, 1)
         mes(session, "You heat the seaweed and create soda ash.")
-        inv_send(session, inv)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -2168,12 +2071,10 @@ class CraftingPlugin(PluginScript):
             mes(session, "You don't have enough coins.")
             return
 
-        total_cost = actual * tl.cost
-        inv_remove(inv, tl.hide, actual)
-        if total_cost > 0:
-            inv_remove(inv, COINS_ID, total_cost)
-        inv_add(inv, self.server, tl.product, actual)
-        inv_send(session, inv)
+        costs = [(tl.hide, actual)]
+        if tl.cost:
+            costs.append((COINS_ID, actual * tl.cost))
+        inv_exchange(session, self.server, costs, [(tl.product, actual)])
 
     @staticmethod
     def _on_guild_door(session, _info, operate):

@@ -1,76 +1,10 @@
-"""
-content/skills/cooking/cooking.py — Cooking, fully standalone.
-
-Auto-discovered by load_plugins("content", ...) like Mining and
-Woodcutting. Two files (this + cooking_defs.py), no api/skills
-additions — the chatbox cook-menu wire and the timed production loop
-live HERE, in Smithing's image (content/skills/smithing/smithing.py is
-the standalone this mirrors section-for-section: same _Task loop off
-"player_tick", same interface-270 wire constants, same
-PAUSEBUTTON_HANDLERS seam). If the shared pieces are ever lifted into
-api/skills/, both files' clearly-marked sections lift together;
-nothing outside these files knows they exist.
-
-  USE RAW FOOD ON A FIRE/RANGE — OPLOCT (item-on-loc, rev 204+; the
-      dispatcher patch already applied for this contract). Routed by
-      the USED obj id on bus event "loc_u_obj"; one subscription per
-      raw food. A non-surface loc never reaches us — the engine's
-      "loc_u_default" answers it.
-
-  "Cook" CLICK (op1, 44 surface locs) — registry.bind_verb, the
-      shared verb router, exactly like Smith/Smelt/Mine/Chop. The
-      surfaces are a second registered table (kind="loc") so the
-      per-type collision check protects the ranges the way it
-      protects anvils and rocks.
-
-Both paths converge on the chatbox skillmulti menu (interface 270,
-cs2 2046, mode 6 = "Cook" per enum_1809 — same enum row Smithing's
-mode 13 lives in), or skip it for the live shortcut of one raw of one
-type. Quantity is fully CLIENT-side and arrives as the
-RESUME_PAUSEBUTTON sub. The reply starts a _Task on the "player_tick"
-unbound event — Smithing's production loop verbatim, 4-tick cycle
-(OpenRune's cook cadence; Smithing's is 5). No keep_alive anywhere:
-the loc interaction completes when the menu opens, and movement
-cancels the run via the anchor-tile check, matching Smithing.
-
-INTERFACE-270 SHARING: Smithing registers PAUSEBUTTON_HANDLERS[270]
-unconditionally at startup, and that registry is a plain dict — a
-second unconditional claim would silently kill whichever plugin loads
-first. So this plugin claims LAZILY at every menu open and CHAINS:
-its route answers only when session.pending_cook_menu is live and
-forwards everything else to whatever handler it displaced (Smithing's
-smelt resume keeps working whichever order the plugins load in, and
-whichever menu opened most recently owns the modal). Residual edge:
-a cook menu abandoned WITHOUT any click, followed by a smelt menu
-reply, is consumed by the stale cook pending — both interfaces are
-270 and the reply carries no menu identity. Narrow (needs an
-unanswered menu left open across a surface change); the clean fix if
-it ever bites is the api/skills lift both standalones reserve.
-
-BURN MODEL (OpenRune isBurned, wiki-faithful):
-    cooking cape worn                -> never burn
-    stop = per-surface stop level - range perk (Lumbridge/Hosidius 5)
-                                    - gauntlets 6 (flagged foods only)
-    level >= stop                    -> never burn
-    else one stat_random(low, high)  -> success = cooked, fail = burnt
-
-Server-side trust: OPLOCT's used-obj id and the pausebutton sub are
-client words. Every production step re-checks the raw item before
-consuming, and the sub is clamped 1..28; spoofed values can at most
-open the flow and stall.
-
-Reference: OpenRune content/skills/cooking/CookingEvents.kt for flow,
-burn model and messages (rsmod has no cooking); rev-239 osrs-dumps
-for every id (see cooking_defs); smithing.py for every structural
-convention here.
-"""
-
 __all__ = ["CookingPlugin"]
 
 import logging
 from dataclasses import dataclass
 
 from api.config import refs
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _synth_sound)
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
@@ -86,8 +20,7 @@ from content.skills.cooking.cooking_defs import (ANIM_FIRE, ANIM_RANGE,
                                                 KARAMBWAN_CHOICE_LEVEL,
                                                 KARAMBWAN_POISON,
                                                 SINEW_SYM, SURFACES)
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -463,8 +396,6 @@ class CookingPlugin(SkillPlugin):
         if not self._gate(session, entry, surface):
             return
         anim = ANIM_RANGE if surface.kind == "range" else ANIM_FIRE
-        # Production runs are exclusive on live — a fresh cook run
-        # displaces a still-anchored smelt/smith run the same way a
         from api.skills.production_task import cancel_others
         cancel_others(session, keep="cooking_task")
         self._start_task(session, _Task(
@@ -486,41 +417,22 @@ class CookingPlugin(SkillPlugin):
         tick(session, "cooking_task")
 
     def _cook_step(self, session, entry, surface):
-        """One item: gates, burn roll, swap, xp, message. Return False
-        to end the run (out of raws ends silently — the natural
-        stop; gate failures message themselves)."""
-        inv = _get_inv(session)
-        if not inv_has(inv, entry.raw_id):
+        if not inv_has(_get_inv(session), entry.raw_id) or not self._gate(session, entry, surface):
             return False
-        if not self._gate(session, entry, surface):
-            return False
-        # The cake tin needs a free slot beyond the raw->product swap.
-        if (entry.byproduct_id is not None
-                and inv.free_space() <= 0):
+        burned = entry.burnt_id is not None and self._is_burned(session, entry.food, surface)
+        outputs = [(entry.burnt_id if burned else entry.cooked_id, 1)]
+        if entry.byproduct_id is not None:
+            outputs.append((entry.byproduct_id, 1))
+        if not inv_exchange(session, self.server, [(entry.raw_id, 1)], outputs):
             mes(session, self.FULL_MSG)
             return False
-
         name = self._display_name(entry)
-        # burnt=None (the oven warmers) never rolls — always cooked.
-        burned = (entry.burnt_id is not None
-                  and self._is_burned(session, entry.food, surface))
-        inv_remove(inv, entry.raw_id, 1)
         if burned:
-            inv_add(inv, self.server, entry.burnt_id, 1)
             mes(session, self.BURN_MSG.format(name=name))
         else:
-            inv_add(inv, self.server, entry.cooked_id, 1)
             stat_advance(session, self.STAT, entry.food.xp)
-            mes(session, entry.food.msg if entry.food.msg
-                else self.SUCCESS_MSG.format(name=name))
-        if entry.byproduct_id is not None:
-            # The tin comes back on success AND burn (live; the
-            # Zenyte reference returns it on burn only — wrong).
-            inv_add(inv, self.server, entry.byproduct_id, 1)
-        inv_send(session, inv)
+            mes(session, entry.food.msg or self.SUCCESS_MSG.format(name=name))
         return True
-
-    # ── gates & rolls ───────────────────────────────────────────
 
     def _gate(self, session, entry, surface):
         """Level + surface legality, with the reason mes'd. True = go."""

@@ -1,45 +1,10 @@
-"""
-content/skills/cooking/gnome_cocktails.py — gnome cocktails (roadmap
-Phase 5, section 4), fully standalone alongside gnome_cocktail_defs.
-
-The state machine, its sources, and every reconstruction call are
-documented in the defs module — read that first. In one line: Mix
-(iop1 on the shaker, menu, consumes ingredients + shaker) -> Pour
-(iop1 on the mixed shaker, needs the empty glass, garnish too for
-the simple five) -> for dragon/saturday an Add-ingreds step and the
-oven rows that Phase 1 already put in cooking_defs.py.
-
-Wiring is all item ops (held_op1) — the rev-239 iops carry the whole
-flow: Mix-cocktail on 2025, Pour on every mixed shaker, Add-ingreds
-on 9575/9573. No held_u pairs, so no interaction with the combo
-table's registrations.
-
-The mix menu is the interface-270 skillmulti wire (sixth claimant,
-same lazy chained claim + _forwarding reentrancy guard as the other
-cooking standalones — cooking_combo.py module note). Buttons draw
-the FINISHED drinks; picking one mixes ONE (a player holds one
-shaker; the client quantity is ignored). Level and ingredients gate
-at selection with Zenyte's failure line; success speaks Zenyte's
-guidance line, garnish list and "(heat it)" clause included,
-built the way GnomeCocktailInterface builds it (pot_of_cream reads
-as "cream").
-
-Mix/Pour/Add-ingreds are instant single transformations (no timed
-run, matching the Zenyte interface handler's immediate applies), so
-there is no production task and no exclusivity concern here.
-
-Messages beyond the two Zenyte lines are best-effort live-style,
-flagged for a live capture. Server-side trust: held ops re-verify
-the item is actually held; every step re-checks its inputs before
-consuming.
-"""
-
 __all__ = ["GnomeCocktailPlugin"]
 
 import logging
 from dataclasses import dataclass
 
 from api.config import refs
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
@@ -52,8 +17,7 @@ from content.skills.cooking.gnome_cocktail_defs import (ADD_INGREDS,
                                                         GLASS_SYM,
                                                         SHAKER_SYM)
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import _get_inv, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -209,24 +173,13 @@ class GnomeCocktailPlugin(PluginScript):
         self._mix(session, self._cocktails[slot])
 
     def _mix(self, session, rt):
-        """Zenyte GnomeCocktailInterface 'Create': level +
-        ingredients + shaker or the failure line; consume all, add
-        the mixed shaker, mix xp, speak the guidance line."""
         c = rt.cocktail
-        inv = _get_inv(session)
-        ok = (session.stats[self.STAT][0] >= c.level
-              and inv_has(inv, self._shaker_id))
-        for obj_id, qty in rt.ingredient_ids:
-            ok = ok and inv_count(inv, obj_id) >= qty
-        if not ok:
+        costs = [*rt.ingredient_ids, (self._shaker_id, 1)]
+        if session.stats[self.STAT][0] < c.level or not inv_exchange(
+                session, self.server, costs, [(rt.mixed_id, 1)]):
             mes(session, FAIL_MSG)
             return
-        for obj_id, qty in rt.ingredient_ids:
-            inv_remove(inv, obj_id, qty)
-        inv_remove(inv, self._shaker_id, 1)
-        inv_add(inv, self.server, rt.mixed_id, 1)
         stat_advance(session, self.STAT, c.mix_xp)
-        inv_send(session, inv)
         heat = ", (heat it)," if not c.garnish_at_pour else ""
         names = rt.garnish_names
         if len(names) == 1:
@@ -237,56 +190,27 @@ class GnomeCocktailPlugin(PluginScript):
                      f"cocktail glass{heat} and garnish it with "
                      f"{query} before serving.")
 
-    # ── Pour ────────────────────────────────────────────────────
-
     def _pour(self, session, rt):
-        """iop1 Pour on a mixed shaker. Simple five: glass + FULL
-        garnish, all consumed, empty shaker back, drink + pour xp.
-        Dragon/saturday: glass only; the shaker state item carries
-        on (Zenyte hasGarnish exempts them at pour); their xp lands
-        at Add-ingreds."""
-        c = rt.cocktail
         inv = _get_inv(session)
         if not inv_has(inv, rt.mixed_id):
             return
         if not inv_has(inv, self._glass_id):
             mes(session, NEED_GLASS_MSG)
             return
-        if c.garnish_at_pour:
-            for g in rt.garnish_ids:
-                if not inv_has(inv, g):
-                    mes(session, NEED_GARNISH_MSG)
-                    return
-        inv_remove(inv, rt.mixed_id, 1)
-        inv_remove(inv, self._glass_id, 1)
-        if c.garnish_at_pour:
-            for g in rt.garnish_ids:
-                inv_remove(inv, g, 1)
-            inv_add(inv, self.server, self._shaker_id, 1)
-            inv_add(inv, self.server, rt.poured_id, 1)
-            stat_advance(session, self.STAT, c.pour_xp)
-            mes(session, POUR_GARNISH_MSG)
-        else:
-            inv_add(inv, self.server, rt.poured_id, 1)
+        costs = [(rt.mixed_id, 1), (self._glass_id, 1)]
+        if rt.cocktail.garnish_at_pour:
+            self._garnish(session, rt, costs, [(self._shaker_id, 1), (rt.poured_id, 1)], POUR_GARNISH_MSG)
+        elif inv_exchange(session, self.server, costs, [(rt.poured_id, 1)]):
             mes(session, POUR_MSG)
-        inv_send(session, inv)
-
-    # ── Add-ingreds (dragon 9575->9576, saturday 9573->final) ───
 
     def _add_ingreds(self, session, src_id, dst_id, rt):
-        c = rt.cocktail
-        inv = _get_inv(session)
-        if not inv_has(inv, src_id):
+        if inv_has(_get_inv(session), src_id):
+            self._garnish(session, rt, [(src_id, 1)], [(dst_id, 1), (self._shaker_id, 1)], INGREDS_MSG)
+
+    def _garnish(self, session, rt, costs, outputs, message):
+        costs.extend((obj_id, 1) for obj_id in rt.garnish_ids)
+        if not inv_exchange(session, self.server, costs, outputs):
+            mes(session, NEED_GARNISH_MSG)
             return
-        for g in rt.garnish_ids:
-            if not inv_has(inv, g):
-                mes(session, NEED_GARNISH_MSG)
-                return
-        inv_remove(inv, src_id, 1)
-        for g in rt.garnish_ids:
-            inv_remove(inv, g, 1)
-        inv_add(inv, self.server, dst_id, 1)
-        inv_add(inv, self.server, self._shaker_id, 1)
-        stat_advance(session, self.STAT, c.pour_xp)
-        mes(session, INGREDS_MSG)
-        inv_send(session, inv)
+        stat_advance(session, self.STAT, rt.cocktail.pour_xp)
+        mes(session, message)

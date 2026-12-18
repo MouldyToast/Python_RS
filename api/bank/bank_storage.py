@@ -7,6 +7,7 @@ loading an interface plugin.
 
 from api.bank.bank_item_forms import is_placeholder, placeholder_for
 from api.config import refs
+from engine.game.inv import inv_plan_exchange
 from engine.game.item import item_meta, item_stack
 
 # Maximum signed 32-bit item stack; also the interface's "All" quantity.
@@ -405,71 +406,20 @@ def compress_bank(session, bank):
     trim_tab(session, bank, TAB_ALL)
 
 
-def bank_slot_for(bank, banked_id, capacity, placeholder_id=None):
-    """Existing stack of banked_id, else its placeholder, else the
-    lowest free slot inside capacity, else None.  [rsmod invDeposit's
-    containedObjSlot / prioritySlot, with the tab branches collapsed —
-    tab 0 spans the whole bank and we have no tabs.]
-
-    rsmod BankInvScript.kt:234-235:
-
-        val placeholder = objTypes.placeholder(objType)
-        bank.indexOfFirst { it?.id == obj.id || it?.id == placeholder.id }
-
-    — one scan matching EITHER id, so whichever comes first in slot
-    order wins.  The caller resolves placeholder_id; this stays a pure
-    function of the container.
-
-    Depositing onto a placeholder slot replaces it: the caller writes
-    (banked_id, have + moved) and `have` is the placeholder's count,
-    which is 0.
-    """
-    for i in range(bank.size):
-        slot = bank[i]
-        if slot is None:
+def _existing_slot(server, bank, obj_id, separate=False):
+    placeholder = placeholder_for(server, obj_id)
+    for slot, entry in enumerate(bank):
+        if entry is None:
             continue
-        if slot[0] == banked_id:
-            return i
-        if placeholder_id is not None and slot[0] == placeholder_id:
-            return i
-    free = bank.first_free()
-    if free is None or free >= capacity:
-        return None
-    return free
+        if entry[0] == placeholder or (not separate and entry[0] == obj_id and not item_meta(entry)):
+            return slot
+    return None
 
 
 def bank_place(session, server, bank, banked_id, capacity, *, separate=False):
-    """Slot for a deposit of banked_id, opening one if the selected
-    tab has no room.  [rsmod invDeposit's prioritySlot + rightShift]
-
-    rsmod's order (BankInvScript.kt:232-268):
-
-      1. containedObjSlot — the obj or its placeholder ANYWHERE in the
-         bank, tab irrelevant.  An existing stack always wins.
-      2. else the first empty slot inside the selected tab's range.
-         With the packing invariant there is never one for a numbered
-         tab, so this only fires for the main tab.
-      3. else, for a numbered tab, rightShift from `tabSlots.last + 1`
-         and land there, growing the tab by one.
-
-    The gap in step 3 is opened before the deposit is known to
-    succeed, matching rsmod's transaction.  It cannot strand one: the
-    only later failure is the stack-overflow check, and that branch is
-    unreachable here — a step-3 target is empty, so `have` is 0 and
-    `have + count` cannot exceed a 32-bit stack.
-
-    The capacity test is rsmod's `bank.occupiedSpace() >= bankCapacity`
-    rather than the positional `free >= capacity` this replaces.  Under
-    the packing invariant first_free() equals occupied_space(), so the
-    two agree; rsmod's reads correctly if the invariant is ever broken.
-    """
-    ph_id = placeholder_for(server, banked_id)
-    for i in range(bank.size):
-        entry = bank[i]
-        if entry is not None and (entry[0] == ph_id or (
-                not separate and entry[0] == banked_id and not item_meta(entry))):
-            return i
-
+    existing = _existing_slot(server, bank, banked_id, separate)
+    if existing is not None:
+        return existing
     if bank.occupied_space() >= capacity:
         return None
 
@@ -490,6 +440,10 @@ def bank_place(session, server, bank, banked_id, capacity, *, separate=False):
 def add_banked_item(session, server, bank, obj_id, amount):
     """Add a stackable refund to its existing stack or the selected bank tab."""
     slot = bank_place(session, server, bank, obj_id, bank_capacity(session))
+    return _add_stack(bank, slot, obj_id, amount)
+
+
+def _add_stack(bank, slot, obj_id, amount):
     if slot is None:
         return False
     entry = bank[slot]
@@ -497,6 +451,27 @@ def add_banked_item(session, server, bank, obj_id, amount):
     if held + amount > MAX_STACK_SIZE:
         return False
     bank[slot] = (obj_id, held + amount)
+    return True
+
+
+def exchange_banked_items(session, server, bank, costs, outputs):
+    planned = inv_plan_exchange(bank, server, costs, ())
+    if planned is None:
+        return False
+    capacity = bank_capacity(session)
+    for item in outputs:
+        if item_meta(item):
+            return False
+        obj_id, amount = item
+        slot = _existing_slot(server, planned, obj_id)
+        if slot is None and planned.occupied_space() < capacity:
+            slot = planned.first_free()
+        if amount <= 0 or not _add_stack(planned, slot, obj_id, amount):
+            return False
+    bank.apply(planned)
+    for slot in sorted(planned.modified, reverse=True):
+        if bank[slot] is None:
+            bank_slot_freed(session, bank, slot)
     return True
 
 

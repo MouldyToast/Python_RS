@@ -1,49 +1,3 @@
-"""
-content/skills/herblore/herblore.py — Herblore, fully standalone.
-
-Auto-discovered by load_plugins("content", ...) like Cooking, Mining,
-Smithing. Two files (this + herblore_defs.py), no api/skills additions.
-
-  HERB CLEANING — held_op1 (click grimy herb). Instant clean, no menu,
-      no animation. Auto-repeats every 2 ticks if the inventory still
-      holds the same grimy herb.
-
-  PESTLE GRINDING — held_u (item on pestle_and_mortar 233). Instant
-      first grind, repeats every 3 ticks. Grinding anim 364.
-      Chocolate bar alternative: also accepts knife (946), using
-      cutting anim 1989 + sound 2605 + special message.
-
-  UNFINISHED POTIONS — held_u (clean herb on vial of water / blood /
-      coconut milk). Opens skillmulti menu (iface 270, mode 22 "Make")
-      listing all unf potions the player has materials + level for.
-      4-tick production cycle, mixing anim 363. Fourth lazy claimant
-      of interface 270 (after Smithing, Cooking, CookingCombo), same
-      chain + reentrancy guard pattern.
-
-All subsystems drive production off "player_tick" unbound bus event.
-Movement cancels. A new click replaces the running task.
-
-  FINISHED POTIONS — held_u (unf + secondary). Opens skillmulti menu
-      showing all makeable potions. 4-tick cycle.
-
-  COMPLEX POTIONS — held_u (multi-input recipes: super combat, super
-      antifire, forgotten brew). Same menu + production loop.
-
-  HERB TAR — held_u (herb on swamp tar with pestle in inventory).
-      Produces 15 tar per make, consuming 1 herb + 15 swamp tar.
-      4-tick cycle.
-
-All subsystems drive production off "player_tick" unbound bus event.
-Movement cancels. A new click replaces the running task.
-
-DEFERRED: Stamina potions, divine potions, barbarian mixes, Guthix
-balance, Sanfew serum, weapon poison application, amulet of chemistry.
-
-Reference: OpenRune content/skills/herblore/ for flow and timings;
-Zenyte zip herblore/ for data coverage; rev-239 osrs-dumps for every
-id (see herblore_defs).
-"""
-
 __all__ = ["HerblorePlugin"]
 
 import logging
@@ -64,8 +18,7 @@ from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
 from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import _get_inv, inv_count, inv_has, inv_send
 from content.skills.herblore.herblore_defs import (
     ANIM_MIX, ANIM_GRIND, ANIM_CUT, SOUND_CUT,
     CYCLE_CLEAN, CYCLE_GRIND, CYCLE_MIX,
@@ -278,12 +231,9 @@ class HerblorePlugin(PluginScript):
                 f"You need a Herblore level of {herb.level} "
                 f"to clean this herb.")
             return False
-        inv_remove(inv, herb.grimy, 1)
-        inv_add(inv, self.server, herb.clean, 1)
+        if not inv_exchange(session, self.server, [(herb.grimy, 1)], [(herb.clean, 1)]):
+            return False
         stat_advance(session, self.STAT, herb.xp)
-        inv_send(session, inv)
-        # No message on live for cleaning (OpenRune, Zenyte, wiki
-        # all agree). FLAG: verify on live-capture.
         return True
 
     # ── pestle grinding ─────────────────────────────────────────
@@ -500,22 +450,15 @@ class HerblorePlugin(PluginScript):
         self._do_first(session)
 
     def _unf_step(self, session, unf):
-        """One unfinished potion: remove herb + base, add unf, xp,
-        message. Return False to stop."""
-        inv = _get_inv(session)
-        if not inv_has(inv, unf.herb) or not inv_has(inv, unf.base):
-            return False
         if session.stats[self.STAT][0] < unf.level:
             return False
-        inv_remove(inv, unf.herb, 1)
-        inv_remove(inv, unf.base, 1)
-        inv_add(inv, self.server, unf.unf, 1)
+        if not inv_exchange(session, self.server, [(unf.herb, 1), (unf.base, 1)], [(unf.unf, 1)]):
+            return False
         if unf.xp > 0:
             stat_advance(session, self.STAT, unf.xp)
         herb_name = self._item_name(unf.herb)
         base_name = self._item_name(unf.base)
         mes(session, f"You put the {herb_name} into the {base_name}.")
-        inv_send(session, inv)
         return True
 
     # ── finished potions ────────────────────────────────────────
@@ -608,46 +551,34 @@ class HerblorePlugin(PluginScript):
         self._do_first(session)
 
     def _finished_step(self, session, fp):
-        """One finished potion: remove unf + secondary, add product,
-        xp, message. Return False to stop."""
         inv = _get_inv(session)
         if not inv_has(inv, fp.unf) or not inv_has(inv, fp.secondary):
             return False
         if session.stats[self.STAT][0] < fp.level:
             return False
-        inv_remove(inv, fp.unf, 1)
-        inv_remove(inv, fp.secondary, 1)
-        # Amulet of chemistry: 5% chance to produce 4-dose instead
-        product = fp.product
-        chem_proc = False
-        if fp.four_dose > 0:
-            amulet = session.worn[WEARPOS_FRONT]
-            if (amulet is not None
-                    and amulet[0] in self._AMULET_IDS):
-                charges = session.varps.get_varbit(self._CHEM_VARBIT)
-                if charges > 0 and self.rng.randint(1, self._CHEM_CHANCE) == 1:
-                    product = fp.four_dose
-                    chem_proc = True
-                    charges -= 1
-                    session.varps.set_varbit(self._CHEM_VARBIT, charges)
-                    _flush_varps(session)
-                    if charges <= 0:
-                        # Amulet crumbles
-                        session.worn[WEARPOS_FRONT] = None
-                        inv_send(session, session.worn)
-                        mes(session, "Your amulet of chemistry "
-                            "crumbles away.")
-        inv_add(inv, self.server, product, 1)
+        amulet = session.worn[WEARPOS_FRONT] if fp.four_dose > 0 else None
+        charges = 0
+        if amulet and amulet[0] in self._AMULET_IDS:
+            charges = session.varps.get_varbit(self._CHEM_VARBIT)
+        extra_dose = charges > 0 and self.rng.randint(1, self._CHEM_CHANCE) == 1
+        product = fp.four_dose if extra_dose else fp.product
+        costs = [(fp.unf, 1), (fp.secondary, 1)]
+        if not inv_exchange(session, self.server, costs, [(product, 1)]):
+            return False
+        if extra_dose:
+            session.varps.set_varbit(self._CHEM_VARBIT, charges - 1)
+            _flush_varps(session)
+            if charges == 1:
+                session.worn[WEARPOS_FRONT] = None
+                inv_send(session, session.worn)
+                mes(session, "Your amulet of chemistry crumbles away.")
         if fp.xp > 0:
             stat_advance(session, self.STAT, fp.xp)
-        # Message: "You mix the <secondary> into your potion."
         sec_name = self._item_name(fp.secondary)
         mes(session, f"You mix the {sec_name} into your potion.")
-        if chem_proc and not (fp.four_dose > 0
-                and session.worn[WEARPOS_FRONT] is None):
+        if extra_dose and charges > 1:
             mes(session, "Your amulet of chemistry helps you "
                 "create a 4-dose potion.")
-        inv_send(session, inv)
         return True
 
     # ── complex potions (multi-input) ───────────────────────────
@@ -732,23 +663,15 @@ class HerblorePlugin(PluginScript):
         self._do_first(session)
 
     def _complex_step(self, session, cp):
-        """One complex potion make: remove all inputs, add product,
-        xp, message. Return False to stop."""
-        inv = _get_inv(session)
-        for obj_id, qty in cp.inputs:
-            if inv_count(inv, obj_id) < qty:
-                return False
         if session.stats[self.STAT][0] < cp.level:
             return False
-        for obj_id, qty in cp.inputs:
-            inv_remove(inv, obj_id, qty)
-        inv_add(inv, self.server, cp.product, 1)
+        if not inv_exchange(session, self.server, cp.inputs, [(cp.product, 1)]):
+            return False
         if cp.xp > 0:
             stat_advance(session, self.STAT, cp.xp)
         # Message uses the first input name (unf or primary)
         first_name = self._item_name(cp.inputs[0][0])
         mes(session, f"You mix the {first_name} into your potion.")
-        inv_send(session, inv)
         return True
 
     # ── herb tar ────────────────────────────────────────────────
@@ -854,26 +777,16 @@ class HerblorePlugin(PluginScript):
     # ── barbarian mixes ─────────────────────────────────────────
 
     def _start_barb_mix(self, session, bm):
-        """2-dose potion + roe/caviar → barbarian mix. Instant make,
-        no menu (Zenyte pattern: one product per pair, 2-tick delay).
-        OpenRune uses a skillmulti menu — but the wiki doesn't show
-        one. Using Zenyte's instant approach."""
         if session.stats[self.STAT][0] < bm.level:
             mes(session, f"You need a Herblore level of at least "
                 f"{bm.level} to combine the potion with the fish eggs.")
             return
-        inv = _get_inv(session)
-        if not inv_has(inv, bm.potion) or not inv_has(inv, bm.ingredient):
+        if not inv_exchange(session, self.server, [(bm.potion, 1), (bm.ingredient, 1)], [(bm.product, 1)]):
             return
-        # Instant make — no production loop
-        inv_remove(inv, bm.potion, 1)
-        inv_remove(inv, bm.ingredient, 1)
-        inv_add(inv, self.server, bm.product, 1)
         if bm.xp > 0:
             stat_advance(session, self.STAT, bm.xp)
         _play_player_anim(session, session.combat, ANIM_MIX, prio=0)
         mes(session, "You combine your potion with the fish eggs.")
-        inv_send(session, inv)
 
     # ── herblore cape perk ──────────────────────────────────────
 
@@ -968,15 +881,13 @@ class HerblorePlugin(PluginScript):
                    for w in worn):
             mes(session, "You need to clean this herb first.")
             return False
-        inv_remove(inv, herb_info.grimy, 1)
-        inv_remove(inv, VIAL_WATER_ID, 1)
-        inv_add(inv, self.server, unf.unf, 1)
+        if not inv_exchange(session, self.server, [(herb_info.grimy, 1), (VIAL_WATER_ID, 1)], [(unf.unf, 1)]):
+            return False
         stat_advance(session, self.STAT, herb_info.xp)
         if unf.xp > 0:
             stat_advance(session, self.STAT, unf.xp)
         herb_name = self._item_name(herb_info.clean)
         mes(session, f"You put the {herb_name} into the vial of water.")
-        inv_send(session, inv)
         return True
 
     # ── production loop ─────────────────────────────────────────

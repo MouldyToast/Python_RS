@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with delayed inventory exchanges.**
+**Improve the shared gameplay API and engine first. Start with production action timing and cancellation.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,33 +23,34 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Delayed inventory exchanges
+## Active batch · Production action timing and cancellation
 
-**First change** · Trace [wine production](content/skills/cooking/wine_creation.py)
-through squeezing, pickup, player ticks and banking. Compare the pin’s
-WineEvents.kt and WineFermentationTest.kt. Python uses one countdown for
-both wines and edits the backpack one jug at a time. The pin restarts a
-20-tick timer per kind and commits each container independently. It marks
-whole-container rollback as unverified against live gameplay.
+**First change** · Trace a multi-jug run from IF_BUTTONT through the
+quantity response, [squeezing](content/skills/cooking/wine_creation.py),
+[player main](engine/process/player_main_process.py) and logout. Compare
+WineEvents.kt, CookingEvents.kt, the queue processors and ifClose at the
+pin. Python's [production task API](api/skills/production_task.py) already
+owns movement checks, animation, guards and repeat limits for Cooking and
+Crafting. Wine and [churning](content/skills/cooking/milk_churning.py)
+register for cancellation but still implement their own tick loops.
+Start with [the recipe tests](tests/test_recipe_exchanges.py).
 
-1. Extend the real pickup path in
-   [test_telegrab_cannot_bypass_unfermented_wine_take](tests/test_magic_content_discovery.py).
-   Verify the tick of the first decrement, repeated mixing, two wine kinds,
-   movement, interface changes and logout. Confirm the current IDs and
-   eligible containers against cache 2796 and the actual bank implementation.
-2. Reuse [inventory_api.py](api/inv_plugin/inventory_api.py) for backpack
-   exchanges and [inv_plan_exchange](engine/game/inv.py) for staged edits.
-   Keep rolls and XP rules in content. Test missing inputs, mixed success
-   and failure, limits, one update per changed container and retries.
-   Count XP only for committed successes. Preserve bank tabs, capacity,
-   placeholders, saves and the independence of backpack and bank. Verify
-   bank behaviour before enabling a new bank path.
-3. Compare delayed exchanges in cooking.py, milk_churning.py and
-   gnome_cocktails.py, including returned containers, burn outcomes and
-   ingredient changes during a delay. Review remaining Crafting and
-   Herblore recipes, especially equipment charges and probabilistic costs.
-   Preserve each activity’s rules and migrate matching staged exchanges.
-   Keep genuinely partial transfers separate from complete exchanges.
+1. Verify first and subsequent completion ticks, then consolidate the
+   repeated cycle handling in the existing production owner. Preserve
+   wine's two-tick start and one-tick repeats, animation and spot effect.
+   Keep the independent 20-tick fermentation callbacks outside production
+   cancellation. Test a new squeeze on the expiry tick against the pin.
+   Do not change wine success probabilities or thresholds without evidence.
+2. Exercise churn's ingredient-dependent cycle, including switching to a
+   new ingredient between cycles, the repeat delay and losing the selected
+   ingredient mid-cycle. Test movement, interface closure, replacement by
+   another production action, missing materials and logout. Verify that
+   cancelled actions cannot spend inputs, grant XP or resume on later ticks.
+3. Compare [Herblore](content/skills/herblore/herblore.py) immediate-first
+   and unlimited runs and [Prayer offerings](content/skills/prayer/prayer.py)
+   against the same owner. Migrate compatible callers, preserving distinct
+   timing and eligibility rules. Review pending quantity menus separately
+   with the dialogue work, including stale responses after close.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.
@@ -57,7 +58,7 @@ Verify the intended input preference before extending it. BrowserWidgetActions
 does not currently list 430/451 among its supported widget actions. Verify
 the browser item ID and slot path separately before adding support.
 
-Then review shared actions and interactions, followed by dialogues and
+Then review remaining shared interactions, followed by dialogues and
 interfaces. Choose each improvement from repeated work in live scripts.
 Verify the API through those scripts and address engine dependencies as
 they arise. A missing encounter or item feature can wait until its shared
