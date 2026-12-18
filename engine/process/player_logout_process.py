@@ -46,6 +46,8 @@ class PlayerLogoutProcess:
         session.logged_in = False
         clear_main_input(session)
         clear_chat_dialog(session)
+        if getattr(session, "ui", None) is not None:
+            session.ui.clear()
         cancel_tasks(session)
         pending = getattr(session, "incoming_packets", None)
         if pending is not None:

@@ -15,14 +15,14 @@ __all__ = [
     "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
-    "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
-    "if_close_sub", "close_modals",
+    "if_open_side", "if_open_overlay", "if_open_floating_modal",
+    "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction",
     "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
     "CS2_MAINMODAL_BACKGROUND", "CS2_MAINMODAL_OPEN",
-    "translate_target", "current_toplevel",
+    "translate_target", "current_toplevel", "if_move_gameframe",
 ]
 
 # IF_OPENSUB sub types (rsmod IfSubType.kt): Modal(0), Overlay(1)
@@ -77,23 +77,10 @@ def _child_on_frame(toplevel, child):
 
 
 def current_toplevel(session):
-    """The gameframe this session is currently rendering.
-
-    Set at login and maintained by _switch_gameframe. The fallback only
-    fires for a session that predates the login assignment.
-    """
     return getattr(session, "current_toplevel", None) or CANONICAL_TOPLEVEL
 
 
 def translate_target(session, dest_if, dest_child):
-    """(dest_if, dest_child) -> the pair to put on the wire.
-
-    Only canonical-161 parents are rewritten. Anything else is already
-    frame-independent (side_journal:tab_container, chatbox:chatmodal) or
-    was resolved for a specific frame by the caller (_switch_gameframe's
-    orbs re-open passes dest/orbs_child directly), so it passes through
-    untouched and cannot be double-translated.
-    """
     if dest_if != CANONICAL_TOPLEVEL:
         return dest_if, dest_child
     top = current_toplevel(session)
@@ -108,9 +95,21 @@ def translate_target(session, dest_if, dest_child):
     return top, child
 
 
-# ---------------------------------------------------------------------------
-# Send primitives (merged from tab_content.py — batch 1, move #20)
-# ---------------------------------------------------------------------------
+def if_move_gameframe(session, dest):
+    source = current_toplevel(session)
+    _send_now(session, *interface_output.open_top(dest), f"IF_OPENTOP({dest})")
+    for _, child, name in session._gameframe.overlays:
+        src = _child_on_frame(source, child)
+        dst = _child_on_frame(dest, child)
+        if src is None or dst is None:
+            logger.warning("No frame target for %s moving %s to %s", name, source, dest)
+            continue
+        session.ui.move_overlay(source, src, dest, dst)
+        _send_now(session, *interface_output.move_sub(source, src, dest, dst),
+                  f"IF_MOVESUB({name} {source}:{src}→{dest}:{dst})")
+    session.current_toplevel = dest
+    session.ui.set_top_level(dest)
+
 
 def _message(session, text):
     from net.social_codecs import game_message
@@ -134,6 +133,9 @@ MAIN_MODAL_SETUP = "main_modal_setup"
 
 
 def clear_main_input(session):
+    prompt = getattr(session, "pending_count_input", None)
+    if isinstance(prompt, CountDialog) and prompt.target == FLOATER:
+        if_close_floater(session)
     ui = getattr(session, "ui", None)
     if ui is not None:
         for interface in getattr(session, "open_modal_ifaces", ()) or ():
@@ -165,11 +167,13 @@ def _close_sub(session, dest_if, dest_child, ctx):
         clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     ui = getattr(session, "ui", None)
-    if ui is not None:
-        ui.close_at_target(pack_combined(dest_if, dest_child))
+    group = ui.close_at_target(pack_combined(dest_if, dest_child)) if ui is not None else None
     _cancel_overlay_reply(session, target)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
+
+    if target == FLOATER and group is not None and ui.bus is not None:
+        ui.bus.publish("if_close", group, session=session)
 
 
 def _set_text(session, comp, text):
@@ -179,7 +183,7 @@ def _set_text(session, comp, text):
 
 def close_modals(session, bus=None):
     closed = getattr(session, "open_modal_ifaces", ()) or ()
-    if_close_floating_modal(session, bus)
+    if_close_floater(session, modal_only=True)
     _close_sub(session, *MAINMODAL, "mainmodal")
     _close_sub(session, *SIDEMODAL, "sidemodal")
 
@@ -255,24 +259,17 @@ def if_open_main(session, interface_id):
     _open_sub(session, interface_id, *MAINMODAL, SUB_MODAL, f"{interface_id}→mainmodal")
 
 
+def if_close_floater(session, *, modal_only=False):
+    ui = session.ui
+    target = pack_combined(*translate_target(session, *FLOATER))
+    if target in ui.modals or (not modal_only and target in ui.overlays):
+        if_close_sub(session, FLOATER)
+
+
 def if_open_floating_modal(session, interface_id):
-    """Mount a modal in the viewport-sized floater slot."""
-    target = translate_target(session, *FLOATER)
-    _cancel_overlay_reply(session, FLOATER)
-    session.ui.open_modal(interface_id, *target)
+    if_close_floater(session)
+    session.ui.open_modal(interface_id, *translate_target(session, *FLOATER))
     _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
-
-
-def if_close_floating_modal(session, bus=None):
-    """Close the floater only when a modal owns it."""
-    target = translate_target(session, *FLOATER)
-    group = session.ui.modals.get(pack_combined(*target))
-    if group is None:
-        return
-    session.ui.close_modal(group)
-    _close_sub(session, *FLOATER, "floating modal")
-    if bus is not None:
-        bus.publish("if_close", group, session=session)
 
 
 def if_open_side(session, interface_id):
@@ -288,15 +285,21 @@ def _cancel_overlay_reply(session, target):
 
 
 def if_open_overlay(session, interface_id, target=FLOATER):
-    _cancel_overlay_reply(session, target)
+    if target == FLOATER:
+        if_close_floater(session)
+    else:
+        _cancel_overlay_reply(session, target)
     session.ui.open_overlay(interface_id, *translate_target(session, *target))
     _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}")
 
 
+def if_close_overlay(session, interface_id, target=FLOATER):
+    packed = pack_combined(*translate_target(session, *target))
+    if session.ui.overlays.get(packed) == interface_id:
+        if_close_sub(session, target)
+
+
 def if_close_sub(session, target, ctx=""):
-    """Close whatever occupies the (toplevel, child) slot.
-    OpenRune: Player.ifCloseSub(interf, eventBus) — see module note
-    on slot- vs interface-addressing."""
     _close_sub(session, target[0], target[1], ctx or f"{target[0]}:{target[1]}")
 
 
@@ -366,7 +369,7 @@ def confirm_overlay(session, target, title, text, cancel, confirm, callback):
 def if_set_events(session, comp, start, end, mask):
     ui = getattr(session, "ui", None)
     if ui is not None and (comp[0] in (getattr(session, "open_modal_ifaces", ()) or ())
-                           or ui.contains_overlay(comp[0])):
+                           or ui.contains_overlay(comp[0]) or ui.contains_modal(comp[0])):
         ui.set_events(*comp, start, end, mask)
     _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")

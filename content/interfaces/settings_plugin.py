@@ -3,7 +3,6 @@
 import logging
 import re
 
-from api.config import refs
 from api.config.refs import components, interfaces, varbits, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
@@ -11,10 +10,9 @@ from api.player_output.ui_api import (
     current_toplevel, if_close_modals, if_open_floating_modal, if_open_main,
     if_set_events, run_client_script,
 )
-from content.interfaces import worldmap
-from content.interfaces.gameframe import _switch_gameframe
+from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
+from api.script.script_dsl import on_if_button_id, on_if_close_id, on_modal_button, on_overlay_button, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
 run_logger = logging.getLogger("rsprox.settings")
@@ -23,10 +21,6 @@ IFACE = interfaces.all_settings
 CHATDEFAULT_STOPINPUT_SCRIPT = 2157
 CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158
 ALL_SETTINGS_LAST_SLOT = 511
-COMP_ROWS = refs.components.settings_settings_clickzone.child        # settings:settings_clickzone
-COMP_SEARCH = refs.components.settings_searchbar_image.child      # settings:searchbar_image
-COMP_TABS = refs.components.settings_categories_clickzone.child        # settings:categories_clickzone
-
 CATEGORY_ENUM = 422
 CHAT_SETTINGS_ENUM = 1561
 DIALOGUE_DISPLAY_SETTING = 303
@@ -38,7 +32,6 @@ P_WIDGET_TYPE = "param_1078"
 P_LABEL = "param_1086"
 WIDGET_TOGGLE = 0
 WIDGET_DROPDOWN = 2
-COMP_DROPDOWN = refs.components.settings_dropdown_buttons.child     # settings:dropdown_buttons
 
 # {category_index: [(key, widget_type, label), ...]} -- index is the sub
 CATEGORY_ROWS = {}
@@ -249,11 +242,9 @@ def resolve(session, sub):
 # Plugin
 # ---------------------------------------------------------------------------
 
-def open_all_settings(session, op, sub=-1, **_):
+def open_all_settings(session):
     if current_toplevel(session) in (interfaces.toplevel_osrs_stretch, interfaces.toplevel_osrs_modern):
         # Script 3831 sizes Settings from the host, so use the viewport-sized floater.
-        if worldmap.is_open(session):
-            worldmap.close_map(session)
         if_open_floating_modal(session, IFACE)
     else:
         if_open_main(session, IFACE)
@@ -289,11 +280,12 @@ def close_dropdown(session, op, sub=-1, **_):
 class SettingsPlugin(PluginScript):
     def startup(self, bus, server):
         self.register_run_toggle(bus)
+
         def close_all_settings(session, op, sub=-1, **_):
             if_close_modals(session, bus)
 
-        on_if_button_id(bus, *components.settings_side_settings_open, open_all_settings)
-        on_if_button_id(bus, *components.settings_close, close_all_settings)
+        on_overlay_button(bus, components.settings_side_settings_open, open_all_settings)
+        on_modal_button(bus, components.settings_close, (IFACE,), close_all_settings, ops=(1, 2))
         on_if_close_id(bus, IFACE, end_settings_search)
         self.register_all_settings(bus, server)
         self.register_settings_side(bus)
@@ -381,7 +373,7 @@ class SettingsPlugin(PluginScript):
             if searching:
                 _flush_varps(session)
                 run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
-        on_if_button_id(bus, IFACE, COMP_TABS, show_category)
+        on_modal_button(bus, components.settings_categories_clickzone, (IFACE,), show_category, dynamic=True)
 
         # 134:11 — searchbar_op sets %floater_is_searching = 1. The op is
         # only bound while not already searching. As in TSPS, mirror the
@@ -392,7 +384,7 @@ class SettingsPlugin(PluginScript):
             session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 1)
             _flush_varps(session)
             run_client_script(session, CHATDEFAULT_STOPINPUT_SCRIPT)
-        on_if_button_id(bus, IFACE, COMP_SEARCH, start_settings_search)
+        on_modal_button(bus, components.settings_searchbar_image, (IFACE,), start_settings_search)
 
         # 134:20 — a setting row.
         def click_setting(session, op, sub=-1, **_):
@@ -432,7 +424,7 @@ class SettingsPlugin(PluginScript):
             logger.info(f"[{session.username}] setting {label!r} "
                         f"(key {key}) → {kind} {var_id} = "
                         f"{1 - (1 if cur else 0)}")
-        on_if_button_id(bus, IFACE, COMP_ROWS, click_setting)
+        on_modal_button(bus, components.settings_settings_clickzone, (IFACE,), click_setting, dynamic=True)
 
         # 134:29 — an option inside an open dropdown panel.
         # setting_show_dropdown creates three children per option
@@ -464,8 +456,8 @@ class SettingsPlugin(PluginScript):
             select_setting(session, 0)
             logger.info(f"[{session.username}] dropdown key {key} option "
                         f"{value} → {kind} {var_id} = {value}")
-        on_if_button_id(bus, IFACE, COMP_DROPDOWN, click_dropdown_option)
-        on_if_button_id(bus, *components.settings_dropdown_close, close_dropdown)
+        on_modal_button(bus, components.settings_dropdown_buttons, (IFACE,), click_dropdown_option, dynamic=True)
+        on_modal_button(bus, components.settings_dropdown_close, (IFACE,), close_dropdown)
 
     def register_settings_side(self, bus):
         # --- Panel tabs (Controls / Audio / Display) → varbit 9683 ---
@@ -541,23 +533,12 @@ class SettingsPlugin(PluginScript):
         on_if_button_id(bus, *components.settings_side_brightness_bobble_container,
                         brightness_noop)
 
-        # --- Display mode dropdown (settings key 12, enum_3509):
-        #     sub 1 → value 0 Fixed             → toplevel 548
-        #     sub 2 → value 1 Resizable Classic → toplevel 161 (arr 0)
-        #     sub 3 → value 2 Resizable Modern  → toplevel 164 (arr 1)
-        #     No varp backs this dropdown — settings_get_dropdown case
-        #     12 derives it from getwindowmode +
-        #     %resizable_stone_arrangement, so the server must switch
-        #     the gameframe (content/interfaces/gameframe._switch_gameframe). ---
-        vb_arrangement = varbits.resizable_stone_arrangement
+        def display_mode(session, op, sub=-1):
+            mode = sub - 1
+            if op == 1 and mode in GAMEFRAME_BY_MODE and getattr(session, "logged_in", True):
+                move_gameframe(session, GAMEFRAME_BY_MODE[mode], display_mode=mode)
 
-        def display_mode(session, op, sub=-1, _vb=vb_arrangement, **_):
-            if sub not in (1, 2, 3):
-                return
-            _switch_gameframe(session, sub - 1, _vb)
-        on_if_button_id(
-            bus, *components.settings_side_display_dynamic_setting_1_buttons,
-            display_mode)
+        on_if_button_id(bus, *components.settings_side_display_dynamic_setting_1_buttons, display_mode)
 
         # --- Simple varbit toggles rsmod handles manually (skull
         #     prevention is server-authoritative there; here a plain

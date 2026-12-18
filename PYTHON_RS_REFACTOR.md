@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with floating overlay controls.**
+**Improve the shared gameplay API and engine first. Start with sailing side-panel ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Floating overlay controls
+## Active batch · Sailing side-panel ownership
 
-**First change** · Add a packet regression for the captain’s log using
-[charting tests](tests/test_sailing_charting_tables.py) and the registration
-in [sailing_charting](content/skills/sailing/sailing_charting.py). With the
-log closed, IF_BUTTONX 935:7 op 2 sub 12 set varbit 18572 to 1. With raid HUD
-481 on the floater, 935:8 op 1 sub 0 removed the HUD. Reproduce through
-PlayerInputProcess with a fresh player, an empty chart catalogue and the
-tool slots from the charting fixture. Do not require real raid entry.
+**First change** · Extend [side-panel tests](tests/test_sailing_sidepanel.py)
+with a packet case using BankPacketTestCase and the registration in
+[sailing_panel](content/skills/sailing/sailing_panel.py). With combat 593
+at 161:76, no boat and no sailing panel, IF_BUTTONX 937:35 op 1 sub -1
+changed varbit 19152 to 2. Prove closed or replaced panels cannot select
+tabs or act on facilities. Check 937:33–35 and the actual switch children
+against the revision 243 interface and scripts before changing grants.
 
 1. Compare the pin’s If3ButtonHandler, InterfaceEvents, UserInterfaceMap
-   and PlayerInterfaceExtensions with [UI operations](api/player_output/ui_api.py)
-   and [overlay registrations](api/script/script_dsl.py). Check the revision
-   243 log’s static and dynamic grants, including 935:7, 935:16 and 935:8.
-   Verify the actual clickable children and the held item 31986 openers.
-2. Use the shared overlay button checks for live grants. Trace direct closes
-   and replacements on the same floater in the log, skill guide, world map,
-   confirmations and raid HUD. Keep ordinary overlays independent of main
-   modal replies. If an interface must close only its own mount, put that
-   operation with the existing UI owner and migrate all affected callers.
-3. Verify valid open, tab selection, task details and dismissal, invalid
-   operations, replacement in both directions, stale closes and logout.
-   Check fixed and resizable targets and the browser mount mirror. Review
-   raw side-panel overlay sends separately after the floating controls.
+   and GameframeScript with [UI operations](api/player_output/ui_api.py)
+   and [overlay registrations](api/script/script_dsl.py). Trace boarding,
+   passenger access and restoration in sailing_gangplank. The shared
+   sailing_sidepanel opener and sailing_panel combat switch send raw subs.
+   The shipyard preview encodes its own open and has different grants.
+2. Route every side0 replacement through the existing UI owner. Keep the
+   current owner's boat ranges and distinct preview restrictions. Check
+   live group, operation and child at execution, including facility and
+   crew actions. Verify combat restoration on switch, exit and logout.
+3. Exercise both layouts, frame changes and the browser mirror. Check how
+   IF_MOVESUB reaches the browser before relying on moved tab mounts.
+   Review other raw tab swaps separately after completing side0.
 
 **Browser follow-up** · BrowserWidgetActions does not currently list
 100 or 300 among its supported widget actions. Verify the browser's

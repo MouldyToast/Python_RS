@@ -1,40 +1,17 @@
-"""
-content/skills/sailing/sailing_charting.py — Captain's log + sea chart tasks.
-
-Captain's Log (IF 935):
-  - Open via iop3 ("View-charts") or iop4 ("View-tasks") on sailing_log (31986)
-  - Two tabs: charting (tab=0) and tasks (tab=1), switched by 935:7 clicks
-  - Task slot selection via 935:16 clicks → varbit 19135
-  - All rendering is client-side CS2 — server only opens the interface,
-    sets tab/slot varbits, and enables click events.
-
-Sea Chart Tasks (358 collectibles):
-  - Spyglass, sealed crate, current duck, oddity locs + mermaid/weather NPCs
-  - On interaction: match by loc/NPC ID + world coordinate → find the task
-  - Check sailing level, set completion varbit, award XP, game message
-
-Capture evidence:
-  - captains_log.txt: full open/tab/slot click sequence (ticks 1102–1175)
-  - CS2 8664 (sailing_log_redraw), 8702 (charting list), 8706 (info panel),
-    8707 (task list), 8709 (hide popup) — all client-side rendering
-
-Install: content/skills/sailing/sailing_charting.py
-"""
-
 from __future__ import annotations
 
 import logging
 from functools import partial
 
-logger = logging.getLogger("rsprox.sailing.charting")
-
-
-# ── Data imports ──────────────────────────────────────────────────
-
 from api.config import refs
+from api.player_output import output, ui_api
+from api.player_output.interfaces import IfEvent
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
+from api.script.script_dsl import on_overlay_button
 from api.stats.stats import STAT_SAILING
+
+logger = logging.getLogger("rsprox.sailing.charting")
 
 MIDI_JINGLE_SEA_COMPLETE = 830
 VP_SEA_COMPLETE = 5028
@@ -45,34 +22,17 @@ VP_SEA_EVER_COMPLETE = 5029
 _LEGACY_BONUS_GROUPS = frozenset((78, 79, 80))
 
 
-# ── Constants ─────────────────────────────────────────────────────
+IF_SAILING_LOG = refs.interfaces.sailing_log
+COMP_MENU_FRAME = refs.components.sailing_log_sailing_menu_frame
+COMP_TASKS_CLICK = refs.components.sailing_log_tasks_click
+COMP_CLOSE_BUTTON = refs.components.sailing_log_close_button
+VB_LOG_TAB_OPENED = refs.varbits.sailing_log_tab_opened
+VB_TASK_OPENED_SLOT = refs.varbits.sailing_port_task_opened_slot
+CS2_HIDE_POPUP = refs.client_scripts.sailing_log_hide_popup
+CHARTING = 0
+TASKS = 1
+LOG_TABS = {10: CHARTING, 12: TASKS}
 
-# Captain's log item + interface
-IF_SAILING_LOG      = refs.interfaces.sailing_log
-
-# Tab buttons: 935:7 (sailing_menu_frame)
-COMP_MENU_FRAME     = refs.components.sailing_log_sailing_menu_frame
-# Tab indices from capture: sub=10 → charting, sub=12 → tasks
-TAB_SUB_CHARTING    = 10
-TAB_SUB_TASKS       = 12
-TAB_EVENTS_START    = 10
-TAB_EVENTS_END      = 12
-
-# Task slot clicks: 935:16 (tasks_click)
-COMP_TASKS_CLICK    = refs.components.sailing_log_tasks_click
-TASKS_EVENTS_START  = 0
-TASKS_EVENTS_END    = 12
-
-# Varbits written by the server on tab/slot clicks
-VB_LOG_TAB_OPENED   = refs.varbits.sailing_log_tab_opened   # sailing_log_tab_opened: 0=charting, 1=tasks
-VB_TASK_OPENED_SLOT = refs.varbits.sailing_port_task_opened_slot   # sailing_port_task_opened_slot
-
-# CS2 run on open to hide the detail popup
-CS2_HIDE_POPUP      = refs.client_scripts.sailing_log_hide_popup    # sailing_log_hide_popup
-
-# Stat
-
-# Charting hints toggle (settings varbit — set to 1 to show hint text)
 VB_SHOW_HINTS       = refs.varbits.sailing_show_charting_hints   # sailing_show_charting_hints
 
 # Sailing intro gate — client hides the log button if < 46
@@ -88,131 +48,24 @@ COMP_NOTIFICATIONS  = refs.components.toplevel_osrs_stretch_notifications  # top
 CS2_NOTIFICATION    = refs.client_scripts.notification_display_init    # notification_display_init(title, msg, item_id)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# CAPTAIN'S LOG — OPEN
-#
-# Capture-confirmed protocol (captains_log.txt ticks 1102, 1170):
-#   if_opensub 161:18 → 935, overlay
-#   if_setevents_v2 935:7 [10-12] OP1      (tab buttons)
-#   if_setevents_v2 935:16 [0-12] OP1       (task slot clicks)
-#   runclientscript 8709                     (hide detail popup)
-#
-# iop3 = "View-charts" → set tab varbit to 0 (charting)
-# iop4 = "View-tasks"  → set tab varbit to 1 (tasks)
-# ═══════════════════════════════════════════════════════════════════
-
-def _open_captains_log(session, tab: int, **_):
-    """Open the captain's log interface on the given tab."""
-    from api.player_output.ui_api import (
-        if_open_overlay, run_client_script, if_set_events,
-    )
-    from api.player_output.interfaces import IfEvent
-    from api.player_output.output import _flush_varps
-
-    # Set the tab varbit so the client CS2 shows the correct tab
+def _open_captains_log(session, tab, **_):
     session.varps.set_varbit(VB_LOG_TAB_OPENED, tab)
-    _flush_varps(session)
-
-    # Open as overlay on the floater slot (161:18)
-    if_open_overlay(session, IF_SAILING_LOG)
-
-    # Enable tab buttons (935:7 sub 10–12)
-    if_set_events(session, COMP_MENU_FRAME,
-                  TAB_EVENTS_START, TAB_EVENTS_END, IfEvent.Op1)
-
-    # Enable task slot clicks (935:16 sub 0–12)
-    if_set_events(session, COMP_TASKS_CLICK,
-                  TASKS_EVENTS_START, TASKS_EVENTS_END, IfEvent.Op1)
-
-    # Enable close button (935:8)
-    if_set_events(session, COMP_CLOSE_BUTTON, 0, 0, IfEvent.Op1)
-
-    # Hide the detail popup (CS2 8709)
-    run_client_script(session, CS2_HIDE_POPUP)
-
-    logger.debug(f"[{session.username}] Captain's log opened, tab={tab}")
+    output._flush_varps(session)
+    ui_api.if_open_overlay(session, IF_SAILING_LOG)
+    for child in LOG_TABS:
+        ui_api.if_set_events(session, COMP_MENU_FRAME, child, child, IfEvent.Op1)
+    ui_api.if_set_events(session, COMP_TASKS_CLICK, 0, 4, IfEvent.Op1)
+    ui_api.run_client_script(session, CS2_HIDE_POPUP)
 
 
-def _on_log_iop3(session, slot=-1, obj_id=-1, op=-1, **_):
-    """held_op3 on sailing_log → 'View-charts' (tab 0)."""
-    _open_captains_log(session, tab=0)
+def _on_tab_click(session, sub):
+    session.varps.set_varbit(VB_LOG_TAB_OPENED, LOG_TABS[sub])
 
 
-def _on_log_iop4(session, slot=-1, obj_id=-1, op=-1, **_):
-    """held_op4 on sailing_log → 'View-tasks' (tab 1)."""
-    _open_captains_log(session, tab=1)
+def _on_task_slot_click(session, sub):
+    if session.varps.get_varbit(VB_LOG_TAB_OPENED) == TASKS:
+        session.varps.set_varbit(VB_TASK_OPENED_SLOT, sub + 1)
 
-
-# ═══════════════════════════════════════════════════════════════════
-# CAPTAIN'S LOG — TAB SWITCHING
-#
-# Capture: if_buttonx 935:7, sub=10 → charting, sub=12 → tasks.
-# Server writes varbit 18572.
-# ═══════════════════════════════════════════════════════════════════
-
-def _on_tab_click(session, op=1, sub=-1, **_):
-    """Tab button click on 935:7 — switch between charting and tasks."""
-    from api.player_output.output import _flush_varps
-
-    if sub == TAB_SUB_CHARTING:
-        session.varps.set_varbit(VB_LOG_TAB_OPENED, 0)
-    elif sub == TAB_SUB_TASKS:
-        session.varps.set_varbit(VB_LOG_TAB_OPENED, 1)
-    else:
-        return
-
-    _flush_varps(session)
-    logger.debug(f"[{session.username}] Log tab → sub={sub}")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CAPTAIN'S LOG — TASK SLOT SELECTION
-#
-# Capture: if_buttonx 935:16, sub=N → varbit 19135 = N+1.
-# The client CS2 uses this to highlight the selected task entry
-# and show its details in the info panel.
-# ═══════════════════════════════════════════════════════════════════
-
-def _on_task_slot_click(session, op=1, sub=-1, **_):
-    """Task list entry click on 935:16 — select a task slot."""
-    from api.player_output.output import _flush_varps
-
-    if sub < TASKS_EVENTS_START or sub > TASKS_EVENTS_END:
-        return
-
-    session.varps.set_varbit(VB_TASK_OPENED_SLOT, sub + 1)
-    _flush_varps(session)
-    logger.debug(f"[{session.username}] Log task slot → sub={sub}")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CAPTAIN'S LOG — CLOSE
-# ═══════════════════════════════════════════════════════════════════
-
-COMP_CLOSE_BUTTON = refs.components.sailing_log_close_button
-FLOATER = (161, 18)
-
-def _on_close_click(session, op=1, sub=-1, **_):
-    """Close button (935:8) — close the overlay."""
-    from api.player_output.ui_api import if_close_sub
-    if_close_sub(session, FLOATER, "sailing_log_close")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# SEA CHART TASK COMPLETION
-#
-# When the player interacts with a charting object (spyglass, crate,
-# duck, oddity loc, mermaid NPC, weather troll NPC), the server:
-#   1. Matches the interaction target + world coordinate to a task
-#   2. Checks sailing level
-#   3. Checks if already completed
-#   4. Sets the completion varbit to 1
-#   5. Awards sailing XP
-#   6. Sends a game message
-#
-# Coordinates are matched with a tolerance of ±3 tiles to account
-# for player interaction distance and loc size differences.
-# ═══════════════════════════════════════════════════════════════════
 
 _COORD_TOLERANCE = 3
 
@@ -286,7 +139,7 @@ def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x
     from api.player_output.ui_api import (
         mes, run_client_script,
     )
-    from api.player_output.output import _flush_varps, _synth_sound
+    from api.player_output.output import _synth_sound
     from api.skills.skill_xp import stat_advance
 
     chart = tables.by_id.get(task_id)
@@ -313,7 +166,7 @@ def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x
 
     # ── 2. Set completion varbit ──────────────────────────────────
     chart.mark_charted(session.varps)
-    _flush_varps(session)
+    output._flush_varps(session)
 
     # ── 3. "Charting complete" with hint text ─────────────────────
     hint = chart.hint
@@ -350,9 +203,9 @@ def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x
             mes(session, f"You are awarded an additional "
                          f"<col=0090bc>{int(bonus_xp)}</col> Sailing XP.")
             stat_advance(session, STAT_SAILING, bonus_xp)
-            _flush_varps(session)
+            output._flush_varps(session)
         session.varps.set_varp(complete_varp, session.varps.get_varp(complete_varp) | complete_mask)
-        _flush_varps(session)
+        output._flush_varps(session)
 
     # ── 6. Writing animation + sound ──────────────────────────────
     # Skip face_square when aboard — root-world coords don't translate
@@ -461,7 +314,6 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, *, tables: Charting
 
 
 def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
-    from api.player_output.output import _flush_varps
     from content.skills.sailing.sailing_defs import VB_BOAT_FACILITY_LOCKEDIN
     from content.skills.sailing.sailing_spyglass import release_helm_for_charting
     from engine.game.player_queue import queue_action
@@ -481,7 +333,7 @@ def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
         release_helm_for_charting(session)
     else:
         session.varps.set_varbit(refs.varbits.busy, 1)
-        _flush_varps(session)
+        output._flush_varps(session)
 
     def complete(s):
         if getattr(s, "_chart_completion", None) is not token:
@@ -492,7 +344,7 @@ def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
                 _complete_chart_task(s, task_id, tables=tables, loc_x=px, loc_z=pz)
         finally:
             s.varps.set_varbit(refs.varbits.busy, 0)
-            _flush_varps(s)
+            output._flush_varps(s)
 
     queue_action(session, 1, complete)
 
@@ -536,14 +388,7 @@ def _on_chart_npc_click(session, dispatcher=None, info=None, *, tables: Charting
     _start_chart_completion(session, chart.unique_id, px, pz, tables)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# REGISTRATION
-# ═══════════════════════════════════════════════════════════════════
-
 def register_charting(bus, server):
-    """Wire all captain's log + charting handlers onto the event bus."""
-    from api.script.script_dsl import on_if_button_id
-
     tables = server.sailing_content.charting
     if any(chart.interaction is None for chart in tables.by_id.values()):
         raise ValueError("Packed chart catalog has no supplemental interactions")
@@ -561,24 +406,12 @@ def register_charting(bus, server):
     place_markers(server.loc_world, tables)
     place_crates(server.loc_world, tables)
 
-    # ── Captain's log item clicks (inventory held ops) ────────────
-    # held_op3 (iop3 = "View-charts") on sailing_log
     log, = tables.tools_by_slot[ChartToolSlot.LOG].items
-    bus.subscribe("held_op3", log, _on_log_iop3)
-    # held_op4 (iop4 = "View-tasks") on sailing_log
-    bus.subscribe("held_op4", log, _on_log_iop4)
-
-    # ── Captain's log tab switching (935:7) ───────────────────────
-    on_if_button_id(bus, IF_SAILING_LOG, COMP_MENU_FRAME[1],
-                    _on_tab_click)
-
-    # ── Captain's log task slot selection (935:16) ────────────────
-    on_if_button_id(bus, IF_SAILING_LOG, COMP_TASKS_CLICK[1],
-                    _on_task_slot_click)
-
-    # ── Close button (935:8) ─────────────────────────────────────
-    on_if_button_id(bus, IF_SAILING_LOG, COMP_CLOSE_BUTTON[1],
-                    _on_close_click)
+    bus.subscribe("held_op3", log, partial(_open_captains_log, tab=CHARTING))
+    bus.subscribe("held_op4", log, partial(_open_captains_log, tab=TASKS))
+    on_overlay_button(bus, COMP_MENU_FRAME, _on_tab_click, dynamic=True)
+    on_overlay_button(bus, COMP_TASKS_CLICK, _on_task_slot_click, dynamic=True)
+    on_overlay_button(bus, COMP_CLOSE_BUTTON, lambda player: ui_api.if_close_overlay(player, IF_SAILING_LOG))
 
     # ── Sea chart loc interactions ────────────────────────────────
     # Register oploc1 for every loc used by at least one chart task.

@@ -117,7 +117,8 @@ class InterfaceState:
     packed_target = pack_combined(dest_interface_id, dest_component_id)
     """
 
-    def __init__(self):
+    def __init__(self, bus=None):
+        self.bus = bus
         self.top_level = -1
         self.overlays = {}      # {packed_target: sub_interface_id}
         self.modals = {}        # {packed_target: sub_interface_id}
@@ -154,6 +155,13 @@ class InterfaceState:
         self.close_at_target(packed)
         self.overlays[packed] = interface_id
 
+    def move_overlay(self, source, child, dest, dest_child):
+        group = self.overlays.pop(pack_combined(source, child), None)
+        if group is not None:
+            target = pack_combined(dest, dest_child)
+            self.close_at_target(target)
+            self.overlays[target] = group
+
     def open_modal(self, interface_id: int, dest_interface: int, dest_component: int):
         packed = pack_combined(dest_interface, dest_component)
         self.close_at_target(packed)
@@ -163,23 +171,20 @@ class InterfaceState:
         """Close an overlay by interface id. Returns packed target or None."""
         packed = self.get_overlay_target(interface_id)
         if packed is not None:
-            del self.overlays[packed]
-            self.clear_events(interface_id)
+            self.close_at_target(packed)
         return packed
 
     def close_modal(self, interface_id: int) -> int | None:
         packed = self.get_modal_target(interface_id)
         if packed is not None:
-            del self.modals[packed]
-            self.clear_events(interface_id)
+            self.close_at_target(packed)
         return packed
 
     def close_all_modals(self) -> list:
         """Close all modals. Returns list of (packed_target, interface_id)."""
         closed = list(self.modals.items())
-        for _, iface in closed:
-            self.clear_events(iface)
-        self.modals.clear()
+        for target, _ in closed:
+            self.close_at_target(target)
         return closed
 
     def set_events(self, interface_id: int, component_id: int,
@@ -201,13 +206,19 @@ class InterfaceState:
     # --- internals ---
 
     def close_at_target(self, packed_target: int):
-        """Close whatever is at a target slot (overlay or modal)."""
-        if packed_target in self.overlays:
-            iface = self.overlays.pop(packed_target)
-            self.clear_events(iface)
-        if packed_target in self.modals:
-            iface = self.modals.pop(packed_target)
-            self.clear_events(iface)
+        group = self.overlays.pop(packed_target, None)
+        if group is None:
+            group = self.modals.pop(packed_target, None)
+        if group is not None:
+            self.clear_events(group)
+            self.close_children(group)
+        return group
+
+    def clear(self):
+        self.top_level = -1
+        self.overlays.clear()
+        self.modals.clear()
+        self.events.clear()
 
     def close_children(self, interface_id):
         for target in tuple(self.overlays):

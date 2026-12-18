@@ -17,9 +17,7 @@ class BrowserWidgetActions(InterfaceState):
     def record(self, packet_type, payload):
         buf = JagBuf(payload)
         if packet_type == "if_open_top":
-            self.overlays.clear()
-            self.modals.clear()
-            self.events.clear()
+            self.clear()
             self.set_top_level(buf.g2_alt3())
         elif packet_type == "if_open_sub":
             group = buf.g2()

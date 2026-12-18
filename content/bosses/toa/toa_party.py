@@ -2,7 +2,7 @@ import logging
 
 from api.config import refs
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close_sub, if_open_overlay, run_client_script
+from api.player_output.ui_api import if_close_overlay, if_open_overlay, run_client_script
 from content.bosses.toa.toa_mechanics import is_raid_member
 from api.config.refs import components, interfaces
 
@@ -12,7 +12,6 @@ logger = logging.getLogger("rsprox.toa_party")
 IF_PARTYLIST    = interfaces.toa_partylist       # 772
 IF_PARTYDETAILS = interfaces.toa_partydetails    # 774
 IF_RAID_HUD = interfaces.toa_hud
-FLOATER = components.toplevel_osrs_stretch_floater
 
 PARTYLIST_CONTENTS = components.toa_partylist_contents   # 772:1 control buttons
 PARTYLIST_LIST     = components.toa_partylist_list       # 772:16 party rows
@@ -592,7 +591,7 @@ def open_raid_hud(player, elapsed_ticks):
 
 
 def close_raid_hud(player):
-    if_close_sub(player, FLOATER, "toa_raid_hud")
+    if_close_overlay(player, IF_RAID_HUD)
     for bit in (VB_PARTYSLOT, VB_RAID_LEVEL, *refs.TOA_PARTY_MEMBER_HP, *refs.TOA_PARTY_MEMBER_PRIMARY):
         player.varps.set_varbit(bit, 0)
     _flush_varps(player)

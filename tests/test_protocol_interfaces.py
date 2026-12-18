@@ -127,6 +127,8 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         store = VarbitStore()
         store.defs.update(dumps.varbit_defs)
         session = self.session
+        session.ui = InterfaceState(bus)
+        session.ui.open_overlay(116, 161, 87)
         session.username = "Settings"
         session.varps = PlayerVarps(store)
         session.settings_searching = False
@@ -179,10 +181,10 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui_api.if_close_modals(session, bus)  # Escape and world interaction use this path.
         self.assertIn(interface_output.close_sub(161, 18), self.packets)
         self.assertFalse(session.ui.contains_modal(134))
-        session._worldmap_open = True
+        ui_api.if_open_overlay(session, 595)
         await click(116, 32)
         self.assertEqual(self.packets[0], interface_output.close_sub(161, 18))
-        self.assertFalse(session._worldmap_open)
+        self.assertFalse(session.ui.contains_overlay(595))
         self.assertEqual(self.packets[1][1], interface_codecs.open_sub(134, 161, 18, 0))
         await click(134, 4)
 

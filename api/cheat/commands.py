@@ -627,24 +627,20 @@ def cmd_if(session, server, args):
 @command("overlay", usage="<interface id>",
          help="Open an interface as a floater overlay")
 def cmd_overlay(session, server, args):
-    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
-    from api.config.refs import components
+    from api.player_output.ui_api import if_open_overlay
     if not args:
         raise CommandError("Which interface?")
     iface = _int(args[0], "interface id")
-    _open_sub(session, iface, *components.toplevel_osrs_stretch_floater,
-              SUB_OVERLAY, f"::overlay {iface}")
+    if_open_overlay(session, iface)
     _msg(session, f"Opened interface {iface} in floater.")
 
 
 @command("closeif", help="Close mainmodal, sidemodal and floater",
          aliases=("close",))
 def cmd_closeif(session, server, args):
-    from api.player_output.ui_api import close_modals, _close_sub
-    from api.config.refs import components
+    from api.player_output.ui_api import close_modals, if_close_floater
     close_modals(session)
-    _close_sub(session, *components.toplevel_osrs_stretch_floater,
-               "::closeif")
+    if_close_floater(session)
     _msg(session, "Closed modal/overlay slots.")
 
 

@@ -417,11 +417,8 @@ class PlayerLoginProcess:
 
         # Attach gameframe to session for login packet builder
         session._gameframe = self.gameframe
-        session.ui = InterfaceState()
+        session.ui = InterfaceState(self.bus)
         session.ui.set_top_level(interface_id)
-        # Seed the frame that ui_api.translate_target resolves
-        # against. IF_OPENTOP above is what the client is now rendering;
-        # content/interfaces/gameframe.py's _switch_gameframe takes over from here.
         session.current_toplevel = interface_id
         session.varps = PlayerVarps(self.varbit_store)
         session.npc_info_state = NpcInfoState()
