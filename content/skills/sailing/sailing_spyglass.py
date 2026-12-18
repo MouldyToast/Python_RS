@@ -203,9 +203,10 @@ def _close_cutscene_tabs(session):
 
     if_close_sub(session, SLOT_SIDE0)
     for side_idx in _TABS_TO_CLOSE:
-        child = SIDE_SLOTS.get(side_idx)
-        if child is not None:
-            _if_close(session, child)
+        if side_idx == 5:
+            if_close_sub(session, refs.components.toplevel_osrs_stretch_side5)
+        else:
+            _if_close(session, SIDE_SLOTS[side_idx])
 
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     if_set_events(session, SLOT_STONE0, -1, -1, 0)
@@ -242,7 +243,7 @@ def _reopen_all_tabs(session):
         2:  629,   # side_journal
         3:  149,   # inventory
         4:  387,   # wornitems
-        5:  541,   # prayerbook
+        5:  refs.interfaces.prayerbook,
         6:  218,   # magic_spellbook
         8:  109,   # account
         9:  429,   # friends
@@ -260,13 +261,14 @@ def _reopen_all_tabs(session):
         if_set_events(session, SLOT_STONE0, -1, -1, IfEvent.Op1)
 
     for side_idx, sub_if in _TAB_IFS.items():
-        child = SIDE_SLOTS.get(side_idx)
-        if child is not None:
-            _if_open(session, sub_if, child)
+        if side_idx == 5:
+            if_open_overlay(session, sub_if, refs.components.toplevel_osrs_stretch_side5)
+        else:
+            _if_open(session, sub_if, SIDE_SLOTS[side_idx])
 
     # Reopen XP drops + orbs
     _if_open(session, 122, COMP_XP_DROPS[1])
-    _if_open(session, 160, COMP_ORBS[1])
+    if_open_overlay(session, refs.interfaces.orbs, COMP_ORBS)
 
     # Inventory events: the login process uses a gameframe_loader
     # call that sets full events. Replicate the exact mask from

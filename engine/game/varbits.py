@@ -180,6 +180,11 @@ class PlayerVarps:
             self.varps[varp_id] = new_varp
             self.dirty.add(varp_id)
 
+    def resync_varbit(self, varbit_id: int):
+        definition = self.store.get(varbit_id)
+        if definition is not None:
+            self.dirty.add(definition[0])
+
     def reset(self):
         """Clear all varps (matches VARP_RESET)."""
         self.varps.clear()

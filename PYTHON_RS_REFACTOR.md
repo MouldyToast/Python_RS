@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with prayer tab ownership.**
+**Improve the shared gameplay API and engine first. Start with nested journal tabs.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Prayer tab ownership
+## Active batch · Nested journal tabs
 
-**First change** · Add a closed-picker packet case in
-[prayer tests](tests/test_prayer.py). With prayerbook 541 at 161:81,
-no picker and fresh stats, IF_BUTTONX 77:4 op 1 sub 0 changed
-quickprayer_selected (4102) from 0 to 1. Reproduce with BankPacketTestCase,
-init_stats(), GameframeLoader and PrayerTabScript.startup. Keep a real
-mounted prayerbook and orb in the existing Rapid Heal tick test.
+**First change** · Add a BankPacketTestCase for
+[journal_tab](content/interfaces/journal_tab.py). Mount 629 at 161:78,
+run journal login and click IF_BUTTONX 629:18 op 1 sub -1. Login tracks
+Quests (399) at 629:43. The click changes varbit 8168 to 2 and sends
+IF_OPENSUB for Tasks (259), but the server loses the nested mount.
+After _close_cutscene_tabs the server still tracks 629 and accepts
+629:10, changing the page back to Quests during the cutscene.
 
-1. Compare the pin's QuickPrayerScript, PrayerTabScript and
-   If3ButtonHandler with [prayer_plugin](content/interfaces/prayer_plugin.py).
-   Verify the orb operations, 77:4 generated children, 77:5 close and
-   541 prayer and filter operations against the revision 243 scripts.
-   Trace the filter grants from gameframe_flag_packets into live UI state.
-2. Use the shared overlay operations and registrations. Reject stale
-   selection and close after replacement, invalid operations, ungranted
-   children and input after logout. Verify setup, collisions, depletion,
-   overheads, Rapid Heal and return to side5 across frame changes.
-3. Review the remaining raw tab swaps in sailing_spyglass and the nested
-   journal_tab mounts separately. During the spyglass cutscene side1–6
-   still send closes directly to 161 while their server overlays remain
-   live. Check restoration of inventory grants and nested tabs on normal
-   completion, cancellation and disconnect.
+1. Compare the pin's JournalTabScript, openJournalTab and switchJournalTab
+   with login, welcome replay, page switches and revision 243 listeners.
+   Use the shared overlay open event and button validation. Keep the
+   active nested page in UI state and preserve varp, mount and client
+   script order for Summary (712), Quests and Tasks. Verify browser actions
+   on 161 and native frame moves. Reject stale, invalid and logged-out input.
+2. Check the remaining raw tab swaps in
+   [sailing_spyglass](content/skills/sailing/sailing_spyglass.py).
+   Side1–4, 6, 11 and 12 still close directly on 161. Reuse the gameframe
+   table and translated overlay operations. Verify nested cleanup, inventory
+   grants, restricted tabs and stone events on entry, completion, cancellation
+   and disconnect. Preserve the current combat or sailing tab and prayer
+   grants. Saving during a cutscene must not send restoration packets.
 
 **Browser frame limitation** · The browser currently renders gameplay
 root 161. IF_MOVESUB is absent from net/browser_server.py's relay map,

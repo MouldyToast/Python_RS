@@ -227,6 +227,21 @@ class CombatOptionsTests(TestCase):
                     await send("arceuus");
                     await transmit();
                     await router.handleWidgetAction(manager.getWidgetByUid(218 << 16 | 175), 1);
+                    await send("prayerbook");
+                    await send("filterFlags");
+                    await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 64), 1);
+                    await router.handleWidgetAction(manager.getWidgetByUid(541 << 16 | 9), 1);
+                    const filter = manager.getWidgetByUid(541 << 16 | 6);
+                    await client.executeScriptListener(filter, filter.onClick);
+                    await router.handleWidgetAction(manager.getWidgetByUid(541 << 16 | 42).children[0], 1);
+                    await router.handleWidgetAction(orb(20), 2);
+                    await send("quickPrayers");
+                    await send("quickFlags");
+                    await router.handleWidgetAction(manager.getWidgetByUid(77 << 16 | 4).children[0], 1);
+                    await router.handleWidgetAction(manager.getWidgetByUid(77 << 16 | 5), 1);
+                    await send("closeQuick");
+                    await send("prayerbook");
+                    await router.handleWidgetAction(orb(20), 1);
                     await send("mark");
                     const mark = timers();
                     await send("markHidden");
@@ -262,6 +277,11 @@ class CombatOptionsTests(TestCase):
                     "alternateTowns": varp(318, (1 << 29) | (1 << 18)),
                     "yanille": varp(635, 1 << 21),
                     "arceuus": varp(439, 3),
+                    "prayerbook": packet("if_open_sub", interface_codecs.open_sub(541, 161, 81, 1)),
+                    "filterFlags": packet("if_set_events_v2", interface_codecs.set_events(541, 42, 0, 4, 1 << 32)),
+                    "quickPrayers": packet("if_open_sub", interface_codecs.open_sub(77, 161, 81, 1)),
+                    "quickFlags": packet("if_set_events_v2", interface_codecs.set_events(77, 4, 0, 28, 1 << 32)),
+                    "closeQuick": packet("if_close_sub", interface_output.close_sub(161, 81)[1]),
                     "spellbook": packet("if_open_sub", interface_codecs.open_sub(218, 161, 82, 1)),
                     "mark": packet("run_client_script", run_client_script(5931, 3120, 180)[1]),
                     "markHidden": varp(3075, 1 << 3),
@@ -342,5 +362,11 @@ class CombatOptionsTests(TestCase):
             *({"type": "widget_action", "uid": (218 << 16) | child, "op": op, "slot": -1}
               for op in (2, 3) for child in (26, 37, 50)),
             {"type": "widget_action", "uid": (218 << 16) | 175, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (541 << 16) | 9, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (541 << 16) | 42, "op": 1, "slot": 0},
+            {"type": "widget_action", "uid": (160 << 16) | 20, "op": 2, "slot": -1},
+            {"type": "widget_action", "uid": (77 << 16) | 4, "op": 1, "slot": 0},
+            {"type": "widget_action", "uid": (77 << 16) | 5, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (160 << 16) | 20, "op": 1, "slot": -1},
         ])
         self.assertTrue(result["closed"])

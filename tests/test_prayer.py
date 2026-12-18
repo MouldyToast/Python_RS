@@ -1,11 +1,15 @@
 from collections import deque
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 from api.combat.combat_commons.types import CombatState
-from api.player_output.interfaces import InterfaceState
+from api.config.gameframe_loader import GameframeLoader
+from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.ui_api import if_open_overlay
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
+from content.interfaces import welcome_screen
+from content.interfaces.gameframe import move_gameframe
 from content.interfaces.prayer_plugin import PrayerTabScript
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS, PRAYERS_BY_BIT
@@ -17,11 +21,177 @@ from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_login_process import send_login_packets
+from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
+from net.browser_server import _UI_PACKET_TYPES
+from net.browser_widget_actions import BrowserWidgetActions
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_full, encode_inv_partial
+from net.protocol import encode_if_set_events, encode_inv_full, encode_inv_partial, encode_varp
+
+from tests.bank_fixture import BankPacketTestCase
+
+
+class PrayerPacketTests(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        player = self.player
+        player.stats = init_stats()
+        player.player_info_state = PlayerInfoState(1)
+        player.logged_in = True
+        player._gameframe = self.server.gameframe = GameframeLoader()
+        player.ui.bus = self.bus
+        self.server.combat_system = SimpleNamespace(equipment=Mock())
+        PrayerTabScript().startup(self.bus, self.server)
+        if_open_overlay(player, 541, (161, 81))
+        if_open_overlay(player, 160, (161, 33))
+
+    def test_closed_picker_ignores_selection(self):
+        self.button((77, 4), 1, 0)
+        self.assertEqual(self.player.varps.get_varbit(4102), 0)
+
+    def test_picker_grants_and_static_operations_expire_on_replacement(self):
+        player = self.player
+        player.varps.set_varbit(4102, 1)
+        for component, op, slot in (
+            ((541, 9), 2, -1), ((541, 9), 1, 0), ((160, 20), 3, -1), ((160, 20), 2, 0),
+        ):
+            with self.subTest(component=component, op=op, slot=slot):
+                self.button(component, op, slot)
+        self.assertEqual(player.varps.get_varp(83), 0)
+        self.assertTrue(player.ui.contains_overlay(541))
+        self.button((160, 20), 2)
+        self.assertNotIn(541, player.ui.events)
+        self.assertEqual(len(player.ui.events[77]), 29)
+        player.ui.set_events(77, 4, 0, 0, IfEvent.Op2)
+        self.output.clear()
+        for component, op, slot in (
+            ((77, 4), 1, 0), ((77, 4), 2, 0), ((77, 4), 1, 29), ((77, 4), 1, -1),
+            ((77, 5), 2, -1), ((77, 5), 1, 0), ((541, 9), 1, -1), ((541, 42), 1, 0),
+        ):
+            with self.subTest(component=component, op=op, slot=slot):
+                self.button(component, op, slot)
+        self.assertFalse(self.output)
+        self.assertTrue(player.ui.contains_overlay(77))
+        if_open_overlay(player, 320, (161, 81))
+        self.output.clear()
+        self.button((77, 4), 1, 0)
+        self.button((77, 5), 1)
+        self.button((160, 20), 2)
+        self.assertFalse(self.output)
+        self.assertTrue(player.ui.contains_overlay(320))
+        self.assertNotIn(77, player.ui.events)
+        self.assertEqual(player.varps.get_varbit(4102), 1)
+        self.assertEqual(player.varps.get_varp(83), 0)
+        self.assertEqual(player.varps.get_varbit(6574), 0)
+        if_open_overlay(player, 77, (161, 18))
+        self.button((77, 5), 1)
+        self.assertTrue(player.ui.contains_overlay(320))
+
+    def test_frame_moves_selection_collision_and_overhead(self):
+        player = self.player
+        player.stats[STAT_PRAYER] = [50, xp_for_level(50) * 100]
+        move_gameframe(player, 548)
+        self.button((160, 20), 2)
+        self.assertEqual(player.ui.get_overlay_target(77), 548 << 16 | 86)
+        self.button((77, 4), 1, 12)
+        self.assertEqual(player.varps.get_varbit(4102), 1 << 12)
+        move_gameframe(player, 164)
+        self.button((77, 4), 1, 14)
+        self.assertEqual(player.varps.get_varbit(4102), 1 << 14)
+        self.button((77, 5), 1)
+        self.assertEqual(player.ui.get_overlay_target(541), 164 << 16 | 78)
+        self.assertNotIn(77, player.ui.events)
+        self.button((160, 20), 1)
+        self.assertEqual(player.player_info_state.overhead_icon, 0)
+        self.assertEqual(player.varps.get_varbit(4103), 1)
+        self.button((160, 20), 1)
+        self.assertIsNone(player.player_info_state.overhead_icon)
+        self.button((541, 21), 1)
+        self.assertEqual(player.player_info_state.overhead_icon, 2)
+        self.button((541, 23), 1)
+        self.assertEqual(player.varps.get_varp(83), 1 << 14)
+        self.assertEqual(player.player_info_state.overhead_icon, 0)
+        move_gameframe(player, 161)
+        self.button((541, 42), 1, 4)
+        self.assertEqual(player.varps.get_varbit(6578), 1)
+
+    def test_picker_rejection_tick_order_and_logout(self):
+        self.button((160, 20), 2)
+        self.button((77, 4), 1, 14)
+        self.assertEqual(self.player.varps.get_varbit(4102), 0)
+        self.assertIn(encode_varp(84, 0, "prayer1")[:2], self.output)
+        packets = [client_encoders.if_buttonx(77 << 16 | 5, 1),
+                   client_encoders.if_buttonx(77 << 16 | 4, 1, 0)]
+        self.player.incoming_packets = deque((op, data) for (op, _), data in packets)
+        self.inputs.process(self.player)
+        self.assertEqual(self.player.varps.get_varbit(4102), 0)
+        self.assertTrue(self.player.ui.contains_overlay(541))
+        self.button((160, 20), 2)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
+        self.button((77, 4), 1, 0)
+        self.button((77, 5), 1)
+        self.assertEqual(self.player.varps.get_varbit(4102), 0)
+        self.assertFalse(self.player.ui.overlays)
+        self.assertFalse(self.player.ui.events)
+
+    def test_login_welcome_filters_and_browser_replacement(self):
+        player = self.player
+        player.ui.clear()
+        player.packet_writer.byte_offset = 0
+        self.output.clear()
+        send_login_packets(player, self.bus)
+        grant = encode_if_set_events(541, 42, 0, 4, IfEvent.Op1)
+        self.assertEqual(self.output.count(grant), 1)
+        self.assertEqual(len(player.ui.events[541]), 5)
+        self.output.clear()
+        player.ui.set_top_level(welcome_screen.ROOT)
+        player.browser_welcome_root = 161
+        self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+        self.assertEqual(self.output.count(grant), 1)
+        mirror = BrowserWidgetActions()
+
+        def allows(group, child, op=1, slot=-1):
+            for prot, payload in self.output:
+                if kind := _UI_PACKET_TYPES.get(prot[0]):
+                    mirror.record(kind, payload)
+            self.output.clear()
+            return mirror.allows_action(group << 16 | child, op, slot, self.bus, player)
+
+        self.assertTrue(allows(541, 42, 1, 4))
+        self.assertFalse(allows(541, 42, 1, 5))
+        self.assertFalse(allows(541, 42))
+        self.assertTrue(allows(541, 9))
+        self.button((541, 42), 1, 1)
+        self.assertEqual(player.varps.get_varbit(6575), 0)
+        self.button((541, 42), 1, 0)
+        self.button((541, 42), 1, 1)
+        self.assertEqual(player.varps.get_varbit(6575), 1)
+        self.assertTrue(allows(160, 20, 2))
+        self.assertFalse(allows(160, 20, 3))
+        self.button((160, 20), 2)
+        self.assertFalse(allows(541, 9))
+        self.assertTrue(allows(77, 4, 1, 28))
+        self.assertFalse(allows(77, 4, 1, 29))
+        self.assertTrue(allows(77, 5))
+        self.button((77, 5), 1)
+        self.assertFalse(allows(77, 5))
+        self.assertTrue(allows(541, 42, 1, 0))
+
+    def test_spyglass_revokes_picker_and_restores_filters(self):
+        from content.skills.sailing import sailing_spyglass
+
+        self.button((160, 20), 2)
+        sailing_spyglass._close_cutscene_tabs(self.player)
+        self.button((77, 4), 1, 0)
+        self.button((77, 5), 1)
+        self.assertFalse(self.player.ui.contains_overlay(541))
+        self.assertEqual(self.player.varps.get_varbit(4102), 0)
+        sailing_spyglass._reopen_all_tabs(self.player)
+        self.button((541, 42), 1, 0)
+        self.assertEqual(self.player.varps.get_varbit(6574), 1)
 
 
 class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
@@ -122,15 +292,14 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player.ecto_bone_id, 22124)
 
     def setup_prayer_tab(self):
-        from api.parsers.component_names import COMPONENT_EVENTS
-
-        with patch.dict(COMPONENT_EVENTS):
-            PrayerTabScript().startup(self.bus, Mock())
+        PrayerTabScript().startup(self.bus, Mock())
         store = VarbitStore()
         store.defs = {p.varbit: (83, p.bit, p.bit) for p in PRAYERS_BY_BIT.values()}
         store.defs[4102] = (84, 0, 28)
         store.defs[4103] = (375, 0, 0)
         player = self.player
+        player.ui.open_overlay(541, 161, 81)
+        player.ui.open_overlay(160, 161, 33)
         player.varps = PlayerVarps(store)
 
     async def test_rapid_heal_resets_on_buttons_quick_prayers_and_depletion(self):

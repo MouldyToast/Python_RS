@@ -10,7 +10,10 @@ SAILING_INTERFACES = frozenset(
     if name.startswith(("sailing_", "port_task_")) and type(value) is int
 )
 
-ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval}
+ACTION_INTERFACES = SAILING_INTERFACES | {
+    interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
+    interfaces.prayerbook, interfaces.quickprayer,
+}
 
 
 class BrowserWidgetActions(InterfaceState):
@@ -40,6 +43,14 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
+        if (group, child) == components.orbs_prayerbutton:
+            return slot == -1 and op in (1, 2) and self.contains_overlay(group) and bus.contains("if_button", uid)
+        if group in (interfaces.prayerbook, interfaces.quickprayer):
+            if op != 1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
+                return False
+            if (group, child) in (components.prayerbook_filtermenu, components.quickprayer_buttons):
+                return slot >= 0 and self.has_event(group, child, slot, IfEvent.Op1)
+            return slot == -1
         if group == interfaces.magic_spellbook or (group, child) == components.combat_interface_switch_button:
             if slot != -1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
                 return False

@@ -423,9 +423,11 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
     on_if_button_id(bus, *component, handle)
 
 
-def on_overlay_button(bus, component, handler, *, dynamic=False, operation=1, with_data=False):
+def on_overlay_button(bus, component, handler, *, dynamic=False, with_data=False):
+    actions = handler if isinstance(handler, dict) else {1: handler}
+
     def handle(session, op=1, sub=-1):
-        if op != operation or not getattr(session, "logged_in", True):
+        if op not in actions or not getattr(session, "logged_in", True):
             return
         if not session.ui.contains_overlay(component[0]):
             return
@@ -437,7 +439,7 @@ def on_overlay_button(bus, component, handler, *, dynamic=False, operation=1, wi
             if data is None:
                 return
             args += (data,)
-        handler(*args)
+        actions[op](*args)
 
     on_if_button_id(bus, *component, handle)
 
@@ -497,18 +499,12 @@ def on_if_button_id_if_absent(bus, iface, child, handler):
 
 
 def on_if_open(bus, interface_name, handler):
-    """Interface opened (sub opened on an overlay/modal target).
-    OpenRune: onIfOpen(type: String, action)
-
-    NOT WIRED: nothing publishes "if_open".
-    """
+    """Run after an overlay mounts, with the session and optional login packet sender."""
     _check_resolver()
-    iface_id = _resolver.interface(interface_name)
-    bus.subscribe("if_open", iface_id, handler)
+    on_if_open_id(bus, _resolver.interface(interface_name), handler)
 
 
 def on_if_open_id(bus, interface_id, handler):
-    """Same with raw interface ID."""
     bus.subscribe("if_open", interface_id, handler)
 
 

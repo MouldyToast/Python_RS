@@ -424,9 +424,7 @@ def cmd_varp(session, server, args):
     value = _int(args[1])
     if vtype == "varbit":
         session.varps.set_varbit(vid, value)
-        defn = session.varps.store.get(vid)
-        if defn is not None:
-            session.varps.dirty.add(defn[0])   # force-send even if unchanged
+        session.varps.resync_varbit(vid)
     else:
         session.varps.set_varp(vid, value)
         session.varps.dirty.add(vid)           # force-send even if unchanged

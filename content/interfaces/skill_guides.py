@@ -43,6 +43,6 @@ def open_guide(session, skill):
 class SkillGuidesPlugin(PluginScript):
     def startup(self, bus, server):
         for component, skill in SKILL_GUIDE_VALUES.items():
-            on_overlay_button(bus, component, partial(open_guide, skill=skill), operation=2)
+            on_overlay_button(bus, component, {2: partial(open_guide, skill=skill)})
         on_overlay_button(bus, components.skill_guide_v2_close,
                           lambda player: if_close_overlay(player, GUIDE_IFACE))

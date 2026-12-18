@@ -1,6 +1,7 @@
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
+from functools import partial
 
 from engine.game.player_queue import clear_queue, queue_action
 
@@ -16,7 +17,7 @@ __all__ = [
     "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal",
-    "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
+    "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction",
     "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
@@ -121,12 +122,14 @@ def _runclientscript(session, script_id, *args):
               f"CS2_{script_id}")
 
 
-def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
+def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
         clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
-    _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
-              f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
+    if send is None:
+        send = partial(_send_now, session)
+    send(*encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
+         f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
 MAIN_MODAL_SETUP = "main_modal_setup"
@@ -284,19 +287,26 @@ def _cancel_overlay_reply(session, target):
         session.pending_count_input = None
 
 
-def if_open_overlay(session, interface_id, target=FLOATER, *, data=None):
+def if_open_overlay(session, interface_id, target=FLOATER, *, data=None, send=None):
     if target == FLOATER:
         if_close_floater(session)
     else:
         _cancel_overlay_reply(session, target)
     session.ui.open_overlay(interface_id, *translate_target(session, *target), data=data)
-    _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}")
+    _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}", send=send)
+    if session.ui.bus is not None:
+        session.ui.bus.publish("if_open", interface_id, session=session, send=send)
+
+
+def overlay_at(session, target):
+    return session.ui.overlays.get(pack_combined(*translate_target(session, *target)))
 
 
 def if_close_overlay(session, interface_id, target=FLOATER):
-    packed = pack_combined(*translate_target(session, *target))
-    if session.ui.overlays.get(packed) == interface_id:
-        if_close_sub(session, target)
+    if overlay_at(session, target) != interface_id:
+        return False
+    if_close_sub(session, target)
+    return True
 
 
 def if_close_sub(session, target, ctx=""):
@@ -366,15 +376,16 @@ def confirm_overlay(session, target, title, text, cancel, confirm, callback):
                       pack_combined(*target))
 
 
-def if_set_events(session, comp, start, end, mask):
+def if_set_events(session, comp, start, end, mask, *, send=None):
     if comp[0] == CANONICAL_TOPLEVEL:
         comp = translate_target(session, *comp)
     ui = getattr(session, "ui", None)
     if ui is not None and (comp[0] in (getattr(session, "open_modal_ifaces", ()) or ())
                            or ui.contains_overlay(comp[0]) or ui.contains_modal(comp[0])):
         ui.set_events(*comp, start, end, mask)
-    _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
-              f"IF_SETEVENTS({comp[0]}:{comp[1]})")
+    if send is None:
+        send = partial(_send_now, session)
+    send(*encode_if_set_events(*comp, start, end, mask), f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
 _CHAT_DIALOG_ATTRS = (

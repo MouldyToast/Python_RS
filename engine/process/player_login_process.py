@@ -7,7 +7,7 @@ from collections import deque
 
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
-from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
+from net.protocol import encode_if_set_events, encode_varp_reset
 from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.worldentity_info import build_worldentity_packets
@@ -15,6 +15,7 @@ from net import player_codecs as player_packets
 from api.config.refs import varps as _v
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
+from api.player_output.ui_api import if_open_overlay
 from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, _to_i32, epoch_minute
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
@@ -161,10 +162,9 @@ def send_login_packets(session, bus=None, *, write=None):
     #    so combat_interface opens at side0 for every login.
     gf = session._gameframe
     toplevel = gf.toplevel_id or 161
-    for sub_if, child, desc in gf.overlays:
-        packet, payload = encode_if_open_sub(sub_if, toplevel, child, 1)
-        _send(packet, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
-        session.ui.open_overlay(sub_if, toplevel, child)
+    session.current_toplevel = toplevel
+    for sub_if, child, _ in gf.overlays:
+        if_open_overlay(session, sub_if, (toplevel, child), send=_send)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
     #     Music jukebox (239:11): track rows are created by CS2 script9290
@@ -183,8 +183,6 @@ def send_login_packets(session, bus=None, *, write=None):
     #     varbits, audio volume defaults. Subscribers registered by
     #     the content plugins via on_player_login; any varps/varbits
     #     the handlers set are flushed right after.
-    #     Also seed the toplevel tracker used by display-mode switching.
-    session.current_toplevel = toplevel
     if bus is not None:
         bus.publish_unbound("player_login", session=session, send=_send)
     for prot, payload, desc in pv.flush_changed():
