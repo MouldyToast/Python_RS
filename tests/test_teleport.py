@@ -10,7 +10,7 @@ from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.parsers.entity_defs import EntityDefs
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
-from api.stats.stats import STAT_MAGIC, init_stats, xp_for_level
+from api.stats.stats import STAT_CONSTRUCTION, STAT_MAGIC, init_stats, xp_for_level
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
 from content.items.skillcapes import SkillcapePlugin
 from content.skills.construction.rooms import portal_nexus
@@ -174,14 +174,67 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual(len(self.ground.find_at(player.cur_x, player.cur_z)), 1)
         self.assertEqual(player.combat.action_delay, 105)
 
+    def test_cape_portal_submenus_use_their_own_one_based_rows_without_a_house(self):
+        portals = (
+            (2954, 3224), (2894, 3465), (3340, 3004), (1744, 3517), (1422, 2965),
+            (2670, 3632), (2758, 3178), (2544, 3095), (3239, 6076),
+        )
+        for cape, op, first in ((9789, 4, 2), (9790, 4, 2), (13280, 3, 11)):
+            for row, (x, z) in enumerate(portals, first):
+                with self.subTest(cape=cape, row=row):
+                    player = self.player()
+                    if cape != 13280:
+                        player.stats[STAT_CONSTRUCTION] = [98, xp_for_level(99) * 100]
+                    _get_inv(player)[2] = (cape, 1)
+                    click = client_encoders.if_subop(149 << 16, op, 2, cape, row)
+                    self.send(player, click)
+                    self.assertEqual(player.combat.action_delay, 105)
+                    self.assertIsNone(getattr(player, "pending_choice_input", None))
+                    for _ in range(2):
+                        process_queues(player)
+                        self.assertIsNone(player.player_info_state.pending_teleport)
+                    process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x, z, 0))
+                    self.assertIsNone(getattr(player, "poh_house", None))
+                    self.assertEqual(_get_inv(player)[2], (cape, 1))
+                    self.send(player, click)
+                    self.assertFalse(is_delayed(player))
+
+    def test_cape_portals_reject_invalid_rows_wrong_ops_and_boosted_construction(self):
+        for cape, op, row in ((9789, 4, 11), (9790, 3, 2), (13280, 3, 20), (13280, 4, 11)):
+            with self.subTest(cape=cape, op=op, row=row):
+                player = self.player()
+                player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
+                _get_inv(player)[2] = (cape, 1)
+                self.send(player, client_encoders.if_subop(149 << 16, op, 2, cape, row))
+                self.assertFalse(is_delayed(player))
+                self.assertEqual(player.combat.action_delay, 0)
+        for cape in (9789, 9790):
+            with self.subTest(cape=cape):
+                player = self.player()
+                player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(98) * 100]
+                _get_inv(player)[2] = (cape, 1)
+                self.send(player, client_encoders.if_subop(149 << 16, 4, 2, cape, 2))
+                self.assertFalse(is_delayed(player))
+                self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
+
     def test_cape_eligibility_at_departure_and_landing(self):
-        click = client_encoders.if_buttonx(149 << 16, 4, 2, 9750)
-        for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "success"):
+        for cape, click, destination in (
+            (9750, client_encoders.if_buttonx(149 << 16, 4, 2, 9750), (2846, 3541)),
+            (9790, client_encoders.if_subop(149 << 16, 4, 2, 9790, 9), (2544, 3095)),
+            (13280, client_encoders.if_subop(149 << 16, 3, 2, 13280, 18), (2544, 3095)),
+        ):
+            with self.subTest(cape=cape):
+                self.check_cape_eligibility(cape, click, destination)
+
+    def check_cape_eligibility(self, cape, click, destination):
+        for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "replaced", "success"):
             with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
                 player = self.player()
                 origin = player.cur_x, player.cur_z
                 inv = _get_inv(player)
-                inv[2] = (9750, 1)
+                inv[2] = (cape, 1)
+                player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
                 check = Mock(return_value="Blocked" if reason == "initial" else None)
                 teleport.register_teleport_validator(check)
                 self.send(player, click)
@@ -206,17 +259,20 @@ class TeleportTests(unittest.TestCase):
                         PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
                     elif reason == "moved":
                         inv[3], inv[2] = inv[2], None
+                    elif reason == "replaced":
+                        inv[2] = None
+                        inv[2] = (cape, 1)
                     player.packet_writer.reset_mock()
                     process_queues(player)
                     self.assertFalse(is_delayed(player))
                     self.assertFalse(player._action_queue)
                 landed = reason == "success"
-                self.assertEqual((player.cur_x, player.cur_z), (2846, 3541) if landed else origin)
+                self.assertEqual((player.cur_x, player.cur_z), destination if landed else origin)
                 self.assertEqual(player.player_info_state.pending_teleport is not None, landed)
-                self.assertEqual(check.call_count, 2 if reason in ("success", "blocked", "moved") else 1)
+                self.assertEqual(check.call_count, 2 if reason in ("success", "blocked", "moved", "replaced") else 1)
                 packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
                 self.assertEqual(packets.count(social_codecs.game_message("Blocked")), int(reason in ("initial", "blocked")))
-                if reason in ("blocked", "moved"):
+                if reason in ("blocked", "moved", "replaced"):
                     self.assertIn(effect_codecs.player_spot(1, -1, 0, 0, 0), packets)
                     self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
                 if reason == "dying":
@@ -246,13 +302,15 @@ class TeleportTests(unittest.TestCase):
         check.assert_not_called()
 
     def test_cape_choices_require_the_original_cape(self):
-        for item, pick, expected in ((9789, 2, (2893, 3465)), (9948, 1, (2525, 2916)),
-                                    (13280, 11, (2953, 3224)), (13280, 5, (2501, 3488))):
+        for item, pick, expected in ((9789, 2, (2894, 3465)), (9790, 5, (2670, 3632)),
+                                    (9948, 1, (2525, 2916)), (13280, 11, (2954, 3224)),
+                                    (13280, 5, (2501, 3488))):
             for moved in (False, True):
                 with self.subTest(item=item, pick=pick, moved=moved):
                     player = self.player()
                     inv = _get_inv(player)
                     inv[2] = (item, 1)
+                    player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
                     origin = player.cur_x, player.cur_z
                     if item == 13280:
                         self.send(player, client_encoders.if_subop(149 << 16, 3, 2, item, pick))

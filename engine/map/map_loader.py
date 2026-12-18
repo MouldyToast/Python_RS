@@ -1,10 +1,3 @@
-"""
-Game map loader — terrain decoders, loc decoders, LocType config, and the
-GameMapLoader orchestrator.
-
-Ported from rsmod GameMapDecoder.kt, MapTileDecoder.kt, MapLocListDecoder.kt,
-LocTypeDecoder.kt.
-"""
 import struct
 import logging
 
@@ -25,10 +18,6 @@ from engine.routefinder.route_finding import find_route
 
 logger = logging.getLogger("rsprox.maploader")
 
-
-# ============================================================================
-# Terrain tile decoder — ported from rsmod MapTileDecoder.kt
-# ============================================================================
 
 def decode_terrain(data, *, water_tiles=None):
     """
@@ -81,14 +70,12 @@ def decode_terrain(data, *, water_tiles=None):
 
 
 def _tile_at(tiles, x, z, level):
-    """Get tile flags from the terrain tile array."""
-    idx = (z & 0x3F) | ((x & 0x3F) << 6) | ((level & 0x3) << 12)
-    return tiles[idx]
+    return tiles[(level << 12) | (x << 6) | z]
 
 
-# ============================================================================
-# Loc list decoder — ported from rsmod MapLocListDecoder.kt
-# ============================================================================
+def _bridge_level(tiles, x, z, level):
+    return level - 1 if _tile_at(tiles, x, z, 1) & TILE_LINK_BELOW else level
+
 
 def decode_locs(data):
     """
@@ -347,16 +334,7 @@ def load_loc_types(cache, selectors=None):
     return loc_types
 
 
-# ============================================================================
-# GameMapLoader — orchestrator
-# ============================================================================
-
 class GameMapLoader:
-    """
-    Loads terrain and loc data from cache to build the collision map.
-    Follows rsmod GameMapDecoder.decodeAll() pattern.
-    """
-
     def __init__(self, cache):
         self._cache = cache
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
@@ -465,7 +443,6 @@ class GameMapLoader:
         return bool(water_tiles[idx >> 3] & (1 << (idx & 7)))
 
     def _apply_terrain(self, base_x, base_z, tiles):
-        """Apply terrain flags to collision map. Matches rsmod putMaps()."""
         count = 0
         for level in range(LEVEL_COUNT):
             for x in range(MAP_SQUARE_SIZE):
@@ -482,9 +459,7 @@ class GameMapLoader:
 
                     abs_x = base_x + x
                     abs_z = base_z + z
-                    resolved_level = level
-                    if flags & TILE_LINK_BELOW:
-                        resolved_level = level - 1
+                    resolved_level = _bridge_level(tiles, x, z, level)
                     if resolved_level >= 0:
                         self.collision.set(abs_x, abs_z, resolved_level, mask)
                         count += 1
@@ -495,7 +470,6 @@ class GameMapLoader:
         return count
 
     def _apply_locs(self, base_x, base_z, tiles, locs):
-        """Apply loc collision flags. Matches rsmod putLocs()."""
         keys = self._loc_keys_by_square.setdefault((base_x >> 6, base_z >> 6), [])
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
@@ -503,21 +477,7 @@ class GameMapLoader:
             if loc_type is None:
                 continue
 
-            # Resolve visual level (LINK_BELOW handling)
-            tile_flags = _tile_at(tiles, local_x, local_z, level)
-            if level < LEVEL_COUNT - 1:
-                tile_above = _tile_at(tiles, local_x, local_z, level + 1)
-            else:
-                tile_above = tile_flags
-
-            if tile_above & TILE_LINK_BELOW:
-                resolved_flags = tile_above
-            else:
-                resolved_flags = tile_flags
-
-            visual_level = level
-            if resolved_flags & TILE_LINK_BELOW:
-                visual_level = level - 1
+            visual_level = _bridge_level(tiles, local_x, local_z, level)
             if visual_level < 0:
                 continue
 
@@ -576,8 +536,7 @@ class GameMapLoader:
                         yield key
 
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
-        """Check if a size-1 entity can step from (x,z) by (dx,dz)."""
-        return can_travel(self.collision, level, x, z, dx, dz, extra_flag)
+        return can_travel(self.collision, level, x, z, dx, dz, extra_flag=extra_flag)
 
     def find_path(self, level, src_x, src_z, dest_x, dest_z,
                   dest_width=1, dest_length=1,

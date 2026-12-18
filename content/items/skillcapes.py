@@ -7,7 +7,7 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_if_subop, on_op_held
-from api.stats.stats import set_run_energy
+from api.stats.stats import STAT_CONSTRUCTION, base_level, set_run_energy
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
@@ -46,22 +46,28 @@ VARBIT_SPELLBOOK = refs.varbits.spellbook
 MAX_CAPE = 13280
 MAX_CAPE_IDS = frozenset((MAX_CAPE, 13329, 13331, 13333, 13335, 13337, 20760, 21285))
 
+CAPE_ACTION_DELAY = 5
+
 TELE_DESTINATIONS = {
-    "warriors_guild":  (2846, 3541, 0),   # strength cape
-    "crafting_guild":  (2933, 3285, 0),   # crafting cape
-    "farming_guild":   (1248, 3718, 0),   # farming cape
-    "fishing_guild":   (2611, 3393, 0),   # fishing cape iop3
-    "ottos_grotto":    (2501, 3488, 0),   # fishing cape iop4
-    "feldip_hills":    (2525, 2916, 0),   # hunter cape — chinchompas
-    "wilderness_chin": (3138, 3783, 0),   # hunter cape — black chins
+    "warriors_guild": (2846, 3541, 0),
+    "crafting_guild": (2933, 3285, 0),
+    "farming_guild": (1248, 3718, 0),
+    "fishing_guild": (2611, 3393, 0),
+    "ottos_grotto": (2501, 3488, 0),
+    "feldip_hills": (2525, 2916, 0),
+    "wilderness_chin": (3138, 3783, 0),
 }
 
 CONSTRUCTION_PORTALS = {
-    "Rimmington":   (2953, 3224, 0),
-    "Taverley":     (2893, 3465, 0),
-    "Pollnivneach": (3340, 3003, 0),
-    "Hosidius":     (1743, 3517, 0),
-    "Rellekka":     (2670, 3631, 0),
+    "Rimmington": (2954, 3224, 0),
+    "Taverley": (2894, 3465, 0),
+    "Pollnivneach": (3340, 3004, 0),
+    "Hosidius": (1744, 3517, 0),
+    "Aldarin": (1422, 2965, 0),
+    "Rellekka": (2670, 3632, 0),
+    "Brimhaven": (2758, 3178, 0),
+    "Yanille": (2544, 3095, 0),
+    "Prifddinas": (3239, 6076, 0),
 }
 
 HUNTING_GROUNDS = {
@@ -100,6 +106,8 @@ class SkillcapePlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
 
+        portal_choices = {name: CONSTRUCTION_PORTALS[name] for name in
+                          ("Rimmington", "Taverley", "Pollnivneach", "Hosidius", "Rellekka")}
         perks = [
             ("fletching",    3, self._fletching_search),
             ("herblore",     3, self._herblore_search),
@@ -109,7 +117,7 @@ class SkillcapePlugin(PluginScript):
             ("farming", 3, partial(self._cape_teleport, TELE_DESTINATIONS["farming_guild"])),
             ("fishing", 3, partial(self._cape_teleport, TELE_DESTINATIONS["fishing_guild"])),
             ("fishing", 4, partial(self._cape_teleport, TELE_DESTINATIONS["ottos_grotto"])),
-            ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", CONSTRUCTION_PORTALS)),
+            ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", portal_choices)),
             ("hunter", 3, partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)),
             ("magic",        3, self._magic_spellbook),
             ("magic",        4, self._magic_check),
@@ -119,8 +127,10 @@ class SkillcapePlugin(PluginScript):
             for cape_id in CAPES[skill_name]:
                 on_op_held(bus, op, cape_id, handler)
 
+        for cape_id in CAPES["construction"]:
+            on_if_subop(bus, cape_id, 3, self._cape_subop)
         for op in (2, 3, 4):
-            on_if_subop(bus, MAX_CAPE, op, self._max_cape_subop)
+            on_if_subop(bus, MAX_CAPE, op, self._cape_subop)
 
     def _fletching_search(self, session=None, **kw):
         """Search → bronze crossbow (9174) + mithril grapple (9419).
@@ -169,11 +179,18 @@ class SkillcapePlugin(PluginScript):
         if session.combat.action_delay > self.server.tick:
             return
 
-        def holding_cape():
-            item = _get_inv(session)[slot]
-            return item is not None and item[0] == obj_id
+        selected = _get_inv(session)[slot]
+        if selected is None or selected[0] != obj_id:
+            return
+        if obj_id in CAPES["construction"] and base_level(session.stats, STAT_CONSTRUCTION) < 99:
+            mes(session, "You need to have a level of 99 in that skill.")
+            return
 
-        standard_teleport(session, *destination, still_valid=holding_cape)
+        def holding_cape():
+            return _get_inv(session)[slot] is selected
+
+        if standard_teleport(session, *destination, still_valid=holding_cape):
+            session.combat.action_delay = self.server.tick + CAPE_ACTION_DELAY
 
     def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
         options = list(destinations)
@@ -216,7 +233,8 @@ class SkillcapePlugin(PluginScript):
         mes(session, f"Your spellbook is currently set to "
                      f"{name}.")
 
-    _TELE_SUBOPS = {
+    _PORTAL_SUBOPS = dict(enumerate(CONSTRUCTION_PORTALS.values(), start=2))
+    _MAX_TELE_SUBOPS = {
         1: TELE_DESTINATIONS["warriors_guild"],
         2: TELE_DESTINATIONS["fishing_guild"],
         3: TELE_DESTINATIONS["crafting_guild"],
@@ -224,17 +242,14 @@ class SkillcapePlugin(PluginScript):
         5: TELE_DESTINATIONS["ottos_grotto"],
         6: TELE_DESTINATIONS["feldip_hills"],
         7: TELE_DESTINATIONS["wilderness_chin"],
-        11: CONSTRUCTION_PORTALS["Rimmington"],
-        12: CONSTRUCTION_PORTALS["Taverley"],
-        13: CONSTRUCTION_PORTALS["Pollnivneach"],
-        14: CONSTRUCTION_PORTALS["Hosidius"],
-        16: CONSTRUCTION_PORTALS["Rellekka"],
+        **dict(enumerate(CONSTRUCTION_PORTALS.values(), start=11)),
     }
     _SPELLBOOK_SUBOPS = {1: 0, 2: 1, 3: 2, 4: 3}
 
-    def _max_cape_subop(self, session, op, subop, sub, obj, **_):
-        if op == 2:
-            destination = self._TELE_SUBOPS.get(subop)
+    def _cape_subop(self, session, op, subop, sub, obj):
+        if obj in CAPES["construction"] or op == 2:
+            destinations = self._MAX_TELE_SUBOPS if obj == MAX_CAPE else self._PORTAL_SUBOPS
+            destination = destinations.get(subop)
             if destination is not None:
                 self._cape_teleport(destination, session, sub, obj)
         elif op == 3:

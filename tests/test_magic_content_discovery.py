@@ -49,6 +49,7 @@ from api.script import script_dsl
 from api.skills import production_task
 from api.skills.skill_registry import SkillRegistry
 from api.spells.magic_spell_registry import MagicSpellRegistry
+from content.items.skillcapes import SkillcapePlugin
 from content.skills.cooking.wine_creation import WineCreationPlugin
 from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS
@@ -1650,6 +1651,24 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.tick(player)
         self.assertEqual((player.cur_x, player.cur_z), (2543, 3096))
         self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3000)
+
+    def test_cape_portal_releases_the_house_and_saves_the_actual_landing(self):
+        self.enable_houses()
+        self.enable_held_input()
+        SkillcapePlugin().startup(self.bus, self.server)
+        player = self.house_player()
+        self.bus.publish("loc_op2", 15482, session=player, info={"id": 15482})
+        region = player.poh_active.region
+        _get_inv(player)[2] = (13280, 1)
+        self.send_input(player, *client_encoders.if_subop(149 << 16, 3, 2, 13280, 19))
+        for _ in range(3):
+            self.tick(player)
+        self.assertIsNone(player.poh_active)
+        self.assertFalse(self.regions.is_active(region))
+        self.assertTrue(self.saver.save(player))
+        saved = self.repo.load(player.username)
+        self.assertEqual((saved["cur_x"], saved["cur_z"], saved["cur_level"]), (3239, 6076, 0))
+        self.assertEqual(saved["construction"]["location"], "YANILLE")
 
     def test_house_reentry_outside_and_other_teleports_release_the_old_region(self):
         self.enable_houses()

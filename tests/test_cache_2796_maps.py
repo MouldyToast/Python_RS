@@ -10,13 +10,38 @@ from api.cache.db_repository import DbRepository
 from api.sailing.charting_tables import ChartType, load_sailing_charting_tables
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.game.loc_world import LocWorld
-from engine.map.map_loader import GameMapLoader, _tile_at, decode_locs, decode_terrain, load_loc_types
-from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW
+from engine.map.map_loader import GameMapLoader, _bridge_level, decode_locs, decode_terrain, load_loc_types
+from engine.routefinder.collision_flags import (
+    BLOCK_PLAYERS, BLOCK_TILE, LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW,
+)
 from web.cache_transport import validate_cache
+
+
+class BridgeLevelTests(unittest.TestCase):
+    def test_only_plane_one_lowers_the_entire_column(self):
+        area = MAP_SQUARE_SIZE ** 2
+        for plane in range(LEVEL_COUNT):
+            with self.subTest(plane=plane):
+                tiles = bytearray(LEVEL_COUNT * area)
+                tiles[plane * area] = TILE_LINK_BELOW
+                levels = [_bridge_level(tiles, 0, 0, level) for level in range(LEVEL_COUNT)]
+                self.assertEqual(levels, [-1, 0, 1, 2] if plane == 1 else [0, 1, 2, 3])
 
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
 class Cache2796MapTests(unittest.TestCase):
+    def test_prifddinas_portal_and_cape_landing_remain_on_ground_level(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        loader = GameMapLoader(cache)
+        loader.load_square(50, 94)
+        self.assertEqual(loader.loc_angles[3237, 6077, 0, 34947], (10, 2))
+        self.assertFalse(loader.collision.get(3239, 6076, 0) & BLOCK_TILE)
+        self.assertTrue(loader.can_travel(0, 3239, 6076, 1, 0))
+        self.assertFalse(loader.can_travel(0, 3239, 6076, 0, 1))
+        loader.collision.add(3240, 6076, 0, BLOCK_PLAYERS)
+        self.assertFalse(loader.can_travel(0, 3239, 6076, 1, 0, extra_flag=BLOCK_PLAYERS))
+
     def test_all_groups_and_charting_placements(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
@@ -64,10 +89,7 @@ class Cache2796MapTests(unittest.TestCase):
                     x, z = (group >> 8) * 64 + lx, (group & 255) * 64 + lz
                     if loc not in target_ids and (x, z) not in runtime:
                         continue
-                    flags = _tile_at(tiles, lx, lz, plane)
-                    above = _tile_at(tiles, lx, lz, min(plane + 1, LEVEL_COUNT - 1))
-                    # Match GameMapLoader._apply_locs, including bridge lowering.
-                    effective = plane - int(bool((above | flags) & TILE_LINK_BELOW))
+                    effective = _bridge_level(tiles, lx, lz, plane)
                     entry = (loc, x, z, plane, effective, shape, angle)
                     if loc in target_ids:
                         native[loc].append(entry)
