@@ -1,51 +1,9 @@
-"""
-ToA party / grouping system — server side.
-
-Place at: content/bosses/toa/toa_party.py
-
-Simplified server-side party model with the REAL client interfaces:
-  772 toa_partylist    — party finder (Grouping Obelisk, loc 46068)
-  774 toa_partydetails — members view + Apply/Leave/Disband/Kick
-  773 toa_lobby        — lobby HUD overlay ("No Party"/"Party"/"Step Inside Now!")
-  481 toa_hud          — in-raid HUD (HP orbs)
-
-No persistence, no applicant queue, no cross-world matchmaking — an
-in-memory dict keyed by party id.  All wire formats below were verified
-against the rev-239 decompiled CS2 scripts (toa_build_harness_v1 +
-osrs-dumps), NOT the handoff's assumptions.  Corrections that matter:
-
-  * RESUME_PAUSEBUTTON children are the PROXY layers, not the visible
-    buttons:
-      - 772:1  (toa_partylist:contents) sub 0=Refresh 1=Make/My Party
-               2=Friends filter                      [enum_4794]
-      - 772:16 (toa_partylist:list)     sub = party line index 0-44
-               [hidden ccs created by addline's finalize block]
-      - 774:1  (toa_partydetails:pausebuttons)
-               sub 0=Back 1=Refresh 2=Unblock 3=Completions 4=Action
-               5=InvocClear 6=PresetsLoad 7=PresetsSave 8-11=tabs
-               12+row = Kick / Quit Party            [enum_4792, count 12]
-  * toa_partylist_addline (6601) parses 14 pipe fields (not 15):
-      leader|m2|m3|m4|m5|m6|m7|m8|count|completions|invocations|
-      raid_level|difficulty|age
-    and its finalize block (row pausebuttons, scrollbar, button
-    unhiding) only runs when line index 44 is sent — so ALL 45 lines
-    are always sent, empty string for unused.
-  * toa_partydetails is finalized by CS2 6729 (8 ints:
-      role, completions, level_extra, raid_level, tab, i5, i6, i7)
-    — NOT forcebutton (6745), which *presses* a button and echoes a
-    RESUME_PAUSEBUTTON back to the server.
-  * 6729 with tab 0/1 installs a ~10s client autorefresh timer that
-    presses Refresh (774:1 sub 1).  Our refresh handler reopens the
-    modal, which doubles as a live member-list update.
-  * PauseButton IF_SETEVENTS are required on each proxy range or the
-    client sends nothing (same mechanism as chatmenu 219:1).
-  * HP orb varbit encoding (proc toa_hud_statusrefresh):
-      0=slot hidden, 1-29=partial fill, 30=dead(red), 31=full.
-"""
-
 import logging
 
 from api.config import refs
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import if_close_sub, if_open_overlay, run_client_script
+from content.bosses.toa.toa_mechanics import is_raid_member
 from api.config.refs import components, interfaces
 
 logger = logging.getLogger("rsprox.toa_party")
@@ -53,13 +11,7 @@ logger = logging.getLogger("rsprox.toa_party")
 # ── interface / component ids (api/config/refs.py) ─────────────────
 IF_PARTYLIST    = interfaces.toa_partylist       # 772
 IF_PARTYDETAILS = interfaces.toa_partydetails    # 774
-IF_LOBBY_HUD    = interfaces.toa_lobby           # 773
-IF_RAID_HUD     = refs.interfaces.toa_hud               # in-raid HUD — not declared in
-                                    # refs yet (no component of it is
-                                    # referenced, only the interface)
-
-# Floater slot on the canonical toplevel — the lobby HUD (773) and the
-# in-raid HUD (481) both live here.
+IF_RAID_HUD = interfaces.toa_hud
 FLOATER = components.toplevel_osrs_stretch_floater
 
 PARTYLIST_CONTENTS = components.toa_partylist_contents   # 772:1 control buttons
@@ -98,9 +50,6 @@ CS2_DETAILS_FINALIZE    = refs.client_scripts.toa_partydetails_finalise      # (
 CS2_SPEEDRUN_TIMER      = refs.client_scripts.toa_speedrun_time_update      # (elapsed game ticks, frozen 0/1);
                                     # -1 = dash.  Client self-installs
                                     # the running ontimer.
-
-LOBBY_NAMES_COMP = components.toa_lobby_names   # 773:5 — server-written
-                                    # text (no CS2 touches it)
 
 # Presets: 5 slots × 3 bitfield varps, per player (persist via the
 # normal varp save).  Selected slot = varbit 14541 (3592 bits 27-30).
@@ -165,7 +114,6 @@ _next_party_id = 1
 _list_lines = {}         # username -> [party_id, ...] (last rendered list)
 _viewing = {}            # username -> party_id currently shown in 774
 _details_tab = {}        # username -> selected 774 tab (0-3)
-_lobby_overlay = set()   # usernames with 773 open in the floater slot
 
 
 class ToaParty:
@@ -299,9 +247,7 @@ def open_party_list(session):
     """Grouping Obelisk / Back button → interface 772.  The client's
     onload hook (toa_partylist_init, cs2 6594) resets %raids_count and
     hides everything, so a full reopen is always clean."""
-    from api.player_output.ui_api import (if_open_main_modal,
-                                          run_client_script,
-                                          if_set_events)
+    from api.player_output.ui_api import if_open_main_modal, if_set_events
     uname = session.username.lower()
     party = get_party(uname)
 
@@ -341,9 +287,7 @@ def open_party_details(session, party, role=None, tab=None):
     calls would otherwise stack rows.  The client's ~10s autorefresh
     (installed by 6729 on tab 0/1) lands in our Refresh handler and
     reopens too, giving a free live member-list update."""
-    from api.player_output.ui_api import (if_open_main_modal,
-                                          run_client_script,
-                                          if_set_events)
+    from api.player_output.ui_api import if_open_main_modal, if_set_events
     uname = session.username.lower()
     if role is None:
         if uname == party.leader:
@@ -491,7 +435,6 @@ def _on_partydetails_button(session, child, sub):
                 my.invocations = _sanitize_invocations(
                     [session.varps.get_varp(varp) for varp in preset])
                 _recompute_raid_level(my)
-                sync_party(my)
                 open_party_details(session, my)
     elif sub == DETAILS_SUB_PRESET_SAVE:
         if my is not None and uname == my.leader:
@@ -520,7 +463,6 @@ def _on_partydetails_button(session, child, sub):
         if my is not None and uname == my.leader and not my.entered:
             my.invocations = [0, 0, 0]
             _recompute_raid_level(my)
-            sync_party(my)
             open_party_details(session, my)
     elif DETAILS_KICK_BASE <= sub < DETAILS_SORT_UP_BASE:
         # Kick (row ≥ 1) / Quit Party (own row 0, leader view).
@@ -546,7 +488,6 @@ def _on_partydetails_button(session, child, sub):
         if 1 <= row < len(my.members) and 1 <= dst < len(my.members):
             m = my.members
             m[row], m[dst] = m[dst], m[row]
-            sync_party(my)                  # slots + HP orbs follow order
             open_party_details(session, my)
     elif DETAILS_ACCEPT_BASE <= sub < DETAILS_INVOC_BASE:
         # Applicant accept (36-43) / decline (44-51), leader only.
@@ -587,112 +528,75 @@ def _on_partydetails_button(session, child, sub):
             return
         idx = sub - DETAILS_INVOC_BASE
         if idx < len(INVOCATIONS) and _inv_toggle(my, idx):
-            sync_party(my)                  # raid level varbit 14380
             open_party_details(session, my)
     else:
         logger.info(f"[{session.username}] partydetails sub={sub} "
                     f"unhandled (tab/completions/etc.)")
 
 
-# ======================================================================
-# Varbit sync + HUDs
-# ======================================================================
-
 def sync_party(party):
-    """Push party varbits + lobby overlay to all online members."""
-    from api.player_output.ui_api import if_open_overlay, run_client_script
-    status = 2 if party.entered else 1
-    names = [_display_name(u) for u in party.members]
-    names += [""] * (MAX_PARTY - len(names))
-
-    for idx, uname in enumerate(party.members):
-        sess = _resolve(uname)
-        if sess is None:
-            continue
-        v = sess.varps
-        v.set_varp(VARP_MYCONTROLLER, party.id)
-        v.set_varbit(VB_PARTYSTATUS, status)
-        v.set_varbit(VB_PARTYSLOT, idx + 1)
-        for i in range(MAX_PARTY):
-            if i < len(party.members):
-                v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], _hp_state(_resolve(party.members[i])))
-                v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i],
-                             1 if party.members[i] == party.leader else 0)
-            else:
-                v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
-                v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
-        v.set_varbit(VB_RAID_LEVEL, party.raid_level)
-        _flush_varps(sess)
-        run_client_script(sess, CS2_HUD_STATUSNAMES, *names)
-        # Lobby HUD (773) removed: on live it's zone-gated to the
-        # lobby area, which we don't track — opened globally it sits
-        # over the main UI.  Members/applicants tabs + the in-raid
-        # HUD cover everything it showed.  Close it for anyone who
-        # still has it open from before this change; the
-        # _lobby_overlay guard keeps this from ever touching the
-        # in-raid HUD (481), which shares the floater slot.
-        if uname in _lobby_overlay:
-            from api.player_output.ui_api import _close_sub
-            _close_sub(sess, *FLOATER, "toa_lobby")
-            _lobby_overlay.discard(uname)
-
-
-def set_party_entered(party):
-    """Leader entered the raid → 'Step Inside Now!' for stragglers."""
-    party.entered = True
-    sync_party(party)
-
-
-def open_raid_hud(session, party=None, elapsed_ticks=0):
-    """Overlay 481 in the floater slot (replaces the lobby HUD).
-    Varbits must be set first — for party entry sync_party has done it;
-    for solo entry we set a one-man party's worth here."""
-    from api.player_output.ui_api import if_open_overlay, run_client_script
-    uname = session.username.lower()
-    if party is None:
-        v = session.varps
-        v.set_varp(VARP_MYCONTROLLER, -1)
-        v.set_varbit(VB_PARTYSTATUS, 0)
-        v.set_varbit(VB_PARTYSLOT, 1)
-        v.set_varbit(refs.TOA_PARTY_MEMBER_HP[0], _hp_state(session))
-        v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[0], 1)
-        for i in range(1, MAX_PARTY):
-            v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
-            v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
-        _flush_varps(session)
-        names = [_display_name(uname)] + [""] * (MAX_PARTY - 1)
-        run_client_script(session, CS2_HUD_STATUSNAMES, *names)
-    if_open_overlay(session, IF_RAID_HUD)
-    # Start the raid timer (cs2 6580): elapsed game ticks, running.
-    # Must come after the open — 6580 writes toa_hud:raid_timer with
-    # no if_hassub guard.
-    run_client_script(session, CS2_SPEEDRUN_TIMER,
-                      max(0, int(elapsed_ticks)), 0)
-    _lobby_overlay.discard(uname)       # 481 replaced 773 in the slot
+    for name in party.members:
+        player = _resolve(name)
+        if player is not None:
+            player.varps.set_varp(VARP_MYCONTROLLER, party.id)
+            player.varps.set_varbit(VB_PARTYSTATUS, 2 if party.entered else 1)
+            _flush_varps(player)
 
 
 def _clear_membership(session):
-    """Zero all party varbits + close the lobby overlay."""
-    from api.player_output.ui_api import _close_sub
-    v = session.varps
-    v.set_varp(VARP_MYCONTROLLER, -1)
-    v.set_varbit(VB_PARTYSTATUS, 0)
-    v.set_varbit(VB_PARTYSLOT, 0)
-    for i in range(MAX_PARTY):
-        v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
-        v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
-    v.set_varbit(VB_RAID_LEVEL, 0)
+    session.varps.set_varp(VARP_MYCONTROLLER, -1)
+    session.varps.set_varbit(VB_PARTYSTATUS, 0)
     _flush_varps(session)
-    uname = session.username.lower()
-    if uname in _lobby_overlay:
-        _close_sub(session, *FLOATER, "toa_lobby")
-        _lobby_overlay.discard(uname)
-    _viewing.pop(uname, None)
+    _viewing.pop(session.username.lower(), None)
 
 
-# ======================================================================
-# String builders (wire formats from the decompiled CS2)
-# ======================================================================
+def _hp_state(player, state):
+    if player is None:
+        return 31
+    if state.is_ghost:
+        return 30
+    if player.hp <= 0:
+        return 1
+    return 1 + min(26, max(1, player.hp * 26 // max(1, player.max_hp)))
+
+
+def sync_raid_hud(instance, manager, *, roster_changed=False):
+    raid = instance.toa_raid
+    roster = raid.original_players
+    viewers = {p.username.lower(): p for p in manager._players_in(instance)
+               if p.logged_in and is_raid_member(instance, p)}
+    states = [_hp_state(viewers.get(name), raid.player_states[name]) for name in roster]
+    states.extend([0] * (MAX_PARTY - len(roster)))
+    if roster_changed:
+        names = [_display_name(name) for name in roster] + [""] * (MAX_PARTY - len(roster))
+    for name, player in viewers.items():
+        v = player.varps
+        if not roster_changed and all(v.get_varbit(bit) == value
+                                      for bit, value in zip(refs.TOA_PARTY_MEMBER_HP, states)):
+            continue
+        if roster_changed:
+            v.set_varbit(VB_PARTYSLOT, roster.index(name) + 1)
+            v.set_varbit(VB_RAID_LEVEL, raid.raid_level)
+            for index, bit in enumerate(refs.TOA_PARTY_MEMBER_PRIMARY):
+                v.set_varbit(bit, int(index == 0))
+        for bit, value in zip(refs.TOA_PARTY_MEMBER_HP, states):
+            v.set_varbit(bit, value)
+        _flush_varps(player)
+        if roster_changed:
+            run_client_script(player, CS2_HUD_STATUSNAMES, *names)
+
+
+def open_raid_hud(player, elapsed_ticks):
+    if_open_overlay(player, IF_RAID_HUD)
+    run_client_script(player, CS2_SPEEDRUN_TIMER, max(0, elapsed_ticks), 0)
+
+
+def close_raid_hud(player):
+    if_close_sub(player, FLOATER, "toa_raid_hud")
+    for bit in (VB_PARTYSLOT, VB_RAID_LEVEL, *refs.TOA_PARTY_MEMBER_HP, *refs.TOA_PARTY_MEMBER_PRIMARY):
+        player.varps.set_varbit(bit, 0)
+    _flush_varps(player)
+
 
 def _build_partylist_line(party):
     """14 pipe fields for cs2 6601 / ~script632:
@@ -827,20 +731,6 @@ def _on_preset_slot_button(session=None, op=1, sub=-1, **_):
 # Small helpers
 # ======================================================================
 
-def _hp_state(sess):
-    """HP orb varbit: 0=hidden 1-29=partial 30=dead 31=full
-    (proc toa_hud_statusrefresh: fill height = min(26, v-1))."""
-    if sess is None:
-        return 31
-    max_hp = max(1, getattr(sess, "max_hp", 1) or 1)
-    hp = getattr(sess, "hp", max_hp)
-    if hp <= 0:
-        return 30
-    if hp >= max_hp:
-        return 31
-    return max(1, min(29, 1 + round(hp / max_hp * 28)))
-
-
 def _resolve(username):
     """username (any case) → live PlayerSession or None."""
     if _server is None:
@@ -854,11 +744,6 @@ def _resolve(username):
 
 def _display_name(username):
     return username.capitalize()
-
-
-# _flush_varps: canonical body lives in api/player_output/output.py
-# (batch 1, move #3b).
-from api.player_output.output import _flush_varps
 
 
 def _mes(session, text):
@@ -878,95 +763,21 @@ def _mes_party(party, text):
 # ======================================================================
 
 def _on_session_logout(session=None, **_):
-    """Bus: session_logout — remove the player from their party (or
-    disband if leader) and scrub per-session tracking dicts.  Fires
-    BEFORE the slot is popped from the players dict, so _resolve and
-    packet sends still work for remaining members."""
     if session is None:
         return
     uname = session.username.lower()
-    party = get_party(uname)
-    if party is not None:
-        # leave_party handles leader-vs-member branching (leader →
-        # disband, member → remove + sync remaining).  Packet sends
-        # to the logging-out player are harmless — the writer is
-        # still open at this point in the logout sequence.
-        leave_party(session)
-    # Withdraw from any pending applicant lists
+    leave_party(session)
     for p in list(_parties.values()):
         if uname in p.applicants:
             p.applicants.remove(uname)
-    # Scrub per-session tracking
-    _lobby_overlay.discard(uname)
     _viewing.pop(uname, None)
     _list_lines.pop(uname, None)
     _details_tab.pop(uname, None)
 
 
-# ======================================================================
-# Raid HUD teardown (called from toa_instance on player leave)
-# ======================================================================
-
-def close_raid_hud(session):
-    """Close the in-raid HUD overlay (481) in the floater slot.
-    Called when the player leaves the instance — the varbits are
-    stale at that point and the overlay must not persist into the
-    overworld."""
-    from api.player_output.ui_api import _close_sub
-    _close_sub(session, *FLOATER, "toa_raid_hud")
-    _lobby_overlay.discard(session.username.lower())
-
-
 def reset_party_entered(owner_username):
-    """Instance destroyed → the party can re-enter.  Resets the
-    'entered' flag and syncs varbits so members see 'Party' instead
-    of 'Step Inside Now!'."""
     party = get_party(owner_username)
-    if party is None:
-        return
-    if not party.entered:
+    if party is None or not party.entered:
         return
     party.entered = False
     sync_party(party)
-
-
-# ======================================================================
-# In-raid HP orb sync (called every N ticks by the instance controller)
-# ======================================================================
-
-def sync_hp_orbs(inst_session, manager):
-    """Recompute HP orb varbits (14346-14353) from each party
-    member's live hp/max_hp and push to all online members.
-
-    The varbits layer dirty-tracks internally: set_varbit with the
-    same value is a no-op, and flush_changed only sends varps that
-    actually moved.  Safe to call every tick."""
-    owner = inst_session.owner
-    party = get_party(owner)
-
-    if party is None:
-        # Solo player — one orb in slot 0
-        player = _resolve(owner)
-        if player is None:
-            return
-        player.varps.set_varbit(refs.TOA_PARTY_MEMBER_HP[0], _hp_state(player))
-        _flush_varps(player)
-        return
-
-    # Party: compute all 8 slot HP states once
-    hp_states = []
-    for i in range(MAX_PARTY):
-        if i < len(party.members):
-            hp_states.append(_hp_state(_resolve(party.members[i])))
-        else:
-            hp_states.append(0)
-
-    # Push to every online member (dirty-tracking avoids redundant
-    # packets when HP hasn't changed)
-    for member_name in party.members:
-        sess = _resolve(member_name)
-        if sess is None:
-            continue
-        for i in range(MAX_PARTY):
-            sess.varps.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], hp_states[i])
-        _flush_varps(sess)

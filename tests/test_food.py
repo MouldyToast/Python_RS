@@ -19,7 +19,9 @@ from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_
 from api.instances.instance_manager import InstanceManager
 from api.instances.instance_region import InstanceRegionManager
 from api.npc.npc_info import NpcInfoState
+from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import translate_target
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
     STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
@@ -33,18 +35,23 @@ from content.combat.spec_attacks import try_spec_attack
 from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from engine.events.event_bus import EventBus, PluginScan
+from engine.game import teleport
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
+from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, player_codecs, script_codecs, social_codecs
+from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
+from net.browser_server import browser_player_position
+from net.player_registry import PlayerRegistry
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
-from net.protocol import encode_inv_full, encode_inv_partial, encode_varp
+from net.protocol import encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
 from tests.fixtures import item_definitions
 
 
@@ -1017,6 +1024,8 @@ class FoodTests(unittest.TestCase):
             self.store.defs[14362 + slot] = (3590, slot + 2, slot + 2)
         regions = InstanceRegionManager(Mock(static_locs={}, loc_angles={}))
         regions._copy_square = Mock()
+        ghost = NpcTypeData(11695, ready_anim=5538, walk_anim=5539)
+        self.server.npc_world = NpcWorld(npc_types={ghost.id: ghost})
         self.server._players = {1: self.player}
         self.manager = InstanceManager(regions, self.server)
         self.enterContext(patch("api.instances.instance_manager._manager", self.manager))
@@ -1024,6 +1033,7 @@ class FoodTests(unittest.TestCase):
         self.enterContext(patch.object(toa_party, "_server", None))
         self.enterContext(patch.dict(toa_party._parties, clear=True))
         self.enterContext(patch.dict(toa_party._player_party, clear=True))
+        self.enterContext(patch.object(teleport, "_VALIDATORS", []))
         self.toa = ToaInstanceScript()
         self.toa.startup(self.server.bus, self.server)
         if invocations or member:
@@ -1592,6 +1602,148 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(x, 3523)
         self.assertIn(z, range(5279, 5282))
 
+    def test_raid_hud_tracks_health_and_compacts_after_leader_logout(self):
+        instance, _, member = self.start_het()
+        self.assertEqual(member.varps.get_varbit(14354), 2)
+        for hp, expected in ((1, 2), (30, 14), (60, 27), (75, 27)):
+            with self.subTest(hp=hp):
+                self.player.hp = hp
+                self.advance_death(2)
+                self.assertEqual(member.varps.get_varbit(14346), expected)
+        member.packet_writer.reset_mock()
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.server.bus.publish_unbound("session_logout", session=self.player)
+        self.assertEqual(instance.toa_raid.original_players, ["member"])
+        self.assertEqual(member.varps.get_varbit(14354), 1)
+        self.assertEqual(member.varps.get_varbit(14362), 1)
+        packets = [call.args for call in member.packet_writer.send_raw.call_args_list]
+        self.assertIn(script_codecs.run_client_script(6585, "Member", *([""] * 7)), packets)
+        member.hp = 30
+        self.advance_death(2)
+        self.assertEqual([member.varps.get_varbit(i) for i in range(14346, 14354)], [14] + [0] * 7)
+        self.assertEqual(self.player.varps.get_varbit(14346), 0)
+
+    def test_raid_hud_distinguishes_absent_member_from_empty_slot(self):
+        member = self.new_player("Member", 2)
+        member.logged_in = False
+        self.enter_toa(member=member)
+        member.packet_writer.reset_mock()
+        self.advance_death(2)
+        self.assertEqual(self.player.varps.get_varbit(14347), 31)
+        self.assertEqual(self.player.varps.get_varbit(14348), 0)
+        member.packet_writer.send_raw.assert_not_called()
+
+    def test_solo_hud_clears_stale_slots_and_stops_on_leave(self):
+        self.player.varps.set_varp(3589, 1023)
+        self.enter_toa()
+        self.assertEqual(self.player.varps.get_varp(3589), 1024)
+        self.assertEqual(self.player.varps.get_varbit(14346), 9)
+        self.toa.default_leave_flow(self.player)
+        self.advance_death(2)
+        self.assertEqual(self.player.varps.get_varp(3589), 0)
+        self.assertEqual(self.player.varps.get_varbit(14346), 0)
+
+    def test_exit_confirmation_only_removes_the_player_who_accepts(self):
+        self.store.defs[10670] = (1021, 28, 28)
+        self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
+        instance, _, member = self.start_zebak()
+        for pick in (2, 1):
+            self.server.bus.publish("loc_op1", 45543, session=self.player, info={"id": 45543})
+            self.assertIs(self.manager.session_for_player(self.player), instance)
+            self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, pick))
+            self.assertIs(self.manager.session_for_player(member), instance)
+            self.assertEqual(instance.toa_raid.current_room, "zebak")
+            self.assertFalse(instance.toa_raid.paths_cleared)
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertEqual(member.varps.get_varbit(14354), 1)
+
+    def test_ghost_cannot_move_the_party_or_receive_zebak_hits(self):
+        instance, _, member = self.start_zebak()
+        player = self.player
+        apply_typeless_hit(player, player.hp)
+        self.advance_death(7)
+        self.assertFalse(teleport.land_teleport(player, 3200, 3200, 0))
+        self.assertTrue(teleport.can_teleport(player, teleport.TeleportType.EXEMPT))
+        self.assertTrue(teleport.can_teleport(member))
+        for loc in (45135, 45506, 45543):
+            with self.subTest(loc=loc):
+                player.packet_writer.reset_mock()
+                info = {"id": loc, "x": player.cur_x, "z": player.cur_z}
+                self.server.bus.publish("loc_op1", loc, session=player, info=info)
+                player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+                    "A mysterious force prevents you from doing that."), context="INSTANCE_MES")
+                self.assertEqual(instance.toa_raid.current_room, "zebak")
+        player.cur_x, player.cur_z = member.cur_x, member.cur_z
+        self.toa._queue_zebak_hit(instance, player, 5, acid=True)
+        self.advance_death(1)
+        self.assertEqual(player.hp, player.max_hp)
+        self.assertEqual(player.varps.get_varp(102), 0)
+
+    def test_ghost_appearance_for_self_and_observer_and_revival_on_new_frame(self):
+        instance, room, member = self.start_het()
+        player = self.player
+        info = player.player_info_state
+        registry = PlayerRegistry()
+        for index, viewer in enumerate((player, member), 1):
+            state = viewer.player_info_state
+            state.registry = registry
+            state._cur_x, state._cur_z, state._cur_level = 3200, 3200, 0
+            registry.register(index, state)
+        for tab, child in ((149, 79), (387, 80)):
+            player.ui.open_overlay(tab, 161, child)
+        apply_typeless_hit(player, player.hp)
+        self.advance_death(7)
+        for state in registry.infos.values():
+            state.prepare_tick()
+        appearance = info._build_appearance()
+        self.assertEqual(appearance[3:7], bytes.fromhex("ffff2daf"))
+        for viewer in (player, member):
+            self.assertIn(player_masks.encode_appearance(appearance), viewer.player_info_state.encode_tick())
+            position = browser_player_position(player, 0, self.server, viewer)
+            self.assertEqual(position["npcTransformationId"], 11695)
+            self.assertEqual(position["anim"][:3], [5538, -1, 5539])
+            self.assertNotIn("equipment", position)
+        info.clear_pending()
+        self.assertFalse(player.ui.overlays)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        for child in (79, 80):
+            self.assertIn(interface_output.close_sub(161, child), packets)
+        player.current_toplevel = 548
+        self.toa._do_complete_room(instance, instance.toa_raid, room)
+        self.assertIsNone(info.npc_transformation)
+        self.assertTrue(info.needs_appearance)
+        packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+        for tab, child in ((149, 79), (387, 80)):
+            target = translate_target(player, 161, child)
+            self.assertEqual(player.ui.get_overlay_target(tab), 548 << 16 | target[1])
+            self.assertIn(encode_if_open_sub(tab, *target, 1), packets)
+
+    def test_forced_teardown_restores_only_tabs_and_appearance_owned_by_raid(self):
+        instance, _, _ = self.start_het()
+        player = self.player
+        player.ui.open_overlay(149, 161, 79)
+        apply_typeless_hit(player, player.hp)
+        self.advance_death(7)
+        self.assertEqual(player.player_info_state.npc_transformation.id, 11695)
+        self.manager.destroy(instance)
+        self.assertIsNone(player.player_info_state.npc_transformation)
+        self.assertEqual(player.ui.overlays, {161 << 16 | 79: 149})
+
+    def test_ghost_leave_preserves_unrelated_transformation_and_replacement_tab(self):
+        self.start_het()
+        player = self.player
+        other = NpcTypeData(10)
+        player.player_info_state.set_npc_transformation(other)
+        player.ui.open_overlay(149, 161, 79)
+        apply_typeless_hit(player, player.hp)
+        self.advance_death(7)
+        self.assertIs(player.player_info_state.npc_transformation, other)
+        player.ui.open_overlay(123, 161, 79)
+        self.toa.default_leave_flow(player)
+        self.assertIs(player.player_info_state.npc_transformation, other)
+        self.assertEqual(player.ui.overlays, {161 << 16 | 79: 123})
+
     def test_het_death_restores_and_ghosts_before_the_wipe_check(self):
         instance, room, member = self.start_het("Hardcore Run")
         raid = instance.toa_raid
@@ -1609,6 +1761,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(player, player.hp)
         self.advance_death(6)
         self.assertEqual((player.hp, raid.total_deaths), (0, 0))
+        self.assertEqual(member.varps.get_varbit(14346), 1)
         self.advance_death(1)
         self.assertEqual((player.hp, player.combat.dying_ticks), (60, -1))
         self.assertEqual(player.varps.get_varp(4517), 1)
@@ -1616,6 +1769,10 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
         self.assertEqual((state.individual_deaths, raid.total_deaths, state.points), (1, 1, 4800))
         self.assertTrue(state.is_ghost)
+        for viewer in (player, member):
+            self.assertEqual(viewer.varps.get_varbit(14346), 30)
+            packets = [call.args for call in viewer.packet_writer.send_raw.call_args_list]
+            self.assertIn(encode_varp(3588, 2 | 30 << 2 | 9 << 7, "")[:2], packets)
         self.assertEqual(player.salt_until, 0)
         self.assertEqual(player.stats[STAT_ATTACK][0], 1)
         self.assertEqual(player.stats[STAT_PRAYER][0], 50)
@@ -1644,6 +1801,8 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(raid.team_deaths, 0)
         self.advance_death(1)
         self.assertFalse(raid.get_player("tester").is_ghost)
+        self.assertIsNone(self.player.player_info_state.npc_transformation)
+        self.assertEqual(self.player.varps.get_varbit(14346), 27)
         self.assertEqual(raid.team_deaths, 1)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
 
@@ -1653,6 +1812,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(9)
         self.assertTrue(instance.toa_raid.tombs_failure)
+        self.assertIsNone(self.player.player_info_state.npc_transformation)
         for player in (self.player, member):
             self.assertIsNone(self.manager.session_for_player(player))
             self.assertEqual((player.cur_x, player.cur_z, player.cur_level), instance.spec.exit_coord)
@@ -1712,6 +1872,7 @@ class FoodTests(unittest.TestCase):
         self.advance_death(7)
         self.manager.handle_logout(self.player, self.server.tick)
         self.manager.tick_reclaim(109)
+        self.assertIsNone(self.player.player_info_state.npc_transformation)
         self.assertEqual((raid.total_deaths, raid.team_deaths), (1, 1))
         self.assertNotIn("tester", raid.player_states)
         self.assertFalse(raid.get_player("member").is_ghost)

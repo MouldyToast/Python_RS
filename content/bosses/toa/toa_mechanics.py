@@ -3,12 +3,10 @@ from api.instances.instance_manager import get_instance_manager
 from content.bosses.toa.toa_scaling import (
     EncounterStage,
     # Encounter metadata
-    CHALLENGE_SPAWNS, CHALLENGE_BOUNDS, ENCOUNTER_MUSIC,
+    CHALLENGE_SPAWNS, CHALLENGE_BOUNDS,
     OUTSIDE_LOCATION, OSMUMTEN_LOCATIONS, OSMUMTEN_NPC_ID,
-    GHOST_PLAYER_NPC_ID, TELEPORT_GFX, TELEPORT_SOUND,
-    JINGLE_PUZZLE_COMPLETE, JINGLE_BOSS_KILL,
+    TELEPORT_GFX, TELEPORT_SOUND,
     FINAL_ENCOUNTER, PUZZLE_ROOMS, BOSS_ROOMS,
-    GRACE_ROOM_COMPLETE, GRACE_ROOM_LEAVE,
     VIEW_DISTANCE_ARENA, VIEW_DISTANCE_NORMAL,
     # Path system
     TOAPath, PATH_NAMES, PATH_TO_PUZZLE, PATH_TO_BOSS, ROOM_TO_PATH,
@@ -86,7 +84,7 @@ class ChallengeResult:
 
 class PlayerRaidState:
     __slots__ = ("username", "individual_deaths", "points",
-                 "damage_done", "damage_taken", "is_ghost")
+                 "damage_done", "damage_taken", "is_ghost", "ghost_type", "hidden_tabs")
 
     def __init__(self, username):
         self.username = username
@@ -95,6 +93,8 @@ class PlayerRaidState:
         self.damage_done = 0
         self.damage_taken = 0
         self.is_ghost = False
+        self.ghost_type = None
+        self.hidden_tabs = {}
 
 
 # ======================================================================
@@ -321,7 +321,6 @@ def process_death(raid, room, username):
     raid.total_deaths += 1
     state.individual_deaths += 1
     state.points = death_point_penalty(state.points)
-    state.is_ghost = room.room_key != "nexus" and room.stage == EncounterStage.STARTED
     if room.stage == EncounterStage.COMPLETED and room.room_key in CHALLENGE_SPAWNS:
         return CHALLENGE_SPAWNS[room.room_key]
     return randomized_entry(room.room_key)
@@ -342,99 +341,25 @@ def check_wipe(raid, room, alive_players_in_challenge):
             f"<col=ff0000>{raid.remaining_attempts()}</col> attempts remaining...")
 
 
-# ======================================================================
-# Barrier entry decisions
-# ======================================================================
-#
-# Source: TOARaidArea.handleBarrier() lines 142-177.
-#
-# Returns a string action code that tells the controller what to do.
-# The controller handles dialogs, walking, and music.
-
-# Action codes
-BARRIER_BLOCK_GHOST  = "block_ghost"      # ghost player → "mysterious force"
-BARRIER_WALK_THROUGH = "walk_through"     # COMPLETED → just walk through
-BARRIER_BLOCK_EXIT   = "block_exit"       # inside + STARTED → can't leave
-BARRIER_ENTER_DIRECT = "enter_direct"     # STARTED + outside → walk in
-BARRIER_CONFIRM      = "confirm_start"    # NOT_STARTED → "Begin challenge?"
-BARRIER_NOOP         = "noop"             # nothing to do
-
-
-def barrier_check(room, is_ghost, is_inside_challenge):
-    """Determine what happens when a player interacts with a barrier.
-
-    Args:
-        room: RoomState for this encounter.
-        is_ghost: player is transformed into ghost NPC.
-        is_inside_challenge: player is inside the challenge area.
-
-    Returns one of the BARRIER_* action codes.
-
-    Source: TOARaidArea.handleBarrier() lines 142-177.
-    """
-    if is_ghost:
-        return BARRIER_BLOCK_GHOST
-
-    if room.stage == EncounterStage.COMPLETED:
-        return BARRIER_WALK_THROUGH
-
-    if is_inside_challenge and room.stage == EncounterStage.STARTED:
-        return BARRIER_BLOCK_EXIT
-
-    if not is_inside_challenge:
-        if room.stage == EncounterStage.STARTED:
-            return BARRIER_ENTER_DIRECT
-        return BARRIER_CONFIRM
-
-    return BARRIER_NOOP
-
-
-# Barrier walk-through constants.
-# Source: TOARaidArea.walkBarrier() lines 240-247.
-BARRIER_WALK_TILES = 2      # walk 2 tiles through
-BARRIER_LOCK_TICKS = 1      # lock for 1 tick during walk
-
-
-# ======================================================================
-# Teleport crystal decisions
-# ======================================================================
-#
-# Source: TOARaidArea.handleTeleportCrystal() lines 179-213.
-
-CRYSTAL_BLOCK_GHOST = "block_ghost"
-CRYSTAL_ENTER_DIRECT = "enter_direct"     # wardens or already STARTED
-CRYSTAL_CONFIRM      = "confirm_start"    # NOT_STARTED → "Begin challenge?"
-
-
-def crystal_check(room, is_ghost):
-    """Determine what happens when a player uses a teleport crystal.
-
-    Returns one of the CRYSTAL_* action codes.
-
-    Source: TOARaidArea.handleTeleportCrystal() lines 179-213.
-    """
-    if is_ghost:
-        return CRYSTAL_BLOCK_GHOST
-
-    is_wardens = room.room_key in ("wardens1",)
-
-    # Wardens always enters directly (it starts differently).
-    # Already-started rooms also enter directly.
-    if is_wardens or room.stage == EncounterStage.STARTED:
-        return CRYSTAL_ENTER_DIRECT
-
-    if room.stage == EncounterStage.NOT_STARTED:
-        return CRYSTAL_CONFIRM
-
-    # COMPLETED — shouldn't normally use crystal, but allow
-    return CRYSTAL_ENTER_DIRECT
-
-
 def is_raid_member(instance, player):
     raid = getattr(instance, "toa_raid", None)
     name = player.username.lower()
     return (raid is not None and name in instance.occupants and name in raid.original_players
             and instance.region.contains(player.cur_x, player.cur_z))
+
+
+def travel_refusal(instance, player):
+    if instance.toa_raid.player_states[player.username.lower()].is_ghost:
+        return "A mysterious force prevents you from doing that."
+    return None
+
+
+def teleport_refusal(player, tele_type):
+    manager = get_instance_manager()
+    instance = manager.session_for_player(player) if manager else None
+    if is_raid_member(instance, player):
+        return travel_refusal(instance, player)
+    return None
 
 
 def nearby_allies(player):
@@ -467,22 +392,6 @@ def consumable_refusal(player, *, raid_only, food, restores_hp):
     return None
 
 
-def can_teleport(is_ghost):
-    """Can the player teleport?
-
-    Returns (allowed, message_if_blocked).
-    """
-    if is_ghost:
-        return False, "A mysterious force prevents you from doing that."
-    return True, ""
-
-
-# ======================================================================
-# Path completion
-# ======================================================================
-#
-# Source: TOARaidParty.pathsCompleted, boss_levels, pathType.
-
 def mark_path_cleared(raid, room_key):
     """Mark a path as cleared when its boss dies.
 
@@ -500,16 +409,6 @@ def process_leave(raid, username, *, challenge_logout=False):
     raid.player_states.pop(username, None)
     if challenge_logout:
         raid.total_deaths += 1
-
-
-def unghost_player(raid, username):
-    """Clear ghost state for a player (room complete or wipe reset).
-
-    Source: TOARaidArea.completeRoom() / checkRoomReset().
-    """
-    ps = raid.player_states.get(username)
-    if ps is not None:
-        ps.is_ghost = False
 
 
 # ======================================================================
@@ -594,59 +493,6 @@ def push_damage(damage_factor):
 
 ANIM_PRELOAD_CS2 = refs.client_scripts.preload_keyframeset
 
-
-# ======================================================================
-# Complete-room per-player effects checklist
-# ======================================================================
-#
-# These are the per-player effects the controller must perform on
-# room completion.  Provided as a list so the controller can iterate.
-#
-# Source: TOARaidArea.completeRoom() player loop, lines 309-349.
-
-def complete_room_player_effects(info, is_ghost, is_inside_challenge):
-    """Determine what effects the controller must apply to one
-    player on room completion.
-
-    Args:
-        info: CompleteInfo from complete_room().
-        is_ghost: player is currently a ghost.
-        is_inside_challenge: player is inside the challenge area.
-
-    Returns a dict of flags the controller checks.
-    """
-    return {
-        "close_hp_hud": True,
-        "clear_hits": True,
-        "reset_camera": True,
-        "block_hits": GRACE_ROOM_COMPLETE,
-
-        # Music: main hall track (or reward room if final).
-        "unlock_music": ENCOUNTER_MUSIC.get(
-            "tomb" if info.is_final else "nexus", ""),
-
-        # Puzzle → jingle only.  Boss → full player reset.
-        "play_jingle": JINGLE_PUZZLE_COMPLETE if info.is_puzzle
-                       else None,
-        "reset_player": not info.is_puzzle,
-
-        # Un-ghost: transform(-1), reopen equipment + inventory tabs.
-        "unghost": is_ghost,
-
-        # Teleport players outside challenge area to spawn.
-        "teleport_to_spawn": not is_inside_challenge,
-        "spawn_coord": CHALLENGE_SPAWNS.get(info.room_key),
-
-        # Remove ToA items on final completion.
-        "remove_toa_items": info.is_final,
-    }
-
-
-# ======================================================================
-# Osmumten NPC spawning
-# ======================================================================
-#
-# Source: TOARaidArea.spawnTeleportNPC() lines 367-372.
 
 def osmumten_spawn_data(room_key):
     """Get Osmumten NPC spawn data for post-boss-kill.

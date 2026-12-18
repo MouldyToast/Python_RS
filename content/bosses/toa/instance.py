@@ -1,8 +1,8 @@
-from api.player_output.output import _flush_varps, _send
 import logging
 import random
 
 from api.config import refs
+from api.player_output.ui_api import if_close_sub, if_open_overlay, translate_target
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
 from api.combat.combat_commons.combat_effects import replace_active_prayers
@@ -10,60 +10,36 @@ from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
 from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from content.bosses.toa import toa_party
-from content.bosses.toa import toa_scaling
-from content.bosses.toa import toa_mechanics
+from api.player_output.output import _send
+from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
+from engine.game.teleport import register_teleport_validator
+from net.interface_codecs import pack_combined
 
 logger = logging.getLogger("rsprox.content.bosses.toa")
 
 
-# ======================================================================
-# Room definitions (static data, not in the settings registry)
-# ======================================================================
-
 class Room:
-    __slots__ = ("region", "enter", "bosses", "exit_locs", "continue_locs",
-                 "src_levels")
-    def __init__(self, region, enter, bosses=None,
-                 exit_locs=None, continue_locs=None, src_levels=None):
-        self.region = region        # mapsquare region ID
-        self.enter = enter          # STATIC (x, z) inside the source block
-        self.bosses = bosses or []  # npc type_ids that count as boss kills
-        self.exit_locs = exit_locs or []      # loc IDs: Leave → Nexus
-        self.continue_locs = continue_locs or []  # loc IDs: puzzle → boss
-        self.src_levels = src_levels or [0, 1]  # ToA rooms need both levels
+    __slots__ = ("region", "enter", "bosses", "src_levels")
+
+    def __init__(self, region, enter, bosses=None, src_levels=None):
+        self.region = region
+        self.enter = enter
+        self.bosses = bosses or []
+        self.src_levels = src_levels or [0, 1]
+
 
 ROOMS = {
-    # --- Nexus (hub) ---
     "nexus":    Room(14160, (3552, 5152), src_levels=[0, 1]),
-
-    # --- Crondis path ---
-    "crondis":  Room(15698, (3955, 5280),
-                     exit_locs=[45453],          # toa_crondis_exit
-                     continue_locs=[45397]),     # toa_path_crondis_continue
-    "zebak":    Room([15444, 15700], (3960, 5408), bosses=[11730, 11732],
-                     exit_locs=[45543]),          # toa_zebak_exit
-
-    # --- Scabaras path ---
-    "scabaras": Room(14162, (3522, 5280),
-                     continue_locs=[45337]),     # toa_scabaras_continue
+    "crondis":  Room(15698, (3955, 5280)),
+    "zebak":    Room([15444, 15700], (3960, 5408), bosses=[11730, 11732]),
+    "scabaras": Room(14162, (3522, 5280)),
     "kephri":   Room(14164, (3534, 5408), bosses=[11719, 11720, 11721]),
-
-    # --- Apmeken path ---
-    "apmeken":  Room(15186, (3792, 5280),
-                     continue_locs=[45500]),     # toa_path_apmeken_continue
+    "apmeken":  Room(15186, (3792, 5280)),
     "baba":     Room(15188, (3808, 5408), bosses=[11778]),
-
-    # --- Het path ---
     "het":      Room(14674, (3698, 5280)),
     "akkha":    Room(14676, (3680, 5408), bosses=[11789, 11790, 11791, 11792]),
-
-    # --- Wardens ---
-    "wardens1": Room(15184, (3808, 5152), bosses=[11751, 11752],
-                     exit_locs=[45129]),          # toa_door_exit_wardens
+    "wardens1": Room(15184, (3808, 5152), bosses=[11751, 11752]),
     "wardens2": Room(15696, (3936, 5152)),
-
-    # --- Tomb (vault / loot room) ---
     "tomb":     Room(14672, (3680, 5152)),
 }
 
@@ -148,6 +124,9 @@ CRYSTAL_TO_ROOM = {
 ALL_EXIT_LOCS = {
     45128,  # toa_door_exit (generic)
     45130,  # toa_door_exit_small
+    45144,  # toa_entrance_kephri_main
+    45844,  # toa_entrance_baba02
+    46055,  # toa_entrance_akkha01
     45453,  # toa_crondis_exit
     45543,  # toa_zebak_exit
     45129,  # toa_door_exit_wardens
@@ -171,21 +150,6 @@ LOC_BARRIER = 45135                 # toa_path_barrier
 
 NEXUS_ENTER = (3552, 5152)          # Nexus center tile
 LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
-
-
-# ======================================================================
-# Varp IDs for minimum HUD stability
-# ======================================================================
-
-# HUD CS2 scripts redraw on vartransmit of varps 3588-3592.
-# Sending zeroes prevents client errors. Full wiring is sitting 8.
-TOA_TRANSMIT_VARPS = [
-    refs.varps.toa_temp_transmit_1,
-    refs.varps.toa_temp_transmit_2,
-    refs.varps.toa_temp_transmit_3,
-    refs.varps.toa_temp_transmit_4,
-    refs.varps.toa_temp_transmit_5,
-]
 
 
 # ======================================================================
@@ -451,11 +415,17 @@ RAID_RESPAWN_DELAY = 7
 WIPE_CHECK_DELAY = 2
 
 
+GHOST_TABS = {
+    refs.interfaces.inventory: refs.components.toplevel_osrs_stretch_side3,
+    refs.interfaces.wornitems: refs.components.toplevel_osrs_stretch_side4,
+}
+
+
 class ToaInstanceScript(InstanceScript):
     key = "toa"
 
     def configure(self, bus, server):
-        # --- Nexus path doors ---
+        register_teleport_validator(toa_mechanics.teleport_refusal)
         for loc_id in DOOR_TO_PATH:
             bus.subscribe_if_absent("loc_op1", loc_id,
                                     self._on_nexus_door)
@@ -466,7 +436,6 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("loc_op1", LOC_WARDENS_OPEN,
                                 self._on_wardens_door)
 
-        # --- In-room transitions (all known exit + continue locs) ---
         for loc_id in ALL_EXIT_LOCS:
             bus.subscribe_if_absent("loc_op1", loc_id,
                                     self._on_room_exit)
@@ -474,7 +443,6 @@ class ToaInstanceScript(InstanceScript):
             bus.subscribe_if_absent("loc_op1", loc_id,
                                     self._on_room_continue)
 
-        # --- Barrier (Pass) ---
         bus.subscribe_if_absent("loc_op1", LOC_BARRIER,
                                 self._on_barrier_pass)
 
@@ -530,13 +498,12 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("held_op2", CRONDIS_CONTAINER,
                                 self._on_empty_container)
 
-        # --- Bus events ---
         bus.subscribe_unbound("instance_started", self._on_started)
         bus.subscribe_unbound("instance_ended", self._on_ended)
+        bus.subscribe_unbound("instance_player_join", self._on_player_join)
         bus.subscribe_unbound("instance_player_leave", self._on_player_leave)
         bus.subscribe_unbound("npc_death", self._on_npc_death)
 
-        # --- Osmumten teleport NPC (click to return to nexus) ---
         bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
                                 self._on_osmumten_click)
 
@@ -556,9 +523,6 @@ class ToaInstanceScript(InstanceScript):
                 result = mgr.create(player, self.key, self._tick())
             self.complete_instance_entry(player, result)
             if result[0] != "failed":
-                toa_party.open_raid_hud(
-                    player,
-                    elapsed_ticks=result[1].elapsed_ticks(self._tick()))
                 raid = result[1].toa_raid
                 self.manager._mes(player,
                     f"You enter the Tombs of Amascut "
@@ -566,16 +530,14 @@ class ToaInstanceScript(InstanceScript):
             return
 
         if player.username.lower() == party.leader:
-            # --- Leader: create, then pull in all online members ---
             result = mgr.create(player, self.key, self._tick())
             if result[0] == "failed":
                 mgr._mes(player, result[1])
                 return
             _, inst_session, _ = result
+            party.entered = True
+            toa_party.sync_party(party)
             self.complete_instance_entry(player, result)
-            toa_party.set_party_entered(party)      # Step Inside Now!
-            elapsed = inst_session.elapsed_ticks(self._tick())
-            toa_party.open_raid_hud(player, party, elapsed_ticks=elapsed)
             raid = inst_session.toa_raid
             self.manager._mes(player,
                 f"You enter the Tombs of Amascut "
@@ -595,11 +557,7 @@ class ToaInstanceScript(InstanceScript):
                 join_result = mgr.join(member, inst_session,
                                        self._tick(), force_access=True)
                 self.complete_instance_entry(member, join_result)
-                if join_result[0] != "failed":
-                    toa_party.open_raid_hud(member, party,
-                                            elapsed_ticks=elapsed)
         else:
-            # --- Member: join the leader's instance if it exists ---
             leader_session = mgr.session_owned_by(self.key, party.leader)
             if leader_session is None:
                 mgr._mes(player, "Your party leader has not entered yet.")
@@ -607,11 +565,17 @@ class ToaInstanceScript(InstanceScript):
             result = mgr.join(player, leader_session, self._tick(),
                               force_access=True)
             self.complete_instance_entry(player, result)
-            if result[0] != "failed":
-                toa_party.open_raid_hud(
-                    player, party,
-                    elapsed_ticks=leader_session.elapsed_ticks(
-                        self._tick()))
+
+    def _on_player_join(self, player, key, instance_id, **_):
+        if key != self.key:
+            return
+        instance = self.manager.session_for_id(instance_id)
+        if toa_mechanics.is_raid_member(instance, player):
+            if toa_party.get_party(player.username.lower()) is None:
+                player.varps.set_varp(toa_party.VARP_MYCONTROLLER, -1)
+                player.varps.set_varbit(toa_party.VB_PARTYSTATUS, 0)
+            toa_party.sync_raid_hud(instance, self.manager, roster_changed=True)
+            toa_party.open_raid_hud(player, instance.elapsed_ticks(self._tick()))
 
     def _on_obelisk_click(self, session, info, **_):
         """Grouping Obelisk (46068): party details if in a party,
@@ -629,8 +593,6 @@ class ToaInstanceScript(InstanceScript):
             raid = toa_mechanics.RaidState(party.invocations, party.raid_level, party.members)
         session.toa_raid = raid
         session.death_override = self._begin_death
-        for player in self.manager._players_in(session):
-            self._send_hud_varps(player)
         logger.info(f"toa: raid started, session={instance_id}, "
                      f"rl={raid.raid_level}, mode={raid.mode}")
         self._start_hp_sync(instance_id)
@@ -646,31 +608,28 @@ class ToaInstanceScript(InstanceScript):
                                  f"owner={owner_id}")
         logger.info(f"toa: raid ended, session={instance_id}")
 
-    def _on_player_leave(self, player, key, instance_id, logout=False, **_):
+    def _on_player_leave(self, player, key, instance, logout=False, **_):
         if key != self.key or player is None:
             return
-        try:
-            toa_party.close_raid_hud(player)
-        except Exception:
-            logger.exception(f"toa: close_raid_hud failed for "
-                             f"{player.username}")
-        session = self.manager.session_for_id(instance_id)
-        if session is None:
-            return
-        raid = session.toa_raid
+        raid = instance.toa_raid
         username = player.username.lower()
         if username not in raid.original_players:
             return
+        self._set_ghost(raid, player, False)
+        toa_party.close_raid_hud(player)
+        if self.manager.session_for_id(instance.id) is None:
+            return
         room = raid.get_or_create_room(raid.current_room)
         started = room.stage == toa_scaling.EncounterStage.STARTED
-        unsafe = logout and started and self._in_challenge(session, room, player)
+        unsafe = logout and started and self._in_challenge(instance, room, player)
         toa_mechanics.process_leave(raid, username, challenge_logout=unsafe)
+        toa_party.sync_raid_hud(instance, self.manager, roster_changed=True)
         if unsafe:
             self.manager._message_occupants(
-                session, f"<col=ff0000>{player.username}</col> has logged out. "
+                instance, f"<col=ff0000>{player.username}</col> has logged out. "
                 f"Total deaths: <col=ff0000>{raid.total_deaths}</col>.")
-        if started and logout:
-            self._check_wipe(session, raid, room)
+        if started and instance.occupants:
+            self._check_wipe(instance, raid, room)
 
     _HP_SYNC_INTERVAL = 2
 
@@ -680,7 +639,7 @@ class ToaInstanceScript(InstanceScript):
             if session is None:
                 return
             try:
-                toa_party.sync_hp_orbs(session, self.manager)
+                toa_party.sync_raid_hud(session, self.manager)
             except Exception:
                 logger.exception("toa: hp sync tick failed")
             self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
@@ -700,11 +659,19 @@ class ToaInstanceScript(InstanceScript):
         if room_key == "crondis":
             self._enter_crondis(session)
 
+    def _travel_instance(self, player):
+        instance = self.manager.session_for_player(player)
+        if not toa_mechanics.is_raid_member(instance, player):
+            return None
+        denial = toa_mechanics.travel_refusal(instance, player)
+        if denial:
+            self.manager._mes(player, denial)
+            return None
+        return instance
+
     def _on_nexus_door(self, session, info, **_):
-        """Click a path door in the Nexus → enter the puzzle room.
-        Also tracks current_path and starts the raid timer."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
         loc_id = info.get("id") if isinstance(info, dict) else \
                  getattr(info, "id", None)
@@ -731,9 +698,8 @@ class ToaInstanceScript(InstanceScript):
         self._go_to_room(inst_session, room_key)
 
     def _on_wardens_door(self, session, info, **_):
-        """Click the Wardens door — requires all 4 paths cleared."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
         raid = inst_session.toa_raid
         if not raid.all_paths_cleared():
@@ -745,40 +711,22 @@ class ToaInstanceScript(InstanceScript):
         self._go_to_room(inst_session, "wardens1")
 
     def _on_room_exit(self, session, info, **_):
-        """Click exit door → back to Nexus, or leave-raid dialog if
-        already in the Nexus.  Marks the path as cleared if leaving
-        a completed boss room."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
-        raid = inst_session.toa_raid
-        if raid.current_room == "nexus":
-            self._confirm_leave(session)
-            return
-        # Mark path cleared if leaving a boss room
-        toa_mechanics.mark_path_cleared(raid, raid.current_room)
-        self._go_to_room(inst_session, "nexus")
-
-    def _confirm_leave(self, session):
-        """Show 'leave raid?' dialog. On confirm, proper leave flow."""
         from api.player_output.dialogs import choice_dialog
 
-        def _on_pick(pick):
-            if pick == 1:
+        def abandon(pick):
+            if pick == 1 and self._travel_instance(session) is inst_session:
+                self.manager._mes(session, "You abandon the raid and leave the Tombs of Amascut.")
                 self.default_leave_flow(session)
-                logger.info(f"toa: player {session.username} left raid "
-                            f"via exit dialog")
 
-        choice_dialog(session,
-                      "Are you sure you want to leave the raid?",
-                      ["Yes, leave the raid.", "No, stay."],
-                      _on_pick)
+        choice_dialog(session, "Abandon the raid?",
+                      ["Yes, abandon the raid.", "No, I want to stay."], abandon)
 
     def _on_room_continue(self, session, info, **_):
-        """Click the continue door (puzzle done → boss room).
-        Gated: only works when the puzzle is complete."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
         raid = inst_session.toa_raid
         current = raid.current_room
@@ -814,10 +762,8 @@ class ToaInstanceScript(InstanceScript):
         session.cur_z = dest_z
 
     def _on_barrier_pass(self, session, info, **_):
-        """Barrier interaction with full room lifecycle.
-        Source: TOARaidArea.handleBarrier()."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
         raid = inst_session.toa_raid
 
@@ -830,28 +776,17 @@ class ToaInstanceScript(InstanceScript):
 
         room_key = raid.current_room
         room = raid.get_or_create_room(room_key)
-        ps = raid.get_player(session.username.lower())
-        is_ghost = ps.is_ghost if ps else False
-
-        is_inside = self._in_challenge(inst_session, room, session)
-        action = toa_mechanics.barrier_check(room, is_ghost, is_inside)
-
-        if action == toa_mechanics.BARRIER_BLOCK_GHOST:
-            self.manager._mes(session,
-                "A mysterious force prevents you from doing that.")
-        elif action == toa_mechanics.BARRIER_BLOCK_EXIT:
-            self.manager._mes(session,
-                "You can't leave until the challenge is over.")
-        elif action == toa_mechanics.BARRIER_WALK_THROUGH:
+        inside = self._in_challenge(inst_session, room, session)
+        if room.stage == toa_scaling.EncounterStage.STARTED and inside:
+            self.manager._mes(session, "You can't leave until the challenge is over.")
+        elif room.stage in (toa_scaling.EncounterStage.STARTED, toa_scaling.EncounterStage.COMPLETED):
             self._walk_barrier(session, bx, bz)
-        elif action == toa_mechanics.BARRIER_ENTER_DIRECT:
-            # Already STARTED — just walk through
-            self._walk_barrier(session, bx, bz)
-        elif action == toa_mechanics.BARRIER_CONFIRM:
-            # NOT_STARTED — confirm then start
+        elif not inside:
             from api.player_output.dialogs import choice_dialog
             def _on_confirm(pick):
-                if pick != 1:
+                if pick != 1 or self._travel_instance(session) is not inst_session:
+                    return
+                if raid.current_room != room_key or room.stage != toa_scaling.EncounterStage.NOT_STARTED:
                     return
                 name = toa_mechanics.challenge_name_barrier(room_key)
                 toa_mechanics.start_room(room, raid, self._tick(), name)
@@ -1349,16 +1284,10 @@ class ToaInstanceScript(InstanceScript):
     # Boss teleport crystal (generic for all boss rooms)
     # ------------------------------------------------------------------
     def _on_boss_crystal(self, session, info, **_):
-        """Teleport crystal in any boss room's entrance corridor.
-        Resolves which room from the loc ID, runs lifecycle check,
-        teleports to CHALLENGE_SPAWNS, and dispatches to the
-        per-room boss spawner.
-        Source: TOARaidArea.handleTeleportCrystal()."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
 
-        # Resolve which boss room this crystal belongs to
         loc_id = info.get("id") if isinstance(info, dict) else \
                  getattr(info, "id", None)
         room_key = CRYSTAL_TO_ROOM.get(loc_id)
@@ -1371,15 +1300,6 @@ class ToaInstanceScript(InstanceScript):
             return
 
         room = raid.get_or_create_room(room_key)
-        ps = raid.get_player(session.username.lower())
-        is_ghost = ps.is_ghost if ps else False
-        action = toa_mechanics.crystal_check(room, is_ghost)
-
-        if action == toa_mechanics.CRYSTAL_BLOCK_GHOST:
-            self.manager._mes(session,
-                "A mysterious force prevents you from doing that.")
-            return
-
         region = self.manager.regions.get(inst_session.id)
         if region is None:
             return
@@ -1404,10 +1324,10 @@ class ToaInstanceScript(InstanceScript):
             if room_key == "zebak" and "zebak" not in raid.game_state:
                 self._enter_zebak(inst_session)
 
-        if action == toa_mechanics.CRYSTAL_CONFIRM:
+        if room_key != "wardens1" and room.stage == toa_scaling.EncounterStage.NOT_STARTED:
             from api.player_output.dialogs import choice_dialog
             def _on_confirm(pick):
-                if pick == 1:
+                if pick == 1 and self._travel_instance(session) is inst_session and inst_session.region is region:
                     _do_enter()
             choice_dialog(session, "Begin the challenge?",
                           ["Yes.", "No."], _on_confirm)
@@ -2205,25 +2125,15 @@ class ToaInstanceScript(InstanceScript):
     # Osmumten teleport NPC (spawned after boss death)
     # ------------------------------------------------------------------
     def _on_osmumten_click(self, session, npc, info, **_):
-        """op1 on Osmumten (11689) → return to Nexus.
-        Source: TOARaidArea.spawnTeleportNPC() usage."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
+        inst_session = self._travel_instance(session)
+        if inst_session is None:
             return
         raid = inst_session.toa_raid
-        # Mark path as cleared (idempotent if already cleared)
         toa_mechanics.mark_path_cleared(raid, raid.current_room)
-        # Return to nexus
         self._go_to_room(inst_session, "nexus")
-        logger.info(f"toa: osmumten click, returning to nexus "
-                     f"from {raid.current_room}")
 
     def _do_complete_room(self, session, raid, room):
-        """Drive the complete_room lifecycle + all per-player effects.
-        Source: TOARaidArea.completeRoom()."""
         info = toa_mechanics.complete_room(room, raid, self._tick())
-
-        # Spawn Osmumten teleport NPC (boss rooms only)
         spawn_data = toa_mechanics.osmumten_spawn_data(room.room_key)
         if spawn_data is not None:
             npc_id, ox, oz, facing = spawn_data
@@ -2234,32 +2144,17 @@ class ToaInstanceScript(InstanceScript):
                 osm.movement_locked = True
                 osm.last_direction = facing
 
-        # Per-player effects
-        region = self.manager.regions.get(session.id)
+        spawn = toa_scaling.CHALLENGE_SPAWNS.get(room.room_key)
         for player in self.manager._players_in(session):
-            ps = raid.get_player(player.username.lower())
-            is_ghost = ps.is_ghost if ps else False
-            is_inside = self._in_challenge(session, room, player)
-            effects = toa_mechanics.complete_room_player_effects(
-                info, is_ghost, is_inside)
-
-            if effects["reset_player"]:
+            if not info.is_puzzle:
                 heal_hitpoints(player, player.max_hp)
-            if effects["block_hits"]:
-                player.invulnerable_ticks = effects["block_hits"]
-            if effects["unghost"]:
-                toa_mechanics.unghost_player(raid, player.username.lower())
-            if effects["play_jingle"] is not None:
-                for p2 in self.manager._players_in(session):
-                    pass  # jingle wiring: future sitting
-            if effects["teleport_to_spawn"] and effects["spawn_coord"]:
-                coord = effects["spawn_coord"]
-                if region is not None:
-                    ix, iz = region.to_instance(coord[0], coord[1])
-                    from engine.game.movement import telejump
-                    telejump(player, ix, iz, coord[2] if len(coord) > 2 else 0)
+            player.invulnerable_ticks = toa_scaling.GRACE_ROOM_COMPLETE
+            self._set_ghost(raid, player, False)
+            if spawn and not self._in_challenge(session, room, player):
+                x, z, level = spawn
+                self.manager._telejump(player, *session.region.to_instance(x, z), level)
 
-        # Messages
+        toa_party.sync_raid_hud(session, self.manager)
         msgs = toa_mechanics.complete_messages(info)
         for target, text in msgs:
             if target == "all":
@@ -2299,9 +2194,40 @@ class ToaInstanceScript(InstanceScript):
 
         return RAID_RESPAWN_DELAY, respawn
 
+    def _set_ghost(self, raid, player, active):
+        state = raid.player_states.get(player.username.lower())
+        if state is None or state.is_ghost == active:
+            return
+        state.is_ghost = active
+        info = player.player_info_state
+        ui = player.ui
+        if active:
+            if info.npc_transformation is None:
+                state.ghost_type = self.server.npc_world.npc_types.get(toa_scaling.GHOST_PLAYER_NPC_ID)
+                if state.ghost_type is not None:
+                    info.set_npc_transformation(state.ghost_type)
+            for tab, target in GHOST_TABS.items():
+                if ui.close_overlay(tab) is not None:
+                    state.hidden_tabs[tab] = target
+                    if_close_sub(player, target)
+            return
+
+        if state.ghost_type is not None and info.npc_transformation is state.ghost_type:
+            info.set_npc_transformation(None)
+        state.ghost_type = None
+        for tab, target in state.hidden_tabs.items():
+            destination = translate_target(player, *target)
+            slot = pack_combined(*destination)
+            if slot not in ui.overlays and slot not in ui.modals and not ui.contains_overlay(tab):
+                ui.open_overlay(tab, *destination)
+                if_open_overlay(player, tab, destination)
+        state.hidden_tabs.clear()
+
     def _resolve_death(self, session, room, player):
         raid = session.toa_raid
         x, z, level = toa_mechanics.process_death(raid, room, player.username.lower())
+        if room.room_key != "nexus" and room.stage == toa_scaling.EncounterStage.STARTED:
+            self._set_ghost(raid, player, True)
         total = f"Total deaths: <col=ff0000>{raid.total_deaths}</col>."
         self.manager._mes(player, f"You have died. {total}")
         others = [p for p in self.manager._players_in(session) if p is not player]
@@ -2309,6 +2235,7 @@ class ToaInstanceScript(InstanceScript):
             outcome = "completes or fails" if raid.can_retry(extra_wipes=1) else "completes"
             self.manager._mes(player, f"You will respawn when your party {outcome} the challenge.")
         self.manager._telejump(player, *session.region.to_instance(x, z), level)
+        toa_party.sync_raid_hud(session, self.manager)
         for other in others:
             self.manager._mes(other, f"<col=ff0000>{player.username}</col> has died. {total}")
 
@@ -2341,8 +2268,9 @@ class ToaInstanceScript(InstanceScript):
                         self._despawn_one(session, npc)
         for player in self.manager._players_in(session):
             self._restore_after_death(player)
-            toa_mechanics.unghost_player(raid, player.username.lower())
+            self._set_ghost(raid, player, False)
             self.manager._mes(player, message)
+        toa_party.sync_raid_hud(session, self.manager)
 
     @staticmethod
     def _in_challenge(session, room, player):
@@ -2356,14 +2284,3 @@ class ToaInstanceScript(InstanceScript):
             if state and (not state.is_ghost or self._in_challenge(session, room, player)):
                 count += 1
         return count
-
-    def _send_hud_varps(self, player):
-        """Send zeroed HUD transmit varps to prevent CS2 errors.
-
-        The HUD scripts fire on vartransmit of varps 3588-3592.
-        Sending explicit zeroes ensures the client has values to
-        read even though the full HUD wiring isn't done yet.
-        """
-        for varp_id in TOA_TRANSMIT_VARPS:
-            player.varps.set_varp(varp_id, 0)
-        _flush_varps(player)
