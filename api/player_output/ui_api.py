@@ -99,14 +99,18 @@ def translate_target(session, dest_if, dest_child):
 def if_move_gameframe(session, dest):
     source = current_toplevel(session)
     _send_now(session, *interface_output.open_top(dest), f"IF_OPENTOP({dest})")
+    mounted = getattr(session, "open_modal_ifaces", ()) or ()
+    standalone_side = len(mounted) == 2 and mounted[0] is None
     for name, src in FRAME_TARGETS[source].items():
-        if pack_combined(source, src) not in session.ui.overlays:
+        overlay = pack_combined(source, src) in session.ui.overlays
+        if not overlay and not (name == "sidemodal" and standalone_side):
             continue
         dst = FRAME_TARGETS[dest].get(name)
         if dst is None:
             logger.warning("No frame target for %s moving %s to %s", name, source, dest)
             continue
-        session.ui.move_overlay(source, src, dest, dst)
+        if overlay:
+            session.ui.move_overlay(source, src, dest, dst)
         _send_now(session, *interface_output.move_sub(source, src, dest, dst),
                   f"IF_MOVESUB({name} {source}:{src}→{dest}:{dst})")
     session.current_toplevel = dest

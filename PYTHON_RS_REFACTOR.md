@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with logout and world switcher controls.**
+**Improve the shared gameplay API and engine first. Start with equipment tab and stats panel actions.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,26 +23,34 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Logout and world switcher controls
+## Active batch · Equipment tab and stats panel actions
 
-**First change** · Add packet regressions in [the interface tests](tests/test_protocol_interfaces.py).
-Start LogoutTabPlugin with a logged-in player outside combat, mount 182
-on 161:86 and leave the side modal empty. IF_BUTTONX 69:25 op 1 sub -1
-currently sends LOGOUT and queues removal even with the switcher closed.
-With a fresh player, 182:3 op 2 sub 0 opens 69. Reject the invalid op and
-sub independently. Only op 1 sub -1 should open it.
+**First change** · Add packet regressions to [the worn equipment tests](tests/test_bank_worn.py).
+Start EquipmentTabPlugin with BankEquipmentFixture, a logged-in player,
+387 mounted on 161:80 and no modal. Put item 1323 in backpack slot 4.
+IF_BUTTONX 85:0 op 1 sub 4 item 1323 currently equips it with the stats
+panel closed. With fresh players, 387:1 op 2 sub -1 opens [84, 85] and
+387:3 op 1 sub 0 opens [464, 233]. Reject each and verify op 1 sub -1
+still opens the intended panel.
 
-1. Compare [LogoutTabPlugin](content/interfaces/logout_tab.py) with
-   LogoutTabScript, ProtectedAccess.logOut and canLogout. Trace the
-   browser logout request and native clicks through PlayerLogoutProcess.
-   Use mounted overlay checks for 182:3 and 182:8 and the exact side
-   modal for 69:5 and 69:25. Keep a single manual logout path with the
-   existing combat restriction. Keep transport disconnects separate.
-2. Verify the combat boundary, replacement, stale close, native frame
-   moves, welcome replay and duplicate requests. Assert one response,
-   one save and removal, and no effect on another open modal. Exercise
-   Chromium on root 161. Check the switcher controls against the cache
-   before exposing them. World hopping is separate.
+1. Compare [EquipmentTabPlugin](content/interfaces/equipment_tab.py) with
+   EquipmentStats, GuidePriceScript, ItemsKeptOnDeathScript and PetScript.
+   Verify the four static controls on 387 against cache 2796. Use mounted
+   overlay actions. Trace selection through interruption, modal setup,
+   inventory transmission, event grants and bonus refresh.
+2. Bind worn clicks, side inventory actions and drags to their live
+   owners. Check 84/85 together, lost side, replacement, close, logout,
+   stale item IDs, revoked grants, delay and native redraws. Reuse shared
+   inventory and drag operations. Keep 387 worn actions, bank worn slots
+   and deposit-box actions working. Verify one bonus refresh per change.
+3. Trace browser routing before exposing controls. net/browser_server.py
+   currently treats 387 actions as worn slots. Verify root 161 in Chromium
+   and native frame changes separately. Defer price calculation and
+   follower gameplay.
+
+**World switcher follow-up** · World hopping remains separate. Before
+enabling world entries or favourites, verify the world list source,
+CS2 747, dynamic row operations and the transfer and save lifecycle.
 
 **Music follow-up** · Browser gameplay MIDI playback remains separate.
 The relay in net/browser_server.py lacks MIDI_SONG_V2 and MIDI_SONG_STOP.

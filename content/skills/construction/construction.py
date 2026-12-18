@@ -37,7 +37,7 @@ from content.skills.construction.construction_defs import (
     VARBIT_BUILDING_MODE, VARBIT_DOORS_OPTION, VARBIT_TELE_INSIDE,
 )
 
-from api.script.script_dsl import on_if_button_id, on_overlay_button
+from api.script.script_dsl import on_overlay_button, on_side_button
 from content.generic.locs.doors import on_door_op1
 
 logger = logging.getLogger("rsprox.construction")
@@ -364,7 +364,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 
         on_overlay_button(bus, refs.components.settings_side_houseoptions, self._open_house_options)
         for child in (5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22):
-            on_if_button_id(bus, IF_HOUSE_OPTIONS, child, partial(self._house_option, child=child))
+            on_side_button(bus, (IF_HOUSE_OPTIONS, child), partial(self._house_option, child=child))
 
         _register_commands(self)
 
@@ -562,10 +562,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if house is not None:
             self._send_house_varbits(session, house)
 
-    def _house_option(self, session, child, op=1, sub=-1):
-        mounted = getattr(session, "open_modal_ifaces", None)
-        if op != 1 or sub != -1 or IF_HOUSE_OPTIONS not in (mounted or ()):
-            return
+    def _house_option(self, session, *, child):
         house = getattr(session, "poh_house", None)
         active = getattr(session, "poh_active", None)
         if child in (8, 9):

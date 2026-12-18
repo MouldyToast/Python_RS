@@ -7,6 +7,7 @@ import { VARBIT_ROOF_REMOVAL } from "../../../common/vars.js";
 import { Opcodes } from "../Opcodes.js";
 import { isMobileClient, reportedClientType } from "../ClientType.js";
 
+const LOGOUT_OP = 970;
 const FIXED_GAMEFRAME_ROOT = 548;
 const OSM_SIMULATE_VARBIT = 6352;
 
@@ -80,7 +81,10 @@ export function registerClientOps(handlers) {
     });
     handlers.set(Opcodes.IF_CLOSE, ctx => ctx.context.closeModal?.());
     handlers.set(Opcodes.RESUME_NAMEDIALOG, ctx => ctx.context.sendResumeNameDialog?.(ctx.popString()));
-    handlers.set(Opcodes.LOGOUT, ctx => ctx.context.requestLogout?.());
+    handlers.set(Opcodes.LOGOUT, ctx => {
+        // WidgetActionRouter sends the originating component after its onOp listener.
+        if (ctx.currentFrame.script.id !== LOGOUT_OP) ctx.context.requestLogout?.();
+    });
     handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.context.getStat?.(ctx.popInt())?.xp ?? 0));
     handlers.set(Opcodes.MAP_WORLD, ctx => ctx.pushInt(301));
     handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.context.getRunEnergy?.() ?? 10000) / 100)));

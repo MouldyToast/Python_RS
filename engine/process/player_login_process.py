@@ -288,30 +288,9 @@ class PlayerLoginProcess:
         return idx
 
     async def add_player(self, session):  # session: game_server.PlayerSession
-        """Add a player and send initial game data."""
-        # Soft-kill any existing session for the same username.
-        # DON'T close the writer — that sends a TCP RST which makes
-        # the client think the server died and kills the reconnect too.
-        # Routed through the logout process (Phase 3): logged_in goes
-        # False immediately (tick loop skips it, its read loop exits
-        # naturally); players-dict removal + registry unregister happen
-        # during the cycle’s player logout phase.
-        for idx, existing in list(self._players.items()):
-            if existing.username == session.username and idx != session.player_index:
-                logger.info(
-                    f"Soft-killing session for '{existing.username}' "
-                    f"(index={idx}) — replaced by index={session.player_index}"
-                )
-                self.logout_process.queue_logout(existing)
-                # Persistence (arc S-C): save the replaced session NOW
-                # so this login's load (hook 1 below) reads its final
-                # state — the drain save at next preTick would land
-                # after the load. Drain saves it again identically
-                # (session inert once logged_in=False). fully_ready
-                # guard as in the drain: never save a default entity.
-                svc = getattr(self.logout_process, "saving_service", None)
-                if svc is not None and existing.fully_ready:
-                    svc.save(existing)
+        for existing in self._players.values():
+            if existing.username == session.username and existing.player_index != session.player_index:
+                self.logout_process.save_before_relogin(existing)
 
         self._players[session.player_index] = session
         logger.info(

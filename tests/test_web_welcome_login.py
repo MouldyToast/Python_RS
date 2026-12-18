@@ -166,13 +166,23 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertTrue(session.logged_in)
         self.assertNotIn("logout_response", trace)
 
+        await page.mouse.click(*await self.widget_point(page, 182, 3))
+        await page.mouse.click(*await self.widget_point(page, 69, 5))
+        await page.wait_for_function("() => !window.testWidgetsOverlay().client.widgetManager.groups.has(69)")
+        await page.mouse.click(*await self.widget_point(page, 182, 3))
+        switcher_logout = await self.widget_point(page, 69, 25)
+        self.assertEqual(session.open_modal_ifaces, [None, 69])
         available_tick = session.combat.last_combat + 16
         async with asyncio.timeout(15):
             while server.game.tick < available_tick:
                 await asyncio.sleep(0.1)
-        await page.mouse.click(*logout)
+        await page.mouse.click(*switcher_logout)
         await page.locator("#session").wait_for(state="hidden")
         self.assertEqual(trace["logout_response"], {"success": True})
+        controls = [(msg["uid"] >> 16, msg["uid"] & 65535) for msg in trace["widgetPackets"]
+                    if msg["uid"] >> 16 in (182, 69)]
+        self.assertEqual(controls, [(182, 8), (182, 3), (69, 5), (182, 3), (69, 25)])
+        self.assertNotIn("generic_logout", trace)
         self.assertTrue(await page.locator("#login").is_visible())
         self.assertEqual(await page.locator("#status").text_content(), "")
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
@@ -818,6 +828,8 @@ class WelcomeLoginTests(unittest.TestCase):
             if message["type"] == "widget_action":
                 trace["actions"].append(message["uid"] & 65535)
                 trace["widgetPackets"].append(message)
+            elif message["type"] == "logout":
+                trace["generic_logout"] = True
             elif message["type"] == "inventory_use_on":
                 trace["itemUses"].append(message)
             elif message["type"] == "walk":

@@ -17,6 +17,8 @@ ACTION_INTERFACES = SAILING_INTERFACES | {
 
 
 OVERLAY_OPS = {
+    components.logout_logout: (1,),
+    components.logout_world_switcher: (1,),
     components.orbs_prayerbutton: (1, 2),
     components.orbs_nomap_prayerbutton: (1, 2),
     components.orbs_specbutton: (1, 2),
@@ -63,6 +65,9 @@ class BrowserWidgetActions(InterfaceState):
         ops = OVERLAY_OPS.get((group, child))
         if ops:
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
+        if (group, child) in (components.worldswitcher_close, components.worldswitcher_logout):
+            side = pack_combined(*components.toplevel_osrs_stretch_sidemodal)
+            return slot == -1 and op == 1 and self.modals.get(side) == group and bus.contains("if_button", uid)
         if (group, child) in (components.xpdrops_setup_cancel, components.xpdrops_setup_save):
             return slot == -1 and op == 1 and self.contains_modal(group) and bus.contains("if_button", uid)
         if group in (interfaces.music, interfaces.settings_side, interfaces.prayerbook, interfaces.quickprayer,

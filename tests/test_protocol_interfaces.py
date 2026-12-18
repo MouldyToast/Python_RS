@@ -18,6 +18,7 @@ from api.music.music_system import MusicSystem
 from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output import ui_api
 from api.stats.stats import init_stats
+from content.interfaces.logout_tab import LogoutTabPlugin
 from content.interfaces.music_plugin import MusicPlugin
 from content.interfaces.combat_tab import CombatTabPlugin
 from content.interfaces.xp_orb import XpOrbPlugin
@@ -48,6 +49,118 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
+
+
+class LogoutPackets(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        player = self.player
+        player.logged_in = player.fully_ready = True
+        player.player_index = 1
+        player.combat = CombatState()
+        player.ui.set_top_level(161)
+        self.players = {1: player}
+        self.registry = Mock()
+        self.saver = Mock()
+        self.logout = PlayerLogoutProcess(self.players, self.registry, self.saver, self.bus)
+        self.server.logout_process = self.inputs.logout_process = self.logout
+        self.server.dumps_loader = self.loader
+        self.server.tick = 25
+        LogoutTabPlugin().startup(self.bus, self.server)
+        ui_api.if_open_overlay(player, 182, (161, 86))
+        self.output.clear()
+
+    def test_closed_switcher_cannot_log_out(self):
+        self.button((69, 25), 1)
+        self.assertTrue(self.player.logged_in)
+        self.assertFalse(self.output)
+
+    def test_open_requires_static_first_operation(self):
+        for op, slot in ((2, 0), (2, -1), (1, 0)):
+            with self.subTest(op=op, slot=slot):
+                self.button((182, 3), op, slot)
+                self.assertFalse(self.output)
+        self.button((182, 3), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [None, 69])
+
+    def test_only_standalone_switcher_can_close_or_log_out(self):
+        player = self.player
+        self.button((182, 3), 1)
+        for child in (5, 25):
+            for op, slot in ((2, -1), (1, 0)):
+                with self.subTest(child=child, op=op, slot=slot):
+                    self.button((69, child), op, slot)
+                    self.assertTrue(player.logged_in)
+                    self.assertEqual(player.open_modal_ifaces, [None, 69])
+        self.button((69, 5), 1)
+        self.assertEqual(player.open_modal_ifaces, [])
+        for mounted in ([69], [12, 69], [None, 370], [12, 15]):
+            with self.subTest(mounted=mounted):
+                ui_api.if_open_side(player, 69)
+                if len(mounted) == 1:
+                    ui_api.if_open_main(player, 69)
+                elif mounted[0] is None:
+                    ui_api.if_open_side(player, mounted[1])
+                else:
+                    ui_api.if_open_main_side_pair(player, *mounted)
+                self.output.clear()
+                self.button((69, 5), 1)
+                self.button((69, 25), 1)
+                self.assertFalse(self.output)
+                self.assertTrue(player.logged_in)
+                self.assertEqual(player.open_modal_ifaces, mounted)
+
+    def test_welcome_replay_native_moves_and_replaced_tab(self):
+        player = self.player
+        welcome_screen.show_welcome_screen(player)
+        self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+        for frame in (548, 164, 161):
+            self.button((182, 3), 1)
+            source = ui_api.translate_target(player, *ui_api.SIDEMODAL)
+            move_gameframe(player, frame)
+            target = ui_api.translate_target(player, *ui_api.SIDEMODAL)
+            self.assertIn(interface_output.move_sub(*source, *target), self.output)
+            self.button((69, 5), 1)
+            self.assertEqual(self.output[-1], interface_output.close_sub(*target))
+        ui_api.if_open_overlay(player, 320, (161, 86))
+        self.output.clear()
+        for child in (3, 8):
+            self.button((182, child), 1)
+        self.assertTrue(player.logged_in)
+        self.assertFalse(self.output)
+
+    def test_tab_logout(self):
+        self.check_logout((182, 8))
+
+    def test_switcher_logout(self):
+        self.button((182, 3), 1)
+        self.check_logout((69, 25))
+
+    def check_logout(self, component):
+        player = self.player
+        player.combat.last_combat = 10
+        self.output.clear()
+        self.button(component, 1)
+        self.assertTrue(player.logged_in)
+        self.assertEqual([packet for packet, _ in self.output], [ServerProt.MESSAGE_GAME])
+        self.output.clear()
+        self.server.tick = 26
+        self.button(component, 2)
+        self.button(component, 1, 0)
+        self.assertFalse(self.output)
+        (opcode, _), payload = client_encoders.if_buttonx(component[0] << 16 | component[1], 1)
+        player.incoming_packets = deque([(opcode, payload)] * 2)
+        self.inputs.process(player)
+        self.assertFalse(player.logged_in)
+        self.assertFalse(player.incoming_packets)
+        self.assertEqual(self.output, [(ServerProt.LOGOUT, b"")])
+        self.logout.process()
+        self.logout.queue_logout(player, reason="empty_read")
+        self.logout.process()
+        self.saver.save.assert_called_once_with(player)
+        self.registry.unregister.assert_called_once_with(1)
+        player.writer.close.assert_called_once()
+        self.assertFalse(self.players)
 
 
 class MusicPackets(BankPacketTestCase):
@@ -710,6 +823,33 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.allows_resume(options - 1, 1))
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
+
+    async def test_browser_logout_preserves_the_control_and_rejects_stale_clicks(self):
+        game = SimpleNamespace(bus=EventBus())
+        LogoutTabPlugin().startup(game.bus, game)
+        ui = BrowserWidgetActions()
+        native = SimpleNamespace(if_buttonx=AsyncMock())
+        tab = 182 << 16 | 8
+        switcher = 69 << 16 | 25
+        click = dict(type="widget_action", uid=switcher, op=1)
+
+        async def stream():
+            self.session.ui.open_overlay(182, 161, 86)
+            yield json.dumps(dict(type="logout"))
+            ui.record("if_open_sub", interface_codecs.open_sub(69, 161, 16, 0))
+            yield json.dumps(click)
+            ui.record("if_open_sub", interface_codecs.open_sub(69, 161, 74, 0))
+            for invalid in (dict(slot=0), dict(op=2), dict(subOpId=1), dict(uid=69 << 16 | 18)):
+                yield json.dumps(click | invalid)
+            yield json.dumps(click)
+            ui.record("if_open_sub", interface_codecs.open_sub(370, 161, 74, 0))
+            yield json.dumps(click)
+            self.session.ui.close_overlay(182)
+            yield json.dumps(dict(type="logout"))
+
+        await relay_input(stream(), native, self.session, game, ui)
+        self.assertEqual([call.args for call in native.if_buttonx.await_args_list],
+                         [(tab, 1), (switcher, 1, -1, -1)])
 
     async def test_browser_jukebox_requires_a_current_play_grant(self):
         game = SimpleNamespace(bus=EventBus(), music=Mock())

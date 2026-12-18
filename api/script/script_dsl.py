@@ -460,6 +460,13 @@ def on_if_script_trigger(bus, component, script, handler, *, arguments, modal=Fa
     bus.subscribe("if_script_trigger", group << 16 | child, handle)
 
 
+def on_side_button(bus, component, action):
+    def handle(session, op):
+        action(session)
+
+    on_modal_button(bus, component, (None, component[0]), handle)
+
+
 def on_main_button(bus, interface, child, action):
     def handle(session, op):
         session.pending_count_input = None

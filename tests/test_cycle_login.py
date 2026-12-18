@@ -10,6 +10,28 @@ from net.player_registry import PlayerRegistry
 
 
 class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reconnect_saves_once_before_reload_even_if_rebuild_disconnects(self):
+        leaving = SimpleNamespace(username="same", player_index=1, logged_in=True,
+                                  fully_ready=True, writer=Mock())
+        arriving = SimpleNamespace(username="same", player_index=2, logged_in=True,
+                                   fully_ready=False, rebuild_sent=False, writer=Mock())
+        players = {1: leaving}
+        registry = Mock()
+        accounts = Mock()
+        accounts.save.return_value = True
+        accounts.load.return_value = None
+        logout = PlayerLogoutProcess(players, registry, accounts)
+        logout.queue_logout(leaving, reason="logout")
+        login = PlayerLoginProcess(players, registry, Mock(), None, None, None, None,
+                                   logout, AsyncMock(side_effect=ConnectionResetError), None, accounts)
+        with self.assertRaises(ConnectionResetError):
+            await login.add_player(arriving)
+        logout.queue_logout(arriving, reason="login_setup_failed")
+        logout.process()
+        self.assertEqual([name for name, _, _ in accounts.method_calls], ["save", "load"])
+        accounts.save.assert_called_once_with(leaving)
+        self.assertFalse(players)
+
     async def test_admission_follows_logout_and_precedes_first_periodic_output(self):
         events = []
         leaving = SimpleNamespace(username="leaving", player_index=1,
