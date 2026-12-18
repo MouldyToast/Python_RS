@@ -11,12 +11,25 @@ Work and publish only on `rev243_refactor`. Keep `main` and `rev243_testing`
 unchanged. The latter is a source of individual ideas and regression tests.
 Its restoration plan and full parity requirements do not apply here.
 
-## Server and content development
+## Python-first API and engine work
 
-Improve the existing server in place so authors can write ordinary gameplay
-content inside its own module. Use OpenRune for scripting patterns, behaviour,
-ownership and execution order. Keep the design idiomatic to Python_RS.
+Follow OpenRune’s approach to shared gameplay APIs. Start with what a
+content author needs to express. Compare how scripts use the pinned API
+and how the engine implements it. Adapt that division of work in place
+using ordinary Python functions, classes and data structures.
 
+- Content chooses the gameplay rules, rewards and feedback. Authors should
+  be able to write a script without knowing engine phases, internal state
+  layouts, packet encoding or how shared resources are cleaned up.
+- The API exposes operations that scripts can reuse. When scripts repeat
+  mechanics or reach into engine internals, improve the existing operation
+  and migrate its callers. Avoid a separate helper for each activity.
+- The engine enforces shared invariants and owns execution order,
+  cancellation and cleanup. Verify those guarantees through real callers.
+- Prioritise shared API and engine work. Fix confirmed bugs within that
+  work and record unrelated gameplay gaps in the handover for later.
+- Keep Python_RS standalone. Retain its readers and data formats. Do not
+  introduce `or-cache`, YAML, Kotlin module layouts or build frameworks.
 - Trace an existing content action from discovery through real input, the
   tick, output and cleanup. Identify the pain for its author and the old
   code that the change will remove. Check indirect callers and tests.
@@ -33,7 +46,7 @@ ownership and execution order. Keep the design idiomatic to Python_RS.
 - Complete each behaviour before starting the next. Migrate all callers,
   remove superseded code and compatibility paths, and verify the live path.
   Resolve only prerequisites needed for that behaviour. After a small fix,
-  continue with the next confirmed gap that fits the batch.
+  continue with the other callers of the same shared responsibility.
 - Preserve gameplay, data, revision 243, cache 2796, existing readers, JSON
   saves, configuration, launch and shutdown commands, both transports and
   lightweight dependencies. Keep client rendering and gameplay data changes

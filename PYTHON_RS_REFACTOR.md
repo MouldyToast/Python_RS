@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with Tombs of Amascut puzzle exits and Osmumten.**
+**Improve the shared gameplay API and engine first. Start with inventory rewards.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,9 +23,42 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut room progression
+## Active batch · Shared inventory rewards
 
-**First change** · Extend [the Het tests](tests/test_food.py). Start Het
+**First change** · Compare OpenRune’s `Player.invAddAll` and
+`Player.invAddOrDrop` with [inventory operations](engine/game/inv.py)
+and the [inventory API](api/inv_plugin/). Trace how [Hunter](content/skills/hunter/hunter.py)
+handles trap returns and how [Tombs](content/bosses/toa/instance.py) grants
+honey locusts. Both implement inventory insertion and private ground drops.
+[Skillcape searches](content/items/skillcapes.py) require the entire reward
+to fit. Preserve each caller’s choice of behaviour.
+
+1. Start with a regression test for a full backpack containing coins with
+   item metadata. `inv_has_space` reports room for more coins even though
+   `inv_add` cannot merge them. Check Hunter’s capacity calculation too.
+2. Make capacity checks and insertion use the same engine stacking rules.
+   Let scripts request a complete grant or a grant with overflow dropped
+   for the player. Reuse the existing inventory and ground item owners.
+3. Find and migrate every caller of the affected behaviour. Remove local
+   capacity calculations and duplicate grant logic. Keep reward selection,
+   activity-specific messages and raid cleanup decisions in content.
+4. Verify exact fit, repeated stacks, refusal without partial changes,
+   private overflow ownership and expiry, inventory updates and interrupted
+   actions. Check that retries cannot duplicate rewards.
+
+Finish this responsibility before moving to related inventory exchanges.
+Then review shared actions and interactions, followed by dialogues and
+interfaces. Choose each improvement from repeated work in live scripts.
+Verify the API through those scripts and address engine dependencies as
+they arise. A missing encounter or item feature can wait until its shared
+operations are ready.
+
+## Deferred gameplay
+
+These are open questions for later work. Recheck them against the branch
+before acting on them.
+
+**Tombs puzzle exits** · Extend [the Het tests](tests/test_food.py). Start Het
 with start_het(), leave the room stage STARTED and the puzzle game state
 absent, then use door 45131. [The continue handler](content/bosses/toa/instance.py)
 checks an optional game-state flag, so missing state can allow travel.
@@ -35,7 +68,7 @@ Use the encounter stage as the authority. Check 45131, 45397, 45337 and
 Reject incomplete challenges and stale confirmations after leaving, room
 replacement or a wipe. Prove a completed puzzle advances exactly once.
 
-**Next** · Compare ToaRaidScript.osmumten and rewardCrystal with
+**Osmumten** · Compare ToaRaidScript.osmumten and rewardCrystal with
 _on_osmumten_click, mark_path_cleared and _do_complete_room. The NPC
 handler currently grants path credit and returns to the Nexus without
 checking completion. Verify boss completion, reward-room exit, both
@@ -91,12 +124,6 @@ two menu choices and avoid payment until the destination is valid.
 Diary-dependent alternate tablet destinations and toggles remain
 deferred. The pin lacks those unlocks. Keep the Varrock diary refusal
 separate and preserve the server's completed-quest defaults.
-
-## What follows
-
-Continue through shared player APIs, actions and interactions, dialogues
-and interfaces. Address engine work alongside each responsibility. Return
-to deferred content features after their shared dependencies are ready.
 
 - **God spell drains remain unresolved.** Components 54–56 land damage
   without a stat effect in [direct spells](content/skills/magic/elemental_spells.py).
