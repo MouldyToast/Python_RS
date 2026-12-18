@@ -59,7 +59,7 @@ __all__ = [
     "on_op_worn", "on_op_worn_subop",
     # Interface events
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
-    "on_modal_button", "on_overlay_button", "on_inventory_button",
+    "on_modal_button", "on_overlay_button", "on_if_script_trigger", "on_inventory_button",
     "on_if_open", "on_if_close",
     "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
@@ -370,9 +370,6 @@ def on_if_button(bus, component_name, handler):
 
 
 def on_if_button_id(bus, iface, child, handler):
-    """Same but with raw numeric IDs.
-    Used by auto-generated varp handlers and code that already
-    has resolved IDs."""
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
@@ -444,6 +441,25 @@ def on_overlay_button(bus, component, handler, *, dynamic=False, with_data=False
     on_if_button_id(bus, *component, handle)
 
 
+def on_if_script_trigger(bus, component, script, handler, *, arguments, modal=False):
+    from api.player_output.interfaces import IfEvent
+
+    group, child = component
+
+    def handle(session, sub, crc, args):
+        if crc != script or len(args) != arguments or not session.logged_in:
+            return
+        if modal:
+            if not (_modal_open(session, (group,)) or session.ui.contains_modal(group)):
+                return
+        elif not session.ui.contains_overlay(group):
+            return
+        if session.ui.has_event(group, child, sub, IfEvent.IfScriptTrigger):
+            handler(session, sub, *args)
+
+    bus.subscribe("if_script_trigger", group << 16 | child, handle)
+
+
 def on_main_button(bus, interface, child, action):
     def handle(session, op):
         session.pending_count_input = None
@@ -488,14 +504,6 @@ def on_configured_button(bus, component, handler):
 def on_if_buttonx_id(bus, iface, child, handler):
     """Opt-in item-aware button routing; False leaves the ordinary button handler."""
     bus.subscribe("if_buttonx", (iface << 16) | child, handler)
-
-
-def on_if_button_id_if_absent(bus, iface, child, handler):
-    """Register only if no handler exists (setdefault semantics).
-    Used by auto-generated handlers — manual entries win.
-    Replaces: BUTTON_HANDLERS.setdefault((iface, child), fn)."""
-    return bus.subscribe_if_absent(
-        "if_button", (iface << 16) | child, handler)
 
 
 def on_if_open(bus, interface_name, handler):

@@ -59,6 +59,7 @@ export const Opcodes = Object.freeze({
     IF_GETOP: 2801,
     CC_TRIGGEROP: 1928,
     IF_TRIGGEROP: 2928,
+    IF_TRIGGEROPLOCAL: 2929,
     CC_CALLONRESIZE: 1927,
     IF_CALLONRESIZE: 2927,
     OR: 4015,

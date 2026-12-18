@@ -951,6 +951,16 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "if_script_trigger":
+            uid, slot, crc = message.get("uid"), message.get("slot"), message.get("crc")
+            args = message.get("args")
+            if (widget_actions is not None and type(uid) is int and type(slot) is int
+                    and type(crc) is int and 0 <= crc < 1 << 32 and message.get("itemId") == -1
+                    and isinstance(args, list) and 1 <= len(args) <= 2
+                    and all(type(value) is int and -(1 << 31) <= value < 1 << 31 for value in args)
+                    and widget_actions.allows_trigger(uid, slot, game.bus)):
+                await native.if_script_trigger(uid, slot, crc, args)
+            continue
         if message.get("type") == "world_map_click":
             coordinate = message.get("coordinate")
             if (native.staff_mod_level == 2 and worldmap.is_open(session)

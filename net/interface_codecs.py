@@ -97,51 +97,34 @@ def decode_if_buttond(data: bytes) -> dict:
     }
 
 
-# --- IF_SCRIPT_TRIGGER ---
-
-def _g_varint2(data, pos):
-    """Unsigned LEB128 varint (RSProt gVarInt2)."""
-    value = 0
-    bits = 0
-    while pos < len(data):
-        temp = data[pos]; pos += 1
-        value |= (temp & 0x7F) << bits
-        bits += 7
-        if temp <= 0x7F:
-            break
-    return value, pos
-
-
-def _g_varint2s(data, pos):
-    """Signed zigzag varint (RSProt gVarInt2s)."""
-    unsigned, pos = _g_varint2(data, pos)
-    return (unsigned >> 1) ^ -(unsigned & 1), pos
-
-
-def decode_if_script_trigger(data: bytes) -> dict:
-    """Decode revision 243 IF_SCRIPT_TRIGGER and preserve the argument bytes."""
-
+def decode_if_script_trigger(data: bytes):
+    if len(data) < 12:
+        return None
     buf = JagBuf(data)
     obj = buf.g2()
     sub = buf.g2_alt2()
     combined = buf.g4_alt3()
-    crc = buf.g4_alt2()
-    payload = data[buf.pos:]
-    iface = (combined >> 16) & 0xFFFF
-    comp = combined & 0xFFFF
-    trigger_args = []
-    pos = 0
-    while pos < len(payload):
-        val, pos = _g_varint2s(payload, pos)
-        trigger_args.append(val)
+    crc = buf.g4_alt2() & 0xffffffff
+    args = []
+    value = shift = 0
+    for byte in data[buf.pos:]:
+        if shift == 28 and byte > 15:
+            return None
+        value |= (byte & 127) << shift
+        if byte & 128:
+            shift += 7
+            continue
+        args.append((value >> 1) ^ -(value & 1))
+        value = shift = 0
+    if shift:
+        return None
     return {
-        "interface_id": iface,
-        "component_id": comp,
-        "sub": sub if sub != 0xFFFF else -1,
+        "interface_id": combined >> 16,
+        "component_id": combined & 0xffff,
+        "sub": sub if sub != 0xffff else -1,
+        "obj": obj if obj != 0xffff else -1,
         "crc": crc,
-        "obj": obj if obj != 0xFFFF else -1,
-        "payload": payload,
-        "trigger_args": trigger_args,
+        "args": args,
     }
 
 

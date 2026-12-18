@@ -38,7 +38,6 @@ class PlacementEditTests(unittest.TestCase):
         worn[3], worn[5] = (24880, 1), (29775, 1)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.backpack[0] = (100, 3)
-        self.trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [201, 0]}
         stack = self.enterContext(ExitStack())
         for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
             stack.enter_context(patch.object(shop, name))
@@ -50,7 +49,7 @@ class PlacementEditTests(unittest.TestCase):
         stack.enter_context(patch("api.player_output.output._synth_sound"))
 
     def queue_build(self):
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_called_once()
         return self.queue.call_args.args[2]
 
@@ -88,7 +87,7 @@ class PlacementEditTests(unittest.TestCase):
 
     def test_requirements_checked_before_queue_and_at_commit(self):
         self.session.stats[STAT_CONSTRUCTION] = [19, xp_for_level(19)*100]
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.session.stats[STAT_CONSTRUCTION] = [20, xp_for_level(20)*100]
         commit = self.queue_build()
@@ -115,10 +114,10 @@ class PlacementEditTests(unittest.TestCase):
 
     def test_invalid_hotspot_and_unowned_slot_never_queue(self):
         self.values[shop.VB_CUST_HOTSPOT_ID] = 1
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.values[shop.VB_CUST_HOTSPOT_ID] = 0
         self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.server.sailing_content.facilities.get_facility_by_dbrow.assert_not_called()
 
@@ -146,7 +145,7 @@ class PlacementEditTests(unittest.TestCase):
     def test_already_fitted_option_does_not_consume_materials(self):
         self.values[self.key] = 2
         with patch("api.player_output.ui_api.mes"):
-            shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+            shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.assertEqual(self.backpack[0], (100, 3))
         self.zones.assert_not_called()
@@ -156,7 +155,7 @@ class PlacementEditTests(unittest.TestCase):
         self.new = replace(self.new, required_unlocks=(999,))
         repo = self.server.sailing_content.facilities
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.values[999] = 1
         commit = self.queue_build()
@@ -171,7 +170,7 @@ class PlacementEditTests(unittest.TestCase):
         from dataclasses import replace
         self.new = replace(self.new, materials=((100, 2), (100, 2)))
         self.server.sailing_content.facilities.get_facility_by_dbrow.return_value = (self.new, 1)
-        shop._handle_facility_build_trigger(self.session, self.trigger, self.server)
+        shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.assertEqual(self.backpack[0], (100, 3))
         self.backpack[0] = (100, 4)

@@ -43,7 +43,7 @@ from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
 from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus, PluginScan
-from api.script.script_dsl import init_resolver, on_if_button_id_if_absent
+from api.script.script_dsl import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
@@ -971,20 +971,7 @@ class GameServer:
         plugins.start(self.bus, self)
         self.special_attack_registry.validate()
 
-        # Verify every declared UI id against osrs-dumps before anything
-        # can use one. rsmod does the equivalent in
-        # ComponentReferenceResolver and fails on CacheTypeHashMismatch;
-        # a stale component id shows up as a dead button, which is
-        # miserable to trace, so it is worth catching at boot.
         refs.verify(self.dumps_loader)
-
-        # Plain toggles + settings dropdowns, registered AFTER content
-        # plugins so a plugin handler always wins (if_absent semantics).
-        _n = refs.register_toggles(self.bus, on_if_button_id_if_absent)
-        _n += refs.register_dropdowns(self.bus, on_if_button_id_if_absent)
-        logger.info(
-            f"refs: {_n}/{len(refs.TOGGLES) + len(refs.DROPDOWNS)} "
-            f"toggles+dropdowns on bus (rest claimed by plugins)")
 
         # Music track definitions (dbrow id → midi id) for the jukebox.
         self.music_defs = MusicDefs(dumps_path).load()

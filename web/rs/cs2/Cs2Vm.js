@@ -135,6 +135,19 @@ export class Cs2Vm {
         for (const {widget, op} of this.pendingTriggerOps) this.context.triggerWidgetOp?.(widget, op);
     }
 
+    forwardIfTriggerOpLocal() {
+        const signature = this.popString();
+        const args = new Array(signature.length);
+        for (let i = signature.length - 1; i >= 0; i--) {
+            args[i] = signature[i] === "i" ? this.popInt() : this.popString();
+        }
+        const [crc, uid, slot] = this.takeInts(3);
+        const parent = this.widgetManager.getWidgetByUid(uid);
+        const widget = slot === -1 ? parent : parent?.children?.[slot];
+        if (!widget || !(this.widgetManager.getWidgetFlags(widget) & (1 << 23))) return;
+        this.context.onIfTriggerOpLocal?.(uid, slot, widget.itemId ?? -1, crc, args);
+    }
+
     queueTriggerOp(widget, op) {
         if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
         this.pendingTriggerOps.push({widget, op});

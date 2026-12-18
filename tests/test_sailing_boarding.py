@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.player_output.interfaces import IfEvent, InterfaceState
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
@@ -153,7 +154,7 @@ class SailingBoardingTests(unittest.TestCase):
 
     def test_customisation_uses_the_loaded_row_not_the_saved_type_id(self):
         session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
-                                  _shipyard_boat_slot=2,
+                                  _shipyard_boat_slot=2, ui=InterfaceState(),
                                   varps=SimpleNamespace(get_varbit=lambda key: int(key == boat_slot_varbit(2, _SLOT_OWNED))))
         server = SimpleNamespace(
             sailing_content=SimpleNamespace(
@@ -164,11 +165,13 @@ class SailingBoardingTests(unittest.TestCase):
             ),
         )
         with ExitStack() as stack:
-            for name in ("_set_varbit", "_flush_varps", "if_open_main_modal",
-                         "run_client_script", "_if_setevents", "queue_action"):
+            stack.enter_context(patch("api.player_output.ui_api._send_now"))
+            for name in ("_set_varbit", "_flush_varps", "run_client_script"):
                 stack.enter_context(patch.object(shipyard, name))
             set_varp = stack.enter_context(patch.object(shipyard, "_set_varp"))
             shipyard._handle_schematics_open(session, {}, server)
+            self.assertTrue(session.ui.has_event(939, 17, 1, IfEvent.IfScriptTrigger))
+            self.assertFalse(session.ui.has_event(939, 17, 2, IfEvent.IfScriptTrigger))
             set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
             shipyard._set_varbit.assert_any_call(session, shipyard.VB_CUST_BOAT_SLOT, 2)
 

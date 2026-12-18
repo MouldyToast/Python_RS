@@ -120,7 +120,8 @@ class CombatTabPlugin(PluginScript):
         on_overlay_button(bus, components.combat_interface_special_attack, primary_special)
         on_overlay_button(bus, components.combat_interface_special_attack_mainhand, special)
         on_overlay_button(bus, components.combat_interface_special_attack_offhand, offhand_special)
-        for orb in (components.orbs_specbutton, components.orbs_nomap_specbutton):
+        for orb in (components.orbs_specbutton, components.orbs_nomap_specbutton,
+                    components.orbs_osm_specbutton, components.orbs_osm_nomap_specbutton):
             on_overlay_button(bus, orb, {1: primary_special, 2: secondary_special})
 
         aw = getattr(server, "autocast_weapons", None)

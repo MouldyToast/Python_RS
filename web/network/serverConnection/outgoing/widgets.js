@@ -8,6 +8,11 @@ export function sendWidgetAction(socket, uid, op, slot = -1, itemId = -1, subOpI
     return true;
 }
 
+export function sendIfTriggerOpLocal(socket, uid, slot, itemId, crc, args) {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({type: "if_script_trigger", uid, slot, itemId, crc: crc >>> 0, args}));
+}
+
 export function sendInventoryMove(socket, from, to, sourceItem, targetItem) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
     socket.send(JSON.stringify({type: "inventory_move", from, to, sourceItem, targetItem}));

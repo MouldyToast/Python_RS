@@ -1,54 +1,10 @@
-"""
-api/config/refs.py — shared client references for interfaces, player variables, and CS2.
-
-Replaces runtime name resolution (_Resolver, install_auto_handlers,
-install_settings_dropdowns) with explicit declarations. Nothing here is
-discovered at boot. verify() checks declared symbols against osrs-dumps.
-
-Modelled on rsmod's api/config/refs/Base*.kt (BaseComponents, BaseVarps,
-BaseVarBits). rsmod declares each type by internal name plus an identity
-hash and resolves it once at startup, failing loudly on a mismatch
-(ComponentReferenceResolver -> CacheTypeHashMismatch). verify() below is
-the same idea against osrs-dumps symbol data.
-
-Comp is a 2-element tuple subclass, so every existing call site keeps
-working unchanged:
-
-    comp[0], comp[1]                  -> iface, child
-    on_if_button_id(bus, *comp, fn)   -> unpacks
-    COMPONENT_EVENTS[comp]            -> hashes as (iface, child)
-
-Migration: replace `res.comp("settings_side:runmode")` with
-`components.settings_side_runmode`. Nothing else in the call site changes.
-"""
-
 import logging
 
 logger = logging.getLogger("rsprox.refs")
 
 
 class Comp(tuple):
-    """A 2-element (interface_id, child_id) tuple that also carries its name.
-
-    It MUST be exactly two elements long. Call sites do:
-
-        on_if_button_id(bus, *comp, fn)
-
-    so anything that widens the tuple silently breaks every unpack site with
-    a "takes 4 positional arguments but 5 were given" TypeError. That is
-    what a 3-field NamedTuple did here originally.
-
-    The name is an attribute, not a tuple field, so it is invisible to
-    iteration, len(), and unpacking, while still being available to
-    verify() and __repr__. Equality and hashing are inherited from tuple
-    unchanged, which is what makes a Comp and a raw (iface, child) tuple
-    interchangeable as dict keys in both directions.
-    """
-
-    # No __slots__: a tuple subtype cannot declare non-empty __slots__, and
-    # declaring an empty one removes __dict__ and makes `self.name = name`
-    # fail at class-definition time. The per-instance __dict__ costs ~100
-    # bytes across ~161 constants, which is nothing.
+    """An (interface, child) pair with a separate symbol name for verification."""
 
     def __new__(cls, iface, child, name=""):
         self = super().__new__(cls, (iface, child))
@@ -325,6 +281,8 @@ class components:
     orbs_nomap_runbutton                               = Comp( 895,   26, "orbs_nomap:runbutton")
     orbs_nomap_specbutton                              = Comp( 895,   34, "orbs_nomap:specbutton")
     orbs_nomap_worldmap                                = Comp( 895,   53, "orbs_nomap:worldmap")
+    orbs_osm_specbutton                                = Comp( 897,   32, "orbs_osm:specbutton")
+    orbs_osm_nomap_specbutton                          = Comp( 898,   33, "orbs_osm_nomap:specbutton")
 
     # --- worldmap (595) ---
     # 595:0 carries onload=worldmap_init(...) in the cache, so the whole
@@ -361,12 +319,16 @@ class components:
     settings_side_audio_tab                            = Comp( 116,   66, "settings_side:audio_tab")
     settings_side_display_tab                          = Comp( 116,   67, "settings_side:display_tab")
     settings_side_master_bobble_container              = Comp( 116,   94, "settings_side:master_bobble_container")
+    settings_side_master_slider_bobble                 = Comp( 116,   95, "settings_side:master_slider_bobble")
     settings_side_master_icon                          = Comp( 116,   96, "settings_side:master_icon")
     settings_side_music_bobble_container               = Comp( 116,  108, "settings_side:music_bobble_container")
+    settings_side_music_slider_bobble                  = Comp( 116,  109, "settings_side:music_slider_bobble")
     settings_side_music_icon                           = Comp( 116,  110, "settings_side:music_icon")
     settings_side_sound_bobble_container               = Comp( 116,  122, "settings_side:sound_bobble_container")
+    settings_side_sound_slider_bobble                  = Comp( 116,  123, "settings_side:sound_slider_bobble")
     settings_side_sound_icon                           = Comp( 116,  124, "settings_side:sound_icon")
     settings_side_areasounds_bobble_container          = Comp( 116,  136, "settings_side:areasounds_bobble_container")
+    settings_side_areasounds_slider_bobble             = Comp( 116,  137, "settings_side:areasounds_slider_bobble")
     settings_side_areasound_icon                       = Comp( 116,  138, "settings_side:areasound_icon")
 
     # --- side_journal (629) ---
@@ -1205,6 +1167,7 @@ class varbits:
     option_sounds_saved             = 12427
     resizable_stone_arrangement     = 4607
     settings_hd_new_renderer_toggle = 16617
+    camera_zoom_mouse_disabled      = 6357
     settings_side_panel_tab         = 9683
     chatbox_scrollbarside           = 6374
     skull_prevent_enabled           = 13131
@@ -1782,20 +1745,6 @@ class client_scripts:
     worldmap_transmitdata = 1749
 
 
-# ---------------------------------------------------------------------------
-# IF_SETEVENTS  (was: COMPONENT_EVENTS, auto-populated at boot)
-# ---------------------------------------------------------------------------
-# {(iface, child): (start_sub, end_sub, event_mask)}
-#
-# Previously scattered: install_settings_dropdowns() populated the two
-# attack-priority entries, and combat.py / emotes.py / prayer_plugin.py /
-# settings_plugin.py / xp_orb.py each mutated the dict at startup. The
-# login path iterates this to emit IF_SETEVENTS_V2.
-#
-# Masks are built lazily in build_component_events() so this module does
-# not import api.player_output.interfaces (avoids an import cycle --
-# interfaces.py is engine-level and loads before content).
-
 # (iface, child): (start, end, op_numbers)
 _EVENT_TABLE = {
     # music jukebox rows -- built by CS2 script9290 with cc_setop(1..5)
@@ -1823,93 +1772,6 @@ def build_component_events(extra=None):
     if extra:
         out.update(extra)
     return out
-
-
-# ---------------------------------------------------------------------------
-# Plain varp/varbit toggles  (was: install_auto_handlers)
-# ---------------------------------------------------------------------------
-# The CS2 tracer classified 77 buttons across the gameframe and produced
-# exactly 9 "toggle" handlers. Six of those nine are already claimed by
-# content plugins (settings_plugin, prayer_plugin, combat_tab,
-# settings_tab), so on_if_button_id_if_absent skipped them. The three
-# below are the entire live output of the tracer + generator.
-#
-# (iface, child): (kind, var_id, var_name)   kind: "varp" | "varbit"
-TOGGLES = {
-    components.settings_side_display_dynamic_setting_2: (
-        "varbit", varbits.settings_hd_new_renderer_toggle,
-        "settings_hd_new_renderer_toggle",
-    ),
-    # mobile orb layouts -- never opened by the desktop gameframe, kept
-    # so behaviour matches the old auto system exactly.
-    (897, 32): ("varp", varps.sa_attack, "sa_attack"),
-    (898, 33): ("varp", varps.sa_attack, "sa_attack"),
-}
-
-
-def register_toggles(bus, on_if_button_id_if_absent):
-    """Register TOGGLES on the bus. Returns the number registered."""
-    n = 0
-    for (iface, child), (kind, vid, vname) in TOGGLES.items():
-        n += bool(on_if_button_id_if_absent(
-            bus, iface, child, _make_toggle(kind, vid, vname)))
-    return n
-
-
-def _make_toggle(kind, var_id, var_name):
-    def handler(session, op, sub=-1, **_):
-        pv = session.varps
-        get = pv.get_varbit if kind == "varbit" else pv.get_varp
-        set_ = pv.set_varbit if kind == "varbit" else pv.set_varp
-        new = 0 if get(var_id) else 1
-        set_(var_id, new)
-        logger.info(f"[{session.username}] {var_name} -> {new}")
-    handler.__name__ = f"toggle_{var_name}"
-    return handler
-
-
-# ---------------------------------------------------------------------------
-# Settings dropdowns  (was: install_settings_dropdowns)
-# ---------------------------------------------------------------------------
-# Derived previously from three joined dump sources: the
-# settings_get_dropdown CS2 switch, dump.struct param_1077/param_1091,
-# and the .if3 onload chain. Written down instead. Labels are kept only
-# for logging; the client renders its own from the enum.
-#
-# component: (varp_id, varp_name, [labels])
-DROPDOWNS = {
-    components.settings_side_attack_priority_player_buttons: (
-        varps.option_attackpriority, "option_attackpriority",
-        ["Depends on combat levels", "Always right-click",
-         "Left-click where available", "Hidden", "Right-click for clanmates"],
-    ),
-    components.settings_side_attack_priority_npc_buttons: (
-        varps.option_attackpriority_npc, "option_attackpriority_npc",
-        ["Depends on combat levels", "Always right-click",
-         "Left-click where available", "Hidden"],
-    ),
-}
-
-
-def register_dropdowns(bus, on_if_button_id_if_absent):
-    """Register DROPDOWNS on the bus. Returns the number registered."""
-    n = 0
-    for comp, (vid, vname, labels) in DROPDOWNS.items():
-        n += bool(on_if_button_id_if_absent(
-            bus, comp.iface, comp.child,
-            _make_dropdown(vid, vname, labels)))
-    return n
-
-
-def _make_dropdown(varp_id, varp_name, labels):
-    def handler(session, op, sub=-1, **_):
-        if sub < 1 or sub > len(labels):
-            return
-        val = sub - 1
-        session.varps.set_varp(varp_id, val)
-        logger.info(f"[{session.username}] {varp_name} -> {labels[val]}({val})")
-    handler.__name__ = f"dropdown_{varp_name}"
-    return handler
 
 
 # ---------------------------------------------------------------------------

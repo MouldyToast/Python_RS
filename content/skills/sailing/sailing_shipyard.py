@@ -3,11 +3,11 @@ import logging
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
-    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
+    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_if_script_trigger, on_player_logout,
 )
 from api.player_output.ui_api import (
     run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
-    if_open_main_side_pair, if_open_overlay, if_set_hide, mes,
+    if_open_main_side_pair, if_open_overlay, if_set_events, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
@@ -557,8 +557,6 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     All three open paths (placeholder click, schematics, replace)
     route through here.
     """
-    from api.player_output.interfaces import IfEvent
-
     session._shipyard_pending_build = None
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
     _set_varp(session, VP_CUST_BOAT,
@@ -570,7 +568,6 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
     if_open_main_modal(session, IF_CUSTOMISATION)
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
-    trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
     options = tuple(h.options for h in server.sailing_content.facilities.hotspots_for(boat_type.key))
     if cust_type == 1 and hotspot < len(options):
         end = len(options[hotspot]) - 1
@@ -578,8 +575,7 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, serve
         end = max(len(hs) for hs in options) - 1
     else:
         end = 25
-    _if_setevents(session, *COMP_CUST_FACILITY_CLICKS, 0, end,
-                  IfEvent.Op1, trigger)
+    if_set_events(session, COMP_CUST_FACILITY_CLICKS, 0, end, IfEvent.Op1 | IfEvent.IfScriptTrigger)
 
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
@@ -791,10 +787,7 @@ def _facility_tools_box(session, edit, server):
                           "You need a saw and a hammer in order to build a<br>facility.", reopen)
 
 
-def _handle_facility_build_trigger(session, info, server):
-    """Route revision-243 939:17 Build only for the currently open selection."""
-    if (info["interface_id"], info["component_id"]) != (IF_CUSTOMISATION, 17):
-        return
+def _handle_facility_build_trigger(session, row, server):
     if (not getattr(session, "_shipyard_active", False)
             or IF_CUSTOMISATION not in getattr(session, "open_modal_ifaces", ())
             or getattr(session, "_shipyard_pending_build", None) is not None):
@@ -805,11 +798,6 @@ def _handle_facility_build_trigger(session, info, server):
     if (boat_type is None or not owns_slot(session, boat_slot)
             or session.varps.get_varbit(VB_CUST_BOAT_SLOT) != boat_slot):
         return
-    trigger_args = info.get("trigger_args", [])
-    if not trigger_args:
-        run_client_script(session, CS2_CUSTOMISATION_INIT)
-        return
-    row = trigger_args[0]
     mode = session.varps.get_varbit(VB_CUST_TYPE)
     if mode == 0:
         if not _try_build_part(session, boat_type, boat_slot, row, server):
@@ -2286,12 +2274,11 @@ class SailingShipyardScript(PluginScript):
         on_if_close_id(bus, IF_CUSTOMISATION,
             lambda session, **kw: _handle_customisation_close(session))
 
-        # IF_SCRIPT_TRIGGER — facility build from 939:17
-        from net.protocol import register_interface_handler
-        register_interface_handler(
-            server.packet_registry, "IF_SCRIPT_TRIGGER",
-            lambda session, info, _players: _handle_facility_build_trigger(session, info, server),
-        )
+        def build(session, slot, row, action):
+            if action == 0:
+                _handle_facility_build_trigger(session, row, server)
+
+        on_if_script_trigger(bus, COMP_CUST_FACILITY_CLICKS, 3442404753, build, arguments=2, modal=True)
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         _register_supply_shop(bus, server)

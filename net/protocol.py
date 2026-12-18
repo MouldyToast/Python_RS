@@ -64,6 +64,7 @@ def encode_if_set_events(interface_id: int, component_id: int, start: int, end: 
 
 # Registry-owned inputs are decoded only when their plugin has registered.
 _CORE_INTERFACES = (
+    ("IF_SCRIPT_TRIGGER", interface_codecs.decode_if_script_trigger),
     ("IF_BUTTON", interface_codecs.decode_if_button),
     ("IF_BUTTONX", interface_codecs.decode_if_buttonx),
     ("IF_SUBOP", interface_codecs.decode_if_subop),
@@ -77,7 +78,6 @@ _PLUGIN_INTERFACES = {
     "RESUME_P_NAMEDIALOG": interface_codecs.decode_string_dialog,
     "RESUME_P_STRINGDIALOG": interface_codecs.decode_string_dialog,
     "RESUME_P_OBJDIALOG": interface_codecs.decode_obj_dialog,
-    "IF_SCRIPT_TRIGGER": interface_codecs.decode_if_script_trigger,
 }
 
 

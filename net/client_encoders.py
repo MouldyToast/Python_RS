@@ -208,6 +208,21 @@ def resume_pause_button(uid, slot):
     return ClientProt.RESUME_PAUSEBUTTON, buf.to_bytes()
 
 
+def if_script_trigger(uid, slot, crc, args):
+    buf = JagBuf()
+    buf.p2(0xffff)
+    buf.p2_alt2(slot)
+    buf.p4_alt3(uid)
+    buf.p4_alt2(crc)
+    for value in args:
+        encoded = (value << 1) ^ (value >> 31)
+        while encoded >= 128:
+            buf.p1(128 | (encoded & 127))
+            encoded >>= 7
+        buf.p1(encoded)
+    return ClientProt.IF_SCRIPT_TRIGGER, buf.to_bytes()
+
+
 def if_buttonx(uid, op, slot=-1, item_id=-1):
     payload = struct.pack(">IHHB", uid, slot & 0xFFFF, item_id & 0xFFFF, op)
     return ClientProt.IF_BUTTONX, payload

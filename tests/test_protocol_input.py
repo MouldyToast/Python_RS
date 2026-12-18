@@ -14,6 +14,7 @@ from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.player_queue import delay
+from net import client_encoders
 from net.protocol import encode_inv_full
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -128,15 +129,19 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
             client._outbound.reset_mock()
             client._writer.reset_mock()
 
-    def test_registry_owns_script_trigger_and_obj_selection(self):
-        trigger, obj = Mock(), Mock()
-        register_interface_handler(self.registry, "IF_SCRIPT_TRIGGER", trigger)
+    def test_script_trigger_dispatches_by_component_before_obj_selection(self):
+        obj = Mock()
         register_interface_handler(self.registry, "RESUME_P_OBJDIALOG", obj)
+        packet, payload = client_encoders.if_script_trigger(939 << 16 | 17, -1, 0x12345678, [150, -1])
+        self.assertEqual(packet[0], 52)
+        self.assertEqual(payload, bytes.fromhex("ffff ff7f ab031100 56781234 ac0201"))
         self.send(52, "ffff ff7f ab031100 56781234 ac0201")
-        trigger.assert_called_once_with(self.player, {
-            "interface_id": 939, "component_id": 17, "obj": -1, "sub": -1,
-            "crc": 0x12345678, "payload": bytes.fromhex("ac0201"), "trigger_args": [150, -1],
-        }, {})
+        self.bus.publish.assert_called_once_with("if_script_trigger", 939 << 16 | 17,
+            session=self.player, sub=-1, crc=0x12345678, args=[150, -1])
+        self.bus.reset_mock()
+        for malformed in ("", "ffff ff7f ab031100 56781234 80", "ffff ff7f ab031100 56781234 ffffffff10"):
+            self.send(52, malformed)
+        self.bus.publish.assert_not_called()
         self.send(10, "abcd")
         obj.assert_called_once_with(self.player, 0xabcd, {})
 

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with settings side-panel controls.**
+**Improve the shared gameplay API and engine first. Start with music tab controls.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,26 +23,26 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Settings side-panel controls
+## Active batch · Music tab controls
 
 **First change** · Add a packet regression in [the interface tests](tests/test_protocol_interfaces.py).
-With SettingsPlugin, the UI bus and root 161, open 116 on 161:87 through
-if_open_overlay. IF_BUTTONX 116:66 op 2 sub 0 changes the panel varbit
-9683 from 0 to 1. Only op 1 sub -1 should select Audio. Test the invalid
-op and sub separately, then replace or close 116 and repeat the valid click.
+Start MusicPlugin, mount 239 on 161:89 through if_open_overlay and set
+music_mode to 2. IF_BUTTONX 239:15 op 2 sub 0 changes the mode to 1.
+Reject the wrong op and sub separately. Accept op 1 sub -1 while mounted.
 
-1. Compare [SettingsPlugin.register_settings_side](content/interfaces/settings_plugin.py)
-   with SettingsSideScript, AudioSettingsScript, DisplaySettingsScript,
-   settings_side.if3 and the revision-243 slider listeners. Migrate the
-   raw tab, mute, volume, brightness, display and toggle registrations to
-   shared overlay checks. Use live grants for dynamic controls. Verify
-   116:94 cannot change volume outside 0..21 or after grant revocation.
-2. Preserve mute restoration, saved varps, client-side brightness and
-   native display moves. Test login, welcome replay, frame moves, spyglass
-   close/restore and logout. Trace BrowserWidgetActions and Chromium input
-   on 161 before exposing additional controls. Keep unsupported frame moves
-   separate. Inspect attack-priority grants against their actual listeners
-   before deciding whether any server input is missing.
+1. Compare [MusicPlugin](content/interfaces/music_plugin.py) and
+   [MusicSystem](api/music/music_system.py) with MusicTabScript,
+   MusicPlayer and revision-243 jukebox listeners. Trace area, shuffle,
+   single, skip and track selection through input, playback and ticks.
+   Check saved music_mode against the login write of 2 to varp 18.
+2. Login sends 239:11 grants directly and again via gameframe_flag_packets
+   from refs._EVENT_TABLE. Move the verified row grants to the overlay
+   open handler and remove both old sources. Verify one grant per mount,
+   live row checks, valid track IDs and rejection after revocation.
+3. Test login, welcome replay, native frame moves, replacement, spyglass
+   restore and logout. Check browser routing on root 161 against Chromium
+   and the cache before enabling actions. Keep audio mixing and new
+   playlist features separate.
 
 **Orb follow-up** · CS2 2792 also uses the special orb for Wind Mote
 Release when 9482 selects sailing wind. Verify the charge source, locked-in

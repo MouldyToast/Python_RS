@@ -226,6 +226,11 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
+    async def if_script_trigger(self, uid, slot, crc, args):
+        packet, payload = client_encoders.if_script_trigger(uid, slot, crc, args)
+        self._writer.write(self._outbound.send_raw(packet, payload))
+        await self._writer.drain()
+
     async def if_buttonx(self, uid, op, slot=-1, item_id=-1):
         packet, payload = client_encoders.if_buttonx(uid, op, slot, item_id)
         self._writer.write(self._outbound.send_raw(packet, payload))

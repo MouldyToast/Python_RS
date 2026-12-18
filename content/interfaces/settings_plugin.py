@@ -1,7 +1,7 @@
-"""Settings interface plugin, following TSPS server/plugins/interface/Settings.plugin.js."""
-
 import logging
 import re
+from dataclasses import dataclass
+from functools import partial
 
 from api.config.refs import components, interfaces, varbits, varps
 from api.player_output.interfaces import IfEvent
@@ -13,7 +13,9 @@ from api.player_output.ui_api import (
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
 from engine.game.movement import toggle_run
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_if_open_id, on_modal_button, on_overlay_button, on_player_login
+from api.script.script_dsl import (
+    on_if_close_id, on_if_open_id, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
+)
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -238,10 +240,6 @@ def resolve(session, sub):
     return rows[local_sub]
 
 
-# ---------------------------------------------------------------------------
-# Plugin
-# ---------------------------------------------------------------------------
-
 def open_all_settings(session):
     if current_toplevel(session) in (interfaces.toplevel_osrs_stretch, interfaces.toplevel_osrs_modern):
         # Script 3831 sizes Settings from the host, so use the viewport-sized floater.
@@ -277,6 +275,99 @@ def close_dropdown(session, op, sub=-1, **_):
     select_setting(session, 0)
 
 
+@dataclass(frozen=True)
+class VolumeControl:
+    notches: tuple
+    slider: tuple
+    icon: tuple
+    script: int
+    varp: int
+    saved: int
+    unmute: int
+
+    def volume_varp(self, session):
+        if self.varp == varps.option_areasounds and session.varps.get_varp(varps.areasounds_override):
+            return varps.option_areasounds_override
+        return self.varp
+
+    def set_volume(self, session, volume):
+        if not 0 <= volume <= 100:
+            return
+        target = self.volume_varp(session)
+        current = session.varps.get_varp(target)
+        if volume == 0 and current > 0:
+            session.varps.set_varbit(self.saved, current)
+        session.varps.set_varp(target, volume)
+
+    def select(self, session, slot):
+        self.set_volume(session, min(100, slot * 5))
+
+    def release(self, session, slot, volume):
+        self.set_volume(session, volume)
+
+    def toggle(self, session):
+        current = session.varps.get_varp(self.volume_varp(session))
+        self.set_volume(session, 0 if current else session.varps.get_varbit(self.saved) or self.unmute)
+
+
+AUDIO = {
+    319: VolumeControl(components.settings_side_master_bobble_container, components.settings_side_master_slider_bobble,
+                       components.settings_side_master_icon, 3081216314, varps.option_master_volume,
+                       varbits.option_master_volume_saved, 100),
+    30: VolumeControl(components.settings_side_music_bobble_container, components.settings_side_music_slider_bobble,
+                      components.settings_side_music_icon, 406545006, varps.option_music, varbits.option_music_saved, 20),
+    31: VolumeControl(components.settings_side_sound_bobble_container, components.settings_side_sound_slider_bobble,
+                      components.settings_side_sound_icon, 3225222424, varps.option_sounds, varbits.option_sounds_saved, 45),
+    32: VolumeControl(components.settings_side_areasounds_bobble_container, components.settings_side_areasounds_slider_bobble,
+                      components.settings_side_areasound_icon, 2493361579, varps.option_areasounds,
+                      varbits.option_areasounds_saved, 25),
+}
+
+PRIORITIES = {
+    55: (components.settings_side_attack_priority_player_buttons, varps.option_attackpriority, 5),
+    56: (components.settings_side_attack_priority_npc_buttons, varps.option_attackpriority_npc, 4),
+}
+
+
+def _settings_volume(session, slot, key, volume):
+    control = AUDIO.get(key)
+    entry = resolve(session, slot)
+    if control and entry and entry[0] == key:
+        control.set_volume(session, volume)
+
+
+def _grant_settings(session, send):
+    for control in AUDIO.values():
+        if_set_events(session, control.notches, 0, 21, IfEvent.Op1, send=send)
+        if_set_events(session, control.slider, -1, -1, IfEvent.IfScriptTrigger, send=send)
+    for component, _, count in PRIORITIES.values():
+        if_set_events(session, component, 1, count, IfEvent.Op1, send=send)
+    if_set_events(session, components.settings_side_brightness_bobble_container, 0, 21, IfEvent.Op1, send=send)
+    if_set_events(session, components.settings_side_display_dynamic_setting_1_buttons, 1, 3, IfEvent.Op1, send=send)
+
+
+def _select_panel(panel, session):
+    session.varps.set_varbit(varbits.settings_side_panel_tab, panel)
+
+
+def _select_priority(varp, session, slot):
+    session.varps.set_varp(varp, slot - 1)
+
+
+def _toggle(varbit, session):
+    session.varps.set_varbit(varbit, 0 if session.varps.get_varbit(varbit) else 1)
+
+
+def _display_mode(session, slot):
+    mode = slot - 1
+    move_gameframe(session, GAMEFRAME_BY_MODE[mode], display_mode=mode)
+
+
+def _client_brightness(session, slot):
+    # Revision 243 applies brightness locally.
+    pass
+
+
 class SettingsPlugin(PluginScript):
     def startup(self, bus, server):
         for button in (components.orbs_runbutton, components.orbs_nomap_runbutton, components.settings_side_runmode):
@@ -291,6 +382,16 @@ class SettingsPlugin(PluginScript):
         self.register_all_settings(bus, server)
         self.register_settings_side(bus)
 
+        def settings_login(session, send):
+            session.settings_category = 0
+            session.settings_searching = False
+            session.varps.set_varbit(varbits.chatbox_scrollbarside, 1)
+            session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
+            for control in AUDIO.values():
+                session.varps.set_varp(control.varp, 100 if control.varp == varps.option_master_volume else 50)
+
+        on_player_login(bus, settings_login)
+
     def register_all_settings(self, bus, server):
         dumps = getattr(server, "dumps_loader", None)
         if dumps is None:
@@ -304,13 +405,8 @@ class SettingsPlugin(PluginScript):
                     f"{len(CATEGORY_ROWS)} categories, {keys} toggles + "
                     f"{drops} dropdowns mapped")
 
-        # Manual dropdown entries for keys that settings_set_dropdown
-        # doesn't handle — the live client writes these client-side
-        # without going through the server proc, so build_dropdown_vars
-        # never discovers them.  The server still needs to write the
-        # varbit when the IF_BUTTON click arrives.
-        _MANUAL_DROPDOWNS = {
-            # --- simple varbit writes (dropdown index = value) ---
+        # Client-side dropdowns absent from settings_set_dropdown.
+        manual_dropdowns = {
             1:   ("varbit", varbits.chatbox_scrollbarside),
             81:  ("varbit", varbits.br_custom_fog_colour),
             86:  ("varbit", varbits.side_container_steel),
@@ -320,27 +416,23 @@ class SettingsPlugin(PluginScript):
             165: ("varbit", varbits.agility_helper_highlight_shortcuts),
             207: ("varbit", varbits.runinvert_mode),
             301: ("varbit", varbits.hpbar_hud_boss_percentage_enabled),
-            55:  ("varp",   varps.option_attackpriority),
-            56:  ("varp",   varps.option_attackpriority_npc),
+            **{key: ("varp", varp) for key, (_, varp, _) in PRIORITIES.items()},
             237: ("varbit", varbits.antidrag_key),
             238: ("varbit", varbits.antidrag_disablekey),
         }
-        for _k, _v in _MANUAL_DROPDOWNS.items():
-            DROPDOWN_VARS.setdefault(_k, _v)
+        for key, target in manual_dropdowns.items():
+            DROPDOWN_VARS.setdefault(key, target)
         # enum_4302 reverse: dropdown idx → varbit value
         _ANTIDRAG_REVERSE = {0: 0, 1: 81, 2: 82}
         DROPDOWN_TRANSFORMS[237] = _ANTIDRAG_REVERSE
         DROPDOWN_TRANSFORMS[238] = _ANTIDRAG_REVERSE
         DROPDOWN_TRANSFORMS[340] = {0: 81, 1: 82}
-        logger.info(f"settings_all: {len(_MANUAL_DROPDOWNS)} manual "
+        logger.info(f"settings_all: {len(manual_dropdowns)} manual "
                     f"dropdown entries added "
                     f"({len(DROPDOWN_TRANSFORMS)} with transforms)")
 
-        def settings_login(session, **_):
-            session.settings_category = 0
-            session.settings_searching = False
-            session.varps.set_varbit(varbits.chatbox_scrollbarside, 1)
-        on_player_login(bus, settings_login)
+        on_if_script_trigger(bus, components.settings_settings_clickzone, 3416078959,
+                             _settings_volume, arguments=2, modal=True)
 
         def show_category(session, op, sub=-1, **_):
             if sub not in CATEGORY_ROWS:
@@ -397,14 +489,9 @@ class SettingsPlugin(PluginScript):
                 return
             kind, var_id = var
             if kind == "varbit":
-                cur = session.varps.get_varbit(var_id)
-                session.varps.set_varbit(var_id, 1 - (1 if cur else 0))
+                _toggle(var_id, session)
             else:
-                cur = session.varps.get_varp(var_id)
-                session.varps.set_varp(var_id, 1 - (1 if cur else 0))
-            logger.info(f"[{session.username}] setting {label!r} "
-                        f"(key {key}) → {kind} {var_id} = "
-                        f"{1 - (1 if cur else 0)}")
+                session.varps.set_varp(var_id, 0 if session.varps.get_varp(var_id) else 1)
         on_modal_button(bus, components.settings_settings_clickzone, (IFACE,), click_setting, dynamic=True)
 
         # 134:29 — an option inside an open dropdown panel.
@@ -421,6 +508,8 @@ class SettingsPlugin(PluginScript):
                              f"not an option row (expected 3n+2)")
                 return
             value = (sub - 2) // 3
+            if key in PRIORITIES and value >= PRIORITIES[key][2]:
+                return
             xform = DROPDOWN_TRANSFORMS.get(key)
             if xform is not None:
                 value = xform.get(value, value)
@@ -441,121 +530,23 @@ class SettingsPlugin(PluginScript):
         on_modal_button(bus, components.settings_dropdown_close, (IFACE,), close_dropdown)
 
     def register_settings_side(self, bus):
-        # --- Panel tabs (Controls / Audio / Display) → varbit 9683 ---
-        vb_panel = varbits.settings_side_panel_tab
-        for comp, value in ((components.settings_side_settings_tab, 0),
-                            (components.settings_side_audio_tab, 1),
-                            (components.settings_side_display_tab, 2)):
-            def h(session, op, sub=-1, _v=value, **_):
-                session.varps.set_varbit(vb_panel, _v)
-            h.__name__ = f"settings_panel_{value}"
-            on_if_button_id(bus, *comp, h)
+        on_if_open_id(bus, interfaces.settings_side, _grant_settings)
+        for panel, button in enumerate((components.settings_side_settings_tab, components.settings_side_audio_tab,
+                                        components.settings_side_display_tab)):
+            on_overlay_button(bus, button, partial(_select_panel, panel))
 
-        # --- Volume bobble sliders + mute icons ---
-        # rsmod AudioSettingsScript: slider comsub 0..21 → volume =
-        # min(100, comsub*5); icon click toggles 0 ↔ saved (saved in a
-        # varbit so it survives across mutes). Server echo of the
-        # volume varp is what redraws the slider
-        # (settings_slider_choose_bobble's onvartransmit hook).
-        audio = [
-            # (bobble container, icon, volume varp, saved varbit, log name)
-            (components.settings_side_master_bobble_container,
-             components.settings_side_master_icon,
-             varps.option_master_volume, varbits.option_master_volume_saved,
-             "option_master_volume"),
-            (components.settings_side_music_bobble_container,
-             components.settings_side_music_icon,
-             varps.option_music, varbits.option_music_saved,
-             "option_music"),
-            (components.settings_side_sound_bobble_container,
-             components.settings_side_sound_icon,
-             varps.option_sounds, varbits.option_sounds_saved,
-             "option_sounds"),
-            (components.settings_side_areasounds_bobble_container,
-             components.settings_side_areasound_icon,
-             varps.option_areasounds, varbits.option_areasounds_saved,
-             "option_areasounds"),
-        ]
-
-        def grant_settings(session, send):
-            for bobble, *_ in audio:
-                if_set_events(session, bobble, 0, 21, IfEvent.Op1, send=send)
-            if_set_events(session, components.settings_side_brightness_bobble_container, 0, 21, IfEvent.Op1, send=send)
-            if_set_events(session, components.settings_side_attack_priority_player_buttons, 1, 5, IfEvent.Op1, send=send)
-            if_set_events(session, components.settings_side_attack_priority_npc_buttons, 1, 4, IfEvent.Op1, send=send)
-            if_set_events(session, components.settings_side_display_dynamic_setting_1_buttons, 1, 3, IfEvent.Op1, send=send)
-
-        on_if_open_id(bus, interfaces.settings_side, grant_settings)
-        for bobble, icon, varp, saved, varp_name in audio:
-
-            def slider(session, op, sub=-1, _varp=varp, _saved=saved,
-                       _name=varp_name, **_):
-                if sub < 0:
-                    return
-                volume = min(100, sub * 5)
-                if volume == 0 and _saved is not None:
-                    session.varps.set_varbit(
-                        _saved, session.varps.get_varp(_varp))
-                session.varps.set_varp(_varp, volume)
-                logger.info(f"[{session.username}] {_name} → {volume}")
-            slider.__name__ = f"slider_{varp_name}"
-            on_if_button_id(bus, *bobble, slider)
-
-            def mute(session, op, sub=-1, _varp=varp, _saved=saved,
-                     _name=varp_name, **_):
-                cur = session.varps.get_varp(_varp)
-                if cur > 0:
-                    session.varps.set_varbit(_saved, cur)
-                    session.varps.set_varp(_varp, 0)
-                else:
-                    restored = session.varps.get_varbit(_saved) or 100
-                    session.varps.set_varp(_varp, restored)
-                logger.info(f"[{session.username}] {_name} mute "
-                            f"toggled")
-            mute.__name__ = f"mute_{varp_name}"
-            on_if_button_id(bus, *icon, mute)
-
-        # --- Brightness bobble: fully client-side (settings_set_slider
-        #     key 15 writes deviceoption_brightness in CS2). Events are
-        #     still authorized to mirror the official server; the
-        #     handler is a no-op so the click isn't logged unhandled. ---
-        def brightness_noop(session, op, sub=-1, **_):
-            pass
-        on_if_button_id(bus, *components.settings_side_brightness_bobble_container,
-                        brightness_noop)
-
-        def display_mode(session, op, sub=-1):
-            mode = sub - 1
-            if op == 1 and mode in GAMEFRAME_BY_MODE and getattr(session, "logged_in", True):
-                move_gameframe(session, GAMEFRAME_BY_MODE[mode], display_mode=mode)
-
-        on_if_button_id(bus, *components.settings_side_display_dynamic_setting_1_buttons, display_mode)
-
-        # --- Simple varbit toggles rsmod handles manually (skull
-        #     prevention is server-authoritative there; here a plain
-        #     toggle is fine). ---
-        for comp, vb, vb_name in (
-                (components.settings_side_skull_prevention,
-                 varbits.skull_prevent_enabled, "skull_prevent_enabled"),
-                (components.settings_side_acceptaid,
-                 varbits.option_acceptaid, "option_acceptaid")):
-            def toggle(session, op, sub=-1, _vb=vb, _n=vb_name, **_):
-                cur = session.varps.get_varbit(_vb)
-                session.varps.set_varbit(_vb, 0 if cur else 1)
-                logger.info(f"[{session.username}] {_n} → "
-                            f"{0 if cur else 1}")
-            toggle.__name__ = f"toggle_{vb_name}"
-            on_if_button_id(bus, *comp, toggle)
-
-        def settings_login(session, send, **_):
-            # TSPS setting 51 defaults on. Saved varps are restored after this baseline.
-            session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
-            # Sensible audio defaults so the sliders start non-zero.
-            # The client applies these varps to its actual mixers.
-            for vid, default in ((varps.option_master_volume, 100),
-                                 (varps.option_music, 50),
-                                 (varps.option_sounds, 50),
-                                 (varps.option_areasounds, 50)):
-                session.varps.set_varp(vid, default)
-
-        on_player_login(bus, settings_login)
+        for control in AUDIO.values():
+            on_overlay_button(bus, control.notches, control.select, dynamic=True)
+            on_overlay_button(bus, control.icon, control.toggle)
+            on_if_script_trigger(bus, control.slider, control.script, control.release, arguments=1)
+        for button, varp, _ in PRIORITIES.values():
+            on_overlay_button(bus, button, partial(_select_priority, varp), dynamic=True)
+        for button, varbit in (
+            (components.settings_side_skull_prevention, varbits.skull_prevent_enabled),
+            (components.settings_side_acceptaid, varbits.option_acceptaid),
+            (components.settings_side_display_dynamic_setting_2, varbits.settings_hd_new_renderer_toggle),
+            (components.settings_side_zoom_toggle, varbits.camera_zoom_mouse_disabled),
+        ):
+            on_overlay_button(bus, button, partial(_toggle, varbit))
+        on_overlay_button(bus, components.settings_side_brightness_bobble_container, _client_brightness, dynamic=True)
+        on_overlay_button(bus, components.settings_side_display_dynamic_setting_1_buttons, _display_mode, dynamic=True)

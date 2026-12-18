@@ -47,6 +47,160 @@ FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
 MUSIC = bytes.fromhex("00 00 00 00 00 80 0b 00 ef 00 ff 0f 1f 00 00 00")
 
 
+class SettingsSidePackets(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.dumps_loader = self.loader
+        SettingsPlugin().startup(self.bus, self.server)
+        player = self.player
+        player.logged_in = True
+        player.ui.bus = self.bus
+        player.ui.set_top_level(161)
+        ui_api.if_open_overlay(player, 116, (161, 87))
+        self.output.clear()
+
+    def test_panel_tabs_require_a_mounted_static_action(self):
+        player = self.player
+        for op, slot in ((2, -1), (1, 0), (2, 0)):
+            with self.subTest(op=op, slot=slot):
+                player.varps.set_varbit(9683, 0)
+                self.button((116, 66), op, slot)
+                self.assertEqual(player.varps.get_varbit(9683), 0)
+        for child, tab in ((66, 1), (67, 2), (58, 0)):
+            self.button((116, child), 1)
+            self.assertEqual(player.varps.get_varbit(9683), tab)
+        ui_api.if_open_overlay(player, 320, (161, 87))
+        self.button((116, 66), 1)
+        self.assertEqual(player.varps.get_varbit(9683), 0)
+
+    def test_volume_requires_live_notch_grant(self):
+        player = self.player
+        self.button((116, 94), 1, 7)
+        self.assertEqual(player.varps.get_varp(3796), 35)
+        player.ui.set_events(116, 94, 8, 8, 0)
+        for op, slot in ((1, -1), (1, 22), (2, 4), (1, 8)):
+            with self.subTest(op=op, slot=slot):
+                self.button((116, 94), op, slot)
+                self.assertEqual(player.varps.get_varp(3796), 35)
+        self.button((116, 94), 1, 0)
+        self.button((116, 94), 1, 0)
+        self.button((116, 96), 1)
+        self.assertEqual(player.varps.get_varp(3796), 35)
+
+    def test_slider_releases_require_exact_script_arguments_and_live_grants(self):
+        player = self.player
+        for child, crc, varp in ((95, 3081216314, 3796), (109, 406545006, 168),
+                                 (123, 3225222424, 169), (137, 2493361579, 872)):
+            with self.subTest(child=child):
+                uid = 116 << 16 | child
+                self.packet(client_encoders.if_script_trigger(uid, -1, crc, [67]))
+                self.assertEqual(player.varps.get_varp(varp), 67)
+                for args in ([], [-1], [101], [0, 1]):
+                    self.packet(client_encoders.if_script_trigger(uid, -1, crc, args))
+                self.packet(client_encoders.if_script_trigger(uid, 0, crc, [35]))
+                self.packet(client_encoders.if_script_trigger(uid, -1, crc + 1, [30]))
+                player.ui.set_events(116, child, -1, -1, 0)
+                self.packet(client_encoders.if_script_trigger(uid, -1, crc, [25]))
+                self.assertEqual(player.varps.get_varp(varp), 67)
+
+    def test_area_volume_respects_temporary_override(self):
+        varps = self.player.varps
+        varps.set_varp(872, 49)
+        varps.set_varp(5588, 1)
+        self.packet(client_encoders.if_script_trigger(116 << 16 | 137, -1, 2493361579, [72]))
+        self.assertEqual(varps.get_varp(5589), 72)
+        self.button((116, 138), 1)
+        self.assertEqual(varps.get_varp(5589), 0)
+        self.button((116, 138), 1)
+        self.assertEqual(varps.get_varp(5589), 72)
+        self.assertEqual(varps.get_varp(872), 49)
+
+    def test_all_settings_slider_must_match_the_current_row(self):
+        player = self.player
+        player.settings_searching = False
+        self.button((116, 32), 1)
+        self.button((134, 24), 1, 1)
+        uid = 134 << 16 | 20
+        self.packet(client_encoders.if_script_trigger(uid, 1, 3416078959, [319, 71]))
+        self.assertEqual(player.varps.get_varp(3796), 71)
+        self.packet(client_encoders.if_script_trigger(uid, 2, 3416078959, [319, 35]))
+        ui_api.if_close_modals(player, self.bus)
+        self.packet(client_encoders.if_script_trigger(uid, 1, 3416078959, [319, 10]))
+        self.assertEqual(player.varps.get_varp(3796), 71)
+
+    def test_muted_volume_survives_json_and_login(self):
+        player = self.player
+        repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        player.varps.set_varp(3796, 100)
+        session = SimpleNamespace(player=player, _login_varp_baseline=dict(player.varps.varps))
+        self.packet(client_encoders.if_script_trigger(116 << 16 | 95, -1, 3081216314, [63]))
+        self.button((116, 96), 1)
+        self.assertTrue(AccountSavingService(repository).save(session))
+        player.varps.reset()
+        player.varps.set_varp(3796, 100)
+        CharacterApplier().apply_varps(player, repository.load(player.username))
+        self.assertEqual(player.varps.get_varp(3796), 0)
+        self.button((116, 96), 1)
+        self.assertEqual(player.varps.get_varp(3796), 63)
+
+    def test_login_welcome_display_spyglass_and_logout(self):
+        player = self.player
+        player._gameframe = GameframeLoader()
+        player.packet_writer.byte_offset = 0
+        player.stats = init_stats()
+        player.hp = 10
+        player.combat = CombatState()
+        send_login_packets(player, self.bus)
+        self.assertTrue(player.ui.has_event(116, 95, -1, IfEvent.IfScriptTrigger))
+        player.ui.set_top_level(welcome_screen.ROOT)
+        player.browser_welcome_root = 161
+        self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+        for slot, frame in ((1, 548), (3, 164), (2, 161)):
+            self.button((116, 40), 1, slot)
+            self.assertEqual(ui_api.current_toplevel(player), frame)
+            spy._close_cutscene_tabs(player)
+            volume = player.varps.get_varp(3796)
+            self.button((116, 96), 1)
+            self.assertEqual(player.varps.get_varp(3796), volume)
+            spy._reopen_all_tabs(player)
+            self.button((116, 94), 1, slot)
+            self.assertEqual(player.varps.get_varp(3796), slot * 5)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(player)
+        self.packet(client_encoders.if_script_trigger(116 << 16 | 95, -1, 3081216314, [77]))
+        self.button((116, 96), 1)
+        self.assertEqual(player.varps.get_varp(3796), 10)
+
+    def test_static_toggles_ignore_other_operations_and_slots(self):
+        for child, bit in ((43, 6357), (5, 13131), (29, 4180)):
+            self.button((116, child), 2)
+            self.button((116, child), 1, 0)
+            self.assertEqual(self.player.varps.get_varbit(bit), 0)
+            self.button((116, child), 1)
+            self.assertEqual(self.player.varps.get_varbit(bit), 1)
+
+    def test_all_settings_uses_the_same_priority_limits(self):
+        self.player.settings_searching = False
+        self.button((116, 32), 1)
+        self.button((134, 24), 1, 3)
+        for row, varp, count in ((3, 1107, 5), (4, 1306, 4)):
+            with self.subTest(row=row):
+                self.button((134, 20), 1, row)
+                self.button((134, 29), 1, count * 3 + 2)
+                self.assertEqual(self.player.varps.get_varp(varp), 0)
+                self.button((134, 29), 1, (count - 1) * 3 + 2)
+                self.assertEqual(self.player.varps.get_varp(varp), count - 1)
+
+    def test_priority_rows_use_one_based_live_grants(self):
+        for child, varp, last in ((38, 1107, 5), (39, 1306, 4)):
+            with self.subTest(child=child):
+                self.button((116, child), 1, last)
+                self.assertEqual(self.player.varps.get_varp(varp), last - 1)
+                self.player.ui.set_events(116, child, 1, 1, 0)
+                for op, slot in ((1, 0), (1, last + 1), (1, 1), (2, 2)):
+                    self.button((116, child), op, slot)
+                    self.assertEqual(self.player.varps.get_varp(varp), last - 1)
+
+
 class OrbPackets(BankPacketTestCase):
     def setUp(self):
         super().setUp()
@@ -127,7 +281,7 @@ class OrbPackets(BankPacketTestCase):
         player = self.player
         player.worn = self.worn
         self.worn[5] = (34719, 1)
-        for group, child in ((160, 36), (895, 34)):
+        for group, child in ((160, 36), (895, 34), (897, 32), (898, 33)):
             with self.subTest(group=group):
                 self.worn[3] = (1215, 1)
                 orb = group, child
@@ -467,6 +621,30 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client_encoders.resume_pause_button(boat, 4),
                          (ClientProt.RESUME_PAUSEBUTTON, bytes.fromhex("0500a6038400")))
         self.assertEqual(interface_codecs.decode_pause_button(bytes.fromhex("0500a6038400")), (934, 5, 4))
+
+    async def test_browser_settings_grants_and_native_only_layout(self):
+        game = SimpleNamespace(bus=EventBus(), dumps_loader=loaded_dumps())
+        SettingsPlugin().startup(game.bus, game)
+        ui = BrowserWidgetActions()
+        ui.record("if_open_sub", interface_codecs.open_sub(116, 161, 87, 1))
+        ui.record("if_set_events_v2", interface_codecs.set_events(116, 40, 1, 3, IfEvent.Op1))
+        uid = 116 << 16 | 95
+        trigger = dict(type="if_script_trigger", uid=uid, slot=-1, itemId=-1, crc=3081216314, args=[57])
+        native = SimpleNamespace(if_script_trigger=AsyncMock(), if_buttonx=AsyncMock())
+
+        async def stream():
+            yield json.dumps(trigger)
+            ui.record("if_set_events_v2", interface_codecs.set_events(116, 95, -1, -1, IfEvent.IfScriptTrigger))
+            for invalid in (dict(slot=0), dict(args=[True]), dict(itemId=1), dict(crc=-1)):
+                yield json.dumps(trigger | invalid)
+            yield json.dumps(trigger)
+            yield json.dumps(dict(type="widget_action", uid=116 << 16 | 40, op=1, slot=3))
+            ui.record("if_open_sub", interface_codecs.open_sub(320, 161, 87, 1))
+            yield json.dumps(trigger)
+
+        await relay_input(stream(), native, self.session, game, ui)
+        native.if_script_trigger.assert_awaited_once_with(uid, -1, 3081216314, [57])
+        native.if_buttonx.assert_not_awaited()
 
     async def test_all_settings_button_mounts_native_modal_and_applies_a_setting(self):
         from api.config.refs import varbits

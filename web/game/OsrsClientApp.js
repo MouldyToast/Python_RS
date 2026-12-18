@@ -3,7 +3,7 @@ import { DEVICE_OPTION_AFK_MINUTES } from "./settings/allSettingsClient.js";
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
-import { sendCloseModal, sendResumeNameDialog, sendResumePauseButton } from "../network/serverConnection/outgoing/widgets.js";
+import { sendCloseModal, sendIfTriggerOpLocal, sendResumeNameDialog, sendResumePauseButton } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
 import { pickRendererType } from "./GameRenderers.js";
 import { GameContainer } from "./GameContainer.js";
@@ -260,6 +260,7 @@ osrsClient.bindFullscreen();
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
 osrsClient.closeModal = () => sendCloseModal(connection);
+osrsClient.sendIfTriggerOpLocal = (...args) => sendIfTriggerOpLocal(connection, ...args);
 osrsClient.sendResumeNameDialog = name => sendResumeNameDialog(connection, name);
 osrsClient.sendResumePauseButton = (uid, slot) => sendResumePauseButton(connection, uid, slot);
 osrsClient.requestLogout = () => sendLogout(connection);

@@ -11,7 +11,7 @@ SAILING_INTERFACES = frozenset(
 )
 
 ACTION_INTERFACES = SAILING_INTERFACES | {
-    interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
+    interfaces.settings_side, interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
     interfaces.prayerbook, interfaces.quickprayer, interfaces.account_summary,
 }
 
@@ -25,7 +25,6 @@ OVERLAY_OPS = {
     components.orbs_nomap_xp_drops: (1, 2),
     components.orbs_runbutton: (1,),
     components.orbs_nomap_runbutton: (1,),
-    components.settings_side_runmode: (1,),
     components.orbs_worldmap: (2,),
     components.orbs_nomap_worldmap: (2,),
     components.worldmap_close: (1,),
@@ -66,11 +65,22 @@ class BrowserWidgetActions(InterfaceState):
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
         if (group, child) in (components.xpdrops_setup_cancel, components.xpdrops_setup_save):
             return slot == -1 and op == 1 and self.contains_modal(group) and bus.contains("if_button", uid)
-        if group in (interfaces.prayerbook, interfaces.quickprayer, interfaces.side_journal, interfaces.account_summary):
+        if group in (interfaces.settings_side, interfaces.prayerbook, interfaces.quickprayer,
+                     interfaces.side_journal, interfaces.account_summary):
             if op != 1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
                 return False
+            if (group, child) in (components.settings_side_display_dynamic_setting_1_buttons,
+                                  components.settings_side_display_dynamic_setting_2):
+                return False
             if (group, child) in (components.prayerbook_filtermenu, components.quickprayer_buttons,
-                                  components.account_summary_sidepanel_summary_click_layer):
+                                  components.account_summary_sidepanel_summary_click_layer,
+                                  components.settings_side_attack_priority_player_buttons,
+                                  components.settings_side_attack_priority_npc_buttons,
+                                  components.settings_side_brightness_bobble_container,
+                                  components.settings_side_master_bobble_container,
+                                  components.settings_side_music_bobble_container,
+                                  components.settings_side_sound_bobble_container,
+                                  components.settings_side_areasounds_bobble_container):
                 return slot >= 0 and self.has_event(group, child, slot, IfEvent.Op1)
             return slot == -1
         if group == interfaces.magic_spellbook or (group, child) == components.combat_interface_switch_button:
@@ -79,8 +89,6 @@ class BrowserWidgetActions(InterfaceState):
             if bus.contains("spellbook_destination", uid):
                 return bus.publish_claimable("spellbook_destination", uid, session=session, op=op)
             return op == 1
-        if (group, child) in (components.settings_side_settings_open, components.settings_side_houseoptions):
-            return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
         if group not in ACTION_INTERFACES or not self.is_open(group):
             return False
         mask = self.events.get(group, {}).get((uid, slot))
@@ -96,6 +104,15 @@ class BrowserWidgetActions(InterfaceState):
         if mask is None:
             return slot == -1 and op == 1
         return bool(mask & (IfEvent.Op1 << (op - 1)))
+
+    def allows_trigger(self, uid, slot, bus):
+        if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):
+            return False
+        group, child = unpack_combined(uid)
+        mounted = (group == interfaces.settings_side and self.contains_overlay(group)
+                   or group == interfaces.all_settings and self.contains_modal(group))
+        return (mounted and self.has_event(group, child, slot, IfEvent.IfScriptTrigger)
+                and bus.contains("if_script_trigger", uid))
 
     def allows_resume(self, uid, slot):
         if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):

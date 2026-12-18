@@ -177,6 +177,33 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(await page.locator("#status").text_content(), "")
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
+    async def verify_settings_side(self, page, session):
+        async def click(child, read, expected):
+            await page.mouse.click(*await self.widget_point(page, 116, child))
+            async with asyncio.timeout(10):
+                while read() != expected:
+                    await asyncio.sleep(0.05)
+
+        def panel():
+            return session.varps.get_varbit(9683)
+
+        def volume():
+            return session.varps.get_varp(3796)
+
+        await click(66, panel, 1)
+        previous = volume()
+        x, y = await self.widget_point(page, 116, 94)
+        await page.mouse.click(x + (27 if previous > 90 else -27), y)
+        async with asyncio.timeout(10):
+            while volume() == previous:
+                await asyncio.sleep(0.05)
+        selected = volume()
+        self.assertTrue(0 < selected < 100)
+        await click(96, volume, 0)
+        await click(96, volume, selected)
+        await click(67, panel, 2)
+        await click(58, panel, 0)
+
     async def verify_side_frame(self, page, session):
         from api.player_output.interfaces import IF_MODAL
         from net import interface_output, interface_codecs
@@ -237,6 +264,8 @@ class WelcomeLoginTests(unittest.TestCase):
         for index, point in enumerate(points):
             await page.mouse.click(*point)
             await assert_selected(index)
+            if index == 11:
+                await self.verify_settings_side(page, session)
             if index == 2:
                 for control, group in (
                     ((629, 18), 259), ((629, 2), 712), ((712, 3, 3), 399),

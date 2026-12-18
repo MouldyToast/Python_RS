@@ -206,7 +206,7 @@ class CaptainsLogTests(BankPacketTestCase):
         self.server.dumps_loader = self.loader
         SettingsPlugin().startup(self.bus, self.server)
         for group, child, _ in self.player._gameframe.overlays:
-            self.player.ui.open_overlay(group, 161, child)
+            ui_api.if_open_overlay(self.player, group, (161, child))
         self.button((149, 0), 4, 0, 31986)
         self.button((116, 40), 1, 1)
         self.assertEqual(self.player.ui.top_level, 548)

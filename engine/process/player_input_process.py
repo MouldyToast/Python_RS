@@ -174,6 +174,13 @@ class PlayerInputProcess:
             self._handle_if_button(
                 session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'], obj=info['obj'],
             )
+        elif name == "IF_SCRIPT_TRIGGER":
+            if info is None or info["obj"] != -1:
+                return
+            packed = info["interface_id"] << 16 | info["component_id"]
+            if self.bus.publish("if_script_trigger", packed, session=session, sub=info["sub"],
+                                crc=info["crc"], args=info["args"]):
+                _flush_varps(session)
         elif name == "IF_SUBOP":
             packed = (info["interface_id"] << 16) | info["component_id"]
             if 0 <= info["subop"] < 20 and self.bus.publish(

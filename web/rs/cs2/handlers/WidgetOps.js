@@ -430,6 +430,7 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_TRIGGEROP, (ctx, intOp) => {
         ctx.queueTriggerOp(getTargetWidget(ctx, intOp), ctx.popInt());
     });
+    handlers.set(Opcodes.IF_TRIGGEROPLOCAL, ctx => ctx.forwardIfTriggerOpLocal());
     handlers.set(Opcodes.IF_TRIGGEROP, ctx => {
         const [uid, slot, op] = ctx.takeInts(3);
         const parent = ctx.widgetManager.getWidgetByUid(uid);

@@ -37,7 +37,7 @@ from content.skills.construction.construction_defs import (
     VARBIT_BUILDING_MODE, VARBIT_DOORS_OPTION, VARBIT_TELE_INSIDE,
 )
 
-from api.script.script_dsl import on_if_button_id
+from api.script.script_dsl import on_if_button_id, on_overlay_button
 from content.generic.locs.doors import on_door_op1
 
 logger = logging.getLogger("rsprox.construction")
@@ -362,7 +362,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         bus.subscribe_unbound("map_build_complete", self._on_map_built)
         bus.subscribe_unbound("session_login", self._on_session_login)
 
-        on_if_button_id(bus, *refs.components.settings_side_houseoptions, self._open_house_options)
+        on_overlay_button(bus, refs.components.settings_side_houseoptions, self._open_house_options)
         for child in (5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22):
             on_if_button_id(bus, IF_HOUSE_OPTIONS, child, partial(self._house_option, child=child))
 
@@ -555,9 +555,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         session.varps.set_varbit(VARBIT_DOORS_OPTION, house.doors_option)
         session.varps.set_varbit(VARBIT_TELE_INSIDE, int(not house.tele_inside))
 
-    def _open_house_options(self, session, op=1, sub=-1):
-        if op != 1 or sub != -1 or not session.ui.contains_overlay(refs.interfaces.settings_side):
-            return
+    def _open_house_options(self, session):
         if_open_side(session, IF_HOUSE_OPTIONS)
         house = getattr(session, "poh_house", None)
         if_set_text(session, COMPONENT_ROOM_COUNT, f"Number of rooms: {len(house.rooms) if house else 0}")

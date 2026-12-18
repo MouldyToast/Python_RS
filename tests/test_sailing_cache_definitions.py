@@ -574,7 +574,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         backpack = get_inv(session, INV_INVENTORY)
         for slot, entry in enumerate(((960, 4), (4819, 16), (2349, 6), (954, 1))):
             backpack[slot] = entry
-        trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [8434, 0]}
+
         with (
             patch.object(shipyard, "_facility_build_close"),
             patch.object(shipyard, "_flush_varps"),
@@ -590,7 +590,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.sailing.boat_scene.send_we_zone_block") as zones,
             patch("api.sailing.boat_scene.toggle_facility_collision") as collision,
         ):
-            shipyard._handle_facility_build_trigger(session, trigger, server)
+            shipyard._handle_facility_build_trigger(session, 8434, server)
             queue.call_args.args[2](session)
             self.assertTrue(backpack.is_empty())
             self.assertEqual(values[hotspot_varbit(2, 0)], 8)
@@ -1016,7 +1016,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         backpack = get_inv(session, INV_INVENTORY)
         for index, entry in enumerate(mast.materials):
             backpack[index] = entry
-        trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [8301, 0]}
+
         with (
             patch.object(shipyard, "mes"),
             patch.object(shipyard, "run_client_script"),
@@ -1029,12 +1029,12 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.skills.skill_xp.stat_advance") as xp,
             patch("api.sailing.boat_scene.send_we_zone_block") as zone,
         ):
-            shipyard._handle_facility_build_trigger(session, trigger, server)
+            shipyard._handle_facility_build_trigger(session, 8301, server)
             self.assertEqual(backpack[0], mast.materials[0])
             queue.assert_not_called()
 
             session.stats[STAT_SAILING] = [36, xp_for_level(36)*100]
-            shipyard._handle_facility_build_trigger(session, trigger, server)
+            shipyard._handle_facility_build_trigger(session, 8301, server)
             self.assertEqual(values[boat_slot_varbit(2, _SLOT_SAIL)], 2)
             self.assertEqual(values[boat_slot_varbit(1, _SLOT_SAIL)], 1)
             self.assertTrue(backpack.is_empty())
@@ -1049,7 +1049,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertTrue(session.ui.contains_overlay(937))
             session.open_modal_ifaces = [939]
             values[shipyard.VB_CUST_BOAT_SLOT] = 2
-            shipyard._handle_facility_build_trigger(session, trigger, server)
+            shipyard._handle_facility_build_trigger(session, 8301, server)
             xp.assert_called_once()
 
         for type_id, boat_type in enumerate((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE)):
@@ -1344,16 +1344,16 @@ class SailingPackedCacheTests(unittest.TestCase):
                 values[shipyard.VB_CUST_BOAT_SLOT] = 2
                 queue.reset_mock()
                 zone.reset_mock()
-                trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}
+
                 if part == "hull" and tier == 1:
                     allocate.side_effect = RuntimeError("Instance working area exhausted")
-                    shipyard._handle_facility_build_trigger(session, trigger, server)
+                    shipyard._handle_facility_build_trigger(session, option.row_id, server)
                     self.assertEqual(backpack[0], option.materials[0])
                     self.assertNotIn(boat_slot_varbit(2, offset), values)
                     self.assertIs(session._shipyard_region, old)
                     xp.assert_not_called()
                     allocate.side_effect = None
-                shipyard._handle_facility_build_trigger(session, trigger, server)
+                shipyard._handle_facility_build_trigger(session, option.row_id, server)
                 self.assertTrue(backpack.is_empty())
                 self.assertEqual(values[boat_slot_varbit(2, offset)], tier)
                 self.assertNotIn(boat_slot_varbit(1, offset), values)
@@ -1419,7 +1419,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             session.open_modal_ifaces = [939]
             values[shipyard.VB_CUST_BOAT_SLOT] = 2
             shipyard._handle_facility_build_trigger(
-                session, {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}, server,
+                session, option.row_id, server,
             )
 
         with (

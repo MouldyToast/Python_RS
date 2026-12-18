@@ -15,7 +15,8 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.db_repository import DbRepository
 from api.instances.instance_region import InstanceRegion
 from api.player.player import Player
-from api.player_output.interfaces import InterfaceState
+from api.player_output.interfaces import IfEvent, InterfaceState
+from engine.events.event_bus import EventBus
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
 from api.sailing.facility_definitions import load_sailing_facility_definitions, load_sailing_schematics
@@ -95,8 +96,20 @@ class PackedBuildLifecycle(unittest.TestCase):
             self.pack[index] = entry
 
     def submit(self, row):
-        yard._handle_facility_build_trigger(self.session, {
-            "interface_id": 939, "component_id": 17, "trigger_args": [row, 0]}, self.server)
+        yard._handle_facility_build_trigger(self.session, row, self.server)
+
+    def test_only_granted_build_action_reaches_shipyard(self):
+        bus = EventBus()
+        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
+            yard.SailingShipyardScript().startup(bus, self.server)
+        player = self.session
+        player.logged_in = True
+        player.ui.set_events(939, 17, 0, 4, IfEvent.IfScriptTrigger)
+        with patch.object(yard, "_handle_facility_build_trigger") as build:
+            for slot, action in ((0, 1), (5, 0), (0, 0)):
+                bus.publish("if_script_trigger", 939 << 16 | 17, session=player,
+                            sub=slot, crc=3442404753, args=[8434, action])
+            build.assert_called_once_with(player, 8434, self.server)
 
     def test_all_28_gates_match_actual_compiled_9078_switch(self):
         data = read_group_files(self.cache, 12, ArchiveIndex.parse(self.cache, 12), 9078)[0]

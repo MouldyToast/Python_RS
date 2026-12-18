@@ -593,6 +593,7 @@ export class OsrsClient {
             getChatHistory: () => this.chatHistory,
             isKeyHeld: key => key === 81 ? this.worldRenderer?.inputManager?.isShiftDown() :
                 key === 82 && !!this.widgetKeyControlDown,
+            onIfTriggerOpLocal: (...args) => this.sendIfTriggerOpLocal?.(...args),
             triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
             triggerWidgetResize: (widget, depth) => this.enqueueWidgetWork(() => {
                 if (widgetManager.getWidgetByUid(widget.uid) === widget) {
