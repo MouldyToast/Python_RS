@@ -9,7 +9,7 @@ from api.config import refs
 from api.grand_exchange.ge_price_manager import get_guide_price
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from api.inv_plugin import inv_add_or_drop
+from api.inv_plugin.inventory_api import inv_add_or_drop
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
 from api.player.worn.equipment_checks import held_item

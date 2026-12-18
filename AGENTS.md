@@ -33,10 +33,13 @@ using ordinary Python functions, classes and data structures.
 - Trace an existing content action from discovery through real input, the
   tick, output and cleanup. Identify the pain for its author and the old
   code that the change will remove. Check indirect callers and tests.
-- Default to zero new production files. Consolidate existing code first.
-  Justify each new file with a distinct responsibility, a live caller and
-  the reason the existing owner cannot serve it cleanly. Obtain explicit
-  user approval before introducing a new top-level package or subsystem.
+- Prefer an existing module when it owns the responsibility. Avoid file
+  count targets. When a distinct responsibility has live callers and no
+  suitable owner, create a clearly named module in the existing package
+  and explain its purpose. Keep gameplay and API implementations out of
+  `__init__.py`. Leave package initialisers empty unless package setup
+  is required. Obtain explicit user approval before introducing a new
+  top-level package or subsystem.
 - Keep automatic discovery and narrow dependencies. Avoid speculative
   infrastructure, pass-through wrappers, new global state, manual registration
   and broad server access. Give each responsibility one production owner.

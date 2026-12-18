@@ -4,7 +4,7 @@ from functools import partial
 
 from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
-from api.inv_plugin import inv_grant
+from api.inv_plugin.inventory_api import inv_grant
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES, WORN_FORMS
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim

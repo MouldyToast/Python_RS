@@ -35,7 +35,7 @@ Check the paired pack action on 451:2 and preserve Contents and Examine.
 
 1. Compare OpenRune’s InvConsumeAndAdd.kt, InvConsumeAndAddTest.kt and
    SkillingProducts.kt with [inventory operations](engine/game/inv.py),
-   [the player API](api/inv_plugin/) and actual callers. Reuse Inv.copy,
+   [the player API](api/inv_plugin/inventory_api.py) and actual callers. Reuse Inv.copy,
    Inv.apply and the strict add path. Stage costs and all outputs together.
    Honour specific slots, repeated inputs, stack limits and metadata.
 2. Migrate both set operations. Verify a stacked note with three free slots
@@ -145,8 +145,8 @@ separate and preserve the server's completed-quest defaults.
 
 ## Delivery and handover
 
-- Follow AGENTS.md. Refactor in place, default to zero new production
-  files, migrate all callers and remove obsolete paths. Preserve standalone
+- Follow AGENTS.md. Refactor in place, use clearly named owners,
+  migrate all callers and remove obsolete paths. Preserve standalone
   operation, revision 243, cache 2796, JSON saves and both clients.
 - Review the combined diff. Run one final regression pass for the batch
   following [AGENTS.md](AGENTS.md#verification-and-delivery). Group affected

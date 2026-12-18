@@ -5,7 +5,7 @@ __all__ = ["HunterPlugin"]
 import logging
 import random
 
-from api.inv_plugin import inv_add_or_drop
+from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,

@@ -11,7 +11,7 @@ from api.account.saver.account_saving_service import AccountSavingService
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.spec.effect import Poison
 from api.combat.combat import CombatSystem
-from api.inv_plugin import inv_add_or_drop, inv_grant
+from api.inv_plugin.inventory_api import inv_add_or_drop, inv_grant
 from api.obj_charges.obj_charges import ObjChargeManager
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
