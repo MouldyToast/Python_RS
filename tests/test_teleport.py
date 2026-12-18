@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.character_applier import CharacterApplier
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.config.refs import varbits
@@ -12,7 +13,7 @@ from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_CONSTRUCTION, STAT_MAGIC, init_stats, xp_for_level
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
-from content.items.skillcapes import SkillcapePlugin
+from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
 from content.skills.construction.rooms import portal_nexus
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
@@ -46,8 +47,9 @@ class TeleportTests(unittest.TestCase):
         self.bus = EventBus()
         self.ground = GroundObjRegistry()
         self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
+        combat = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16), 3: (387, 18)})
         server = SimpleNamespace(bus=self.bus, tick=100, packet_registry=PacketHandlerRegistry(),
-                                 persistence_registry=Mock(), combat_system=Mock(inv_comp=(149, 0), worn_slot_comps={3: (387, 19)}))
+                                 persistence_registry=Mock(), combat_system=combat)
         server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), server, None, None, None)
         dialogs.register_dialog_packets(server)
         PluginScan("api.inv_plugin").start(self.bus, server)
@@ -69,6 +71,7 @@ class TeleportTests(unittest.TestCase):
         player.stats = init_stats()
         get_inv(player, INV_WORN)
         player.ui = InterfaceState()
+        player.ui.open_overlay(387, 161, 80)
         player.varps = PlayerVarps(self.store)
         player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
         return player
@@ -156,7 +159,7 @@ class TeleportTests(unittest.TestCase):
         self.send(player, client_encoders.if_buttonx(149 << 16, 3, 3, 1323))
         self.assertIsNone(inv[3])
         self.assertEqual(player.worn[3], (1323, 1))
-        remove = client_encoders.if_buttonx(387 << 16 | 19, 1)
+        remove = client_encoders.if_buttonx(387 << 16 | 18, 1)
         delay(player, 1)
         player.packet_writer.reset_mock()
         self.send(player, remove)
@@ -174,19 +177,50 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual(len(self.ground.find_at(player.cur_x, player.cur_z)), 1)
         self.assertEqual(player.combat.action_delay, 105)
 
+    def test_max_cape_equipment_swap_removal_and_saved_forms(self):
+        player = self.player()
+        inv = _get_inv(player)
+        inv[2:4] = [(13280, 1), (9789, 1)]
+        self.send(player, client_encoders.if_buttonx(149 << 16, 2, 2, 13280))
+        self.assertIsNone(inv[2])
+        self.assertEqual(player.worn[1], (13342, 1))
+        self.assertTrue(is_wearing_cape(player, "smithing"))
+        self.send(player, client_encoders.if_buttonx(149 << 16, 3, 3, 9789))
+        self.assertEqual(inv[3], (13280, 1))
+        self.assertEqual(player.worn[1], (9789, 1))
+        self.assertFalse(is_wearing_cape(player, "smithing"))
+        for obj in (13280, 13342):
+            with self.subTest(saved=obj):
+                player = self.player()
+                row = {"slot": 1, "obj": obj, "count": 1, "meta": {"test": 42}}
+                CharacterApplier().apply(player, {"invs": [{"type": INV_WORN, "objs": [row]}]})
+                self.assertEqual(player.worn[1], (13342, 1))
+                self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
+                self.assertIsNone(player.worn[1])
+                self.assertEqual(_get_inv(player)[0], (13280, 1))
+                self.assertEqual(_get_inv(player)[0].meta, {"test": 42})
+
     def test_cape_portal_submenus_use_their_own_one_based_rows_without_a_house(self):
         portals = (
             (2954, 3224), (2894, 3465), (3340, 3004), (1744, 3517), (1422, 2965),
             (2670, 3632), (2758, 3178), (2544, 3095), (3239, 6076),
         )
-        for cape, op, first in ((9789, 4, 2), (9790, 4, 2), (13280, 3, 11)):
+        for cape, op, first, worn in (
+            (9789, 4, 2, False), (9790, 4, 2, False), (13280, 3, 11, False),
+            (9789, 3, 2, True), (9790, 3, 2, True), (13342, 6, 2, True),
+        ):
             for row, (x, z) in enumerate(portals, first):
-                with self.subTest(cape=cape, row=row):
+                with self.subTest(cape=cape, row=row, worn=worn):
                     player = self.player()
-                    if cape != 13280:
+                    if cape in (9789, 9790):
                         player.stats[STAT_CONSTRUCTION] = [98, xp_for_level(99) * 100]
-                    _get_inv(player)[2] = (cape, 1)
-                    click = client_encoders.if_subop(149 << 16, op, 2, cape, row)
+                    if worn:
+                        container, slot = player.worn, 1
+                        click = client_encoders.if_subop(387 << 16 | 16, op, 65535, 65535, row)
+                    else:
+                        container, slot = _get_inv(player), 2
+                        click = client_encoders.if_subop(149 << 16, op, slot, cape, row)
+                    container[slot] = (cape, 1)
                     self.send(player, click)
                     self.assertEqual(player.combat.action_delay, 105)
                     self.assertIsNone(getattr(player, "pending_choice_input", None))
@@ -196,9 +230,72 @@ class TeleportTests(unittest.TestCase):
                     process_queues(player)
                     self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x, z, 0))
                     self.assertIsNone(getattr(player, "poh_house", None))
-                    self.assertEqual(_get_inv(player)[2], (cape, 1))
+                    self.assertEqual(container[slot], (cape, 1))
                     self.send(player, click)
                     self.assertFalse(is_delayed(player))
+
+    def test_cape_search_requires_space_for_both_rewards(self):
+        for cape, click in (
+            (13280, client_encoders.if_subop(149 << 16, 6, 0, 13280, 1)),
+            (9783, client_encoders.if_buttonx(149 << 16, 4, 0, 9783)),
+        ):
+            with self.subTest(cape=cape):
+                player = self.player()
+                inv = _get_inv(player)
+                inv[0] = (cape, 1)
+                inv[1:27] = [(385, 1)] * 26
+                before = inv[:]
+                self.send(player, click)
+                self.assertEqual(inv[:], before)
+                self.assertIn(b"free inventory space", player.packet_writer.send_raw.call_args.args[1])
+                inv[26] = None
+                self.send(player, click)
+                self.assertEqual(inv[26:], [(9174, 1), (9419, 1)])
+
+    def test_held_spellbook_choices_and_worn_portals_do_not_share_operations(self):
+        player = self.player()
+        inv = _get_inv(player)
+        inv[0:2] = [(13280, 1), (9762, 1)]
+        player.worn[1] = (9789, 1)
+        self.send(player, client_encoders.if_subop(149 << 16, 4, 0, 13280, 3))
+        self.assertEqual(player.varps.get_varbit(varbits.spellbook), 2)
+        self.send(player, client_encoders.if_buttonx(149 << 16, 4, 1, 9762))
+        self.choose(player, 3)
+        self.assertEqual(player.varps.get_varbit(varbits.spellbook), 3)
+        self.send(player, client_encoders.if_subop(387 << 16 | 16, 3, -1, 13280, 2))
+        self.assertEqual(player.varps.get_varbit(varbits.spellbook), 3)
+        self.assertEqual(player.combat.action_delay, 0)
+
+    def test_worn_submenu_requires_a_live_slot_and_unblocked_player(self):
+        for reason in ("unmounted", "wrong slot", "wrong child", "stale", "empty", "wrong op",
+                       "modal", "boosted", "delayed", "invalid row", "close replacement"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                player.worn[1] = None if reason == "empty" else (9789, 1)
+                _get_inv(player)[1] = (9789, 1)
+                player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(98 if reason == "boosted" else 99) * 100]
+                if reason == "unmounted":
+                    player.ui.close_overlay(387)
+                if reason == "modal":
+                    player.ui.open_modal(12, 161, 16)
+                if reason == "delayed":
+                    delay(player, 1)
+                if reason == "close replacement":
+                    def replace(session):
+                        session.worn[1] = (9790, 1)
+                    self.bus.subscribe_unbound("dialog_close", replace)
+                click = client_encoders.if_subop(
+                    387 << 16 | (18 if reason == "wrong slot" else 16),
+                    6 if reason == "wrong op" else 3, 1 if reason == "wrong child" else -1,
+                    9790 if reason == "stale" else -1, 11 if reason == "invalid row" else 2)
+                self.send(player, click)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertIsNone(player.player_info_state.pending_seq)
+                self.assertEqual(player.ui.contains_modal(12), reason == "modal")
+                if reason in ("empty", "stale", "close replacement", "modal", "delayed"):
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args, encode_inv_full(INV_WORN, player.worn)[:2])
+                if reason == "boosted":
+                    self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
 
     def test_cape_portals_reject_invalid_rows_wrong_ops_and_boosted_construction(self):
         for cape, op, row in ((9789, 4, 11), (9790, 3, 2), (13280, 3, 20), (13280, 4, 11)):
@@ -227,13 +324,18 @@ class TeleportTests(unittest.TestCase):
             with self.subTest(cape=cape):
                 self.check_cape_eligibility(cape, click, destination)
 
-    def check_cape_eligibility(self, cape, click, destination):
+        for cape, op in ((9789, 3), (13342, 6)):
+            with self.subTest(worn=cape):
+                click = client_encoders.if_subop(387 << 16 | 16, op, -1, cape, 2)
+                self.check_cape_eligibility(cape, click, (2954, 3224), worn=True)
+
+    def check_cape_eligibility(self, cape, click, destination, worn=False):
         for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "replaced", "success"):
             with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
                 player = self.player()
                 origin = player.cur_x, player.cur_z
-                inv = _get_inv(player)
-                inv[2] = (cape, 1)
+                inv, slot = (player.worn, 1) if worn else (_get_inv(player), 2)
+                inv[slot] = (cape, 1)
                 player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
                 check = Mock(return_value="Blocked" if reason == "initial" else None)
                 teleport.register_teleport_validator(check)
@@ -258,10 +360,10 @@ class TeleportTests(unittest.TestCase):
                     elif reason == "logout":
                         PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
                     elif reason == "moved":
-                        inv[3], inv[2] = inv[2], None
+                        inv[3], inv[slot] = inv[slot], None
                     elif reason == "replaced":
-                        inv[2] = None
-                        inv[2] = (cape, 1)
+                        inv[slot] = None
+                        inv[slot] = (cape, 1)
                     player.packet_writer.reset_mock()
                     process_queues(player)
                     self.assertFalse(is_delayed(player))

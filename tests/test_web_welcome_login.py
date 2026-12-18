@@ -143,19 +143,19 @@ class WelcomeLoginTests(unittest.TestCase):
                 finally:
                     await server.stop()
 
-    async def verify_logout(self, page, server, session, trace):
-        async def point(group, child):
-            handle = await page.wait_for_function("""([group, child]) => {
-                const overlay = window.testWidgetsOverlay();
-                const rect = overlay?.hitRects.find(hit => hit.widget.uid === ((group << 16) | child));
-                if (!rect) return;
-                const {left, top} = overlay.canvas.getBoundingClientRect();
-                return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
-            }""", arg=[group, child])
-            return await handle.json_value()
+    async def widget_point(self, page, group, child):
+        handle = await page.wait_for_function("""([group, child]) => {
+            const overlay = window.testWidgetsOverlay();
+            const rect = overlay?.hitRects.find(hit => hit.widget.uid === ((group << 16) | child));
+            if (!rect) return;
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
+        }""", arg=[group, child])
+        return await handle.json_value()
 
-        await page.mouse.click(*(await point(161, 46)))
-        logout = await point(182, 8)
+    async def verify_logout(self, page, server, session, trace):
+        await page.mouse.click(*(await self.widget_point(page, 161, 46)))
+        logout = await self.widget_point(page, 182, 8)
         session.combat.last_combat = server.game.tick
         await page.mouse.click(*logout)
         await page.wait_for_function("""() => window.testWidgetsOverlay().client.chatHistory.getMessagesOfType(0)
@@ -463,24 +463,8 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertIn({"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"},
                       trace["widgetPackets"])
 
-        await page.mouse.click(*points["13280"], button="right")
-        parent = await page.evaluate("""() => {
-            const menu = window.testWidgetsOverlay().menu;
-            const row = menu.entries.findIndex(entry => entry.option === "Features");
-            return [menu.x + menu.width / 2, menu.y + 19 + row * 15 + 6];
-        }""")
-        await page.mouse.move(*parent)
-        submenu = await page.wait_for_function("""() => {
-            const menu = window.testWidgetsOverlay().menu;
-            const sub = menu?.submenu;
-            if (!sub) return;
-            const row = sub.entries.findIndex(entry => entry.option === "Search");
-            if (row < 0) return;
-            return {flipped: sub.x < menu.x, point: [sub.x + sub.width / 2, sub.y + 19 + row * 15 + 6]};
-        }""", timeout=5000)
-        result = await submenu.json_value()
-        self.assertTrue(result["flipped"])
-        await page.mouse.click(*result["point"])
+        flipped = await self.click_submenu(page, points["13280"], "Features", "Search")
+        self.assertTrue(flipped)
         for _ in range(30):
             if any(item and item[0] == 9174 for item in session.debug_inv):
                 break
@@ -658,6 +642,42 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(session.debug_inv[5], (8008, 2))
         self.assertLessEqual(max(abs(session.cur_x - 3221), abs(session.cur_z - 3218)), 1)
         self.assertEqual(session.cur_level, 0)
+
+        await page.mouse.click(*points["13280"])
+        async with asyncio.timeout(10):
+            while session.worn[1] != (13342, 1):
+                await asyncio.sleep(0.1)
+        await page.mouse.click(*await self.widget_point(page, 161, 63))
+        cape = await self.widget_point(page, 387, 16)
+        await self.click_submenu(page, cape, "POH Portals", "Rimmington")
+        async with asyncio.timeout(10):
+            while (session.cur_x, session.cur_z) != (2954, 3224):
+                await asyncio.sleep(0.1)
+        self.assertIn({"type": "widget_action", "uid": 387 << 16 | 16, "op": 6,
+                       "slot": -1, "subOpId": 2}, trace["widgetPackets"])
+        await page.mouse.click(*cape)
+        async with asyncio.timeout(10):
+            while session.worn[1] is not None:
+                await asyncio.sleep(0.1)
+        self.assertIn((13280, 1), session.debug_inv)
+
+    async def click_submenu(self, page, point, parent, option):
+        await page.mouse.click(*point, button="right")
+        entry = await page.wait_for_function("""parent => {
+            const menu = window.testWidgetsOverlay().menu;
+            const row = menu?.entries.findIndex(entry => entry.option === parent);
+            if (row >= 0) return [menu.x + menu.width / 2, menu.y + 25 + row * 15];
+        }""", arg=parent, timeout=5000)
+        await page.mouse.move(*await entry.json_value())
+        submenu = await page.wait_for_function("""option => {
+            const menu = window.testWidgetsOverlay().menu;
+            const sub = menu?.submenu;
+            const row = sub?.entries.findIndex(entry => entry.option === option);
+            if (row >= 0) return {flipped: sub.x < menu.x, point: [sub.x + sub.width / 2, sub.y + 25 + row * 15]};
+        }""", arg=option, timeout=5000)
+        result = await submenu.json_value()
+        await page.mouse.click(*result["point"])
+        return result["flipped"]
 
     async def wait_for_scenery(self, page, expression, args, timeout):
         async with asyncio.timeout(timeout):

@@ -214,7 +214,7 @@ def if_buttonx(uid, op, slot=-1, item_id=-1):
 
 
 def if_subop(uid, op, slot, item_id, sub_op_id):
-    payload = struct.pack(">IHHBB", uid, slot, item_id, op, sub_op_id - 1)
+    payload = struct.pack(">IHHBB", uid, slot & 0xFFFF, item_id & 0xFFFF, op, sub_op_id - 1)
     return ClientProt.IF_SUBOP, payload
 
 

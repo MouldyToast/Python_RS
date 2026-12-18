@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from api.bank import bank_item_forms, bank_storage
 from api.bank.bank_storage import MAX_STACK_SIZE
 from api.config import refs
-from engine.game.inv import INV_BANK, INV_INVENTORY, Inv, _get_inv, get_inv, inv_add
+from api.player.worn.equipment_checks import held_item
+from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, Inv, _get_inv, get_inv, inv_add
 from engine.game.item import item_meta
 
 # Shared bank settings, used by both transaction checks and interface toggles.
@@ -52,23 +53,16 @@ def slot_locked(session, inv, slot):
 
 
 def deposit_one(session, server, from_inv, slot):
-    """Move one slot of an arbitrary container into the bank.
-
-    deposit() reads the backpack by name and caps by the backpack's
-    total of that obj, neither of which suits a worn slot.  This is
-    deposit_all's inner body for a single slot, so it goes through
-    bank_storage.bank_place and lands in the selected tab like everything else.
-
-    Return (whether moved, optional failure message).
-    """
     entry = from_inv[slot] if 0 <= slot < from_inv.size else None
     if entry is None:
         return False, None
+    if from_inv.inv_id == INV_WORN:
+        entry = held_item(entry)
     obj_id, count = entry
     banked_id = bank_item_forms.uncert(server, obj_id)
     bank = get_inv(session, INV_BANK)
-    target = bank_storage.bank_place(session, server, bank, banked_id,
-                         bank_storage.bank_capacity(session), separate=bool(item_meta(entry)))
+    target = bank_storage.bank_place(session, server, bank, banked_id, bank_storage.bank_capacity(session),
+                                     separate=bool(item_meta(entry)))
     if target is None:
         return False, "You don't have enough space in your bank account."
     existing = bank[target]
@@ -157,58 +151,15 @@ def deposit(session, server, slot, count):
 
 
 def deposit_all(session, server, from_inv):
-    """Every occupied slot of `from_inv` into the bank.
-    [rsmod BankInvScript.depositInventory]
-
-    Moves each slot's exact contents rather than looping deposit(),
-    whose count is capped by the source TOTAL of that obj — correct
-    for a single click, but it would rescan the container per slot
-    here and imply the per-slot counts matter.  rsmod uses a
-    whole-container invMoveInv for the same reason.
-
-    Stops at the first item that won't fit, leaving the rest in place.
-    Return (whether anything moved, optional failure message).
-    """
-    bank = get_inv(session, INV_BANK)
-    if from_inv.is_empty():
-        return False, "You have nothing to deposit."
-
-    capacity = bank_storage.bank_capacity(session)
     moved_any = False
-    no_space = False
-
-    # "the bank's standard Deposit options will avoid depositing items
-    # from the locked slots" — [clientscript,bank_side_locks_init].
-    # Every bulk-deposit entry point routes through here, the deposit
-    # box included, so the rule lands once.
-    if all(from_inv[s] is None or slot_locked(session, from_inv, s)
-           for s in range(from_inv.size)):
-        return False, "You have nothing to deposit."
-
-    for slot in range(from_inv.size):
-        entry = from_inv[slot]
-        if entry is None:
+    for slot, entry in enumerate(from_inv):
+        if entry is None or slot_locked(session, from_inv, slot):
             continue
-        if slot_locked(session, from_inv, slot):
-            continue
-        obj_id, count = entry
-        banked_id = bank_item_forms.uncert(server, obj_id)
-        target = bank_storage.bank_place(session, server, bank, banked_id, capacity,
-                             separate=bool(item_meta(entry)))
-        if target is None:
-            no_space = True
-            break
-        existing = bank[target]
-        have = existing[1] if existing is not None else 0
-        if have + count > MAX_STACK_SIZE:
-            no_space = True
-            break
-        bank[target] = entry if item_meta(entry) else (banked_id, have + count)
-        from_inv[slot] = None
-        moved_any = True
-
-    error = "You don't have enough space in your bank account." if no_space else None
-    return moved_any, error
+        moved, error = deposit_one(session, server, from_inv, slot)
+        if error:
+            return moved_any, "You don't have enough space in your bank account."
+        moved_any = moved_any or moved
+    return (True, None) if moved_any else (False, "You have nothing to deposit.")
 
 
 def withdraw(session, server, slot, count, placehold=False):

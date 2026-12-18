@@ -7,7 +7,6 @@ from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
-from api.config.refs import components
 from api.player_output.output import _flush_varps
 from engine.events.event_bus import EventBus
 logger = logging.getLogger("rsprox.input")
@@ -167,10 +166,10 @@ class PlayerInputProcess:
                 session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'], obj=info['obj'],
             )
         elif name == "IF_SUBOP":
-            if (info["interface_id"], info["component_id"]) == components.inventory_items and 0 <= info["subop"] < 20:
-                self.bus.publish("if_buttonx", (info["interface_id"] << 16) | info["component_id"],
-                                 session=session, op=info["op"], sub=info["sub"], obj=info["obj"],
-                                 subop=info["subop"] + 1)
+            packed = (info["interface_id"] << 16) | info["component_id"]
+            if 0 <= info["subop"] < 20 and self.bus.publish(
+                    "if_subop", packed, session=session, op=info["op"], sub=info["sub"],
+                    obj=info["obj"], subop=info["subop"] + 1):
                 _flush_varps(session)
         elif name in ("IF_BUTTOND", "IF_BUTTONT"):
             event = "if_drag" if name == "IF_BUTTOND" else "if_button_t"

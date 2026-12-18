@@ -33,8 +33,7 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 from api.config.refs import components
 from api.player.worn.equipment_checks import (
-    is_virtus_mask, is_virtus_robe_bottom,
-    is_virtus_robe_top,
+    held_item, is_virtus_mask, is_virtus_robe_bottom, is_virtus_robe_top, worn_item,
 )
 from api.player_output.output import _flush_varps, _msg, _send
 from engine.game.inv import INV_INVENTORY, inv_send
@@ -60,9 +59,27 @@ def inventory_blocked(session):
             or session.combat.dying_ticks >= 0)
 
 
-def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
+def _dispatch_item_subop(bus, session, container, slot, op, subop):
     from api.player_output.ui_api import clear_interaction, has_modal, if_close
-    from engine.events.event_bus import EventBus
+
+    item = container[slot]
+    event = f"worn_subop{op}" if container.inv_id == INV_WORN else f"held_subop{op}"
+    if not bus.contains(event, item[0]):
+        return
+    if inventory_blocked(session) or has_modal(session):
+        inv_send(session, container, force_full=True)
+        return
+    if_close(session, bus, from_overlay=True)
+    if inventory_blocked(session) or container[slot] is not item:
+        inv_send(session, container, force_full=True)
+        return
+    clear_interaction(session)
+    bus.publish(event, item[0], session=session, container=container, slot=slot,
+                obj_id=item[0], op=op, subop=subop)
+
+
+def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
+    from api.player_output.ui_api import clear_interaction, if_close
 
     inv = _inv(session)
     held_op = BUTTON_OP_TO_HELD_OP.get(op)
@@ -78,23 +95,14 @@ def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
         _msg(session, ctx.equipment.examine(obj))
         return
 
-    bus = ctx.server.bus
     if subop is not None:
-        key = EventBus.compose_key(obj, held_op)
-        if not bus.contains("if_subop", key):
-            return
-        if inventory_blocked(session) or has_modal(session):
-            inv_send(session, inv, force_full=True)
-            return
-
-    if_close(session, bus, from_overlay=True)
+        _dispatch_item_subop(ctx.server.bus, session, inv, sub, held_op, subop)
+        return
+    if_close(session, ctx.server.bus, from_overlay=True)
     if inventory_blocked(session) or inv[sub] is not item:
         inv_send(session, inv, force_full=True)
         return
     clear_interaction(session)
-    if subop is not None:
-        bus.publish("if_subop", key, session=session, obj=obj, op=held_op, subop=subop, sub=sub)
-        return
     _dispatch_held_op(ctx, session, sub, item, held_op)
 
 
@@ -153,17 +161,17 @@ def equip_from_inv(ctx, session, inv_slot):
 
     inv[inv_slot] = None
     displaced = session.worn[wp1]
-    session.worn[wp1] = obj
+    session.worn[wp1] = worn_item(obj)
     if displaced is not None:
         from engine.game.inv import _stackable_ids
         if (displaced[0] == obj_id
                 and obj_id in _stackable_ids(ctx.server)):
             session.worn[wp1] = (obj_id, displaced[1] + count)
         else:
-            inv[inv_slot] = displaced
+            inv[inv_slot] = held_item(displaced)
     first_extra_into_slot = not primary_occupied
     for wp in extra:
-        item = session.worn[wp]
+        item = held_item(session.worn[wp])
         session.worn[wp] = None
         if first_extra_into_slot:
             inv[inv_slot] = item
@@ -177,19 +185,28 @@ def equip_from_inv(ctx, session, inv_slot):
     after_equipment_change(ctx, session)
 
 
-def handle_worn_click(ctx, session, wearpos, op):
-    item = session.worn[wearpos] if 0 <= wearpos < len(session.worn) else None
-    if item is None:
-        inv_send(session, session.worn, force_full=True)
+def handle_worn_click(ctx, session, wearpos, op, *, from_overlay=False, obj=-1, subop=None):
+    from api.player_output.ui_api import if_close
+
+    worn = session.worn
+    item = worn[wearpos] if 0 <= wearpos < len(worn) else None
+    if item is None or obj not in (-1, item[0]):
+        inv_send(session, worn, force_full=True)
+        return
+    bus = ctx.server.bus
+    if subop is not None:
+        if 2 <= op <= 9:
+            _dispatch_item_subop(bus, session, worn, wearpos, op, subop)
         return
     if op == BUTTON_OP_EXAMINE:
         _msg(session, ctx.equipment.examine(item[0]))
         return
-    if inventory_blocked(session):
-        inv_send(session, session.worn, force_full=True)
+    if from_overlay:
+        if_close(session, bus, from_overlay=True)
+    if inventory_blocked(session) or worn[wearpos] is not item:
+        inv_send(session, worn, force_full=True)
         return
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
+    if bus.publish(
             f"worn_op{op}", item[0],
             session=session, wearpos=wearpos, obj_id=item[0], op=op):
         return
@@ -223,6 +240,7 @@ def unequip(ctx, session, wearpos):
     item = session.worn[wearpos]
     if item is None:
         return
+    item = held_item(item)
     obj_id, count = item
     inv = _inv(session)
     from engine.game.inv import _stackable_ids

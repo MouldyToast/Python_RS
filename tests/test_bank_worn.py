@@ -102,6 +102,17 @@ class BankWornTests(BankEquipmentFixture):
         self.assertEqual(self.output, [game_message("A razor sharp shortsword.")])
         self.assertEqual(self.changes, [])
 
+    def test_single_and_bulk_deposits_store_the_held_max_cape(self):
+        self.open()
+        for component, op in (((12, 69), 2), (BULK, 1)):
+            with self.subTest(component=component):
+                self.worn[1] = item_stack(13342, 1, {"test": 42})
+                self.click(component, op)
+                self.assertIsNone(self.worn[1])
+                self.assertEqual(self.bank[0], (13280, 1))
+                self.assertEqual(self.bank[0].meta, {"test": 42})
+                self.bank.clear()
+
     def test_single_worn_deposit_preserves_metadata_and_ignores_backpack_lock(self):
         charged = item_stack(SWORD[0], 1, {"charges": 17})
         self.worn[3] = charged

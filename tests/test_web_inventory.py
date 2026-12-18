@@ -89,7 +89,7 @@ class InventoryInputTests(TestCase):
     def test_native_inventory_subop_checks_the_slot_and_modal_before_dispatch(self):
         self.inv[0] = (13280, 1)
         handler = Mock()
-        self.bus.subscribe("if_subop", EventBus.compose_key(13280, 4), handler)
+        self.bus.subscribe("held_subop4", 13280, handler)
         packet = client_encoders.if_subop(149 << 16, 6, 0, 13280, 4)
         self.player.open_modal_ifaces = [12, 15]
         self.send(packet)
@@ -97,7 +97,7 @@ class InventoryInputTests(TestCase):
         handler.assert_not_called()
         self.player.open_modal_ifaces = []
         self.send(packet)
-        handler.assert_called_once_with(session=self.player, obj=13280, op=4, subop=4, sub=0)
+        handler.assert_called_once_with(session=self.player, container=self.inv, obj_id=13280, op=4, subop=4, slot=0)
         self.inv[0] = (995, 1)
         self.assertEqual(self.send(packet), [encode_inv_full(93, self.inv)[:2]])
         self.assertEqual(handler.call_count, 1)

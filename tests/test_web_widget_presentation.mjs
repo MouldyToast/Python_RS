@@ -9,7 +9,44 @@ import { InputManager } from "../web/game/InputManager.js";
 import { INVENTORY_GROUP_ID, MOUSEOVER_COMPONENT, OsrsClient } from "../web/game/OsrsClient.js";
 import { WidgetInputController } from "../web/game/widgets/WidgetInputController.js";
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
+import { registerWidgetOps } from "../web/rs/cs2/handlers/WidgetOps.js";
+import { widgetEntriesToSimple } from "../web/ui/menu/MenuBridge.js";
+import { deriveMenuEntriesForWidget } from "../web/widgets/menu/utils.js";
 import { minMenuSnapshot } from "../web/rs/cs2/minimenu.js";
+
+test("static and dynamic widget submenus keep sparse row numbers and clear with their actions", () => {
+    const handlers = new Map();
+    registerWidgetOps(handlers);
+    const uid = (387 << 16) | 16;
+    const worn = {uid, actions: ["Remove", "Boost", "Teleport"]};
+    const held = {actions: ["Wear", "Teleports"]};
+    const manager = {
+        getWidgetByUid: id => id === uid ? worn : undefined,
+        getWidgetFlags: () => 0, getWidgetOpMask: () => 7, invalidateWidgetRender() {},
+    };
+    function run(code, text, ...ints) {
+        handlers.get(code)({
+            widgetManager: manager, activeWidget: held, popInt: () => ints.pop(),
+            takeInts: n => ints.splice(-n), popString: () => text,
+        }, 0);
+        assert.deepEqual(ints, []);
+    }
+    run(1311, "Guild", 2, 1);
+    run(2311, "Home", 3, 1, uid);
+    run(2311, "Rimmington", 3, 2, uid);
+    run(2311, "Prifddinas", 3, 10, uid);
+    run(2311, "", 3, 1, uid);
+    run(2311, "Missing", 3, 2, uid + 1);
+    const entries = widgetEntriesToSimple(deriveMenuEntriesForWidget(manager, worn));
+    assert.deepEqual(entries[2].subEntries.map(e => [e.option, e.op, e.opSubIndex]),
+        [["Rimmington", 3, 2], ["Prifddinas", 3, 10]]);
+    run(2307, "", uid);
+    assert.deepEqual(worn.actions, []);
+    assert.equal(worn.submenuActions, null);
+    assert.equal(held.submenuActions[1][0], "Guild");
+    run(1307, "");
+    assert.equal(held.submenuActions, null);
+});
 
 test("a hidden run orb catches up once with the latest energy and resets on logout", async () => {
     const client = new OsrsClient();

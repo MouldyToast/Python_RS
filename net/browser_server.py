@@ -1069,6 +1069,17 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                 if type(item_id) is int and -1 <= item_id < 65535:
                     await native.if_buttonx(uid, op, slot, item_id)
                 continue
+            if uid >> 16 == interfaces.wornitems:
+                item_id = message.get("itemId", -1)
+                if (slot != -1 or type(item_id) is not int or not -1 <= item_id < 65535
+                        or not session.ui.contains_overlay(interfaces.wornitems)
+                        or not game.bus.contains("if_subop" if sub_op_id else "if_buttonx", uid)):
+                    continue
+                if sub_op_id and 2 <= op <= 9:
+                    await native.if_subop(uid, op, slot, item_id, sub_op_id)
+                elif not sub_op_id and op in (1, 10):
+                    await native.if_buttonx(uid, op, slot, item_id)
+                continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")
                 # Native input validates the item in packet order, including after a queued swap.

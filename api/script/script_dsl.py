@@ -53,9 +53,9 @@ __all__ = [
     # Obj (ground item) ops
     "on_op_obj", "on_op_obj_generic",
     # Held (inventory item) ops
-    "on_op_held", "on_op_held_named",
+    "on_op_held", "on_op_held_named", "on_op_held_subop",
     # Worn item ops
-    "on_op_worn",
+    "on_op_worn", "on_op_worn_subop",
     # Interface events
     "on_if_button", "on_if_button_id",
     "on_if_open", "on_if_close",
@@ -330,27 +330,12 @@ def on_op_obj_generic(bus, op, op_text, handler):
     bus.subscribe(f"obj_op{op}_text", hash(op_text.lower()), handler)
 
 
-# ───────────────────────────────────────────────────────────────
-# Held (inventory item) ops (HeldScriptEventExtensions.kt)
-# ───────────────────────────────────────────────────────────────
-
-def on_if_subop(bus, obj_id, op, handler):
-    """Register a handler for IF_SUBOP (item submenu clicks).
-
-    handler(session, obj, op, subop, sub, **kw) is called when the
-    player clicks a submenu entry on an item with the matching
-    (obj_id, op).  ``subop`` is the 1-based submenu index from
-    the item's isubop definition in dump.obj.
-    """
-    from engine.events.event_bus import EventBus
-    bus.subscribe("if_subop", EventBus.compose_key(obj_id, op),
-                  handler)
-
-
 def on_op_held(bus, op, obj_id, handler):
-    """Inventory item op for a specific item type.
-    OpenRune: onOpHeld1(type: ItemServerType, action)"""
     bus.subscribe(f"held_op{op}", obj_id, handler)
+
+
+def on_op_held_subop(bus, op, obj_id, handler):
+    bus.subscribe(f"held_subop{op}", obj_id, handler)
 
 
 def on_op_held_named(bus, op, obj_sym, handler):
@@ -360,14 +345,12 @@ def on_op_held_named(bus, op, obj_sym, handler):
     bus.subscribe(f"held_op{op}", _resolver.obj(obj_sym), handler)
 
 
-# ───────────────────────────────────────────────────────────────
-# Worn item ops (WornObjScriptEventExtensions.kt)
-# ───────────────────────────────────────────────────────────────
-
 def on_op_worn(bus, op, obj_id, handler):
-    """Equipment slot item op for a specific item type.
-    OpenRune: onOpWorn1(type: String, action)"""
     bus.subscribe(f"worn_op{op}", obj_id, handler)
+
+
+def on_op_worn_subop(bus, op, obj_id, handler):
+    bus.subscribe(f"worn_subop{op}", obj_id, handler)
 
 
 # ───────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the worn Construction cape submenu on equipment 387:16.**
+**Start with Guild Teleports on the worn Max cape at 387:16.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,43 +23,43 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Worn cape portal options
+## Active batch · Max cape guild and skilling destinations
 
-**First change** · Restore static widget submenus in the browser. Equip
-9789 with inventory button 3, open equipment via 161:63 and right-click
-387:16. Only Remove and Boost appear. Listener 545 reaches CS2 7777
-instruction 35 and stops on unsupported opcode 2311. Check enum 2775,
-`wear_updateslot` (546), `wear_set_wear_ops_for_op` (7777) and
-`wear_op_text` (7778). Compare TSPS main's `IF_SETOPSUBMENU` with
-[WidgetOps](web/rs/cs2/handlers/WidgetOps.js) and
-[Opcodes](web/rs/cs2/Opcodes.js). Share the existing 1311 row handling.
-Verify clearing, sparse rows, one-based choices, inventory regressions
-and an actual click. Keep client work separate from server refactoring.
+**First change** · Equip Max cape 13280 with inventory button 2, then
+select Guild Teleports → Crafting Guild on 13342 in back slot 1.
+In [TeleportTests](tests/test_teleport.py), send
+`client_encoders.if_subop(387 << 16 | 16, 4, -1, -1, 1)`.
+The player stays at the origin with no action delay. The submenu reaches
+the equipment handler but [SkillcapePlugin](content/items/skillcapes.py)
+has no worn op 4 binding. Bind with `on_op_worn_subop` and use the
+existing container-aware cape teleport. Check the same destination
+through held 149:0 button 3 row 3 and worn direct button 3. The
+[browser relay](net/browser_server.py) only forwards ordinary worn
+Remove and Examine. For direct actions, check the registered worn op
+and the actual item before forwarding. Preserve the mounted interface,
+slot and stale-item checks.
 
-**Server input** · [Browser forwarding](net/browser_server.py) and
-[PlayerInputProcess](engine/process/player_input_process.py) accept
-item submenus only for 149:0. Reproduce a worn Rimmington click with
-`client_encoders.if_subop(387 << 16 | 16, 3, 65535, 65535, 2)` in
-[TeleportTests](tests/test_teleport.py) with back slot 1 mapped to
-387:16. Check the live client fields, including absent item and slot
-sentinels. The native encoder currently packs both as unsigned shorts.
+Compare the pin's `SkillcapeTeleportTable.maxCape`,
+`SkillcapeTeleportScript.teleport` and `ItemTeleportCaster.cast` with
+revision 243 objects 13280 and 13342 and CS2 7777–7778. Worn op 4 rows
+1–5 are Crafting, Farming, Fishing, Hunter and Warriors' Guild. Worn
+op 5 rows 1–4 are Otto's Grotto, the two chinchompa areas and The
+Pandemonium. Python's held rows 1–7 already have destinations, several
+with different coordinates from the pin. Preserve those landings while
+sharing the mapping. Verify the missing held rows 8–9 against the pin,
+cache collision and any access rules before enabling them. Leave Boat
+and Last Boat separate. Cover real clicks, rejected rows, cooldown,
+replacement before landing, death, logout and the named portal rows.
+Keep unrelated Max spellbook and feature submenus separate.
 
-Trace OpenRune `WornOpScript.opWornSubOp` and
-`SkillcapeTeleportScript.teleport`. Bind through the existing
-[WornOpScript](api/inv_plugin/worn_op_script.py) and
-[SkillcapePlugin](content/items/skillcapes.py). Reuse the named portals
-and standard teleport. Check the mounted interface, actual worn slot,
-stale item, modal and delay guards, replacement before arrival, death,
-logout, house exit and ordinary removal. Construction 9789 and 9790
-use op 3, rows 2–10. Worn Max 13342 uses op 6, rows 2–10. Verify the
-equip and unequip paths first. Equipping 13280 currently retains its
-held ID, which lacks 13342's worn options. Preserve JSON and perks.
-
-**Personal Home** · Held Construction button 6 (Tele to POH) returns
-"Nothing interesting happens." Construction Home row 1 and Max Home
-row 10 do nothing even with a saved house. The pin only lists named
-portals. Verify preference and access rules before enabling Home.
-Keep entry and exit with
+**Personal Home remains unresolved.** Held Construction button 6
+(Tele to POH) returns "Nothing interesting happens." Held Construction
+Home row 1, held Max row 10 and both worn portal menus' row 1 do
+nothing with an owned house. Also check worn Construction button 4
+and Max button 2. The pin lists named portals only. CS2 1077 and
+1079 control preference 4744, and 14670 controls building mode.
+Verify whether those preferences and the same access checks apply to
+each cape option before enabling Home. Keep entry and exit with
 [ConstructionPlugin.resolve_house_teleport](content/skills/construction/construction.py)
 and preserve spell and tablet timing and payment.
 

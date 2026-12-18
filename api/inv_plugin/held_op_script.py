@@ -19,6 +19,7 @@ class HeldOpScript(PluginScript):
             return True
 
         on_if_buttonx_id(bus, interface, child, click)
+        bus.subscribe("if_subop", packed, click)
         on_if_drag_id(bus, packed, packed, self.drag)
         bus.subscribe("if_button_t", EventBus.compose_key(packed, packed), self.use_item)
 

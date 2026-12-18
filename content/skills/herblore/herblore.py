@@ -52,6 +52,7 @@ from dataclasses import dataclass
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
+from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                      _synth_sound)
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
@@ -124,8 +125,7 @@ class HerblorePlugin(PluginScript):
     _CHEM_MAX_CHARGES = 5
     _CHEM_VARBIT = 16173        # charges_alchemists_amulet_quantity
 
-    # ── herblore cape perk ─────────────────────────────────────
-    _CAPE_IDS = frozenset((9774, 9775, 13280))  # herblore / trimmed / max
+    _CAPE_IDS = frozenset((9774, 9775, MAX_CAPE, MAX_CAPE_WORN))
 
     def __init__(self):
         self.server = None

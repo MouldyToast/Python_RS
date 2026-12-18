@@ -15,7 +15,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
     def test_shared_plugins_start_and_dispatch_existing_handlers(self):
         bus = EventBus()
         combat = SimpleNamespace(
-            equip_ctx=object(), inv_comp=(149, 0), worn_slot_comps={3: (387, 19)},
+            equip_ctx=object(), inv_comp=(149, 0), worn_slot_comps={3: (387, 18)},
             npc_combat=object(), equipment=object(), autocast_slot_to_child={},
             seq_durations=object(),
         )
@@ -38,14 +38,15 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         ):
             self.assertEqual(load_plugins("api", bus, server), 8)
 
-            session = SimpleNamespace(username="test", ui=SimpleNamespace(modals={}))
+            session = SimpleNamespace(username="test",
+                                      ui=SimpleNamespace(modals={}, contains_overlay=lambda group: group == 387))
             npc, info, interaction = object(), {}, object()
             self.assertTrue(bus.publish_claimable("if_buttonx", 149 << 16,
                                                   session=session, op=2, sub=5, obj=385))
             held.assert_called_once_with(combat.equip_ctx, session=session, op=2, sub=5, obj=385)
-            self.assertTrue(bus.publish("if_button", (387 << 16) | 19,
+            self.assertTrue(bus.publish("if_button", (387 << 16) | 18,
                                         session=session, op=1))
-            worn.assert_called_once_with(combat.equip_ctx, session, 3, 1)
+            worn.assert_called_once_with(combat.equip_ctx, session, 3, 1, from_overlay=True)
 
             for op in range(1, 6):
                 self.assertTrue(bus.publish(f"npc_op{op}_text", hash("attack"),

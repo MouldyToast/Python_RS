@@ -22,7 +22,8 @@ wired in Sitting S-C) stand.
 """
 
 from api.config.refs import varps
-from engine.game.inv import get_inv
+from api.player.worn.equipment_checks import worn_item
+from engine.game.inv import INV_WORN, get_inv
 from engine.game.item import item_stack
 from api.account.character.character_data import (
     CharacterAutocastData,
@@ -119,18 +120,12 @@ class CharacterApplier:
             pis.combat_level = combat_level(session.stats)
 
     def _apply_invs(self, session, seg):
-        """[rsmod CharacterInventoryApplier.apply] — getOrPut the
-        container, write the stored slots.
-
-        clear() first because we apply onto init_session's defaults,
-        where rsmod applies onto a fresh map. Without it, a container
-        that had items at login keeps any slot the save doesn't
-        mention."""
         for data in seg.invs:
             inv = get_inv(session, data.inv_id)
             inv.clear()
             for row in data.rows:
-                inv[row.slot] = item_stack(row.obj, row.count, row.meta)
+                item = item_stack(row.obj, row.count, row.meta)
+                inv[row.slot] = worn_item(item) if data.inv_id == INV_WORN else item
 
     def _apply_autocast(self, session, seg):
         if seg.saved is not None:

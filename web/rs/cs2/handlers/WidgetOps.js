@@ -98,6 +98,22 @@ function setOp(ctx, widget) {
     }
 }
 
+function setOpSubmenu(ctx, widget) {
+    const [op, sub] = ctx.takeInts(2);
+    const text = ctx.popString();
+    if (!widget || op < 1 || op > 10 || sub < 1 || sub > 20) return;
+    if (!text && !widget.submenuActions?.[op - 1]) return;
+    const entries = (widget.submenuActions ??= [])[op - 1] ??= [];
+    entries[sub - 1] = text || undefined;
+}
+
+function clearOps(ctx, widget) {
+    if (!widget) return;
+    widget.actions = [];
+    widget.submenuActions = null;
+    ctx.widgetManager.invalidateWidgetRender(widget);
+}
+
 function findNestedDynamicChild(widget, childIndex) {
     for (const child of widget?.children ?? []) {
         if (!child) continue;
@@ -407,27 +423,6 @@ export function registerWidgetOps(handlers) {
         setProperty(ctx, getTargetWidget(ctx, intOp), "opBase", ctx.popString()));
     handlers.set(Opcodes.CC_SETTARGETVERB, (ctx, intOp) =>
         setProperty(ctx, getTargetWidget(ctx, intOp), "targetVerb", ctx.popString()));
-    handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => {
-        const widget = getTargetWidget(ctx, intOp);
-        if (widget) {
-            widget.actions = [];
-            widget.submenuActions = null;
-            ctx.widgetManager.invalidateWidgetRender(widget);
-        }
-    });
-    handlers.set(Opcodes.CC_SETOPSUBMENU, (ctx, intOp) => {
-        const [op, sub] = ctx.takeInts(2);
-        const text = ctx.popString();
-        const widget = getTargetWidget(ctx, intOp);
-        if (!widget || op < 1 || op > 10 || sub < 1 || sub > 20) return;
-        if (!text) {
-            const entries = widget.submenuActions?.[op - 1];
-            if (entries) entries[sub - 1] = undefined;
-            return;
-        }
-        const entries = (widget.submenuActions ??= [])[op - 1] ??= [];
-        entries[sub - 1] = text;
-    });
     handlers.set(Opcodes.IF_GETOP, ctx => {
         const widget = getWidgetFromStack(ctx), opIndex = ctx.popInt();
         ctx.pushString(widget?.actions?.[opIndex - 1] ?? "");
@@ -448,14 +443,10 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETOP, (ctx, intOp) => setOp(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETOP, ctx => setOp(ctx, getWidgetFromStack(ctx)));
 
-    handlers.set(Opcodes.IF_CLEAROPS, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        if (widget) {
-            widget.actions = [];
-            widget.submenuActions = null;
-            ctx.widgetManager.invalidateWidgetRender(widget);
-        }
-    });
+    handlers.set(Opcodes.CC_SETOPSUBMENU, (ctx, intOp) => setOpSubmenu(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETOPSUBMENU, ctx => setOpSubmenu(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => clearOps(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_CLEAROPS, ctx => clearOps(ctx, getWidgetFromStack(ctx)));
 
     handlers.set(Opcodes.IF_SETOPKEY, ctx => {
         const widget = getWidgetFromStack(ctx);

@@ -57,7 +57,7 @@ from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus, PluginScan, load_plugins
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
 from engine.game.multiway_areas import init_multiway_areas
@@ -1207,7 +1207,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
 
     def enable_held_input(self):
-        self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={})
+        self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16)})
         self.server.combat_system.equip_ctx.server = self.server
         self.server.combat_system.equip_ctx.equipment = self.equipment
         load_plugins("api.inv_plugin", self.bus, self.server)
@@ -1656,19 +1656,27 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.enable_houses()
         self.enable_held_input()
         SkillcapePlugin().startup(self.bus, self.server)
-        player = self.house_player()
-        self.bus.publish("loc_op2", 15482, session=player, info={"id": 15482})
-        region = player.poh_active.region
-        _get_inv(player)[2] = (13280, 1)
-        self.send_input(player, *client_encoders.if_subop(149 << 16, 3, 2, 13280, 19))
-        for _ in range(3):
-            self.tick(player)
-        self.assertIsNone(player.poh_active)
-        self.assertFalse(self.regions.is_active(region))
-        self.assertTrue(self.saver.save(player))
-        saved = self.repo.load(player.username)
-        self.assertEqual((saved["cur_x"], saved["cur_z"], saved["cur_level"]), (3239, 6076, 0))
-        self.assertEqual(saved["construction"]["location"], "YANILLE")
+        for worn in (False, True):
+            with self.subTest(worn=worn):
+                player = self.house_player()
+                self.bus.publish("loc_op2", 15482, session=player, info={"id": 15482})
+                region = player.poh_active.region
+                if worn:
+                    player.ui.open_overlay(387, 161, 80)
+                    get_inv(player, INV_WORN)[1] = (13342, 1)
+                    click = client_encoders.if_subop(387 << 16 | 16, 6, -1, -1, 10)
+                else:
+                    _get_inv(player)[2] = (13280, 1)
+                    click = client_encoders.if_subop(149 << 16, 3, 2, 13280, 19)
+                self.send_input(player, *click)
+                for _ in range(3):
+                    self.tick(player)
+                self.assertIsNone(player.poh_active)
+                self.assertFalse(self.regions.is_active(region))
+                self.assertTrue(self.saver.save(player))
+                saved = self.repo.load(player.username)
+                self.assertEqual((saved["cur_x"], saved["cur_z"], saved["cur_level"]), (3239, 6076, 0))
+                self.assertEqual(saved["construction"]["location"], "YANILLE")
 
     def test_house_reentry_outside_and_other_teleports_release_the_old_region(self):
         self.enable_houses()

@@ -136,6 +136,7 @@ export const Opcodes = Object.freeze({
     IF_SETTEXT: 2112,
     IF_SETOP: 2300,
     IF_CLEAROPS: 2307,
+    IF_SETOPSUBMENU: 2311,
     IF_SETOPKEY: 2350,
     CC_SETONCHATTRANSMIT: 1418,
     IF_SETONCLICK: 2400,

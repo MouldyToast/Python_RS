@@ -1,4 +1,5 @@
 """Synthetic vectors from the 243 desktop decoders in RsProt e780c51 and rsprox ff7f31d0."""
+import json
 from collections import deque
 from pathlib import Path
 import subprocess
@@ -48,9 +49,13 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.bus.reset_mock()
         self.send(82, "0095 0000 0000 052b 06 13")
         self.send(82, "0095 0000 0000 052b 06 14")
-        self.send(82, "0096 0000 0000 052b 06 13")
-        self.bus.publish.assert_called_once_with("if_buttonx", 149 << 16, session=self.player,
+        self.bus.publish.assert_called_once_with("if_subop", 149 << 16, session=self.player,
                                                  obj=1323, op=6, subop=20, sub=0)
+        self.inputs.bus = EventBus()
+        unrelated = Mock()
+        self.inputs.bus.subscribe("if_buttonx", 150 << 16, unrelated)
+        self.send(82, "0096 0000 0000 052b 06 13")
+        unrelated.assert_not_called()
         self.assertEqual(self.flush.call_count, 4)
 
     def test_distinct_drag_and_target_components(self):
@@ -107,6 +112,7 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
         for method, args, opcode, data in [
             ("if_buttonx", (0x1230456, 32), 36, "01230456 ffff ffff 20"),
+            ("if_subop", (387 << 16 | 16, 3, -1, -1, 2), 82, "01830010 ffff ffff 03 01"),
             ("if_subop", (149 << 16, 6, 0, 1323, 20), 82, "00950000 0000 052b 06 13"),
             ("if_buttond", (149 << 16, 127, 387, 1323, -1), 14, "95000000 0103 00009500 ffff 00ff ab05"),
             ("if_buttont", (149 << 16, 127, 387, 1323, -1), 95, "0301 00009500 7f00 00950000 ffff 052b"),
@@ -143,6 +149,30 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.bus.publish.assert_not_called()
         self.assertEqual(len(self.player.incoming_packets), 1)
 
+    async def test_browser_forwards_only_mounted_worn_slot_actions(self):
+        uid = 387 << 16 | 16
+        game = SimpleNamespace(bus=EventBus())
+        game.bus.subscribe("if_subop", uid, Mock())
+        game.bus.subscribe("if_buttonx", uid, Mock())
+        native = AsyncMock()
+        self.player.ui = InterfaceState()
+        action = {"type": "widget_action", "uid": uid, "op": 3, "slot": -1, "subOpId": 2}
+
+        async def socket():
+            yield json.dumps(action)
+            self.player.ui.open_overlay(387, 161, 80)
+            for changes in ({"uid": uid + 1}, {"slot": 1}, {"op": 1}, {"itemId": 65535},
+                            {"itemId": False}, {"subOpId": 21}, {"subOpId": -1}):
+                yield json.dumps(action | changes)
+            yield json.dumps(action)
+            yield json.dumps(action | {"itemId": 9789})
+            yield json.dumps(action | {"op": 1, "subOpId": 0})
+
+        await relay_input(socket(), native, self.player, game)
+        self.assertEqual([call.args for call in native.if_subop.await_args_list],
+                         [(uid, 3, -1, -1, 2), (uid, 3, -1, 9789, 2)])
+        native.if_buttonx.assert_awaited_once_with(uid, 1, -1, -1)
+
     async def test_widget_js_to_queue_revalidates_after_drag(self):
         script = """
 import {sendInventoryMove, sendWidgetAction} from "./web/network/serverConnection/outgoing/widgets.js";
@@ -174,7 +204,7 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
         HeldOpScript().startup(bus, SimpleNamespace(combat_system=SimpleNamespace(inv_comp=(149, 0), equip_ctx=ctx)))
         equip, submenu = Mock(), Mock()
         bus.subscribe("held_op2", 1323, equip)
-        bus.subscribe("if_subop", EventBus.compose_key(1323, 4), submenu)
+        bus.subscribe("held_subop4", 1323, submenu)
         seeds = [1, 2, 3, 4]
         writer = Mock(drain=AsyncMock())
         client = NativeClientR243(None, writer, seeds, 1)
@@ -197,7 +227,7 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
                     submenu.assert_not_called()
                 else:
                     self.assertEqual(inv[:2], [(995, 1), (1323, 1)])
-                    submenu.assert_called_once_with(session=self.player, obj=1323, op=4, subop=4, sub=1)
+                    submenu.assert_called_once_with(session=self.player, container=inv, obj_id=1323, op=4, subop=4, slot=1)
 
     def test_reference_target_and_examine_names(self):
         from net.protocol import interaction_binding
