@@ -2,7 +2,7 @@ import logging
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_if_drag_id
+from api.script.script_dsl import on_if_button_id, on_if_buttonx_id, on_if_drag_id
 from api.player_output.ui_api import _set_text
 from api.config.refs import components
 from api.player_output.interfaces import IfEvent
@@ -124,13 +124,17 @@ class EquipmentTabPlugin(PluginScript):
             return
 
         for wearpos, comp in (slot_comps or {}).items():
-            def on_worn(session, op, slot=wearpos, **_):
+            def on_worn(session, op, sub=-1, obj=-1, slot=wearpos):
+                if sub != -1 or IFACE_EQUIPMENT not in getattr(session, "open_modal_ifaces", ()):
+                    return True
                 before = session.worn[slot]
-                handle_worn_click(equip_ctx, session, slot, op)
+                handle_worn_click(equip_ctx, session, slot, op, obj=obj)
                 if op == 1 and session.worn[slot] != before:
                     _update_bonuses(session, combat_system)
+                return True
 
             on_if_button_id(bus, *comp, on_worn)
+            on_if_buttonx_id(bus, *comp, on_worn)
 
         def on_side_inv(session, op, sub=-1, **_):
             if handle_equip_side_click(equip_ctx, session, sub, op):

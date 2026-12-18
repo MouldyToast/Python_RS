@@ -189,19 +189,14 @@ def _deposit_one(session, server, from_inv, slot):
 
 
 def on_worn_slot_op(session, server, equip_ctx, wearpos, op, *, refresh_side_ops):
-    """[rsmod BankInvScript.wornOp]
-
-    Op1 removes to the backpack and Op10 examines — both of which
-    combat_equipment_ops.handle_worn_click already does for the
-    equipment tab, including the worn-op bus dispatch.  Op2 is the
-    bank-only one: straight from the worn slot into the bank.
-    """
+    if op not in (1, 2, _OP_EXAMINE_SIDE):
+        return
     worn = get_inv(session, INV_WORN)
     entry = worn[wearpos] if 0 <= wearpos < worn.size else None
     if entry is None:
         return
 
-    if op == 2:                       # Deposit
+    if op == 2:
         if not _deposit_one(session, server, worn, wearpos):
             return
         inv_send(session, get_inv(session, INV_BANK))

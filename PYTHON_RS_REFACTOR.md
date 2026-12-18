@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with Guild Teleports on the worn Max cape at 387:16.**
+**Start with the worn Strength cape’s Warriors’ Guild action at 387:16.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,34 +23,40 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Max cape guild and skilling destinations
+## Active batch · Ordinary skillcape teleports
 
-**First change** · Equip Max cape 13280 with inventory button 2, then
-select Guild Teleports → Crafting Guild on 13342 in back slot 1.
-In [TeleportTests](tests/test_teleport.py), send
-`client_encoders.if_subop(387 << 16 | 16, 4, -1, -1, 1)`.
-The player stays at the origin with no action delay. The submenu reaches
-the equipment handler but [SkillcapePlugin](content/items/skillcapes.py)
-has no worn op 4 binding. Bind with `on_op_worn_subop` and use the
-existing container-aware cape teleport. Check the same destination
-through held 149:0 button 3 row 3 and worn direct button 3. The
-[browser relay](net/browser_server.py) only forwards ordinary worn
-Remove and Examine. For direct actions, check the registered worn op
-and the actual item before forwarding. Preserve the mounted interface,
-slot and stale-item checks.
+**First change** · In [TeleportTests](tests/test_teleport.py), equip
+Strength cape 9750 or 9751 from 149:0 button 3 with base Strength 99.
+Send `client_encoders.if_buttonx(387 << 16 | 16, 3)`. The worn click
+leaves the player at the origin with no action delay. Held button 4
+already reaches (2846, 3541, 0). Object param 452 and CS2 7777–7778
+expose Warriors' Guild on the worn cape. Bind both forms in
+[SkillcapePlugin](content/items/skillcapes.py) using the same destination
+and the existing slot-aware teleport. The browser already forwards
+registered direct worn actions.
 
-Compare the pin's `SkillcapeTeleportTable.maxCape`,
-`SkillcapeTeleportScript.teleport` and `ItemTeleportCaster.cast` with
-revision 243 objects 13280 and 13342 and CS2 7777–7778. Worn op 4 rows
-1–5 are Crafting, Farming, Fishing, Hunter and Warriors' Guild. Worn
-op 5 rows 1–4 are Otto's Grotto, the two chinchompa areas and The
-Pandemonium. Python's held rows 1–7 already have destinations, several
-with different coordinates from the pin. Preserve those landings while
-sharing the mapping. Verify the missing held rows 8–9 against the pin,
-cache collision and any access rules before enabling them. Leave Boat
-and Last Boat separate. Cover real clicks, rejected rows, cooldown,
-replacement before landing, death, logout and the named portal rows.
-Keep unrelated Max spellbook and feature submenus separate.
+Compare the pin's `SkillcapeTeleportTable`, `SkillcapeTeleportScript`
+and `ItemTeleportCaster.cast`. Check base level 99 versus a boost on
+both paths. Existing held tests use low-level players, so verify the
+restriction before changing them. Preserve Python's existing landing
+tiles. Cover both variants, real clicks, the three-tick wait, five-tick
+cooldown, slot replacement, death, logout and the Max cape's distinct
+eligibility. Keep the checks with cape content and the standard teleport.
+
+- Check Fishing 9798/9799 for Fishing Guild and Otto's Grotto (held
+  ops 3/4, worn 3/4). For Farming 9810/9811 trace Kourend visit varbit
+  4897 (varp 1317 bit 31) through login and travel before applying the
+  pin's unlock at departure and landing. Avoid locking out existing saves.
+- Hunter 9948/9949 expose held button 4 rows 1–3 and worn ops 3–5.
+  Compare Hunter Guild and both chinchompa destinations with the current
+  two-choice dialogue. Check direct inventory clicks before removing
+  any reachable dialogue.
+- Crafting 9780/9781 use the pin's separate `CraftingCapeScript`.
+  Compare its four-tick queue and level check with Python's existing
+  held action before binding worn op 3. Keep Max cape timing separate.
+- Max cape spellbook and feature actions still need a separate review
+  of their bindings and rules. Leave held Teleports row 20 and worn
+  Skilling Areas rows 5–6 disabled until Boat and Last Boat are verified.
 
 **Personal Home remains unresolved.** Held Construction button 6
 (Tele to POH) returns "Nothing interesting happens." Held Construction

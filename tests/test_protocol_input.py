@@ -151,27 +151,41 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
 
     async def test_browser_forwards_only_mounted_worn_slot_actions(self):
         uid = 387 << 16 | 16
-        game = SimpleNamespace(bus=EventBus())
+        combat = SimpleNamespace(worn_slot_comps={1: (387, 16)})
+        game = SimpleNamespace(bus=EventBus(), combat_system=combat)
+        game.bus.subscribe("worn_subop4", 13342, Mock())
+        game.bus.subscribe("worn_op3", 13342, Mock())
         game.bus.subscribe("if_subop", uid, Mock())
         game.bus.subscribe("if_buttonx", uid, Mock())
         native = AsyncMock()
         self.player.ui = InterfaceState()
-        action = {"type": "widget_action", "uid": uid, "op": 3, "slot": -1, "subOpId": 2}
+        self.player.worn = [None, (13342, 1)]
+        direct = {"type": "widget_action", "uid": uid, "op": 3, "slot": -1}
+        submenu = direct | {"op": 4, "subOpId": 1}
 
         async def socket():
-            yield json.dumps(action)
+            yield json.dumps(direct)
+            yield json.dumps(submenu)
             self.player.ui.open_overlay(387, 161, 80)
-            for changes in ({"uid": uid + 1}, {"slot": 1}, {"op": 1}, {"itemId": 65535},
-                            {"itemId": False}, {"subOpId": 21}, {"subOpId": -1}):
-                yield json.dumps(action | changes)
-            yield json.dumps(action)
-            yield json.dumps(action | {"itemId": 9789})
-            yield json.dumps(action | {"op": 1, "subOpId": 0})
+            for action in (direct, submenu):
+                for changes in ({"uid": uid + 1}, {"slot": 1}, {"op": 5}, {"itemId": 65535},
+                                {"itemId": False}, {"itemId": 13280}, {"subOpId": 21}, {"subOpId": -1}):
+                    yield json.dumps(action | changes)
+                yield json.dumps(action)
+                yield json.dumps(action | {"itemId": 13342})
+            yield json.dumps(submenu | {"op": 1})
+            yield json.dumps(direct | {"op": 1})
+            yield json.dumps(direct | {"op": 10})
+            for item in (None, (9789, 1)):
+                self.player.worn[1] = item
+                yield json.dumps(direct)
+                yield json.dumps(submenu)
 
         await relay_input(socket(), native, self.player, game)
         self.assertEqual([call.args for call in native.if_subop.await_args_list],
-                         [(uid, 3, -1, -1, 2), (uid, 3, -1, 9789, 2)])
-        native.if_buttonx.assert_awaited_once_with(uid, 1, -1, -1)
+                         [(uid, 4, -1, 13342, 1)] * 2)
+        self.assertEqual([call.args for call in native.if_buttonx.await_args_list],
+                         [(uid, op, -1, 13342) for op in (3, 3, 1, 10)])
 
     async def test_widget_js_to_queue_revalidates_after_drag(self):
         script = """

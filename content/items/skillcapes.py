@@ -8,7 +8,7 @@ from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn_subop
+from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
 from api.stats.stats import STAT_CONSTRUCTION, base_level, set_run_energy
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
@@ -49,15 +49,15 @@ MAX_CAPE_IDS = frozenset((MAX_CAPE, MAX_CAPE_WORN, 13329, 13331, 13333, 13335, 1
 
 CAPE_ACTION_DELAY = 5
 
-TELE_DESTINATIONS = {
-    "warriors_guild": (2846, 3541, 0),
-    "crafting_guild": (2933, 3285, 0),
-    "farming_guild": (1248, 3718, 0),
-    "fishing_guild": (2611, 3393, 0),
-    "ottos_grotto": (2501, 3488, 0),
-    "feldip_hills": (2525, 2916, 0),
-    "wilderness_chin": (3138, 3783, 0),
-}
+WARRIORS_GUILD = (2846, 3541, 0)
+FISHING_GUILD = (2611, 3393, 0)
+CRAFTING_GUILD = (2933, 3285, 0)
+FARMING_GUILD = (1248, 3718, 0)
+OTTOS_GROTTO = (2501, 3488, 0)
+FELDIP_HILLS = (2525, 2916, 0)
+WILDERNESS_CHIN = (3138, 3783, 0)
+HUNTER_GUILD = (1558, 3046, 0)
+PANDEMONIUM = (3048, 2972, 0)
 
 CONSTRUCTION_PORTALS = {
     "Rimmington": (2954, 3224, 0),
@@ -72,8 +72,8 @@ CONSTRUCTION_PORTALS = {
 }
 
 HUNTING_GROUNDS = {
-    "Carnivorous chinchompas": TELE_DESTINATIONS["feldip_hills"],
-    "Black chinchompas": TELE_DESTINATIONS["wilderness_chin"],
+    "Carnivorous chinchompas": FELDIP_HILLS,
+    "Black chinchompas": WILDERNESS_CHIN,
 }
 
 SPELLBOOK_NAMES = ["Standard", "Ancient", "Lunar", "Arceuus"]
@@ -99,11 +99,11 @@ class SkillcapePlugin(PluginScript):
             ("fletching",    3, self._fletching_search),
             ("herblore",     3, self._herblore_search),
             ("agility",      3, self._agility_stamina),
-            ("strength", 3, partial(self._cape_teleport, TELE_DESTINATIONS["warriors_guild"])),
-            ("crafting", 3, partial(self._cape_teleport, TELE_DESTINATIONS["crafting_guild"])),
-            ("farming", 3, partial(self._cape_teleport, TELE_DESTINATIONS["farming_guild"])),
-            ("fishing", 3, partial(self._cape_teleport, TELE_DESTINATIONS["fishing_guild"])),
-            ("fishing", 4, partial(self._cape_teleport, TELE_DESTINATIONS["ottos_grotto"])),
+            ("strength", 3, partial(self._cape_teleport, WARRIORS_GUILD)),
+            ("crafting", 3, partial(self._cape_teleport, CRAFTING_GUILD)),
+            ("farming", 3, partial(self._cape_teleport, FARMING_GUILD)),
+            ("fishing", 3, partial(self._cape_teleport, FISHING_GUILD)),
+            ("fishing", 4, partial(self._cape_teleport, OTTOS_GROTTO)),
             ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", portal_choices)),
             ("hunter", 3, partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)),
             ("magic",        3, self._magic_spellbook),
@@ -118,6 +118,9 @@ class SkillcapePlugin(PluginScript):
         for cape_id in CAPES["construction"]:
             on_op_held_subop(bus, 3, cape_id, portal)
             on_op_worn_subop(bus, 3, cape_id, portal)
+        on_op_worn(bus, 3, MAX_CAPE_WORN, partial(self._cape_teleport, CRAFTING_GUILD))
+        on_op_worn_subop(bus, 4, MAX_CAPE_WORN, partial(self._teleport_subop, self._MAX_GUILDS))
+        on_op_worn_subop(bus, 5, MAX_CAPE_WORN, partial(self._teleport_subop, self._MAX_SKILLING))
         on_op_worn_subop(bus, 6, MAX_CAPE_WORN, portal)
         on_op_held_subop(bus, 2, MAX_CAPE, partial(self._teleport_subop, self._MAX_TELE_SUBOPS))
         on_op_held_subop(bus, 3, MAX_CAPE, self._spellbook_subop)
@@ -159,11 +162,13 @@ class SkillcapePlugin(PluginScript):
         mes(session, "Your run energy has been fully restored and "
                      "you feel invigorated.")
 
-    def _cape_teleport(self, destination, session, slot, obj_id, container=None, **_):
+    def _cape_teleport(self, destination, session, obj_id, slot=None, wearpos=None, container=None, **_):
         if session.combat.action_delay > self.server.tick:
             return
 
-        if container is None:
+        if wearpos is not None:
+            container, slot = session.worn, wearpos
+        elif container is None:
             container = _get_inv(session)
         selected = container[slot]
         if selected is None or selected[0] != obj_id:
@@ -182,7 +187,7 @@ class SkillcapePlugin(PluginScript):
         options = list(destinations)
 
         def choose(pick):
-            self._cape_teleport(destinations[options[pick - 1]], session, slot, obj_id)
+            self._cape_teleport(destinations[options[pick - 1]], session, obj_id, slot=slot)
 
         choice_dialog(session, title, options, choose)
 
@@ -208,14 +213,29 @@ class SkillcapePlugin(PluginScript):
 
     _PORTAL_SUBOPS = dict(enumerate(CONSTRUCTION_PORTALS.values(), start=2))
     _MAX_TELE_SUBOPS = {
-        1: TELE_DESTINATIONS["warriors_guild"],
-        2: TELE_DESTINATIONS["fishing_guild"],
-        3: TELE_DESTINATIONS["crafting_guild"],
-        4: TELE_DESTINATIONS["farming_guild"],
-        5: TELE_DESTINATIONS["ottos_grotto"],
-        6: TELE_DESTINATIONS["feldip_hills"],
-        7: TELE_DESTINATIONS["wilderness_chin"],
+        1: WARRIORS_GUILD,
+        2: FISHING_GUILD,
+        3: CRAFTING_GUILD,
+        4: FARMING_GUILD,
+        5: OTTOS_GROTTO,
+        6: FELDIP_HILLS,
+        7: WILDERNESS_CHIN,
+        8: HUNTER_GUILD,
+        9: PANDEMONIUM,
         **dict(enumerate(CONSTRUCTION_PORTALS.values(), start=11)),
+    }
+    _MAX_GUILDS = {
+        1: CRAFTING_GUILD,
+        2: FARMING_GUILD,
+        3: FISHING_GUILD,
+        4: HUNTER_GUILD,
+        5: WARRIORS_GUILD,
+    }
+    _MAX_SKILLING = {
+        1: OTTOS_GROTTO,
+        2: FELDIP_HILLS,
+        3: WILDERNESS_CHIN,
+        4: PANDEMONIUM,
     }
 
     def _teleport_subop(self, destinations, subop, **event):

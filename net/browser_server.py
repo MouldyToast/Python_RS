@@ -1075,10 +1075,17 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                         or not session.ui.contains_overlay(interfaces.wornitems)
                         or not game.bus.contains("if_subop" if sub_op_id else "if_buttonx", uid)):
                     continue
-                if sub_op_id and 2 <= op <= 9:
-                    await native.if_subop(uid, op, slot, item_id, sub_op_id)
-                elif not sub_op_id and op in (1, 10):
-                    await native.if_buttonx(uid, op, slot, item_id)
+                component = (interfaces.wornitems, uid & 0xffff)
+                wearpos = next((pos for pos, comp in game.combat_system.worn_slot_comps.items()
+                                if comp == component), None)
+                item = session.worn[wearpos] if wearpos is not None else None
+                if item is None or item_id not in (-1, item[0]):
+                    continue
+                if sub_op_id:
+                    if 2 <= op <= 9 and game.bus.contains(f"worn_subop{op}", item[0]):
+                        await native.if_subop(uid, op, slot, item[0], sub_op_id)
+                elif op in (1, 10) or (2 <= op <= 9 and game.bus.contains(f"worn_op{op}", item[0])):
+                    await native.if_buttonx(uid, op, slot, item[0])
                 continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")

@@ -13,6 +13,7 @@ from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_CONSTRUCTION, STAT_MAGIC, init_stats, xp_for_level
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
+from content.interfaces.equipment_tab import EquipmentTabPlugin
 from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
 from content.skills.construction.rooms import portal_nexus
 from engine.events.event_bus import EventBus, PluginScan
@@ -53,6 +54,9 @@ class TeleportTests(unittest.TestCase):
         server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), server, None, None, None)
         dialogs.register_dialog_packets(server)
         PluginScan("api.inv_plugin").start(self.bus, server)
+        combat.equipment_slot_comps = {1: (84, 11)}
+        combat.equipment_bonus_texts.return_value = {}
+        EquipmentTabPlugin().startup(self.bus, server)
         SkillcapePlugin().startup(self.bus, server)
         portal_nexus.register_interactions(self.bus)
         self.shrine = ZulrahInstanceScript()
@@ -234,6 +238,75 @@ class TeleportTests(unittest.TestCase):
                     self.send(player, click)
                     self.assertFalse(is_delayed(player))
 
+    def test_max_cape_held_and_worn_teleport_rows(self):
+        for held_row, op, worn_row, x, z in (
+            (1, 4, 5, 2846, 3541), (2, 4, 3, 2611, 3393), (3, 4, 1, 2933, 3285),
+            (4, 4, 2, 1248, 3718), (5, 5, 1, 2501, 3488), (6, 5, 2, 2525, 2916),
+            (7, 5, 3, 3138, 3783), (8, 4, 4, 1558, 3046), (9, 5, 4, 3048, 2972),
+        ):
+            for worn in (False, True):
+                with self.subTest(held_row=held_row, worn=worn):
+                    player = self.player()
+                    _get_inv(player)[2] = (13280, 1)
+                    if worn:
+                        self.send(player, client_encoders.if_buttonx(149 << 16, 2, 2, 13280))
+                        self.assertEqual(player.worn[1], (13342, 1))
+                        click = client_encoders.if_subop(387 << 16 | 16, op, -1, -1, worn_row)
+                    else:
+                        click = client_encoders.if_subop(149 << 16, 3, 2, 13280, held_row)
+                    self.send(player, click)
+                    self.assertEqual(player.combat.action_delay, 105)
+                    for _ in range(3):
+                        process_queues(player)
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x, z, 0))
+                    self.send(player, click)
+                    self.assertFalse(is_delayed(player))
+
+    def test_direct_worn_teleport_checks_slot_and_access_before_closing(self):
+        for reason in ("unmounted", "stale", "child", "modal", "delayed", "unbound", "replaced"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                player.worn[1] = (13342, 1)
+                if reason == "unmounted":
+                    player.ui.close_overlay(387)
+                if reason == "modal":
+                    player.ui.open_modal(12, 161, 16)
+                if reason == "delayed":
+                    delay(player, 1)
+                close = Mock()
+                if reason == "replaced":
+                    def replace(session):
+                        session.worn[1] = (9789, 1)
+                    close.side_effect = replace
+                self.bus.subscribe_unbound("dialog_close", close)
+                self.send(player, client_encoders.if_buttonx(
+                    387 << 16 | 16, 4 if reason == "unbound" else 3,
+                    1 if reason == "child" else -1, 13280 if reason == "stale" else -1))
+                self.assertEqual(close.called, reason == "replaced")
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.ui.contains_modal(12), reason == "modal")
+
+    def test_stats_window_worn_click_requires_mounted_slot_and_current_cape(self):
+        for reason in ("closed", "stale", "child", "valid"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                player.worn[1] = (13342, 1)
+                if reason != "closed":
+                    self.send(player, client_encoders.if_buttonx(387 << 16 | 1, 1))
+                    self.assertEqual(player.open_modal_ifaces, [84, 85])
+                self.send(player, client_encoders.if_buttonx(
+                    84 << 16 | 11, 3, 1 if reason == "child" else -1, 9789 if reason == "stale" else -1))
+                self.assertEqual(player.combat.action_delay, 105 if reason == "valid" else 0)
+
+    def test_max_cape_rejects_unbound_rows_and_submenus(self):
+        for op, row in ((3, 1), (4, 6), (5, 5), (5, 6), (5, 20)):
+            with self.subTest(op=op, row=row):
+                player = self.player()
+                player.worn[1] = (13342, 1)
+                self.send(player, client_encoders.if_subop(387 << 16 | 16, op, -1, -1, row))
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertFalse(is_delayed(player))
+
     def test_cape_search_requires_space_for_both_rewards(self):
         for cape, click in (
             (13280, client_encoders.if_subop(149 << 16, 6, 0, 13280, 1)),
@@ -324,10 +397,16 @@ class TeleportTests(unittest.TestCase):
             with self.subTest(cape=cape):
                 self.check_cape_eligibility(cape, click, destination)
 
-        for cape, op in ((9789, 3), (13342, 6)):
-            with self.subTest(worn=cape):
-                click = client_encoders.if_subop(387 << 16 | 16, op, -1, cape, 2)
-                self.check_cape_eligibility(cape, click, (2954, 3224), worn=True)
+        back = 387 << 16 | 16
+        for cape, click, destination in (
+            (9789, client_encoders.if_subop(back, 3, -1, 9789, 2), (2954, 3224)),
+            (13342, client_encoders.if_subop(back, 6, -1, 13342, 2), (2954, 3224)),
+            (13342, client_encoders.if_subop(back, 4, -1, -1, 4), (1558, 3046)),
+            (13342, client_encoders.if_subop(back, 5, -1, -1, 4), (3048, 2972)),
+            (13342, client_encoders.if_buttonx(back, 3), (2933, 3285)),
+        ):
+            with self.subTest(worn=cape, destination=destination):
+                self.check_cape_eligibility(cape, click, destination, worn=True)
 
     def check_cape_eligibility(self, cape, click, destination, worn=False):
         for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "replaced", "success"):

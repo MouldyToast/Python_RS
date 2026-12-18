@@ -139,7 +139,10 @@ class DepositBoxInterfaceTests(BankEventTestCase):
             call.refresh(self.player, self.server),
         ])
         self.effects.reset_mock()
-        self.click(next(child for child, pos in deposit_box.COMP_BOX_WORN_SLOTS.items() if pos == 1), op=10)
+        back = next(child for child, pos in deposit_box.COMP_BOX_WORN_SLOTS.items() if pos == 1)
+        self.click(back, op=3)
+        self.assertEqual(self.effects.mock_calls, [])
+        self.click(back, op=10)
         self.assertEqual(self.effects.mock_calls, [call.worn_click(self.equip_ctx, self.player, 1, 10)])
         self.effects.reset_mock()
         self.click(deposit_box.COMP_BOX_DEPOSIT_WORN)

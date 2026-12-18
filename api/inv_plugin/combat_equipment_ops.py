@@ -59,23 +59,30 @@ def inventory_blocked(session):
             or session.combat.dying_ticks >= 0)
 
 
-def _dispatch_item_subop(bus, session, container, slot, op, subop):
+def _dispatch_item_action(bus, session, container, slot, op, subop, *, from_overlay=True):
     from api.player_output.ui_api import clear_interaction, has_modal, if_close
 
     item = container[slot]
-    event = f"worn_subop{op}" if container.inv_id == INV_WORN else f"held_subop{op}"
+    if subop is None:
+        event = f"worn_op{op}"
+    else:
+        event = f"worn_subop{op}" if container.inv_id == INV_WORN else f"held_subop{op}"
     if not bus.contains(event, item[0]):
         return
-    if inventory_blocked(session) or has_modal(session):
-        inv_send(session, container, force_full=True)
-        return
-    if_close(session, bus, from_overlay=True)
+    if from_overlay:
+        if inventory_blocked(session) or has_modal(session):
+            inv_send(session, container, force_full=True)
+            return
+        if_close(session, bus, from_overlay=True)
     if inventory_blocked(session) or container[slot] is not item:
         inv_send(session, container, force_full=True)
         return
-    clear_interaction(session)
-    bus.publish(event, item[0], session=session, container=container, slot=slot,
-                obj_id=item[0], op=op, subop=subop)
+    if subop is None:
+        bus.publish(event, item[0], session=session, wearpos=slot, obj_id=item[0], op=op)
+    else:
+        clear_interaction(session)
+        bus.publish(event, item[0], session=session, container=container, slot=slot,
+                    obj_id=item[0], op=op, subop=subop)
 
 
 def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
@@ -96,7 +103,7 @@ def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
         return
 
     if subop is not None:
-        _dispatch_item_subop(ctx.server.bus, session, inv, sub, held_op, subop)
+        _dispatch_item_action(ctx.server.bus, session, inv, sub, held_op, subop)
         return
     if_close(session, ctx.server.bus, from_overlay=True)
     if inventory_blocked(session) or inv[sub] is not item:
@@ -194,27 +201,20 @@ def handle_worn_click(ctx, session, wearpos, op, *, from_overlay=False, obj=-1, 
         inv_send(session, worn, force_full=True)
         return
     bus = ctx.server.bus
+    if 2 <= op <= 9:
+        _dispatch_item_action(bus, session, worn, wearpos, op, subop, from_overlay=from_overlay)
+        return
     if subop is not None:
-        if 2 <= op <= 9:
-            _dispatch_item_subop(bus, session, worn, wearpos, op, subop)
         return
     if op == BUTTON_OP_EXAMINE:
         _msg(session, ctx.equipment.examine(item[0]))
-        return
-    if from_overlay:
-        if_close(session, bus, from_overlay=True)
-    if inventory_blocked(session) or worn[wearpos] is not item:
-        inv_send(session, worn, force_full=True)
-        return
-    if bus.publish(
-            f"worn_op{op}", item[0],
-            session=session, wearpos=wearpos, obj_id=item[0], op=op):
-        return
-    if op == 1:
-        unequip(ctx, session, wearpos)
-        return
-    logger.info(f"[{session.username}] worn op {op} on wearpos "
-                f"{wearpos} ({ctx.equipment.name(item[0])}) — unhandled")
+    elif op == 1:
+        if from_overlay:
+            if_close(session, bus, from_overlay=True)
+        if inventory_blocked(session) or worn[wearpos] is not item:
+            inv_send(session, worn, force_full=True)
+        elif not bus.publish("worn_op1", item[0], session=session, wearpos=wearpos, obj_id=item[0], op=op):
+            unequip(ctx, session, wearpos)
 
 
 def handle_equip_side_click(ctx, session, sub, op):
