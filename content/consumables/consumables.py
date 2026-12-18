@@ -7,6 +7,7 @@ import math
 import random
 from functools import partial
 
+from api.areas.wilderness import in_wilderness
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK, WEARPOS_RING
 from api.config import refs
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES
@@ -67,7 +68,8 @@ GATES = {
     "nmz_overload": None,
     "nmz_potion": None,
     "toa": None,
-    "wilderness": None,
+    "wilderness": in_wilderness,
+    "wilderness_or_ferox": partial(in_wilderness, include_ferox=True),
 }
 
 GATE_DENY = {
@@ -76,8 +78,8 @@ GATE_DENY = {
     "nmz_potion": "You can only sip the potion while in the "
                   "Nightmare zone.",
     "toa": "You can only consume this within the Tombs of Amascut.",
-    "wilderness": "This blighted item can be used only in the "
-                  "Wilderness.",
+    "wilderness": "This blighted item can be used only in the Wilderness.",
+    "wilderness_or_ferox": "The blighted potion can be used only in the Wilderness.",
 }
 
 
@@ -125,33 +127,12 @@ def _apply_boosts(session, boosts):
             set_current_level(session, stat, current - amount - math.floor(current * percent))
 
 
-def _angler_boost(base):
-    return (0 if base < 10 else 3 if base < 20 else 4 if base < 25
-            else 6 if base < 30 else 7 if base < 40 else 8 if base < 50
-            else 11 if base < 60 else 12 if base < 70 else 13 if base < 75
-            else 15 if base < 80 else 16 if base < 90 else 17 if base < 92
-            else 22)
+def _angler_heal(base):
+    return base // 10 + 2 * (base // 25) + 5 * (base // 93) + 2
 
 
 def _heal_anglerfish(session, fdef, tick):
-    base = session.max_hp
-    c = (2 if base < 25 else 4 if base < 50 else 6 if base < 75
-         else 8 if base < 93 else 13)
-    heal = base // 10 + c
-    cap = base + _angler_boost(base)
-    cur = session.hp
-    if cur > cap + heal:
-        return
-    set_current_level(session, STAT_HITPOINTS, min(cur + heal, cap))
-
-
-def _heal_overheal_flat(session, fdef, tick):
-    heal = fdef.heal
-    cap = session.max_hp + heal
-    cur = session.hp
-    if cur > cap + heal:
-        return
-    set_current_level(session, STAT_HITPOINTS, min(cur + heal, cap))
+    boost_stat(session, STAT_HITPOINTS, _angler_heal(session.max_hp))
 
 
 def _heal_silk_dressing(session, fdef, tick):
@@ -160,7 +141,6 @@ def _heal_silk_dressing(session, fdef, tick):
 
 HEAL_FNS = {
     "anglerfish": _heal_anglerfish,
-    "overheal_flat": _heal_overheal_flat,
     "silk_dressing": _heal_silk_dressing,
 }
 
@@ -176,7 +156,7 @@ def _end_onion(session, fdef):
 
 
 def _end_anglerfish(session, fdef):
-    if session.hp >= session.max_hp + _angler_boost(session.max_hp):
+    if session.hp >= session.max_hp + _angler_heal(session.max_hp):
         return None
     return "It heals some health."
 
@@ -455,10 +435,6 @@ class ConsumablesPlugin(PluginScript):
 
     def _eat(self, session, slot, obj_id, **_):
         food = FOODS[obj_id]
-        inv = self._consumable_inventory(session, slot, obj_id, food.gate)
-        if inv is None:
-            return
-
         tick = self.server.tick
         if food.combo:
             if getattr(session, "karambwan_delay_until", 0) > tick:
@@ -467,6 +443,9 @@ class ConsumablesPlugin(PluginScript):
               or getattr(session, "potion_delay_until", 0) > tick):
             return
 
+        inv = self._consumable_inventory(session, slot, obj_id, food.gate)
+        if inv is None:
+            return
         if not self._consume_slot(inv, slot, obj_id, food.leftover):
             return
         self._food_feedback(session, obj_id, food)
@@ -509,13 +488,13 @@ class ConsumablesPlugin(PluginScript):
             mes(session, end)
 
     def _drink(self, potion, doses_left, session, slot, obj_id, **_):
-        inv = self._consumable_inventory(session, slot, obj_id, potion.gate)
-        if inv is None:
-            return
         tick = self.server.tick
         if getattr(session, "potion_delay_until", 0) > tick:
             return
 
+        inv = self._consumable_inventory(session, slot, obj_id, potion.gate)
+        if inv is None:
+            return
         leftover = potion.ids[doses_left - 1] if doses_left else potion.vial
         if not self._consume_slot(inv, slot, obj_id, leftover):
             return

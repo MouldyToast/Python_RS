@@ -1,7 +1,7 @@
-"""Wilderness NPC combat boundaries from the pinned TSPS standard world."""
+from api.areas import source_tile
+from engine.game.multiway_areas import PolygonAreaIndex
 
 
-# world.json pvp-tagged rectangles, keyed by plane.
 _PVP_ZONES = (
     (2944, 3391, 3525, 3968, 0),
     (3008, 3071, 3600, 3711, 1),
@@ -27,3 +27,43 @@ _PVP_ZONES = (
 def is_in_location(x, z, plane):
     return any(level == plane and west <= x <= east and south <= z <= north
                for west, east, south, north, level in _PVP_ZONES)
+
+
+_WILDERNESS = PolygonAreaIndex()
+_FEROX = PolygonAreaIndex()
+
+_WILDERNESS.add_clipped_polygon((
+    (2947, 3681), (2947, 3676), (2944, 3676), (2944, 3525), (2994, 3525),
+    (2997, 3528), (2998, 3535), (3002, 3538), (3003, 3541), (3007, 3545),
+    (3012, 3544), (3015, 3544), (3019, 3546), (3022, 3545), (3027, 3540),
+    (3029, 3535), (3031, 3531), (3037, 3525), (3342, 3525), (3344, 3529),
+    (3348, 3534), (3352, 3535), (3362, 3533), (3372, 3528), (3395, 3528),
+    (3395, 3984), (2944, 3986), (2944, 3684),
+), levels=(0, 1, 2, 3))
+
+_WILDERNESS.add_clipped_polygon((
+    (2944, 9920), (2944, 10879), (3470, 10879), (3455, 9990), (3395, 9990),
+    (3264, 9920), (3264, 9984), (3200, 9984), (3200, 9920), (3072, 9920),
+    (3072, 9984), (3008, 9984), (3008, 9920),
+), levels=(0,))
+
+_WILDERNESS.add_clipped_polygon((
+    (1600, 11524), (1910, 11524), (1910, 11584), (1600, 11584),
+), levels=(0,))
+
+_FEROX.add_clipped_polygon((
+    (3143, 3618), (3138, 3618), (3138, 3616), (3131, 3617), (3131, 3618),
+    (3126, 3618), (3126, 3622), (3123, 3622), (3123, 3633), (3125, 3633),
+    (3125, 3640), (3138, 3639), (3138, 3647), (3156, 3647), (3156, 3640),
+    (3155, 3640), (3155, 3636), (3155, 3633), (3156, 3626), (3152, 3626),
+    (3152, 3623), (3149, 3623), (3149, 3620), (3143, 3620),
+), levels=(0,))
+
+
+def in_wilderness(session, *, include_ferox=False):
+    tile = source_tile(session)
+    if tile is None:
+        return False
+    if _FEROX.contains(*tile):
+        return include_ferox
+    return _WILDERNESS.contains(*tile)

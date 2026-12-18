@@ -355,7 +355,7 @@ FOODS = {
              name="COOKED_MYSTERY_MEAT"),
     25958: F(16, combo=True, name="CORRUPTED_PADDLEFISH"),
     25960: F(16, combo=True, name="CRYSTAL_PADDLEFISH"),
-    27351: F(20, heal_fn="overheal_flat", name="HONEY_LOCUST"),
+    27351: F(0, boosts=(("boost", HP, 0, 20),), name="HONEY_LOCUST"),
     27323: F(0, leftover=27325, start=None,
              end="You consume the silk dressing.",
              heal_fn="silk_dressing", name="SILK_DRESSING_2"),
@@ -518,5 +518,5 @@ POTIONS = (
       start="You drink some of the potion, reducing the energy cost of"
             " your special attacks."),
     P("blighted_super_restore", (24605, 24603, 24601, 24598),
-      _SUPER_RESTORE, gate="wilderness"),
+      _SUPER_RESTORE, gate="wilderness_or_ferox"),
 )

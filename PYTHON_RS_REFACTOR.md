@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the Wilderness check for blighted super restore 24598.**
+**Start with the Tombs of Amascut supply check for liquid adrenaline 27339.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,28 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Blighted consumable access
+## Active batch · Tombs of Amascut supply access
 
-**First change** · In [FoodTests](tests/test_food.py), click 24598
-at 149:0 button 2 without patching the gate. At (3100, 3700, 0) and
-inside Ferox Enclave (3135, 3630, 0) the server refuses the dose.
-[`GATES["wilderness"]`](content/consumables/consumables.py) has no
-production registration. The multi-stat test bypasses the area check.
+**First change** · In [FoodTests](tests/test_food.py), exercise liquid
+adrenaline 27339 through 149:0 button 2 with a player inside an active
+ToA raid. The test currently substitutes both outcomes. Production
+[`GATES["toa"]`](content/consumables/consumables.py) has no registration.
 
-Compare OpenRune's `ConsumePotionScript.canDrinkBlighted` and
-`ConsumeFoodScript`. Both accept Wilderness tiles. Only potions
-also accept Ferox. Trace `AreaChecker` and the pin's
-`.data/raw-cache/map/area/wilderness.toml` includes, exclusions,
-planes and `ferox_enclave.toml`. Check existing area and polygon
-code before editing [Wilderness checks](api/areas/wilderness.py).
-Its NPC combat rectangles alone do not establish player eligibility.
-Preserve combat behaviour and keep consumption rules with consumables.
+Trace OpenRune's `ConsumePotionScript`, `ConsumableActivityAccess`,
+`ToaConsumableGate.isInside` and `ToaRaid.isInside`. The pin requires
+membership in the current raid. Check [ToaInstanceScript](content/bosses/toa/instance.py),
+its raid state, instance manager, occupied region, room changes, exit,
+logout and teardown. Keep the eligibility decision with raid content.
+The Fang's `in_tombs` rectangle alone cannot prove membership.
 
-Verify the potion becomes 24601 and restores Prayer from 10 to 30 at
-base 51 or 31 with the bonus. Test food 24589, 24592 and 24595,
-boundaries, dungeons, Ferox, outside refusal, cooldown and stale
-slots. No replacement, effects or delay on refusal. Remove the
-multi-stat test's gate override once the normal path works.
+Verify 27339 becomes 27341, then leaves no vial. Test cooldown, stale
+clicks, another raid, exit and logout. Refusal must preserve the dose,
+timers and effects. Cover all six gated supply chains through the same
+check. Compare On a Diet and Dehydration refusals separately against
+the available invocation state before changing normal food or potions.
+
+**PvP overhealing** · OpenRune disables food overheal during active PvP.
+Python_RS has a Death Charge reader for `last_combat_pvp` but no verified
+production writer. Check the player combat path before adding this
+restriction. Wilderness location or NPC combat alone is insufficient.
 
 **Unverified Boost actions** · Param 451 exposes Boost on Prayer
 9759–9760 and Hitpoints 9768–9769. The pin only scripts Crafting.
@@ -106,8 +108,7 @@ to deferred content features after their shared dependencies are ready.
   Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
   cards but no matching reset. Keep the grant with boss content. When
   available, claim before splash and bypass resistance and immunity once.
-- **Other open issues** include cave 3650's entry warning, the missing
-  ToA consume gate and Skills script 5035's unsupported opcode 4044.
+- **Other open issues** include cave 3650's entry warning and Skills script 5035's unsupported opcode 4044.
 
 ## Delivery and handover
 

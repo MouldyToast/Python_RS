@@ -169,8 +169,9 @@ class FoodTests(unittest.TestCase):
         for item, leftover, prayer, other in (
             (3024, 3026, 31, 30), (24598, 24601, 31, 30), (10925, 10927, 30, 29),
         ):
-            with self.subTest(item=item), patch.dict(GATES, wilderness=lambda player: True):
+            with self.subTest(item=item):
                 player = self.new_player("tester", 1)
+                player.cur_x, player.cur_z = 3100, 3700
                 player.worn[12] = (25252, 1)
                 inv = _get_inv(player)
                 inv[3] = (item, 1)
@@ -589,26 +590,103 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(self.player.hp, 20)
                 self.assertEqual(getattr(self.player, "food_delay_until", 0), 0)
 
-    def test_area_refusal_does_not_spend_the_bite(self):
+    def test_blighted_restore_rechecks_location_after_cooldown(self):
+        player = self.player
+        xp = xp_for_level(51) * 100
+        player.stats[STAT_PRAYER] = [10, xp]
+        self.inv[3] = (24598, 1)
+        player.cur_x, player.cur_z = 3135, 3630
+        self.click((3, 24598))
+        self.assertEqual(self.inv[3], (24601, 1))
+        self.assertEqual(player.stats[STAT_PRAYER], [30, xp])
+        player.cur_z = 3400
+        self.assertEqual(self.click((3, 24601)), [])
+        self.server.tick = player.potion_delay_until
+        self.assertEqual(self.click((3, 24601)), [
+            social_codecs.game_message("The blighted potion can be used only in the Wilderness."),
+        ])
+        self.assertEqual(self.inv[3], (24601, 1))
+        self.assertEqual(player.stats[STAT_PRAYER], [30, xp])
+        player.cur_z = 3700
+        for dose, leftover in ((24601, 24603), (24603, 24605), (24605, 229)):
+            self.click((3, dose))
+            self.assertEqual(self.inv[3], (leftover, 1))
+            self.server.tick = player.potion_delay_until
+
+    def test_blighted_food_excludes_ferox_and_preserves_stronger_overheals(self):
+        for item, hp, expected in ((24589, 20, 42), (24592, 20, 32), (24595, 20, 38), (24592, 73, 73)):
+            with self.subTest(item=item, hp=hp):
+                player = self.new_player("tester", 1)
+                player.hp = hp
+                inv = _get_inv(player)
+                inv[3] = (item, 1)
+                click = client_encoders.if_buttonx(149 << 16, 2, 3, item)
+                for x, z in ((3135, 3630), (3123, 3622), (3100, 3524)):
+                    player.cur_x, player.cur_z = x, z
+                    self.assertEqual(self.send_inputs(player, click), [
+                        social_codecs.game_message("This blighted item can be used only in the Wilderness."),
+                    ])
+                    self.assertEqual(inv[3], (item, 1))
+                    self.assertEqual(player.hp, hp)
+                    self.assertIsNone(player.player_info_state.pending_seq)
+                    self.assertEqual(getattr(player, "food_delay_until", 0), 0)
+                    self.assertEqual(getattr(player, "karambwan_delay_until", 0), 0)
+                player.cur_x, player.cur_z = 3122, 3622
+                self.send_inputs(player, click)
+                self.assertIsNone(inv[3])
+                self.assertEqual(player.hp, expected)
+
+    def test_overhealing_food_caps_at_its_heal_amount_without_lowering_hitpoints(self):
+        for item, base, current, expected in (
+            (24592, 92, 105, 109), (13441, 93, 100, 115), (27351, 60, 65, 80), (27351, 60, 81, 81),
+        ):
+            with self.subTest(item=item, current=current):
+                player = self.new_player("tester", 1)
+                player.cur_x, player.cur_z = 3100, 3700
+                player.hp, player.max_hp = current, base
+                _get_inv(player)[3] = (item, 1)
+                self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, item))
+                self.assertIsNone(_get_inv(player)[3])
+                self.assertEqual(player.hp, expected)
+
+    def test_blighted_food_checks_polygon_edges_dungeons_and_planes(self):
+        for x, z, level, allowed in (
+            (3134, 3616, 0, False), (3131, 3640, 0, True), (3470, 10849, 0, True),
+            (3100, 3525, 0, True), (3007, 3544, 0, False), (3007, 3545, 0, True),
+            (3135, 3630, 1, True), (3100, 3700, 3, True),
+            (3100, 9920, 0, True), (3100, 9920, 1, False), (3040, 9950, 0, False),
+            (1600, 11524, 0, True), (1910, 11584, 0, True), (1911, 11584, 0, False),
+            (1600, 11524, 2, False),
+        ):
+            with self.subTest(x=x, z=z, level=level):
+                player = self.new_player("tester", 1)
+                player.cur_x, player.cur_z, player.cur_level = x, z, level
+                _get_inv(player)[3] = (24589, 1)
+                self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, 24589))
+                self.assertEqual(player.hp, 42 if allowed else 20)
+
+    def test_blighted_food_uses_rotated_source_tile_and_rejects_unmapped_zone(self):
         self.inv[3] = (24589, 1)
-        with patch.dict(GATES, wilderness=lambda player: False):
-            self.assertEqual(self.click((3, 24589)), [
-                social_codecs.game_message("This blighted item can be used only in the Wilderness."),
-            ])
-        self.assertEqual(self.inv[3], (24589, 1))
-        self.assertEqual(self.player.hp, 20)
-        with patch.dict(GATES, wilderness=lambda player: True):
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = 6438, 36, 2
+        with patch("api.areas.get_region_manager") as manager:
+            zone = manager.return_value.zone_copy_at
+            zone.return_value = None
             self.click((3, 24589))
-        self.assertIsNone(self.inv[3])
-        self.assertEqual(self.player.hp, 42)
+            self.assertEqual(self.inv[3], (24589, 1))
+            zone.return_value = (3120 >> 3, 3624 >> 3, 0, 1)
+            self.click((3, 24589))
+            self.assertEqual(self.inv[3], (24589, 1))
+            self.player.cur_z = 37
+            self.click((3, 24589))
+            self.assertIsNone(self.inv[3])
 
     def test_gate_cannot_overwrite_replaced_food_or_doses_or_grant_effects(self):
         def swap(player):
             self.inv[3] = (385, 1)
             return True
 
-        with patch.dict(GATES, wilderness=swap, toa=swap):
-            for item in (24589, 27339, 27341):
+        with patch.dict(GATES, wilderness=swap, wilderness_or_ferox=swap, toa=swap):
+            for item in (24589, 24598, 27339, 27341):
                 self.inv[3] = (item, 1)
                 self.assertEqual(self.click((3, item)), [])
                 self.assertEqual(self.inv[3], (385, 1))
