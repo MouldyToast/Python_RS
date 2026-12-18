@@ -28,8 +28,8 @@ from api.script.script_dsl import (
     on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
 )
 from api.player_output.ui_api import (
-    run_client_script, if_open_main_modal,
-    if_open_main_side_pair, mes,
+    run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
+    if_open_main_side_pair, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
@@ -98,7 +98,7 @@ from api.sailing.boat_part_definitions import (
 )
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
+    _pkt, _set_varbit, _set_varp, _if_settext,
     _minimap_toggle, _play_music, _if_setevents, supplemental_defence_varps,
 )
 
@@ -184,8 +184,6 @@ IF_SHOPMAIN = refs.interfaces.shopmain
 IF_SHOPSIDE = refs.interfaces.shopside
 COMP_SHOP_ITEMS = refs.components.shopmain_items
 COMP_SHOPSIDE_ITEMS = refs.components.shopside_items
-CS2_SHOP_MAIN_INIT = refs.client_scripts.shop_main_init
-CS2_INV_INIT = refs.client_scripts.interface_inv_init
 # TSPS ShopManager quantity mode; component/varbit names verified in rev243 symbols.
 VB_SHOP_QUANTITY = refs.varbits.shop_quantity
 SHOP_QUANTITY_BUTTONS = (
@@ -1632,49 +1630,25 @@ def _num_word(n):
     return {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}.get(n, str(n))
 
 
-# ═══════════════════════════════════════════════════════════════════
-# SHIPYARD MANAGER — shop (OPNPC3) + repair (OPNPC4)
-# ═══════════════════════════════════════════════════════════════════
-
 def _handle_manager_shop(session, info, server):
-    """OPNPC3 on shipyard_manager — open Seb's Shipyard Supplies.
-
-    Capture (repair_boat.txt tick 336): standard shop interface
-    (IF 300 main + IF 301 side) with shipyard_shop (inv 969).
-    """
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     _send_supply_stock(session, stock)
-    # Send backpack, using the existing player-owned inventory.
     inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
     if_open_main_side_pair(session, IF_SHOPMAIN, IF_SHOPSIDE)
     _set_varbit(session, VB_SHOP_QUANTITY, 0)
     _flush_varps(session)
 
-    # Shop init: shop_main_init(inv, name, obj, tab, offers_buy_fifty)
-    run_client_script(session, CS2_SHOP_MAIN_INIT,
-                      stock.inv_id, SHIPYARD_SUPPLY_NAME, -1, 0, 1)
+    shop_main_init(session, stock.inv_id, SHIPYARD_SUPPLY_NAME)
 
     # The first child is reserved by the existing shop-main script.
     _if_setevents(session, *COMP_SHOP_ITEMS, 1, stock.capacity,
                   IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
                   IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
 
-    # Shopside (player inventory) init
-    # interface_inv_init(comp, inv, cols, rows, pad, dragTarget,
-    #                    op1..op5 labels)
-    run_client_script(session, CS2_INV_INIT,
-                      (COMP_SHOPSIDE_ITEMS[0] << 16)
-                      | COMP_SHOPSIDE_ITEMS[1],
-                      INV_INVENTORY, 4, 7, 0,
-                      0xFFFFFFFF,  # -1:-1 packed = no drag target
-                      "Value<col=ff9040>",
-                      "Sell 1<col=ff9040>",
-                      "Sell 5<col=ff9040>",
-                      "Sell 10<col=ff9040>",
-                      "Sell 50<col=ff9040>")
-
-    # Shopside item events: start=0, end=27, OP1-OP5 + OP10
+    interface_inv_init(session, COMP_SHOPSIDE_ITEMS, INV_INVENTORY, columns=4, rows=7,
+                       options=("Value<col=ff9040>", "Sell 1<col=ff9040>", "Sell 5<col=ff9040>",
+                                "Sell 10<col=ff9040>", "Sell 50<col=ff9040>"))
     _if_setevents(session, *COMP_SHOPSIDE_ITEMS, 0, 27,
                   IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
                   IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
@@ -1706,8 +1680,6 @@ def _supply_quantity(session, mode):
 
 
 def _supply_slot_op(session, server, *, buying, op, sub, obj):
-    # This modal pair owns the item-aware event only while actually open.
-    # Otherwise 300:16 belongs to the pre-existing item picker.
     if not _supply_shop_open(session):
         return False
     stock = server.sailing_content.shops.supplies
@@ -1890,7 +1862,7 @@ def _repair_callback(session, choice, region, boat_type, boat_slot, server,
     _open_sub(session, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
               SUB_OVERLAY, "fade_overlay")
     run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 15)
-    _if_sethide(session, *COMP_HPBAR_HP, True)
+    if_set_hide(session, COMP_HPBAR_HP, True)
     run_client_script(session, CS2_CC_DELETEALL,
                       (COMP_HPBAR_CONTAINER[0] << 16)
                       | COMP_HPBAR_CONTAINER[1])
@@ -1908,7 +1880,7 @@ def _repair_callback(session, choice, region, boat_type, boat_slot, server,
         _os(s, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
             SUB_OVERLAY, "fade_overlay")
         run_client_script(s, CS2_FADE_OVERLAY, 0, 0, 0, 255, 15)
-        _if_sethide(s, *COMP_HPBAR_HP, True)
+        if_set_hide(s, COMP_HPBAR_HP, True)
         run_client_script(s, CS2_CC_DELETEALL,
                           (COMP_HPBAR_CONTAINER[0] << 16)
                           | COMP_HPBAR_CONTAINER[1])

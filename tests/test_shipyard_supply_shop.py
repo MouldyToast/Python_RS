@@ -129,7 +129,7 @@ class SupplyShopTests(TestCase):
         old[0] = (4819, 99999)
         bits = {}
         session = SimpleNamespace(username="buyer", invs={INV_SHIPYARD_SHOP: old},
-                                  open_modal_ifaces=[], picker_objs=[4819],
+                                  open_modal_ifaces=[],
                                   varps=SimpleNamespace(
                                       get_varbit=lambda key: bits.get(key, 0),
                                       set_varbit=bits.__setitem__))
@@ -139,12 +139,11 @@ class SupplyShopTests(TestCase):
         backpack[0] = (995, 100)
         self.enterContext(patch.object(shop, "_flush_varps"))
         self.enterContext(patch.object(shop, "_if_setevents"))
-        self.enterContext(patch.object(shop, "run_client_script"))
+        self.enterContext(patch("api.player_output.ui_api._send_now"))
         self.enterContext(patch.object(shop, "if_open_main_side_pair",
             side_effect=lambda s, main, side: setattr(s, "open_modal_ifaces", [main, side])))
         send = self.enterContext(patch.object(shop, "inv_send"))
         self.enterContext(patch("engine.process.player_input_process._flush_varps"))
-        picker_give = self.enterContext(patch.object(item_picker, "_give"))
         input_process = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), bus, None, None)
 
         def click(iface, child, op, slot, obj):
@@ -167,10 +166,10 @@ class SupplyShopTests(TestCase):
         click(301, 0, 2, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 0)
         self.assertEqual(inv_count(backpack, 995), 99)
-        picker_give.assert_not_called()
+        self.assertEqual(inv_count(backpack, 4819), 0)
         session.open_modal_ifaces = []
         click(300, 16, 2, 0, 4819)
-        picker_give.assert_not_called()
+        self.assertEqual(inv_count(backpack, 4819), 0)
         session.open_modal_ifaces = [300]
         click(300, 16, 1, 0, 4819)
-        picker_give.assert_called_once_with(session, self.server, 4819, 1)
+        self.assertEqual(inv_count(backpack, 4819), 0)

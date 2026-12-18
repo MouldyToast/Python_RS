@@ -977,7 +977,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "inv_send"),
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "_if_settext"),
-            patch.object(shipyard, "_if_sethide"),
+            patch.object(shipyard, "if_set_hide"),
             patch.object(shipyard, "run_client_script"),
             patch.object(shipyard, "queue_action"),
         ):

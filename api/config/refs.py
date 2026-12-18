@@ -560,6 +560,7 @@ class components:
     # tournament_supplies
     tournament_supplies_list = Comp(interfaces.tournament_supplies, 4, "tournament_supplies:list")
     tournament_supplies_loadout_name = Comp(interfaces.tournament_supplies, 8, "tournament_supplies:loadout_name")
+    tournament_supplies_inv = Comp(interfaces.tournament_supplies, 9, "tournament_supplies:inv")
     tournament_supplies_catalogue_list = Comp(interfaces.tournament_supplies, 31, "tournament_supplies:catalogue_list")
     tournament_supplies_catalogue_scrollbar = Comp(interfaces.tournament_supplies, 32, "tournament_supplies:catalogue_scrollbar")
     tournament_supplies_loadout_apply = Comp(interfaces.tournament_supplies, 33, "tournament_supplies:loadout_apply")

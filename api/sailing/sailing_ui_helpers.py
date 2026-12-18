@@ -24,7 +24,7 @@ import logging
 
 from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
-    run_client_script, _send_now, _open_sub, SUB_OVERLAY,
+    if_set_hide, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
 from net.effect_codecs import midi_song
 from net import player_codecs as player_packets
@@ -71,11 +71,6 @@ def _flush_varps(session):
         _send_now(session, prot, payload, desc)
 
 
-def _if_sethide(session, iface, child, hidden):
-    _pkt(session, *interface_output.set_hide(iface, child, hidden),
-         f"IF_SETHIDE({iface}:{child}={hidden})")
-
-
 def _if_settext(session, iface, child, text):
     _pkt(session, *interface_output.set_text(iface, child, text),
          f"IF_SETTEXT({iface}:{child})")
@@ -120,7 +115,7 @@ def _fade_to_black(session):
               "fade_overlay")
     # fade_overlay(948): from_alpha=0, to_alpha=255, r=0, g=0, ticks=15
     run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 1)
-    _if_sethide(session, *COMP_HPBAR_HP, True)
+    if_set_hide(session, COMP_HPBAR_HP, True)
     # Clear hpbar container children
     run_client_script(session, CS2_CC_DELETEALL,
                       (COMP_HPBAR_CONTAINER[0] << 16) | COMP_HPBAR_CONTAINER[1])
@@ -141,7 +136,7 @@ def _fade_from_black(session):
               "fade_overlay")
     # fade_overlay(948): from_alpha=0, to_alpha=0, r=0, g=255?,ticks=15
     run_client_script(session, CS2_FADE_OVERLAY, 0, 0, 0, 255, 1)
-    _if_sethide(session, *COMP_HPBAR_HP, True)
+    if_set_hide(session, COMP_HPBAR_HP, True)
     run_client_script(session, CS2_CC_DELETEALL,
                       (COMP_HPBAR_CONTAINER[0] << 16) | COMP_HPBAR_CONTAINER[1])
     _minimap_toggle(session, 0)

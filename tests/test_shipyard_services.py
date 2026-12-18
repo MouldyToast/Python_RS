@@ -67,7 +67,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory = get_inv(self.session, INV_INVENTORY)
         self.inventory[0] = (shop.OBJ_COINS, 1000)
         stack = self.enterContext(ExitStack())
-        for name in ("_flush_varps", "_if_settext", "_if_sethide", "_if_setevents",
+        for name in ("_flush_varps", "_if_settext", "if_set_hide", "_if_setevents",
                      "inv_send", "mes", "run_client_script"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))

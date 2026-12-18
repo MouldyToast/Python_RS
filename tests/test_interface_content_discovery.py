@@ -84,12 +84,20 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             slot_locks.COMP_LOCKS_EXTRAOPTIONS,
             group_storage.COMP_GROUP_ITEMS,
             group_storage.COMP_GROUP_SIDE_ITEMS,
+        ):
+            with self.subTest(component=comp):
+                self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+
+        for comp in (
             item_picker.CANVAS,
+            tournament_supplies.COMP_CATALOGUE_LIST,
+            tournament_supplies.PREVIEW_ITEMS,
+            *tournament_supplies.WORN_SLOT_COMPS.values(),
             tournament_supplies.LIST_COMP,
             tournament_supplies.COMP_LOADOUT_APPLY,
         ):
             with self.subTest(component=comp):
-                self.assertTrue(bus.contains("if_button", (comp[0] << 16) | comp[1]))
+                self.assertTrue(bus.contains("configured_button", (comp[0] << 16) | comp[1]))
 
         for source, target in (
             (bank_item_ops.COMP_BANK_ITEMS, bank_tabs.COMP_BANK_TABS),

@@ -2,6 +2,8 @@ from net import interface_output
 from net import script_codecs as script_packets
 import logging
 
+from engine.game.player_queue import clear_queue, queue_action
+
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
 from api.config.refs import FRAME_TARGETS, client_scripts, components, varps
@@ -10,13 +12,13 @@ from api.player_output.output import _flush_varps, _send as _send_now
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
-    "count_dialog", "set_count_input", "confirm_overlay",
-    "mes", "run_client_script", "start_buff_timers",
+    "clear_main_input", "count_dialog", "set_count_input", "confirm_overlay",
+    "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
     "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction",
-    "if_set_text", "if_set_events",
+    "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
     "CS2_MAINMODAL_BACKGROUND", "CS2_MAINMODAL_OPEN",
@@ -128,10 +130,19 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
               f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
+MAIN_MODAL_SETUP = "main_modal_setup"
+
+
+def clear_main_input(session):
+    clear_queue(session, key=MAIN_MODAL_SETUP)
+    session.main_modal_data = None
+    session.pending_count_input = None
+
+
 def _close_sub(session, dest_if, dest_child, ctx):
     target = (dest_if, dest_child)
     if target == MAINMODAL:
-        session.pending_count_input = None
+        clear_main_input(session)
         session.open_modal_ifaces = []
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
@@ -173,6 +184,18 @@ def run_client_script(session, script_id, *args):
     _runclientscript(session, script_id, *args)
 
 
+def interface_inv_init(session, component, inventory_id, *, columns, rows, options, drag_type=0):
+    if len(options) > 5:
+        raise ValueError("interface_inv_init accepts at most five options")
+    labels = tuple(options) + ("",) * (5 - len(options))
+    run_client_script(session, client_scripts.interface_inv_init, pack_combined(*component),
+                      inventory_id, columns, rows, drag_type, -1, *labels)
+
+
+def shop_main_init(session, inventory_id, title, *, enable_buy_50=True):
+    run_client_script(session, client_scripts.shop_main_init, inventory_id, title, -1, 0, int(enable_buy_50))
+
+
 def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, duration_adjustment=0):
     clock = max(tick, 1, 1 - duration_adjustment)
     _flush_varps(session)
@@ -193,14 +216,24 @@ def if_open_main_side_pair(session, main_if, side_if,
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
-                       defer_background=False):
+                       defer_background=False, *, configure=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     if_open_main(session, interface_id)
+    if configure is None:
+        return
+
+    opened = session.open_modal_ifaces
+
+    def setup(player):
+        if player.open_modal_ifaces is opened and getattr(player, "logged_in", True):
+            player.main_modal_data = configure(player)
+
+    queue_action(session, 2, setup, key=MAIN_MODAL_SETUP)
 
 
 def if_open_main(session, interface_id):
-    session.pending_count_input = None
+    clear_main_input(session)
     session.open_modal_ifaces = [interface_id]
     _open_sub(session, interface_id, *MAINMODAL, SUB_MODAL, f"{interface_id}→mainmodal")
 
@@ -225,7 +258,7 @@ def if_close_floating_modal(session, bus=None):
 
 
 def if_open_side(session, interface_id):
-    session.pending_count_input = None
+    clear_main_input(session)
     session.open_modal_ifaces = [None, interface_id]
     _open_sub(session, interface_id, *SIDEMODAL, SUB_MODAL, f"{interface_id}→sidemodal")
 
@@ -249,6 +282,11 @@ def if_close_sub(session, target, ctx=""):
 
 
 # ── component state ────────────────────────────────────────────────
+
+def if_set_hide(session, component, hidden):
+    _send_now(session, *interface_output.set_hide(*component, hidden),
+              f"IF_SETHIDE({component[0]}:{component[1]})")
+
 
 def if_set_text(session, comp, text):
     """IF_SETTEXT on a (iface, child) component.

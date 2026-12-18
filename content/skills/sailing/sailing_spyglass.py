@@ -22,7 +22,7 @@ from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
-    run_client_script, _open_sub, SUB_OVERLAY, mes,
+    if_set_hide, run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
 from api.player_output.interfaces import IfEvent
 from net import effect_codecs as effects
@@ -164,12 +164,6 @@ def _hide_ops(session, hide=True):
     """Send HIDENPCOPS + HIDELOCOPS + HIDEOBJOPS."""
     for packet, payload, name in player_packets.operation_visibility(hide):
         _pkt(session, packet, payload, f"{name}({hide})")
-
-
-def _if_set_hide(session, comp, hidden):
-    """Send IF_SETHIDE for a component."""
-    _pkt(session, *interface_output.set_hide(comp[0], comp[1], hidden),
-         f"IF_SETHIDE({comp[0]}:{comp[1]}={hidden})")
 
 
 def _if_close(session, parent_child):
@@ -492,7 +486,7 @@ def _spyglass_tick2(session):
     run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 50)
 
     # Hide HP bar
-    _if_set_hide(session, COMP_HPBAR_HP, True)
+    if_set_hide(session, COMP_HPBAR_HP, True)
     # CC_DELETEALL on hpbar container
     run_client_script(session, CS2_CC_DELETEALL,
                       (COMP_HPBAR_CONTAINER[0] << 16 |

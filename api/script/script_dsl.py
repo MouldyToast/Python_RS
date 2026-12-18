@@ -57,7 +57,7 @@ __all__ = [
     # Worn item ops
     "on_op_worn", "on_op_worn_subop",
     # Interface events
-    "on_if_button", "on_if_button_id",
+    "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
     "on_if_open", "on_if_close",
     "on_if_button_t", "on_if_drag", "on_if_drag_id",
     # Player lifecycle
@@ -385,6 +385,17 @@ def on_main_button(bus, interface, child, action):
         action(session)
 
     on_if_button_id(bus, interface, child, handle)
+
+
+def on_configured_button(bus, component, handler):
+    """A handled click supersedes the previous prompt, preserving any new one."""
+    def handle(session, view, op, sub, obj):
+        previous = session.pending_count_input
+        if handler(session, view, op, sub, obj) and session.pending_count_input is previous:
+            session.pending_count_input = None
+
+    interface, child = component
+    bus.subscribe("configured_button", (interface << 16) | child, handle)
 
 
 def on_if_buttonx_id(bus, iface, child, handler):

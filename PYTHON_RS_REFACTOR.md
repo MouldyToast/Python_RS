@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with dynamic item catalogue buttons and deferred setup.**
+**Improve the shared gameplay API and engine first. Start with storage grid ownership and delayed quantity replies.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,35 +23,39 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Dynamic item catalogues and Take-X
+## Active batch · Storage grid buttons and delayed quantities
 
-**First change** · Reproduce a closed [Tournament Supplies](content/interfaces/tournament_supplies/tournament_supplies.py)
-grid in a BankTestCase. Register TournamentSuppliesScript, give the fresh
-server a one-entry _tournament_supplies_items list containing 385, call
-open_supplies, send CLOSE_MODAL and advance two player ticks. IF_BUTTONX
-on 100:4, op 4, sub 0 still opens a prompt. RESUME_P_COUNTDIALOG with 2
-gave the player two sharks with no modal open. The deferred configure
-pass also runs unconditionally. Test both before fixing the shared path.
+**First change** · Add a packet regression for the [deposit box](content/interfaces/bank/deposit_box.py)
+using BankTestCase with BankOpenScript registered. On a fresh player
+without an open modal, put a shark (385) in backpack slot 0. IF_BUTTONX
+on 192:24, op 5, sub 0, item 385 opens Deposit-X. Replace slot 0 with
+an iron scimitar (1323) and send RESUME_P_COUNTDIALOG with 1. This
+deposited the scimitar. Split the checks so a legitimately opened
+prompt also rejects a changed item. See [catalogue tests](tests/test_item_catalogues.py)
+for packet helpers and [deposit box tests](tests/test_deposit_box_interface.py)
+for existing transaction coverage.
 
-1. Compare [Item Picker](content/interfaces/item_picker.py) and Supplies
-   with the pin's If3ButtonHandler, InterfaceEvents, OmnishopScript and
-   ProtectedAccess.countDialog. Trace the revision-243 component grants,
-   actual dynamic sub indices, operations and client item IDs. Check
-   deferred setup, replacement and close in both scripts.
-2. Extend the existing [button registration](api/script/script_dsl.py)
-   and [UI operations](api/player_output/ui_api.py) where shared behaviour
-   belongs. on_main_button currently handles static op 1 at sub -1.
-   Dynamic grids need valid operations and live slots. Keep regular
-   inventory and overlay actions independent. Migrate catalogue, Apply,
-   preview, Examine, fixed amounts and X together. Verify through packets
-   and ticks that closed, replaced, invalid and premature clicks cannot
-   configure a new window, change a loadout, give items or displace a
-   current prompt. Check normal selection, duplicate replies and logout.
-3. Review paired storage windows next. Check the leprechaun, deposit box
-   and bank grid registrations against Sailing cargo's host and slot
-   validation. Distinguish a stale button opening a new prompt from a
-   reply to a cancelled prompt. The count packet carries only an integer.
-   Preserve interface 270 pause replies and static production buttons.
+1. Trace the pin's If3ButtonHandler, InterfaceEvents, bank side and main
+   handlers, countDialog and inventory checks. Verify the revision-243
+   grid sub, item, operation and placeholder rules. Compare the normal
+   storage opens with [Sailing cargo](content/skills/sailing/sailing_cargo_hold.py)
+   and its boat and slot checks. Use the existing input and UI owners.
+2. Check [bank deposits and withdrawals](content/interfaces/bank/bank_item_ops.py),
+   group storage and leprechaun storage alongside the deposit box.
+   Separate slots that carry item IDs from static tool buttons. Validate
+   the correct main or paired window, operation, slot and item before
+   prompting or transferring. Revalidate on reply. Keep bank rules and
+   inventory mutations with their existing owners.
+3. Cover valid moves, swaps while waiting, replacement, close, duplicate
+   replies and logout. Rejection must preserve inventories, quantity
+   settings and any unrelated prompt. Test paired and standalone hosts
+   through packets. Keep ordinary inventory, overlay and catalogue input
+   independent. A count reply carries only an integer.
+
+**Browser follow-up** · BrowserWidgetActions does not currently list
+100 or 300 among its supported widget actions. Verify the browser's
+actual item IDs, sub indices and operation grants before expanding it.
+Keep the paired shipyard shop distinct from the standalone picker.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.

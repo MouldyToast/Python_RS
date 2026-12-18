@@ -42,7 +42,7 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
         self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
-        for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "_if_set_hide",
+        for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "if_set_hide",
                      "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
                      "_cam_shake_reset", "_cam_reset", "_cam_unlock",
                      "_close_cutscene_tabs", "_minimap_toggle", "mes"):

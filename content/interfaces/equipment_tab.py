@@ -5,10 +5,10 @@ from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_if_buttonx_id, on_if_drag_id
 from api.player_output.ui_api import _set_text
 from api.config.refs import components
-from api.player_output.interfaces import IfEvent
+from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.ui_api import (
     if_open_main_modal, if_open_main_side_pair, if_set_events, mes,
-    run_client_script,
+    interface_inv_init,
 )
 from engine.game.inv import (
     INV_CAPACITY, INV_INVENTORY, _get_inv, inv_send,
@@ -20,19 +20,9 @@ IFACE_EQUIPMENT, IFACE_EQUIPMENT_SIDE = 84, 85
 IFACE_PRICECHECKER, IFACE_PRICECHECKER_SIDE = 464, 233
 IFACE_DEATHKEEP = refs.interfaces.deathkeep
 
-CS2_INTERFACE_INV_INIT = refs.client_scripts.interface_inv_init
-
-_SIDE_INV_ROWS, _SIDE_INV_COLS = 4, 7
-_SIDE_INV_DRAG_SWAP = 1        # dragType 1 -> dragcomplete_swap_big
-_SIDE_INV_NO_DRAG_COMPONENT = -1
-
 _SIDE_INV_EVENTS = (IfEvent.Op1 | IfEvent.Op10 | IfEvent.Depth1
                     | IfEvent.DragTarget)
 
-
-def _packed(comp):
-    """(interface << 16) | child — the CS2 component argument form."""
-    return (comp[0] << 16) | comp[1]
 
 # (component, fallback text). Keyed by Comp so it joins directly against
 # combat_equipment_ops.equipment_bonus_texts() with no name string.
@@ -84,13 +74,8 @@ class EquipmentTabPlugin(PluginScript):
         def open_equipment_stats(session, op, sub=-1, **_):
             if_open_main_side_pair(session, IFACE_EQUIPMENT,
                                    IFACE_EQUIPMENT_SIDE)
-            run_client_script(session, CS2_INTERFACE_INV_INIT,
-                              _packed(components.equipment_side_items),
-                              INV_INVENTORY,
-                              _SIDE_INV_ROWS, _SIDE_INV_COLS,
-                              _SIDE_INV_DRAG_SWAP,
-                              _SIDE_INV_NO_DRAG_COMPONENT,
-                              "Equip", "", "", "", "")
+            interface_inv_init(session, components.equipment_side_items, INV_INVENTORY,
+                               columns=4, rows=7, options=("Equip",), drag_type=1)
             if_set_events(session, components.equipment_side_items,
                           0, INV_CAPACITY - 1, _SIDE_INV_EVENTS)
             inv_send(session, _get_inv(session), force_full=True)
@@ -143,7 +128,7 @@ class EquipmentTabPlugin(PluginScript):
         on_if_button_id(bus, *components.equipment_side_items,
                         on_side_inv)
 
-        side = _packed(components.equipment_side_items)
+        side = pack_combined(*components.equipment_side_items)
         on_if_drag_id(bus, side, side, move_inventory_item)
 
         logger.info(f"equipment tab: {len(slot_comps or {})} stats-screen "
