@@ -66,6 +66,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             backpack = get_inv(session, INV_INVENTORY)
                             backpack[0:6] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1), (8008, 3)]
                             await self.verify_equipment(page, session, trace)
+                            await self.verify_fairy_ring(page, server.game, session)
                             await self.verify_logout(page, server, session, trace)
                             await self.disconnect(page, server)
 
@@ -199,6 +200,34 @@ class WelcomeLoginTests(unittest.TestCase):
             const groups = window.testWidgetsOverlay().client.widgetManager.groups;
             return !groups.has(84) && !groups.has(85);
         }""")
+
+    async def verify_fairy_ring(self, page, game, session):
+        self.assertTrue(game.bus.publish("loc_op2", 29495, session=session))
+        await page.wait_for_function("""() => {
+            const {cs2Vm, widgetManager} = window.testWidgetsOverlay().client;
+            return cs2Vm.varManager.getVarcInt(5) === 28 &&
+                widgetManager.getWidgetByUid((381 << 16) | 14)?.text.includes("Mudskipper Point");
+        }""")
+        await page.mouse.click(*await self.widget_point(page, 398, 19))
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
+            .getWidgetByUid((398 << 16) | 3)?.rotationZ === 1536""")
+        self.assertEqual(session.varps.get_varbit(3985), 1)
+        await page.mouse.click(*await self.widget_point(page, 381, 15))
+        await page.mouse.click(*await self.widget_point(page, 381, 141))
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
+            .getWidgetByUid((398 << 16) | 26)?.text === "Mudskipper Point" """)
+        self.assertEqual(session.varps.get_varbit(20240), 67)
+        await page.mouse.click(*await self.widget_point(page, 381, 161))
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
+            .getWidgetByUid((381 << 16) | 141)?.hidden""")
+        self.assertEqual(session.varps.get_varbit(20240), 0)
+        await page.mouse.click(*await self.widget_point(page, 398, 27))
+        await page.wait_for_function("""() => {
+            const {cs2Vm, widgetManager} = window.testWidgetsOverlay().client;
+            return cs2Vm.varManager.getVarcInt(5) === 0 &&
+                !widgetManager.groups.has(381) && !widgetManager.groups.has(398);
+        }""")
+        self.assertFalse(session.open_modal_ifaces)
 
     async def verify_logout(self, page, server, session, trace):
         await page.mouse.click(*(await self.widget_point(page, 161, 46)))

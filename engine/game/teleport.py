@@ -68,19 +68,22 @@ def land_teleport(session, x, z, level, tele_type=TeleportType.STANDARD, *,
 
 def standard_teleport(session, x, z, level=0, *, tele_type=TeleportType.STANDARD,
                       delay=TELE_DELAY, start_anim=TELE_START_ANIM, gfx=TELE_GFX,
-                      gfx_height=TELE_GFX_HEIGHT, still_valid=None):
+                      gfx_height=TELE_GFX_HEIGHT, still_valid=None, anim_delay=0,
+                      end_anim=-1, on_land=None):
     if player_queue.is_delayed(session) or not can_teleport(session, tele_type, still_valid=still_valid):
         return False
 
     cancel_interaction_action(session)
-    _play_player_anim(session, session.combat, start_anim, prio=0)
+    _play_player_anim(session, session.combat, start_anim, prio=0, delay=anim_delay)
     _send_player_spotanim(session, gfx, height=gfx_height)
     player_queue.delay(session, delay)
 
     def arrive(player):
         landed = land_teleport(player, x, z, level, tele_type, still_valid=still_valid)
         if player.logged_in and player.combat.dying_ticks < 0:
-            player.player_info_state.set_sequence(-1)
+            player.player_info_state.set_sequence(end_anim if landed else -1)
+            if landed and on_land is not None:
+                on_land(player)
             if not landed:
                 _send_player_spotanim(player, -1)
 

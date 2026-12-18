@@ -83,6 +83,8 @@ export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
 export const EQUIPMENT_SIDE_GROUP_ID = 85;
 const INTERFACE_INV_INIT = 149;
+const FAIRY_RING_GROUP_ID = 398;
+const FAIRY_RING_LOG_GROUP_ID = 381;
 export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
@@ -123,6 +125,7 @@ const WELCOME_BANNER_SCRIPT = 1207;
 const GAMEFRAME_SCRIPTS = new Set([
     GRAVESTONE_TRANSMIT_DATA,
     LOGIN_SCRIPT, 109, 1749, SCRIPT_CHATMENU_OPTIONS, CHATDEFAULT_STOPINPUT_SCRIPT, CHATDEFAULT_RESTOREINPUT_SCRIPT,
+    101, 402, // Close search and refresh the travel log.
     227, 915, 917, 2524, // Steel border, side tab and modal.
     8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
 ]);
@@ -950,6 +953,9 @@ export class OsrsClient {
             }
             return;
         }
+        if (payload.action === "set_text" && (payload.uid >>> 16) === FAIRY_RING_LOG_GROUP_ID) {
+            await manager.loadGroupForCs2Lookup(FAIRY_RING_LOG_GROUP_ID);
+        }
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
@@ -1025,7 +1031,7 @@ export class OsrsClient {
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
         const isXpDrops = target.uid === XP_DROPS_UID && payload.groupId === XP_DROPS_GROUP_ID;
         const isMainModal = target.uid === MAIN_MODAL_UID &&
-            [4, 84, 464, GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
+            [4, 84, FAIRY_RING_GROUP_ID, 464, GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&

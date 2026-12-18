@@ -63,14 +63,14 @@ class BrowserWidgetActions(InterfaceState):
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
-    def equipment_open(self):
+    def pair_open(self, main_group, side_group):
         main = pack_combined(*components.toplevel_osrs_stretch_mainmodal)
         side = pack_combined(*components.toplevel_osrs_stretch_sidemodal)
-        return self.modals.get(main) == interfaces.equipment and self.modals.get(side) == interfaces.equipment_side
+        return self.modals.get(main) == main_group and self.modals.get(side) == side_group
 
     def allows_equipment_move(self, uid, source, target):
         side = components.equipment_side_items
-        return (uid == pack_combined(*side) and self.equipment_open()
+        return (uid == pack_combined(*side) and self.pair_open(interfaces.equipment, interfaces.equipment_side)
                 and all(self.has_event(*side, slot, IfEvent.DragTarget) for slot in (source, target)))
 
     def allows_action(self, uid, op, slot, bus, session):
@@ -80,8 +80,15 @@ class BrowserWidgetActions(InterfaceState):
         ops = OVERLAY_OPS.get((group, child))
         if ops:
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
+        if group in (interfaces.fairyrings, interfaces.fairyrings_log):
+            label = group == interfaces.fairyrings_log and (
+                child in range(12, 139, 2) or child in range(141, 151)
+            )
+            return (slot == -1 and (op == 1 or op == 2 and label)
+                    and self.pair_open(interfaces.fairyrings, interfaces.fairyrings_log)
+                    and bus.contains("if_button", uid))
         if (group, child) == components.equipment_side_items:
-            return (self.equipment_open() and op in (1, 10) and slot >= 0
+            return (self.pair_open(interfaces.equipment, interfaces.equipment_side) and op in (1, 10) and slot >= 0
                     and self.has_event(group, child, slot, IfEvent.Op1 << (op - 1))
                     and bus.contains("if_buttonx", uid))
         if (group, child) in (components.worldswitcher_close, components.worldswitcher_logout):

@@ -30,6 +30,12 @@ from content.interfaces.prayer_plugin import PrayerTabScript
 from content.interfaces.spellbook_filter import SpellbookFilterPlugin
 from content.skills.sailing import sailing_spyglass as spy
 from engine.process.player_logout_process import PlayerLogoutProcess
+from content.transports import fairy_ring
+from engine.game.player_queue import delay, is_delayed, process_queues
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
+from net.player_info import PlayerInfoState
+from net.script_codecs import run_client_script
 from tests.bank_fixture import BankPacketTestCase
 from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
@@ -49,6 +55,175 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
+
+
+class FairyRingPackets(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        self.player.logged_in = True
+        self.player.hp = 10
+        self.player.combat = CombatState()
+        self.player.player_index = 1
+        self.player.player_info_state = PlayerInfoState(1)
+        self.player.ui.set_top_level(161)
+        self.player.ui.bus = self.bus
+        fairy_ring.FairyRingScript().startup(self.bus, self.server)
+
+    def configure(self, hub=29495):
+        self.assertTrue(self.bus.publish("loc_op2", hub, session=self.player, tick=1))
+        self.assertEqual(self.player.open_modal_ifaces, [398, 381])
+
+    def test_closed_dial_and_log_cannot_change_the_selection(self):
+        self.button((398, 19), 2, 0)
+        self.button((398, 19), 1)
+        self.button((381, 14), 1)
+        self.button((381, 15), 1)
+        self.button((398, 26), 1)
+        self.assertEqual(fairy_ring._current_code(self.player), "AIP")
+        self.assertEqual(self.player.varps.get_varbit(20240), 0)
+        self.assertFalse(self.output)
+
+    def test_rotors_require_the_first_static_operation_and_live_pair(self):
+        self.configure()
+        for op, sub in ((2, -1), (1, 0)):
+            with self.subTest(op=op, sub=sub):
+                self.button((398, 19), op, sub)
+                self.assertEqual(self.player.varps.get_varbit(3985), 0)
+        for child, code in enumerate(("DIP", "AIP", "ALP", "AIP", "AIS", "AIP"), 19):
+            self.button((398, child), 1)
+            self.assertEqual(fairy_ring._current_code(self.player), code)
+        ui_api.if_close_sub(self.player, ui_api.SIDEMODAL)
+        self.button((398, 19), 1)
+        self.assertEqual(fairy_ring._current_code(self.player), "AIP")
+
+    def test_log_order_favourites_and_reopen(self):
+        self.configure(29560)
+        label = interface_output.set_text(381, 14, "<br>Asgarnia: Mudskipper Point")
+        self.assertLess(self.output.index(label), next(i for i, (packet, _) in enumerate(self.output)
+                                                      if packet == ServerProt.IF_OPENSUB))
+        get = self.player.varps.get_varbit
+        self.button((381, 14), 2)
+        self.button((381, 15), 1)
+        self.assertEqual((get(20240), get(20241)), (67, 0))
+        self.button((381, 17), 1)
+        self.assertEqual(get(20241), 66)
+        self.button((381, 141), 1)
+        self.assertEqual(fairy_ring._current_code(self.player), "AIQ")
+        self.button((381, 141), 2)
+        self.assertEqual((get(20240), get(20241), get(20239)), (66, 0, 1))
+        self.assertNotIn(run_client_script(101, 28), self.output)
+        self.packet(client_encoders.close_modal())
+        self.assertIn(run_client_script(101, 28), self.output)
+        self.configure()
+        self.assertEqual(fairy_ring._current_code(self.player), "AIP")
+        self.button((381, 141), 1)
+        self.assertEqual(fairy_ring._current_code(self.player), "AIR")
+        self.button((381, 161), 1)
+        self.assertEqual((get(20240), get(20239)), (0, 0))
+
+    def test_invalid_log_actions_and_stale_confirmation(self):
+        self.configure()
+        self.button((381, 14), 1)
+        for component, op, sub in (((381, 16), 3, -1), ((381, 17), 2, -1),
+                                   ((381, 17), 1, 0), ((398, 26), 2, -1), ((398, 26), 1, 0)):
+            self.button(component, op, sub)
+        delay(self.player, 1)
+        self.button((381, 16), 1)
+        self.button((381, 15), 1)
+        self.button((398, 26), 1)
+        delay(self.player, 0)
+        self.assertEqual(self.player.open_modal_ifaces, [398, 381])
+        ui_api.if_open_main_side_pair(self.player, 84, 85)
+        self.assertEqual(self.output.count(run_client_script(101, 28)), 1)
+        self.button((381, 16), 1)
+        self.button((381, 15), 1)
+        self.button((398, 26), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [84, 85])
+        self.assertEqual(fairy_ring._current_code(self.player), "AIQ")
+        self.assertEqual(self.player.varps.get_varbit(20240), 0)
+        self.assertFalse(getattr(self.player, "_action_queue", None))
+
+    def test_confirmation_moves_once_then_last_destination_reuses_travel(self):
+        self.configure()
+        move_gameframe(self.player, 548)
+        self.button((381, 14), 1)
+        self.button((398, 26), 1)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertTrue(is_delayed(self.player))
+        self.button((398, 26), 1)
+        self.bus.publish("loc_op1", 29495, session=self.player)
+        self.assertEqual(len(self.player._action_queue), 1)
+        for _ in range(2):
+            process_queues(self.player)
+            self.assertEqual(self.player.varps.get_varbit(20250), 0)
+        process_queues(self.player)
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (2996, 3114))
+        self.assertEqual(self.player.player_info_state.pending_seq, (3266, 0))
+        self.assertEqual(self.player.varps.get_varbit(5374), 3)
+        self.assertEqual(self.player.varps.get_varbit(20250), 1)
+        self.assertFalse(self.player._action_queue)
+        self.player.cur_x = 3200
+        self.bus.publish("loc_op3", 29560, session=self.player)
+        for _ in range(3):
+            process_queues(self.player)
+        self.assertEqual(self.player.cur_x, 2996)
+
+    def test_walk_interrupts_selection_and_late_confirm_cannot_cancel_the_route(self):
+        self.configure()
+        self.button((381, 14), 1)
+        self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertIn(run_client_script(101, 28), self.output)
+        self.button((398, 26), 1)
+        self.assertEqual(self.player.target_x, 3223)
+        self.assertFalse(is_delayed(self.player))
+
+    def test_unknown_combination_and_empty_favourites_do_not_start_travel(self):
+        self.configure()
+        self.button((381, 141), 1)
+        self.button((381, 141), 2)
+        self.button((381, 161), 1)
+        self.button((398, 26), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [398, 381])
+        self.assertFalse(is_delayed(self.player))
+        self.assertEqual(self.player.varps.get_varbit(20250), 0)
+
+    def test_full_favourites_use_the_icon_after_the_scrollbar(self):
+        self.configure()
+        for child in (14, 16, 22, 24, 26, 30, 34, 36, 38, 40):
+            self.button((381, child), 2)
+        get = self.player.varps.get_varbit
+        self.assertEqual(get(20239), 1023)
+        before = [get(var) for var in range(20240, 20250)]
+        self.button((381, 42), 2)
+        self.button((381, 166), 1)
+        self.assertEqual([get(var) for var in range(20240, 20250)], before)
+        self.button((381, 167), 1)
+        self.assertEqual([get(var) for var in range(20240, 20250)], before[:5] + before[6:] + [0])
+
+    def test_death_during_departure_prevents_arrival_and_history_update(self):
+        self.bus.publish("loc_op1", 29495, session=self.player)
+        self.assertTrue(is_delayed(self.player))
+        self.player.hp = 0
+        self.player.combat.dying_ticks = 1
+        for _ in range(3):
+            process_queues(self.player)
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3222, 3218))
+        self.assertEqual(self.player.varps.get_varbit(20250), 0)
+        self.assertFalse(self.player._action_queue)
+
+    def test_logout_cancels_pending_travel_and_rejects_late_input(self):
+        self.configure()
+        self.button((381, 14), 1)
+        self.button((398, 26), 1)
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        before = self.player.cur_x, self.player.cur_z
+        self.button((398, 26), 1)
+        for _ in range(5):
+            process_queues(self.player)
+        self.assertEqual((self.player.cur_x, self.player.cur_z), before)
+        self.assertEqual(self.player.varps.get_varbit(20250), 0)
+        self.assertFalse(self.player._action_queue)
 
 
 class LogoutPackets(BankPacketTestCase):
@@ -823,6 +998,30 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.allows_resume(options - 1, 1))
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
+
+    async def test_browser_ring_controls_require_mounted_pair_and_registered_operations(self):
+        game = SimpleNamespace(bus=EventBus())
+        fairy_ring.FairyRingScript().startup(game.bus, game)
+        ui = BrowserWidgetActions()
+        native = SimpleNamespace(if_buttonx=AsyncMock())
+        dial = 398 << 16 | 19
+        label = 381 << 16 | 14
+        click = dict(type="widget_action", uid=dial, op=1)
+
+        async def stream():
+            ui.record("if_open_sub", interface_codecs.open_sub(398, 161, 16, 0))
+            yield json.dumps(click)
+            ui.record("if_open_sub", interface_codecs.open_sub(381, 161, 74, 0))
+            for invalid in (dict(slot=0), dict(op=2), dict(uid=label + 1, op=2), dict(uid=label - 2)):
+                yield json.dumps(click | invalid)
+            yield json.dumps(click)
+            yield json.dumps(click | dict(uid=label, op=2))
+            ui.record("if_open_sub", interface_codecs.open_sub(85, 161, 74, 0))
+            yield json.dumps(click)
+
+        await relay_input(stream(), native, self.session, game, ui)
+        self.assertEqual([call.args for call in native.if_buttonx.await_args_list],
+                         [(dial, 1, -1, -1), (label, 2, -1, -1)])
 
     async def test_browser_equipment_grid_requires_both_panels_and_live_grants(self):
         game = SimpleNamespace(bus=EventBus())

@@ -403,7 +403,7 @@ def _button_enabled(session, component, op, sub, dynamic):
     return sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1))
 
 
-def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
+def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, guard=None):
     def handle(session, op=1, sub=-1):
         if op not in ops or not getattr(session, "logged_in", True):
             return
@@ -411,6 +411,8 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
             if modal != (component[0],) or not session.ui.contains_modal(component[0]):
                 return
         if not _button_enabled(session, component, op, sub, dynamic):
+            return
+        if guard is not None and not guard(session):
             return
         if dynamic:
             _dispatch_modal(session, handler, op=op, sub=sub)

@@ -25,6 +25,7 @@ from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanc
 from content.interfaces.equipment_tab import EquipmentTabPlugin
 from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
 from content.skills.construction.rooms import portal_nexus
+from content.transports.fairy_ring import FairyRingScript
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
@@ -68,6 +69,7 @@ class TeleportTests(unittest.TestCase):
         EquipmentTabPlugin().startup(self.bus, server)
         SkillcapePlugin().startup(self.bus, server)
         portal_nexus.register_interactions(self.bus)
+        FairyRingScript().startup(self.bus, server)
         self.shrine = ZulrahInstanceScript()
         self.shrine.manager = Mock()
         self.shrine.configure(self.bus, server)
@@ -103,6 +105,18 @@ class TeleportTests(unittest.TestCase):
         self.assertIsNotNone(player.pending_choice_input)
         self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, option))
         self.assertIsNone(player.pending_choice_input)
+
+    def test_ring_loc_to_log_confirmation_and_arrival(self):
+        player = self.player()
+        self.click_loc(player, 29495, 2)
+        self.assertEqual(player.open_modal_ifaces, [398, 381])
+        self.send(player, client_encoders.if_buttonx(381 << 16 | 16, 1, -1, -1))
+        self.send(player, client_encoders.if_buttonx(398 << 16 | 26, 1, -1, -1))
+        self.assertEqual(player.player_info_state.pending_seq, (3265, 30))
+        for _ in range(3):
+            process_queues(player)
+        self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2700, 3247, 0))
+        self.assertEqual(player.varps.get_varbit(5374), 2)
 
     def test_held_input_cannot_replace_a_cape_teleport(self):
         player = self.player()

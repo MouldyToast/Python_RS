@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with fairy ring dial and travel log actions.**
+**Improve the shared gameplay API and engine first. Start with portal nexus configuration actions.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,26 +23,35 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Fairy ring dial and travel log actions
+## Active batch · Portal nexus configuration actions
 
-**First change** · Add a packet regression in [the interface tests](tests/test_protocol_interfaces.py).
-Start [FairyRingScript](content/transports/fairy_ring.py) with BankPacketTestCase,
-a logged-in player on root 161 and no modal. IF_BUTTONX 398:19 op 2 sub 0
-currently changes varbit 3985 from 0 to 1 and sets _fairy_ring_code to DIP.
-Reject input while closed. Open via loc 29495 op 2 and test wrong op and
-wrong sub separately. Confirm op 1 sub -1 rotates once with [398, 381] open.
+**First change** · Add a packet regression to [the teleport tests](tests/test_teleport.py).
+With [portal_nexus](content/skills/construction/rooms/portal_nexus.py)
+registered and no modal, set poh_nexus_left_click_temp (6669) to 1.
+IF_BUTTONX 19:17 op 2 sub 0 currently clears it. Reject that packet and
+a closed op 1 sub -1. Configure loc 33408 via op 3, seed the selection
+and verify only op 1 sub -1 on the mounted checkbox clears it.
 
-1. Compare OpenRune FairyRingScript selection, rotation, confirmation,
-   log entries, favourites and close hooks with the world and POH callers.
-   Verify cache 2796 button operations, child IDs and log text ordering
-   around CS2 8156. Replace raw button handlers with shared modal actions.
-2. Check missing or replaced panels, delay, interruption, logout, reopen
-   and stale confirmation. Invalid inputs must leave the code, favourites,
-   pending travel and destination unchanged. Verify one valid journey
-   through movement and cleanup. Preserve existing destinations and saves.
-3. Trace browser routing, mounts and operation grants before enabling
-   input on root 161. Check native frame moves separately. Inspect related
-   paired transport selectors for the same ownership gap before expanding.
+1. Trace locs 33408–33410, the temporary and permanent slots, the loc
+   override and the separate op 2 teleport menu. The pin lacks a direct
+   telenexus script. Compare OpenRune RunePouchScript modal buttons and
+   drags and PlayerInterfaceExtensions replacement and close handling.
+2. Verify the 243 definitions and CS2 listeners for Done, Confirm, the
+   checkbox, available and slotted rows and every drag target. Replace
+   raw handlers with shared modal operations. Check grants, indices,
+   tier capacity and delay. Verify actual op and sub values before
+   enabling any action in the browser.
+3. Test save, cancel, walk, panel replacement, logout and reopen.
+   Stale clicks and drags must leave both configurations and the loc
+   unchanged. Check the lifetime of poh_nexus_loc and reuse the existing
+   picker and quick teleport regressions. Inspect related POH selection
+   menus for unguarded configuration actions before expanding.
+
+**Fairy ring follow-up** · POH furniture 29228 and 29229 has definitions
+in superior_garden.py but no ring travel handlers. Keep POH access,
+quest, staff and visited-destination rules separate from modal actions.
+Investigate the unrelated XP drops listener on 122:0 separately. Script
+999 reports unsupported opcode 8022 on browser login.
 
 **Equipment follow-up** · Check the browser player preview on 84 against
 the cache model and TSPS widget renderer. The character was absent from

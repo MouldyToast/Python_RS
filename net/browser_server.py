@@ -1090,7 +1090,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             group = uid >> 16
             if group in (interfaces.wornitems, interfaces.equipment):
                 if group == interfaces.equipment:
-                    if widget_actions is None or not widget_actions.equipment_open():
+                    if widget_actions is None or not widget_actions.pair_open(interfaces.equipment, interfaces.equipment_side):
                         continue
                     slots = game.combat_system.equipment_slot_comps
                 else:

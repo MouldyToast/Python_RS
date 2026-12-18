@@ -358,14 +358,19 @@ export function registerWidgetOps(handlers) {
         (widget.params ??= new Map()).set(id, value);
     });
 
-    handlers.set(Opcodes.CC_SETMODELANGLE, (ctx, intOp) => {
+    const setModelAngle = (ctx, widget) => {
         const [modelOffsetX, modelOffsetY, rotationX, rotationY, rotationZ, modelZoom] = ctx.takeInts(6);
-        const widget = getTargetWidget(ctx, intOp);
         if (widget) {
             Object.assign(widget, {modelOffsetX, modelOffsetY, rotationX, rotationY, rotationZ, modelZoom,
                 modelAngleX: rotationX, modelAngleY: rotationY, modelAngleZ: rotationZ});
             ctx.widgetManager.invalidateWidgetRender(widget);
         }
+    };
+    handlers.set(Opcodes.CC_SETMODELANGLE, (ctx, intOp) => setModelAngle(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETMODELANGLE, ctx => setModelAngle(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.IF_GETMODELANGLE_Z, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        ctx.pushInt(widget?.rotationZ ?? widget?.modelAngleZ ?? 0);
     });
 
     const setObject = (ctx, intOp, itemQuantityMode) => {

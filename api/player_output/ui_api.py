@@ -190,8 +190,12 @@ def _set_text(session, comp, text):
 
 
 def close_modals(session, bus=None):
-    closed = getattr(session, "open_modal_ifaces", ()) or ()
     if_close_floater(session, modal_only=True)
+    _close_main_side(session, bus)
+
+
+def _close_main_side(session, bus):
+    closed = getattr(session, "open_modal_ifaces", ()) or ()
     _close_sub(session, *MAINMODAL, "mainmodal")
     _close_sub(session, *SIDEMODAL, "sidemodal")
 
@@ -235,13 +239,25 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
         run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
 
 
+def _open_modals(session, main, side=None):
+    mounted = [main] if side is None else [main, side]
+    previous = getattr(session, "open_modal_ifaces", None)
+    if previous and previous != mounted:
+        _close_main_side(session, session.ui.bus)
+    else:
+        clear_main_input(session)
+    session.open_modal_ifaces = mounted
+    if main is not None:
+        _open_sub(session, main, *MAINMODAL, SUB_MODAL, f"{main}→mainmodal")
+    if side is not None:
+        _open_sub(session, side, *SIDEMODAL, SUB_MODAL, f"{side}→sidemodal")
+
+
 def if_open_main_side_pair(session, main_if, side_if,
                            colour=-1, transparency=-1):
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
-    if_open_main(session, main_if)
-    _open_sub(session, side_if, *SIDEMODAL, SUB_MODAL, f"{side_if}→sidemodal")
-    session.open_modal_ifaces.append(side_if)
+    _open_modals(session, main_if, side_if)
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
@@ -262,9 +278,7 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
 
 
 def if_open_main(session, interface_id):
-    clear_main_input(session)
-    session.open_modal_ifaces = [interface_id]
-    _open_sub(session, interface_id, *MAINMODAL, SUB_MODAL, f"{interface_id}→mainmodal")
+    _open_modals(session, interface_id)
 
 
 def if_close_floater(session, *, modal_only=False):
@@ -281,9 +295,7 @@ def if_open_floating_modal(session, interface_id):
 
 
 def if_open_side(session, interface_id):
-    clear_main_input(session)
-    session.open_modal_ifaces = [None, interface_id]
-    _open_sub(session, interface_id, *SIDEMODAL, SUB_MODAL, f"{interface_id}→sidemodal")
+    _open_modals(session, None, interface_id)
 
 
 def _cancel_overlay_reply(session, target):
