@@ -57,6 +57,10 @@ IMBUED_RINGS_OF_THE_GODS = (13202, 25252, 26764)
 POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
 
+SCARAB_BUFF = 4374
+SCARAB_INTERVAL = 4
+SCARAB_DURATION = 8 * SCARAB_INTERVAL
+SCARAB_RESTORE = (("restore", PRAY, 0, 8),)
 ADRENALINE_DURATION = 250
 ADRENALINE_WARNING_LEAD = 17
 ADRENALINE_BUFF = 4375
@@ -244,7 +248,7 @@ def _update_antifire(session, varbit, remaining):
 
 
 def _reset_potion_timers(session, **_):
-    _clear_adrenaline(session)
+    _clear_toa_effects(session)
     _clear_stamina(session)
     session.antifire_deadlines = dict.fromkeys(ANTIFIRE_COUNTDOWNS, 0)
     for varbit in ANTIFIRE_COUNTDOWNS:
@@ -300,7 +304,16 @@ def _fx_toa_salt(session, tick):
 
 
 def _fx_toa_scarab(session, tick):
-    session.scarab_until = tick + 36
+    _apply_boosts(session, SCARAB_RESTORE)
+    session.scarab_until = tick + SCARAB_DURATION
+    start_buff_timers(session, tick, SCARAB_BUFF, duration=session.scarab_until)
+
+
+def _clear_scarab(session):
+    active = getattr(session, "scarab_until", 0)
+    session.scarab_until = 0
+    if active:
+        run_client_script(session, refs.client_scripts.buff_bar_start, SCARAB_BUFF, 0)
 
 
 def _fx_toa_adrenaline(session, tick):
@@ -309,7 +322,7 @@ def _fx_toa_adrenaline(session, tick):
     start_buff_timers(session, tick, ADRENALINE_BUFF, duration=session.adrenaline_until)
 
 
-def _clear_adrenaline(session, **_):
+def _clear_adrenaline(session):
     active = getattr(session, "adrenaline_until", 0)
     session.adrenaline_until = 0
     if getattr(session, "varps", None) is not None:
@@ -318,9 +331,14 @@ def _clear_adrenaline(session, **_):
         run_client_script(session, refs.client_scripts.buff_bar_start, ADRENALINE_BUFF, 0)
 
 
+def _clear_toa_effects(session, **_):
+    _clear_scarab(session)
+    _clear_adrenaline(session)
+
+
 def _on_instance_leave(player, key, **_):
     if key == "toa":
-        _clear_adrenaline(player)
+        _clear_toa_effects(player)
 
 
 EFFECTS = {
@@ -400,8 +418,8 @@ class ConsumablesPlugin(PluginScript):
         bus.subscribe_unbound("player_tick", self._tick)
         bus.subscribe_unbound("special_attack_adjust_cost", self._adjust_special_cost)
         bus.subscribe_unbound("instance_player_leave", _on_instance_leave)
-        bus.subscribe_unbound("session_logout", _clear_adrenaline)
-        bus.subscribe_unbound("player_death_finish", _clear_adrenaline)
+        bus.subscribe_unbound("session_logout", _clear_toa_effects)
+        bus.subscribe_unbound("player_death_finish", _clear_toa_effects)
         logger.info(f"consumables: {len(FOODS)} foods, "
                     f"{len(INEDIBLE_FOODS)} inedible, {len(POTIONS)} "
                     f"potion chains; "
@@ -559,6 +577,14 @@ class ConsumablesPlugin(PluginScript):
         if session.stamina_until and tick >= session.stamina_until:
             _clear_stamina(session)
             mes(session, "Your stamina potion has expired.")
+
+        if session.scarab_until:
+            remaining = session.scarab_until - tick
+            if 0 <= remaining < SCARAB_DURATION and remaining % SCARAB_INTERVAL == 0:
+                _apply_boosts(session, SCARAB_RESTORE)
+            if remaining <= 0:
+                _clear_scarab(session)
+                mes(session, "The effects of the blessed crystal scarab have worn off.")
 
         if session.adrenaline_until:
             remaining = session.adrenaline_until - tick

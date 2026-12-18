@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with blessed crystal scarab 27335 and timed Prayer restoration.**
+**Start with silk dressing 27323 and timed Hitpoints restoration.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,34 +23,40 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut restoration over time
+## Active batch · Tombs of Amascut silk dressing
 
-**First change** · Use [FoodTests.enter_toa](tests/test_food.py) and
-149:0 button 2 to consume 27335 with drained Prayer. Check 27337 then
-the empty slot. [ConsumablesPlugin](content/consumables/consumables.py)
-sets `scarab_until` to tick + 36 but never restores Prayer. Trace
-OpenRune's `ToaPotionEffect`, `ToaOverTimeEffect` and
-`ToaPotionTimerScript`. Restore 8 immediately and every four ticks for
-eight more pulses, with the final pulse and expiry message at +32.
-Test capped restoration, existing overboosts, refresh without stacking,
-and no additional pulse on the starting tick. Check both doses and
-refusals through [ToA mechanics](content/bosses/toa/toa_mechanics.py).
+**First change** · Exercise 27323 through 149:0 button 2 before and
+after [FoodTests.enter_toa](tests/test_food.py). The current silk test
+sets a deadline directly. [Food definitions](content/consumables/consumable_defs.py)
+register 27323 and 27325 as unrestricted food. The cache says Apply.
+[ConsumablesPlugin](content/consumables/consumables.py) currently heals
+one HP per tick for 100 ticks.
 
-**Shared lifecycle** · Reuse the existing consumable tick, death,
-instance leave, login and logout hooks. Test room changes, forced
-teardown, and another player remaining in the raid. Verify cache
-struct 4374 and the Prayer timer in [CombatOptionsTests](tests/test_web_combat_options.py).
-Ally Prayer restoration belongs to Tears of Elidinis. Compare
-`restoreAlliesPrayer` and `ToaConsumableGate.allies` separately for
-range, level, membership and ghost handling.
+Compare the pin's PotionData, ConsumePotionScript, ToaConsumableGate,
+ToaPotionEffect, ToaOverTimeEffect and ToaPotionTimerScript. Verify the
+potion delay and invocation checks. The row has zero direct heal and
+the timed handler is absent from the Dehydration list. Keep the raid
+check in [ToA mechanics](content/bosses/toa/toa_mechanics.py). Check
+27323 → 27325 → empty, refusal, cooldown and stale inventory clicks.
 
-**Related supply checks** · Silk dressing 27323/27325 is registered as
-ungated food and heals one per tick. Compare the pin's potion path,
-invocations and immediate 5 HP followed by 19 pulses five ticks apart
-before changing its routing. Verify smelling salt cleanup at the same
-boundaries. Check why ToA's logout handler looks up an occupant after
-PlayerLogoutProcess has already removed them before changing challenge
-death or wipe handling.
+Restore 5 HP immediately and 19 more times five ticks apart. Test the
+last pulse and expiry at +95, caps and overboosts, refresh, concurrent
+scarab use and cleanup through the existing raid supply hooks. Verify
+struct 4373 and varc 1095 in [CombatOptionsTests](tests/test_web_combat_options.py).
+Remove the old food path and check the remaining anglerfish caller of
+HEAL_FNS. Keep normal food and potion behaviour intact.
+
+**Related supply checks** · Compare smelling salt cleanup against
+ToaSmellingSaltsEffect.clear on death, exit and logout. Check why
+PlayerLogoutProcess removes the occupant before ToA's logout handler
+looks up their challenge state before changing wipe handling.
+
+**Tears of Elidinis** · Compare 27327 against applyTearsOfElidinis
+and restoreAlliesPrayer. Python_RS can lower overboosted Prayer,
+restores more skills than the pin and omits nearby allies. Verify
+same-raid membership, non-ghost allies, equal plane, Chebyshev range
+one, the ally message and the distinct 25% self and 10% ally formulas.
+Keep the scarab's timed restoration personal.
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified

@@ -988,6 +988,66 @@ class FoodTests(unittest.TestCase):
                       "scarab_until", "salt_until"):
             self.assertEqual(getattr(self.player, field, 0), 0, field)
 
+    def test_scarab_restores_only_the_user_on_crack_then_eight_times(self):
+        member = self.new_player("other", 2)
+        self.enter_toa("On a Diet", "Dehydration", member=member)
+        xp = xp_for_level(99) * 100
+        member.stats[STAT_PRAYER] = [1, xp]
+        self.player.stats[STAT_PRAYER] = [1, xp]
+        self.inv[0] = (6714, 1)
+        self.inv[3] = (27335, 1)
+        packets = self.click((3, 27335))
+        self.assertEqual(self.inv[3], (27337, 1))
+        self.assertEqual(self.player.stats[STAT_PRAYER], [9, xp])
+        self.assertEqual(packets[-4:], [
+            self.update(3), player_codecs.update_stat(STAT_PRAYER, 9, xp // 100),
+            encode_varp(3079, 100, "")[:2], script_codecs.run_client_script(5931, 4374, 132),
+        ])
+        self.assertEqual(self.click((3, 27337)), [])
+        self.assertEqual(self.click((3, 27335)), [self.snapshot()])
+        self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+        self.assertEqual(self.manager.session_for_player(self.player).toa_raid.current_room, "het")
+        self.player.packet_writer.reset_mock()
+        for tick in range(100, 138):
+            self.server.tick = tick
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            expected = 9 + 8 * min(8, (tick - 100) // 4)
+            self.assertEqual(self.player.stats[STAT_PRAYER], [expected, xp], tick)
+        self.assertEqual(member.stats[STAT_PRAYER], [1, xp])
+        self.assertEqual([call.args for call in self.player.packet_writer.send_raw.call_args_list], [
+            *(player_codecs.update_stat(STAT_PRAYER, level, xp // 100) for level in range(17, 74, 8)),
+            script_codecs.run_client_script(5931, 4374, 0),
+            social_codecs.game_message("The effects of the blessed crystal scarab have worn off."),
+        ])
+
+    def test_scarab_refresh_replaces_pending_pulses_and_leaves_no_vial(self):
+        self.enter_toa()
+        self.player.stats[STAT_PRAYER] = [0, xp_for_level(99) * 100]
+        self.inv[3] = (27335, 1)
+        self.click((3, 27335))
+        self.server.tick = 103
+        packets = self.click((3, 27337))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(packets[-1], script_codecs.run_client_script(5931, 4374, 135))
+        for tick in range(103, 140):
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            self.assertEqual(self.player.stats[STAT_PRAYER][0], 16 + 8 * min(8, (tick - 103) // 4), tick)
+
+    def test_scarab_preserves_overboost_then_caps_at_earned_prayer(self):
+        xp = xp_for_level(53) * 100 - 1
+        self.player.stats[STAT_PRAYER] = [60, xp]
+        for item in (27335, 27337):
+            with self.subTest(item=item):
+                self.assert_refused(item)
+        self.enter_toa()
+        self.click((3, 27337))
+        self.assertEqual(self.player.stats[STAT_PRAYER], [60, xp])
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=104)
+        self.assertEqual(self.player.stats[STAT_PRAYER], [60, xp])
+        self.player.stats[STAT_PRAYER][0] = 50
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=108)
+        self.assertEqual(self.player.stats[STAT_PRAYER], [52, xp])
+
     def test_adrenaline_refusal_then_two_doses_without_a_vial(self):
         self.assert_refused(27339)
         instance = self.enter_toa()
@@ -1088,41 +1148,81 @@ class FoodTests(unittest.TestCase):
             social_codecs.game_message("The effects of the liquid adrenaline have worn off."),
         ])
 
-    def assert_adrenaline_cleared(self):
+    def activate_raid_effects(self):
+        instance = self.drink_adrenaline()
+        self.server.tick = 103
+        self.inv[3] = (27335, 1)
+        self.click((3, 27335))
+        self.assertEqual(self.player.scarab_until, 135)
+        return instance
+
+    def test_scarab_is_independent_for_party_members_after_leader_exit(self):
+        member = self.new_player("other", 2)
+        self.enter_toa(member=member)
+        for player in (member, self.player):
+            player.stats[STAT_PRAYER] = [0, xp_for_level(60) * 100]
+            _get_inv(player)[3] = (27335, 1)
+            self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 2, 3, 27335))
+        self.toa.default_leave_flow(self.player)
+        for player in (member, self.player):
+            self.server.bus.publish_unbound("player_tick", session=player, tick=104)
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 8)
+        self.assertEqual(member.stats[STAT_PRAYER][0], 16)
+
+    def assert_raid_effects_cleared(self):
+        self.assertEqual(self.player.scarab_until, 0)
         self.assertEqual(self.player.adrenaline_until, 0)
         self.assertEqual(self.player.varps.get_varbit(14361), 0)
         self.assertEqual(adjusted_cost(self.server, self.player, 250), 250)
         packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
-        self.assertEqual(packets.count(script_codecs.run_client_script(5931, 4375, 0)), 1)
-        self.assertNotIn(social_codecs.game_message("The effects of the liquid adrenaline have worn off."), packets)
+        for buff in (4374, 4375):
+            self.assertEqual(packets.count(script_codecs.run_client_script(5931, buff, 0)), 1)
+        for effect in ("liquid adrenaline", "blessed crystal scarab"):
+            self.assertNotIn(social_codecs.game_message(f"The effects of the {effect} have worn off."), packets)
 
-    def test_adrenaline_clears_on_death(self):
-        self.drink_adrenaline()
+    def test_scarab_expiry_leaves_adrenaline_active(self):
+        self.activate_raid_effects()
+        self.server.tick = 135
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=135)
+        self.assertEqual(self.player.scarab_until, 0)
+        self.assertEqual(adjusted_cost(self.server, self.player, 250), 125)
+        self.assertEqual(self.player.varps.get_varbit(14361), 1)
+
+    def test_login_cancels_a_stale_scarab_before_the_next_pulse(self):
+        self.activate_raid_effects()
+        self.player.stats[STAT_PRAYER] = [1, xp_for_level(60) * 100]
+        self.server.bus.publish_unbound("session_engine_login", session=self.player)
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=107)
+        self.assert_raid_effects_cleared()
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 1)
+
+    def test_raid_effects_clear_on_death(self):
+        self.activate_raid_effects()
         self.server.combat_system.server = self.server
         apply_typeless_hit(self.player, self.player.hp)
-        for tick in range(101, 107):
+        for tick in range(104, 110):
             CombatSystem.process_tick(self.server.combat_system, self.player, tick)
-        self.assert_adrenaline_cleared()
+        self.assert_raid_effects_cleared()
 
-    def test_adrenaline_clears_when_the_player_leaves(self):
-        self.drink_adrenaline()
+    def test_raid_effects_clear_when_the_player_leaves(self):
+        self.activate_raid_effects()
         self.toa.default_leave_flow(self.player)
-        self.assert_adrenaline_cleared()
+        self.assert_raid_effects_cleared()
 
-    def test_adrenaline_clears_on_forced_raid_teardown(self):
-        instance = self.drink_adrenaline()
+    def test_raid_effects_clear_on_forced_raid_teardown(self):
+        instance = self.activate_raid_effects()
         self.manager.destroy(instance)
-        self.assert_adrenaline_cleared()
+        self.assert_raid_effects_cleared()
 
-    def test_logout_clears_adrenaline_once_and_login_resets_stale_varbit(self):
-        self.drink_adrenaline()
+    def test_logout_clears_raid_effects_once_and_login_resets_stale_varbit(self):
+        self.activate_raid_effects()
         logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
         logout.queue_logout(self.player)
         logout.process()
-        self.assert_adrenaline_cleared()
+        self.assert_raid_effects_cleared()
         self.player.varps.set_varbit(14361, 1)
         self.server.bus.publish_unbound("session_engine_login", session=self.player)
-        self.assert_adrenaline_cleared()
+        self.assert_raid_effects_cleared()
 
     def test_all_supply_chains_require_membership_in_the_current_room(self):
         supplies = ((27315, 27317), (27327, 27329), (27347, 27349),
