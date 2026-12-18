@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with Teleport to House and the existing Construction entry and exit paths.**
+**Start with the Teleport to house tablet (8013) in Magic.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,40 +23,41 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Teleport to House
+## Active batch · House tablets
 
-**First change** · Replace the `67_house_teleport` stub in
-[standard spells](content/skills/magic/standard_defs.py). Reproduce with
-[Magic discovery](tests/test_magic_content_discovery.py), a player with
-a saved house and standard spell 8828 on 218:34. Give the player level
-40 Magic and one law, air and earth rune. Op 1 says Construction is
-unavailable even with a house. Op 2 (Outside) and op 3 silently fail.
+**First change** · Route `poh_tablet_teleporttohouse` (8013) through
+[MagicPlugin._register_tablets and _break_tablet](content/skills/magic/magic.py).
+Reproduce with `enable_houses`, `enable_held_input` and `tablet_player(8013)`
+in [Magic discovery](tests/test_magic_content_discovery.py). Load a saved
+Yanille house. Inventory 149:0, slot 3, button ops 2–4 currently return
+"Nothing interesting happens." The tablet is absent from
+[TELEPORT_TABLETS](content/skills/magic/standard_defs.py).
 
-Check `magic_spellbook.if3`, CS2 2615 and `poh_tele_toggle` (4744).
-Inside is op 1 when clear and op 3 when set. Outside stays on op 2.
-Trace the saved `House.tele_inside` preference through login, House
-Options and redraw. Keep group choices 4 and 5 separate.
+Check dump.obj and cache 2796. Param 608 points to `67_house_teleport`
+(8828). Held ops 1–3 are Break, Inside and Outside. Keep Group separate.
+Check the default against `poh_tele_toggle` (4744) and keep the explicit
+options independent of spellbook op ordering. The pin's
+`TabletTeleportScript.breakTablet` covers static tablets only. Compare
+its timing and clicked-slot payment. Do not pass the house spell's
+unset coordinates to `land_teleport`.
 
-Compare the pin's `SpellTeleportScript.castSpellTeleport` and
-`TeleportToHouse` options. They distinguish missing-house refusals
-before payment but provide no working house entry. Trace
-[ConstructionPlugin](content/skills/construction/construction.py)
-from the portal to `enter_house`, `leave_house` and pre-save logout.
-Check existing ownership rules first. `_house_of` creates a default
-house when none is loaded. Do not create one just to check eligibility.
+Reuse [ConstructionPlugin.resolve_house_teleport](content/skills/construction/construction.py)
+for eligibility and entry or exit. Keep one arrival check in Magic for
+spells and tablets. Preserve the two tablet stages, interruption handling,
+no Magic or rune requirement, no XP and the exact outside tile. Verify
+both preferences and default building mode, re-entry, missing house,
+unavailable instancing, replaced stack, repeated input, denial at payment
+or landing, death, logout and JSON recovery. Check region cleanup and
+ordinary tablet regressions. Then check the other actual house-entry
+callers against the same ownership and exit rules.
 
-Keep payment, delay, arrival validation and XP with
-[MagicPlugin](content/skills/magic/magic.py). Reuse the spellbook
-destination check on both transports. Construction owns the outside
-portal tile, instance allocation, rebuild and cleanup. Verify a saved
-house inside and outside, re-entry, both menu settings, no house,
-unavailable instancing, hidden options, insufficient runes, blocked
-arrival, death and logout. Check one payment and 30 XP on success,
-no leaked regions and no instance coordinates in JSON saves.
-
-Check boat buttons 218:82 and 218:83 separately afterwards. CS2 2615
-labels op 2 for the last boat. The pin has missing-destination messages.
-Verify Sailing's actual boat state before offering any destination.
+**Boat spells remain refusal-only.** Before enabling travel on 218:82
+or 218:83, verify when selection type 6 versus 7 applies, eligible docks
+and the landing or boarding rule for type 8. Compare DB rows 7314–7316,
+CS2 8997 and 9081, `SailingState`, `previous_boat_slot` and
+`open_boat_selection`. A saved dock or pose alone does not establish
+eligibility. The pin supplies no successful boat spell. Preserve the
+two menu choices and avoid payment until the destination is valid.
 
 Diary-dependent alternate tablet destinations and toggles remain
 deferred. The pin lacks those unlocks. Keep the Varrock diary refusal

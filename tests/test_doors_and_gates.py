@@ -9,12 +9,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.instances import instance_region
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.multiloc_builder import build_multiloc_table
 from api.script import script_dsl
-from api.stats.stats import STAT_CRAFTING
+from api.stats.stats import STAT_CRAFTING, init_stats
+from content.skills.construction.construction import House
 from content.generic.locs.al_kharid_gate import CLOSED as AL_KHARID
 from content.generic.locs.door_data import DOOR_DATA, DOOR_NAMES
 from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, VARROCK_OPEN
@@ -243,6 +245,32 @@ class DoorAndGateTests(MapTestCase):
         self.assertEqual({leaf.id for leaf in self.doors.open_doors}, {3271})
         self.world.process_reverts(510, [])
         self.assert_live(GUILD_DOOR)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_yanille_house_portal_uses_visible_variant_and_exits_the_composed_garden(self):
+        self.start_skills()
+        regions = instance_region.InstanceRegionManager(self.map_loader)
+        self.enterContext(patch.object(instance_region, "_manager", regions))
+        portal = Loc(15482, 2542, 3097, 0, 10, 2)
+        self.place_cached(portal)
+        player = self.player(2543, 3096)
+        player.packet_writer = Mock()
+        player.writer = Mock()
+        player.stats = init_stats()
+        player.varps.get_varbit.return_value = 0
+        player.poh_house = House(location="YANILLE", build_mode=False)
+        self.assertEqual(self.dispatcher._resolve_multiloc(player, portal.id), 30172)
+        for clicked in (portal.id, 30172):
+            with self.subTest(clicked=clicked):
+                self.click(player, portal, visible_id=clicked)
+                self.assertEqual(regions.region_count, 1)
+                x, z, level = player.poh_active.portal_tile
+                self.assertEqual(self.world.live_loc_is(x, z, level, 4525), (10, 1))
+                self.click(player, Loc(4525, x, z, level, 10, 1))
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+                self.assertEqual(regions.region_count, 0)
+                self.assertIsNone(player.poh_active)
+                self.assertIsNone(self.world.live_loc_is(x, z, level, 4525)[0])
 
     def test_house_uses_room_edges_and_overworld_uses_shared_door_snapshots(self):
         self.start_skills()

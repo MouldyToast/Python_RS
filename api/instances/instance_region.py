@@ -125,13 +125,6 @@ class InstanceRegion:
     # whole rect x 4 levels and the loc indexes carry non-zero levels.
     zoned: bool = False
 
-    def to_source(self, x, z):
-        """Translate an instance coord back to the original static-map
-        coord.  Exact inverse of to_instance() — derived from it rather
-        than from the base/src_base fields directly."""
-        ox, oz = self.to_instance(0, 0)
-        return x - ox, z - oz
-
     def to_instance(self, x, z):
         """Translate a static-map coord inside the source block to its
         instance coord.  Level is always 0 at the destination."""
@@ -171,6 +164,10 @@ class InstanceRegionManager:
     @property
     def region_count(self):
         return len(self._regions)
+
+    @property
+    def has_free_slot(self):
+        return bool(self._free_slots) or self._next_slot < SLOTS_PER_ROW * MAX_ROWS
 
     def is_active(self, region):
         """True while the region copy is live (not freed).  Used by the
@@ -366,9 +363,9 @@ class InstanceRegionManager:
     def _take_slot(self):
         if self._free_slots:
             return self._free_slots.pop()
-        slot = self._next_slot
-        if slot >= SLOTS_PER_ROW * MAX_ROWS:
+        if not self.has_free_slot:
             raise RuntimeError("Instance working area exhausted")
+        slot = self._next_slot
         self._next_slot += 1
         return slot
 

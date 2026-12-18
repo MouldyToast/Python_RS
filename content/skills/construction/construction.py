@@ -1,72 +1,18 @@
-"""
-content/skills/construction/construction.py — POH Construction plugin.
-
-Sitting 2 of construction_masterplan_v1.md: the house model, persistence,
-and the enter/leave flow with the default garden.  Later sittings extend
-this module in place (S3 rooms, S4 build menu, S5 doors/strip, S6+
-object interactions).
-
-Port of Zenyte `construction/Construction.java` enterHouse/leaveHouse/
-createLandscape/createRooms/addRoof/fillRooms onto rsprox-py
-infrastructure:
-
-    Zenyte MapBuilder.copySquare(...)   -> instance_region.allocate_zoned
-    Zenyte World.spawnObject overlay    -> LocWorld swap/remove (persistent
-                                           _changes replay survives rebuilds)
-    Zenyte region-load poll + unlock    -> MAP_BUILD_COMPLETE handshake
-                                           (bus "map_build_complete", input-
-                                           process patch)
-    Zenyte logout-controller teardown   -> bus "pre_save_logout" (logout-
-                                           process patch, fires BEFORE the
-                                           character save so the persisted
-                                           coords are the outside-portal tile)
-
-Faithfulness notes (verbatim Zenyte rules):
-  * default house = GARDEN at grid (4,4), plane 1, rotation 1, with
-    EXIT_PORTAL built on CENTREPIECE_SPACE at chunk-local (3, 3),
-    shape 10, angle 1  (Construction.java:208-210)
-  * yard = 9 zones at construction >= 75 else 5 + lvl // 15;
-    offset = (10 - yard) // 2; the allocated area is yard x yard and
-    house-grid coords map into it via grid - offset
-  * landscape: every yard cell gets DUNGEON_LAND at plane 0 and LAND at
-    plane 1, rot 0, src level 2 for style 2 / 3 for style 3 / else 0
-  * rooms: template chunk + 8 zones east for bank styles, src level =
-    style & 3, dest plane = room plane, room rotation
-  * roofs: plane > 0 rooms only, at plane + 1, ROOFS_A (base styles) /
-    ROOFS_B (bank styles) at style src level, room rotation, skipped
-    for open-air rooms and when a room exists directly above
-  * fill: live scan of the composed zones for space hotspot ids,
-    swapped by matched index to the furniture loc set — the scan finds
-    hotspots wherever room rotation put them, so no stored-coordinate
-    rotation math is needed (Zenyte refreshObjectsInChunk)
-  * varbits on enter: 2176 building mode, 6269 doors-open,
-    4744 = 0 when teleport-inside else 1 (inverted, Zenyte
-    refreshHouseOptions)
-
-Sitting 2 scope limits (masterplan): own house only ("Friend's house"
-declines politely); normal-mode stripping of UNBUILT hotspots is S5, so
-normal mode still shows hotspot locs for empty spaces; house location /
-style varbits (2187/2188) and the minimap-disable toggle during load are
-deferred cosmetics.
-"""
-from net import interface_output
 import logging
+from functools import partial
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
-from api.stats.stats import STAT_CONSTRUCTION
 from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_region import (
     get_region_manager, in_instance_area, rotate_zone_local,
 )
 from api.player_output.ui_api import (
-    mes, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
-    close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
+    mes, if_open_side, _note_open_modal, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
+    close_modals, if_close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
 )
-from api.player_output.output import (
-    _synth_sound, _play_player_anim, _send as _send_now,
-)
+from api.player_output.output import _synth_sound, _play_player_anim
 from api.player_output.dialogs import (
     choice_dialog, mesbox, register_pausebutton_handler,
 )
@@ -74,7 +20,7 @@ from api.cheat.commands import command, CommandError
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
-    STAT_SMITHING, STAT_COOKING, STAT_FARMING, STAT_RUNECRAFT,
+    STAT_CONSTRUCTION, STAT_SMITHING, STAT_COOKING, STAT_FARMING, STAT_RUNECRAFT,
 )
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
 
@@ -92,7 +38,6 @@ from content.skills.construction.construction_defs import (
 
 from api.script.script_dsl import on_if_button_id
 from content.generic.locs.doors import on_door_op1
-from api.config.refs import components as _comps
 
 logger = logging.getLogger("rsprox.construction")
 
@@ -125,6 +70,7 @@ DOOR_RIGHT = frozenset({
 
 # portal loc id -> HOUSES key
 PORTAL_TO_HOUSE = {v[2]: k for k, v in HOUSES.items()}
+PORTAL_TO_HOUSE[30172] = "YANILLE"
 
 DOOR_HOTSPOTS = DOOR_LEFT | DOOR_RIGHT
 
@@ -276,12 +222,12 @@ class Room:
 
 
 class House:
-    """The persisted per-player house."""
+    DEFAULT_LOCATION = "RIMMINGTON"
 
     __slots__ = ("location", "style", "rooms", "build_mode",
                  "doors_option", "tele_inside")
 
-    def __init__(self, location="RIMMINGTON", style=0, rooms=None,
+    def __init__(self, location=DEFAULT_LOCATION, style=0, rooms=None,
                  build_mode=True, doors_option=0, tele_inside=True):
         self.location = location
         self.style = style
@@ -306,13 +252,12 @@ class House:
 
     @classmethod
     def from_dict(cls, d):
-        loc = d.get("location", "RIMMINGTON")
+        loc = d.get("location", cls.DEFAULT_LOCATION)
         if loc not in HOUSES:
-            loc = "RIMMINGTON"
+            loc = cls.DEFAULT_LOCATION
         style = d.get("style", 0)
         if not (0 <= style < len(STYLES)):
             style = 0
-        # doors_option: prefer new key, fall back to old bool key.
         doors = d.get("doors_option", None)
         if doors is None:
             doors = 1 if d.get("doors_open", False) else 0
@@ -322,8 +267,12 @@ class House:
                    d.get("tele_inside", True))
 
 
+def _portal_tile(house):
+    location = house.location if house else House.DEFAULT_LOCATION
+    return (*HOUSES[location][3], 0)
+
+
 def _default_rooms():
-    """Zenyte Construction.java:208-210 — the fresh-house garden."""
     garden = Room("GARDEN", 4, 4, 1, 1)
     garden.furniture.append(
         FurnitureItem("CENTREPIECE_SPACE", "EXIT_PORTAL", 3, 3, 10, 1))
@@ -331,10 +280,8 @@ def _default_rooms():
 
 
 class ActiveHouse:
-    """A composed, entered house instance."""
-
     __slots__ = ("owner", "house", "region", "yard", "off",
-                 "occupants", "pending_load", "portal_tile",
+                 "pending_load", "portal_tile",
                  "nexus_tile", "amulet_xeric", "amulet_digsite")
 
     def __init__(self, owner, house, region, yard, off):
@@ -343,26 +290,24 @@ class ActiveHouse:
         self.region = region
         self.yard = yard
         self.off = off
-        self.occupants = set()
-        self.pending_load = set()
+        self.pending_load = True
         self.portal_tile = None      # world (x, z, level) of exit portal
         self.nexus_tile = None       # (x, z, level, loc_id, shape, angle)
         self.amulet_xeric = None     # (x, z, level, loc_id, shape, angle)
         self.amulet_digsite = None   # (x, z, level, loc_id, shape, angle)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Persistence
-# ─────────────────────────────────────────────────────────────────────
-
-class ConstructionPersistence(PersistenceSegment):
+class ConstructionPlugin(PluginScript, PersistenceSegment):
     key = "construction"
 
     def save(self, session):
+        active = getattr(session, "poh_active", None)
+        if active is not None:
+            if active.region.contains(session.cur_x, session.cur_z):
+                session.cur_x, session.cur_z, session.cur_level = _portal_tile(active.house)
+            self._release_house(session, active, saving=True)
         house = getattr(session, "poh_house", None)
-        if house is None:
-            return None
-        return house.to_dict()
+        return house.to_dict() if house is not None else None
 
     def load(self, session, data):
         try:
@@ -373,59 +318,37 @@ class ConstructionPersistence(PersistenceSegment):
                 f"resetting house")
             session.poh_house = None
 
-
-# ─────────────────────────────────────────────────────────────────────
-# The plugin
-# ─────────────────────────────────────────────────────────────────────
-
-class ConstructionPlugin(PluginScript):
-
-    def __init__(self):
-        self.server = None
-        self.bus = None
-        self._active = {}       # owner username -> ActiveHouse
-
-    # ── startup ──────────────────────────────────────────────────
+    def after_varps(self, session, data):
+        if session.poh_house is not None:
+            self._send_house_varbits(session, session.poh_house)
 
     def startup(self, bus, server):
         self.server = server
-        self.bus = bus
-
+        server.resolve_house_teleport = self.resolve_house_teleport
         reg = getattr(server, "persistence_registry", None)
         if reg is not None:
-            reg.register(ConstructionPersistence())
+            reg.register(self)
         else:
             logger.warning("persistence_registry missing — houses will "
                            "not save")
 
-        # House portals: op1 Enter / op2 Home / op3 Build mode /
-        # op4 Friend's house (rev-239 dump.loc, poh_*_portal).
         for portal_id in PORTAL_TO_HOUSE:
             bus.subscribe("loc_op1", portal_id, self._portal_enter)
-            bus.subscribe("loc_op2", portal_id, self._portal_home)
-            bus.subscribe("loc_op3", portal_id, self._portal_build)
+            bus.subscribe("loc_op2", portal_id, partial(self._portal_enter, build_mode=False))
+            bus.subscribe("loc_op3", portal_id, partial(self._portal_enter, build_mode=True))
             bus.subscribe("loc_op4", portal_id, self._portal_friend)
+        bus.subscribe("loc_op1", EXIT_PORTAL_LOC, self.leave_house)
 
-        # Exit portal inside the house: op1 Enter leaves.
-        bus.subscribe("loc_op1", EXIT_PORTAL_LOC, self._exit_portal)
-
-        # Door hotspots (op5 "Build") — room creation / removal entry.
         for hotspot_id in DOOR_HOTSPOTS:
             bus.subscribe("loc_op5", hotspot_id, self._door_hotspot)
         for door_id in _POH_DOOR_TOGGLE:
             on_door_op1(bus, door_id, self._poh_door_click)
 
-        # Interface 212 room pick (client cc_resume_pausebutton,
-        # sub == poh_room slot) + pending-state clear on close.
         register_pausebutton_handler(IF_ADD_ROOM, self._room_menu_pick)
         bus.subscribe("if_close", IF_ADD_ROOM, self._on_add_room_close)
 
-        # Furniture hotspots (op5 "Build") -> the 458 build menu.
-        # Hotspot and built loc-id universes are disjoint (verified),
-        # so op5 routing is unambiguous.
         for spot_id in HOTSPOT_TO_SPACE:
             bus.subscribe("loc_op5", spot_id, self._furniture_hotspot)
-        # Built furniture: op5 "Remove", op4 "Upgrade" (upg tiers).
         for built_id in BUILT_LOCS:
             bus.subscribe("loc_op5", built_id, self._remove_clicked)
         for upg_id in UPGRADE_LOCS:
@@ -433,44 +356,17 @@ class ConstructionPlugin(PluginScript):
         register_pausebutton_handler(IF_BUILD_MENU, self._build_menu_pick)
         bus.subscribe("if_close", IF_BUILD_MENU, self._on_build_menu_close)
 
-        # Hammer loop rides the shared production driver.
         production_task.register("poh_build_task")
-        bus.subscribe_unbound("player_tick", self._build_tick)
-
-        # New engine events (Sitting 2 patches).
+        bus.subscribe_unbound("player_tick", self._house_tick)
         bus.subscribe_unbound("map_build_complete", self._on_map_built)
-        bus.subscribe_unbound("pre_save_logout", self._on_pre_save_logout)
         bus.subscribe_unbound("session_login", self._on_session_login)
 
-        # House Options interface (370 poh_options) — opened from
-        # settings_side:houseoptions (116:31).
-        on_if_button_id(bus, *_comps.settings_side_houseoptions,
-                        self._open_house_options)
-        # Buttons inside the interface.
-        on_if_button_id(bus, 370, 5, self._opt_build_mode_on)   # build_mode_on
-        on_if_button_id(bus, 370, 6, self._opt_build_mode_off)  # build_mode_off
-        on_if_button_id(bus, 370, 20, self._opt_expel_guests)   # expel_guests
-        on_if_button_id(bus, 370, 21, self._opt_leave_house)    # leave_house
-        on_if_button_id(bus, 370, 22, self._opt_call_servant)   # call_servant
-        # Door option buttons (radio + icon, all send IF_BUTTON).
-        for comp in (14, 15):   # doors_closed radio + icon
-            on_if_button_id(bus, 370, comp, self._opt_doors_closed)
-        for comp in (16, 17):   # doors_open icon + radio
-            on_if_button_id(bus, 370, comp, self._opt_doors_open)
-        for comp in (18, 19):   # doors_none icon + radio
-            on_if_button_id(bus, 370, comp, self._opt_doors_none)
-        # Tele inside toggle buttons.
-        on_if_button_id(bus, 370, 8, self._opt_tele_inside)     # tele_on
-        on_if_button_id(bus, 370, 9, self._opt_tele_outside)    # tele_off
-        # Persist tele on interface close (doors handled by re-enter).
-        bus.subscribe("if_close", IF_HOUSE_OPTIONS, self._on_house_options_close)
+        on_if_button_id(bus, *refs.components.settings_side_houseoptions, self._open_house_options)
+        for child in (5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22):
+            on_if_button_id(bus, IF_HOUSE_OPTIONS, child, partial(self._house_option, child=child))
 
         _register_commands(self)
 
-        # ── Per-room object interactions ──────────────────────────
-        # Each room file exports register_interactions(bus) when it
-        # has handlers.  Adding interactions to a room = adding the
-        # function there + one import line here.
         from content.skills.construction.rooms.superior_garden import (
             register_interactions as _reg_superior_garden,
         )
@@ -480,8 +376,6 @@ class ConstructionPlugin(PluginScript):
         )
         _reg_portal_nexus(bus)
 
-        # Dungeon entrance centrepiece (loc 4529): op1 = Enter,
-        # op4 = Remove-room (remove the dungeon room below).
         bus.subscribe("loc_op1", 4529, self._dungeon_enter)
         bus.subscribe("loc_op4", 4529, self._dungeon_remove_room)
 
@@ -512,75 +406,66 @@ class ConstructionPlugin(PluginScript):
         logger.info(
             f"Construction: {len(FURNITURE)} furniture, "
             f"{len(SPACES)} spaces, {len(ROOMS)} rooms, "
-            f"{len(PORTAL_TO_HOUSE)} house portals")
+            f"{len(HOUSES)} house locations")
 
-    # ── portal ops ───────────────────────────────────────────────
-
-    def _house_of(self, session):
+    def _portal_enter(self, session, info, build_mode=None, **_):
         house = getattr(session, "poh_house", None)
-        if house is None:
-            house = House()
-            session.poh_house = house
-        return house
-
-    def _gate_portal(self, session, info):
-        """Own-location check: a portal only serves the house that
-        lives there."""
-        house = self._house_of(session)
-        here = PORTAL_TO_HOUSE.get(info["id"])
-        if here != house.location:
-            mes(session,
-                f"Your house is in "
-                f"{house.location.replace('_', ' ').title()}.")
-            return None
-        return house
-
-    def _portal_enter(self, session, info, **_):
-        house = self._gate_portal(session, info)
-        if house is not None:
-            self.enter_house(session, house.build_mode)
-
-    def _portal_home(self, session, info, **_):
-        house = self._gate_portal(session, info)
-        if house is not None:
-            self.enter_house(session, False)
-
-    def _portal_build(self, session, info, **_):
-        house = self._gate_portal(session, info)
-        if house is not None:
-            self.enter_house(session, True)
+        location = house.location if house else House.DEFAULT_LOCATION
+        if PORTAL_TO_HOUSE[info["id"]] != location:
+            mes(session, f"Your house is in {location.replace('_', ' ').title()}.")
+            return
+        self.enter_house(session, build_mode)
 
     def _portal_friend(self, session, **_):
         mes(session, "Visiting a friend's house is not available yet.")
 
-    def _exit_portal(self, session, **_):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        self.leave_house(session)
-
-    # ── enter / leave ────────────────────────────────────────────
-
-    def enter_house(self, session, build_mode, spawn=None):
-        """Compose the player's house and move them in.
-
-        spawn: optional (grid_x, grid_z, local_x, local_z, plane)
-        relational tile for rebuilds (S3) — None lands at the yard
-        centre (Zenyte getCenter)."""
-        mgr = get_region_manager()
-        if mgr is None:
+    @staticmethod
+    def _entry_manager(session):
+        manager = get_region_manager()
+        if manager is None or (not manager.has_free_slot and getattr(session, "poh_active", None) is None):
             mes(session, "Instancing is not available.")
-            return
+            return None
+        return manager
 
-        house = self._house_of(session)
-        house.build_mode = bool(build_mode)
+    def resolve_house_teleport(self, session, *, outside):
+        house = getattr(session, "poh_house", None)
+        if house is None:
+            if outside:
+                mes(session, "You need to purchase a house before you can teleport outside it.")
+            else:
+                mes(session, "You need to purchase a house before you can use this spell.")
+            return None
+        if not outside and self._entry_manager(session) is None:
+            return None
+
+        build_mode = bool(session.varps.get_varbit(refs.varbits.poh_teleport_building_mode))
+
+        def land(player):
+            if getattr(player, "poh_house", None) is not house:
+                return False
+            if outside:
+                self.leave_house(player, outside=True)
+                return True
+            return self.enter_house(player, build_mode)
+
+        return land
+
+    def enter_house(self, session, build_mode=None, spawn=None):
+        mgr = self._entry_manager(session)
+        if mgr is None:
+            return False
+
+        house = getattr(session, "poh_house", None)
+        if house is None:
+            house = session.poh_house = House()
+        if build_mode is not None:
+            house.build_mode = build_mode
         if not house.rooms:
             house.rooms = _default_rooms()
 
-        # Re-entry / mode switch tears the old copy down first.
-        old = self._active.pop(session.username, None)
+        old = getattr(session, "poh_active", None)
         if old is not None:
-            self._teardown(old)
+            self._release_house(session, old)
 
         level = session.stats[STAT_CONSTRUCTION][0]
         yard = 9 if level >= 75 else 5 + level // 15
@@ -590,9 +475,7 @@ class ConstructionPlugin(PluginScript):
         region = mgr.allocate_zoned(placements, yard, yard)
 
         active = ActiveHouse(session.username, house, region, yard, off)
-        self._active[session.username] = active
-
-        # Loading screen + room count text before the map lands.
+        session.poh_active = active
         if_open_overlay(session, IF_LOADING, OVERLAY_ATMOSPHERE)
         if_set_text(session, COMPONENT_ROOM_COUNT,
                     f"Number of rooms: {len(house.rooms)}")
@@ -608,49 +491,26 @@ class ConstructionPlugin(PluginScript):
             cx, cz = CENTER_BY_YARD[yard]
             tx, tz, plane = region.base_x + cx, region.base_z + cz, 1
         telejump(session, tx, tz, plane)
-        # Force a REBUILD_REGION on the next tick — the old build_center
-        # may overlap with the new instance slot, causing
-        # build_area_processor to skip the rebuild (player doesn't cross
-        # the 16-tile boundary).  Zeroing it guarantees the boundary
-        # check fires.
-        session.build_center_x = 0
-        session.build_center_z = 0
+        session.build_center_x = session.build_center_z = 0
+        return True
 
-        active.occupants.add(session)
-        active.pending_load.add(session)
-        session.poh_active = active
-        logger.info(
-            f"[{session.username}] entered house: {len(house.rooms)} "
-            f"room(s), yard {yard}, build_mode={house.build_mode}, "
-            f"slot base=({region.base_x},{region.base_z})")
-
-    def leave_house(self, session):
-        """Move the player to the outside portal and tear the copy
-        down when it empties."""
+    def leave_house(self, session, *, outside=False, **_):
         active = getattr(session, "poh_active", None)
-        if active is None:
+        if active is None and not outside:
             return
+        if active is not None:
+            self._release_house(session, active)
+        telejump(session, *_portal_tile(session.poh_house))
+
+    def _release_house(self, session, active, *, saving=False):
         self._clear_preview(session)
         session.poh_pending_create = None
+        session.poh_pending_build = None
+        session.poh_build_task = None
         session.poh_active = None
-        active.occupants.discard(session)
-        active.pending_load.discard(session)
-
-        # Loading overlay may still be up if they bailed instantly.
-        if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
-        self._clear_house_varbits(session)
-
-        house = active.house
-        _, _, _, (ox, oz) = HOUSES[house.location]
-        telejump(session, ox, oz, 0)
-
-        if not active.occupants:
-            self._active.pop(active.owner, None)
-            self._teardown(active)
-        logger.info(f"[{session.username}] left house -> "
-                    f"{house.location} ({ox},{oz})")
-
-    def _teardown(self, active):
+        if active.pending_load and not saving:
+            if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
+        session.varps.set_varbit(VARBIT_BUILDING_MODE, 0)
         region = active.region
         loc_world = getattr(self.server, "loc_world", None)
         if loc_world is not None:
@@ -662,22 +522,17 @@ class ConstructionPlugin(PluginScript):
         if mgr is not None and mgr.is_active(region):
             mgr.free(region)
 
-    # ── engine events ────────────────────────────────────────────
-
     def _on_map_built(self, session, **_):
         active = getattr(session, "poh_active", None)
-        if active is None or session not in active.pending_load:
+        if active is None or not active.pending_load:
             return
-        active.pending_load.discard(session)
+        active.pending_load = False
         if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
         _synth_sound(session, SOUND_ENTER_HOUSE)
-        # Send nexus portal loc override so op1 shows the correct
-        # destination name (or is hidden) from the moment the portal
-        # is visible.
-        nexus = getattr(active, "nexus_tile", None)
+        nexus = active.nexus_tile
         if nexus:
             nx, nz, nlevel, nloc, nshape, nangle = nexus
-            dest_id = session.varps.get_varbit(refs.varbits.poh_nexus_left_click)  # _VB_LEFT_CLICK
+            dest_id = session.varps.get_varbit(refs.varbits.poh_nexus_left_click)
             from content.skills.construction.rooms.portal_nexus import (
                 _send_nexus_loc_override,
             )
@@ -688,109 +543,68 @@ class ConstructionPlugin(PluginScript):
         )
         apply_amulet_overrides(session, active)
 
-    def _on_pre_save_logout(self, session, **_):
-        # Fires BEFORE the character save — the persisted coords must
-        # be the outside-portal tile, never instance space (mirrors
-        # InstanceManager.handle_logout ordering).
-        if getattr(session, "poh_active", None) is not None:
-            self.leave_house(session)
-
     def _on_session_login(self, session, **_):
-        # Safety net: a crash between free() and the save can persist
-        # instance coords.  Nothing exists there after a restart.
         if in_instance_area(session.cur_x):
-            house = self._house_of(session)
-            _, _, _, (ox, oz) = HOUSES[house.location]
-            session.cur_x, session.cur_z, session.cur_level = ox, oz, 0
-            logger.warning(
-                f"[{session.username}] login inside instance space — "
-                f"relocated to {house.location}")
-
-    # ── varbits ──────────────────────────────────────────────────
+            house = getattr(session, "poh_house", None)
+            session.cur_x, session.cur_z, session.cur_level = _portal_tile(house)
 
     def _send_house_varbits(self, session, house):
-        vb = session.varps
-        vb.set_varbit(VARBIT_BUILDING_MODE, 1 if house.build_mode else 0)
-        vb.set_varbit(VARBIT_DOORS_OPTION, house.doors_option)
-        # Inverted on the wire (Zenyte refreshHouseOptions).
-        vb.set_varbit(VARBIT_TELE_INSIDE, 0 if house.tele_inside else 1)
+        active = getattr(session, "poh_active", None)
+        session.varps.set_varbit(VARBIT_BUILDING_MODE, int(active is not None and house.build_mode))
+        session.varps.set_varbit(VARBIT_DOORS_OPTION, house.doors_option)
+        session.varps.set_varbit(VARBIT_TELE_INSIDE, int(not house.tele_inside))
 
-    def _clear_house_varbits(self, session):
-        session.varps.set_varbit(VARBIT_BUILDING_MODE, 0)
-
-    # ── House Options interface (370 poh_options) ────────────────
-
-    def _open_house_options(self, session, **_):
-        """Settings panel → House Options button."""
-        from api.player_output.ui_api import if_open_side
+    def _open_house_options(self, session, op=1, sub=-1):
+        if op != 1 or sub != -1 or not session.ui.contains_overlay(refs.interfaces.settings_side):
+            return
         if_open_side(session, IF_HOUSE_OPTIONS)
-        house = self._house_of(session)
-        if_set_text(session, COMPONENT_ROOM_COUNT,
-                    f"Number of rooms: {len(house.rooms)}")
-        # Ensure varbits reflect current state (the onload scripts
-        # read them to draw radio buttons).
-        self._send_house_varbits(session, house)
-        # Cache has icon_doors_none (370:18) at x=63 — between the
-        # closed and open icons.  Move it to x=144 beside its radio
-        # button (370:19 at x=163).
-        _send_now(session, *interface_output.set_position(370, 18, 143, 123),
-                  "IF_SETPOSITION(poh_options:icon_doors_none)")
+        _note_open_modal(session, IF_HOUSE_OPTIONS)
+        house = getattr(session, "poh_house", None)
+        if_set_text(session, COMPONENT_ROOM_COUNT, f"Number of rooms: {len(house.rooms) if house else 0}")
+        if house is not None:
+            self._send_house_varbits(session, house)
 
-    def _opt_build_mode_on(self, session, **_):
+    def _house_option(self, session, child, op=1, sub=-1):
+        mounted = getattr(session, "open_modal_ifaces", None)
+        if op != 1 or sub != -1 or IF_HOUSE_OPTIONS not in (mounted or ()):
+            return
+        house = getattr(session, "poh_house", None)
         active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        if active.house.build_mode:
-            return  # already on
-        close_modals(session)
-        self.enter_house(session, True)
+        if child in (8, 9):
+            if house is not None:
+                house.tele_inside = child == 8
+                self._send_house_varbits(session, house)
+            else:
+                session.varps.dirty.add(refs.varps.cws_var_3)
+        elif child in (11, 12):
+            session.varps.set_varbit(refs.varbits.poh_teleport_building_mode, int(child == 11))
+            if child == 12:
+                # Cache 2796 runs CS2 1079 here, resetting Teleport Inside on the client.
+                session.varps.dirty.add(refs.varps.cws_var_3)
+        elif child == 20:
+            mes(session, "Expelling guests is not available yet.")
+        elif child == 22:
+            mes(session, "Servants are not available yet.")
+        elif active is not None:
+            if child == 21:
+                if_close_modals(session)
+                self.leave_house(session)
+            elif child in (5, 6) and active.house.build_mode != (child == 5):
+                if_close_modals(session)
+                self.enter_house(session, child == 5)
+            elif 14 <= child <= 19:
+                self._set_doors_option(session, active, (child - 14) // 2)
 
-    def _opt_build_mode_off(self, session, **_):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        if not active.house.build_mode:
-            return  # already off
-        close_modals(session)
-        self.enter_house(session, False)
-
-    def _opt_leave_house(self, session, **_):
-        if getattr(session, "poh_active", None) is None:
-            return
-        close_modals(session)
-        self.leave_house(session)
-
-    def _opt_expel_guests(self, session, **_):
-        mes(session, "Expelling guests is not available yet.")
-
-    def _opt_call_servant(self, session, **_):
-        mes(session, "Servants are not available yet.")
-
-    # ── door option handlers ─────────────────────────────────────
-
-    def _set_doors_option(self, session, opt):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
+    def _set_doors_option(self, session, active, opt):
         house = active.house
         if house.doors_option == opt:
-            return  # already set
+            return
         house.doors_option = opt
         session.varps.set_varbit(VARBIT_DOORS_OPTION, opt)
         if not house.build_mode:
-            # Rebuild to re-place doors (same as build mode toggle).
             spawn = self._relational_spawn(session, active)
-            close_modals(session)
+            if_close_modals(session)
             self.enter_house(session, False, spawn=spawn)
-
-    def _opt_doors_closed(self, session, **_):
-        self._set_doors_option(session, 0)
-
-    def _opt_doors_open(self, session, **_):
-        self._set_doors_option(session, 1)
-
-    def _opt_doors_none(self, session, **_):
-        self._set_doors_option(session, 2)
 
     def _poh_door_click(self, session, info, operate):
         if getattr(session, "poh_active", None) is None:
@@ -809,27 +623,6 @@ class ConstructionPlugin(PluginScript):
             _toggle_house_door_half(world, x, partner_z, level)
         _toggle_house_door_half(world, x, z, level)
         _synth_sound(session, 62)
-
-    def _opt_tele_inside(self, session, **_):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        active.house.tele_inside = True
-        session.varps.set_varbit(VARBIT_TELE_INSIDE, 0)
-
-    def _opt_tele_outside(self, session, **_):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        active.house.tele_inside = False
-        session.varps.set_varbit(VARBIT_TELE_INSIDE, 1)
-
-    def _on_house_options_close(self, session, **_):
-        """Safety-net sync on close. Door/tele handlers already
-        persist state; this catches any edge cases."""
-        pass
-
-    # ── map composition (masterplan §4) ──────────────────────────
 
     def _build_placements(self, house, yard, off):
         """(dest_dx, dest_dz, dest_level, src_zx, src_zz, src_level,
@@ -1981,7 +1774,16 @@ class ConstructionPlugin(PluginScript):
             self, session, pend, fkey, direction, swings, nails,
             anim, (session.cur_x, session.cur_z))
 
-    def _build_tick(self, session=None, **_):
+    def _house_tick(self, session, **_):
+        active = getattr(session, "poh_active", None)
+        if active is None:
+            return
+        if not active.region.contains(session.cur_x, session.cur_z):
+            self._release_house(session, active)
+            return
+        if (active.pending_load and getattr(session, "browser_client", False)
+                and active.region.contains(session.build_center_x, session.build_center_z)):
+            self._on_map_built(session)
         production_task.tick(session, "poh_build_task")
 
     def _hammer_swing(self, session, task):

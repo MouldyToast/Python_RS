@@ -154,8 +154,8 @@ class MagicPlugin(PluginScript):
                     ))
                 handler = partial(self._cast_teleport, spell=spell, tele=tele, fx=mod.FX, consume_id=consume_id)
                 if self._bind(bus, spell.component, handler, tele.sym):
-                    if tele.alt is not None:
-                        bus.subscribe("spellbook_destination", spell.component, tele.destination)
+                    if tele.alt_varbit is not None:
+                        bus.subscribe("spellbook_destination", spell.component, tele.allows_op)
                     teleports += 1
 
             home = self._resolve(registry, by_sym, mod.HOME.sym)
@@ -164,16 +164,24 @@ class MagicPlugin(PluginScript):
                 if self._bind(bus, home.component, handler, mod.HOME.sym):
                     homes += 1
 
-            for sym, msg in mod.STUBS:
+            for sym, *messages in mod.STUBS:
                 spell = self._resolve(registry, by_sym, sym)
                 if spell is None:
                     continue
 
-                def stub_handler(session, op=1, msg=msg, **_):
-                    if op == 1:
-                        mes(session, msg)
+                def refusal(session, op, messages=messages):
+                    return messages[op - 1] if 1 <= op <= len(messages) else None
+
+                def stub_handler(session, op=1, sub=-1, option=refusal):
+                    if sub != -1 or not session.ui.contains_overlay(refs.interfaces.magic_spellbook):
+                        return
+                    message = option(session, op)
+                    if message and self._can_cast(session):
+                        mes(session, message)
 
                 if self._bind(bus, spell.component, stub_handler, sym):
+                    if len(messages) > 1:
+                        bus.subscribe("spellbook_destination", spell.component, refusal)
                     stubs += 1
 
         logger.info(f"magic: {teleports} teleports, {homes} home "
@@ -441,8 +449,13 @@ class MagicPlugin(PluginScript):
     def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, sub=-1):
         if sub != -1 or not session.ui.contains_overlay(refs.interfaces.magic_spellbook):
             return
-        destination = tele.destination(session, op)
-        if destination is None or not self._can_cast(session) or not can_teleport(session):
+        if not tele.allows_op(session, op) or not self._can_cast(session):
+            return
+        if tele is standard_defs.HOUSE:
+            destination = self.server.resolve_house_teleport(session, outside=op == 2)
+        else:
+            destination = tele.alt if op == 2 else (tele.x, tele.z, tele.level)
+        if destination is None or not can_teleport(session):
             return
         if consume_id is not None:
             if not self.runes.can_cast_spell(session, spell):
@@ -467,7 +480,10 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
-            if not land_teleport(player, *destination, map_loader=self.server.map_loader, radius=radius):
+            if callable(destination):
+                if not can_teleport(player) or not destination(player):
+                    return
+            elif not land_teleport(player, *destination, map_loader=self.server.map_loader, radius=radius):
                 return
             if fx.end_anim is None:
                 player.player_info_state.set_sequence(-1)

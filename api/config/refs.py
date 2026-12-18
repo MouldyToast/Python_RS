@@ -1088,6 +1088,7 @@ class varps:
     omnishop_selected_side_id = 3870
     option_areasounds_override = 5589
     osb5 = 1704
+    cws_var_3 = 1047
     poh_nexus_teleport = 1799
     poh_nexus_temp = 1806
     port_tasks_completed = 5207
@@ -1323,6 +1324,7 @@ class varbits:
     mm_potion_storage_unlocked = 11295
     option_hide_rooftops_override = 17775
     poh_building_mode = 2176
+    poh_teleport_building_mode = 14670
     poh_doors_option = 6269
     poh_house_location = 2187
     poh_house_style = 2188

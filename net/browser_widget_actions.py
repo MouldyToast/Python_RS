@@ -10,7 +10,7 @@ SAILING_INTERFACES = frozenset(
     if name.startswith(("sailing_", "port_task_")) and type(value) is int
 )
 
-ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings}
+ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings, interfaces.poh_options}
 
 
 class BrowserWidgetActions(InterfaceState):
@@ -48,7 +48,7 @@ class BrowserWidgetActions(InterfaceState):
             if bus.contains("spellbook_destination", uid):
                 return bus.publish_claimable("spellbook_destination", uid, session=session, op=op)
             return op == 1
-        if (group, child) == components.settings_side_settings_open:
+        if (group, child) in (components.settings_side_settings_open, components.settings_side_houseoptions):
             return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
         if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
             return False

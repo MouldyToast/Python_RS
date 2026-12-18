@@ -14,8 +14,8 @@ __all__ = [
 @dataclass(frozen=True)
 class SpellTeleport:
     sym: str
-    x: int
-    z: int
+    x: Optional[int] = None
+    z: Optional[int] = None
     level: int = 0
     alt: Optional[Tuple[int, int, int]] = None
     alt_varbit: Optional[int] = None
@@ -23,13 +23,10 @@ class SpellTeleport:
     consume_msg: Optional[str] = None
     landing_radius: int = 2
 
-    def destination(self, session, op):
-        if op == 2:
-            return self.alt
-        alternate_first = self.alt_varbit is not None and session.varps.get_varbit(self.alt_varbit) == 1
-        if op == (3 if alternate_first else 1):
-            return self.x, self.z, self.level
-        return None
+    def allows_op(self, session, op):
+        if self.alt_varbit is None:
+            return op == 1
+        return op == 2 or op == (3 if session.varps.get_varbit(self.alt_varbit) else 1)
 
 
 @dataclass(frozen=True)

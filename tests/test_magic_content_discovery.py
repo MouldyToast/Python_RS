@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from api.account.character.character_repository import CharacterRepository
+from api.account.character.persistence_registry import PersistenceRegistry
 from api.account.loader.account_loader import AccountLoader
 from api.account.saver.account_saving_service import AccountSavingService
 from api.bosses.runtime.effect_interpreter import EffectInterpreter, NpcRoll
@@ -28,6 +29,8 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.npc_death_hooks import NpcDeathHooks
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
+from api.cheat.commands import COMMANDS
+from api.instances import instance_region
 from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
 from api.player_output import dialogs
@@ -41,6 +44,7 @@ from api.stats.stats import (
 from api.config.refs import components
 from api.parsers.entity_defs import EntityDefs
 from api.parsers.sym_resolve import load_sym_names
+from api.sailing.sailing_state import BoatLocation, get_sailing_state, boat_slot_varbit, previous_boat_slot
 from api.script import script_dsl
 from api.skills import production_task
 from api.skills.skill_registry import SkillRegistry
@@ -67,6 +71,7 @@ from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_login_process import send_login_packets
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -78,6 +83,7 @@ from net.browser_server import relay_input
 from net.browser_widget_actions import BrowserWidgetActions
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
+from net.protocol_defs_r243 import ClientProt
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_varp
 from tests.fixtures import loaded_dumps
 
@@ -1336,6 +1342,274 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         self.tick(player)
                     self.assertEqual(list(inv), snapshot)
                     self.assertEqual((player.cur_x, player.cur_z), start)
+
+    def enable_houses(self):
+        self.enterContext(patch.dict(COMMANDS))
+        self.server.persistence_registry = PersistenceRegistry()
+        self.server.map_loader.loc_angles = {}
+        self.server.map_loader.static_locs = {}
+        self.regions = instance_region.InstanceRegionManager(self.server.map_loader)
+        self.enterContext(patch.object(instance_region, "_manager", self.regions))
+        self.assertEqual(load_plugins("content.skills.construction", self.bus, self.server), 1)
+        self.repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        self.saver = AccountSavingService(self.repo, self.server.persistence_registry)
+        self.loader = AccountLoader(self.repo, persistence_registry=self.server.persistence_registry)
+
+    def house_player(self, *, owned=True, inside=True):
+        player = self.mark_player(level=40)
+        player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+        player.ui.open_overlay(116, 161, 87)
+        if owned:
+            saved = {"construction": {"location": "YANILLE", "tele_inside": inside, "build_mode": False},
+                     "varps": {1047: (int(inside) << 23) | 7}}
+            self.loader.apply_entity(player, saved)
+            self.loader.apply_varps(player, saved)
+            self.assertEqual(player.varps.get_varp(1047), (int(not inside) << 23) | 7)
+        player.varps.flush_changed()
+        _get_inv(player)[:4] = [(563, 1), (556, 1), (557, 1), None]
+        return player
+
+    def test_house_teleport_menu_payment_rebuild_and_logout(self):
+        self.enable_houses()
+        self.assertEqual(self.spells.get_by_component(218 << 16 | 34).obj, 8828)
+        for browser, inside, op in product((False, True), (False, True), (1, 2, 3, 4, 5)):
+            with self.subTest(browser=browser, inside=inside, op=op):
+                player = self.house_player(inside=inside)
+                player.browser_client = browser
+                inv = _get_inv(player)
+                before = list(inv)
+                xp = player.stats[STAT_MAGIC][1]
+                visible = op in (2, 1 if inside else 3)
+                if browser:
+                    self.browser_cast(player, 218 << 16 | 34, op, expected=visible)
+                else:
+                    self.cast(player, 34, op=op)
+                if not visible:
+                    self.assertEqual(list(inv), before)
+                    self.assertEqual(player.combat.action_delay, 0)
+                    self.assertIsNone(player.player_info_state.pending_teleport)
+                    continue
+                self.assertEqual(inv[:3], [None] * 3)
+                self.assertEqual(player.combat.action_delay, self.server.tick + 5)
+                self.assertEqual(player.player_info_state.pending_seq, (714, 0))
+                inv[:3] = before[:3]
+                self.cast(player, 34, op=op)
+                for _ in range(3):
+                    self.tick(player)
+                self.assertEqual(self.regions.region_count, 0)
+                self.assertIsNone(player.player_info_state.pending_teleport)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+                self.tick(player)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3000)
+                self.assertEqual(player.player_info_state.pending_seq, (715, 0))
+                self.assertEqual(list(inv), before)
+                if op == 2:
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+                    self.assertEqual(self.regions.region_count, 0)
+                    continue
+                active = player.poh_active
+                self.assertEqual(self.regions.region_count, 1)
+                self.assertFalse(active.house.build_mode)
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
+                                 (active.region.base_x + 18, active.region.base_z + 20, 1))
+                self.assertTrue(active.pending_load)
+                PlayerBuildAreaProcessor(self.server.map_loader).process(player)
+                self.assertEqual(player.packet_writer.send_raw.call_args.kwargs["context"], "REBUILD_REGION_DYNAMIC")
+                if browser:
+                    self.tick(player)
+                else:
+                    self.send_input(player, ClientProt.MAP_BUILD_COMPLETE, b"")
+                self.assertFalse(active.pending_load)
+                logout = PlayerLogoutProcess(self.server._players, Mock(), self.saver, self.bus)
+                logout.queue_logout(player)
+                logout.process()
+                self.assertEqual(self.regions.region_count, 0)
+                saved = self.repo.load(player.username)
+                self.assertEqual((saved["cur_x"], saved["cur_z"], saved["cur_level"]), (2543, 3096, 0))
+                self.assertEqual(saved["construction"]["tele_inside"], inside)
+                self.assertEqual(saved["construction"]["rooms"][0]["kind"], "GARDEN")
+
+    def test_house_refusals_do_not_create_a_house_charge_or_interrupt(self):
+        self.enable_houses()
+        for reason in ("inside", "outside", "no manager", "runes", "level", "book", "blocked"):
+            with self.subTest(reason=reason):
+                missing = reason in ("inside", "outside")
+                player = self.house_player(owned=not missing)
+                if missing:
+                    self.send_input(player, *client_encoders.if_buttonx(116 << 16 | 31, 1))
+                    self.send_input(player, *client_encoders.if_buttonx(370 << 16 | 9, 1))
+                if reason == "runes":
+                    _get_inv(player)[2] = None
+                if reason == "level":
+                    player.stats[STAT_MAGIC] = [39, xp_for_level(39) * 100]
+                if reason == "book":
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 1)
+                player.combat.target_index = 9
+                before = list(_get_inv(player))
+                denial = "Blocked" if reason == "blocked" else None
+                manager = None if reason == "no manager" else self.regions
+                with patch.object(instance_region, "_manager", manager), patch(
+                        "engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                    self.cast(player, 34, op=2 if reason == "outside" else 1)
+                if missing:
+                    self.assertIsNone(getattr(player, "poh_house", None))
+                    message = "teleport outside it" if reason == "outside" else "use this spell"
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                     social_codecs.game_message(f"You need to purchase a house before you can {message}."))
+                self.assertEqual(list(_get_inv(player)), before)
+                self.assertEqual(player.combat.target_index, 9)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(self.regions.region_count, 0)
+
+    def test_house_landing_rechecks_player_access_and_ownership_before_allocating(self):
+        self.enable_houses()
+        for reason in ("death", "logout", "blocked", "lost house", "no manager"):
+            with self.subTest(reason=reason):
+                player = self.house_player()
+                xp = player.stats[STAT_MAGIC][1]
+                self.cast(player, 34)
+                for _ in range(3):
+                    self.tick(player)
+                if reason == "death":
+                    apply_typeless_hit(player, player.hp)
+                if reason == "logout":
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), self.saver, self.bus)
+                    logout.queue_logout(player)
+                    logout.process()
+                if reason == "lost house":
+                    player.poh_house = None
+                denial = "Blocked" if reason == "blocked" else None
+                manager = None if reason == "no manager" else self.regions
+                with patch.object(instance_region, "_manager", manager), patch(
+                        "engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                    self.tick(player)
+                self.assertEqual(self.regions.region_count, 0)
+                self.assertEqual(_get_inv(player)[:3], [None] * 3)
+                self.assertIsNone(player.player_info_state.pending_teleport)
+                self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+
+    def test_house_options_redraw_persist_and_control_teleport_build_mode(self):
+        self.enable_houses()
+        player = self.house_player()
+        ui = BrowserWidgetActions()
+        ui.open_overlay(116, 161, 87)
+
+        def click(group, child, *, allowed=True):
+            uid = group << 16 | child
+            self.assertEqual(ui.allows_action(uid, 1, -1, self.bus, player), allowed)
+            self.send_input(player, *client_encoders.if_buttonx(uid, 1))
+
+        click(370, 9, allowed=False)
+        self.assertTrue(player.poh_house.tele_inside)
+        click(116, 31)
+        ui.record("if_open_sub", player.packet_writer.send_raw.call_args_list[0].args[1])
+        click(370, 9)
+        self.assertFalse(player.poh_house.tele_inside)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args, encode_varp(1047, (1 << 23) | 7, "")[:2])
+        click(370, 11)
+        self.assertTrue(self.saver.save(player))
+        saved = self.repo.load(player.username)
+        saved["varps"][1047] = 7
+        player = self.mark_player()
+        self.loader.apply_entity(player, saved)
+        player._gameframe = SimpleNamespace(toplevel_id=161, overlays=[(218, 82, "magic"), (116, 87, "settings")])
+        player.packet_writer.byte_offset = 0
+        send_login_packets(player, self.bus, write=player.writer.write)
+        self.loader.apply_varps(player, saved)
+        self.assertEqual(player.varps.get_varbit(14670), 1)
+        self.assertEqual(player.varps.get_varp(1047), (1 << 23) | 7)
+        self.cast(player, 34, op=3)
+        for _ in range(4):
+            self.tick(player)
+        self.assertTrue(player.poh_active.house.build_mode)
+        click(116, 31)
+        click(370, 12)
+        self.assertEqual(player.packet_writer.send_raw.call_args.args, encode_varp(1047, (1 << 23) | 7, "")[:2])
+        self.assertEqual(player.varps.get_varbit(14670), 0)
+        self.assertEqual(player.varps.get_varbit(4744), 1)
+        click(370, 8)
+        self.assertTrue(player.poh_house.tele_inside)
+        click(370, 21)
+        self.assertEqual(self.regions.region_count, 0)
+        self.assertEqual((player.cur_x, player.cur_z), (2543, 3096))
+
+    def test_house_capacity_at_cast_and_arrival_and_outside_without_instances(self):
+        self.enable_houses()
+        player = self.house_player()
+        inv = _get_inv(player)
+        cost = list(inv)
+        xp = player.stats[STAT_MAGIC][1]
+        with patch.object(instance_region, "MAX_ROWS", 0):
+            self.cast(player, 34)
+        self.assertEqual(list(inv), cost)
+        self.cast(player, 34)
+        with patch.object(instance_region, "MAX_ROWS", 0):
+            for _ in range(5):
+                self.tick(player)
+        self.assertEqual(inv[:3], [None] * 3)
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+        self.assertEqual(self.regions.region_count, 0)
+        inv[:3] = cost[:3]
+        with patch.object(instance_region, "_manager", None):
+            self.cast(player, 34, op=2)
+            for _ in range(4):
+                self.tick(player)
+        self.assertEqual((player.cur_x, player.cur_z), (2543, 3096))
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3000)
+
+    def test_house_reentry_outside_and_other_teleports_release_the_old_region(self):
+        self.enable_houses()
+        for exit_spell, op, tile in ((34, 2, (2543, 3096)), (26, 1, (3213, 3424))):
+            with self.subTest(exit_spell=exit_spell):
+                player = self.house_player()
+                self.bus.publish("loc_op3", 15482, session=player, info={"id": 15482})
+                original = player.poh_active
+                self.cast(player, 34)
+                for _ in range(5):
+                    self.tick(player)
+                self.assertFalse(self.regions.is_active(original.region))
+                self.assertFalse(player.poh_active.house.build_mode)
+                self.assertEqual(self.regions.region_count, 1)
+                _get_inv(player)[:4] = [(563, 1), (556, 3), (557, 1), (554, 1)]
+                self.cast(player, exit_spell, op=op)
+                for _ in range(4):
+                    self.tick(player)
+                self.assertEqual((player.cur_x, player.cur_z), tile)
+                self.assertIsNone(player.poh_active)
+                self.assertEqual(self.regions.region_count, 0)
+                self.assertEqual(player.varps.get_varbit(2176), 0)
+                self.assertTrue(self.saver.save(player))
+                saved = self.repo.load(player.username)
+                self.assertEqual((saved["cur_x"], saved["cur_z"]), tile)
+
+    def test_boat_spells_refuse_both_visible_options_without_charging_or_moving_a_saved_boat(self):
+        for browser, child, op in product((False, True), (82, 83), (1, 2, 3)):
+            with self.subTest(browser=browser, child=child, op=op):
+                player = self.mark_player()
+                player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                player.varps.set_varbit(boat_slot_varbit(1, 0), 1)
+                sailing = get_sailing_state(player)
+                sailing.record(1, "raft", BoatLocation("docked", "Port Sarim"))
+                self.assertEqual(previous_boat_slot(player), 1)
+                saved = sailing.to_save()
+                player.varps.flush_changed()
+                inv = _get_inv(player)
+                inv[:3] = [(563, 2), (557, 2), (555, 2)]
+                before = list(inv)
+                if browser:
+                    self.browser_cast(player, 218 << 16 | child, op, expected=op <= 2)
+                else:
+                    self.cast(player, child, op=op)
+                if op == 3:
+                    player.packet_writer.send_raw.assert_not_called()
+                else:
+                    subject = "Last boat" if op == 2 else "Boat"
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args, social_codecs.game_message(
+                        f"{subject} teleports need boat-location support before they can be cast."))
+                self.assertEqual(list(inv), before)
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(sailing.to_save(), saved)
+                self.assertIsNone(player.player_info_state.pending_teleport)
 
     def test_teleport_menu_casts_only_visible_destinations(self):
         cases = (

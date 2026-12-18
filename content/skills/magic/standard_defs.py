@@ -16,7 +16,7 @@ __all__ = [
     "BOLT_MENU_TITLE", "BOLT_MSG", "BOLT_NO_BOLTS_MSG", "BOLT_SET_SIZE",
     "BONES_TO", "BONES", "BONES_ANIM", "BONES_GFX", "BONES_DELAY",
     "BONES_NONE_MSG", "BoltEnchant", "BonesSpell", "ENCHANT_DELAY",
-    "ENCHANT_TIERS", "EnchantTier", "FX", "GFX_HEIGHT", "HOME",
+    "ENCHANT_TIERS", "EnchantTier", "FX", "GFX_HEIGHT", "HOME", "HOUSE",
     "MODE_ENCHANT", "RING_ANIM", "RING_GFX", "STUBS",
     "SUPERHEAT_ANIM", "SUPERHEAT_COAL_MSG", "SUPERHEAT_GFX",
     "SUPERHEAT_GFX_HEIGHT", "SUPERHEAT_NOT_ORE_MSG", "SUPERHEAT_SYM",
@@ -35,7 +35,10 @@ TELEPORT_TABLETS = (
 
 HOME = SpellTeleport("48_home_teleport", 3221, 3218, landing_radius=1)
 
+HOUSE = SpellTeleport("67_house_teleport", alt_varbit=refs.varbits.poh_tele_toggle)
+
 TELEPORTS = (
+    HOUSE,
     SpellTeleport("25_varrock_teleport", 3213, 3424, alt=(3165, 3479, 0),
                   alt_varbit=refs.varbits.varrock_ge_teleport),
     SpellTeleport("31_lumbridge_teleport", 3221, 3218),
@@ -53,16 +56,15 @@ TELEPORTS = (
                   consume_msg="You need a banana to cast this spell."),
 )
 
+_BOAT_REFUSALS = (
+    "Boat teleports need boat-location support before they can be cast.",
+    "Last boat teleports need boat-location support before they can be cast.",
+)
+
 STUBS = (
-    ("67_house_teleport",
-     "You need a player-owned house to use this spell, and "
-     "construction isn't implemented on this server yet."),
-    ("minigame_teleport",
-     "Minigame teleports aren't implemented on this server yet."),
-    ("56_teleport_boat_to_me",
-     "Boat teleports need boat-location support before they can be cast."),
-    ("67_teleport_me_to_boat",
-     "Boat teleports need boat-location support before they can be cast."),
+    ("minigame_teleport", "Minigame teleports aren't implemented on this server yet."),
+    ("56_teleport_boat_to_me", *_BOAT_REFUSALS),
+    ("67_teleport_me_to_boat", *_BOAT_REFUSALS),
     ("placeholder_caveorb4dot", "You have no target to teleport to."),
 )
 
