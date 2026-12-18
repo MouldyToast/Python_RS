@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with production action timing and cancellation.**
+**Improve the shared gameplay API and engine first. Start with quantity replies for skill menus.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,34 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Production action timing and cancellation
+## Active batch · Skill menu replies and cancellation
 
-**First change** · Trace a multi-jug run from IF_BUTTONT through the
-quantity response, [squeezing](content/skills/cooking/wine_creation.py),
-[player main](engine/process/player_main_process.py) and logout. Compare
-WineEvents.kt, CookingEvents.kt, the queue processors and ifClose at the
-pin. Python's [production task API](api/skills/production_task.py) already
-owns movement checks, animation, guards and repeat limits for Cooking and
-Crafting. Wine and [churning](content/skills/cooking/milk_churning.py)
-register for cancellation but still implement their own tick loops.
-Start with [the recipe tests](tests/test_recipe_exchanges.py).
+**First change** · Reproduce a stale quantity reply in
+[the recipe tests](tests/test_recipe_exchanges.py). Put two pairs of grapes
+(1987) and water (1937) in the backpack, use IF_BUTTONT to open interface
+270, call if_close, then send RESUME_PAUSEBUTTON for the first item with
+quantity 2. The pending wine menu survives close and two player ticks
+later the first jug becomes unfermented wine (1995).
 
-1. Verify first and subsequent completion ticks, then consolidate the
-   repeated cycle handling in the existing production owner. Preserve
-   wine's two-tick start and one-tick repeats, animation and spot effect.
-   Keep the independent 20-tick fermentation callbacks outside production
-   cancellation. Test a new squeeze on the expiry tick against the pin.
-   Do not change wine success probabilities or thresholds without evidence.
-2. Exercise churn's ingredient-dependent cycle, including switching to a
-   new ingredient between cycles, the repeat delay and losing the selected
-   ingredient mid-cycle. Test movement, interface closure, replacement by
-   another production action, missing materials and logout. Verify that
-   cancelled actions cannot spend inputs, grant XP or resume on later ticks.
-3. Compare [Herblore](content/skills/herblore/herblore.py) immediate-first
-   and unlimited runs and [Prayer offerings](content/skills/prayer/prayer.py)
-   against the same owner. Migrate compatible callers, preserving distinct
-   timing and eligibility rules. Review pending quantity menus separately
-   with the dialogue work, including stale responses after close.
+1. Trace [wine](content/skills/cooking/wine_creation.py) and
+   [churning](content/skills/cooking/milk_churning.py) through
+   [dialogs](api/player_output/dialogs.py) and [if_close](api/player_output/ui_api.py).
+   Neither menu is in _PENDING_DIALOG_ATTRS. Compare openSkillMulti in
+   SkillingMenu.kt and ifClose / cancelActiveDialog in
+   PlayerInterfaceExtensions.kt at the pin.
+2. Give the existing dialogue API ownership of the player's active
+   selection and its lifetime. Trace every interface 270 caller, including
+   Smithing's startup handler and the lazy _prior_270 forwarding chains.
+   Migrate them together and remove displaced handlers, forwarding guards
+   and redundant pending fields. Keep recipe eligibility in content.
+3. Verify valid child and quantity decoding, two players using different
+   menus concurrently, replacement, invalid and duplicate replies, close,
+   movement and logout through real packets. A stale reply must never
+   start production, spend inputs or grant XP. Preserve first and repeat
+   ticks and independent fermentation. Then check other shared quantity
+   and dialogue interfaces for the same ownership problem.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.

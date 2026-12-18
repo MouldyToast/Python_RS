@@ -2,13 +2,11 @@ __all__ = ["HerblorePlugin"]
 
 import logging
 import random
-from dataclasses import dataclass
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
-from api.player_output.output import (_flush_varps, _play_player_anim,
-                                     _synth_sound)
+from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
@@ -37,37 +35,6 @@ from content.skills.herblore.herblore_defs import (
 logger = logging.getLogger("rsprox.skills")
 
 
-# ════════════════════════════════════════════════════════════════
-# Production task — shared shape for all herblore subsystems.
-# Cooking's _Task pattern: step(session) -> bool does ONE action,
-# the loop owns anim/cadence/anchor.
-# ════════════════════════════════════════════════════════════════
-
-@dataclass
-class _Task:
-    """One queued herblore run.
-
-        t == 0  first tick: execute immediately (1-tick delay was the
-                queue-start from the interaction; the task starts on
-                the NEXT player_tick after creation).
-        t > 0   subsequent: count up, fire step() when t >= cycle.
-
-    first_done tracks whether the first action has fired. OpenRune
-    fires the first action at weakQueue delay=1 (next tick), then
-    subsequent at the cycle interval.
-    """
-    step: object        # callable(session) -> bool
-    anim: int           # anim to play each cycle (0 = none)
-    sound: int = 0      # synth to play each cycle (0 = none)
-    cycle: int = 2      # repeat interval (ticks between 2nd+ actions)
-    count: int = 0      # 0 = unlimited (repeat until step returns False)
-    anchor: tuple = None    # (x, z) at start — movement cancels
-    t: int = 0
-    done: int = 0
-    first_done: bool = False
-    guard: object = None         # callable(session)->bool; checked before anim
-
-
 class HerblorePlugin(PluginScript):
     STAT = STAT_HERBLORE
 
@@ -94,7 +61,6 @@ class HerblorePlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        production_task.register("herblore_task")
 
         # ── Phase 1A: Herb cleaning ────────────────────────────
         # on_op_held(bus, 1, grimy_id, handler) — click grimy herb
@@ -183,8 +149,7 @@ class HerblorePlugin(PluginScript):
                              lambda session=None, _bm=bm, **kw:
                              self._start_barb_mix(session, _bm))
 
-        # ── production tick ────────────────────────────────────
-        bus.subscribe_unbound("player_tick", self._production_tick)
+        production_task.bind(bus, "herblore_task")
 
         logger.info(f"HerblorePlugin: {len(CLEANING_HERBS)} herbs, "
                     f"{len(GRINDING_RECIPES)} grind recipes, "
@@ -207,18 +172,12 @@ class HerblorePlugin(PluginScript):
         inv = _get_inv(session)
         if not inv_has(inv, herb.grimy):
             return
-        # Cancel any running herblore task and start a new one.
-        # The first clean fires immediately (no anim, no delay).
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _h=herb: self._clean_step(s, _h),
-            anim=0,         # no anim for cleaning
             cycle=CYCLE_CLEAN,
             guard=lambda s, _h=herb: inv_has(_get_inv(s), _h.grimy),
-        ))
-        # Fire the first clean NOW (OpenRune: weakQueue delay=1,
-        # but the click-to-first-action is effectively instant
-        # because cleaning has no animation lead-in).
-        self._do_first(session)
+        )
 
     def _clean_step(self, session, herb):
         """One herb: remove grimy, add clean, award xp.
@@ -252,8 +211,9 @@ class HerblorePlugin(PluginScript):
             mes(session, "Nothing interesting happens.")
             return
         anim = ANIM_CUT if use_knife else ANIM_GRIND
-        sound = SOUND_CUT if use_knife else 0
-        self._set_task(session, _Task(
+        sound = SOUND_CUT if use_knife else None
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _r=recipe, _k=use_knife:
                 self._grind_step(s, _r, _k),
             anim=anim,
@@ -261,8 +221,7 @@ class HerblorePlugin(PluginScript):
             cycle=CYCLE_GRIND,
             guard=lambda s, _r=recipe: inv_has(
                 _get_inv(s), _r.item),
-        ))
-        self._do_first(session)
+        )
 
     def _grind_step(self, session, recipe, use_knife):
         """One grind: remove input, add product, award xp, message.
@@ -439,15 +398,15 @@ class HerblorePlugin(PluginScript):
             mes(session, "You don't have all the ingredients "
                 "needed to make this potion.")
             return
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _u=unf: self._unf_step(s, _u),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
             guard=lambda s, _u=unf: inv_has(
                 _get_inv(s), _u.herb),
-        ))
-        self._do_first(session)
+        )
 
     def _unf_step(self, session, unf):
         if session.stats[self.STAT][0] < unf.level:
@@ -540,15 +499,15 @@ class HerblorePlugin(PluginScript):
             mes(session, "You don't have all the ingredients "
                 "needed to make this potion.")
             return
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _fp=fp: self._finished_step(s, _fp),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
             guard=lambda s, _fp=fp: inv_has(
                 _get_inv(s), _fp.unf),
-        ))
-        self._do_first(session)
+        )
 
     def _finished_step(self, session, fp):
         inv = _get_inv(session)
@@ -651,7 +610,8 @@ class HerblorePlugin(PluginScript):
                 mes(session, "You don't have all the ingredients "
                     "needed to make this potion.")
                 return
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _cp=cp: self._complex_step(s, _cp),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
@@ -659,8 +619,7 @@ class HerblorePlugin(PluginScript):
             guard=lambda s, _cp=cp: all(
                 inv_count(_get_inv(s), o) >= q
                 for o, q in _cp.inputs),
-        ))
-        self._do_first(session)
+        )
 
     def _complex_step(self, session, cp):
         if session.stats[self.STAT][0] < cp.level:
@@ -744,15 +703,15 @@ class HerblorePlugin(PluginScript):
             mes(session, "You don't have all the ingredients "
                 "needed to make this.")
             return
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _t=tar: self._tar_step(s, _t),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
             guard=lambda s, _t=tar: inv_has(
                 _get_inv(s), _t.herb),
-        ))
-        self._do_first(session)
+        )
 
     def _tar_step(self, session, tar):
         """One tar make: remove 1 herb + 15 swamp tar, add 15 tar
@@ -855,7 +814,8 @@ class HerblorePlugin(PluginScript):
 
     def _begin_cape_unf(self, session, herb_info, unf, count):
         """Start a cape-perk auto-clean-and-make run."""
-        self._set_task(session, _Task(
+        production_task.start(session, "herblore_task",
+            immediate=True,
             step=lambda s, _h=herb_info, _u=unf:
                 self._cape_unf_step(s, _h, _u),
             anim=ANIM_MIX,
@@ -863,8 +823,7 @@ class HerblorePlugin(PluginScript):
             count=count,
             guard=lambda s, _h=herb_info: inv_has(
                 _get_inv(s), _h.grimy),
-        ))
-        self._do_first(session)
+        )
 
     def _cape_unf_step(self, session, herb_info, unf):
         """One cape-perk step: clean grimy, add to vial, award
@@ -889,88 +848,6 @@ class HerblorePlugin(PluginScript):
         herb_name = self._item_name(herb_info.clean)
         mes(session, f"You put the {herb_name} into the vial of water.")
         return True
-
-    # ── production loop ─────────────────────────────────────────
-    # Same shape as cooking.py's _production_tick: anchor-tile
-    # check, t counter, step() call, re-arm or clear.
-
-    def _set_task(self, session, task):
-        """Begin (or replace) this session's herblore task.
-        Uses the centralized production_task mutual-exclusion API."""
-        task.anchor = (session.cur_x, session.cur_z)
-        production_task.cancel_others(session, keep="herblore_task")
-        session.herblore_task = task
-
-    def _do_first(self, session):
-        """Execute the first step immediately. Called right after
-        _set_task for instant-first actions (cleaning, grinding,
-        unfinished potions)."""
-        task = getattr(session, "herblore_task", None)
-        if task is None:
-            return
-        # Play anim for first action (if any)
-        if task.anim:
-            _play_player_anim(session, session.combat, task.anim,
-                              prio=0)
-        if task.sound:
-            _synth_sound(session, task.sound)
-        ok = False
-        try:
-            ok = task.step(session)
-        except Exception:
-            logger.exception(
-                f"[{session.username}] herblore step failed")
-        if ok:
-            task.first_done = True
-            task.done += 1
-            # count=0 means unlimited; count>0 is a finite run
-            if task.count > 0 and task.done >= task.count:
-                session.herblore_task = None
-            else:
-                task.t = 0  # start counting toward next cycle
-        else:
-            session.herblore_task = None
-
-    def _production_tick(self, session=None, tick=None, **_):
-        task = getattr(session, "herblore_task", None)
-        if task is None:
-            return
-        if not task.first_done:
-            # First action hasn't fired yet (shouldn't happen with
-            # _do_first, but guard anyway)
-            session.herblore_task = None
-            return
-        # Anchor check: movement cancels
-        if (session.cur_x, session.cur_z) != task.anchor:
-            session.herblore_task = None
-            return
-        task.t += 1
-        if task.t >= task.cycle:
-            if task.guard is not None and not task.guard(session):
-                session.herblore_task = None
-                return
-            # Play anim at cycle start (if any)
-            if task.anim:
-                _play_player_anim(session, session.combat, task.anim,
-                                  prio=0)
-            if task.sound:
-                _synth_sound(session, task.sound)
-            ok = False
-            try:
-                ok = task.step(session)
-            except Exception:
-                logger.exception(
-                    f"[{session.username}] herblore step failed")
-            if ok:
-                task.done += 1
-                if task.count > 0 and task.done >= task.count:
-                    session.herblore_task = None
-                else:
-                    task.t = 0      # re-arm for next cycle
-            else:
-                session.herblore_task = None
-
-    # ── helpers ─────────────────────────────────────────────────
 
     def _item_name(self, obj_id):
         """Get the obj name from entity_defs, lowercased for messages."""

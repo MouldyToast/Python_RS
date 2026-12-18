@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from api.config import refs
 from api.inv_plugin.inventory_api import inv_exchange
-from api.player_output.output import _flush_varps, _play_player_anim
+from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
@@ -55,23 +55,11 @@ MODE_MAKE = 22
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
-@dataclass
-class _Task:
-    count: int
-    target: int
-    anchor: tuple = None
-    source: int | None = None
-    cycle: int = 0
-    t: int = 0
-    done: int = 0
-
-
 class MilkChurningPlugin(PluginScript):
     STAT = STAT_COOKING
 
     def startup(self, bus, server):
         self.server = server
-        production_task.register("churn_task")
         self._route_fn = self._menu_route
         self._prior_270 = None
         self._forwarding = False
@@ -82,7 +70,7 @@ class MilkChurningPlugin(PluginScript):
         for loc_sym in CHURN_LOCS:
             on_op_loc(bus, 1, resolve_sym("loc", loc_sym),
                       self._on_churn_op)
-        bus.subscribe_unbound("player_tick", self._production_tick)
+        production_task.bind(bus, "churn_task")
         logger.info(f"MilkChurningPlugin: {len(CHURN_LOCS)} churn "
                     f"loc(s)")
 
@@ -169,10 +157,19 @@ class MilkChurningPlugin(PluginScript):
         if self._quickest(session, target) is None:
             mes(session, NEED_MILK_MSG.format(name=tgt.name))
             return
-        production_task.cancel_others(session, keep="churn_task")
-        task = _Task(count=count, target=target)
-        task.anchor = (session.cur_x, session.cur_z)
-        session.churn_task = task
+
+        source = None
+
+        def churn_cycle(player, completed):
+            nonlocal source
+            source = self._quickest(player, target)
+            if source is None:
+                return None
+            distance = LADDER[target - source]
+            return distance.delay + (2 if completed else 0), distance.anim
+
+        production_task.start(session, "churn_task",
+            count=count, cycle=churn_cycle, step=lambda player: self._churn_step(player, source, target))
 
     def _quickest(self, session, target):
         inv = _get_inv(session)
@@ -180,39 +177,6 @@ class MilkChurningPlugin(PluginScript):
             if inv_has(inv, self._ids[i]):
                 return i
         return None
-
-    def _production_tick(self, session=None, tick=None, **_):
-        task = getattr(session, "churn_task", None)
-        if task is None:
-            return
-        if (session.cur_x, session.cur_z) != task.anchor:
-            session.churn_task = None
-            return
-
-        task.t += 1
-        if task.t == 1:
-            src = self._quickest(session, task.target)
-            if src is None:
-                session.churn_task = None
-                return
-            task.source = src
-            dist = LADDER[task.target - src]
-            task.cycle = dist.delay + (2 if task.done else 0)
-            _play_player_anim(session, session.combat, dist.anim,
-                              prio=0)
-
-        if task.t >= task.cycle:
-            ok = False
-            try:
-                ok = self._churn_step(session, task.source, task.target)
-            except Exception:
-                logger.exception(
-                    f"[{session.username}] churn step failed")
-            task.done += 1
-            if not ok or task.done >= task.count:
-                session.churn_task = None
-            else:
-                task.t = 0
 
     def _churn_step(self, session, src, target):
         if not inv_has(_get_inv(session), self._ids[src]):

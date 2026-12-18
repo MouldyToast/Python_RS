@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 
 _log = logging.getLogger("rsprox.skills")
 _TASK_ATTRS: list[str] = []
@@ -21,55 +23,92 @@ def cancel_tasks(session, keep=""):
             setattr(session, attr, None)
 
 
+@dataclass(kw_only=True)
+class _Task:
+    step: Callable
+    cycle: int | Callable[[object, int], tuple[int, int] | None]
+    count: int | None = None
+    guard: Callable | None = None
+    anim: int | None = None
+    sound: int | None = None
+    gfx: int | None = None
+    animations: tuple[tuple[int, int], ...] = ()
+    first_cycle: int | None = None
+    immediate: bool = False
+    anchor: tuple
+    duration: int = 0
+    elapsed: int = 0
+    done: int = 0
+
+
+def bind(bus, attr):
+    register(attr)
+    bus.subscribe_unbound("player_tick", lambda session, **_: tick(session, attr))
+
+
+def start(session, attr, *, step, cycle, count=None, guard=None, anim=None, sound=None,
+          gfx=None, animations=(), first_cycle=None, immediate=False):
+    task = _Task(step=step, cycle=cycle, count=count, guard=guard, anim=anim, sound=sound,
+                 gfx=gfx, animations=animations, first_cycle=first_cycle, immediate=immediate,
+                 anchor=(session.cur_x, session.cur_z))
+    cancel_others(session, keep=attr)
+    setattr(session, attr, task)
+    if task.immediate:
+        _finish(session, attr, task)
+
+
 def tick(session, task_attr):
     task = getattr(session, task_attr, None)
     if task is None:
         return
-
-    anchor = getattr(task, 'anchor', None)
-    if anchor is not None and (session.cur_x, session.cur_z) != anchor:
+    if task.anchor != (session.cur_x, session.cur_z):
         setattr(session, task_attr, None)
         return
-
-    task.t += 1
-
-    if task.t == 1:
-        guard = getattr(task, 'guard', None)
-        if guard is not None and not guard(session):
+    task.elapsed += 1
+    if task.elapsed == 1:
+        if callable(task.cycle):
+            cycle = task.cycle(session, task.done)
+            if cycle is None:
+                setattr(session, task_attr, None)
+                return
+            task.duration, task.anim = cycle
+        else:
+            task.duration = task.first_cycle if task.done == 0 and task.first_cycle else task.cycle
+        if not task.immediate and not _begin(session, task):
             setattr(session, task_attr, None)
             return
-
-        from api.player_output.output import (_play_player_anim,
-                                              _synth_sound)
-        anim = getattr(task, 'anim', None)
-        if anim is not None and anim > 0:
+    for when, anim in task.animations:
+        if task.elapsed == when:
+            from api.player_output.output import _play_player_anim
             _play_player_anim(session, session.combat, anim, prio=0)
-        sound = getattr(task, 'sound', None)
-        if sound is not None:
-            _synth_sound(session, sound)
-        gfx = getattr(task, 'gfx', None)
-        if gfx is not None:
-            from api.player_output.output import _send_player_spotanim
-            _send_player_spotanim(session, gfx)
+    if task.elapsed >= task.duration:
+        _finish(session, task_attr, task)
 
-    anim2 = getattr(task, 'anim2', None)
-    if anim2 is not None and task.t == getattr(task, 'anim2_tick', 0):
-        from api.player_output.output import _play_player_anim
-        _play_player_anim(session, session.combat, anim2, prio=0)
-    anim3 = getattr(task, 'anim3', None)
-    if anim3 is not None and task.t == getattr(task, 'anim3_tick', 0):
-        from api.player_output.output import _play_player_anim
-        _play_player_anim(session, session.combat, anim3, prio=0)
 
-    if task.t >= task.cycle:
+def _begin(session, task):
+    from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
+
+    if task.guard is not None and not task.guard(session):
+        return False
+    if task.anim and task.anim > 0:
+        _play_player_anim(session, session.combat, task.anim, prio=0)
+    if task.sound is not None:
+        _synth_sound(session, task.sound)
+    if task.gfx is not None:
+        _send_player_spotanim(session, task.gfx)
+    return True
+
+
+def _finish(session, attr, task):
+    try:
+        ok = (not task.immediate or _begin(session, task)) and task.step(session)
+    except Exception:
+        _log.exception("[%s] production step failed", session.username)
         ok = False
-        try:
-            ok = task.step(session)
-        except Exception:
-            _log.exception(
-                f"[{session.username}] production step failed")
-        task.done += 1
-        if not ok or task.done >= task.count:
-            setattr(session, task_attr, None)
-        else:
-            task.t = 0
+    if getattr(session, attr, None) is not task:
+        return
+    task.done += 1
+    if not ok or (task.count is not None and task.done >= task.count):
+        setattr(session, attr, None)
+    else:
+        task.elapsed = 0

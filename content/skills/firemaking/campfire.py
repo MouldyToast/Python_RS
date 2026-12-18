@@ -1,36 +1,11 @@
-"""
-content/skills/firemaking/campfire.py — Forester's Campfire plugin.
-
-Standalone PluginScript. Zero coupling to FiremakingPlugin — reads
-log level/xp from firemaking_defs.LOGS, campfire-specific data from
-campfire_defs.CAMPFIRE_LOGS.
-
-Ported from OpenRune-Server:
-    content/skills/firemaking/CampfireEvents.kt
-
-Mechanic flow:
-    1.  loc_u_obj: player uses logs on a fire → convert to campfire
-    2.  loc_u_obj: player uses logs on a campfire → start tend loop
-    3.  op_loc1 (Tend-to): pick best log in inv → start tend loop
-    4.  op_loc2 (Check): show remaining-time status message
-    5.  op_loc3 (Rest): play cosmetic sit animation
-    6.  player_tick: 9-tick tend loop removes a log, grants XP,
-        extends campfire duration each cycle
-
-Integration points:
-    loc_u_obj dispatch  — item-on-loc (avoids hijacking cooking's loc_u)
-    loc_op1/2/3 dispatch — campfire right-click ops
-    LocWorld            — place/remove campfire locs, schedule reverts
-    GroundObjRegistry   — ashes spawn on campfire expiry
-    stat_advance        — FM XP grant
-    production_task     — cross-skill cancellation mutex
-"""
-
 __all__ = ["CampfirePlugin"]
 
 import logging
 
+from api.player_output.ui_api import mes
+from api.skills import production_task
 from engine.events.event_bus import PluginScript
+from engine.game.inv import _get_inv, inv_has, inv_remove, inv_send
 from api.script.script_dsl import (
     resolve_sym, on_op_loc_u_obj, on_op_loc,
 )
@@ -43,7 +18,6 @@ class CampfirePlugin(PluginScript):
     def __init__(self):
         self.server = None
 
-        # ── resolved at startup ──────────────────────────────────
         # {obj_id: _CampfireLog} — logs that can participate
         self._logs = {}
         self._convertible_fire_ids = set()
@@ -54,11 +28,8 @@ class CampfirePlugin(PluginScript):
         self._tinderbox_id = None
         self._ashes_id = None
 
-        # ── campfire world state ─────────────────────────────────
         # {(x, z, level): expiry_tick} — tracked per tile
         self._campfire_expiry = {}
-
-    # ── startup ──────────────────────────────────────────────────
 
     def startup(self, bus, server):
         self.server = server
@@ -72,12 +43,10 @@ class CampfirePlugin(PluginScript):
 
         errors = 0
 
-        # ── load seq.sym for animation resolution ────────────────
         # resolve_sym only handles obj/loc/npc/component/interface.
         # Seq syms use _load_seq_ids (same as emotes.py).
         seq_ids = _load_seq_ids(server.dumps_loader)
 
-        # ── build log level/xp lookup from firemaking_defs ───────
         # {obj.sym: (level, xp)}
         fm_data = {}
         for log in LOGS:
@@ -87,7 +56,6 @@ class CampfirePlugin(PluginScript):
             except KeyError:
                 pass
 
-        # ── resolve campfire log data ────────────────────────────
         for clog in CAMPFIRE_LOGS:
             entry = fm_data.get(clog.sym)
             if entry is None:
@@ -109,7 +77,6 @@ class CampfirePlugin(PluginScript):
                 log_ticks=clog.log_ticks, anim_id=anim_id,
             )
 
-        # ── resolve campfire loc ids ─────────────────────────────
         for sym in CAMPFIRE_LOCS:
             try:
                 loc_id = resolve_sym("loc", sym)
@@ -119,7 +86,6 @@ class CampfirePlugin(PluginScript):
                 logger.error(f"CampfirePlugin: campfire loc miss {e}")
                 errors += 1
 
-        # ── resolve convertible fire ids ─────────────────────────
         for sym in CONVERTIBLE_FIRES:
             try:
                 self._convertible_fire_ids.add(resolve_sym("loc", sym))
@@ -127,7 +93,6 @@ class CampfirePlugin(PluginScript):
                 logger.error(f"CampfirePlugin: fire loc miss {e}")
                 errors += 1
 
-        # ── fire → campfire id mapping ───────────────────────────
         default_id = self._campfire_sym_to_id.get(CAMPFIRE_DEFAULT)
         for fire_sym in CONVERTIBLE_FIRES:
             try:
@@ -141,7 +106,6 @@ class CampfirePlugin(PluginScript):
             if campfire_id is not None:
                 self._fire_to_campfire_id[fire_id] = campfire_id
 
-        # ── misc syms ────────────────────────────────────────────
         self._rest_anim_id = seq_ids.get(REST_ANIM_SYM)
         if self._rest_anim_id is None:
             logger.error(
@@ -162,7 +126,6 @@ class CampfirePlugin(PluginScript):
                 f"CampfirePlugin: {errors} sym error(s) — "
                 f"partial functionality")
 
-        # ── register loc_u_obj: each campfire-eligible log ───────
         # Uses "loc_u_obj" (item-centric) — probed AFTER loc_u, so
         # no conflict with cooking (which also uses loc_u_obj for
         # raw food, keyed on different obj ids).
@@ -171,26 +134,19 @@ class CampfirePlugin(PluginScript):
             on_op_loc_u_obj(bus, log_id, self._on_loc_use)
             regs += 1
 
-        # ── register campfire ops 1/2/3 ──────────────────────────
         for cf_id in self._campfire_loc_ids:
             on_op_loc(bus, 1, cf_id, self._on_tend_menu)
             on_op_loc(bus, 2, cf_id, self._on_check)
             on_op_loc(bus, 3, cf_id, self._on_rest)
             regs += 3
 
-        # ── player_tick for tend loop ────────────────────────────
-        bus.subscribe_unbound("player_tick", self._tend_tick)
-
-        # ── production-task mutex ────────────────────────────────
-        from api.skills.production_task import register
-        register("_campfire_tend_task")
+        production_task.bind(bus, "_campfire_tend_task")
 
         logger.info(
             f"CampfirePlugin: {len(self._logs)} log(s), "
             f"{len(self._campfire_loc_ids)} campfire loc(s), "
             f"{regs} handler(s)")
 
-    # ── helpers ──────────────────────────────────────────────────
 
     @staticmethod
     def _obj_name(server, sym):
@@ -202,18 +158,11 @@ class CampfirePlugin(PluginScript):
         return sym.replace("_", " ").capitalize()
 
     def _has_tinderbox(self, session):
-        if self._tinderbox_id is None:
-            return False
-        from engine.game.inv import _get_inv
-        for slot in _get_inv(session):
-            if slot is not None and slot[0] == self._tinderbox_id:
-                return True
-        return False
+        return self._tinderbox_id is not None and inv_has(_get_inv(session), self._tinderbox_id)
 
     def _best_log(self, session):
         """Highest-level campfire log the player can burn and has."""
         from api.stats.stats import STAT_FIREMAKING
-        from engine.game.inv import _get_inv
         fm_level = session.stats[STAT_FIREMAKING][0]
         best = None
         for slot in _get_inv(session):
@@ -238,19 +187,12 @@ class CampfirePlugin(PluginScript):
     def _campfire_nearby(self, x, z, level, min_dist):
         """True if any campfire loc exists within min_dist tiles."""
         lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(10)
         for dx in range(-min_dist, min_dist + 1):
             for dz in range(-min_dist, min_dist + 1):
-                entry = lworld._changes.get(
-                    (x + dx, z + dz, level, layer))
-                if (entry is not None
-                        and not entry.get("deleted")
-                        and entry.get("id") in
-                        self._campfire_loc_ids):
+                locs = lworld.dynamic_locs_at(x + dx, z + dz, level)
+                if any(loc_id in self._campfire_loc_ids for loc_id, _, _ in locs):
                     return True
         return False
-
-    # ── loc_u_obj handler ────────────────────────────────────────
 
     def _on_loc_use(self, session=None, dispatcher=None,
                     info=None, **_):
@@ -267,8 +209,6 @@ class CampfirePlugin(PluginScript):
         elif loc_id in self._campfire_loc_ids:
             self._start_tend(session, info, clog)
 
-    # ── fire → campfire conversion ───────────────────────────────
-
     def _light_campfire(self, session, info, clog):
         from content.skills.firemaking.campfire_defs import (
             CAMPFIRE_MIN_DISTANCE, CAMPFIRE_LOC_SHAPE,
@@ -280,12 +220,12 @@ class CampfirePlugin(PluginScript):
         from api.stats.stats import STAT_FIREMAKING
 
         if not self._has_tinderbox(session):
-            _mes(session, MSG_NEED_TINDERBOX)
+            mes(session, MSG_NEED_TINDERBOX)
             return
 
         fm_level = session.stats[STAT_FIREMAKING][0]
         if fm_level < clog.level:
-            _mes(session, MSG_LEVEL_FMT.format(
+            mes(session, MSG_LEVEL_FMT.format(
                 level=clog.level, name=clog.name.lower()))
             return
 
@@ -294,7 +234,7 @@ class CampfirePlugin(PluginScript):
 
         if self._campfire_nearby(fire_x, fire_z, fire_level,
                                  CAMPFIRE_MIN_DISTANCE):
-            _mes(session, MSG_NEARBY)
+            mes(session, MSG_NEARBY)
             return
 
         campfire_loc_id = self._fire_to_campfire_id.get(info["id"])
@@ -308,15 +248,8 @@ class CampfirePlugin(PluginScript):
         lworld.remove_loc(fire_x, fire_z, fire_level,
                           info["id"], shape, angle)
 
-        # Cancel any pending fire revert
-        revert_key = f"fire_{fire_x}_{fire_z}_{fire_level}"
-        lworld._revert_queue = [
-            (t, k, f) for (t, k, f) in lworld._revert_queue
-            if k != revert_key
-        ]
+        lworld.cancel_revert(f"fire_{fire_x}_{fire_z}_{fire_level}")
 
-        # Remove one log from inventory
-        from engine.game.inv import _get_inv, inv_send, inv_remove
         inv = _get_inv(session)
         inv_remove(inv, clog.obj_id, 1)
         inv_send(session, inv)
@@ -325,8 +258,6 @@ class CampfirePlugin(PluginScript):
         self._spawn_campfire(fire_x, fire_z, fire_level,
                              campfire_loc_id, shape, angle,
                              max(clog.initial_ticks, 1))
-
-    # ── campfire spawn / extend / expire ─────────────────────────
 
     def _spawn_campfire(self, x, z, level, loc_id, shape, angle,
                         duration):
@@ -369,15 +300,8 @@ class CampfirePlugin(PluginScript):
         lworld = self.server.loc_world
         lworld.remove_loc(x, z, level, loc_id, shape, angle)
 
-        revert_key = f"campfire_{x}_{z}_{level}"
-        lworld._revert_queue = [
-            (t, k, f) for (t, k, f) in lworld._revert_queue
-            if k != revert_key
-        ]
         self._spawn_campfire(x, z, level, loc_id, shape, angle,
                              new_duration)
-
-    # ── tend-to ──────────────────────────────────────────────────
 
     def _on_tend_menu(self, session=None, info=None, **_):
         """Op1 (Tend-to): pick best log, start tending."""
@@ -387,112 +311,64 @@ class CampfirePlugin(PluginScript):
             MSG_NEED_TINDERBOX, MSG_NO_LOGS,
         )
         if not self._has_tinderbox(session):
-            _mes(session, MSG_NEED_TINDERBOX)
+            mes(session, MSG_NEED_TINDERBOX)
             return
         clog = self._best_log(session)
         if clog is None:
-            _mes(session, MSG_NO_LOGS)
+            mes(session, MSG_NO_LOGS)
             return
         self._start_tend(session, info, clog)
 
     def _start_tend(self, session, info, clog):
         from content.skills.firemaking.campfire_defs import (
-            MSG_NEED_TINDERBOX,
+            CAMPFIRE_TEND_INTERVAL, MSG_NEED_TINDERBOX,
         )
         from content.skills.firemaking.firemaking_defs import (
             MSG_LEVEL_FMT,
         )
         from api.stats.stats import STAT_FIREMAKING
-        from engine.game.inv import _get_inv
 
         if not self._has_tinderbox(session):
-            _mes(session, MSG_NEED_TINDERBOX)
+            mes(session, MSG_NEED_TINDERBOX)
             return
 
         fm_level = session.stats[STAT_FIREMAKING][0]
         if fm_level < clog.level:
-            _mes(session, MSG_LEVEL_FMT.format(
+            mes(session, MSG_LEVEL_FMT.format(
                 level=clog.level, name=clog.name.lower()))
             return
 
-        # Verify log in inventory
-        if not any(s is not None and s[0] == clog.obj_id
-                   for s in _get_inv(session)):
+        if not inv_has(_get_inv(session), clog.obj_id):
             return
-
-        loc_id = info.get("id") if isinstance(info, dict) else info
+        loc_id = info["id"]
         if loc_id not in self._campfire_loc_ids:
             return
+        tile = info["x"], info["z"], session.cur_level
+        production_task.start(session, "_campfire_tend_task",
+            first_cycle=1, cycle=CAMPFIRE_TEND_INTERVAL,
+            step=lambda player: self._process_tend(player, clog, loc_id, tile))
 
-        camp_x = info["x"] if isinstance(info, dict) else session.cur_x
-        camp_z = info["z"] if isinstance(info, dict) else session.cur_z
-
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="_campfire_tend_task")
-
-        session._campfire_tend_task = _TendTask(
-            clog=clog, loc_id=loc_id,
-            camp_x=camp_x, camp_z=camp_z,
-            camp_level=session.cur_level,
-            next_tick=self.server.tick,
-        )
-
-    # ── tend tick loop ───────────────────────────────────────────
-
-    def _tend_tick(self, session=None, tick=None, **_):
-        tend = getattr(session, "_campfire_tend_task", None)
-        if tend is None or tick < tend.next_tick:
-            return
-        self._process_tend(session, tend, tick)
-
-    def _process_tend(self, session, tend, tick):
-        from content.skills.firemaking.campfire_defs import (
-            CAMPFIRE_TEND_INTERVAL, CAMPFIRE_LOC_SHAPE,
-            CAMPFIRE_LOC_ROTATION, MSG_NEED_TINDERBOX,
-        )
+    def _process_tend(self, session, clog, loc_id, tile):
+        from content.skills.firemaking.campfire_defs import MSG_NEED_TINDERBOX
         from api.stats.stats import STAT_FIREMAKING
-        from engine.game.inv import _get_inv, inv_send, inv_remove
 
-        clog = tend.clog
-
-        # ── validation (OpenRune canTend) ────────────────────────
+        x, z, level = tile
+        shape, angle = self.server.loc_world.live_loc_is(x, z, level, loc_id)
+        if shape is None or session.cur_level != level:
+            return False
         if not self._has_tinderbox(session):
-            _mes(session, MSG_NEED_TINDERBOX)
-            session._campfire_tend_task = None
-            return
-
+            mes(session, MSG_NEED_TINDERBOX)
+            return False
         inv = _get_inv(session)
-        if not any(s is not None and s[0] == clog.obj_id
-                   for s in inv):
-            session._campfire_tend_task = None
-            return
+        if session.stats[STAT_FIREMAKING][0] < clog.level or not inv_has(inv, clog.obj_id):
+            return False
 
-        if session.stats[STAT_FIREMAKING][0] < clog.level:
-            session._campfire_tend_task = None
-            return
-
-        # Verify campfire still exists
-        x, z, level = tend.camp_x, tend.camp_z, tend.camp_level
-        lworld = self.server.loc_world
-        layer = lworld._shape_to_layer(CAMPFIRE_LOC_SHAPE)
-        entry = lworld._changes.get((x, z, level, layer))
-        if (entry is None or entry.get("deleted")
-                or entry.get("id") not in self._campfire_loc_ids):
-            session._campfire_tend_task = None
-            return
-
-        current_loc_id = entry["id"]
-
-        # ── tend action ──────────────────────────────────────────
         if clog.anim_id is not None:
             from api.player_output.output import _play_player_anim
             _play_player_anim(session, session.combat,
                               clog.anim_id, prio=0)
 
-        self._extend_campfire(x, z, level, current_loc_id,
-                              CAMPFIRE_LOC_SHAPE,
-                              CAMPFIRE_LOC_ROTATION,
-                              clog.log_ticks)
+        self._extend_campfire(x, z, level, loc_id, shape, angle, clog.log_ticks)
 
         from api.skills.skill_xp import stat_advance
         stat_advance(session, STAT_FIREMAKING, clog.xp)
@@ -500,9 +376,7 @@ class CampfirePlugin(PluginScript):
         inv_remove(inv, clog.obj_id, 1)
         inv_send(session, inv)
 
-        tend.next_tick = tick + CAMPFIRE_TEND_INTERVAL
-
-    # ── Check (op2) ──────────────────────────────────────────────
+        return inv_has(inv, clog.obj_id)
 
     def _on_check(self, session=None, info=None, **_):
         if info is None:
@@ -514,11 +388,9 @@ class CampfirePlugin(PluginScript):
             info["x"], info["z"], session.cur_level)
         for threshold, message in STATUS_MESSAGES:
             if remaining <= threshold:
-                _mes_filtered(session, message)
+                mes(session, message)
                 return
-        _mes_filtered(session, STATUS_MESSAGES[-1][1])
-
-    # ── Rest (op3) ───────────────────────────────────────────────
+        mes(session, STATUS_MESSAGES[-1][1])
 
     def _on_rest(self, session=None, **_):
         if self._rest_anim_id is not None:
@@ -543,31 +415,3 @@ class _CampfireLog:
         self.initial_ticks = initial_ticks
         self.log_ticks = log_ticks
         self.anim_id = anim_id
-
-
-class _TendTask:
-    """Active campfire tending action on a session."""
-    __slots__ = ("clog", "loc_id",
-                 "camp_x", "camp_z", "camp_level",
-                 "next_tick")
-
-    def __init__(self, clog, loc_id,
-                 camp_x, camp_z, camp_level, next_tick):
-        self.clog = clog
-        self.loc_id = loc_id
-        self.camp_x = camp_x
-        self.camp_z = camp_z
-        self.camp_level = camp_level
-        self.next_tick = next_tick
-
-
-# ── message helpers ──────────────────────────────────────────────
-
-def _mes(session, text):
-    from api.player_output.ui_api import mes
-    mes(session, text)
-
-
-def _mes_filtered(session, text):
-    from api.player_output.ui_api import mes
-    mes(session, text)

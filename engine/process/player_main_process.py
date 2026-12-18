@@ -3,7 +3,7 @@ import logging
 
 from api.config.refs import varps
 from api.player_output.output import _flush_varps
-from engine.game.player_queue import process_queues
+from engine.game.player_queue import process_queues, process_timers
 from engine.game.varbits import epoch_minute
 
 logger = logging.getLogger("rsprox.playermain")
@@ -31,6 +31,7 @@ class PlayerMainProcess:
         process_queues(session)
         session.varps.set_varp(varps.date_minutes, epoch_minute())
         self.bus.publish_unbound("player_tick", session=session, tick=tick)
+        process_timers(session)
         _flush_varps(session)
 
         self.combat_system.process_player_combat_queue(session, tick)

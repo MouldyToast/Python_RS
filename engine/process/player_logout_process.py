@@ -40,7 +40,10 @@ class PlayerLogoutProcess:
         """Mark a session for removal. Safe to call from any path
         (read-loop finally, encode error, soft-kill, content code) and
         safe to call more than once for the same session."""
+        from api.skills.production_task import cancel_tasks
+
         session.logged_in = False
+        cancel_tasks(session)
         pending = getattr(session, "incoming_packets", None)
         if pending is not None:
             pending.clear()

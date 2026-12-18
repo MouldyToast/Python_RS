@@ -1,4 +1,4 @@
-__all__ = ["queue_action", "clear_queue", "process_queues",
+__all__ = ["queue_action", "clear_queue", "process_queues", "process_timers",
            "delay", "is_delayed"]
 
 import logging
@@ -40,11 +40,25 @@ def process_queues(owner):
     ready = []
     owner._action_queue = []
     for ticks, callback, key in actions:
-        if ticks <= 1:
+        if ticks <= 1 and key is None:
             ready.append(callback)
         else:
             owner._action_queue.append((ticks - 1, callback, key))
 
+    _run(owner, ready)
+
+
+def process_timers(owner):
+    actions = getattr(owner, "_action_queue", None)
+    if not actions:
+        return
+    ready = [callback for ticks, callback, key in actions if ticks <= 0]
+    if ready:
+        owner._action_queue = [action for action in actions if action[0] > 0]
+        _run(owner, ready)
+
+
+def _run(owner, ready):
     for callback in ready:
         try:
             callback(owner)

@@ -1,36 +1,6 @@
-"""
-content/skills/fletching/fletching.py — Fletching skill plugin.
-
-Auto-discovered by load_plugins("content", ...) like every other skill.
-Two files: this + fletching_defs.py.
-
-Dispatch: on_op_held_u (item-on-item) from script_dsl.py. Same pattern
-as cooking_combo.py / essence_pouch.py — the dispatcher tries both
-orientations, one registration per unordered pair.
-
-Make-X menu: interface 270 (skillmulti), same wire constants as
-cooking.py / cooking_combo.py / smithing.py. This plugin is the FOURTH
-lazy claimant on the 270 pausebutton chain (after Smithing at startup,
-CookingPlugin, CookingComboPlugin). The lazy-claim-and-chain protocol
-with reentrancy guard is cooking.py's verbatim.
-
-Reference: OpenRune-Server content/skills/fletching/ + _shared/ —
-ported to this codebase's patterns. Every obj/seq id verified against
-rev-239 osrs-dumps.
-
-Subsystems:
-  1. Log cutting        — knife + log → skillmulti → timed loop
-  2. Bow / xbow string  — string + unstrung → quantity menu → timed
-  3. Crossbow assembly   — stock + limbs → quantity menu → timed
-  4. Ammunition          — various pairs → instant or timed batch
-  5. Bolt tip cutting    — chisel + gem → timed loop
-  6. Celastrus bark      — knife + bark → timed loop
-"""
-
 __all__ = ["FletchingPlugin"]
 
 import logging
-from dataclasses import dataclass
 
 from api.config import refs
 from api.player_output.output import _flush_varps, _play_player_anim
@@ -38,6 +8,7 @@ from api.player_output.ui_api import (_close_sub, _open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
 from api.script.script_dsl import on_op_held_u
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
@@ -71,20 +42,6 @@ CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
-@dataclass
-class _Task:
-    """One queued production run. step(session) -> bool does ONE make.
-    The loop owns anim/cadence only (cooking.py shape)."""
-    count: int
-    step: object                 # callable(session) -> bool
-    anim: int = ANIM_FLETCH
-    anchor: tuple = None         # (x, z) at start — movement cancels
-    cycle: int = 3               # ticks between products
-    t: int = 0
-    done: int = 0
-    guard: object = None         # callable(session)->bool; checked before anim
-
-
 class FletchingPlugin(PluginScript):
     STAT = STAT_FLETCHING
 
@@ -100,9 +57,6 @@ class FletchingPlugin(PluginScript):
         self._route_fn = self._menu_route
         self._prior_270 = None
         self._forwarding = False
-
-        from api.skills.production_task import register
-        register("fletching_task")
 
         # Knife + log
         for log_id in LOG_BY_ID:
@@ -162,8 +116,7 @@ class FletchingPlugin(PluginScript):
         on_op_held_u(bus, UNSTRUNG_COMP, BOW_STRING,
                      self._on_comp_ogre_string)
 
-        # Production tick
-        bus.subscribe_unbound("player_tick", self._production_tick)
+        production_task.bind(bus, "fletching_task")
 
         logger.info(f"FletchingPlugin: {len(LOG_BY_ID)} log tiers, "
                     f"{len(BOW_STRINGING)} bow strings, "
@@ -746,20 +699,18 @@ class FletchingPlugin(PluginScript):
         if tag == "log_cut":
             if 0 <= slot < len(data):
                 lp = data[slot]
-                self._begin_timed(
-                    session, qty,
-                    lambda s, _lp=lp: self._log_cut_step(s, _lp),
-                    ANIM_FLETCH, cycle=3,
+                production_task.start(session, "fletching_task", count=qty,
+                    step=lambda s, _lp=lp: self._log_cut_step(s, _lp),
+                    anim=ANIM_FLETCH, cycle=3,
                     guard=lambda s, _lp=lp: inv_has(
                         _get_inv(s), _lp.material, _lp.material_qty))
 
         elif tag == "bow_string":
             if data:
                 bs = data[0]
-                self._begin_timed(
-                    session, qty,
-                    lambda s, _bs=bs: self._string_step(s, _bs),
-                    bs.anim, cycle=2,
+                production_task.start(session, "fletching_task", count=qty,
+                    step=lambda s, _bs=bs: self._string_step(s, _bs),
+                    anim=bs.anim, cycle=2,
                     guard=lambda s, _bs=bs: (
                         inv_has(_get_inv(s), _bs.unstrung)
                         and inv_has(_get_inv(s), _bs.string)))
@@ -767,10 +718,9 @@ class FletchingPlugin(PluginScript):
         elif tag == "xbow_asm":
             if data:
                 xa = data[0]
-                self._begin_timed(
-                    session, qty,
-                    lambda s, _xa=xa: self._xbow_asm_step(s, _xa),
-                    -1, cycle=2,
+                production_task.start(session, "fletching_task", count=qty,
+                    step=lambda s, _xa=xa: self._xbow_asm_step(s, _xa),
+                    cycle=2,
                     guard=lambda s, _xa=xa: (
                         inv_has(_get_inv(s), _xa.stock)
                         and inv_has(_get_inv(s), _xa.limbs)))
@@ -778,96 +728,53 @@ class FletchingPlugin(PluginScript):
         elif tag == "bolt_tip":
             if data:
                 btc = data[0]
-                self._begin_timed(
-                    session, qty,
-                    lambda s, _btc=btc: self._bolt_tip_step(s, _btc),
-                    btc.anim, cycle=4,
+                production_task.start(session, "fletching_task", count=qty,
+                    step=lambda s, _btc=btc: self._bolt_tip_step(s, _btc),
+                    anim=btc.anim, cycle=4,
                     guard=lambda s, _btc=btc: inv_has(
                         _get_inv(s), _btc.gem))
 
         elif tag == "ammo":
             if data:
                 ammo = data[0]
-                # Arrows: 1-tick cadence, no animation.
-                # Javelins: 2-tick cadence, with fletching animation.
-                if ammo.type == AmmoType.ARROW:
-                    self._begin_timed(
-                        session, qty,
-                        lambda s, _a=ammo: self._ammo_timed_step(s, _a),
-                        -1, cycle=1,
-                        guard=lambda s, _a=ammo: all(
-                            inv_has(_get_inv(s), m[0], m[1])
-                            for m in _a.materials))
-                else:
-                    self._begin_timed(
-                        session, qty,
-                        lambda s, _a=ammo: self._ammo_timed_step(s, _a),
-                        ANIM_FLETCH, cycle=2,
-                        guard=lambda s, _a=ammo: all(
-                            inv_has(_get_inv(s), m[0], m[1])
-                            for m in _a.materials))
+                arrow = ammo.type == AmmoType.ARROW
+                production_task.start(session, "fletching_task", count=qty,
+                    step=lambda player: self._ammo_timed_step(player, ammo),
+                    anim=None if arrow else ANIM_FLETCH, cycle=1 if arrow else 2,
+                    guard=lambda player: all(inv_has(_get_inv(player), obj, amount)
+                                             for obj, amount in ammo.materials))
 
         elif tag == "celastrus":
-            self._begin_timed(
-                session, qty,
-                lambda s: self._celastrus_step(s),
-                ANIM_FLETCH, cycle=4,
+            production_task.start(session, "fletching_task", count=qty,
+                step=self._celastrus_step,
+                anim=ANIM_FLETCH, cycle=4,
                 guard=lambda s: inv_has(_get_inv(s), CELASTRUS_BARK))
 
         elif tag == "ogre_shaft":
-            self._begin_timed(
-                session, qty,
-                lambda s: self._ogre_shaft_step(s),
-                ANIM_FLETCH, cycle=3,
+            production_task.start(session, "fletching_task", count=qty,
+                step=self._ogre_shaft_step,
+                anim=ANIM_FLETCH, cycle=3,
                 guard=lambda s: inv_has(_get_inv(s), ACHEY_LOGS))
 
         elif tag == "wolfbone":
-            self._begin_timed(
-                session, qty,
-                lambda s: self._wolfbone_step(s),
-                ANIM_FLETCH, cycle=3,
+            production_task.start(session, "fletching_task", count=qty,
+                step=self._wolfbone_step,
+                anim=ANIM_FLETCH, cycle=3,
                 guard=lambda s: inv_has(_get_inv(s), WOLF_BONES))
 
         elif tag == "comp_create":
-            self._begin_timed(
-                session, qty,
-                lambda s: self._comp_create_step(s),
-                ANIM_FLETCH, cycle=3,
+            production_task.start(session, "fletching_task", count=qty,
+                step=self._comp_create_step,
+                anim=ANIM_FLETCH, cycle=3,
                 guard=lambda s: (inv_has(_get_inv(s), ACHEY_LOGS)
                                  and inv_has(_get_inv(s), WOLF_BONES)))
 
         elif tag == "comp_string":
-            self._begin_timed(
-                session, qty,
-                lambda s: self._comp_string_step(s),
-                COMP_OGRE_STRING_ANIM, cycle=2,
+            production_task.start(session, "fletching_task", count=qty,
+                step=self._comp_string_step,
+                anim=COMP_OGRE_STRING_ANIM, cycle=2,
                 guard=lambda s: (inv_has(_get_inv(s), UNSTRUNG_COMP)
                                  and inv_has(_get_inv(s), BOW_STRING)))
-
-    # ════════════════════════════════════════════════════════════
-    # Production loop
-    # ════════════════════════════════════════════════════════════
-
-    def _cancel_others(self, session):
-        """Clear every other skill's production task via the central
-        registry (api/skills/production_task.py)."""
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="fletching_task")
-
-    def _begin_timed(self, session, count, step_fn, anim, cycle=3,
-                     guard=None):
-        """Begin a timed production run."""
-        self._cancel_others(session)
-        task = _Task(count=count, step=step_fn, anim=anim, cycle=cycle,
-                     guard=guard)
-        task.anchor = (session.cur_x, session.cur_z)
-        session.fletching_task = task
-
-    def _production_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "fletching_task")
-
-    # ── helpers ─────────────────────────────────────────────────
 
     def _obj_name(self, obj_id):
         defn = self.server.entity_defs.objs.get(obj_id)

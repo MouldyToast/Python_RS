@@ -1,17 +1,23 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.bank import bank_storage, bank_transactions
 from api.combat.combat_commons.types import CombatState
+from api.config import refs
+from api.player_output import dialogs
+from api.player_output.ui_api import if_close
+from engine.packet_handler_registry import PacketHandlerRegistry
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.script import script_dsl
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
-from content.skills.cooking.wine_creation import WineCreationPlugin
+from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.inv import inv_count
-from engine.game.player_queue import process_queues
+from engine.game.player_queue import process_queues, process_timers
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
 from net import client_encoders
 from net.player_info import PlayerInfoState
 from tests.bank_fixture import BankTestCase
@@ -25,7 +31,10 @@ class RecipeTests(BankTestCase):
         script_dsl.init_resolver(self.loader, self.server.entity_defs)
         self.server.combat_system = SimpleNamespace(inv_comp=(149, 0))
         HeldOpScript().startup(self.bus, self.server)
-        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None, None)
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None, None,
+                                         packet_registry=self.server.packet_registry)
         self.player.player_info_state = PlayerInfoState(1)
         self.player.combat = CombatState()
         self.player.stats = init_stats()
@@ -42,6 +51,7 @@ class RecipeTests(BankTestCase):
         for _ in range(count):
             process_queues(self.player)
             self.bus.publish_unbound("player_tick", session=self.player)
+            process_timers(self.player)
 
     def mix(self, grapes=1987):
         self.use(grapes, 1937)
@@ -142,7 +152,7 @@ class RecipeTests(BankTestCase):
         plugin.server = self.server
         cake = next(food for food in plugin._resolve_nodes(self.server).values() if food.byproduct_id)
         surface = next(s for s in plugin._surfaces.values() if s.kind == "range")
-        self.bus.subscribe_unbound("player_tick", plugin._production_tick)
+        production_task.bind(self.bus, "cooking_task")
         for burned, full in [(False, True), (True, False), (False, False)]:
             with self.subTest(burned=burned, full=full):
                 self.backpack[:] = [(cake.raw_id, 1)] + [(385, 1)] * 26 + [None]
@@ -198,7 +208,7 @@ class RecipeTests(BankTestCase):
 
         plugin = CraftingPlugin()
         plugin.server = self.server
-        self.bus.subscribe_unbound("player_tick", plugin._production_tick)
+        production_task.bind(self.bus, "crafting_task")
         self.player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
         self.backpack[:2] = [(1129, 1), (2370, 1)]
         plugin._start_leather(self.player, LEATHER_ITEMS[2][0], (2, LEATHER_CATEGORIES[2], ()), 1)
@@ -283,3 +293,209 @@ class RecipeTests(BankTestCase):
         self.ticks(19)
         self.assertEqual(self.backpack[:3], [(1987, 1), (1937, 1), (1993, 1)])
         self.assertIsNone(self.player.wine_task)
+
+    def test_wine_quantity_packet_and_exact_repeat_ticks(self):
+        self.backpack[2:6] = [(1987, 1), (1937, 1)] * 2
+        self.use(1987, 1937)
+        uid = (270 << 16) | refs.SKILLMULTI_ITEMS[0].child
+        (opcode, _), payload = client_encoders.resume_pause_button(uid, 2)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        with (patch("api.player_output.output._play_player_anim") as animate,
+              patch("api.player_output.output._send_player_spotanim") as effect):
+            for expected, starts in ((0, 1), (1, 1), (2, 2), (2, 2)):
+                self.ticks(1)
+                self.assertEqual(inv_count(self.backpack, 1995), expected)
+                self.assertEqual(animate.call_count, starts)
+                self.assertEqual(effect.call_count, starts)
+                animate.assert_called_with(self.player, self.player.combat, ANIM_MAKE_WINE, prio=0)
+                effect.assert_called_with(self.player, GFX_MAKE_WINE)
+        self.assertIsNone(self.player.wine_task)
+
+    def test_squeeze_restarts_matching_timer_even_on_expiry_tick(self):
+        self.mix()
+        self.backpack[4], self.backpack[0] = self.backpack[0], None
+        self.ticks(18)
+        self.use(1987, 1937)
+        self.ticks(1)
+        self.player.rebuild_sent = self.player.fully_ready = True
+        self.player.ticks_sent = 21
+        self.player.logged_in = True
+        self.player.music_mode = 1
+        main = PlayerMainProcess(self.bus, Mock(), Mock(), Mock())
+        asyncio.run(main.process(self.player, 22))
+        self.ticks(19)
+        self.assertEqual(inv_count(self.backpack, 1995), 2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 1993), 2)
+
+    def test_churn_chooses_again_between_cycles_and_waits_repeat_delay(self):
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+
+        churn = MilkChurningPlugin()
+        churn.startup(self.bus, self.server)
+        self.backpack[:2] = [(6697, 1), (2130, 1)]
+        churn._begin(self.player, 3, 2)
+        self.ticks(8)
+        self.assertEqual(self.backpack[:2], [(1985, 1), (2130, 1)])
+        self.ticks(17)
+        self.assertEqual(self.backpack[1], (2130, 1))
+        self.ticks(1)
+        self.assertEqual(self.backpack[1], (1985, 1))
+        self.assertIsNone(self.player.churn_task)
+
+    def test_interrupted_churn_never_resumes(self):
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+
+        churn = MilkChurningPlugin()
+        churn.startup(self.bus, self.server)
+        for reason in ("move", "close", "replace", "logout"):
+            with self.subTest(reason=reason):
+                self.backpack.clear()
+                self.backpack[5] = (1927, 1)
+                churn._begin(self.player, 1, 1)
+                self.ticks(7)
+                if reason == "move":
+                    self.player.cur_x += 1
+                elif reason == "close":
+                    if_close(self.player, self.bus)
+                elif reason == "replace":
+                    self.use(1987, 1937)
+                else:
+                    self.player.player_index = 1
+                    logout = PlayerLogoutProcess({1: self.player}, Mock(), None, self.bus)
+                    logout.queue_logout(self.player)
+                    logout.process()
+                self.ticks(10)
+                self.assertIsNone(self.player.churn_task)
+                self.assertEqual(self.backpack[5], (1927, 1))
+                self.assertEqual(self.player.stats[STAT_COOKING][1], xp_for_level(99) * 100)
+
+    def test_cleaning_is_immediate_unlimited_and_stops_for_missing_input(self):
+        from content.skills.herblore.herblore import HerblorePlugin
+
+        herbs = HerblorePlugin()
+        herbs.startup(self.bus, self.server)
+        self.player.stats[herbs.STAT] = [3, xp_for_level(3) * 100]
+        self.backpack[:3] = [(199, 1)] * 3
+        self.bus.publish("held_op1", 199, session=self.player, slot=0, obj_id=199)
+        for expected in (1, 1, 2, 2, 3, 3):
+            self.assertEqual(inv_count(self.backpack, 249), expected)
+            self.ticks(1)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_altar_rechecks_eligibility_before_each_four_tick_repeat(self):
+        from content.skills.prayer.prayer import BoneBuryScript
+
+        BoneBuryScript().startup(self.bus, self.server)
+        self.backpack[:3] = [(526, 1)] * 3
+        self.bus.publish("loc_u", 409, session=self.player, info={"obj": 526, "id": 409})
+        self.assertEqual(inv_count(self.backpack, 526), 2)
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 526), 2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 526), 1)
+        self.player.hp = 0
+        self.ticks(4)
+        self.player.hp = 10
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 526), 1)
+        self.assertIsNone(self.player.offering_task)
+
+    def test_cannonball_pickup_effects_and_payment_repeat_each_eight_ticks(self):
+        from content.skills.smithing.smithing import SmithingPlugin, SEQ_PICKUP, SEQ_SMELT
+
+        plugin = SmithingPlugin()
+        self.server.dumps_loader = self.loader
+        plugin.server = self.server
+        plugin._resolve_data(self.server)
+        production_task.bind(self.bus, "smithing_task")
+        self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
+        self.backpack[:3] = [(plugin._ammo_mould_id, 1), (plugin._steel_bar_id, 1),
+                             (plugin._steel_bar_id, 1)]
+        self.player.pending_smelt_items = [plugin._cannonball_smelt]
+        plugin._smelt_resume(self.player, refs.SKILLMULTI_ITEMS[0].child, 2)
+        with patch("api.player_output.output._play_player_anim") as animate:
+            for tick in range(1, 17):
+                self.ticks(1)
+                self.assertEqual(inv_count(self.backpack, plugin._cannonball_id), tick // 8 * 4)
+                if tick in (1, 9):
+                    animate.assert_called_once_with(self.player, self.player.combat, SEQ_SMELT, prio=0)
+                elif tick % 4 == 0:
+                    animate.assert_called_once_with(self.player, self.player.combat, SEQ_PICKUP, prio=0)
+                else:
+                    animate.assert_not_called()
+                animate.reset_mock()
+        self.assertIsNone(self.player.smithing_task)
+
+    def test_string_bow_from_inventory_and_quantity_packets(self):
+        from content.skills.fletching.fletching import FletchingPlugin
+
+        plugin = FletchingPlugin()
+        plugin.startup(self.bus, self.server)
+        self.player.stats[plugin.STAT] = [5, xp_for_level(5) * 100]
+        self.use(50, 1777)
+        uid = (270 << 16) | refs.SKILLMULTI_ITEMS[0].child
+        (opcode, _), payload = client_encoders.resume_pause_button(uid, 1)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        self.ticks(1)
+        self.assertEqual(self.backpack[:2], [(50, 1), (1777, 1)])
+        self.ticks(1)
+        self.assertEqual(self.backpack[:2], [(841, 1), None])
+        self.assertIsNone(self.player.fletching_task)
+
+    def test_immediate_potion_repeats_only_at_four_ticks_and_respects_count(self):
+        from content.skills.herblore.herblore import HerblorePlugin
+        from content.skills.herblore.herblore_defs import FINISHED_POTIONS
+
+        herbs = HerblorePlugin()
+        herbs.startup(self.bus, self.server)
+        self.player.stats[herbs.STAT] = [3, xp_for_level(3) * 100]
+        self.backpack[:6] = [(91, 1), (221, 1)] * 3
+        herbs._begin_finished(self.player, FINISHED_POTIONS[0], 2)
+        self.assertEqual(inv_count(self.backpack, 121), 1)
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 121), 1)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 121), 2)
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 121), 2)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_build_progress_is_separate_from_production_timing(self):
+        from content.skills.construction.construction import ConstructionPlugin
+
+        house = ConstructionPlugin()
+        self.player.poh_active = SimpleNamespace(region=Mock(contains=Mock(return_value=True)), pending_load=False)
+        self.bus.subscribe_unbound("player_tick", house._house_tick)
+        with patch.object(house, "_complete_build") as finish:
+            house._start_build_task(self.player, self.player.poh_active, None, {}, "SMALL_SUNFLOWER", None)
+            self.ticks(1)
+            finish.assert_not_called()
+            self.ticks(1)
+            finish.assert_called_once()
+            self.assertIsNone(self.player.poh_build_task)
+
+    def test_tending_rechecks_original_campfire_before_each_log(self):
+        from api.stats.stats import STAT_FIREMAKING
+        from content.skills.firemaking.campfire import CampfirePlugin
+        from engine.game.loc_world import LocWorld
+
+        self.server.dumps_loader = self.loader
+        self.server.tick = 0
+        world = self.server.loc_world = LocWorld(Mock(), {})
+        plugin = CampfirePlugin()
+        plugin.startup(self.bus, self.server)
+        camp, replacement, *_ = sorted(plugin._campfire_loc_ids)
+        tile = self.player.cur_x + 1, self.player.cur_z, self.player.cur_level
+        plugin._spawn_campfire(*tile, camp, 10, 0, 30)
+        self.backpack[:4] = [(590, 1)] + [(1511, 1)] * 3
+        plugin._on_loc_use(self.player, info=dict(id=camp, x=tile[0], z=tile[1], obj=1511))
+        for tick in range(1, 20):
+            self.server.tick = tick
+            world.begin_cycle(tick)
+            if tick == 11:
+                world.place_loc(*tile, replacement, 10, 0)
+            self.ticks(1)
+            self.assertEqual(inv_count(self.backpack, 1511), 2 if tick < 10 else 1)
+        self.assertIsNone(self.player._campfire_tend_task)
+        self.assertEqual(self.player.stats[STAT_FIREMAKING][1], 200 * plugin._logs[1511].xp)

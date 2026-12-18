@@ -67,7 +67,7 @@ from engine.routefinder.collision_flags import (
 )
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.route_finding import find_route
-from engine.game.player_queue import delay, is_delayed, process_queues
+from engine.game.player_queue import delay, is_delayed, process_queues, process_timers
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -190,6 +190,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def tick(self, player):
         process_queues(player)
         self.bus.publish_unbound("player_tick", session=player, tick=self.server.tick)
+        process_timers(player)
         self.server.tick += 1
 
     def cure_player(self, index=1, severity=20):
@@ -285,10 +286,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                                    (188, self.arceuus_buff_player)):
             with self.subTest(child=child):
                 caster = make_caster()
+                step = Mock()
+                production_task.start(caster, "magic_task", step=step, cycle=1, count=1)
                 caster.combat.target_index = 9
                 caster.interaction = SimpleNamespace(pathing_target=object())
-                step = Mock()
-                caster.magic_task = SimpleNamespace(t=0, cycle=1, count=1, done=0, step=step)
                 set_route(caster, caster.cur_x + 1, caster.cur_z)
                 self.cast(caster, child)
                 self.tick(caster)

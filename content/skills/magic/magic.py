@@ -99,19 +99,6 @@ class _HomeTeleport:
         return self.started + HOME_JUMP_OFFSET + 1
 
 
-class _MagicTask:
-    def __init__(self, count, step, anim, gfx, cycle, anchor, guard):
-        self.count = count
-        self.step = step
-        self.anim = anim
-        self.gfx = gfx
-        self.cycle = cycle
-        self.anchor = anchor
-        self.guard = guard
-        self.t = 0
-        self.done = 0
-
-
 class MagicPlugin(PluginScript):
     def __init__(self):
         self.server = None
@@ -853,19 +840,17 @@ class MagicPlugin(PluginScript):
 
         if tag == "bolt" and 0 <= slot < len(data):
             bolt_id, product_id, xp_tenths, synth = data[slot]
-            production_task.cancel_others(session, keep="magic_task")
 
             def step(s, bolt_id=bolt_id, product_id=product_id,
                      xp_tenths=xp_tenths, synth=synth):
                 return self._bolt_step(s, bolt_id, product_id,
                                        xp_tenths, synth)
 
-            session.magic_task = _MagicTask(
+            production_task.start(session, "magic_task",
                 count=qty, step=step,
                 anim=standard_defs.BOLT_ANIM,
                 gfx=standard_defs.BOLT_GFX,
                 cycle=standard_defs.BOLT_CYCLE,
-                anchor=(session.cur_x, session.cur_z),
                 guard=lambda s, bolt_id=bolt_id: inv_has(_get_inv(s),
                                                          bolt_id))
             return
@@ -873,16 +858,14 @@ class MagicPlugin(PluginScript):
         if tag == "orb" and slot == 0:
             spell, product_id, gfx = data
             orb_id = self._stafforb_id
-            production_task.cancel_others(session, keep="magic_task")
 
             def step(s, spell=spell, product_id=product_id):
                 return self._orb_step(s, spell, product_id)
 
-            session.magic_task = _MagicTask(
+            production_task.start(session, "magic_task",
                 count=qty, step=step,
                 anim=standard_defs.ORB_ANIM, gfx=gfx,
                 cycle=standard_defs.ORB_CYCLE,
-                anchor=(session.cur_x, session.cur_z),
                 guard=lambda s, orb_id=orb_id: inv_has(_get_inv(s),
                                                        orb_id))
 
@@ -1502,16 +1485,13 @@ class MagicPlugin(PluginScript):
         session.interaction = None
         cancel(session)
 
-        production_task.cancel_others(session, keep="magic_task")
-
         def step(s, _spell=spell):
             return self._bake_pie_step(s, _spell)
 
-        session.magic_task = _MagicTask(
+        production_task.start(session, "magic_task",
             count=28, step=step,
             anim=ld.BAKE_PIE_ANIM, gfx=ld.BAKE_PIE_GFX,
             cycle=ld.BAKE_PIE_CYCLE,
-            anchor=(session.cur_x, session.cur_z),
             guard=lambda s: self._has_bakeable_pie(s))
 
     def _has_bakeable_pie(self, session):
@@ -1565,16 +1545,13 @@ class MagicPlugin(PluginScript):
         session.interaction = None
         cancel(session)
 
-        production_task.cancel_others(session, keep="magic_task")
-
         def step(s, _spell=spell):
             return self._string_jewel_step(s, _spell)
 
-        session.magic_task = _MagicTask(
+        production_task.start(session, "magic_task",
             count=28, step=step,
             anim=ld.STRING_JEWEL_ANIM, gfx=ld.STRING_JEWEL_GFX,
             cycle=ld.STRING_JEWEL_CYCLE,
-            anchor=(session.cur_x, session.cur_z),
             guard=lambda s: any(
                 slot is not None
                 and slot[0] in lunar_defs.STRING_JEWEL_TABLE
@@ -2072,7 +2049,6 @@ class MagicPlugin(PluginScript):
                                   for n, v in zip(names, vals)))
         st.action_delay = tick + 5
 
-
     def _cast_spellbook_swap(self, session, spell, op):
         st = session.combat
         tick = self.server.tick
@@ -2164,7 +2140,6 @@ class MagicPlugin(PluginScript):
         mes(session, "Potion sharing requires the consumable "
                      "system integration.")
         st.action_delay = tick + 5
-
 
     def _tick_spellbook_swap(self, session):
         revert = getattr(session, "spellbook_swap_revert", 0)

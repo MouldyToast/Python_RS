@@ -1,17 +1,9 @@
-"""Shipyard workbench: resolved recipes, skillmulti selection and production.
-
-Recipe data is bound from the configured revision-243 cache at startup.
-Use the existing shared production loop and inventory operations; preserve
-the modal routing used by the rest of the server.
-"""
-
 __all__ = ["SailingWorkbenchPlugin"]
 
 import logging
-from dataclasses import dataclass
 
 from api.config import refs
-from api.sailing.workbench_definitions import WorkbenchRecipe, has_build_tools
+from api.sailing.workbench_definitions import has_build_tools
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
     _close_sub, _open_sub, SUB_MODAL,
@@ -24,9 +16,7 @@ from api.player_output.dialogs import (
 )
 from api.script.script_dsl import on_op_loc
 from api.skills.skill_xp import stat_advance
-from api.skills.production_task import (
-    register as _reg_task, cancel_others, tick as _prod_tick,
-)
+from api.skills import production_task
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_plan_exchange, inv_send
@@ -75,43 +65,16 @@ def _refusal_message(plugin, recipe, reason):
     return f"You need {materials} to craft {recipe.name.lower()}."
 
 
-@dataclass
-class _Task:
-    """A workbench recipe using the standard interruptible production tick."""
-
-    recipe: WorkbenchRecipe
-    plugin: object
-    count: int
-    anchor: tuple
-    done: int = 0
-    t: int = 0
-
-    @property
-    def cycle(self):
-        return self.recipe.ticks
-
-    @property
-    def anim(self):
-        return self.plugin.server.sailing_content.workbench.animation
-
-    @property
-    def sound(self):
-        return self.plugin.server.sailing_content.workbench.sound
-
-    def guard(self, session):
-        return _prepare_craft(session, self.plugin, self.recipe)[0] is None
-
-    def step(self, session):
-        # Revalidate on the result tick as well as before the animation.
-        reason, work = _prepare_craft(session, self.plugin, self.recipe)
-        if reason:
-            return False
-        inv = _get_inv(session)
-        inv.apply(work)
-        stat_advance(session, STAT_CONSTRUCTION, self.recipe.xp)
-        inv_send(session, inv)
-        mes(session, f"You craft some {self.recipe.name.lower()}.")
-        return True
+def _craft(session, plugin, recipe):
+    reason, work = _prepare_craft(session, plugin, recipe)
+    if reason:
+        return False
+    inv = _get_inv(session)
+    inv.apply(work)
+    stat_advance(session, STAT_CONSTRUCTION, recipe.xp)
+    inv_send(session, inv)
+    mes(session, f"You craft some {recipe.name.lower()}.")
+    return True
 
 
 def _start_crafting(plugin, session, recipe, count):
@@ -121,15 +84,12 @@ def _start_crafting(plugin, session, recipe, count):
         mes(session, _refusal_message(plugin, recipe, reason))
         return
     count = min(max(1, count), MAX_QUANTITY, _makeable(_get_inv(session), recipe))
-    cancel_others(session, keep=TASK_ATTR)
-    setattr(session, TASK_ATTR, _Task(
-        recipe, plugin, count, (session.cur_x, session.cur_z),
-    ))
+    workbench = plugin.server.sailing_content.workbench
+    production_task.start(session, TASK_ATTR,
+        count=count, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,
+        guard=lambda player: _prepare_craft(player, plugin, recipe)[0] is None,
+        step=lambda player: _craft(player, plugin, recipe))
 
-
-# ═══════════════════════════════════════════════════════════════════
-# SKILLMULTI — open + select
-# ═══════════════════════════════════════════════════════════════════
 
 def _open_skillmulti(plugin, session, category):
     """Open the 270 skillmulti menu for a list of recipes."""
@@ -250,7 +210,6 @@ class SailingWorkbenchPlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
         definitions = server.sailing_content.workbench
-        _reg_task(TASK_ATTR)
 
         # Register OpLoc 2/3/4 on both workbench variants
         for loc_id in definitions.workbenches:
@@ -272,19 +231,11 @@ class SailingWorkbenchPlugin(PluginScript):
                        _p=self, **kw:
                     _open_category(_p, session, "kits"))
 
-        # Production tick
-        bus.subscribe_unbound("player_tick", self._production_tick)
+        production_task.bind(bus, TASK_ATTR)
 
         logger.info(
             f"SailingWorkbenchPlugin: {len(definitions.hull)} hull recipes, "
             f"{len(definitions.kits)} repair kit recipes; locs {definitions.workbenches}")
-
-    # ── production tick ─────────────────────────────────────────
-
-    def _production_tick(self, session=None, **_):
-        _prod_tick(session, TASK_ATTR)
-
-    # ── interface 270 chaining (verbatim from fletching.py) ─────
 
     def _claim_pausebutton(self):
         """Lazy-claim the 270 slot — cooking.py protocol verbatim."""

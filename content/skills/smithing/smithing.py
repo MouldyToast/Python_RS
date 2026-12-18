@@ -1,54 +1,3 @@
-"""
-content/skills/smithing/smithing.py — Smithing, fully standalone.
-
-Auto-discovered by load_plugins("content", ...) like Mining and
-Woodcutting. Two files (this + smithing_defs.py), no api/skills
-additions — the chatbox smelt-menu wire and the timed production loop
-live HERE. If a second skill (Cooking, Crafting, Fletching) wants
-either piece later, lift the two clearly-marked sections into
-api/skills/ then; nothing outside this file knows they exist.
-
-  ANVIL  (op1 "Smith", 12 locs)
-      hammer + best-bar gate → varbit 3216 (smithing_bar_type) →
-      flush → open interface 312. The client renders the whole grid
-      itself from that varbit + stat + inv transmits (cs2 415/430).
-      Product clicks come back as IF_BUTTON on 312:9..38; quantity is
-      varp 2224 (makexcrafting), mirrored server-side from the
-      quantity-button IF_BUTTONs.
-
-  FURNACE (op2 "Smelt", 19 locs)
-      opens the chatbox skillmulti menu (interface 270, cs2 2046,
-      mode 13 = "Smelt"). Quantity is fully CLIENT-side there and
-      arrives as the RESUME_PAUSEBUTTON sub — the item-button draw
-      proc creates 29 hidden cc children (subs 0..28) precisely so
-      the click can resume with the chosen count. Routed through the
-      existing dialogs.PAUSEBUTTON_HANDLERS seam.
-
-Product level / bars-required / quantity-made are read from cache
-enums 846/845/844 at startup (the exact enums the client renders
-from), so the data cannot disagree with what the interface shows.
-
-VARP FLUSH ORDER (matters): dispatch runs inside process_interaction,
-which is AFTER this tick's player_tick varp flush — a varbit set here
-would not reach the client until next tick, while IF_OPENSUB goes out
-now, and the interface would render from the stale bar type. So
-_open_anvil flushes manually before opening, exactly like
-choice_dialog does.
-
-THE PRODUCTION LOOP drives off the "player_tick" unbound bus event
-(the alchemy/prayer/bot pattern) because script_dsl's player-queue
-events are explicitly NOT WIRED, and the interaction keep_alive loop
-doesn't apply — the loc interaction already completed when the menu
-opened. 5-tick cycle = the live anvil/furnace cadence (wiki's "3
-seconds per bar"). Movement cancels: a walk click, a fresh loc
-interaction, a teleport and death's respawn move all break the anchor
-tile. A new click simply replaces the running task.
-
-Reference: OpenRune content/skills/smithing/ (AnvilSmithingScript,
-SmeltingScript) for flow and messages; rev-239 osrs-dumps for every
-id (see smithing_defs). rsmod has no smithing.
-"""
-
 __all__ = ["SmithingPlugin"]
 
 import logging
@@ -63,6 +12,7 @@ from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
 from api.skills.skill_plugin import SkillPlugin
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_SMITHING
 from api.inv_plugin.inventory_api import inv_exchange
@@ -92,32 +42,6 @@ MODE_SMELT = 13                 # enum_1809 op text "Smelt"; quantity
 # Production loop — one timed make-X run per session, 5-tick cycle.
 # ════════════════════════════════════════════════════════════════
 PRODUCTION_CYCLE = 5            # ticks per item — live anvil/furnace
-
-
-@dataclass
-class _Task:
-    """One queued make-X run. step(session) -> bool does ONE item:
-    re-check gates, remove materials, add product, award xp, message.
-    Return False to stop (the step owns its failure messages). The
-    loop owns anim/sound/cadence only.
-
-        t == 1           anim + sound (cycle start)
-        t == anim2_tick  anim2 (optional mid-cycle animation)
-        t == cycle       step(); re-arm (t = 0) or clear.
-    """
-    count: int
-    step: object                 # callable(session) -> bool
-    anim: int
-    sound: int
-    anchor: tuple = None         # (x, z) at start — movement cancels
-    cycle: int = PRODUCTION_CYCLE
-    t: int = 0
-    done: int = 0
-    anim2: int = None            # optional mid-cycle animation
-    anim2_tick: int = 0          # tick to play anim2 on
-    anim3: int = None            # optional late-cycle animation
-    anim3_tick: int = 0          # tick to play anim3 on
-    guard: object = None         # callable(session)->bool; checked before anim
 
 
 @dataclass(frozen=True)
@@ -322,10 +246,7 @@ class SmithingPlugin(SkillPlugin):
         register_pausebutton_handler(SKILLMULTI_IFACE,
                                      self._smelt_resume)
 
-        bus.subscribe_unbound("player_tick", self._production_tick)
-
-        from api.skills.production_task import register
-        register("smithing_task")
+        production_task.bind(bus, "smithing_task")
 
         # Use-item-on-anvil (OPLOCt): if the item is a bar, force that
         # bar type and open the smithing interface — same as OSRS.
@@ -394,21 +315,6 @@ class SmithingPlugin(SkillPlugin):
         _flush_varps(session)
         if_open_main_modal(session, SMITHING_IFACE)
 
-    # ── the production loop ─────────────────────────────────────
-
-    def _start_task(self, session, task):
-        """Begin (or replace) this session's run. Per-session state
-        lives in session.smithing_task — PlayerSession routes unknown
-        attrs to the instance __dict__ (ENTITY_ATTRS delegation), the
-        same way dialogs' pending_choice_input works."""
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="smithing_task")
-        task.anchor = (session.cur_x, session.cur_z)
-        session.smithing_task = task
-
-    def _production_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "smithing_task")
 
     # ── anvil: open the smithing interface ──────────────────────
 
@@ -485,13 +391,13 @@ class SmithingPlugin(SkillPlugin):
         close_modals(session)
         if not self._can_smith(session, bar, product):
             return
-        self._start_task(session, _Task(
+        production_task.start(session, "smithing_task",
             count=qty,
             step=lambda s, b=bar, p=product: self._smith_step(s, b, p),
-            anim=SEQ_SMITH,
+            cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH,
             sound=SYNTH_SMITH,
             guard=lambda s, b=bar, p=product: inv_count(
-                _get_inv(s), b.obj_id) >= p.bars))
+                _get_inv(s), b.obj_id) >= p.bars)
 
     def _can_smith(self, session, bar, product):
         inv = _get_inv(session)
@@ -637,18 +543,15 @@ class SmithingPlugin(SkillPlugin):
             return
         is_cball = smelt.obj_id == self._cannonball_id
         cycle = CANNONBALL_CYCLE if is_cball else PRODUCTION_CYCLE
-        self._start_task(session, _Task(
+        production_task.start(session, "smithing_task",
             count=qty,
             step=lambda s, b=smelt: self._smelt_step(s, b),
             anim=SEQ_SMELT,
             sound=SYNTH_SMELT,
             cycle=cycle,
-            anim2=SEQ_PICKUP if is_cball else None,
-            anim2_tick=4 if is_cball else 0,
-            anim3=SEQ_PICKUP if is_cball else None,
-            anim3_tick=CANNONBALL_CYCLE if is_cball else 0,
+            animations=((4, SEQ_PICKUP), (CANNONBALL_CYCLE, SEQ_PICKUP)) if is_cball else (),
             guard=lambda s, b=smelt: inv_count(
-                _get_inv(s), b.materials[0][0]) >= b.materials[0][1]))
+                _get_inv(s), b.materials[0][0]) >= b.materials[0][1])
 
     # ── furnace: the smelt loop ─────────────────────────────────
 

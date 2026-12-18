@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from functools import partial
 
 from api.config import refs
@@ -1727,29 +1728,13 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         choice_dialog(session, "Build stairs in which direction?",
                       ["Up", "Down"], picked)
 
-    class _BuildTask:
-        __slots__ = ("t", "cycle", "done", "count", "anchor", "anim",
-                     "plugin", "session", "pend", "fkey",
-                     "direction", "remaining", "nails")
-
-        def __init__(self, plugin, session, pend, fkey, direction,
-                     remaining, nails, anim, anchor):
-            self.t = 0
-            self.cycle = 1
-            self.done = 0
-            self.count = 999            # step() decides the real end
-            self.plugin = plugin
-            self.session = session
-            self.pend = pend
-            self.fkey = fkey
-            self.direction = direction
-            self.remaining = remaining
-            self.nails = nails
-            self.anim = anim
-            self.anchor = anchor
-
-        def step(self, session):
-            return self.plugin._hammer_swing(session, self)
+    @dataclass
+    class _Build:
+        pend: dict
+        fkey: str
+        direction: str
+        remaining: int
+        nails: int
 
     def _start_build_task(self, session, active, room, pend, fkey,
                           direction):
@@ -1769,10 +1754,9 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                     ANIM_BUILD_WALL if shape == 5 else ANIM_BUILD)
         swings = min(swings, 10)
 
-        production_task.cancel_others(session, keep="poh_build_task")
-        session.poh_build_task = self._BuildTask(
-            self, session, pend, fkey, direction, swings, nails,
-            anim, (session.cur_x, session.cur_z))
+        build = self._Build(pend, fkey, direction, swings, nails)
+        production_task.start(session, "poh_build_task",
+            cycle=1, anim=anim, step=lambda player: self._hammer_swing(player, build))
 
     def _house_tick(self, session, **_):
         active = getattr(session, "poh_active", None)

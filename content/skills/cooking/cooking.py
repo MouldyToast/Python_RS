@@ -11,6 +11,7 @@ from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
 from api.skills.skill_plugin import SkillPlugin
+from api.skills import production_task
 from api.skills.skill_xp import invisible_levels, stat_advance
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
@@ -40,33 +41,7 @@ MODE_COOK = 6                   # enum_1809 op text "Cook"; quantity
                                 # free X on (enum_1810 default true)
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
-# ════════════════════════════════════════════════════════════════
-# Production loop — one timed make-X run per session. Smithing's
-# _Task/_production_tick pattern verbatim; only the cycle differs
-# (4 ticks — OpenRune weakQueue("queue.cooking_cook", 4)).
-# ════════════════════════════════════════════════════════════════
 COOK_CYCLE = 4
-
-
-@dataclass
-class _Task:
-    """One queued cook-X run. step(session) -> bool does ONE item:
-    re-check gates, remove the raw, roll the burn, add the product,
-    award xp, message. Return False to stop (the step owns its
-    failure messages). The loop owns anim/cadence only.
-
-        t == 1        anim (cycle start)
-        t == cycle    step(); re-arm (t = 0) or clear.
-    """
-    count: int
-    step: object                 # callable(session) -> bool
-    anim: int
-    sound: int = None            # cooking has no synth (OpenRune)
-    anchor: tuple = None         # (x, z) at start — movement cancels
-    cycle: int = COOK_CYCLE
-    t: int = 0
-    done: int = 0
-    guard: object = None         # callable(session)->bool; checked before anim
 
 
 @dataclass(frozen=True)
@@ -196,10 +171,7 @@ class CookingPlugin(SkillPlugin):
         # NOTE: no PAUSEBUTTON_HANDLERS registration here — the 270
         # claim is lazy, at menu open, so Smithing's unconditional
         # startup claim survives either load order (see module note).
-        bus.subscribe_unbound("player_tick", self._production_tick)
-
-        from api.skills.production_task import register
-        register("cooking_task")
+        production_task.bind(bus, "cooking_task")
 
     def _register_bonuses(self, server):
         # No cooking outfit on live (chef's hat is cosmetic), no
@@ -396,25 +368,11 @@ class CookingPlugin(SkillPlugin):
         if not self._gate(session, entry, surface):
             return
         anim = ANIM_RANGE if surface.kind == "range" else ANIM_FIRE
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="cooking_task")
-        self._start_task(session, _Task(
-            count=count,
+        production_task.start(session, "cooking_task",
+            count=count, cycle=COOK_CYCLE,
             step=lambda s, e=entry, f=surface: self._cook_step(s, e, f),
             anim=anim,
-            guard=lambda s, r=entry.raw_id: inv_has(_get_inv(s), r)))
-
-    def _start_task(self, session, task):
-        """Begin (or replace) this session's run. Per-session state
-        lives in session.cooking_task — PlayerSession routes unknown
-        attrs to the instance __dict__, the same way dialogs'
-        pending_choice_input works (Smithing convention)."""
-        task.anchor = (session.cur_x, session.cur_z)
-        session.cooking_task = task
-
-    def _production_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "cooking_task")
+            guard=lambda s, r=entry.raw_id: inv_has(_get_inv(s), r))
 
     def _cook_step(self, session, entry, surface):
         if not inv_has(_get_inv(session), entry.raw_id) or not self._gate(session, entry, surface):

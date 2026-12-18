@@ -4,7 +4,6 @@ from net import interface_output
 import logging
 import random
 from dataclasses import dataclass
-from typing import Optional
 
 from api.config import refs
 from api.player_output.output import (_flush_varps, _play_player_anim,
@@ -14,8 +13,8 @@ from api.player_output.ui_api import (count_dialog, if_set_events,
 from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_op_held_u
 from api.stats.stats import STAT_CRAFTING
+from api.skills import production_task
 from engine.events.event_bus import EventBus, PluginScript
-from api.skills.production_task import register as _reg_task, cancel_others
 from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_count, inv_has
@@ -110,20 +109,6 @@ class _Bstaff:
     name: str                   # display name of the product
 
 
-@dataclass
-class _Task:
-    """A running production loop (battlestaff / future crafts)."""
-    count: int                  # total items to make
-    step: object                # callable(session) -> bool
-    anim: int                   # player animation per cycle
-    gfx: Optional[int] = None  # spotanim per cycle (battlestaff)
-    cycle: int = 3              # ticks between products
-    done: int = 0
-    t: int = 0
-    anchor: tuple = (0, 0)
-    guard: object = None         # callable(session)->bool; checked before anim
-
-
 # ════════════════════════════════════════════════════════════════
 # Plugin
 # ════════════════════════════════════════════════════════════════
@@ -158,7 +143,6 @@ class CraftingPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        _reg_task("crafting_task")
         self._resolve_s1(server)
         self._resolve_s2(server)
         self._resolve_s3()
@@ -270,8 +254,7 @@ class CraftingPlugin(PluginScript):
         for mask_id, _ in BROODOO_RECIPES:
             on_op_held_u(bus, HAMMER_ID, mask_id, self._on_broodoo)
 
-        # Production tick for battlestaves (and future crafts)
-        bus.subscribe_unbound("player_tick", self._production_tick)
+        production_task.bind(bus, "crafting_task")
 
     # ── S2 resolve ──────────────────────────────────────────────
 
@@ -586,15 +569,12 @@ class CraftingPlugin(PluginScript):
         if not inv_has(inv, gem.uncut_id):
             return
 
-        cancel_others(session, keep="crafting_task")
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, g=gem, sl=slot: self._gem_step(s, g, sl),
             anim=gem.gem.anim,
-            cycle=2,  # 2-tick cadence (OpenRune processWithDelay=1)
+            cycle=2,
             guard=lambda s, g=gem: inv_has(_get_inv(s), g.uncut_id))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _gem_step(self, session, gem, slot):
         """One gem cut. Return False to end the run."""
@@ -748,10 +728,8 @@ class CraftingPlugin(PluginScript):
 
     def _make_battlestaff(self, session, bstaff, count):
         """Start the battlestaff production loop."""
-        # Cancel any running crafting task
-        cancel_others(session, keep="crafting_task")
 
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, b=bstaff: self._bstaff_step(s, b),
             anim=BATTLESTAFF_ANIM,
@@ -760,8 +738,6 @@ class CraftingPlugin(PluginScript):
             guard=lambda s, b=bstaff: (inv_has(_get_inv(s), b.orb_id)
                                        and inv_has(_get_inv(s),
                                                    BATTLESTAFF_ID)))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _bstaff_step(self, session, bstaff):
         level = session.stats[STAT_CRAFTING][0]
@@ -873,14 +849,6 @@ class CraftingPlugin(PluginScript):
             self._prior_270(session, child, sub)
         finally:
             self._forwarding = False
-
-    # ════════════════════════════════════════════════════════════
-    # Production tick (battlestaff loop; future crafts plug in here)
-    # ════════════════════════════════════════════════════════════
-
-    def _production_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "crafting_task")
 
     # ════════════════════════════════════════════════════════════
     # SNELM CRAFTING
@@ -1083,21 +1051,16 @@ class CraftingPlugin(PluginScript):
             mes(session, "You've run out of thread.")
             return
 
-        # Cancel existing task
-        cancel_others(session, keep="crafting_task")
-
         # Determine animation: cat 10 (kebbit) has no craft anim
         anim = LEATHER_ANIM if cat_meta.tool != "chisel" else 0
 
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, i=item, c=cat_meta: self._leather_step(s, i, c),
             anim=anim,
             cycle=4,
             guard=lambda s, i=item: inv_has(
                 _get_inv(s), i.material, i.mat_count))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _leather_step(self, session, item, cat_meta):
         inv = _get_inv(session)
@@ -1238,17 +1201,14 @@ class CraftingPlugin(PluginScript):
 
     def _start_lshield(self, session, shield, count):
         """Start the leather shield production loop."""
-        cancel_others(session, keep="crafting_task")
 
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, sh=shield: self._lshield_step(s, sh),
             anim=shield.anim,
             cycle=4,
             guard=lambda s, sh=shield: inv_has(
                 _get_inv(s), sh.leather, 2))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _lshield_step(self, session, shield):
         if session.stats[STAT_CRAFTING][0] < shield.level or not inv_has(_get_inv(session), HAMMER_ID):
@@ -1331,16 +1291,13 @@ class CraftingPlugin(PluginScript):
 
     def _start_glass(self, session, glass, count):
         """Start the glassblowing production loop."""
-        cancel_others(session, keep="crafting_task")
 
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, g=glass: self._glass_step(s, g),
             anim=GLASSBLOWING_ANIM,
             cycle=3,
             guard=lambda s: inv_has(_get_inv(s), MOLTEN_GLASS_ID))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _glass_step(self, session, glass):
         if not inv_has(_get_inv(session), GLASSBLOWING_PIPE_ID):
@@ -1508,18 +1465,16 @@ class CraftingPlugin(PluginScript):
             self._start_pottery_fire(session, pf, qty)
 
     def _start_pottery_shape(self, session, ps, count):
-        cancel_others(session, keep="crafting_task")
         level = session.stats[STAT_CRAFTING][0]
         if level < ps.level:
             mes(session, f"You need a Crafting level of {ps.level} "
                 f"to make that.")
             return
-        task = _Task(count=count,
-                     step=lambda s, p=ps: self._pottery_shape_step(s, p),
-                     anim=POTTERY_WHEEL_ANIM, cycle=5,
-                     guard=lambda s: inv_has(_get_inv(s), SOFT_CLAY_ID))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=lambda s, p=ps: self._pottery_shape_step(s, p),
+            anim=POTTERY_WHEEL_ANIM, cycle=5,
+            guard=lambda s: inv_has(_get_inv(s), SOFT_CLAY_ID))
 
     def _pottery_shape_step(self, session, ps):
         if session.stats[STAT_CRAFTING][0] < ps.level:
@@ -1532,19 +1487,17 @@ class CraftingPlugin(PluginScript):
         return True
 
     def _start_pottery_fire(self, session, pf, count):
-        cancel_others(session, keep="crafting_task")
         level = session.stats[STAT_CRAFTING][0]
         if level < pf.level:
             mes(session, f"You need a Crafting level of at least "
                 f"{pf.level} to fire that.")
             return
-        task = _Task(count=count,
-                     step=lambda s, p=pf: self._pottery_fire_step(s, p),
-                     anim=POTTERY_OVEN_ANIM, cycle=6,
-                     guard=lambda s, p=pf: inv_has(
-                         _get_inv(s), p.material))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=lambda s, p=pf: self._pottery_fire_step(s, p),
+            anim=POTTERY_OVEN_ANIM, cycle=6,
+            guard=lambda s, p=pf: inv_has(
+                _get_inv(s), p.material))
 
     def _pottery_fire_step(self, session, pf):
         if session.stats[STAT_CRAFTING][0] < pf.level:
@@ -1622,14 +1575,12 @@ class CraftingPlugin(PluginScript):
         self._start_spin(session, sp, qty)
 
     def _start_spin(self, session, sp, count):
-        cancel_others(session, keep="crafting_task")
-        task = _Task(count=count,
-                     step=lambda s, d=sp: self._spin_step(s, d),
-                     anim=SPINNING_PLAYER_ANIM, cycle=5,
-                     guard=lambda s, d=sp: any(
-                         inv_has(_get_inv(s), m) for m in d.materials))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=lambda s, d=sp: self._spin_step(s, d),
+            anim=SPINNING_PLAYER_ANIM, cycle=5,
+            guard=lambda s, d=sp: any(
+                inv_has(_get_inv(s), m) for m in d.materials))
 
     def _spin_step(self, session, sp):
         inv = _get_inv(session)
@@ -1710,19 +1661,17 @@ class CraftingPlugin(PluginScript):
         self._start_weave(session, wv, qty)
 
     def _start_weave(self, session, wv, count):
-        cancel_others(session, keep="crafting_task")
         level = session.stats[STAT_CRAFTING][0]
         if level < wv.level:
             mes(session, f"You need a Crafting level of {wv.level} "
                 f"to weave that.")
             return
-        task = _Task(count=count,
-                     step=lambda s, d=wv: self._weave_step(s, d),
-                     anim=WEAVING_ANIM, cycle=3,
-                     guard=lambda s, d=wv: inv_has(
-                         _get_inv(s), d.material, d.mat_count))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=lambda s, d=wv: self._weave_step(s, d),
+            anim=WEAVING_ANIM, cycle=3,
+            guard=lambda s, d=wv: inv_has(
+                _get_inv(s), d.material, d.mat_count))
 
     def _weave_step(self, session, wv):
         if session.stats[STAT_CRAFTING][0] < wv.level:
@@ -1784,16 +1733,14 @@ class CraftingPlugin(PluginScript):
         self._start_mglass(session, qty)
 
     def _start_mglass(self, session, count):
-        cancel_others(session, keep="crafting_task")
-        task = _Task(count=count,
-                     step=self._mglass_step,
-                     anim=POTTERY_OVEN_ANIM,  # Animation.SMITH in OpenRune
-                     cycle=2,
-                     guard=lambda s: (inv_has(_get_inv(s), SODA_ASH_ID)
-                                      and inv_has(_get_inv(s),
-                                                  BUCKET_OF_SAND_ID)))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=self._mglass_step,
+            anim=POTTERY_OVEN_ANIM,
+            cycle=2,
+            guard=lambda s: (inv_has(_get_inv(s), SODA_ASH_ID)
+                             and inv_has(_get_inv(s),
+                                         BUCKET_OF_SAND_ID)))
 
     def _mglass_step(self, session):
         costs = [(SODA_ASH_ID, 1), (BUCKET_OF_SAND_ID, 1)]
@@ -1858,15 +1805,13 @@ class CraftingPlugin(PluginScript):
         self._start_soda(session, qty)
 
     def _start_soda(self, session, count):
-        cancel_others(session, keep="crafting_task")
         anim = getattr(session, "_soda_anim", 897)
-        task = _Task(count=count,
-                     step=self._soda_step,
-                     anim=anim,
-                     cycle=2,
-                     guard=lambda s: inv_has(_get_inv(s), SEAWEED_ID))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
+        production_task.start(session, "crafting_task",
+            count=count,
+            step=self._soda_step,
+            anim=anim,
+            cycle=2,
+            guard=lambda s: inv_has(_get_inv(s), SEAWEED_ID))
 
     def _soda_step(self, session):
         if not inv_exchange(session, self.server, [(SEAWEED_ID, 1)], [(SODA_ASH_ID, 1)]):
@@ -1979,9 +1924,8 @@ class CraftingPlugin(PluginScript):
 
     def _start_jewellery(self, session, jd, count):
         """Start the jewellery crafting loop."""
-        cancel_others(session, keep="crafting_task")
 
-        task = _Task(
+        production_task.start(session, "crafting_task",
             count=count,
             step=lambda s, d=jd: self._jewellery_step(s, d),
             anim=JEWELLERY_ANIM,
@@ -1989,8 +1933,6 @@ class CraftingPlugin(PluginScript):
             guard=lambda s, d=jd: all(
                 inv_has(_get_inv(s), m, q)
                 for m, q in d.materials))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.crafting_task = task
 
     def _jewellery_step(self, session, jd):
         """One jewellery craft. Return False to end the run."""

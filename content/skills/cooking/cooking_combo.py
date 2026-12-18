@@ -9,6 +9,7 @@ from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
 from api.script.script_dsl import on_op_held_u, resolve_sym
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.cooking_combo_defs import COMBOS
@@ -27,21 +28,6 @@ logger = logging.getLogger("rsprox.skills")
 SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
-
-
-@dataclass
-class _Task:
-    """One queued make-X run. step(session) -> bool does ONE make.
-    The loop owns anim/cadence only (cooking.py's shape; the cycle
-    is per-combo here)."""
-    count: int
-    step: object                 # callable(session) -> bool
-    anim: int = None             # per-make anim (watermelon only)
-    anchor: tuple = None         # (x, z) at start — movement cancels
-    cycle: int = 3
-    t: int = 0
-    done: int = 0
-    guard: object = None         # callable(session)->bool; checked before anim
 
 
 @dataclass(frozen=True)
@@ -89,10 +75,7 @@ class CookingComboPlugin(PluginScript):
                                 first_slot=None, second_obj=None,
                                 second_slot=None, _g=group, **kw:
                          self._on_pair(session, _g))
-        bus.subscribe_unbound("player_tick", self._production_tick)
-
-        from api.skills.production_task import register
-        register("cooking_combo_task")
+        production_task.bind(bus, "cooking_combo_task")
 
         logger.info(f"CookingComboPlugin: {len(COMBOS)} combos, "
                     f"{len(self._groups)} trigger pair(s)")
@@ -249,23 +232,12 @@ class CookingComboPlugin(PluginScript):
             mes(session, self.INGREDIENTS_MSG.format(
                 name=rt.name.lower()))
             return
-        # Production runs are exclusive — a fresh assembly displaces
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="cooking_combo_task")
-        task = _Task(count=count,
-                     step=lambda s, r=rt: self._make_step(s, r),
-                     anim=rt.combo.anim,
-                     cycle=rt.combo.delay,
-                     guard=lambda s, r=rt: all(
-                         any(inv_has(_get_inv(s), in_id)
-                             for in_id, _ in grp)
-                         for grp in r.inputs))
-        task.anchor = (session.cur_x, session.cur_z)
-        session.cooking_combo_task = task
-
-    def _production_tick(self, session=None, **_):
-        from api.skills.production_task import tick
-        tick(session, "cooking_combo_task")
+        production_task.start(session, "cooking_combo_task",
+            count=count, step=lambda player: self._make_step(player, rt),
+            anim=rt.combo.anim, cycle=rt.combo.delay,
+            guard=lambda player: all(
+                any(inv_has(_get_inv(player), obj) for obj, _ in group)
+                for group in rt.inputs))
 
     def _make_step(self, session, rt):
         if not self._gate(session, rt):

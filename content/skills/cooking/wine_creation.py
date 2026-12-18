@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from api.config import refs
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
-from api.player_output.output import _flush_varps, _play_player_anim, _send_player_spotanim
+from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
                                       run_client_script)
@@ -61,16 +61,6 @@ MODE_MAKE = 22
 MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
-@dataclass
-class _Task:
-    count: int
-    wine: "_Wine"
-    anchor: tuple = None
-    cycle: int = 2
-    t: int = 0
-    done: int = 0
-
-
 @dataclass(frozen=True)
 class _Wine:
     recipe: WineDef
@@ -86,7 +76,6 @@ class WineCreationPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        production_task.register("wine_task")
         self.rng = random.Random()
         self._route_fn = self._menu_route
         self._prior_270 = None
@@ -107,7 +96,7 @@ class WineCreationPlugin(PluginScript):
             for op in range(1, 6):
                 on_op_obj(bus, op, rt.unfermented_id,
                           lambda session, info, wine=rt, **_: self._on_take(session, info, wine))
-        bus.subscribe_unbound("player_tick", self._squeeze_tick)
+        production_task.bind(bus, "wine_task")
         bus.subscribe_unbound("session_logout", self._logout)
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
 
@@ -192,46 +181,17 @@ class WineCreationPlugin(PluginScript):
             mes(session, LEVEL_MSG.format(level=rt.recipe.level))
             return
 
-        production_task.cancel_others(session, keep="wine_task")
-        task = _Task(count=count, wine=rt)
-        task.anchor = (session.cur_x, session.cur_z)
-        session.wine_task = task
+        def can_squeeze(player):
+            inv = _get_inv(player)
+            return inv_has(inv, self._jug_id) and inv_has(inv, rt.grapes_id)
+
+        production_task.start(session, "wine_task",
+            count=count, first_cycle=2, cycle=1, anim=ANIM_MAKE_WINE, gfx=GFX_MAKE_WINE,
+            guard=can_squeeze, step=lambda player: self._squeeze(player, rt))
 
     def _logout(self, session, **_):
-        session.wine_task = None
         for recipe in WINES:
             clear_queue(session, key=recipe)
-
-    def _squeeze_tick(self, session, **_):
-        task = getattr(session, "wine_task", None)
-        if task is None:
-            return
-        if (session.cur_x, session.cur_z) != task.anchor:
-            session.wine_task = None
-            return
-        task.t += 1
-        if task.t == 1:
-            inv = _get_inv(session)
-            if not (inv_has(inv, self._jug_id)
-                    and inv_has(inv, task.wine.grapes_id)):
-                session.wine_task = None
-                return
-            _play_player_anim(session, session.combat,
-                              ANIM_MAKE_WINE, prio=0)
-            _send_player_spotanim(session, GFX_MAKE_WINE)
-        if task.t >= task.cycle:
-            ok = False
-            try:
-                ok = self._squeeze(session, task.wine)
-            except Exception:
-                logger.exception(
-                    f"[{session.username}] wine squeeze failed")
-            task.done += 1
-            if not ok or task.done >= task.count:
-                session.wine_task = None
-            else:
-                task.t = 0
-                task.cycle = 1
 
     def _squeeze(self, session, rt):
         if session.stats[self.STAT][0] < rt.recipe.level:
