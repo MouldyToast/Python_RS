@@ -31,7 +31,8 @@ from api.combat.combat_weapon.combat_equipment import (
     WEARPOS_RIGHTHAND, WEARPOS_TORSO, WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
     magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
 )
-from api.config.refs import components
+from api.config.refs import components, varps
+from api.spells_autocast.autocast_weapons import clear_active_autocast
 from api.player.worn.equipment_checks import (
     held_item, is_virtus_mask, is_virtus_robe_bottom, is_virtus_robe_top, worn_item,
 )
@@ -385,23 +386,7 @@ def after_equipment_change(ctx, session, *, preserve_special=False):
     _flush_varps(session)
 
 
-_VARP_AUTOCAST_SPELL_OBJ = 4720  # varp.autocast_spell_obj (-1 = none)
-
-
-def _clear_active_autocast(session):
-    """CombatTabScript.clearActiveAutocast."""
-    session.varps.set_varbit(VARBIT_AUTOCAST_SET, 0)
-    session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, 0)
-    session.varps.set_varbit(VARBIT_AUTOCAST_DEFMODE, 0)
-    session.varps.set_varp(_VARP_AUTOCAST_SPELL_OBJ, -1)
-
-
 def _load_saved_magic_autocast(ctx, session):
-    """OpenRune CombatTabScript.onWearposChange ->
-    loadSavedMagicAutocast: restore the per-weapon-category saved
-    autocast if the new weapon still supports it (staff + spellbook +
-    rune checks), else clear. Falls back to the Phase-4 category-only
-    clear when the autocast service is missing."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     aw = getattr(ctx.server, "autocast_weapons", None)
     registry = getattr(ctx.server, "magic_spell_registry", None)
@@ -416,26 +401,25 @@ def _load_saved_magic_autocast(ctx, session):
 
     varbits = aw.get_var_bits_for(weapon)
     if weapon is None or varbits is None:
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     saved_id, saved_defensive = aw.get_saved(session, varbits)
     spell = registry.get_autocast_spell(saved_id)
     if saved_id == 0 or spell is None:
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     # Official behavior note (CombatTabScript): the spellbook param is
     # NOT rechecked against the current spellbook on weapon switch.
 
     if not aw.can_staff_autocast_silent(weapon, saved_id):
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
-    # has_runes sends the missing-requirement message itself.
     if not runes.has_runes(session, spell):
         aw.reset(session, varbits)
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, saved_id)
@@ -443,7 +427,7 @@ def _load_saved_magic_autocast(ctx, session):
                              1 if saved_defensive else 0)
     session.varps.set_varbit(VARBIT_AUTOCAST_SET,
                              1 if saved_id != 0 else 0)
-    session.varps.set_varp(_VARP_AUTOCAST_SPELL_OBJ, spell.obj)
+    session.varps.set_varp(varps.autocast_spell_obj, spell.obj)
 
 
 def _update_appearance(ctx, session):

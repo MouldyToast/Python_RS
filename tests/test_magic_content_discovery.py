@@ -28,7 +28,7 @@ from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.combat.death.npc_death import process_deaths
 from api.combat.death.npc_death_hooks import NpcDeathHooks
 from api.combat.hit.player_hit_processor import apply_typeless_hit
-from api.combat.combat_manager.magic_rune_manager import MagicRuneManager, VARBIT_SPELLBOOK
+from api.combat.combat_manager.magic_rune_manager import MagicRuneManager
 from api.cheat.commands import COMMANDS
 from api.instances import instance_region
 from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
@@ -41,7 +41,7 @@ from api.stats.stats import (
     STAT_DEFENCE, STAT_HERBLORE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER, STAT_THIEVING,
     heal_hitpoints, init_stats, xp_for_level,
 )
-from api.config.refs import components
+from api.config.refs import components, varbits
 from api.parsers.entity_defs import EntityDefs
 from api.parsers.sym_resolve import load_sym_names
 from api.sailing.sailing_state import BoatLocation, get_sailing_state, boat_slot_varbit, previous_boat_slot
@@ -87,6 +87,9 @@ from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_varp
 from tests.fixtures import loaded_dumps
+
+
+VARBIT_SPELLBOOK = varbits.spellbook
 
 
 class MagicContentDiscoveryTest(unittest.TestCase):
@@ -210,6 +213,29 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.combat.poison_next_tick = 100 if severity else 0
         _get_inv(player)[:4] = [(9075, 4), (564, 4), (563, 4), (557, 20)]
         return player
+
+    def test_spellbook_swap_expires_and_clears_the_wielded_staff_only(self):
+        player = self.cure_player(severity=0)
+        player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+        self.server.autocast_weapons = init_autocast_weapons(self.spells, self.equipment, self.defs)
+        player.worn[3] = (1381, 1)
+        player.saved_autocast = {"staff": (1, True), "bladed_staff": (2, False)}
+        player.varps.set_varbit(varbits.autocast_set, 1)
+        player.varps.set_varbit(varbits.autocast_spell, 1)
+        player.varps.set_varbit(varbits.autocast_defmode, 1)
+        self.cast(player, 149, op=3)
+        self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 1)
+        self.assertEqual(player.spellbook_swap_revert, 300)
+        self.assertEqual(player.saved_autocast, {"staff": (0, False), "bladed_staff": (2, False)})
+        self.assertEqual(player.varps.get_varp(108), 0)
+        self.assertEqual(player.varps.get_varbit(varbits.autocast_defmode), 0)
+        self.assertEqual(player.varps.get_varp(4720), -1)
+        self.server.tick = 299
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 1)
+        self.tick(player)
+        self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 2)
+        self.assertEqual(player.spellbook_swap_revert, 0)
 
     def assert_cured(self, player, *, poison_immunity=0):
         self.assertEqual(player.varps.get_varp(POISON_VARP), 0)

@@ -40,7 +40,7 @@ from api.config.refs import components, interfaces, varps, \
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import _send_now, SUB_OVERLAY
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND
-from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
+from api.spells_autocast.autocast_weapons import active_spellbook, clear_active_autocast
 from api.combat.combat_commons import Spellbook
 from api.player_output.ui_api import mes
 from api.combat.combat_weapon.special_attack_registry import registry_for
@@ -138,7 +138,7 @@ class CombatTabPlugin(PluginScript):
                 if session.varps.get_varbit(VARBIT_AUTOCAST_SET):
                     if aw is not None:
                         aw.reset(session, session.worn[WEARPOS_RIGHTHAND])
-                    _clear_active_autocast(session)
+                    clear_active_autocast(session)
                 session.varps.set_varp(varp_com_mode, _v)
                 logger.info(f"[{session.username}] combat stance → {_v}")
             stance.__name__ = f"combat_stance_{value}"
@@ -224,19 +224,12 @@ class CombatTabPlugin(PluginScript):
         ancient_layout = _obj("staff_of_zaros")         # AncientLayoutObj
         arceuus_layout = _obj("sos_skull_sceptre")      # ArceuusLayoutObj
 
-        def _clear_active_autocast(session):
-            """CombatTabScript.clearActiveAutocast."""
-            session.varps.set_varbit(VARBIT_AUTOCAST_SET, 0)
-            session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, 0)
-            session.varps.set_varbit(VARBIT_AUTOCAST_DEFMODE, 0)
-            session.varps.set_varp(VARP_AUTOCAST_SPELL_OBJ, NULL_OBJ)
-
         def _resolve_autocast_setup_obj(session, weapon):
             """CombatTabScript.resolveAutocastSetupObj — the obj id
             for varp spitfire_coord (picker layout selector)."""
             if weapon is None:
                 return NULL_OBJ
-            book = ac_spellbook(session)
+            book = active_spellbook(session)
             if book is Spellbook.Standard:
                 sel = selectors.get(weapon[0])
                 return sel if sel is not None else NULL_OBJ
@@ -295,12 +288,12 @@ class CombatTabPlugin(PluginScript):
             if weapon is None or varbits is None:
                 mes(session, "You need to wield a staff to autocast "
                              "spells.")
-                _clear_active_autocast(session)
+                clear_active_autocast(session)
                 return
-            book = ac_spellbook(session)
+            book = active_spellbook(session)
             if not aw.can_autocast_spellbook(weapon, book):
                 mes(session, aw.unsupported_spellbook_message(book))
-                _clear_active_autocast(session)
+                clear_active_autocast(session)
                 return
             session._autocast_defensive = defensive
             _open_autocast_ui(session,
@@ -355,7 +348,7 @@ class CombatTabPlugin(PluginScript):
             # resolveAutocastSelection: autocast id -> spell, current
             # spellbook only.
             spell = registry.get_autocast_spell(sub)
-            if spell is None or spell.spellbook is not ac_spellbook(session):
+            if spell is None or spell.spellbook is not active_spellbook(session):
                 return
 
             # selectAutocastSpell(autocastId, spell, defensiveCast,
@@ -370,7 +363,7 @@ class CombatTabPlugin(PluginScript):
                 mes(session, "You need to wield a staff to autocast "
                              "spells.")
                 return
-            if spell.spellbook is not ac_spellbook(session):
+            if spell.spellbook is not active_spellbook(session):
                 mes(session, "You can't autocast that spell with your "
                              "current active spellbook.")
                 return

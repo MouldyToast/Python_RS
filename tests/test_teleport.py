@@ -1,9 +1,15 @@
+import asyncio
 from collections import deque
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.character_repository import CharacterRepository
+from api.account.saver.account_saving_service import AccountSavingService
+from api.areas import record_kourend_visit
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.config.refs import varbits
@@ -30,6 +36,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, social_codecs
@@ -273,6 +280,11 @@ class TeleportTests(unittest.TestCase):
                         self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
                         player.stats[stat] = [98, xp_for_level(99) * 100]
                         self.send(player, click)
+                        if stat == STAT_FARMING:
+                            self.assertEqual(player.combat.action_delay, 0)
+                            self.assertIn(b"Great Kourend", player.packet_writer.send_raw.call_args.args[1])
+                            player.varps.set_varbit(4897, 1)
+                            self.send(player, click)
                         self.assertEqual(player.combat.action_delay, 105)
                         for _ in range(3 if stat == STAT_CRAFTING else 2):
                             process_queues(player)
@@ -281,6 +293,49 @@ class TeleportTests(unittest.TestCase):
                         self.assertEqual((player.cur_x, player.cur_z), landing)
                         self.send(player, click)
                         self.assertFalse(is_delayed(player))
+
+    def test_kourend_visit_uses_final_position_and_survives_json_reload(self):
+        player = self.player()
+        player.varps.set_varp(1317, 37)
+        player._login_varp_baseline = dict(player.varps.varps)
+        main = PlayerMainProcess(self.bus, Mock(), Mock(), Mock())
+        def arrive(session, *args):
+            telejump(session, 1152, 3392, 3)
+        with patch("engine.interact.interaction_processor.process_interaction", arrive):
+            asyncio.run(main.process(player, 100))
+        self.assertEqual(player.varps.get_varbit(4897), 1)
+        telejump(player, 3222, 3218, 0)
+        record_kourend_visit(player)
+        with TemporaryDirectory() as directory:
+            repository = CharacterRepository(Path(directory))
+            self.assertTrue(AccountSavingService(repository).save(player))
+            restored = self.player()
+            CharacterApplier().apply_varps(restored, repository.load(player.username))
+        self.assertEqual(restored.varps.get_varp(1317), 37 - (1 << 31))
+
+    def test_kourend_edges_and_copied_zones(self):
+        for x, z, expected in ((1151, 3392, 0), (1152, 3391, 0), (1919, 4095, 1),
+                               (1920, 4095, 0), (1919, 4096, 0), (6432, 32, 1)):
+            with self.subTest(x=x, z=z), patch("api.areas.get_region_manager") as manager:
+                player = self.player()
+                player.cur_x, player.cur_z = x, z
+                manager.return_value.zone_copy_at.return_value = (144, 424, 0, 3)
+                record_kourend_visit(player)
+                self.assertEqual(player.varps.get_varbit(4897), expected)
+
+    def test_farming_cape_rechecks_visit_before_landing(self):
+        player = self.player()
+        player.stats[STAT_FARMING] = [99, xp_for_level(99) * 100]
+        player.worn[1] = (9811, 1)
+        player.varps.set_varbit(4897, 1)
+        self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 3))
+        self.assertTrue(is_delayed(player))
+        player.varps.set_varbit(4897, 0)
+        for _ in range(3):
+            process_queues(player)
+        self.assertIsNone(player.player_info_state.pending_teleport)
+        self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+        self.assertFalse(is_delayed(player))
 
     def test_hunter_submenu_rejects_unmapped_rows_and_wrong_button(self):
         for button, row in ((4, 4), (4, 20), (6, 1)):
@@ -378,6 +433,108 @@ class TeleportTests(unittest.TestCase):
                 inv[26] = None
                 self.send(player, click)
                 self.assertEqual(inv[26:], [(9174, 1), (9419, 1)])
+
+    def test_max_cape_spellbook_and_features_share_held_and_worn_actions(self):
+        for worn in (False, True):
+            with self.subTest(worn=worn):
+                player = self.player()
+                inv = _get_inv(player)
+                inv[2] = (13280, 1)
+                if worn:
+                    self.send(player, client_encoders.if_buttonx(149 << 16, 2, 2, 13280))
+
+                def select(op, row):
+                    if worn:
+                        click = client_encoders.if_subop(387 << 16 | 16, op, -1, -1, row)
+                    else:
+                        click = client_encoders.if_subop(149 << 16, 4 if op == 7 else 6, 2, 13280, row)
+                    self.send(player, click)
+
+                player.spellbook_swap_revert = 120
+                player.varps.set_varp(439, 64)
+                select(7, 2)
+                self.assertEqual(player.varps.get_varp(439), 65)
+                self.assertEqual(player.spellbook_swap_revert, 0)
+                player.varps.set_varbit(varbits.autocast_set, 1)
+                select(7, 2)
+                self.assertEqual(player.varps.get_varbit(varbits.autocast_set), 1)
+                self.assertTrue(any(b"already" in call.args[1] for call in player.packet_writer.send_raw.call_args_list))
+                select(7, 5)
+                self.assertIn(b"Ancient", player.packet_writer.send_raw.call_args.args[1])
+                select(7, 6)
+                self.assertEqual(player.varps.get_varbit(varbits.spellbook), 1)
+                restored = self.player()
+                CharacterApplier().apply_varps(restored, player.player.to_save_dict())
+                self.assertEqual(restored.varps.get_varbit(varbits.spellbook), 1)
+                player.run_energy = 12
+                select(8, 4)
+                self.assertEqual(player.run_energy, 100)
+                self.assertEqual(player.varps.get_varbit(varbits.stamina_active), 1)
+                self.assertEqual(player.stamina_until, 300)
+                select(8, 1)
+                self.assertIn((9174, 1), inv)
+                self.assertIn((9419, 1), inv)
+                self.assertEqual(player.varps.get_varbit(varbits.spellbook), 1)
+
+    def test_magic_cape_rows_and_separate_check_button(self):
+        for cape in (9762, 9763):
+            for worn in (False, True):
+                with self.subTest(cape=cape, worn=worn):
+                    player = self.player()
+                    uid, op, slot = (387 << 16 | 16, 3, -1) if worn else (149 << 16, 4, 2)
+                    if worn:
+                        player.worn[1] = (cape, 1)
+                    else:
+                        _get_inv(player)[2] = (cape, 1)
+                    for row in (2, 3, 4, 1):
+                        self.send(player, client_encoders.if_subop(uid, op, slot, cape, row))
+                        self.assertEqual(player.varps.get_varbit(varbits.spellbook), row - 1)
+                    player.packet_writer.reset_mock()
+                    self.send(player, client_encoders.if_subop(uid, op, slot, cape, 5))
+                    player.packet_writer.send_raw.assert_not_called()
+                    self.send(player, client_encoders.if_buttonx(uid, 4 if worn else 6, slot, cape))
+                    self.assertIn(b"Standard", player.packet_writer.send_raw.call_args.args[1])
+
+    def test_magic_dialogue_cannot_switch_after_cape_replacement(self):
+        player = self.player()
+        inv = _get_inv(player)
+        inv[0] = (9762, 1)
+        self.send(player, client_encoders.if_buttonx(149 << 16, 4, 0, 9762))
+        inv[0] = (9763, 1)
+        self.choose(player, 1)
+        self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
+
+    def test_worn_search_uses_backpack_space(self):
+        for cape, rewards in ((9774, [227]), (9775, [227]), (9783, [9174, 9419]), (9784, [9174, 9419])):
+            with self.subTest(cape=cape):
+                player = self.player()
+                player.worn[1] = (cape, 1)
+                inv = _get_inv(player)
+                inv[:] = [(385, 1)] * 28
+                click = client_encoders.if_buttonx(387 << 16 | 16, 3)
+                self.send(player, click)
+                self.assertEqual(inv[:], [(385, 1)] * 28)
+                inv[:len(rewards)] = [None] * len(rewards)
+                self.send(player, click)
+                self.assertEqual(inv[:len(rewards)], [(item, 1) for item in rewards])
+                self.assertEqual(player.worn[1], (cape, 1))
+
+    def test_worn_max_cape_rejects_blocked_and_stale_submenus(self):
+        for reason in ("modal", "delayed", "stale", "closed"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                player.worn[1] = (13342, 1)
+                if reason == "modal":
+                    player.ui.open_modal(12, 161, 16)
+                if reason == "delayed":
+                    delay(player, 1)
+                if reason == "closed":
+                    player.ui.close_overlay(387)
+                for op, row in ((7, 2), (8, 1)):
+                    self.send(player, client_encoders.if_subop(
+                        387 << 16 | 16, op, -1, 13280 if reason == "stale" else -1, row))
+                self.assertTrue(_get_inv(player).is_empty())
+                self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
 
     def test_held_spellbook_choices_and_worn_portals_do_not_share_operations(self):
         player = self.player()

@@ -37,6 +37,7 @@ import logging
 import shlex
 from pathlib import Path
 
+from api.spells_autocast.autocast_weapons import set_spellbook
 from api.stats.stats import (
     STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, base_level, set_current_level, set_debug_level,
     set_run_energy,
@@ -814,6 +815,6 @@ def cmd_spellbook(session, server, args):
     val = books.get(name)
     if val is None:
         raise CommandError(f"Unknown book. Use: {', '.join(books)}")
-    session.varps.set_varbit(4070, val)
+    set_spellbook(session, val, getattr(server, "autocast_weapons", None))
     _flush_varps(session)
     _msg(session, f"Spellbook -> {name}")

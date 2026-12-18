@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the worn Max cape’s Spellbook menu at 387:16.**
+**Start with the worn Crafting cape’s Boost action at 387:16.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,35 +23,34 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Cape spellbook and feature actions
+## Active batch · Ordinary cape stat boosts
 
 **First change** · In [TeleportTests](tests/test_teleport.py), equip
-Max cape 13280 via 149:0 button 2, then send
-`client_encoders.if_subop(387 << 16 | 16, 7, -1, -1, 2)`.
-On worn 13342 the book stays Standard. Compare held button 4 row 2
-and verify the Ancient selection and visible spellbook refresh.
-[SkillcapePlugin](content/items/skillcapes.py) binds the held submenu
-only. Compare param 456 and the five subops in CS2 7777–7778 with the
-held rows. Check the pin for spellbook switching under related actions.
-Reuse the existing handler and the authoritative book-change path.
-Verify Check, current book, invalid rows, stale equipment, modal and
-delay rejection, persistence and real browser clicks. Preserve existing
-access until any switch limits and unlocks are verified.
+Crafting cape 9780 or 9781 via 149:0 button 3 at base level 99.
+Send 387:16 button 2. Both capes leave Crafting at 99. Param 451 and
+CS2 7777–7778 expose Boost. OpenRune's `CraftingCapeScript.boostCrafting`
+requires base 99 and calls `PlayerStatExtensions.statBoost` with a
+constant of 1 and zero percent. Increase current level by one up to
+base + 1, preserving stronger boosts and XP.
 
-Next compare worn Features op 8 with held button 6. Verify Search and
-Stamina Boost against existing reward, free-space and cooldown rules.
-Keep Ring of Life, Commune, boat actions and rename separate until
-their state and rules are known. Leave held Teleports row 20 and worn
-Skilling Areas rows 5–6 disabled pending Boat and Last Boat rules.
+Compare [consumable boosts](content/consumables/consumables.py)
+in `_apply_boosts`. Share the increase and cap calculation alongside
+`set_current_level` in [stats](api/stats/stats.py). Migrate the
+consumable caller and bind both variants in
+[SkillcapePlugin](content/items/skillcapes.py). Verify 99 to 100,
+drained levels, repeated use, stronger boosts, base below 99, XP,
+natural decay, stale or blocked clicks and the live equipment menu.
+Check each additional ordinary cape against the pin and revision
+definitions before sharing its Boost binding.
 
-**Farming cape visit check remains unresolved.** The pin's
-`KourendVisitScript` sets varbit 4897 (varp 1317 bit 31) on entering
-Great Kourend, area 32737. Python restores saved varps but has no
-matching visit writer and defaults Client of Kourend to complete.
-Requiring the bit alone would strand existing accounts. Before adding
-a departure and landing check to 9810/9811, verify the area definition,
-travel and login ownership, and existing-save eligibility. Preserve
-the Max cape's separate access rules.
+There are no existing players. Keep the JSON save format and use
+recorded visits for Farming cape access without a backfill.
+
+**Unverified cape rules** · Preserve current spellbook access and
+stamina behaviour until limits and unlocks are established. Keep Max
+Features rows 2–3 (Ring of Life and Commune), boat actions and rename
+separate until their rules are known. Leave held Teleports row 20 and
+worn Skilling Areas rows 5–6 disabled pending Boat and Last Boat rules.
 
 **Personal Home remains unresolved.** Held Construction button 6
 (Tele to POH) returns "Nothing interesting happens." Held Construction

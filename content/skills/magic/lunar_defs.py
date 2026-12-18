@@ -366,5 +366,4 @@ STAT_SPY_TARGET_SOUND = 3620
 SPELLBOOK_SWAP_ANIM = 6299  # dream_player_spellbook_swap
 SPELLBOOK_SWAP_GFX = 1062   # dream_spellbook_spotanim
 SPELLBOOK_SWAP_GFX_HEIGHT = 10
-SPELLBOOK_SWAP_VARBIT = refs.varbits.spellbook
 SPELLBOOK_SWAP_DURATION = 200 # ticks (2 minutes)

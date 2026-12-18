@@ -66,11 +66,7 @@ class PlayerMainProcess:
                 session.music_region = new_region
                 self.music._music_play_region(session)
 
-        # --- Multiway indicator (rsmod PlayerAreaProcessor →
-        # MultiwayAreaScript) --- after movement so cur_x/cur_z are
-        # final; sends varbit 4605 only on enter/exit state change.
-        # Also covers instances: entering a multiway instance now
-        # shows the crossed-swords icon, which the instance layer
-        # never did on its own.
+        from api.areas import record_kourend_visit
         from api.areas.multiway import update_multiway_indicator
+        record_kourend_visit(session)
         update_multiway_indicator(session)

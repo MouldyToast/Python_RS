@@ -18,7 +18,6 @@ __all__ = [
     "resolve_attack_type",
     "resolve_autocast_spell",
     "resolve_combat_attack",
-    "spellbook",
     "weapon_attack_range",
 ]
 
@@ -27,12 +26,12 @@ import logging
 from api.combat.combat_commons import (
     AttackStyle, AttackType, CombatAttack, CombatStance, LONGRANGE_RANGE_BONUS, MAX_ATTACK_RANGE,
     MagicAttackStyle, MeleeAttackStyle, MeleeAttackType, RANGED_CATEGORIES,
-    RangedAttackStyle, RangedAttackType, Spellbook,
+    RangedAttackStyle, RangedAttackType,
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
 )
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.combat_equipment import WEAPON_CATEGORY_IDS
-from api.combat.combat_manager.magic_rune_manager import VARBIT_SPELLBOOK
+from api.spells_autocast.autocast_weapons import active_spellbook
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -144,15 +143,6 @@ def get_attack_style(session, equipment):
                                 stance)
 
 
-# ---------------------------------------------------------------------------
-# Varbit / varp accessors (OpenRune PlayerProperties.kt)
-# ---------------------------------------------------------------------------
-
-def spellbook(session):
-    return (Spellbook.get(session.varps.get_varbit(VARBIT_SPELLBOOK))
-            or Spellbook.Standard)
-
-
 def autocast_enabled(session):
     return session.varps.get_varbit(VARBIT_AUTOCAST_SET) == 1
 
@@ -258,7 +248,7 @@ def resolve_autocast_spell(session, spells, runes, autocast_weapons=None):
     if spell is None:
         return None
 
-    if spell.spellbook is not spellbook(session):
+    if spell.spellbook is not active_spellbook(session):
         from api.player_output.ui_api import mes
         mes(session, "You can't autocast that spell with your current "
                      "active spellbook.")

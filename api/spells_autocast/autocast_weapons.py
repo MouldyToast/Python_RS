@@ -1,10 +1,12 @@
 __all__ = ["ANCIENT_SCEPTRE_SYMS", "AutocastSpells", "AutocastWeapons", "StaffVarBits",
-           "init_autocast_weapons"]
+           "init_autocast_weapons", "active_spellbook", "set_spellbook", "clear_active_autocast"]
 
 import logging
 from collections import namedtuple
 
 from api.combat.combat_commons import Spellbook
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
+from api.config.refs import varbits, varps
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -89,6 +91,29 @@ _ARCEUUS_WEAPON_SYMS = (
 )
 
 _MSG_INVALID_STAFF = "You can't autocast that spell with this staff."
+
+
+def active_spellbook(session):
+    return Spellbook.get(session.varps.get_varbit(varbits.spellbook)) or Spellbook.Standard
+
+
+def clear_active_autocast(session):
+    session.varps.set_varbit(varbits.autocast_set, 0)
+    session.varps.set_varbit(varbits.autocast_spell, 0)
+    session.varps.set_varbit(varbits.autocast_defmode, 0)
+    session.varps.set_varp(varps.autocast_spell_obj, -1)
+
+
+def set_spellbook(session, book, autocast_weapons, *, revert_at=0):
+    if active_spellbook(session) == book:
+        return False
+    session.varps.set_varbit(varbits.spellbook, book)
+    session.spellbook_swap_revert = revert_at
+    weapon = session.worn[WEARPOS_RIGHTHAND]
+    if weapon is not None and autocast_weapons is not None:
+        autocast_weapons.reset(session, weapon)
+    clear_active_autocast(session)
+    return True
 
 
 def _resolve_objs(by_sym, syms, ctx):

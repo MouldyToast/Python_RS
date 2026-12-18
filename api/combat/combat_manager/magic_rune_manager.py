@@ -25,7 +25,6 @@ Varbit / obj ids (osrs-dumps varbit.sym / obj.sym):
 __all__ = [
     "CastResult",
     "MagicRuneManager",
-    "VARBIT_SPELLBOOK",
 ]
 
 import logging
@@ -33,11 +32,9 @@ import logging
 from api.spells_runes import magic_runes
 from api.stats.stats import STAT_MAGIC
 from api.spells_runes.magic_runes import RequirementList, RunePouch, Source, Validation
-from api.combat.combat_commons import Spellbook
+from api.spells_autocast.autocast_weapons import active_spellbook
 
 logger = logging.getLogger(__name__)
-
-VARBIT_SPELLBOOK = 4070
 
 _VARBIT_POUCH_TYPE = (29, 1622, 1623, 14285)
 _VARBIT_POUCH_QTY = (1624, 1625, 1626, 14286)
@@ -152,18 +149,11 @@ class MagicRuneManager:
         self.rune_subs = rune_subs
         self.entity_defs = entity_defs
 
-    # -- player accessors --------------------------------------------------
-    @staticmethod
-    def spellbook(session):
-        return (Spellbook.get(session.varps.get_varbit(VARBIT_SPELLBOOK))
-                or Spellbook.Standard)
-
-    # -- public API (OpenRune attemptCast / canCastSpell / ...) ------------
     def attempt_cast(self, session, spell, book=None):
         """Validate access + consume requirements. Sends the appropriate
         failure message. Does NOT perform the spell's effects."""
         if book is None:
-            book = self.spellbook(session)
+            book = active_spellbook(session)
         access_failure = self._validate_access(session, spell, book)
         if access_failure is not None:
             return access_failure
@@ -172,7 +162,7 @@ class MagicRuneManager:
     def can_cast_spell(self, session, spell, book=None):
         """True if all requirements are met. Consumes nothing."""
         if book is None:
-            book = self.spellbook(session)
+            book = active_spellbook(session)
         if self._validate_access(session, spell, book) is not None:
             return False
         return self.has_runes(session, spell)

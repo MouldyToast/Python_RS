@@ -2,14 +2,15 @@ __all__ = ["SkillcapePlugin"]
 
 from functools import partial
 
+from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
-from api.config import refs
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
-from api.stats.stats import STAT_CRAFTING, STAT_IDS, base_level, set_run_energy
+from api.spells_autocast.autocast_weapons import active_spellbook, set_spellbook
+from api.stats.stats import STAT_CRAFTING, STAT_FARMING, STAT_IDS, base_level, set_run_energy
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
@@ -43,7 +44,6 @@ CAPES = {
 }
 
 SEARCH_ANIM = 1376
-VARBIT_SPELLBOOK = refs.varbits.spellbook
 
 MAX_CAPE_IDS = frozenset((MAX_CAPE, MAX_CAPE_WORN, 13329, 13331, 13333, 13335, 13337, 20760, 21285))
 
@@ -98,41 +98,41 @@ class SkillcapePlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
 
-        portal_choices = {name: CONSTRUCTION_PORTALS[name] for name in
-                          ("Rimmington", "Taverley", "Pollnivneach", "Hosidius", "Rellekka")}
-        perks = [
-            ("fletching",    3, self._fletching_search),
-            ("herblore",     3, self._herblore_search),
-            ("agility",      3, self._agility_stamina),
-            ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", portal_choices)),
-            ("hunter", 3, partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)),
-            ("magic",        3, self._magic_spellbook),
-            ("magic",        4, self._magic_check),
-        ]
-
-        for skill_name, op, handler in perks:
-            for cape_id in CAPES[skill_name]:
-                on_op_held(bus, op, cape_id, handler)
-
-        for skill, op, destination in (
-            ("strength", 3, WARRIORS_GUILD),
-            ("fishing", 3, FISHING_GUILD),
-            ("fishing", 4, OTTOS_GROTTO),
-            ("crafting", 3, CRAFTING_GUILD),
-            ("farming", 3, FARMING_GUILD),
+        for skill, op, handler in (
+            ("fletching", 3, self._fletching_search),
+            ("herblore", 3, self._herblore_search),
+            ("magic", 4, self._magic_check),
+            ("strength", 3, partial(self._cape_teleport, WARRIORS_GUILD)),
+            ("fishing", 3, partial(self._cape_teleport, FISHING_GUILD)),
+            ("fishing", 4, partial(self._cape_teleport, OTTOS_GROTTO)),
+            ("crafting", 3, partial(self._cape_teleport, CRAFTING_GUILD)),
+            ("farming", 3, partial(self._cape_teleport, FARMING_GUILD)),
         ):
-            teleport = partial(self._cape_teleport, destination)
             for cape_id in CAPES[skill]:
-                on_op_held(bus, op, cape_id, teleport)
-                on_op_worn(bus, op, cape_id, teleport)
+                on_op_held(bus, op, cape_id, handler)
+                on_op_worn(bus, op, cape_id, handler)
 
+        for cape_id in CAPES["agility"]:
+            on_op_held(bus, 3, cape_id, self._agility_stamina)
+
+        for cape_id in CAPES["magic"]:
+            on_op_held(bus, 3, cape_id, self._magic_spellbook)
+            on_op_held_subop(bus, 3, cape_id, self._spellbook_subop)
+            on_op_worn_subop(bus, 3, cape_id, self._spellbook_subop)
+
+        hunting = partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)
         for cape_id in CAPES["hunter"]:
+            on_op_held(bus, 3, cape_id, hunting)
             on_op_held_subop(bus, 3, cape_id, partial(self._teleport_subop, self._HUNTER_SUBOPS))
             for row, destination in self._HUNTER_SUBOPS.items():
                 on_op_worn(bus, row + 2, cape_id, partial(self._cape_teleport, destination))
 
+        portal_choices = {name: CONSTRUCTION_PORTALS[name] for name in
+                          ("Rimmington", "Taverley", "Pollnivneach", "Hosidius", "Rellekka")}
+        choose_portal = partial(self._teleport_menu, "Teleport to which portal?", portal_choices)
         portal = partial(self._teleport_subop, self._PORTAL_SUBOPS)
         for cape_id in CAPES["construction"]:
+            on_op_held(bus, 3, cape_id, choose_portal)
             on_op_held_subop(bus, 3, cape_id, portal)
             on_op_worn_subop(bus, 3, cape_id, portal)
         on_op_worn(bus, 3, MAX_CAPE_WORN, partial(self._cape_teleport, CRAFTING_GUILD))
@@ -140,8 +140,12 @@ class SkillcapePlugin(PluginScript):
         on_op_worn_subop(bus, 5, MAX_CAPE_WORN, partial(self._teleport_subop, self._MAX_SKILLING))
         on_op_worn_subop(bus, 6, MAX_CAPE_WORN, portal)
         on_op_held_subop(bus, 2, MAX_CAPE, partial(self._teleport_subop, self._MAX_TELE_SUBOPS))
-        on_op_held_subop(bus, 3, MAX_CAPE, self._spellbook_subop)
-        on_op_held_subop(bus, 4, MAX_CAPE, self._feature_subop)
+        for held_op, worn_op, handler in (
+            (3, 7, self._spellbook_subop),
+            (4, 8, self._feature_subop),
+        ):
+            on_op_held_subop(bus, held_op, MAX_CAPE, handler)
+            on_op_worn_subop(bus, worn_op, MAX_CAPE_WORN, handler)
 
     def _fletching_search(self, session, **_):
         CROSSBOW = 9174
@@ -195,11 +199,16 @@ class SkillcapePlugin(PluginScript):
             mes(session, "You need to have a level of 99 in that skill.")
             return
 
-        def still_in_slot():
-            return container[slot] is selected
+        def still_valid():
+            if container[slot] is not selected:
+                return False
+            if stat == STAT_FARMING and not session.varps.get_varbit(KOUREND_VISITED):
+                mes(session, "You must travel to Great Kourend before you can use this teleport.")
+                return False
+            return True
 
         delay = 4 if stat == STAT_CRAFTING else TELE_DELAY
-        if standard_teleport(session, *destination, delay=delay, still_valid=still_in_slot):
+        if standard_teleport(session, *destination, delay=delay, still_valid=still_valid):
             session.combat.action_delay = self.server.tick + CAPE_ACTION_DELAY
 
     def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
@@ -210,24 +219,29 @@ class SkillcapePlugin(PluginScript):
 
         choice_dialog(session, title, options, choose)
 
-    def _magic_spellbook(self, session, **_):
-        current = session.varps.get_varbit(VARBIT_SPELLBOOK)
+    def _magic_spellbook(self, session, slot, **_):
+        inv = _get_inv(session)
+        cape = inv[slot]
+        current = active_spellbook(session)
         books = [index for index in range(len(SPELLBOOK_NAMES)) if index != current]
         options = [SPELLBOOK_NAMES[index] for index in books]
-        choice_dialog(session, "Switch to which spellbook?", options,
-                      lambda pick: self._switch_spellbook(session, books[pick - 1]))
+
+        def choose(pick):
+            if inv[slot] is cape:
+                self._switch_spellbook(session, books[pick - 1])
+
+        choice_dialog(session, "Switch to which spellbook?", options, choose)
 
     def _switch_spellbook(self, session, book):
-        if session.varps.get_varbit(VARBIT_SPELLBOOK) == book:
+        if not set_spellbook(session, book, getattr(self.server, "autocast_weapons", None)):
             mes(session, "You are already on that spellbook.")
             return
-        session.varps.set_varbit(VARBIT_SPELLBOOK, book)
         _flush_varps(session)
         mes(session, f"You switch to the {SPELLBOOK_NAMES[book]} spellbook.")
 
     def _magic_check(self, session, **_):
-        current = session.varps.get_varbit(VARBIT_SPELLBOOK)
-        name = SPELLBOOK_NAMES[current] if current < len(SPELLBOOK_NAMES) else "Unknown"
+        current = active_spellbook(session)
+        name = SPELLBOOK_NAMES[current]
         mes(session, f"Your spellbook is currently set to {name}.")
 
     _HUNTER_SUBOPS = {1: HUNTER_GUILD, 2: FELDIP_HILLS, 3: WILDERNESS_CHIN}
@@ -263,8 +277,8 @@ class SkillcapePlugin(PluginScript):
         if destination is not None:
             self._cape_teleport(destination, **event)
 
-    def _spellbook_subop(self, session, subop, **_):
-        if subop == 5:
+    def _spellbook_subop(self, session, subop, obj_id, **_):
+        if subop == 5 and obj_id in (MAX_CAPE, MAX_CAPE_WORN):
             self._magic_check(session)
         elif 1 <= subop <= len(SPELLBOOK_NAMES):
             self._switch_spellbook(session, subop - 1)

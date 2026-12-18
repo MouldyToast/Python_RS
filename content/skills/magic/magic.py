@@ -26,6 +26,7 @@ from api.player_output.ui_api import (
     if_set_events, if_set_text, mes, run_client_script, start_buff_timers,
 )
 from api.script.script_dsl import on_op_held_named
+from api.spells_autocast.autocast_weapons import set_spellbook
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
@@ -2072,7 +2073,6 @@ class MagicPlugin(PluginScript):
                                   for n, v in zip(names, vals)))
         st.action_delay = tick + 5
 
-    # ── Spellbook Swap ────────────────────────────────────────────
 
     def _cast_spellbook_swap(self, session, spell, op):
         st = session.combat
@@ -2083,14 +2083,12 @@ class MagicPlugin(PluginScript):
             return
         ld = lunar_defs
         if op == 1:
-            # Main click — show dialog
             session.interaction = None
             cancel(session)
             mes(session, "Select a spellbook: op2=Standard, "
                          "op3=Ancient, op4=Arceuus")
             return
-        # Op 2=Standard(0), Op 3=Ancient(1), Op 4=Arceuus(3)
-        book_map = {2: 0, 3: 1, 4: 3}
+        book_map = {2: Spellbook.Standard, 3: Spellbook.Ancients, 4: Spellbook.Arceuus}
         book_id = book_map.get(op)
         if book_id is None:
             return
@@ -2103,8 +2101,8 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, ld.SPELLBOOK_SWAP_GFX,
                               height=ld.SPELLBOOK_SWAP_GFX_HEIGHT)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        session.varps.set_varbit(ld.SPELLBOOK_SWAP_VARBIT, book_id)
-        session.spellbook_swap_revert = tick + ld.SPELLBOOK_SWAP_DURATION
+        set_spellbook(session, book_id, getattr(self.server, "autocast_weapons", None),
+                      revert_at=tick + ld.SPELLBOOK_SWAP_DURATION)
         mes(session, "You have 2 minutes before your spellbook "
                      "changes back!")
         st.action_delay = tick + 10
@@ -2168,7 +2166,6 @@ class MagicPlugin(PluginScript):
                      "system integration.")
         st.action_delay = tick + 5
 
-    # ── Spellbook Swap revert timer ───────────────────────────────
 
     def _tick_spellbook_swap(self, session):
         revert = getattr(session, "spellbook_swap_revert", 0)
@@ -2176,8 +2173,7 @@ class MagicPlugin(PluginScript):
             return
         if self.server.tick >= revert:
             session.spellbook_swap_revert = 0
-            session.varps.set_varbit(
-                lunar_defs.SPELLBOOK_SWAP_VARBIT, 2)  # lunar = 2
+            set_spellbook(session, Spellbook.Lunars, getattr(self.server, "autocast_weapons", None))
             mes(session, "Your spellbook has been reset to lunars.")
 
     def _nearby_players(self, session):
