@@ -48,7 +48,7 @@ class SailingHelmTests(TestCase):
             self.enterContext(patch.object(helm, name))
 
     def use_button(self, slot):
-        helm.handle_speed_button(self.session, op=1, sub=slot)
+        helm.handle_speed_button(self.session, slot)
 
     def last_sequences(self):
         return [seq for op, _, seq, *_ in self.ops.call_args.args[2] if op == "anim"]

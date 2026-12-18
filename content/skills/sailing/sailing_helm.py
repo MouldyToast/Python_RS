@@ -281,7 +281,7 @@ def raise_sail_for_heading(session, boat):
         set_sail_mode(session, boat, MOVE_MODE_FULL)
 
 
-def handle_speed_button(session, op, sub, **_):
+def handle_speed_button(session, sub):
     boat = getattr(session, "sailing_boat", None)
     if boat is None or not boat.at_helm or not 0 <= sub <= 2:
         return

@@ -211,6 +211,7 @@ class components:
     chatmenu_options                                   = Comp( 219,    1, "chatmenu:options")
 
     # --- combat_interface (593) ---
+    combat_interface_switch_button = Comp(593, 48, "combat_interface:switch_button")
     combat_interface_title                             = Comp( 593,    3, "combat_interface:title")
     combat_interface_category                          = Comp( 593,    5, "combat_interface:category")
     combat_interface_0                                 = Comp( 593,    6, "combat_interface:0")
@@ -861,6 +862,7 @@ FRAME_TARGETS = {
         "overlay_atmosphere":     27,
         "overlay_hud":            33,
         "sidemodal":              79,
+        "stone0":                 64,
         "side0":                  81,
         "side1":                  82,
         "side2":                  83,
@@ -896,6 +898,7 @@ FRAME_TARGETS = {
         "overlay_atmosphere":      1,
         "overlay_hud":             8,
         "sidemodal":              74,
+        "stone0":                 59,
         "side0":                  76,
         "side1":                  77,
         "side2":                  78,
@@ -931,6 +934,7 @@ FRAME_TARGETS = {
         "overlay_atmosphere":      1,
         "overlay_hud":             8,
         "sidemodal":              71,
+        "stone0":                 52,
         "side0":                  73,
         "side1":                  74,
         "side2":                  75,

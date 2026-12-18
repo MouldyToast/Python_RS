@@ -37,8 +37,8 @@ COMP_HPBAR_HP        = refs.components.hpbar_hud_hp
 COMP_HPBAR_CONTAINER = refs.components.hpbar_hud_container
 
 # Toplevel slots
-SLOT_SIDE0            = (161, 76)
-SLOT_STONE0           = (161, 59)
+SLOT_SIDE0            = refs.components.toplevel_osrs_stretch_side0
+SLOT_STONE0           = refs.components.toplevel_osrs_stretch_stone0
 SLOT_OVERLAY_ATMO     = (161,  1)
 
 # ═══════════════════════════════════════════════════════════════════

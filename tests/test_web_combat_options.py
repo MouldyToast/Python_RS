@@ -162,6 +162,15 @@ class CombatOptionsTests(TestCase):
                     await transmit();
                     const shieldBar = [manager.isEffectivelyHidden(widget(67).uid), widget(72).text];
                     await router.handleWidgetAction(widget(67), 1);
+                    await send("raft");
+                    await send("showSwitch");
+                    await send("panel");
+                    await send("switchFlags");
+                    const panel = child => manager.getWidgetByUid((937 << 16) | child);
+                    await router.handleWidgetAction(panel(35), 1);
+                    await router.handleWidgetAction(panel(1).children[11], 1);
+                    await send("mount");
+                    await router.handleWidgetAction(widget(48), 1);
                     await send("close");
 
                     await send("buffBar");
@@ -262,6 +271,10 @@ class CombatOptionsTests(TestCase):
                     "runEnergy": packet("run_energy", run_energy(4575)[1]),
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
                     "mount": packet("if_open_sub", interface_codecs.open_sub(593, 161, 76, 1)),
+                    "raft": varp(5117, 8110),
+                    "showSwitch": varp(5111, 8),
+                    "panel": packet("if_open_sub", interface_codecs.open_sub(937, 161, 76, 1)),
+                    "switchFlags": packet("if_set_events_v2", interface_codecs.set_events(937, 1, 11, 11, 1 << 32)),
                     "close": packet("if_close_sub", interface_output.close_sub(161, 76)[1]),
                     "scimitar": scimitar,
                     "shortbow": shortbow,
@@ -323,6 +336,9 @@ class CombatOptionsTests(TestCase):
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
             {"type": "widget_action", "uid": (593 << 16) | 67, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (937 << 16) | 35, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (937 << 16) | 1, "op": 1, "slot": 11},
+            {"type": "widget_action", "uid": (593 << 16) | 48, "op": 1, "slot": -1},
             *({"type": "widget_action", "uid": (218 << 16) | child, "op": op, "slot": -1}
               for op in (2, 3) for child in (26, 37, 50)),
             {"type": "widget_action", "uid": (218 << 16) | 175, "op": 1, "slot": -1},

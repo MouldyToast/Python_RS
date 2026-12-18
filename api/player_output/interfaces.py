@@ -121,6 +121,7 @@ class InterfaceState:
         self.bus = bus
         self.top_level = -1
         self.overlays = {}      # {packed_target: sub_interface_id}
+        self.overlay_data = {}
         self.modals = {}        # {packed_target: sub_interface_id}
         self.events = {}        # {sub_interface_id: {packed_component: {slot: mask}}}
 
@@ -150,10 +151,12 @@ class InterfaceState:
     def set_top_level(self, interface_id: int):
         self.top_level = interface_id
 
-    def open_overlay(self, interface_id: int, dest_interface: int, dest_component: int):
+    def open_overlay(self, interface_id: int, dest_interface: int, dest_component: int, *, data=None):
         packed = pack_combined(dest_interface, dest_component)
         self.close_at_target(packed)
         self.overlays[packed] = interface_id
+        if data is not None:
+            self.overlay_data[interface_id] = data
 
     def move_overlay(self, source, child, dest, dest_child):
         group = self.overlays.pop(pack_combined(source, child), None)
@@ -210,6 +213,7 @@ class InterfaceState:
         if group is None:
             group = self.modals.pop(packed_target, None)
         if group is not None:
+            self.overlay_data.pop(group, None)
             self.clear_events(group)
             self.close_children(group)
         return group
@@ -217,6 +221,7 @@ class InterfaceState:
     def clear(self):
         self.top_level = -1
         self.overlays.clear()
+        self.overlay_data.clear()
         self.modals.clear()
         self.events.clear()
 

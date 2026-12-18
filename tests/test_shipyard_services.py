@@ -223,7 +223,7 @@ class ShipyardServiceTests(unittest.TestCase):
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),
             patch.object(shop, "delay"),
             patch.object(shop, "telejump") as move,
-            patch.object(shop, "set_sidepanel_events"),
+            patch.object(shop, "if_open_overlay") as restore,
             patch.object(shop, "get_region_manager") as manager,
         ):
             shop._shipyard_boat_selected(self.session, dock, 2, self.server)
@@ -231,6 +231,7 @@ class ShipyardServiceTests(unittest.TestCase):
             self.session._shipyard_active = True
             self.session.cur_x, self.session.cur_z = 100, 200
             shop._exit_shipyard_tick1(self.session, self.server)
+            restore.assert_called_once_with(self.session, 593, (161, 76))
             move.assert_called_once_with(self.session, *origin)
             manager.return_value.free.assert_called_once_with(self.region)
             self.assertFalse(self.session._shipyard_active)

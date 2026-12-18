@@ -284,12 +284,12 @@ def _cancel_overlay_reply(session, target):
         session.pending_count_input = None
 
 
-def if_open_overlay(session, interface_id, target=FLOATER):
+def if_open_overlay(session, interface_id, target=FLOATER, *, data=None):
     if target == FLOATER:
         if_close_floater(session)
     else:
         _cancel_overlay_reply(session, target)
-    session.ui.open_overlay(interface_id, *translate_target(session, *target))
+    session.ui.open_overlay(interface_id, *translate_target(session, *target), data=data)
     _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}")
 
 
@@ -367,6 +367,8 @@ def confirm_overlay(session, target, title, text, cancel, confirm, callback):
 
 
 def if_set_events(session, comp, start, end, mask):
+    if comp[0] == CANONICAL_TOPLEVEL:
+        comp = translate_target(session, *comp)
     ui = getattr(session, "ui", None)
     if ui is not None and (comp[0] in (getattr(session, "open_modal_ifaces", ()) or ())
                            or ui.contains_overlay(comp[0]) or ui.contains_modal(comp[0])):

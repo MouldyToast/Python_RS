@@ -15,6 +15,7 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.db_repository import DbRepository
 from api.instances.instance_region import InstanceRegion
 from api.player.player import Player
+from api.player_output.interfaces import InterfaceState
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
 from api.sailing.facility_definitions import load_sailing_facility_definitions, load_sailing_schematics
@@ -54,6 +55,9 @@ class PackedBuildLifecycle(unittest.TestCase):
         s._shipyard_boat_slot = 2
         s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
         s.cur_x, s.cur_z, s.cur_level = 6403, 67, 1
+        s.ui = InterfaceState()
+        s.ui.open_overlay(937, 161, 76)
+        s.ui.open_modal(939, 161, 16)
         s.open_modal_ifaces = [939]
         s.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
         s.varps.set_varbit(yard.VB_CUST_BOAT_SLOT, 2)
@@ -73,8 +77,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         self.zones = stack.enter_context(patch("api.sailing.boat_scene.send_we_zone_block"))
         stack.enter_context(patch("api.sailing.boat_scene.toggle_facility_collision"))
-        stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
-        stack.enter_context(patch("api.player_output.ui_api.close_modals"))
+        stack.enter_context(patch("api.player_output.ui_api._send_now"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
         self.box = stack.enter_context(patch("api.player_output.dialogs.double_item_statement"))
         self.read_box = stack.enter_context(patch("api.player_output.dialogs.item_statement"))
@@ -163,6 +166,8 @@ console.log(JSON.stringify(gates));'''
         self.assertEqual(self.session.varps.get_varbit(hotspot_varbit(1, hs.index)), 0)
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, 1517)
         self.zones.assert_called_once()
+        yard.set_sidepanel_events.assert_called_once_with(self.session, SLOOP_TYPE, preview=True)
+        yard.run_client_script.assert_any_call(self.session, 8776, self.session.username, 1, "", 1)
 
     def test_base_levels_and_tools_refused_without_consuming_materials(self):
         _, gale = self.select(8517)
@@ -178,6 +183,7 @@ console.log(JSON.stringify(gates));'''
         self.box.assert_called_once()
         self.assertEqual(self.box.call_args.args[1:3], (8794, 2347))
         self.assertFalse(self.session.open_modal_ifaces)
+        self.assertTrue(self.session.ui.contains_overlay(937))
         self.queue.assert_not_called()
         self.box.call_args.args[4]()
         self.queue.call_args.args[2](self.session)

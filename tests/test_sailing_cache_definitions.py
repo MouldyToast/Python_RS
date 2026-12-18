@@ -13,6 +13,7 @@ from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.config import refs
+from api.player_output.interfaces import InterfaceState
 from api.instances.world_entity_scene import WorldEntityScene
 from api.parsers.sym_resolve import load_sym_names
 from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
@@ -522,7 +523,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "set_sidepanel_events"),
             patch.object(shipyard, "inv_send"),
             patch("api.skills.skill_xp.stat_advance"),
-            patch("api.player_output.ui_api.run_client_script"),
+            patch.object(shipyard, "run_client_script"),
             patch("api.player_output.ui_api.if_set_text"),
             patch("api.sailing.boat_scene.send_we_zone_block") as zones,
         ):
@@ -582,7 +583,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "inv_send"),
             patch("api.skills.skill_xp.stat_advance"),
             patch.object(shipyard, "queue_action") as queue,
-            patch("api.player_output.ui_api.run_client_script"),
+            patch.object(shipyard, "run_client_script"),
             patch("api.player_output.ui_api.if_set_text"),
             patch("api.player_output.output._synth_sound"),
             patch("api.player_output.dialogs.choice_dialog") as choice,
@@ -679,7 +680,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "set_sidepanel_events"),
             patch("api.player_output.dialogs.choice_dialog") as dialog,
-            patch("api.player_output.ui_api.run_client_script"),
+            patch.object(shipyard, "run_client_script"),
             patch("api.player_output.ui_api.if_set_text"),
             patch("api.player_output.output._synth_sound"),
             patch("api.sailing.boat_scene.send_we_zone_block"),
@@ -876,7 +877,7 @@ class SailingPackedCacheTests(unittest.TestCase):
               patch.object(shipyard, "queue_action"),
               patch.object(shipyard, "_prepare_shipyard_entity"),
               patch.object(shipyard, "run_client_script"),
-              patch.object(shipyard, "_open_sidepanel"),
+              patch.object(shipyard, "open_sidepanel"),
               patch("api.sailing.boarding.despawn_moored_boat"),
               patch("net.worldentity_info.reset_tracker")):
             shipyard._shipyard_teleport(restored, server)
@@ -1006,10 +1007,12 @@ class SailingPackedCacheTests(unittest.TestCase):
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=RAFT_TYPE,
             _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
             stats={STAT_SAILING: [35, xp_for_level(35)*100], STAT_CONSTRUCTION: [26, xp_for_level(26)*100]},
-            open_modal_ifaces=[939], varps=SimpleNamespace(
+            ui=InterfaceState(), open_modal_ifaces=[939], varps=SimpleNamespace(
                 get_varbit=lambda key: values.get(key, 0), set_varbit=values.__setitem__, set_varp=Mock(),
             ),
         )
+        session.ui.open_overlay(937, 161, 76)
+        session.ui.open_modal(939, 161, 16)
         backpack = get_inv(session, INV_INVENTORY)
         for index, entry in enumerate(mast.materials):
             backpack[index] = entry
@@ -1020,7 +1023,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "inv_send"),
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "queue_action") as queue,
-            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.ui_api._send_now"),
             patch("api.player_output.output._synth_sound"),
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),
             patch("api.skills.skill_xp.stat_advance") as xp,
@@ -1042,6 +1045,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertIn("WE_LOC_ADD(29507", zone.call_args.args[1][3][2])
 
             self.assertEqual(session.open_modal_ifaces, [])
+            self.assertFalse(session.ui.contains_modal(939))
+            self.assertTrue(session.ui.contains_overlay(937))
             session.open_modal_ifaces = [939]
             values[shipyard.VB_CUST_BOAT_SLOT] = 2
             shipyard._handle_facility_build_trigger(session, trigger, server)

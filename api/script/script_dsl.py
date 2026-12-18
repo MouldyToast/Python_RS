@@ -423,7 +423,7 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False):
     on_if_button_id(bus, *component, handle)
 
 
-def on_overlay_button(bus, component, handler, *, dynamic=False, operation=1):
+def on_overlay_button(bus, component, handler, *, dynamic=False, operation=1, with_data=False):
     def handle(session, op=1, sub=-1):
         if op != operation or not getattr(session, "logged_in", True):
             return
@@ -431,10 +431,13 @@ def on_overlay_button(bus, component, handler, *, dynamic=False, operation=1):
             return
         if not _button_enabled(session, component, op, sub, dynamic):
             return
-        if dynamic:
-            handler(session, sub)
-        else:
-            handler(session)
+        args = (session, sub) if dynamic else (session,)
+        if with_data:
+            data = session.ui.overlay_data.get(component[0])
+            if data is None:
+                return
+            args += (data,)
+        handler(*args)
 
     on_if_button_id(bus, *component, handle)
 

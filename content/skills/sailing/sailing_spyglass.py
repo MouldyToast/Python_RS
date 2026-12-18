@@ -22,9 +22,11 @@ from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
-    if_set_hide, run_client_script, _open_sub, SUB_OVERLAY, mes,
+    if_close_sub, if_open_overlay, if_set_events, if_set_hide, run_client_script, _open_sub, SUB_OVERLAY, mes,
 )
 from api.player_output.interfaces import IfEvent
+from .sailing_sidepanel import deck_owner, open_sidepanel
+from .sailing_defs import IF_COMBAT_INTERFACE, SLOT_SIDE0, SLOT_STONE0, VB_SIDEPANEL_VISIBLE
 from net import effect_codecs as effects
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action
@@ -87,7 +89,6 @@ COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:conta
 # ── Side tab slots on toplevel 161 ────────────────────────────────
 # These are the children of toplevel_osrs_stretch that host side tabs.
 SIDE_SLOTS = {
-    0:  76,   # side0  (combat / sailing_sidepanel)
     1:  77,   # side1  (stats)
     2:  78,   # side2  (side_journal)
     3:  79,   # side3  (inventory)
@@ -184,7 +185,7 @@ def _if_open(session, sub_if, parent_child, sub_type=0):
 # ═══════════════════════════════════════════════════════════════════
 
 # Tabs to close during cutscene (side indices)
-_TABS_TO_CLOSE = [0, 1, 2, 3, 4, 5, 6, 11, 12]
+_TABS_TO_CLOSE = [1, 2, 3, 4, 5, 6, 11, 12]
 
 # Tabs to keep open with restricted events
 _TABS_KEEP = {
@@ -200,14 +201,15 @@ def _close_cutscene_tabs(session):
     """Close tabs and disable stone events for cutscene mode.
     Capture tick 4 (1986)."""
 
-    # Close the tabs that get fully removed
+    if_close_sub(session, SLOT_SIDE0)
     for side_idx in _TABS_TO_CLOSE:
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_close(session, child)
 
     # Disable stone tab buttons (stones 59–65 = side0–side6)
-    for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
+    if_set_events(session, SLOT_STONE0, -1, -1, 0)
+    for stone in range(STONE_SIDE0 + 1, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
         _pkt(session, *encode_if_set_events(161, stone, -1, -1, 0),
              f"STONE_DISABLE({stone})")
@@ -236,7 +238,6 @@ def _reopen_all_tabs(session):
 
     # Side tab interface IDs in order
     _TAB_IFS = {
-        0:  593,   # combat interface unless aboard
         1:  320,   # stats
         2:  629,   # side_journal
         3:  149,   # inventory
@@ -251,10 +252,12 @@ def _reopen_all_tabs(session):
         13: 239,   # music
     }
 
-    # Determine side0 interface (sailing_sidepanel if aboard, else combat)
-    aboard = getattr(session, "worldentity_ride", None) is not None
-    if aboard:
-        _TAB_IFS[0] = 937  # sailing_sidepanel
+    owner = deck_owner(session)
+    if owner is not None and session.varps.get_varbit(VB_SIDEPANEL_VISIBLE):
+        open_sidepanel(session, owner)
+    else:
+        if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+        if_set_events(session, SLOT_STONE0, -1, -1, IfEvent.Op1)
 
     for side_idx, sub_if in _TAB_IFS.items():
         child = SIDE_SLOTS.get(side_idx)
@@ -272,7 +275,6 @@ def _reopen_all_tabs(session):
     try:
         # Trigger a tab-events refresh through the normal login path
         # by calling the same if_set_events for inventory that login does.
-        from api.player_output.ui_api import if_set_events
         if_set_events(session, refs.components.inventory_items, 0, 27,
                       IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 |
                       IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10 |

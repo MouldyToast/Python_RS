@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with sailing side-panel ownership.**
+**Improve the shared gameplay API and engine first. Start with prayer tab ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,36 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Sailing side-panel ownership
+## Active batch · Prayer tab ownership
 
-**First change** · Extend [side-panel tests](tests/test_sailing_sidepanel.py)
-with a packet case using BankPacketTestCase and the registration in
-[sailing_panel](content/skills/sailing/sailing_panel.py). With combat 593
-at 161:76, no boat and no sailing panel, IF_BUTTONX 937:35 op 1 sub -1
-changed varbit 19152 to 2. Prove closed or replaced panels cannot select
-tabs or act on facilities. Check 937:33–35 and the actual switch children
-against the revision 243 interface and scripts before changing grants.
+**First change** · Add a closed-picker packet case in
+[prayer tests](tests/test_prayer.py). With prayerbook 541 at 161:81,
+no picker and fresh stats, IF_BUTTONX 77:4 op 1 sub 0 changed
+quickprayer_selected (4102) from 0 to 1. Reproduce with BankPacketTestCase,
+init_stats(), GameframeLoader and PrayerTabScript.startup. Keep a real
+mounted prayerbook and orb in the existing Rapid Heal tick test.
 
-1. Compare the pin’s If3ButtonHandler, InterfaceEvents, UserInterfaceMap
-   and GameframeScript with [UI operations](api/player_output/ui_api.py)
-   and [overlay registrations](api/script/script_dsl.py). Trace boarding,
-   passenger access and restoration in sailing_gangplank. The shared
-   sailing_sidepanel opener and sailing_panel combat switch send raw subs.
-   The shipyard preview encodes its own open and has different grants.
-2. Route every side0 replacement through the existing UI owner. Keep the
-   current owner's boat ranges and distinct preview restrictions. Check
-   live group, operation and child at execution, including facility and
-   crew actions. Verify combat restoration on switch, exit and logout.
-3. Exercise both layouts, frame changes and the browser mirror. Check how
-   IF_MOVESUB reaches the browser before relying on moved tab mounts.
-   Review other raw tab swaps separately after completing side0.
+1. Compare the pin's QuickPrayerScript, PrayerTabScript and
+   If3ButtonHandler with [prayer_plugin](content/interfaces/prayer_plugin.py).
+   Verify the orb operations, 77:4 generated children, 77:5 close and
+   541 prayer and filter operations against the revision 243 scripts.
+   Trace the filter grants from gameframe_flag_packets into live UI state.
+2. Use the shared overlay operations and registrations. Reject stale
+   selection and close after replacement, invalid operations, ungranted
+   children and input after logout. Verify setup, collisions, depletion,
+   overheads, Rapid Heal and return to side5 across frame changes.
+3. Review the remaining raw tab swaps in sailing_spyglass and the nested
+   journal_tab mounts separately. During the spyglass cutscene side1–6
+   still send closes directly to 161 while their server overlays remain
+   live. Check restoration of inventory grants and nested tabs on normal
+   completion, cancellation and disconnect.
+
+**Browser frame limitation** · The browser currently renders gameplay
+root 161. IF_MOVESUB is absent from net/browser_server.py's relay map,
+BrowserWidgetActions clears mounts on IF_OPENTOP and OsrsClient clears
+unsupported roots. Verify the complete root and subinterface move path
+before enabling other browser layouts. Test native frame moves separately
+from browser replacements on 161.
 
 **Native drag verification** · When a live revision 243 RuneLite session
 is available, compare IF_BUTTOND item IDs after CS2 6013, 285, 298 and

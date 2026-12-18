@@ -1,27 +1,5 @@
-"""
-content/skills/sailing/sailing_shipyard.py — Shipyard (boat customise) handler.
-
-Entry: OPNPC4 on a shipwright NPC → boat selection modal (IF 934) →
-teleport to the shipyard area where the boat is displayed as a static
-world entity for inspection/upgrades.
-
-This is a separate path from gangplank boarding.  Key differences:
-  - No boarding varbits (19136, 19104) — the player is NOT "aboard"
-  - No BoatState / kinematics — the boat is a static display
-  - Sidepanel opens in shipyard mode (varbit 19173=1)
-  - Deck locs use reduced opflags (helm/cargo = op5 only, sails = none)
-  - Ambient sound locs differ (dock environment, not open ocean)
-
-Capture source: boat_customise_teleport.txt (rev-239, Port Sarim)
-
-Install: content/skills/sailing/sailing_shipyard.py
-
-Schematic unlock gates are the packed CS2 9078 rows; learned through Read.
-"""
-
 import logging
 
-from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
@@ -29,7 +7,7 @@ from api.script.script_dsl import (
 )
 from api.player_output.ui_api import (
     run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
-    if_open_main_side_pair, if_set_hide, mes,
+    if_open_main_side_pair, if_open_overlay, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
@@ -51,15 +29,15 @@ from api.sailing.sailing_state import (
     saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
 from api.stats.stats import STAT_SAILING, base_level
-from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
+from content.skills.sailing.sailing_sidepanel import open_sidepanel, set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
     resolve_boat_type,
     # Interfaces / components (shared with gangplank)
-    IF_SIDEPANEL, IF_FADE_OVERLAY,
+    IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-    SLOT_SIDE0, SLOT_STONE0, SLOT_OVERLAY_ATMO,
+    SLOT_SIDE0, SLOT_OVERLAY_ATMO,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
     VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -448,9 +426,7 @@ def _shipyard_teleport(session, server):
     # ── E. Script8776 + sidepanel ────────────────────────────────
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-    _open_sidepanel(session)
+    open_sidepanel(session, preview=True)
     logger.info(f"[{session.username}] SHIPYARD: teleported to "
                 f"({SHIPYARD_PLAYER_X},{SHIPYARD_PLAYER_Z}), "
                 f"WE prepared")
@@ -548,33 +524,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
                                         facility_definitions, shipyard=True))
     return encode_zone_snapshot(region, locations, include_level_in_context=False)
 
-
-# ═══════════════════════════════════════════════════════════════════
-# SIDEPANEL (identical to gangplank — reuses the same shape)
-# ═══════════════════════════════════════════════════════════════════
-
-def _open_sidepanel(session):
-    """Open sailing_sidepanel (937) at side0 with all events."""
-    from api.player_output.ui_api import translate_target, _open_sub, SUB_OVERLAY
-
-    # Switch side tab indicator to tab 0
-    run_client_script(session, CS2_SIDEBUTTON_SWITCH, 0)
-
-    # Open sidepanel
-    dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, *encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
-         f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
-
-    # Tab button event on stone0
-    _if_setevents(session, *SLOT_STONE0, -1, -1, IfEvent.Op1)
-
-    # Sidepanel interactive events (same set as boarding capture)
-    set_sidepanel_events(session, getattr(session, "_shipyard_boat_type", None), preview=True)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 4: ARRIVAL — fade back, music, minimap
-# ═══════════════════════════════════════════════════════════════════
 
 def _shipyard_arrive(session):
     """Tick after teleport: minimap restore, busy clear, fade from
@@ -1143,6 +1092,11 @@ def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hots
     return False
 
 
+def _refresh_facility_panel(session, boat_type):
+    run_client_script(session, CS2_SCRIPT8776, session.username or "", 1, "", 1)
+    set_sidepanel_events(session, boat_type, preview=not session.varps.get_varbit(VB_BOARDED_BOAT))
+
+
 def _facility_build_commit(session, edit, option_index, facility, server):
     """T+1: consume materials, set facility state, WE zone update,
     sidepanel refresh, clear busy.
@@ -1229,10 +1183,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
 
     toggle_facility_collision(session, new_loc)
 
-    from api.player_output.ui_api import run_client_script
-    run_client_script(session, CS2_SCRIPT8776)
-
-    set_sidepanel_events(session, boat_type)
+    _refresh_facility_panel(session, boat_type)
 
     if facility.construction_xp:
         from api.skills.skill_xp import stat_advance
@@ -1380,12 +1331,7 @@ def _facility_remove_commit(session, edit, server):
 
     toggle_facility_collision(session, new_loc)
 
-    # Sidepanel refresh (capture tick 699)
-    from api.player_output.ui_api import run_client_script
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-
-    set_sidepanel_events(session, boat_type)
+    _refresh_facility_panel(session, boat_type)
 
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
@@ -2231,15 +2177,9 @@ def _exit_shipyard_tick1(session, server):
     destination = _shipyard_exit_tile(server, origin)
     telejump(session, *destination)
 
-    # ── F. Restore combat tab + sidepanel events ──
-    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0,
-              SUB_OVERLAY, "combat_interface")
-
-    # Sidepanel events — capture shows these re-sent on exit tick
-    set_sidepanel_events(session, last_slot=40)
+    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
 
     # Combat tab CS2 scripts (capture tick 662)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)

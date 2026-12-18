@@ -40,7 +40,7 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        if group == interfaces.magic_spellbook or (group, child) == (593, 48):
+        if group == interfaces.magic_spellbook or (group, child) == components.combat_interface_switch_button:
             if slot != -1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
                 return False
             if bus.contains("spellbook_destination", uid):
@@ -52,6 +52,11 @@ class BrowserWidgetActions(InterfaceState):
             return False
         mask = self.events.get(group, {}).get((uid, slot))
         if not bus.contains("if_button", uid) and not (mask is not None and bus.contains("if_buttonx", uid)):
+            return False
+        if mask is None and (group, child) in (
+            components.sailing_sidepanel_switch_button,
+            components.sailing_sidepanel_facilities_content_clicklayer,
+        ):
             return False
         if mask is None and (group, child) == components.settings_close:
             return slot == -1 and op in (1, 2)

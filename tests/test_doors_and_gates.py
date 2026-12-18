@@ -13,9 +13,10 @@ from api.instances import instance_region
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
 from api.parsers.multiloc_builder import build_multiloc_table
+from api.player_output.interfaces import InterfaceState
 from api.script import script_dsl
 from api.stats.stats import STAT_CRAFTING, init_stats
-from content.skills.construction.construction import House
+from content.skills.construction.construction import House, IF_LOADING
 from content.generic.locs.al_kharid_gate import CLOSED as AL_KHARID
 from content.generic.locs.door_data import DOOR_DATA, DOOR_NAMES
 from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, VARROCK_OPEN
@@ -253,6 +254,7 @@ class DoorAndGateTests(MapTestCase):
         portal = Loc(15482, 2542, 3097, 0, 10, 2)
         self.place_cached(portal)
         player = self.player(2543, 3096)
+        player.ui = InterfaceState(self.bus)
         player.packet_writer = Mock()
         player.writer = Mock()
         player.stats = init_stats()
@@ -262,11 +264,13 @@ class DoorAndGateTests(MapTestCase):
         for clicked in (portal.id, 30172):
             with self.subTest(clicked=clicked):
                 self.click(player, portal, visible_id=clicked)
+                self.assertTrue(player.ui.contains_overlay(IF_LOADING))
                 self.assertEqual(regions.region_count, 1)
                 x, z, level = player.poh_active.portal_tile
                 self.assertEqual(self.world.live_loc_is(x, z, level, 4525), (10, 1))
                 self.click(player, Loc(4525, x, z, level, 10, 1))
                 self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
+                self.assertFalse(player.ui.contains_overlay(IF_LOADING))
                 self.assertEqual(regions.region_count, 0)
                 self.assertIsNone(player.poh_active)
                 self.assertIsNone(self.world.live_loc_is(x, z, level, 4525)[0])

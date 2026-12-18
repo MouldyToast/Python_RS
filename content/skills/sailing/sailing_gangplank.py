@@ -1,36 +1,4 @@
-"""
-content/skills/sailing/sailing_gangplank.py — Board / Disembark handler.
-
-Data-driven refactor v1: boat type and dock location are resolved at
-board time from the boat profile, the physical dock and
-stashed on session. All downstream functions read from the structs
-instead of module-level constants — adding a new boat type or dock
-requires only a new struct instance.
-
-Implements the full boarding sequence captured from live OSRS. The server:
-  1. Fades to black
-  2. Sets ~22 sailing varbits
-  3. Teleports the player into the world entity sub-scene
-  4. Spawns the boat HP NPC
-  5. Places all deck locs via LOC_ADD_CHANGE_V3
-  6. Replaces the combat tab with the sailing sidepanel
-  7. Preloads sea creature animations
-  8. Sets camera zoom for sailing
-  9. On the NEXT tick: sets boat stats, plays sail-down anims, fades back
-
-Rendering is the world-entity path ONLY: WORLDENTITY_INFO_V7 (add, root
-context) + REBUILD_WORLDENTITY_V2 (entity context), with deck locs sent
-in the entity-context section of the embark tick. REBUILD_REGION_V2 is
-deliberately NOT sent — the build area processor skips players with
-session.worldentity_ride set, keeping the root build area at the dock
-(one boat, correct minimap). allocate_zoned still runs for server-side
-collision + interaction at the player's instance coords.
-
-Install: content/skills/sailing/sailing_gangplank.py
-"""
-
-from content.skills.sailing.sailing_panel import register as register_sailing_panel
-from content.skills.sailing.sailing_sidepanel import open_sidepanel
+from content.skills.sailing.sailing_sidepanel import open_sidepanel, register_sailing_panel
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
@@ -42,7 +10,7 @@ from api.script.script_dsl import (
 )
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
-    mes, run_client_script, _open_sub, SUB_OVERLAY,
+    mes, run_client_script, if_open_overlay, SUB_OVERLAY,
 )
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
@@ -137,17 +105,6 @@ from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps,
     _play_music, supplemental_defence_varps,
 )
-
-
-# ═══════════════════════════════════════════════════════════════════
-# SIDEPANEL — replace combat tab with sailing sidepanel
-# ═══════════════════════════════════════════════════════════════════
-
-# ═══════════════════════════════════════════════════════════════════
-# BOARDING — the main sequence (ticks 32–35)
-# ═══════════════════════════════════════════════════════════════════
-
-# Boat type key → type ID for VB_BOARDED_BOAT_TYPE
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
@@ -352,7 +309,8 @@ def _leave_guest(session):
     record = session.sailing_guest_boat
     detach_deck(session)
     _clear_boat_state(session)
-    _restore_shore_ui(session)
+    if getattr(session, "logged_in", True):
+        _restore_shore_ui(session)
     _sync_guest_count(record)
 
 
@@ -724,17 +682,6 @@ def _disembark(session, info, server):
 
 
 def _clear_boat_state(session):
-    """Aboard-state teardown shared by disembark and the teleport-off
-    guard. Logout does NOT call this — logout is a save-transform (the
-    persistence segment stores the aboard state; the region is freed
-    by the session_logout subscriber).
-
-    Varbit subset per disembark.txt tick 33: the real game LEAVES
-    name_2/3, preloaded_anims, move_mode, player_role and boat_hp
-    (19181) set — exactly the varbits the login-aboard sync restores.
-    FACILITY_LOCKEDIN is ours (not in the capture window — the player
-    wasn't navigating); cleared so a mid-Navigate exit drops the
-    wheel."""
     if getattr(session, "sailing_guest_boat", None) is not None:
         _leave_guest(session)
         return
@@ -793,11 +740,6 @@ def _clear_boat_state(session):
     _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, 0)
     _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, 0)
     _set_varbit(session, VB_SIDEPANEL_ACCELERATION, 0)
-    # VP 5117 (boat_type) is NOT invalidated here — the sidepanel is
-    # still open and its vartransmit hooks fire on every varp in this
-    # flush; script9026 derefs %sailing_sidepanel_boat_type without a
-    # null check.  _restore_shore_ui sets it to -1 AFTER the combat
-    # tab replaces the sidepanel (hooks dead → the -1 is inert).
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 0)
     _set_varp(session, VP_SIDEPANEL_STAB_DEF, 0)
     _set_varp(session, VP_SIDEPANEL_SLASH_DEF, 0)
@@ -806,45 +748,25 @@ def _clear_boat_state(session):
     _set_varp(session, VP_SIDEPANEL_HEAVY_RANGE, 0)
     _set_varp(session, VP_SIDEPANEL_STD_RANGE, 0)
     _set_varp(session, VP_SIDEPANEL_LIGHT_RANGE, 0)
-    _flush_varps(session)
+    if getattr(session, "logged_in", True):
+        _flush_varps(session)
+        session.player_info_state.set_sequence(-1)
+    else:
+        _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, -1)
 
-    # Helm pose clears with the exit (capture: the disembark teleport
-    # carries appearance + sequence=-1)
-    session.player_info_state.set_sequence(-1)
-
-    # Moored lifecycle (raft capture — the SL6a "revisit if evidence
-    # lands" note is resolved): the real game KEEPS the boat as a
-    # live moored WE after disembark; the previously ridden skiff
-    # (id=2, idx 3912) was alive before the raft board and deleted
-    # only when the raft spawned. Keep the record registered with no
-    # rider: this tick's count-trim (proven shape) drops it from the
-    # ex-rider's client, and their next scan re-adds it as an
-    # observed boat behind the fade. Other observers never see a del.
-    _we_ride = getattr(session, "worldentity_ride", None)
-    if _we_ride is not None:
-        _rec = get_live_boat(_we_ride[0])
-        if _rec is not None:
-            _return_guests(_rec, session.sailing_dock)
-            moor_boat(session, _rec)
-
-    # The tracker sees the missing sailing_boat and emits the captured
-    # count-trim. The registered moored deck keeps its allocated region.
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None and (record := get_live_boat(ride[0])) is not None:
+        _return_guests(record, session.sailing_dock)
+        moor_boat(session, record)
     detach_deck(session)
 
 
 def _restore_shore_ui(session):
-    """Combat tab back at side0, camera + hint + UI-cleanup script —
-    the shore UI block shared by disembark and the teleport-off guard
-    (disembark.txt tick 33 tail)."""
-    _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0, SUB_OVERLAY,
-              "combat_interface")
+    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_DEFAULT)
     _hint_arrow_reset(session)
     run_client_script(session, CS2_SCRIPT8778, "", 0, "", 1)
-    # Boat type invalidated only now — the combat tab open above
-    # unloaded the sidepanel, so no vartransmit hook can evaluate
-    # script9026 against a null dbrow (the disembark CS2 error burst:
-    # 9026 ← 9025 ← 8729 ← 8728 on the 5118/5119 teardown sends).
+    # CS2 9026 reads the boat row until combat replaces the panel.
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, -1)
     _flush_varps(session)
 
@@ -1315,13 +1237,6 @@ class SailingGangplankScript(PluginScript):
         from net.protocol import register_heading_handler
         from content.skills.sailing.sailing_boat import handle_set_heading
         register_heading_handler(server.packet_registry, handle_set_heading)
-
-        # Speed button — IF_BUTTON for sailing_sidepanel:
-        # facilities_content_clicklayer (937:25). sub=2 speed up,
-        # sub=1 speed down (capture: if_buttonx com=937:25).
-        from content.skills.sailing.sailing_helm import handle_speed_button
-        from api.script.script_dsl import on_if_button_id
-        on_if_button_id(bus, 937, 25, handle_speed_button)
 
         # Sail loc ops — click the sails to Set / Un-set
         # (osrs-dumps loc 29506: op2="Set", op5="Un-set")
