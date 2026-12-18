@@ -1,31 +1,12 @@
-"""
-content/interfaces/emotes.py — emote tab: click → PLAYER_INFO SEQUENCE anim.
-
-Phase 4 of the event-bus migration. Ported verbatim from
-tab_content._install_emotes(); emote_login (unlock varbits) moved
-from LOGIN_UI_ACTIONS → on_player_login.
-
-OpenRune equivalent: content/interfaces/emotes/ (EmotesScript +
-EmotesConfig).
-
-emote:contents (216:2) is an empty layer; emote_init (CS2 699) fills
-it with clickable rectangles at comsub 0..55 (enum_1000 slot ids).
-Server must IF_SETEVENTS the range (COMPONENT_EVENTS — sent at login)
-and answer clicks with a PLAYER_INFO SEQUENCE extended-info block.
-
-Seq names below are rsmod's refs verified against rev-239 seq.sym.
-(perform, loop) pairs; loop = op2 "Loop" where supported.
-"""
-
+from functools import partial
 import logging
 
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_player_login
+from api.script.script_dsl import on_if_open_id, on_overlay_button, on_player_login
 from api.player_output.interfaces import IfEvent
-from api.parsers.component_names import COMPONENT_EVENTS
 from api.parsers.sym_resolve import _load_seq_ids
 from api.config.refs import components
-from api.player_output.ui_api import mes
+from api.player_output.ui_api import if_set_events, mes
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -123,7 +104,10 @@ class EmotesPlugin(PluginScript):
                 continue
             anims[slot] = (pid, lid, names.get(slot, f"slot {slot}"))
 
-        def emote(session, op, sub=-1, **_):
+        def grant_emotes(session, send):
+            if_set_events(session, contents, 0, 55, IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3, send=send)
+
+        def emote(op, session, sub):
             entry = anims.get(sub)
             if entry is None:
                 name = names.get(sub, f"slot {sub}")
@@ -135,9 +119,8 @@ class EmotesPlugin(PluginScript):
             logger.info(f"[{session.username}] emote {name} → seq {seq}"
                         f"{' (loop)' if seq == loop_id else ''}")
 
-        on_if_button_id(bus, contents[0], contents[1], emote)
-        COMPONENT_EVENTS.setdefault(
-            contents, (0, 55, IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3))
+        on_if_open_id(bus, contents.iface, grant_emotes)
+        on_overlay_button(bus, contents, {op: partial(emote, op) for op in (1, 2, 3)}, dynamic=True)
 
         def emote_login(session, send, **_):
             for vb_name, value in _EMOTE_UNLOCK_VARBITS:

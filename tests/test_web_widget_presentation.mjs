@@ -9,10 +9,30 @@ import { InputManager } from "../web/game/InputManager.js";
 import { INVENTORY_GROUP_ID, MOUSEOVER_COMPONENT, OsrsClient } from "../web/game/OsrsClient.js";
 import { WidgetInputController } from "../web/game/widgets/WidgetInputController.js";
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
+import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
+import { Opcodes } from "../web/rs/cs2/Opcodes.js";
 import { registerWidgetOps } from "../web/rs/cs2/handlers/WidgetOps.js";
 import { widgetEntriesToSimple } from "../web/ui/menu/MenuBridge.js";
 import { deriveMenuEntriesForWidget } from "../web/widgets/menu/utils.js";
 import { minMenuSnapshot } from "../web/rs/cs2/minimenu.js";
+
+test("Summary XP keeps signed long totals and compares against the 24-skill cap", () => {
+    const vm = new Cs2Vm({ widgetManager: { ensureLayout() {} } });
+    const { LCONST, ICONST, INT_TO_LONG, LONG_ADD, LSTORE, LLOAD, TOSTRING_LONG, IF_LCMPGE, RETURN } = Opcodes;
+    const total = (base, xp) => {
+        vm.run({
+            id: 3310, localIntCount: 0, localObjCount: 0, localLongCount: 1,
+            instructions: [LCONST, ICONST, INT_TO_LONG, LONG_ADD, LSTORE, LLOAD, TOSTRING_LONG,
+                LLOAD, LCONST, IF_LCMPGE, ICONST, RETURN],
+            intOperands: [0, xp, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0],
+            longOperands: {0: base, 8: 4800000000n}, stringOperands: [],
+        });
+        return [vm.popString(), vm.intStackSize, vm.longStackSize];
+    };
+    assert.deepEqual(total(4600000000n, 200000000), ["4800000000", 0, 0]);
+    assert.deepEqual(total(4800000000n, -1), ["4799999999", 1, 0]);
+    assert.throws(() => total((1n << 63n) - 1n, 1), /RuntimeException/);
+});
 
 test("static and dynamic widget submenus keep sparse row numbers and clear with their actions", () => {
     const handlers = new Map();

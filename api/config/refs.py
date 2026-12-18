@@ -863,6 +863,12 @@ FRAME_TARGETS = {
         "overlay_hud":            33,
         "sidemodal":              79,
         "stone0":                 64,
+        "stone1":                 65,
+        "stone2":                 66,
+        "stone3":                 67,
+        "stone4":                 68,
+        "stone5":                 69,
+        "stone6":                 70,
         "side0":                  81,
         "side1":                  82,
         "side2":                  83,
@@ -899,6 +905,12 @@ FRAME_TARGETS = {
         "overlay_hud":             8,
         "sidemodal":              74,
         "stone0":                 59,
+        "stone1":                 60,
+        "stone2":                 61,
+        "stone3":                 62,
+        "stone4":                 63,
+        "stone5":                 64,
+        "stone6":                 65,
         "side0":                  76,
         "side1":                  77,
         "side2":                  78,
@@ -935,6 +947,12 @@ FRAME_TARGETS = {
         "overlay_hud":             8,
         "sidemodal":              71,
         "stone0":                 52,
+        "stone1":                 53,
+        "stone2":                 54,
+        "stone3":                 55,
+        "stone4":                 56,
+        "stone5":                 57,
+        "stone6":                 58,
         "side0":                  73,
         "side1":                  74,
         "side2":                  75,
@@ -1778,21 +1796,6 @@ class client_scripts:
 _EVENT_TABLE = {
     # music jukebox rows -- built by CS2 script9290 with cc_setop(1..5)
     components.music_jukebox: (0, 4095, (1, 2, 3, 4, 5)),
-    # settings dropdowns (was auto-detected from struct param_1077/1091)
-    components.settings_side_attack_priority_player_buttons: (1, 5, (1,)),
-    components.settings_side_attack_priority_npc_buttons: (1, 4, (1,)),
-    # settings sliders
-    components.settings_side_master_bobble_container: (0, 21, (1,)),
-    components.settings_side_music_bobble_container: (0, 21, (1,)),
-    components.settings_side_sound_bobble_container: (0, 21, (1,)),
-    components.settings_side_areasounds_bobble_container: (0, 21, (1,)),
-    components.settings_side_brightness_bobble_container: (0, 21, (1,)),
-    components.settings_side_display_dynamic_setting_1_buttons: (1, 3, (1,)),
-    components.settings_side_display_dynamic_setting_2_buttons: (1, 3, (1,)),
-
-    # questlist rows — quest entries need OP1..OP5 for click/rightclick
-    components.questlist_list: (0, 214, (1, 2, 3, 4, 5)),
-
     # chatbox achievement click — unlocked achievement notifications
     components.chatbox_chat_achievement_click: (0, 646, (1,)),
 
@@ -1806,12 +1809,6 @@ _EVENT_TABLE = {
 
 
 def build_component_events(extra=None):
-    """Return {(iface, child): (start, end, mask)} for IF_SETEVENTS_V2.
-
-    `extra` merges caller-supplied entries (inventory/worn slots, emote
-    grid, prayer filter menu) whose ranges depend on runtime inventory
-    sizes and so cannot be written down here.
-    """
     from api.player_output.interfaces import IfEvent
     out = {}
     for key, (start, end, ops) in _EVENT_TABLE.items():

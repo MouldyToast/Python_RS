@@ -143,14 +143,16 @@ class WelcomeLoginTests(unittest.TestCase):
                 finally:
                     await server.stop()
 
-    async def widget_point(self, page, group, child):
-        handle = await page.wait_for_function("""([group, child]) => {
+    async def widget_point(self, page, group, child, slot=None):
+        handle = await page.wait_for_function("""([group, child, slot]) => {
             const overlay = window.testWidgetsOverlay();
-            const rect = overlay?.hitRects.find(hit => hit.widget.uid === ((group << 16) | child));
+            const parent = overlay?.client.widgetManager.getWidgetByUid((group << 16) | child);
+            const widget = slot === null ? parent : parent?.children?.[slot];
+            const rect = overlay?.hitRects.find(hit => hit.widget === widget);
             if (!rect) return;
             const {left, top} = overlay.canvas.getBoundingClientRect();
             return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
-        }""", arg=[group, child])
+        }""", arg=[group, child, slot])
         return await handle.json_value()
 
     async def verify_logout(self, page, server, session, trace):
@@ -234,6 +236,15 @@ class WelcomeLoginTests(unittest.TestCase):
         for index, point in enumerate(points):
             await page.mouse.click(*point)
             await assert_selected(index)
+            if index == 2:
+                for control, group in (
+                    ((629, 18), 259), ((629, 2), 712), ((712, 3, 3), 399),
+                    ((629, 2), 712), ((712, 3, 4), 259), ((629, 10), 399),
+                ):
+                    await page.mouse.click(*await self.widget_point(page, *control))
+                    await page.wait_for_function("""group => window.testWidgetsOverlay().client.widgetManager
+                        .interfaceParents.get((629 << 16) | 43)?.group === group""", arg=group, timeout=10000)
+                    self.assertEqual(session.ui.get_overlay_target(group), 629 << 16 | 43)
         await page.mouse.click(*points[-1])
         await assert_selected(13)
         await page.keyboard.press("Escape")

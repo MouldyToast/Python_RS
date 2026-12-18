@@ -1,45 +1,30 @@
-"""
-content/skills/sailing/sailing_spyglass.py — Spyglass charting cutscene.
-
-Triggered by held_op1 on sailing_charting_spyglass (31803) while aboard
-the boat near a spyglass charting loc (59281).
-
-Camera shots and fade-out timing are resolved through the packed chart
-catalog with the supplemental captured views. The existing guarded action
-queue owns HUD, camera and completion restoration.
-"""
-
 from __future__ import annotations
 
-from net import interface_output
 import logging
 from dataclasses import dataclass
 from functools import partial
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
+from api.config.gameframe_loader import SIDE_SLOTS, TAB_OVERLAYS
 from api.config import refs
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
-    if_close_sub, if_open_overlay, if_set_events, if_set_hide, run_client_script, _open_sub, SUB_OVERLAY, mes,
+    if_close_sub, if_open_overlay, if_set_events, if_set_hide, run_client_script, mes, overlay_at,
 )
 from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps, _synth_sound
 from .sailing_sidepanel import deck_owner, open_sidepanel
 from .sailing_defs import IF_COMBAT_INTERFACE, SLOT_SIDE0, SLOT_STONE0, VB_SIDEPANEL_VISIBLE
-from net import effect_codecs as effects
+from net import effect_codecs as effects, interface_output
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,
+    _pkt, _set_varbit, _set_varp, _minimap_toggle,
 )
 
 logger = logging.getLogger("rsprox.sailing.spyglass")
 
-
-# ═══════════════════════════════════════════════════════════════════
-# CONSTANTS
-# ═══════════════════════════════════════════════════════════════════
 
 # Sequences
 SEQ_TELESCOPE         = 13301   # human_sailing_charting_telescope01
@@ -84,46 +69,23 @@ CS2_CC_DELETEALL       = refs.client_scripts.cc_deleteall
 COMP_HPBAR_HP         = refs.components.hpbar_hud_hp    # hpbar_hud:hp
 COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:container
 
-# Stat
-
-# ── Side tab slots on toplevel 161 ────────────────────────────────
-# These are the children of toplevel_osrs_stretch that host side tabs.
-SIDE_SLOTS = {
-    1:  77,   # side1  (stats)
-    2:  78,   # side2  (side_journal)
-    3:  79,   # side3  (inventory)
-    4:  80,   # side4  (wornitems)
-    5:  81,   # side5  (prayerbook)
-    6:  82,   # side6  (magic_spellbook)
-    7:  83,   # side7  (side_channels)
-    8:  84,   # side8  (account)
-    9:  85,   # side9  (friends)
-    10: 86,   # side10 (logout)
-    11: 87,   # side11 (settings_side)
-    12: 88,   # side12 (emote)
-    13: 89,   # side13 (music)
-}
-
-# Stone indices for if_setevents (disable tab buttons)
-# Stones 59–65 = side0–side6 in the stone strip
-STONE_SIDE0 = 59
-STONE_SIDE6 = 65
-
-# XP drops + orbs children
 COMP_XP_DROPS = refs.components.toplevel_osrs_stretch_xp_drops
-COMP_ORBS     = refs.components.toplevel_osrs_stretch_orbs
+CUTSCENE_TABS = (0, 1, 2, 3, 4, 5, 6, 11, 12)
+RESTRICTED_TABS = {
+    9: IfEvent.Op1 | IfEvent.Op2,
+    8: IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4,
+    13: IfEvent.Op1,
+}
+TAB_STONES = (
+    SLOT_STONE0,
+    refs.components.toplevel_osrs_stretch_stone1,
+    refs.components.toplevel_osrs_stretch_stone2,
+    refs.components.toplevel_osrs_stretch_stone3,
+    refs.components.toplevel_osrs_stretch_stone4,
+    refs.components.toplevel_osrs_stretch_stone5,
+    refs.components.toplevel_osrs_stretch_stone6,
+)
 
-
-def _flush(session):
-    _flush_varps(session)
-
-
-def _synth_sound(session, synth_id):
-    from api.player_output.output import _synth_sound as _ss
-    _ss(session, synth_id)
-
-
-# ── Camera packets ───────────────────────────────────────────────
 
 def _cam_moveto_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
@@ -155,104 +117,26 @@ def _cam_unlock(session, unlock=False):
          f"CAM_UNLOCK({unlock})")
 
 
-def _minimap_toggle(session, state):
-    """MINIMAP_TOGGLE (43, 1) — p1(state). 0=normal, 2=disabled."""
-    _pkt(session, *player_packets.minimap(state),
-         f"MINIMAP_TOGGLE({state})")
-
-
 def _hide_ops(session, hide=True):
     """Send HIDENPCOPS + HIDELOCOPS + HIDEOBJOPS."""
     for packet, payload, name in player_packets.operation_visibility(hide):
         _pkt(session, packet, payload, f"{name}({hide})")
 
 
-def _if_close(session, parent_child):
-    """Close a sub-interface at toplevel_child."""
-    _pkt(session, *interface_output.close_sub(161, parent_child),
-         f"IF_CLOSESUB(161:{parent_child})")
-
-
-def _if_open(session, sub_if, parent_child, sub_type=0):
-    """Open a sub-interface on toplevel slot.
-    sub_type: 0=normal, 1=overlay."""
-    _pkt(session, *encode_if_open_sub(sub_if, 161, parent_child, sub_type),
-         f"IF_OPENSUB({sub_if}→161:{parent_child})")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CUTSCENE TAB MANAGEMENT
-# ═══════════════════════════════════════════════════════════════════
-
-# Tabs to close during cutscene (side indices)
-_TABS_TO_CLOSE = [1, 2, 3, 4, 5, 6, 11, 12]
-
-# Tabs to keep open with restricted events
-_TABS_KEEP = {
-    # side_index: (interface_id, events_mask)
-    9:  (429, IfEvent.Op1 | IfEvent.Op2),         # friends
-    8:  (109, IfEvent.Op1 | IfEvent.Op2 |
-              IfEvent.Op3 | IfEvent.Op4),          # account
-    13: (239, IfEvent.Op1),                        # music
-}
-
-
 def _close_cutscene_tabs(session):
-    """Close tabs and disable stone events for cutscene mode.
-    Capture tick 4 (1986)."""
-
-    if_close_sub(session, SLOT_SIDE0)
-    for side_idx in _TABS_TO_CLOSE:
-        if side_idx == 5:
-            if_close_sub(session, refs.components.toplevel_osrs_stretch_side5)
-        else:
-            _if_close(session, SIDE_SLOTS[side_idx])
-
-    # Disable stone tab buttons (stones 59–65 = side0–side6)
-    if_set_events(session, SLOT_STONE0, -1, -1, 0)
-    for stone in range(STONE_SIDE0 + 1, STONE_SIDE6 + 1):
-        # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, *encode_if_set_events(161, stone, -1, -1, 0),
-             f"STONE_DISABLE({stone})")
-
-    # Restricted-event tabs: close + reopen with limited events
-    for side_idx, (sub_if, events) in _TABS_KEEP.items():
-        child = SIDE_SLOTS.get(side_idx)
-        if child is not None:
-            _if_open(session, sub_if, child)
-            _pkt(session, *encode_if_set_events(161, child, 0, 0, events),
-                 f"STONE_RESTRICT({side_idx})")
-
-    # Close XP drops
-    _if_close(session, COMP_XP_DROPS[1])
-
-    # CS2s
+    for index in CUTSCENE_TABS:
+        if_close_sub(session, SIDE_SLOTS[index])
+    for stone in TAB_STONES:
+        if_set_events(session, stone, -1, -1, 0)
+    for index, mask in RESTRICTED_TABS.items():
+        if_set_events(session, SIDE_SLOTS[index], 0, 0, mask)
+    if_close_sub(session, COMP_XP_DROPS)
     run_client_script(session, refs.client_scripts.music_now_playing_text)
     run_client_script(session, CS2_HIGHLIGHTING_OFF)
     run_client_script(session, CS2_SETTINGS_DRAW_DIST)
 
 
 def _reopen_all_tabs(session):
-    """Reopen all side tabs with full events after cutscene.
-    Mirrors the login gameframe setup from player_login_process.
-    Capture tick 27 (2009)."""
-
-    # Side tab interface IDs in order
-    _TAB_IFS = {
-        1:  320,   # stats
-        2:  629,   # side_journal
-        3:  149,   # inventory
-        4:  387,   # wornitems
-        5:  refs.interfaces.prayerbook,
-        6:  218,   # magic_spellbook
-        8:  109,   # account
-        9:  429,   # friends
-        10: 182,   # logout
-        11: 116,   # settings_side
-        12: 216,   # emote
-        13: 239,   # music
-    }
-
     owner = deck_owner(session)
     if owner is not None and session.varps.get_varbit(VB_SIDEPANEL_VISIBLE):
         open_sidepanel(session, owner)
@@ -260,45 +144,21 @@ def _reopen_all_tabs(session):
         if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
         if_set_events(session, SLOT_STONE0, -1, -1, IfEvent.Op1)
 
-    for side_idx, sub_if in _TAB_IFS.items():
-        if side_idx == 5:
-            if_open_overlay(session, sub_if, refs.components.toplevel_osrs_stretch_side5)
-        else:
-            _if_open(session, sub_if, SIDE_SLOTS[side_idx])
+    for group, index, _ in TAB_OVERLAYS:
+        if index != 0 and index in CUTSCENE_TABS:
+            if_open_overlay(session, group, SIDE_SLOTS[index])
+    for index in RESTRICTED_TABS:
+        if_set_events(session, SIDE_SLOTS[index], 0, 0, 0)
+    for index, stone in enumerate(TAB_STONES[1:], 1):
+        mask = IfEvent.Op1 | IfEvent.Op2 if index in (5, 6) else IfEvent.Op1
+        if_set_events(session, stone, -1, -1, mask)
+    if session.varps.get_varbit(refs.varbits.xpdrops_enabled):
+        if_open_overlay(session, refs.interfaces.xp_drops, COMP_XP_DROPS)
 
-    # Reopen XP drops + orbs
-    _if_open(session, 122, COMP_XP_DROPS[1])
-    if_open_overlay(session, refs.interfaces.orbs, COMP_ORBS)
-
-    # Inventory events: the login process uses a gameframe_loader
-    # call that sets full events. Replicate the exact mask from
-    # player_login_process.py's _set_varps_and_tabs rather than
-    # constructing it manually here.
-    try:
-        # Trigger a tab-events refresh through the normal login path
-        # by calling the same if_set_events for inventory that login does.
-        if_set_events(session, refs.components.inventory_items, 0, 27,
-                      IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 |
-                      IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10 |
-                      IfEvent.DragTarget | IfEvent.Depth2 |
-                      IfEvent.Target | IfEvent.TgtObj |
-                      IfEvent.TgtNpc | IfEvent.TgtLoc |
-                      IfEvent.TgtPlayer | IfEvent.TgtInv |
-                      IfEvent.TgtCom)
-    except Exception:
-        pass  # worst case: inventory works but drag/drop may need a relog
-
-    # CS2s
     run_client_script(session, CS2_SETTINGS_DRAW_DIST)
     run_client_script(session, CS2_HIGHLIGHTING_ON)
-
-    # Minimap toggle back to normal
     _minimap_toggle(session, 0)
 
-
-# ═══════════════════════════════════════════════════════════════════
-# HELM RELEASE FOR CHARTING (shared with oddity locs)
-# ═══════════════════════════════════════════════════════════════════
 
 def release_helm_for_charting(session):
     """Charting releases the helm and marks the player busy on the same tick."""
@@ -306,10 +166,6 @@ def release_helm_for_charting(session):
 
     _stop_navigating(session, {}, charting=True)
 
-
-# ═══════════════════════════════════════════════════════════════════
-# SPYGLASS PROXIMITY CHECK
-# ═══════════════════════════════════════════════════════════════════
 
 def _find_nearby_spyglass_task(session, tables: ChartingTables):
     """Find an uncompleted spyglass task within interaction range of
@@ -330,10 +186,6 @@ def _find_nearby_spyglass_task(session, tables: ChartingTables):
     if chart is not None:
         return chart.unique_id, chart
     return None, None
-
-# ═══════════════════════════════════════════════════════════════════
-# SPYGLASS CUTSCENE — TICK SEQUENCE
-# ═══════════════════════════════════════════════════════════════════
 
 SPYGLASS_TOLERANCE = 20
 _OVERRIDE_BITS = (VB_FOV_CLAMP, VB_CUTSCENE_STATUS, VB_MINIMAP_STATE,
@@ -368,24 +220,29 @@ class SpyglassSequence:
             _set_varp(session, key, value)
 
 
+def _leave_cutscene(session, sequence, *, saving=False):
+    sequence.restore_overrides(session)
+    sequence.entered = False
+    if saving:
+        return
+    _flush_varps(session)
+    _hide_ops(session, False)
+    _cam_unlock(session, False)
+    _cam_reset(session)
+    _reopen_all_tabs(session)
+
+
 def _finish_spyglass(session, sequence, *, saving=False):
     if getattr(session, "_spyglass_sequence", None) is not sequence:
         return
     session._spyglass_sequence = None
     if sequence.entered:
-        sequence.restore_overrides(session)
-        sequence.entered = False
-        if not saving:
-            _flush(session)
-            _hide_ops(session, False)
-            _cam_unlock(session, False)
-            _cam_reset(session)
-            _reopen_all_tabs(session)
+        _leave_cutscene(session, sequence, saving=saving)
     _set_varbit(session, VB_BUSY, 0)
     if not saving:
-        _flush(session)
-        if sequence.faded:
-            _if_close(session, COMP_OVERLAY_ATMO[1])
+        _flush_varps(session)
+        if sequence.faded and overlay_at(session, COMP_OVERLAY_ATMO) in (IF_FADE_OVERLAY, IF_SPYGLASS_BORDER):
+            if_close_sub(session, COMP_OVERLAY_ATMO)
 
 
 def cancel_spyglass_for_save(session):
@@ -400,6 +257,9 @@ def _queue_spyglass(session, ticks, callback):
 
     def advance(s):
         if getattr(s, "_spyglass_sequence", None) is not sequence:
+            return
+        if not getattr(s, "logged_in", True):
+            _finish_spyglass(s, sequence, saving=True)
             return
         if not sequence.matches(s):
             _finish_spyglass(s, sequence)
@@ -459,7 +319,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, *, tables: ChartingTabl
     else:
         # Even if not navigating, set busy
         _set_varbit(session, VB_BUSY, 1)
-        _flush(session)
+        _flush_varps(session)
         _synth_sound(session, 10793)
 
     logger.info(f"[{session.username}] Spyglass: task {task_id}")
@@ -482,9 +342,7 @@ def _spyglass_tick2(session):
          "FADE_TEXT_CLEAR")
 
     # Open fade overlay on atmosphere slot
-    _open_sub(session, IF_FADE_OVERLAY,
-              COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],
-              SUB_OVERLAY, "fade_to_black")
+    if_open_overlay(session, IF_FADE_OVERLAY, COMP_OVERLAY_ATMO)
 
     # Fade: transparent → opaque (alpha 255→0 in OSRS convention)
     run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 50)
@@ -510,12 +368,12 @@ def _spyglass_tick4(session):
     _set_varbit(session, VB_GRAVESTONE_HIDE, 1)
     _set_varbit(session, VB_DRAW_DIST_OVERRIDE, 1)
     _set_varbit(session, VB_ROOFTOP_OVERRIDE, 1)
-    _flush(session)
+    _flush_varps(session)
 
     # Area sounds override (these are varps, not varbits)
     _set_varp(session, VP_OPT_AREASOUNDS_OVERRIDE, 100)
     _set_varp(session, VP_AREASOUNDS_OVERRIDE, 1)
-    _flush(session)
+    _flush_varps(session)
 
     # Hide entity ops
     _hide_ops(session, True)
@@ -549,9 +407,7 @@ def _queue_next_view_event(session):
         sequence.view_tick = next_tick
         _shoot_view(s, next_tick)
         if next_tick == 2:
-            _open_sub(s, IF_SPYGLASS_BORDER,
-                      COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],
-                      SUB_OVERLAY, "spyglass_border")
+            if_open_overlay(s, IF_SPYGLASS_BORDER, COMP_OVERLAY_ATMO)
             run_client_script(s, CS2_FADE_COMPONENT, 0, 255, 50,
                               (COMP_SPYGLASS_FADE[0] << 16 | COMP_SPYGLASS_FADE[1]))
         if next_tick == sequence.view.fade_out:
@@ -565,28 +421,10 @@ def _queue_next_view_event(session):
 
 
 def _restore_spyglass(session):
-    """Restore varbits, tabs and camera three ticks after the view fades."""
-    sequence = session._spyglass_sequence
-    sequence.restore_overrides(session)
-    _flush(session)
-
-    # Unhide entity ops
-    _hide_ops(session, False)
-
-    # Camera restore
-    _cam_unlock(session, False)
-    _cam_reset(session)
-
-    # Reopen all tabs
-    _reopen_all_tabs(session)
-    sequence.entered = False
-
-    # Fade from black
+    _leave_cutscene(session, session._spyglass_sequence)
     _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR_EXIT")
-    _open_sub(session, IF_FADE_OVERLAY,
-              COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],
-              SUB_OVERLAY, "fade_from_black")
+    if_open_overlay(session, IF_FADE_OVERLAY, COMP_OVERLAY_ATMO)
     # Fade: opaque → transparent
     run_client_script(session, CS2_FADE_OVERLAY, 0, 0, 0, 255, 50)
 
@@ -628,18 +466,14 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, *, spyglass: int, *
     from api.player_output.dialogs import item_statement
 
     _set_varbit(session, VB_BUSY, 1)
-    _flush(session)
+    _flush_varps(session)
 
     def finish():
         _set_varbit(session, VB_BUSY, 0)
-        _flush(session)
+        _flush_varps(session)
 
     item_statement(session, spyglass, _SPYGLASS_DESC, finish, announce=False)
 
-
-# ═══════════════════════════════════════════════════════════════════
-# REGISTRATION
-# ═══════════════════════════════════════════════════════════════════
 
 def register_spyglass(bus, server):
     """Wire spyglass handlers onto the event bus.

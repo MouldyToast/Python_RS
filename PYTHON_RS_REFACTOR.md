@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with nested journal tabs.**
+**Improve the shared gameplay API and engine first. Start with XP orb and setup ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,24 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Nested journal tabs
+## Active batch · XP orb and setup ownership
 
-**First change** · Add a BankPacketTestCase for
-[journal_tab](content/interfaces/journal_tab.py). Mount 629 at 161:78,
-run journal login and click IF_BUTTONX 629:18 op 1 sub -1. Login tracks
-Quests (399) at 629:43. The click changes varbit 8168 to 2 and sends
-IF_OPENSUB for Tasks (259), but the server loses the nested mount.
-After _close_cutscene_tabs the server still tracks 629 and accepts
-629:10, changing the page back to Quests during the cutscene.
+**First change** · Add stale-click cases using BankPacketTestCase and
+[XpOrbPlugin](content/interfaces/xp_orb.py). Bind the UI bus, set root
+161 and mount 895 at 161:33 without orbs (160). IF_BUTTONX 160:6 op 1
+sub -1 still changes varbit 4702 from 0 to 1 and opens XP drops (122)
+at 161:9. With settings (134) as the main modal, stale Cancel on
+137:45 op 1 closes settings. Both inputs should leave state unchanged.
 
-1. Compare the pin's JournalTabScript, openJournalTab and switchJournalTab
-   with login, welcome replay, page switches and revision 243 listeners.
-   Use the shared overlay open event and button validation. Keep the
-   active nested page in UI state and preserve varp, mount and client
-   script order for Summary (712), Quests and Tasks. Verify browser actions
-   on 161 and native frame moves. Reject stale, invalid and logged-out input.
-2. Check the remaining raw tab swaps in
-   [sailing_spyglass](content/skills/sailing/sailing_spyglass.py).
-   Side1–4, 6, 11 and 12 still close directly on 161. Reuse the gameframe
-   table and translated overlay operations. Verify nested cleanup, inventory
-   grants, restricted tabs and stone events on entry, completion, cancellation
-   and disconnect. Preserve the current combat or sailing tab and prayer
-   grants. Saving during a cutscene must not send restoration packets.
+1. Trace XpDropsToggleScript and GameframeScript.moveXpDrops against
+   revision 243 orbs.if3 and xpdrops_setup.if3. Use shared overlay and
+   modal button validation. Preserve toggle, op 2 Setup and Cancel/Save
+   (137:45/46). Reject invalid and stale operations after replacement,
+   close and disconnect.
+2. Verify hidden and visible XP drops after saved varps load, welcome
+   replay, spyglass restoration and native frame changes. Check the
+   browser relay and click through root 161 in Chromium. Then inspect
+   run orb and world map registrations for the same ownership gaps.
 
 **Browser frame limitation** · The browser currently renders gameplay
 root 161. IF_MOVESUB is absent from net/browser_server.py's relay map,
@@ -165,7 +160,8 @@ separate and preserve the server's completed-quest defaults.
   Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
   cards but no matching reset. Keep the grant with boss content. When
   available, claim before splash and bypass resistance and immunity once.
-- **Other open issues** include cave 3650's entry warning and Skills script 5035's unsupported opcode 4044.
+- **Other open issues** include cave 3650's entry warning and the missing
+  playtime source for Account Summary (currently zero).
 
 ## Delivery and handover
 

@@ -7,6 +7,7 @@ import { registerClientOps } from "./ClientOps.js";
 import { registerConfigOps } from "./ConfigOps.js";
 import { registerCoreOps } from "./CoreOps.js";
 import { registerDbOps } from "./DbOps.js";
+import { registerLongOps } from "./LongOps.js";
 import { registerMathOps } from "./MathOps.js";
 import { registerStringOps } from "./StringOps.js";
 import { registerVarOps } from "./VarOps.js";
@@ -18,6 +19,7 @@ export function createOpcodeHandlers() {
     registerCoreOps(handlers);
     registerVarOps(handlers);
     registerMathOps(handlers);
+    registerLongOps(handlers);
     registerStringOps(handlers);
     registerConfigOps(handlers);
     registerDbOps(handlers);

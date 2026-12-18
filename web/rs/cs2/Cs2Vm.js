@@ -65,6 +65,15 @@ export class Cs2Vm {
         return this.intStack.slice(this.intStackSize, end);
     }
 
+    pushLong(value) {
+        this.longStack[this.longStackSize++] = BigInt.asIntN(64, value);
+    }
+
+    popLong() {
+        if (this.longStackSize <= 0) throw new RangeError("CS2 long stack underflow");
+        return this.longStack[--this.longStackSize];
+    }
+
     popString() {
         if (this.stringStackSize <= 0) throw new RangeError("CS2 object stack underflow");
         return this.stringStack[--this.stringStackSize];
@@ -178,10 +187,15 @@ export class Cs2Vm {
                         array[index] = value;
                         break;
                     }
-                    case Opcodes.LCONST: this.longStack[this.longStackSize++] = running.longOperands[pc]; break;
-                    case Opcodes.POP_LONG: this.longStackSize--; break;
-                    case Opcodes.LLOAD: this.longStack[this.longStackSize++] = localLongs[operand]; break;
-                    case Opcodes.LSTORE: localLongs[operand] = this.longStack[--this.longStackSize]; break;
+                    case Opcodes.LCONST: this.pushLong(running.longOperands[pc]); break;
+                    case Opcodes.POP_LONG: this.popLong(); break;
+                    case Opcodes.LLOAD: this.pushLong(localLongs[operand]); break;
+                    case Opcodes.LSTORE: localLongs[operand] = this.popLong(); break;
+                    case Opcodes.IF_LCMPGE: {
+                        const right = this.popLong();
+                        if (this.popLong() >= right) current.pc += operand;
+                        break;
+                    }
                     case Opcodes.SWITCH: {
                         const key = this.popInt();
                         current.pc += running.switches?.[operand]?.get(key) ?? 0;

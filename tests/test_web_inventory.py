@@ -9,9 +9,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
-from api.combat.combat_weapon.combat_equipment import inventory_events_mask
 from api.combat.combat_commons.types import CombatState
-from api.inv_plugin.held_op_script import HeldOpScript
+from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output.interfaces import IfEvent, InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
@@ -344,7 +343,7 @@ class InventoryTests(TestCase):
                 }""", {
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
                     "inventory": packet("if_open_sub", interface_codecs.open_sub(149, 161, 79, 1)),
-                    "flags": packet("if_set_events_v2", interface_codecs.set_events(149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
+                    "flags": packet("if_set_events_v2", interface_codecs.set_events(149, 0, start=0, end=27, mask=INVENTORY_EVENTS)),
                     "shiftOn": packet("varp_large", enabled.to_bytes()),
                     "shiftOff": packet("varp_large", disabled.to_bytes()),
                     "full": full,

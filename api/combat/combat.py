@@ -15,7 +15,6 @@ from api.combat.combat_weapon.combat_equipment import (
     EquipmentDefs, EQUIPMENT_STATS_ENUM_ID,
     EQUIPMENT_STATS_SLOT_COMPONENTS_FALLBACK,
     WORN_ENUM_ID, WORN_SLOT_COMPONENTS_FALLBACK,
-    inventory_events_mask,
 )
 from api.npc.combat_npc_defs import NpcCombatDefs, SeqDurations
 from api.inv_plugin.combat_equipment_ops import EquipCtx
@@ -170,25 +169,6 @@ class CombatSystem:
         return out
 
     def _install_data(self):
-        """COMPONENT_EVENTS + shared combat data builds ONLY. All
-        click/op handler registrations moved to
-        the API inventory and PvN combat plugins, which read self.equip_ctx,
-        self.inv_comp, self.worn_slot_comps and self.npc_combat at startup."""
-        from api.parsers.component_names import COMPONENT_EVENTS
-        from api.player_output.interfaces import IfEvent
-
-        # inventory:items (149:0) — dynamic cc children need server
-        # IF_SETEVENTS for subs 0..27 (rsmod InvOpenScript, exact mask).
-        # IF_SETEVENTS data is orthogonal to click dispatch — it stays.
-        inv_comp = components.inventory_items
-        self.inv_comp = inv_comp        # read by HeldOpScript
-        COMPONENT_EVENTS[inv_comp] = (
-            0, 27, inventory_events_mask(IfEvent))
-
-        # Build the EquipCtx shared by all equipment-ops handlers.
-        # The namedtuple stays: it is the first-positional-arg
-        # convention of every combat_equipment_ops function.
-        # HeldOpScript and WornOpScript capture it at startup.
         self.equip_ctx = EquipCtx(
             equipment=self.equipment,
             server=self.server,
@@ -220,10 +200,6 @@ class CombatSystem:
         self.autocast_slot_to_child = self._autocast_slot_to_child
         logger.info(f"Autocast: mapped {len(self._autocast_slot_to_child)}"
                     f" spell slots → component children")
-
-        logger.info(f"combat: data installed (inv={inv_comp}, "
-                    f"{len(self.worn_slot_comps)} worn slots — click "
-                    f"handlers live in the API plugins)")
 
     def init_session(self, session):
         session.stats = init_stats()

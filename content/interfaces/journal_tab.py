@@ -1,97 +1,64 @@
-"""
-content/interfaces/journal_tab.py — journal tab Summary/Quests/Tasks switching.
+from functools import partial
 
-Phase 4 of the event-bus migration. Ported verbatim from
-tab_content._install_journal(); journal_login moved from
-LOGIN_UI_ACTIONS → on_player_login.
-
-OpenRune equivalent: content/interfaces/journal-tab/
-(JournalTabScript + PlayerExtensions).
-
-The side2 tab slot holds side_journal (629), a header-tab shell. The
-actual pages are nested subs opened into side_journal:tab_container
-(629:43):  Summary → account_summary_sidepanel (712)
-           Quests  → questlist (399)
-           Tasks   → area_task (259)
-varbit 8168 side_journal_tab tracks the active page (0/1/2).
-Summary needs CS2 3970 (time played) + 3954 (combat level) after open.
-"""
-
-import logging
-
-from net.protocol import encode_if_open_sub
-from api.config import refs
+from api.combat.combat_formulas.combat_formulas import combat_level
+from api.config.refs import client_scripts, components, interfaces, varbits
+from api.player_output.interfaces import IfEvent, pack_combined
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import if_close_sub, if_open_overlay, if_set_events, overlay_at, run_client_script
+from api.script.script_dsl import on_if_open_id, on_overlay_button
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_player_login
-from api.player_output.ui_api import _send_now, _open_sub, _close_sub, \
-    SUB_OVERLAY
-from api.config.refs import components, interfaces, varbits as refs_varbits
-from api.player_output.ui_api import run_client_script
 
-logger = logging.getLogger("rsprox.tabs")
 
-CS2_SUMMARY_TIME_PLAYED = refs.client_scripts.summary_sidepanel_age_transmit
-CS2_SUMMARY_COMBAT_LVL = refs.client_scripts.summary_sidepanel_combat_level_transmit
-CS2_PLAYER_MEMBER = refs.client_scripts.playermember
-IFACE_SUMMARY = interfaces.account_summary
-IFACE_QUESTLIST = interfaces.questlist
-IFACE_AREA_TASK = interfaces.area_task
+SUMMARY, QUESTS, TASKS = range(3)
+PAGES = (interfaces.account_summary, interfaces.questlist, interfaces.area_task)
+CONTAINER = components.side_journal_tab_container
+SUMMARY_ROWS = components.account_summary_sidepanel_summary_click_layer
+
+
+def _show_page(session, *, page=None, send=None, **_):
+    if not session.ui.contains_overlay(interfaces.side_journal):
+        return
+    selected = session.varps.get_varbit(varbits.side_journal_tab)
+    if page is None:
+        page = selected if selected < len(PAGES) else QUESTS
+    current = overlay_at(session, CONTAINER)
+    if current == PAGES[page] and selected == page:
+        return
+    if current is not None:
+        if_close_sub(session, CONTAINER)
+    if selected != page:
+        session.varps.set_varbit(varbits.side_journal_tab, page)
+        _flush_varps(session)
+    if_open_overlay(session, PAGES[page], CONTAINER, send=send)
+
+
+def _open_summary(session, send):
+    contents = pack_combined(*components.account_summary_sidepanel_summary_contents)
+    rows = pack_combined(*SUMMARY_ROWS)
+    run_client_script(session, client_scripts.summary_sidepanel_age_transmit, contents, rows, 0)
+    run_client_script(session, client_scripts.summary_sidepanel_combat_level_transmit,
+                      contents, rows, combat_level(session.stats))
+    if_set_events(session, SUMMARY_ROWS, 3, 4, IfEvent.Op1, send=send)
+
+
+def _open_quests(session, send):
+    if send is None:
+        run_client_script(session, client_scripts.playermember, 1)
+    ops = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
+    if_set_events(session, components.questlist_list, 0, 214, ops, send=send)
+
+
+def _select_summary_row(session, row):
+    _show_page(session, page=QUESTS if row == 3 else TASKS)
 
 
 class JournalTabPlugin(PluginScript):
     def startup(self, bus, server):
-        loader = getattr(server, "dumps_loader", None)
-        tab_container = components.side_journal_tab_container
-        vb_tab = refs_varbits.side_journal_tab
-        summary_contents = components.account_summary_sidepanel_summary_contents
-        summary_click = components.account_summary_sidepanel_summary_click_layer
-
-        def _packed(comp):
-            return (comp[0] << 16) | comp[1]
-
-        def open_page(session, page):
-            # page: 0=Summary, 1=Quests, 2=Tasks — rsmod SideJournalTab
-            _close_sub(session, tab_container[0], tab_container[1],
-                       "journal page")
-            session.varps.set_varbit(vb_tab, page)
-            # flush the varbit before the open so the shell's header
-            # CS2 highlights the right tab when the page loads
-            for prot, payload, desc in session.varps.flush_changed():
-                _send_now(session, prot, payload, desc)
-            iface = (IFACE_SUMMARY, IFACE_QUESTLIST,
-                     IFACE_AREA_TASK)[page]
-            _open_sub(session, iface, tab_container[0],
-                      tab_container[1], SUB_OVERLAY,
-                      f"journal page {page}")
-            if page == 0 and summary_contents and summary_click:
-                # rsmod updateSummaryTimePlayed / updateSummaryCombatLevel
-                run_client_script(session, CS2_SUMMARY_TIME_PLAYED,
-                                  _packed(summary_contents),
-                                  _packed(summary_click), 0)  # 0 min
-                run_client_script(session, CS2_SUMMARY_COMBAT_LVL,
-                                  _packed(summary_contents),
-                                  _packed(summary_click), 3)  # cb 3
-            elif page == 1:
-                # rsmod prepareQuestTab → ClientScripts.playerMember
-                run_client_script(session, CS2_PLAYER_MEMBER, 1)
-            logger.info(f"[{session.username}] journal page → {page}")
-
-        for comp, page in ((components.side_journal_summary_list, 0),
-                           (components.side_journal_quest_list, 1),
-                           (components.side_journal_task_list, 2)):
-            def h(session, op, sub=-1, _p=page, **_):
-                open_page(session, _p)
-            h.__name__ = f"journal_page_{page}"
-            on_if_button_id(bus, *comp, h)
-
-        def journal_login(session, send, **_):
-            # Default page: Quests (1). Opened as a nested sub inside
-            # the side_journal shell that the gameframe put in the
-            # side2 slot.
-            session.varps.set_varbit(vb_tab, 1)
-            session.ui.open_overlay(IFACE_QUESTLIST, *tab_container)
-            send(*encode_if_open_sub(IFACE_QUESTLIST, tab_container[0], tab_container[1], SUB_OVERLAY),
-                 f"IF_OPENSUB({IFACE_QUESTLIST}→629:"
-                 f"{tab_container[1]} questlist)")
-
-        on_player_login(bus, journal_login)
+        bus.subscribe_unbound("session_engine_login", _show_page)
+        on_if_open_id(bus, interfaces.side_journal, _show_page)
+        on_if_open_id(bus, interfaces.account_summary, _open_summary)
+        on_if_open_id(bus, interfaces.questlist, _open_quests)
+        on_overlay_button(bus, components.side_journal_summary_list, partial(_show_page, page=SUMMARY))
+        on_overlay_button(bus, components.side_journal_quest_list, partial(_show_page, page=QUESTS))
+        on_overlay_button(bus, components.side_journal_task_list, partial(_show_page, page=TASKS))
+        on_overlay_button(bus, SUMMARY_ROWS, _select_summary_row, dynamic=True)

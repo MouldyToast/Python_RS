@@ -7,14 +7,6 @@ state machine (a port of the Zenyte skill archive's FarmingSpot /
 FarmingProduct.transform / action classes, retargeted onto rsprox-py's
 mechanisms).
 
-REQUIRES oploct_dispatcher_patch_v1 (OPLOCT wiring). Without it,
-clicking patches still works (rake/harvest/cure/clear/inspect), but
-using an item on a patch — planting, watering, composting — never
-reaches the server: the client sends OPLOCT (62), which the dispatcher
-currently drops. The inventory's IF_SETEVENTS mask already includes
-TgtLoc (combat_equipment.inventory_events_mask), so no login change is
-needed.
-
 HOW FARMING FITS THE SKILL FRAMEWORK
     Patches are per-player varbit multilocs. The dispatcher already
     resolves a patch click to the variant the player currently sees

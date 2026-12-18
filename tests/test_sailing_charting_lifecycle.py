@@ -42,14 +42,15 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
         self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
-        for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "if_set_hide",
+        for name in ("_pkt", "if_open_overlay", "_flush_varps", "_synth_sound", "if_set_hide",
                      "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
                      "_cam_shake_reset", "_cam_reset", "_cam_unlock",
                      "_close_cutscene_tabs", "_minimap_toggle", "mes"):
             self.stack.enter_context(patch.object(spy, name))
         self.restore_tabs = self.stack.enter_context(patch.object(spy, "_reopen_all_tabs"))
         self.hide = self.stack.enter_context(patch.object(spy, "_hide_ops"))
-        self.close = self.stack.enter_context(patch.object(spy, "_if_close"))
+        self.stack.enter_context(patch.object(spy, "overlay_at", return_value=spy.IF_FADE_OVERLAY))
+        self.close = self.stack.enter_context(patch.object(spy, "if_close_sub"))
 
     def chart_start(self):
         chart._start_chart_completion(self.session, 10, 100, 200, self.tables)
@@ -183,6 +184,16 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.session._spyglass_sequence)
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
         self.restore_tabs.assert_not_called()
+
+    def test_logout_before_next_shot_does_not_restore_overlays(self):
+        self.enter_cutscene()
+        self.session.logged_in = False
+        self.advance()
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_not_called()
+        self.close.assert_not_called()
+        self.complete.assert_not_called()
 
     def test_spyglass_save_restores_cutscene_flags_without_packets(self):
         self.enter_cutscene()

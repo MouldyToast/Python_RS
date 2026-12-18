@@ -12,7 +12,7 @@ from api.player_output.ui_api import (
 )
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_modal_button, on_overlay_button, on_player_login
+from api.script.script_dsl import on_if_button_id, on_if_close_id, on_if_open_id, on_modal_button, on_overlay_button, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
 run_logger = logging.getLogger("rsprox.settings")
@@ -495,6 +495,16 @@ class SettingsPlugin(PluginScript):
              varps.option_areasounds, varbits.option_areasounds_saved,
              "option_areasounds"),
         ]
+
+        def grant_settings(session, send):
+            for bobble, *_ in audio:
+                if_set_events(session, bobble, 0, 21, IfEvent.Op1, send=send)
+            if_set_events(session, components.settings_side_brightness_bobble_container, 0, 21, IfEvent.Op1, send=send)
+            if_set_events(session, components.settings_side_attack_priority_player_buttons, 1, 5, IfEvent.Op1, send=send)
+            if_set_events(session, components.settings_side_attack_priority_npc_buttons, 1, 4, IfEvent.Op1, send=send)
+            if_set_events(session, components.settings_side_display_dynamic_setting_1_buttons, 1, 3, IfEvent.Op1, send=send)
+
+        on_if_open_id(bus, interfaces.settings_side, grant_settings)
         for bobble, icon, varp, saved, varp_name in audio:
 
             def slider(session, op, sub=-1, _varp=varp, _saved=saved,

@@ -99,10 +99,11 @@ def translate_target(session, dest_if, dest_child):
 def if_move_gameframe(session, dest):
     source = current_toplevel(session)
     _send_now(session, *interface_output.open_top(dest), f"IF_OPENTOP({dest})")
-    for _, child, name in session._gameframe.overlays:
-        src = _child_on_frame(source, child)
-        dst = _child_on_frame(dest, child)
-        if src is None or dst is None:
+    for name, src in FRAME_TARGETS[source].items():
+        if pack_combined(source, src) not in session.ui.overlays:
+            continue
+        dst = FRAME_TARGETS[dest].get(name)
+        if dst is None:
             logger.warning("No frame target for %s moving %s to %s", name, source, dest)
             continue
         session.ui.move_overlay(source, src, dest, dst)

@@ -57,7 +57,6 @@ __all__ = [
     "WORN_SLOT_COMPONENTS_FALLBACK",
     "WeaponFx",
     "worn_bonuses",
-    "inventory_events_mask",
     "magic_damage_bonus_base",
     "offensive_magic_bonus",
     "offensive_magic_bonus_raw",
@@ -217,15 +216,6 @@ CATEGORY_STANCES = {
 # inventory items is SHIFTED relative to the item's iop index.
 BUTTON_OP_TO_HELD_OP = {2: 1, 3: 2, 4: 3, 6: 4, 7: 5}
 BUTTON_OP_EXAMINE = 10
-
-# rsmod InvOpenScript.onInvOpen — the exact IF_SETEVENTS event set for
-# inventory:items (149:0) subs 0..27.
-def inventory_events_mask(IfEvent):
-    return (IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op6
-            | IfEvent.Op7 | IfEvent.Op10
-            | IfEvent.TgtObj | IfEvent.TgtNpc | IfEvent.TgtLoc
-            | IfEvent.TgtPlayer | IfEvent.TgtInv | IfEvent.TgtCom
-            | IfEvent.Depth1 | IfEvent.DragTarget | IfEvent.Target)
 
 # wornitems (387) wearpos -> component child, from cache enum 2775:
 WORN_SLOT_COMPONENTS_FALLBACK = {

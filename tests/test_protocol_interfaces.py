@@ -1,4 +1,5 @@
 """Synthetic 243 fixtures from RsProt e780c51 IfOpenSub/IfSetEventsV2 encoders."""
+from collections import deque
 from pathlib import Path
 import json
 import subprocess
@@ -6,7 +7,21 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.account.character.character_applier import CharacterApplier
+from api.combat.combat_commons.types import CombatState
+from api.config.gameframe_loader import GameframeLoader
+from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output import ui_api
+from api.stats.stats import init_stats
+from content.interfaces.emotes import EmotesPlugin
+from content.interfaces.gameframe import move_gameframe
+from content.interfaces.settings_plugin import SettingsPlugin
+from content.interfaces.journal_tab import JournalTabPlugin
+from content.interfaces.prayer_plugin import PrayerTabScript
+from content.interfaces.spellbook_filter import SpellbookFilterPlugin
+from content.skills.sailing import sailing_spyglass as spy
+from engine.process.player_logout_process import PlayerLogoutProcess
+from tests.bank_fixture import BankPacketTestCase
 from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
@@ -25,6 +40,147 @@ OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
 MUSIC = bytes.fromhex("00 00 00 00 00 80 0b 00 ef 00 ff 0f 1f 00 00 00")
+
+
+class JournalPackets(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        player = self.player
+        player.logged_in = True
+        player.ui.bus = self.bus
+        player.ui.set_top_level(161)
+        player.hp = 10
+        player.combat = CombatState()
+        self.server.combat_system = SimpleNamespace(equipment=Mock())
+        self.server.dumps_loader = self.loader
+        SettingsPlugin().startup(self.bus, self.server)
+        EmotesPlugin().startup(self.bus, self.server)
+        HeldOpScript().startup(self.bus, self.server)
+        PrayerTabScript().startup(self.bus, self.server)
+        SpellbookFilterPlugin().startup(self.bus, self.server)
+        player._gameframe = GameframeLoader()
+        player.packet_writer.byte_offset = 0
+        player.stats = init_stats()
+        JournalTabPlugin().startup(self.bus, self.server)
+        send_login_packets(player, self.bus)
+        self.assertEqual(player.ui.get_overlay_target(629), 161 << 16 | 78)
+        self.assertEqual(player.ui.get_overlay_target(399), 629 << 16 | 43)
+        self.output.clear()
+
+    def test_tasks_replace_nested_quests(self):
+        self.button((629, 18), 1)
+        self.assertEqual(self.player.varps.get_varbit(8168), 2)
+        self.assertEqual(self.player.ui.get_overlay_target(259), 629 << 16 | 43)
+        self.assertFalse(self.player.ui.contains_overlay(399))
+
+    def test_summary_scripts_navigation_and_stale_input(self):
+        self.button((629, 2), 1)
+        self.assertEqual([prot for prot, _ in self.output], [
+            ServerProt.IF_CLOSESUB, ServerProt.VARP_SMALL, ServerProt.IF_OPENSUB,
+            ServerProt.RUNCLIENTSCRIPT, ServerProt.RUNCLIENTSCRIPT, ServerProt.IF_SETEVENTS_V2,
+        ])
+        self.assertEqual(self.player.ui.get_overlay_target(712), 629 << 16 | 43)
+        self.output.clear()
+        for child, op, slot in ((2, 2, -1), (10, 1, 0), (18, 3, -1)):
+            with self.subTest(child=child):
+                self.button((629, child), op, slot)
+                self.assertFalse(self.output)
+        self.button((712, 3), 1, 5)
+        self.assertFalse(self.output)
+        self.button((712, 3), 1, 4)
+        self.button((712, 3), 1, 3)
+        self.assertTrue(self.player.ui.contains_overlay(259))
+        self.assertNotIn(712, self.player.ui.events)
+        self.button((629, 2), 1)
+        self.button((712, 3), 1, 3)
+        self.assertTrue(self.player.ui.has_event(399, 7, 214, IfEvent.Op5))
+
+    def test_welcome_replays_current_page_and_logout_invalidates_it(self):
+        player = self.player
+        self.button((629, 18), 1)
+        player.ui.set_top_level(welcome_screen.ROOT)
+        player.browser_welcome_root = 161
+        self.output.clear()
+        self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+        opens = [payload for prot, payload in self.output if prot == ServerProt.IF_OPENSUB]
+        self.assertLess(opens.index(interface_codecs.open_sub(629, 161, 78, 1)),
+                        opens.index(interface_codecs.open_sub(259, 629, 43, 1)))
+        self.assertNotIn(interface_codecs.open_sub(399, 629, 43, 1), opens)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(player)
+        self.button((629, 10), 1)
+        self.assertFalse(player.ui.overlays)
+        self.assertEqual(player.varps.get_varbit(8168), 2)
+
+    def test_saved_page_reconciles_after_login_template(self):
+        for page, group in ((2, 259), (0, 712), (1, 399), (15, 399)):
+            with self.subTest(page=page):
+                CharacterApplier().apply_varps(self.player, {"varps": {1141: (page << 4) | 3}})
+                self.bus.publish_unbound("session_engine_login", session=self.player, players={})
+                self.assertEqual(self.player.ui.get_overlay_target(group), 629 << 16 | 43)
+                self.assertEqual(self.player.varps.get_varp(1141), ((page if page < 3 else 1) << 4) | 3)
+
+    def test_cutscene_abort_restores_summary_without_clobbering_another_overlay(self):
+        player = self.player
+        self.button((629, 2), 1)
+        sequence = player._spyglass_sequence = spy.SpyglassSequence(
+            None, 1, None, None, None, {}, {}, faded=True, entered=True)
+        ui_api.if_open_overlay(player, spy.IF_SPYGLASS_BORDER, spy.COMP_OVERLAY_ATMO)
+        spy._close_cutscene_tabs(player)
+        move_gameframe(player, 548)
+        self.assertEqual(player.ui.get_overlay_target(spy.IF_SPYGLASS_BORDER), 548 << 16 | 27)
+        ui_api.if_open_overlay(player, 481, spy.COMP_OVERLAY_ATMO)
+        spy._finish_spyglass(player, sequence)
+        self.assertTrue(player.ui.contains_overlay(481))
+        self.assertFalse(player.ui.contains_overlay(122))
+        self.assertTrue(player.ui.has_event(712, 3, 4, IfEvent.Op1))
+        self.assertEqual(player.ui.get_overlay_target(629), 548 << 16 | 83)
+
+    def test_spyglass_revokes_input_and_restores_the_active_page_and_grants(self):
+        player = self.player
+        player.varps.set_varbit(4702, 1)
+        self.button((629, 18), 1)
+        self.backpack[0] = (995, 1)
+        for frame, side2, stone in ((548, 83, 64), (164, 75, 52), (161, 78, 59)):
+            with self.subTest(frame=frame):
+                move_gameframe(player, frame)
+                self.assertEqual(player.ui.get_overlay_target(629), frame << 16 | side2)
+                self.assertTrue(player.ui.contains_overlay(259))
+                self.output.clear()
+                spy._close_cutscene_tabs(player)
+                for group in (593, 320, 629, 259, 149, 387, 541, 218, 116, 216, 122):
+                    self.assertFalse(player.ui.contains_overlay(group))
+                    self.assertNotIn(group, player.ui.events)
+                for index, ops in ((8, 15), (9, 3), (13, 1)):
+                    self.assertIn(interface_codecs.set_events(frame, side2 + index - 2, 0, 0, ops << 32),
+                                  [data for _, data in self.output])
+                for group in (109, 429, 239):
+                    self.assertTrue(player.ui.contains_overlay(group))
+                for child in range(stone, stone + 7):
+                    self.assertIn(interface_codecs.set_events(frame, child, -1, -1, 0),
+                                  [data for _, data in self.output])
+                packets = [client_encoders.if_buttonx(629 << 16 | 10, 1),
+                           client_encoders.if_buttond(149 << 16, 0, 1, 995, 6512)]
+                player.incoming_packets = deque((op, data) for (op, _), data in packets)
+                self.inputs.process(player)
+                self.assertEqual(player.varps.get_varbit(8168), 2)
+                self.assertEqual(self.backpack[0], (995, 1))
+                self.output.clear()
+                spy._reopen_all_tabs(player)
+                self.assertEqual(player.ui.get_overlay_target(259), 629 << 16 | 43)
+                self.assertTrue(player.ui.contains_overlay(122))
+                self.assertTrue(player.ui.has_event(116, 40, 3, IfEvent.Op1))
+                self.assertTrue(player.ui.has_event(216, 2, 55, IfEvent.Op3))
+                self.assertTrue(player.ui.has_event(541, 42, 4, IfEvent.Op1))
+                self.assertTrue(player.ui.has_event(218, 206, 6, IfEvent.Op1))
+                self.assertEqual(len(player.ui.events[149]), 28)
+                self.assertEqual(set(player.ui.events[149].values()), {INVENTORY_EVENTS})
+                for index in (8, 9, 13):
+                    self.assertIn(interface_codecs.set_events(frame, side2 + index - 2, 0, 0, 0),
+                                  [data for _, data in self.output])
+                for index in range(7):
+                    mask = IfEvent.Op1 | IfEvent.Op2 if index in (5, 6) else IfEvent.Op1
+                    self.assertIn(interface_codecs.set_events(frame, stone + index, -1, -1, mask),
+                                  [data for _, data in self.output])
 
 
 class InterfacePackets(unittest.IsolatedAsyncioTestCase):

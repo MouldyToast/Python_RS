@@ -229,6 +229,7 @@ class CaptainsLogTests(BankPacketTestCase):
         self.player.cur_x = self.player.cur_z = 3200
         self.player.cur_level = 0
         self.player.current_toplevel = 548
+        self.player.ui.open_overlay(149, 548, 84)
         self.player.ui.open_overlay(160, 548, 25)
         worldmap.WorldMapPlugin().startup(self.bus, self.server)
         self.button((149, 0), 4, 0, 31986)

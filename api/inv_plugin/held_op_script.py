@@ -1,8 +1,21 @@
+from api.config.refs import components
 from api.inv_plugin.combat_equipment_ops import inventory_blocked
-from api.player_output.ui_api import clear_interaction, if_close, mes
-from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id
+from api.player_output.interfaces import IfEvent
+from api.player_output.ui_api import clear_interaction, if_close, if_set_events, mes
+from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id, on_if_open_id
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import _get_inv, inv_send
+
+
+INVENTORY_EVENTS = (
+    IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op6 | IfEvent.Op7 | IfEvent.Op10
+    | IfEvent.TgtObj | IfEvent.TgtNpc | IfEvent.TgtLoc | IfEvent.TgtPlayer | IfEvent.TgtInv
+    | IfEvent.TgtCom | IfEvent.Depth1 | IfEvent.DragTarget | IfEvent.Target
+)
+
+
+def _grant_inventory(session, send):
+    if_set_events(session, components.inventory_items, 0, len(_get_inv(session)) - 1, INVENTORY_EVENTS, send=send)
 
 
 class HeldOpScript(PluginScript):
@@ -11,13 +24,14 @@ class HeldOpScript(PluginScript):
 
         self.bus = bus
         combat = server.combat_system
-        interface, child = combat.inv_comp
+        interface, child = components.inventory_items
         packed = (interface << 16) | child
 
         def click(**event):
             handle_inventory_click(combat.equip_ctx, **event)
             return True
 
+        on_if_open_id(bus, interface, _grant_inventory)
         on_if_buttonx_id(bus, interface, child, click)
         bus.subscribe("if_subop", packed, click)
         on_if_drag_id(bus, packed, packed, self.drag)

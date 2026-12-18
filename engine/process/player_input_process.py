@@ -7,10 +7,12 @@ from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
+from api.config.gameframe_loader import TAB_OVERLAYS
 from api.player_output.output import _flush_varps
 from engine.events.event_bus import EventBus
 logger = logging.getLogger("rsprox.input")
 
+TAB_GROUPS = frozenset(group for group, _, _ in TAB_OVERLAYS)
 MAX_PACKETS_PER_CYCLE = 100
 MAX_PENDING_PACKETS = 1024
 
@@ -152,6 +154,13 @@ class PlayerInputProcess:
             handler(session, payload, self._players_dict)
 
     def _handle_interface_input(self, session, name, info):
+        ui = getattr(session, "ui", None)
+        if isinstance(info, dict) and ui is not None:
+            for key in ("interface_id", "sel_interface", "tgt_interface"):
+                group = info.get(key)
+                if group in TAB_GROUPS and ui.top_level != -1 and not ui.contains_overlay(group):
+                    return
+
         if name == "IF_BUTTON":
             component = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(f"[{session.username}] IF_BUTTON: {component}")

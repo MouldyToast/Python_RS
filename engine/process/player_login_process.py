@@ -12,7 +12,7 @@ from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
-from api.config.refs import varps as _v
+from api.config.refs import varbits, varps as _v
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.ui_api import if_open_overlay
@@ -102,6 +102,7 @@ def send_login_packets(session, bus=None, *, write=None):
     pv = session.varps
     pv.reset()
     pv.set_varp(_v.date_minutes, epoch_minute())
+    pv.set_varbit(varbits.side_journal_tab, 1)
     pv.set_varbit(4609, 1)  # side_transparency — dark opaque side panel
     pv.set_varbit(4608, 1)  # chatbox_transparency — dark opaque chatbox
     pv.set_varbit(8119, 1)  # has_displayname — unlocks chat, friends, ignore
@@ -178,11 +179,6 @@ def send_login_packets(session, bus=None, *, write=None):
     for packet, payload, description in gameframe_flag_packets():
         _send(packet, payload, description)
 
-    # 4d. player_login event — combat tab title texts + special
-    #     energy, journal nested questlist sub (629:43), emote unlock
-    #     varbits, audio volume defaults. Subscribers registered by
-    #     the content plugins via on_player_login; any varps/varbits
-    #     the handlers set are flushed right after.
     if bus is not None:
         bus.publish_unbound("player_login", session=session, send=_send)
     for prot, payload, desc in pv.flush_changed():

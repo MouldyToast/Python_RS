@@ -155,6 +155,7 @@ ASSETS = {
     "/rs/cs2/handlers/ClientOps.js": ("rs/cs2/handlers/ClientOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ConfigOps.js": ("rs/cs2/handlers/ConfigOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/CoreOps.js": ("rs/cs2/handlers/CoreOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/LongOps.js": ("rs/cs2/handlers/LongOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/MathOps.js": ("rs/cs2/handlers/MathOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/StringOps.js": ("rs/cs2/handlers/StringOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/VarOps.js": ("rs/cs2/handlers/VarOps.js", "text/javascript; charset=utf-8"),
