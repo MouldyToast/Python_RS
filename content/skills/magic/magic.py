@@ -16,7 +16,7 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
-from api.player_output.dialogs import register_pausebutton_handler, skill_menu
+from api.player_output.dialogs import register_pausebutton_handler, SkillOption, skill_menu
 from api.player_output.output import (
     _play_player_anim, _send_inv, _send_map_anim, _send_player_spotanim,
     _send_proj_anim, _synth_sound,
@@ -82,6 +82,14 @@ _INV_ITEMS_COMPONENT = "inventory:items"
 def start_spell_timer(session, varbit_id, deadline):
     session.varps.set_varbit(varbit_id, 1)
     session.combat.spell_cooldowns[varbit_id] = deadline
+
+
+@dataclasses.dataclass(frozen=True)
+class _BoltEnchantment:
+    bolt_id: int
+    product_id: int
+    xp_tenths: int
+    spell: MagicSpell
 
 
 @dataclasses.dataclass(frozen=True)
@@ -335,30 +343,35 @@ class MagicPlugin(PluginScript):
         bolt_btn = self._resolve(registry, by_sym, "50_slayer_dart")
         if bolt_btn is not None:
             entries = []
-            for be in standard_defs.BOLT_ENCHANTS:
-                b, p = by_sym.get(be.bolt_sym), by_sym.get(be.product_sym)
+            for enchantment in standard_defs.BOLT_ENCHANTS:
+                bolt, product = by_sym.get(enchantment.bolt_sym), by_sym.get(enchantment.product_sym)
                 runes = []
-                rmiss = False
-                for rsym, rcount in be.runes:
-                    r = by_sym.get(rsym)
-                    if r is None:
-                        rmiss = True
+                missing_rune = False
+                for rune_name, amount in enchantment.runes:
+                    rune = by_sym.get(rune_name)
+                    if rune is None:
+                        missing_rune = True
                         break
                     runes.append(
-                        MagicSpell.ObjRequirement(r.id, rcount, None))
-                if b is None or p is None or rmiss:
+                        MagicSpell.ObjRequirement(rune.id, amount, None))
+                if bolt is None or product is None or missing_rune:
                     logger.warning(f"magic: bolt sym miss "
-                                   f"{be.bolt_sym}")
+                                   f"{enchantment.bolt_sym}")
                     continue
                 # Synthetic spell: MagicRuneManager does level/rune
                 # validation + consumption + failure messages.
-                synth = MagicSpell(
-                    obj=p.id, name=f"Enchant ({be.bolt_sym})",
+                spell = MagicSpell(
+                    obj=product.id, name=f"Enchant ({enchantment.bolt_sym})",
                     component=0, spellbook=Spellbook.Standard,
                     type=MagicSpellType.Utility, max_hit=0,
-                    level_req=be.level, cast_xp=0.0,
+                    level_req=enchantment.level, cast_xp=0.0,
                     obj_reqs=tuple(runes))
-                entries.append((b.id, p.id, be.xp_tenths, synth))
+                entries.append(_BoltEnchantment(
+                    bolt_id=bolt.id,
+                    product_id=product.id,
+                    xp_tenths=enchantment.xp_tenths,
+                    spell=spell,
+                ))
 
             def bolt_handler(session, op=1, entries=entries, **_):
                 self._op_bolt_menu(session, entries, op)
@@ -744,49 +757,53 @@ class MagicPlugin(PluginScript):
         mes(session, f"You convert {len(slots)} x bones to {noun}.")
         st.action_delay = tick + standard_defs.BONES_DELAY
 
-
     def _op_bolt_menu(self, session, entries, op):
         if op != 1:
             return
         if session.combat.action_delay > self.server.tick:
             return
         inv = _get_inv(session)
-        avail = [e for e in entries if inv_has(inv, e[0])]
-        if not avail:
+        available = [recipe for recipe in entries if inv_has(inv, recipe.bolt_id)]
+        if not available:
             mes(session, standard_defs.BOLT_NO_BOLTS_MSG)
             return
         session.interaction = None
         cancel(session)
-        skill_menu(session, standard_defs.BOLT_MENU_TITLE, standard_defs.MODE_ENCHANT,
-                   [(entry[1], self._obj_name(entry[1]), entry) for entry in avail],
-                   self._start_bolts)
+        skill_menu(
+            session,
+            title=standard_defs.BOLT_MENU_TITLE,
+            mode=standard_defs.MODE_ENCHANT,
+            options=[
+                SkillOption(item_id=recipe.product_id, label=self._obj_name(recipe.product_id), recipe=recipe)
+                for recipe in available
+            ],
+            on_select=self._start_bolts,
+        )
 
-    def _start_bolts(self, session, entry, qty):
-        bolt_id, product_id, xp_tenths, synth = entry
-        production_task.start(session, "magic_task", count=qty,
-            step=lambda player: self._bolt_step(player, bolt_id, product_id, xp_tenths, synth),
+    def _start_bolts(self, session, recipe, quantity):
+        production_task.start(session, "magic_task", count=quantity,
+            step=lambda player: self._bolt_step(player, recipe),
             anim=standard_defs.BOLT_ANIM, gfx=standard_defs.BOLT_GFX,
             cycle=standard_defs.BOLT_CYCLE,
-            guard=lambda player: inv_has(_get_inv(player), bolt_id))
+            guard=lambda player: inv_has(_get_inv(player), recipe.bolt_id))
 
-    def _bolt_step(self, session, bolt_id, product_id, xp_tenths,
-                   synth):
+    def _bolt_step(self, session, recipe):
         inv = _get_inv(session)
         amount = min(standard_defs.BOLT_SET_SIZE,
-                     inv_count(inv, bolt_id))
+                     inv_count(inv, recipe.bolt_id))
         if amount <= 0:
             return False
-        if not inv_has_space(inv, self.server, product_id, amount):
+        if not inv_has_space(inv, self.server, recipe.product_id, amount):
             mes(session, "You need some more free inventory space "
                          "to do this.")
             return False
         # Rune manager: level check, rune consumption, failure msgs.
-        if self.runes.attempt_cast(session, synth).is_failure:
+        if self.runes.attempt_cast(session, recipe.spell).is_failure:
             return False
-        inv_remove(inv, bolt_id, amount)
-        inv_add(inv, self.server, product_id, amount)
+        inv_remove(inv, recipe.bolt_id, amount)
+        inv_add(inv, self.server, recipe.product_id, amount)
         _send_inv(session, INV_INVENTORY, inv)
-        _add_xp(session, STAT_MAGIC, xp_tenths * amount * 10)
+        _add_xp(session, STAT_MAGIC, recipe.xp_tenths * amount * 10)
         mes(session, standard_defs.BOLT_MSG)
         return True
 
@@ -975,12 +992,16 @@ class MagicPlugin(PluginScript):
         if not inv_has(_get_inv(session), self._stafforb_id):
             mes(session, standard_defs.ORB_NO_ORB_MSG)
             return
-        skill_menu(session, standard_defs.ORB_MENU_TITLE, standard_defs.MODE_CHARGE,
-                   [(product_id, self._obj_name(product_id), (spell, product_id, orb.gfx))],
-                   self._start_orbs)
+        skill_menu(
+            session,
+            title=standard_defs.ORB_MENU_TITLE,
+            mode=standard_defs.MODE_CHARGE,
+            options=[SkillOption(item_id=product_id, label=self._obj_name(product_id), recipe=orb)],
+            on_select=lambda player, recipe, quantity: self._start_orbs(
+                player, spell, product_id, recipe.gfx, quantity),
+        )
 
-    def _start_orbs(self, session, entry, qty):
-        spell, product_id, gfx = entry
+    def _start_orbs(self, session, spell, product_id, gfx, qty):
         production_task.start(session, "magic_task", count=qty,
             step=lambda player: self._orb_step(player, spell, product_id),
             anim=standard_defs.ORB_ANIM, gfx=gfx, cycle=standard_defs.ORB_CYCLE,

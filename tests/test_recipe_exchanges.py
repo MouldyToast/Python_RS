@@ -176,12 +176,12 @@ class RecipeTests(BankTestCase):
         plugin = MilkChurningPlugin()
         plugin.startup(self.bus, self.server)
         self.backpack[:2] = [(6697, 1), (1927, 1)]
-        plugin._begin(self.player, 3, 1)
+        plugin._begin_churning(self.player, 3, 1)
         self.ticks(1)
         self.backpack[0] = None
         self.ticks(7)
         self.assertEqual(self.backpack[:2], [None, (1927, 1)])
-        plugin._begin(self.player, 1, 1)
+        plugin._begin_churning(self.player, 1, 1)
         self.ticks(8)
         self.assertEqual(self.backpack[:2], [(2130, 1), (1925, 1)])
 
@@ -190,7 +190,7 @@ class RecipeTests(BankTestCase):
 
         plugin = GnomeCocktailPlugin()
         plugin.startup(self.bus, self.server)
-        drink = next(rt for rt in plugin._cocktails if rt.cocktail.garnish_at_pour)
+        drink = next(drink for drink in plugin._cocktails if drink.cocktail.garnish_at_pour)
         items = [(obj, 1) for obj, qty in drink.ingredient_ids for _ in range(qty)]
         self.backpack[:len(items) + 1] = [(plugin._shaker_id, 1), *items]
         self.bus.publish("held_op1", plugin._shaker_id, session=self.player)
@@ -268,10 +268,10 @@ class RecipeTests(BankTestCase):
             (crafting._pottery_fire_step, craft.POTTERY_FIRES[0], [(1787, 1)], 1931),
             (crafting._spin_step, craft.SPIN_ITEMS[0], [(1737, 1)], 1759),
             (crafting._weave_step, craft.WEAVE_ITEMS[0], [(5933, 1)] * 6, 5376),
-            (crafting._lshield_step, craft.LEATHER_SHIELDS[0],
+            (crafting._leather_shield_step, craft.LEATHER_SHIELDS[0],
              [(2347, 1), (22251, 1), (1743, 1), (1743, 1), (4819, 15)], 22269),
             (herblore._clean_step, herbs.CLEANING_HERBS[0], [(199, 1)], 249),
-            (herblore._unf_step, herbs.UNF_POTIONS[0], [(249, 1), (227, 1)], 91),
+            (herblore._unfinished_potion_step, herbs.UNF_POTIONS[0], [(249, 1), (227, 1)], 91),
             (herblore._complex_step, herbs.COMPLEX_POTIONS[0],
              [(269, 1), (2436, 1), (2440, 1), (2442, 1)], 12695),
         ):
@@ -335,7 +335,7 @@ class RecipeTests(BankTestCase):
         churn = MilkChurningPlugin()
         churn.startup(self.bus, self.server)
         self.backpack[:2] = [(6697, 1), (2130, 1)]
-        churn._begin(self.player, 3, 2)
+        churn._begin_churning(self.player, 3, 2)
         self.ticks(8)
         self.assertEqual(self.backpack[:2], [(1985, 1), (2130, 1)])
         self.ticks(17)
@@ -353,7 +353,7 @@ class RecipeTests(BankTestCase):
             with self.subTest(reason=reason):
                 self.backpack.clear()
                 self.backpack[5] = (1927, 1)
-                churn._begin(self.player, 1, 1)
+                churn._begin_churning(self.player, 1, 1)
                 self.ticks(7)
                 if reason == "move":
                     self.player.cur_x += 1
@@ -614,7 +614,7 @@ class RecipeTests(BankTestCase):
 
         callback = Mock()
         self.wine_menu()
-        recipe = self.player.pending_skill_menu[0][0]
+        recipe = self.player.pending_skill_menu.options[0].recipe
         count_dialog(self.player, "How many?", callback)
         self.reply(1)
         self.ticks(2)
@@ -648,3 +648,36 @@ class RecipeTests(BankTestCase):
                 self.reply(1, slot=slot)
                 self.ticks(ticks)
                 self.assertEqual(inv_count(self.backpack, product), 1)
+
+    def test_super_combat_menu_rechecks_all_four_ingredients_on_repeat(self):
+        from content.skills.herblore.herblore import HerblorePlugin
+
+        plugin = HerblorePlugin()
+        plugin.startup(self.bus, self.server)
+        self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
+        self.backpack[:8] = [(269, 1), (2436, 1), (2440, 1), (2442, 1)] * 2
+        self.use(269, 2436)
+        self.reply(2)
+        self.assertEqual(inv_count(self.backpack, 12695), 1)
+        self.backpack[7] = None
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 12695), 1)
+        self.assertEqual(inv_count(self.backpack, 269), 1)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_unfinished_potion_menu_requires_level_and_uses_selected_quantity(self):
+        from content.skills.herblore.herblore import HerblorePlugin
+
+        herbs = HerblorePlugin()
+        herbs.startup(self.bus, self.server)
+        self.backpack[:4] = [(249, 1), (227, 1)] * 2
+        self.player.stats[herbs.STAT] = [1, 0]
+        self.use(249, 227)
+        self.assertIsNone(getattr(self.player, "pending_skill_menu", None))
+        self.assertEqual(inv_count(self.backpack, 249), 2)
+        self.player.stats[herbs.STAT] = [3, xp_for_level(3) * 100]
+        self.use(227, 249)
+        self.reply(1)
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 91), 1)
+        self.assertEqual(inv_count(self.backpack, 249), 1)

@@ -49,6 +49,9 @@ ignores it. Test product selection and Make-X after closure as well.
    problem. Review direct pending_count_input writers in bank slot locks
    and Sailing task boards against count_dialog and confirm_overlay.
    Keep the separate interface 270 pause-button path covered by recipe tests.
+   Review the resulting calls in the jewellery and anvil scripts. A reader
+   should be able to identify the product, quantity and action from the
+   names at the call site without tracing tuple positions or abbreviations.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.

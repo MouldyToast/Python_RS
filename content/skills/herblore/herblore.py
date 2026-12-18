@@ -3,7 +3,7 @@ __all__ = ["HerblorePlugin"]
 import logging
 import random
 
-from api.player_output.dialogs import skill_menu
+from api.player_output.dialogs import SkillOption, skill_menu
 from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.output import _flush_varps, _play_player_anim
@@ -74,58 +74,36 @@ class HerblorePlugin(PluginScript):
                              lambda session=None, _r=recipe, **kw:
                              self._start_grind(session, _r, use_knife=True))
 
-        # ── Phase 2: Unfinished potions ───────────────────────────
-        # on_op_held_u(bus, herb_id, base_id, handler)
-        # Register one held_u per (herb, base) pair. The dispatcher
-        # tries both orientations, so one registration suffices.
-        # Collect all unique (herb, base) pairs.
-        _unf_pairs = set()
-        for unf in UNF_POTIONS:
-            pair = (unf.herb, unf.base)
-            if pair not in _unf_pairs:
-                _unf_pairs.add(pair)
-                on_op_held_u(bus, unf.herb, unf.base,
-                             lambda session=None, _b=unf.base, **kw:
-                             self._start_unf(session, _b))
+        unfinished_pairs = set()
+        for potion in UNF_POTIONS:
+            pair = (potion.herb, potion.base)
+            if pair not in unfinished_pairs:
+                unfinished_pairs.add(pair)
+                on_op_held_u(bus, potion.herb, potion.base,
+                             lambda session, base_id=potion.base, **_:
+                             self._choose_unfinished_potion(session, base_id))
 
-        # ── Herblore cape perk: grimy herb + vial → auto-clean ─
-        # Registers (grimy_id, vial_water) for all 14 standard herbs
-        # that have an unf potion. Cape check happens in handler.
         for herb in CLEANING_HERBS:
-            clean_id = herb.clean
-            if clean_id in UNF_BY_HERB:
+            if herb.clean in UNF_BY_HERB:
                 on_op_held_u(bus, herb.grimy, VIAL_WATER_ID,
-                             lambda session=None, _g=herb.grimy,
-                                    _c=clean_id, **kw:
-                             self._cape_unf(session, _g, _c))
+                             lambda session, herb=herb, **_:
+                             self._cape_unfinished_potion(session, herb.grimy, herb.clean))
 
-        # ── Phase 3: Finished potions ──────────────────────────────
-        # Register held_u for every unique (unf, secondary) pair.
-        # Same pattern as cooking_combo: one registration per
-        # unordered pair, the dispatcher tries both orientations.
-        _fin_pairs = set()
-        for fp in FINISHED_POTIONS:
-            pair = frozenset((fp.unf, fp.secondary))
-            if pair not in _fin_pairs:
-                _fin_pairs.add(pair)
-                ids = tuple(pair)
-                a, b = (ids[0], ids[1]) if len(ids) > 1 else (ids[0], ids[0])
-                on_op_held_u(bus, a, b,
-                             lambda session=None, **kw:
-                             self._start_finished(session))
+        registered_pairs = set()
+        for potion in FINISHED_POTIONS:
+            pair = frozenset((potion.unf, potion.secondary))
+            if pair not in registered_pairs:
+                registered_pairs.add(pair)
+                on_op_held_u(bus, potion.unf, potion.secondary, self._choose_finished_potion)
 
-        # ── Phase 4A: Complex potions (multi-input) ──────────────
-        _complex_pairs = set()
-        for cp in COMPLEX_POTIONS:
-            for a, b in cp.trigger_pairs:
-                pair = frozenset((a, b))
-                if pair not in _complex_pairs and pair not in _fin_pairs:
-                    _complex_pairs.add(pair)
-                    on_op_held_u(bus, a, b,
-                                 lambda session=None, _cp=cp, **kw:
-                                 self._start_complex(session, _cp))
+        for potion in COMPLEX_POTIONS:
+            for first, second in potion.trigger_pairs:
+                pair = frozenset((first, second))
+                if pair not in registered_pairs:
+                    registered_pairs.add(pair)
+                    on_op_held_u(bus, first, second,
+                                 lambda session, potion=potion, **_: self._start_complex(session, potion))
 
-        # ── Phase 4B: Herb tar ─────────────────────────────────
         for tar in HERB_TARS:
             on_op_held_u(bus, tar.herb, SWAMP_TAR_ID,
                          lambda session=None, _t=tar, **kw:
@@ -145,7 +123,7 @@ class HerblorePlugin(PluginScript):
 
         logger.info(f"HerblorePlugin: {len(CLEANING_HERBS)} herbs, "
                     f"{len(GRINDING_RECIPES)} grind recipes, "
-                    f"{len(UNF_POTIONS)} unf potions, "
+                    f"{len(UNF_POTIONS)} unfinished potions, "
                     f"{len(FINISHED_POTIONS)} finished potions, "
                     f"{len(COMPLEX_POTIONS)} complex, "
                     f"{len(HERB_TARS)} tars, "
@@ -166,9 +144,9 @@ class HerblorePlugin(PluginScript):
             return
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _h=herb: self._clean_step(s, _h),
+            step=lambda player: self._clean_step(player, herb),
             cycle=CYCLE_CLEAN,
-            guard=lambda s, _h=herb: inv_has(_get_inv(s), _h.grimy),
+            guard=lambda player: inv_has(_get_inv(player), herb.grimy),
         )
 
     def _clean_step(self, session, herb):
@@ -206,13 +184,12 @@ class HerblorePlugin(PluginScript):
         sound = SOUND_CUT if use_knife else None
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _r=recipe, _k=use_knife:
-                self._grind_step(s, _r, _k),
+            step=lambda player: self._grind_step(player, recipe, use_knife),
             anim=anim,
             sound=sound,
             cycle=CYCLE_GRIND,
-            guard=lambda s, _r=recipe: inv_has(
-                _get_inv(s), _r.item),
+            guard=lambda player: inv_has(
+                _get_inv(player), recipe.item),
         )
 
     def _grind_step(self, session, recipe, use_knife):
@@ -242,110 +219,84 @@ class HerblorePlugin(PluginScript):
             mes(session, f"You crush the {name}.")
         return True
 
-    # ── unfinished potions ──────────────────────────────────────
+    def _eligible_potions(self, session, recipes):
+        level = session.stats[self.STAT][0]
+        eligible = [recipe for recipe in recipes if level >= recipe.level]
+        if recipes and not eligible:
+            required = min(recipe.level for recipe in recipes)
+            mes(session, f"You need a Herblore level of {required} to make this potion.")
+        return eligible
 
-    def _start_unf(self, session, base_id):
-        """Herb used on a vial. Find all unf potions the player can
-        make with herbs + this base type currently in inventory,
-        then open the skillmulti menu (or instant-make if only one
-        option and one set of materials)."""
+    def _choose_unfinished_potion(self, session, base_id):
         inv = _get_inv(session)
-        # Collect all valid candidates: player has BOTH the herb and
-        # the base, and meets the level requirement.
-        candidates = []
-        for unf in UNF_POTIONS:
-            if unf.base != base_id:
-                continue
-            if not inv_has(inv, unf.herb) or not inv_has(inv, unf.base):
-                continue
-            if session.stats[self.STAT][0] >= unf.level:
-                candidates.append(unf)
+        recipes = [
+            potion for potion in UNF_POTIONS
+            if potion.base == base_id and inv_has(inv, potion.herb) and inv_has(inv, potion.base)
+        ]
+        candidates = self._eligible_potions(session, recipes)
         if not candidates:
-            # Check if any candidate was blocked by level
-            blocked = [u for u in UNF_POTIONS
-                       if u.base == base_id
-                       and inv_has(inv, u.herb)
-                       and inv_has(inv, u.base)
-                       and session.stats[self.STAT][0] < u.level]
-            if blocked:
-                best = min(blocked, key=lambda u: u.level)
-                mes(session, f"You need a Herblore level of "
-                    f"{best.level} to make this potion.")
             return
-        # Single candidate with exactly 1 make possible → instant
         if (len(candidates) == 1
                 and min(inv_count(inv, candidates[0].herb),
                         inv_count(inv, candidates[0].base)) == 1):
-            self._begin_unf(session, candidates[0], 1)
+            self._begin_unfinished_potion(session, candidates[0], 1)
             return
-        self._open_unf_menu(session, candidates)
+        self._open_unfinished_menu(session, candidates)
 
-    def _open_unf_menu(self, session, candidates):
+    def _open_unfinished_menu(self, session, candidates):
         title = "How many would you like to make?" if len(candidates) == 1 else "What would you like to make?"
-        skill_menu(session, title, MODE_MAKE,
-                   [(item.unf, self._item_name(item.unf).title(), item) for item in candidates],
-                   self._begin_unf)
+        skill_menu(
+            session,
+            title=title,
+            mode=MODE_MAKE,
+            options=[
+                SkillOption(item_id=item.unf, label=self._item_name(item.unf).title(), recipe=item)
+                for item in candidates
+            ],
+            on_select=self._begin_unfinished_potion,
+        )
 
-    def _begin_unf(self, session, unf, count):
-        """Gate once, then queue the production run."""
-        if session.stats[self.STAT][0] < unf.level:
+    def _begin_unfinished_potion(self, session, potion, count):
+        if session.stats[self.STAT][0] < potion.level:
             mes(session, f"You need a Herblore level of "
-                f"{unf.level} to make this potion.")
+                f"{potion.level} to make this potion.")
             return
         inv = _get_inv(session)
-        if not inv_has(inv, unf.herb) or not inv_has(inv, unf.base):
+        if not inv_has(inv, potion.herb) or not inv_has(inv, potion.base):
             mes(session, "You don't have all the ingredients "
                 "needed to make this potion.")
             return
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _u=unf: self._unf_step(s, _u),
+            step=lambda player: self._unfinished_potion_step(player, potion),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
-            guard=lambda s, _u=unf: inv_has(
-                _get_inv(s), _u.herb),
+            guard=lambda player: inv_has(
+                _get_inv(player), potion.herb),
         )
 
-    def _unf_step(self, session, unf):
-        if session.stats[self.STAT][0] < unf.level:
+    def _unfinished_potion_step(self, session, potion):
+        if session.stats[self.STAT][0] < potion.level:
             return False
-        if not inv_exchange(session, self.server, [(unf.herb, 1), (unf.base, 1)], [(unf.unf, 1)]):
+        if not inv_exchange(session, self.server, [(potion.herb, 1), (potion.base, 1)], [(potion.unf, 1)]):
             return False
-        if unf.xp > 0:
-            stat_advance(session, self.STAT, unf.xp)
-        herb_name = self._item_name(unf.herb)
-        base_name = self._item_name(unf.base)
+        if potion.xp > 0:
+            stat_advance(session, self.STAT, potion.xp)
+        herb_name = self._item_name(potion.herb)
+        base_name = self._item_name(potion.base)
         mes(session, f"You put the {herb_name} into the {base_name}.")
         return True
 
-    # ── finished potions ────────────────────────────────────────
-
-    def _start_finished(self, session):
-        """Two items used together that match a finished potion pair.
-        Finds all candidates the player can make, then opens the
-        skillmulti menu or instant-makes for single-option."""
+    def _choose_finished_potion(self, session, **_):
         inv = _get_inv(session)
-        # Scan ALL finished potions for any the player has both
-        # ingredients for. We don't filter by which pair triggered —
-        # the menu should show everything makeable (OpenRune does
-        # this: findPotionCandidates returns ALL potions where EITHER
-        # item appears, then filters by has-materials + level).
-        candidates = []
-        blocked_level = None
-        for fp in FINISHED_POTIONS:
-            if not inv_has(inv, fp.unf) or not inv_has(inv, fp.secondary):
-                continue
-            if session.stats[self.STAT][0] >= fp.level:
-                candidates.append(fp)
-            elif blocked_level is None or fp.level < blocked_level:
-                blocked_level = fp.level
+        recipes = [
+            potion for potion in FINISHED_POTIONS
+            if inv_has(inv, potion.unf) and inv_has(inv, potion.secondary)
+        ]
+        candidates = self._eligible_potions(session, recipes)
         if not candidates:
-            if blocked_level is not None:
-                mes(session, f"You need a Herblore level of "
-                    f"{blocked_level} to make this potion.")
             return
-        # Single candidate with exactly 1 make possible → instant
         if (len(candidates) == 1
                 and min(inv_count(inv, candidates[0].unf),
                         inv_count(inv, candidates[0].secondary)) == 1):
@@ -355,44 +306,50 @@ class HerblorePlugin(PluginScript):
 
     def _open_finished_menu(self, session, candidates):
         title = "How many would you like to make?" if len(candidates) == 1 else "What would you like to make?"
-        skill_menu(session, title, MODE_MAKE,
-                   [(item.product, self._item_name(item.product).title(), item) for item in candidates],
-                   self._begin_finished)
+        skill_menu(
+            session,
+            title=title,
+            mode=MODE_MAKE,
+            options=[
+                SkillOption(item_id=item.product, label=self._item_name(item.product).title(), recipe=item)
+                for item in candidates
+            ],
+            on_select=self._begin_finished,
+        )
 
-    def _begin_finished(self, session, fp, count):
-        """Gate once, then queue the finished potion run."""
-        if session.stats[self.STAT][0] < fp.level:
+    def _begin_finished(self, session, potion, count):
+        if session.stats[self.STAT][0] < potion.level:
             mes(session, f"You need a Herblore level of "
-                f"{fp.level} to make this potion.")
+                f"{potion.level} to make this potion.")
             return
         inv = _get_inv(session)
-        if not inv_has(inv, fp.unf) or not inv_has(inv, fp.secondary):
+        if not inv_has(inv, potion.unf) or not inv_has(inv, potion.secondary):
             mes(session, "You don't have all the ingredients "
                 "needed to make this potion.")
             return
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _fp=fp: self._finished_step(s, _fp),
+            step=lambda player: self._finished_step(player, potion),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
-            guard=lambda s, _fp=fp: inv_has(
-                _get_inv(s), _fp.unf),
+            guard=lambda player: inv_has(
+                _get_inv(player), potion.unf),
         )
 
-    def _finished_step(self, session, fp):
+    def _finished_step(self, session, potion):
         inv = _get_inv(session)
-        if not inv_has(inv, fp.unf) or not inv_has(inv, fp.secondary):
+        if not inv_has(inv, potion.unf) or not inv_has(inv, potion.secondary):
             return False
-        if session.stats[self.STAT][0] < fp.level:
+        if session.stats[self.STAT][0] < potion.level:
             return False
-        amulet = session.worn[WEARPOS_FRONT] if fp.four_dose > 0 else None
+        amulet = session.worn[WEARPOS_FRONT] if potion.four_dose > 0 else None
         charges = 0
         if amulet and amulet[0] in self._AMULET_IDS:
             charges = session.varps.get_varbit(self._CHEM_VARBIT)
         extra_dose = charges > 0 and self.rng.randint(1, self._CHEM_CHANCE) == 1
-        product = fp.four_dose if extra_dose else fp.product
-        costs = [(fp.unf, 1), (fp.secondary, 1)]
+        product = potion.four_dose if extra_dose else potion.product
+        costs = [(potion.unf, 1), (potion.secondary, 1)]
         if not inv_exchange(session, self.server, costs, [(product, 1)]):
             return False
         if extra_dose:
@@ -402,9 +359,9 @@ class HerblorePlugin(PluginScript):
                 session.worn[WEARPOS_FRONT] = None
                 inv_send(session, session.worn)
                 mes(session, "Your amulet of chemistry crumbles away.")
-        if fp.xp > 0:
-            stat_advance(session, self.STAT, fp.xp)
-        sec_name = self._item_name(fp.secondary)
+        if potion.xp > 0:
+            stat_advance(session, self.STAT, potion.xp)
+        sec_name = self._item_name(potion.secondary)
         mes(session, f"You mix the {sec_name} into your potion.")
         if extra_dose and charges > 1:
             mes(session, "Your amulet of chemistry helps you "
@@ -413,68 +370,65 @@ class HerblorePlugin(PluginScript):
 
     # ── complex potions (multi-input) ───────────────────────────
 
-    def _start_complex(self, session, cp):
-        """Multi-input potion. Check all inputs are present, then
-        instant start (no menu — complex potions are always a single
-        product)."""
-        if session.stats[self.STAT][0] < cp.level:
+    def _start_complex(self, session, potion):
+        if session.stats[self.STAT][0] < potion.level:
             mes(session, f"You need a Herblore level of "
-                f"{cp.level} to make this potion.")
+                f"{potion.level} to make this potion.")
             return
         inv = _get_inv(session)
-        for obj_id, qty in cp.inputs:
+        for obj_id, qty in potion.inputs:
             if inv_count(inv, obj_id) < qty:
                 mes(session, "You don't have all the ingredients "
                     "needed to make this potion.")
                 return
-        # Calculate max makes
         max_makes = min(inv_count(inv, obj_id) // qty
-                        for obj_id, qty in cp.inputs)
+                        for obj_id, qty in potion.inputs)
         if max_makes <= 0:
             return
         if max_makes == 1:
-            self._begin_complex(session, cp, 1)
+            self._begin_complex(session, potion, 1)
             return
-        # Open menu for quantity selection
-        self._open_complex_menu(session, cp)
+        self._open_complex_menu(session, potion)
 
-    def _open_complex_menu(self, session, cp):
-        skill_menu(session, "How many would you like to make?", MODE_MAKE,
-                   [(cp.product, self._item_name(cp.product).title(), cp)],
-                   self._begin_complex)
+    def _open_complex_menu(self, session, potion):
+        skill_menu(
+            session,
+            title="How many would you like to make?",
+            mode=MODE_MAKE,
+            options=[SkillOption(item_id=potion.product, label=self._item_name(potion.product).title(), recipe=potion)],
+            on_select=self._begin_complex,
+        )
 
-    def _begin_complex(self, session, cp, count):
-        """Gate once, then queue the complex potion run."""
-        if session.stats[self.STAT][0] < cp.level:
+    def _begin_complex(self, session, potion, count):
+        if session.stats[self.STAT][0] < potion.level:
             mes(session, f"You need a Herblore level of "
-                f"{cp.level} to make this potion.")
+                f"{potion.level} to make this potion.")
             return
         inv = _get_inv(session)
-        for obj_id, qty in cp.inputs:
+        for obj_id, qty in potion.inputs:
             if inv_count(inv, obj_id) < qty:
                 mes(session, "You don't have all the ingredients "
                     "needed to make this potion.")
                 return
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _cp=cp: self._complex_step(s, _cp),
+            step=lambda player: self._complex_step(player, potion),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
-            guard=lambda s, _cp=cp: all(
-                inv_count(_get_inv(s), o) >= q
-                for o, q in _cp.inputs),
+            guard=lambda player: all(
+                inv_count(_get_inv(player), item_id) >= amount
+                for item_id, amount in potion.inputs),
         )
 
-    def _complex_step(self, session, cp):
-        if session.stats[self.STAT][0] < cp.level:
+    def _complex_step(self, session, potion):
+        if session.stats[self.STAT][0] < potion.level:
             return False
-        if not inv_exchange(session, self.server, cp.inputs, [(cp.product, 1)]):
+        if not inv_exchange(session, self.server, potion.inputs, [(potion.product, 1)]):
             return False
-        if cp.xp > 0:
-            stat_advance(session, self.STAT, cp.xp)
-        # Message uses the first input name (unf or primary)
-        first_name = self._item_name(cp.inputs[0][0])
+        if potion.xp > 0:
+            stat_advance(session, self.STAT, potion.xp)
+        first_name = self._item_name(potion.inputs[0][0])
         mes(session, f"You mix the {first_name} into your potion.")
         return True
 
@@ -507,12 +461,15 @@ class HerblorePlugin(PluginScript):
         self._open_tar_menu(session, tar)
 
     def _open_tar_menu(self, session, tar):
-        skill_menu(session, "How many would you like to make?", MODE_MAKE,
-                   [(tar.product, self._item_name(tar.product).title(), tar)],
-                   self._begin_tar)
+        skill_menu(
+            session,
+            title="How many would you like to make?",
+            mode=MODE_MAKE,
+            options=[SkillOption(item_id=tar.product, label=self._item_name(tar.product).title(), recipe=tar)],
+            on_select=self._begin_tar,
+        )
 
     def _begin_tar(self, session, tar, count):
-        """Gate once, then queue the tar run."""
         if session.stats[self.STAT][0] < tar.level:
             mes(session, f"You need a Herblore level of "
                 f"{tar.level} to make this.")
@@ -526,12 +483,12 @@ class HerblorePlugin(PluginScript):
             return
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _t=tar: self._tar_step(s, _t),
+            step=lambda player: self._tar_step(player, tar),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
-            guard=lambda s, _t=tar: inv_has(
-                _get_inv(s), _t.herb),
+            guard=lambda player: inv_has(
+                _get_inv(player), tar.herb),
         )
 
     def _tar_step(self, session, tar):
@@ -570,7 +527,7 @@ class HerblorePlugin(PluginScript):
 
     # ── herblore cape perk ──────────────────────────────────────
 
-    def _cape_unf(self, session, grimy_id, clean_id):
+    def _cape_unfinished_potion(self, session, grimy_id, clean_id):
         """Grimy herb on vial of water while wearing herblore cape.
         Auto-clean then make unfinished potion in one step."""
         worn = getattr(session, "worn", None) or []
@@ -586,7 +543,6 @@ class HerblorePlugin(PluginScript):
             mes(session, f"You need a Herblore level of "
                 f"{herb_info.level} to clean this herb.")
             return
-        # Find the unf recipe for this clean herb + vial of water
         unf_list = UNF_BY_HERB.get(clean_id)
         if not unf_list:
             return
@@ -596,7 +552,7 @@ class HerblorePlugin(PluginScript):
                         if u.base == VIAL_WATER_ID]
         if not vial_recipes:
             return
-        unf = vial_recipes[0]
+        potion = vial_recipes[0]
         inv = _get_inv(session)
         if not inv_has(inv, grimy_id) or not inv_has(inv, VIAL_WATER_ID):
             return
@@ -604,29 +560,32 @@ class HerblorePlugin(PluginScript):
         max_makes = min(inv_count(inv, grimy_id),
                         inv_count(inv, VIAL_WATER_ID))
         if max_makes <= 1:
-            self._begin_cape_unf(session, herb_info, unf, 1)
+            self._begin_cape_unfinished_potion(session, herb_info, potion, 1)
             return
-        self._open_cape_unf_menu(session, herb_info, unf)
+        self._open_cape_unfinished_potion_menu(session, herb_info, potion)
 
-    def _open_cape_unf_menu(self, session, herb_info, unf):
-        skill_menu(session, "How many would you like to make?", MODE_MAKE,
-                   [(unf.unf, self._item_name(unf.unf).title(), unf)],
-                   lambda player, recipe, qty: self._begin_cape_unf(player, herb_info, recipe, qty))
+    def _open_cape_unfinished_potion_menu(self, session, herb_info, potion):
+        skill_menu(
+            session,
+            title="How many would you like to make?",
+            mode=MODE_MAKE,
+            options=[SkillOption(item_id=potion.unf, label=self._item_name(potion.unf).title(), recipe=potion)],
+            on_select=lambda player, recipe, quantity: self._begin_cape_unfinished_potion(player, herb_info, recipe, quantity),
+        )
 
-    def _begin_cape_unf(self, session, herb_info, unf, count):
+    def _begin_cape_unfinished_potion(self, session, herb_info, potion, count):
         """Start a cape-perk auto-clean-and-make run."""
         production_task.start(session, "herblore_task",
             immediate=True,
-            step=lambda s, _h=herb_info, _u=unf:
-                self._cape_unf_step(s, _h, _u),
+            step=lambda player: self._cape_unfinished_potion_step(player, herb_info, potion),
             anim=ANIM_MIX,
             cycle=CYCLE_MIX,
             count=count,
-            guard=lambda s, _h=herb_info: inv_has(
-                _get_inv(s), _h.grimy),
+            guard=lambda player: inv_has(
+                _get_inv(player), herb_info.grimy),
         )
 
-    def _cape_unf_step(self, session, herb_info, unf):
+    def _cape_unfinished_potion_step(self, session, herb_info, potion):
         """One cape-perk step: clean grimy, add to vial, award
         cleaning xp + unfinished potion xp (if any)."""
         inv = _get_inv(session)
@@ -641,11 +600,11 @@ class HerblorePlugin(PluginScript):
                    for w in worn):
             mes(session, "You need to clean this herb first.")
             return False
-        if not inv_exchange(session, self.server, [(herb_info.grimy, 1), (VIAL_WATER_ID, 1)], [(unf.unf, 1)]):
+        if not inv_exchange(session, self.server, [(herb_info.grimy, 1), (VIAL_WATER_ID, 1)], [(potion.unf, 1)]):
             return False
         stat_advance(session, self.STAT, herb_info.xp)
-        if unf.xp > 0:
-            stat_advance(session, self.STAT, unf.xp)
+        if potion.xp > 0:
+            stat_advance(session, self.STAT, potion.xp)
         herb_name = self._item_name(herb_info.clean)
         mes(session, f"You put the {herb_name} into the vial of water.")
         return True

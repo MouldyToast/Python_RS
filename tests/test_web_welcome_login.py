@@ -448,7 +448,7 @@ class WelcomeLoginTests(unittest.TestCase):
                 break
             await asyncio.sleep(0.1)
         self.assertIsNotNone(getattr(session, "pending_skill_menu", None), trace)
-        self.assertTrue(all(recipe.material == 1511 for recipe in session.pending_skill_menu[0]))
+        self.assertTrue(all(option.recipe.material == 1511 for option in session.pending_skill_menu.options))
 
         await page.keyboard.down("Shift")
         await page.mouse.click(*points["385"], button="right")

@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.inv_plugin.inventory_api import inv_exchange
-from api.player_output.dialogs import skill_menu
+from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
@@ -174,7 +174,7 @@ class CookingPlugin(SkillPlugin):
                 and inv_count(inv, offers[0].raw_id) == 1):
             # Live shortcut (OpenRune cookInstant): one raw of one
             # type — and no variant choice — skips the menu.
-            self._begin(session, offers[0], node, 1)
+            self._begin_cooking(session, offers[0], node, 1)
             return
         self._open_cook_menu(session, offers, node)
 
@@ -204,7 +204,7 @@ class CookingPlugin(SkillPlugin):
             return
         offers = self._offers(session, entry, surface)
         if count == 1 and len(offers) == 1:
-            self._begin(session, offers[0], surface, 1)
+            self._begin_cooking(session, offers[0], surface, 1)
             return
         self._open_cook_menu(session, offers, surface)
 
@@ -235,13 +235,20 @@ class CookingPlugin(SkillPlugin):
 
     def _open_cook_menu(self, session, entries, surface):
         title = "How many would you like to cook?" if len(entries) == 1 else "What would you like to cook?"
-        skill_menu(session, title, MODE_COOK,
-                   [(item.cooked_id, item.name, item) for item in entries],
-                   lambda player, food, qty: self._begin(player, food, surface, qty))
+        skill_menu(
+            session,
+            title=title,
+            mode=MODE_COOK,
+            options=[
+                SkillOption(item_id=item.cooked_id, label=item.name, recipe=item)
+                for item in entries
+            ],
+            on_select=lambda player, food, quantity: self._begin_cooking(player, food, surface, quantity),
+        )
 
     # ── the cook loop ───────────────────────────────────────────
 
-    def _begin(self, session, entry, surface, count):
+    def _begin_cooking(self, session, entry, surface, count):
         """Gate once, then queue the run. The per-item step re-gates,
         so mid-run drains/unequips are caught too."""
         if not self._gate(session, entry, surface):
@@ -249,9 +256,9 @@ class CookingPlugin(SkillPlugin):
         anim = ANIM_RANGE if surface.kind == "range" else ANIM_FIRE
         production_task.start(session, "cooking_task",
             count=count, cycle=COOK_CYCLE,
-            step=lambda s, e=entry, f=surface: self._cook_step(s, e, f),
+            step=lambda player: self._cook_step(player, entry, surface),
             anim=anim,
-            guard=lambda s, r=entry.raw_id: inv_has(_get_inv(s), r))
+            guard=lambda player: inv_has(_get_inv(player), entry.raw_id))
 
     def _cook_step(self, session, entry, surface):
         if not inv_has(_get_inv(session), entry.raw_id) or not self._gate(session, entry, surface):

@@ -4,7 +4,7 @@ import logging
 
 from api.sailing.workbench_definitions import has_build_tools
 from api.player_output.ui_api import mes
-from api.player_output.dialogs import choice_dialog, mesbox, skill_menu
+from api.player_output.dialogs import choice_dialog, mesbox, SkillOption, skill_menu
 from api.script.script_dsl import on_op_loc
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
@@ -82,11 +82,18 @@ def _start_crafting(plugin, session, recipe, count):
 def _open_skillmulti(plugin, session, category):
     recipes = plugin.server.sailing_content.workbench.recipes(category)
     inv = _get_inv(session)
-    max_qty = max((_makeable(inv, recipe) for recipe in recipes), default=1)
-    skill_menu(session, "What would you like to craft?", MENU_MODES[category],
-               [(r.product, r.name, r) for r in recipes],
-               lambda player, recipe, qty: _select_recipe(player, plugin, category, recipe, qty),
-               max_qty=max_qty)
+    max_quantity = max((_makeable(inv, recipe) for recipe in recipes), default=1)
+    skill_menu(
+        session,
+        title="What would you like to craft?",
+        mode=MENU_MODES[category],
+        options=[
+            SkillOption(item_id=recipe.product, label=recipe.name, recipe=recipe)
+            for recipe in recipes
+        ],
+        on_select=lambda player, recipe, quantity: _select_recipe(player, plugin, category, recipe, quantity),
+        max_quantity=max_quantity,
+    )
 
 
 def _select_recipe(session, plugin, category, recipe, qty):

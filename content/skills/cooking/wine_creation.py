@@ -4,7 +4,7 @@ import logging
 import random
 from dataclasses import dataclass
 
-from api.player_output.dialogs import skill_menu
+from api.player_output.dialogs import SkillOption, skill_menu
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
 from api.player_output.ui_api import mes
@@ -73,20 +73,20 @@ class WineCreationPlugin(PluginScript):
         self.rng = random.Random()
 
         jug_id = self._jug_id = resolve_sym("obj", JUG_WATER_SYM)
-        for w in WINES:
-            rt = _Wine(recipe=w,
-                       grapes_id=resolve_sym("obj", w.grapes),
-                       unfermented_id=resolve_sym("obj", w.unfermented),
-                       good_id=resolve_sym("obj", w.good),
-                       bad_id=resolve_sym("obj", w.bad),
-                       name=self._obj_name(server, w.unfermented))
-
-            on_op_held_u(bus, rt.grapes_id, jug_id,
-                         lambda session=None, _rt=rt, **kw:
-                         self._on_pair(session, _rt))
+        for definition in WINES:
+            wine = _Wine(
+                recipe=definition,
+                grapes_id=resolve_sym("obj", definition.grapes),
+                unfermented_id=resolve_sym("obj", definition.unfermented),
+                good_id=resolve_sym("obj", definition.good),
+                bad_id=resolve_sym("obj", definition.bad),
+                name=self._obj_name(server, definition.unfermented),
+            )
+            on_op_held_u(bus, wine.grapes_id, jug_id,
+                         lambda session, wine=wine, **_: self._on_pair(session, wine))
             for op in range(1, 6):
-                on_op_obj(bus, op, rt.unfermented_id,
-                          lambda session, info, wine=rt, **_: self._on_take(session, info, wine))
+                on_op_obj(bus, op, wine.unfermented_id,
+                          lambda session, info, wine=wine, **_: self._on_take(session, info, wine))
         production_task.bind(bus, "wine_task")
         bus.subscribe_unbound("session_logout", self._logout)
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
@@ -99,46 +99,50 @@ class WineCreationPlugin(PluginScript):
                              f"({obj_id}) has no definition/name")
         return defn.name
 
-    def _on_pair(self, session, rt):
+    def _on_pair(self, session, wine):
         inv = _get_inv(session)
-        possible = min(inv_count(inv, rt.grapes_id),
+        possible = min(inv_count(inv, wine.grapes_id),
                        inv_count(inv, self._jug_id))
         if possible <= 1:
-            self._begin(session, rt, 1)
+            self._begin_winemaking(session, wine, 1)
             return
-        self._open_wine_menu(session, rt)
+        self._open_wine_menu(session, wine)
 
-    def _open_wine_menu(self, session, rt):
-        skill_menu(session, "How many wines would you like to ferment?", MODE_MAKE,
-                   [(rt.unfermented_id, rt.name, rt)],
-                   self._begin)
+    def _open_wine_menu(self, session, wine):
+        skill_menu(
+            session,
+            title="How many wines would you like to ferment?",
+            mode=MODE_MAKE,
+            options=[SkillOption(item_id=wine.unfermented_id, label=wine.name, recipe=wine)],
+            on_select=self._begin_winemaking,
+        )
 
-    def _begin(self, session, rt, count):
-        if session.stats[self.STAT][0] < rt.recipe.level:
-            mes(session, LEVEL_MSG.format(level=rt.recipe.level))
+    def _begin_winemaking(self, session, wine, count):
+        if session.stats[self.STAT][0] < wine.recipe.level:
+            mes(session, LEVEL_MSG.format(level=wine.recipe.level))
             return
 
         def can_squeeze(player):
             inv = _get_inv(player)
-            return inv_has(inv, self._jug_id) and inv_has(inv, rt.grapes_id)
+            return inv_has(inv, self._jug_id) and inv_has(inv, wine.grapes_id)
 
         production_task.start(session, "wine_task",
             count=count, first_cycle=2, cycle=1, anim=ANIM_MAKE_WINE, gfx=GFX_MAKE_WINE,
-            guard=can_squeeze, step=lambda player: self._squeeze(player, rt))
+            guard=can_squeeze, step=lambda player: self._squeeze(player, wine))
 
     def _logout(self, session, **_):
         for recipe in WINES:
             clear_queue(session, key=recipe)
 
-    def _squeeze(self, session, rt):
-        if session.stats[self.STAT][0] < rt.recipe.level:
-            mes(session, LEVEL_MSG.format(level=rt.recipe.level))
+    def _squeeze(self, session, wine):
+        if session.stats[self.STAT][0] < wine.recipe.level:
+            mes(session, LEVEL_MSG.format(level=wine.recipe.level))
             return False
-        costs = [(self._jug_id, 1), (rt.grapes_id, 1)]
-        if not inv_exchange(session, self.server, costs, [(rt.unfermented_id, 1)]):
+        costs = [(self._jug_id, 1), (wine.grapes_id, 1)]
+        if not inv_exchange(session, self.server, costs, [(wine.unfermented_id, 1)]):
             return False
         mes(session, SQUEEZE_MSG)
-        self._schedule_fermentation(session, rt)
+        self._schedule_fermentation(session, wine)
         return True
 
     def _on_take(self, session, info, wine):

@@ -3,7 +3,7 @@ __all__ = ["CookingComboPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.player_output.dialogs import skill_menu
+from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u, resolve_sym
 from api.skills import production_task
@@ -47,16 +47,13 @@ class CookingComboPlugin(PluginScript):
         # never a silent wrong item at click time.
         self._groups = {}           # {frozenset pair: [_Combo, ...]}
         for combo in COMBOS:
-            rt = self._resolve_combo(server, combo)
-            for pair in self._trigger_pairs(rt):
-                self._groups.setdefault(pair, []).append(rt)
+            recipe = self._resolve_combo(server, combo)
+            for pair in self._trigger_pairs(recipe):
+                self._groups.setdefault(pair, []).append(recipe)
         for pair, group in self._groups.items():
-            a, b = tuple(pair) if len(pair) == 2 else (next(iter(pair)),) * 2
-            on_op_held_u(bus, a, b,
-                         lambda session=None, first_obj=None,
-                                first_slot=None, second_obj=None,
-                                second_slot=None, _g=group, **kw:
-                         self._on_pair(session, _g))
+            first, second = tuple(pair) if len(pair) == 2 else (next(iter(pair)),) * 2
+            on_op_held_u(bus, first, second,
+                         lambda session, recipes=group, **_: self._on_pair(session, recipes))
         production_task.bind(bus, "cooking_combo_task")
 
         logger.info(f"CookingComboPlugin: {len(COMBOS)} combos, "
@@ -85,16 +82,16 @@ class CookingComboPlugin(PluginScript):
         return defn.name
 
     @staticmethod
-    def _trigger_pairs(rt):
+    def _trigger_pairs(recipe):
         """Unordered (primary, X) pairs for one resolved combo:
         every primary alternative crossed with every other-input
         alternative and every tool. One held_u registration per
         unordered pair — the dispatcher tries both orientations."""
         pairs = set()
-        primary = [in_id for in_id, _ in rt.inputs[0]]
-        others = [in_id for group in rt.inputs[1:]
+        primary = [in_id for in_id, _ in recipe.inputs[0]]
+        others = [in_id for group in recipe.inputs[1:]
                   for in_id, _ in group]
-        others += [tool_id for tool_id, _ in rt.tool_ids]
+        others += [tool_id for tool_id, _ in recipe.tool_ids]
         for p in primary:
             for o in others:
                 pairs.add(frozenset((p, o)))
@@ -106,50 +103,57 @@ class CookingComboPlugin(PluginScript):
         """A registered obj pair was used together. Menu or instant
         make, cooking.py's dispatch shape."""
         if len(group) == 1 and self._max_makes(session, group[0]) <= 1:
-            self._begin(session, group[0], 1)
+            self._begin_combination(session, group[0], 1)
             return
         self._open_make_menu(session, group)
 
-    def _max_makes(self, session, rt):
+    def _max_makes(self, session, recipe):
         """How many makes the inventory supports (alternatives in an
         input group pool together)."""
         inv = _get_inv(session)
-        return min(sum(inv_count(inv, in_id) for in_id, _ in grp)
-                   for grp in rt.inputs)
+        return min(sum(inv_count(inv, in_id) for in_id, _ in group)
+                   for group in recipe.inputs)
 
     def _open_make_menu(self, session, entries):
         title = "How many would you like to make?" if len(entries) == 1 else "What would you like to make?"
-        skill_menu(session, title, entries[0].combo.mode,
-                   [(item.product_id, item.name, item) for item in entries],
-                   self._begin)
+        skill_menu(
+            session,
+            title=title,
+            mode=entries[0].combo.mode,
+            options=[
+                SkillOption(item_id=item.product_id, label=item.name, recipe=item)
+                for item in entries
+            ],
+            on_select=self._begin_combination,
+        )
 
     # ── the make loop ───────────────────────────────────────────
 
-    def _begin(self, session, rt, count):
+    def _begin_combination(self, session, recipe, count):
         """Gate once, then queue the run. The per-make step re-gates,
         so mid-run drops/level changes are caught too."""
-        if not self._gate(session, rt):
+        if not self._gate(session, recipe):
             return
         # The step's missing-input stop is silent (natural end of a
         # run); the START of a run messages it — using tomato on a
         # knife with no bowl must say why nothing happened.
-        if self._max_makes(session, rt) < 1:
+        if self._max_makes(session, recipe) < 1:
             mes(session, self.INGREDIENTS_MSG.format(
-                name=rt.name.lower()))
+                name=recipe.name.lower()))
             return
         production_task.start(session, "cooking_combo_task",
-            count=count, step=lambda player: self._make_step(player, rt),
-            anim=rt.combo.anim, cycle=rt.combo.delay,
+            count=count, step=lambda player: self._make_step(player, recipe),
+            anim=recipe.combo.anim, cycle=recipe.combo.delay,
             guard=lambda player: all(
                 any(inv_has(_get_inv(player), obj) for obj, _ in group)
-                for group in rt.inputs))
+                for group in recipe.inputs))
 
-    def _make_step(self, session, rt):
-        if not self._gate(session, rt):
+    def _make_step(self, session, recipe):
+        if not self._gate(session, recipe):
             return False
         inv = _get_inv(session)
         costs, outputs = [], []
-        for group in rt.inputs:
+        for group in recipe.inputs:
             for item, returned in group:
                 if inv_has(inv, item):
                     costs.append((item, 1))
@@ -158,24 +162,24 @@ class CookingComboPlugin(PluginScript):
                     break
             else:
                 return False
-        outputs.append((rt.product_id, rt.combo.qty_out))
+        outputs.append((recipe.product_id, recipe.combo.qty_out))
         if not inv_exchange(session, self.server, costs, outputs):
             mes(session, self.FULL_MSG)
             return False
-        stat_advance(session, self.STAT, rt.combo.xp)
-        mes(session, rt.combo.msg)
+        stat_advance(session, self.STAT, recipe.combo.xp)
+        mes(session, recipe.combo.msg)
         return True
 
     # ── gates ───────────────────────────────────────────────────
 
-    def _gate(self, session, rt):
+    def _gate(self, session, recipe):
         """Level + tools, with the reason mes'd. True = go."""
-        if session.stats[self.STAT][0] < rt.combo.level:
+        if session.stats[self.STAT][0] < recipe.combo.level:
             mes(session, self.LEVEL_MSG.format(
-                level=rt.combo.level, name=rt.name.lower()))
+                level=recipe.combo.level, name=recipe.name.lower()))
             return False
         inv = _get_inv(session)
-        for tool_id, tool_name in rt.tool_ids:
+        for tool_id, tool_name in recipe.tool_ids:
             if not inv_has(inv, tool_id):
                 mes(session, self.TOOL_MSG.format(
                     tool=tool_name.lower()))

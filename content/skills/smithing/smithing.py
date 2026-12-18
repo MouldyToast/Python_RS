@@ -3,7 +3,7 @@ __all__ = ["SmithingPlugin"]
 import logging
 from dataclasses import dataclass
 
-from api.player_output.dialogs import skill_menu
+from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import close_modals, count_dialog, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
@@ -412,9 +412,16 @@ class SmithingPlugin(SkillPlugin):
         return True
 
     def _open_smelt(self, session):
-        skill_menu(session, "What would you like to smelt?", MODE_SMELT,
-                   [(item.obj_id, item.name, item) for item in self._smelt],
-                   self._start_smelt)
+        skill_menu(
+            session,
+            title="What would you like to smelt?",
+            mode=MODE_SMELT,
+            options=[
+                SkillOption(item_id=item.obj_id, label=item.name, recipe=item)
+                for item in self._smelt
+            ],
+            on_select=self._start_smelt,
+        )
 
     # ── furnace: cannonball pre-emption ─────────────────────────
 
@@ -429,9 +436,13 @@ class SmithingPlugin(SkillPlugin):
 
     def _open_cannonball(self, session):
         smelt = self._cannonball_smelt
-        skill_menu(session, "How many bars would you like to smith?", MODE_SMELT,
-                   [(smelt.obj_id, smelt.name, smelt)],
-                   self._start_smelt)
+        skill_menu(
+            session,
+            title="How many bars would you like to smith?",
+            mode=MODE_SMELT,
+            options=[SkillOption(item_id=smelt.obj_id, label=smelt.name, recipe=smelt)],
+            on_select=self._start_smelt,
+        )
 
     def _start_smelt(self, session, smelt, qty):
         if not self._can_smelt(session, smelt):
@@ -440,13 +451,13 @@ class SmithingPlugin(SkillPlugin):
         cycle = CANNONBALL_CYCLE if is_cball else PRODUCTION_CYCLE
         production_task.start(session, "smithing_task",
             count=qty,
-            step=lambda s, b=smelt: self._smelt_step(s, b),
+            step=lambda player: self._smelt_step(player, smelt),
             anim=SEQ_SMELT,
             sound=SYNTH_SMELT,
             cycle=cycle,
             animations=((4, SEQ_PICKUP), (CANNONBALL_CYCLE, SEQ_PICKUP)) if is_cball else (),
-            guard=lambda s, b=smelt: inv_count(
-                _get_inv(s), b.materials[0][0]) >= b.materials[0][1])
+            guard=lambda player: inv_count(
+                _get_inv(player), smelt.materials[0][0]) >= smelt.materials[0][1])
 
     # ── furnace: the smelt loop ─────────────────────────────────
 

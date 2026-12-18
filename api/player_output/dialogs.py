@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces
 from api.player_output.interfaces import IfEvent
@@ -24,41 +26,56 @@ def _show_chatmodal(session):
     _send(session, *interface_output.set_hide(*CHAT_MODAL, False), "chatmodal")
 
 
-def skill_menu(session, title, mode, options, callback, *, max_qty=28):
-    """Show (item ID, label, recipe) options and call callback(player, recipe, quantity)."""
+@dataclass(frozen=True, kw_only=True)
+class SkillOption:
+    item_id: int
+    label: str
+    recipe: object = None
+
+
+@dataclass(frozen=True)
+class _SkillMenu:
+    options: tuple[SkillOption, ...]
+    max_quantity: int
+    on_select: Callable
+
+
+def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
+    """Call on_select(player, recipe, quantity) once for a displayed option."""
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
 
-    options = list(options)[:len(SKILLMULTI_ITEMS)]
+    options = tuple(options)[:len(SKILLMULTI_ITEMS)]
     if not options:
         return
-    items, labels, recipes = zip(*options)
-    max_qty = min(28, max(1, max_qty))
+    item_ids = [option.item_id for option in options]
+    item_ids.extend([-1] * (len(SKILLMULTI_ITEMS) - len(options)))
+    labels = "|".join([title] + [option.label for option in options])
+    max_quantity = min(28, max(1, max_quantity))
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
     _flush_varps(session)
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
     _open_sub(session, interfaces.skillmulti, *CHAT_MODAL, SUB_MODAL, "skillmulti")
     run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-    padding = (-1,) * (len(SKILLMULTI_ITEMS) - len(items))
-    run_client_script(session, client_scripts.skillmulti_setup, mode, "|".join((title, *labels)),
-                      max_qty, *items, *padding, max_qty)
-    for button in SKILLMULTI_ITEMS[:len(items)]:
-        if_set_events(session, button, start=0, end=max_qty, mask=EV_PAUSEBUTTON)
-    session.pending_skill_menu = (recipes, max_qty, callback)
+    run_client_script(session, client_scripts.skillmulti_setup, mode, labels,
+                      max_quantity, *item_ids, max_quantity)
+    for button in SKILLMULTI_ITEMS[:len(options)]:
+        if_set_events(session, button, start=0, end=max_quantity, mask=EV_PAUSEBUTTON)
+    session.pending_skill_menu = _SkillMenu(options, max_quantity, on_select)
 
 
 def _skill_menu_continue(session, child, sub):
     from api.player_output.ui_api import _close_sub
 
-    pending = getattr(session, "pending_skill_menu", None)
-    if pending is None:
+    menu = getattr(session, "pending_skill_menu", None)
+    if menu is None:
         return
-    recipes, max_qty, callback = pending
     slot = SKILLMULTI_ITEM_INDEX.get(child)
-    if slot is None or slot >= len(recipes) or not 0 <= sub <= 28:
+    if slot is None or slot >= len(menu.options) or not 0 <= sub <= 28:
         return
     _close_sub(session, *CHAT_MODAL, "skillmulti")
     if not is_delayed(session):
-        callback(session, recipes[slot], min(max_qty, max(1, sub)))
+        quantity = min(menu.max_quantity, max(1, sub))
+        menu.on_select(session, menu.options[slot].recipe, quantity)
 
 
 def choice_dialog(session, title, options, callback):
