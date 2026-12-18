@@ -18,7 +18,8 @@ from engine.game.inv import _get_inv
 from engine.game.player_queue import delay
 from net import client_encoders
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_full
+from net.protocol import encode_inv_full, encode_varp
+from net.script_codecs import run_client_script
 from net import interface_codecs, interface_output
 from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
 from api.player_output.output import _send_inv, _send_inv_partial
@@ -308,7 +309,18 @@ class InventoryTests(TestCase):
                     await send("intervening");
                     await client.widgetTransmitProcessor.processWidgetTransmits();
                     const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
-                    return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
+                    for (const key of ["fee", "locked", "chest", "retrieval", "chestFlags"]) await send(key);
+                    const chest = manager.getWidgetByUid(602 << 16 | 3).children;
+                    const button = manager.getWidgetByUid(602 << 16 | 6);
+                    const locked = button.actions[0];
+                    await router.handleWidgetAction(button, 1);
+                    await send("paid");
+                    await send("unlocked");
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    const retrieval = [locked, button.actions[0], chest.length, chest[0].itemId,
+                        deriveMenuEntriesForWidget(manager, chest[0]).map(entry => entry.option)];
+                    await router.handleWidgetAction(chest[0], 2);
+                    return {retrieval, empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
                         menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled, indexed, stamina};
                 }""", {
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
@@ -321,6 +333,14 @@ class InventoryTests(TestCase):
                     "firstSwap": first_swap,
                     "secondSwap": second_swap,
                     "intervening": intervening,
+                    "fee": packet("run_client_script", run_client_script(3478, 1000, 0)[1]),
+                    "locked": packet("varp_small", encode_varp(261, 39, "")[1]),
+                    "chest": packet("update_inv_full", encode_inv_full(525, [(385, 1)] + [None] * 119)[1]),
+                    "retrieval": packet("if_open_sub", interface_codecs.open_sub(602, 161, 16, 0)),
+                    "chestFlags": packet("if_set_events_v2", interface_codecs.set_events(
+                        602, 3, start=0, end=119, mask=IfEvent.Op2 | IfEvent.Op9 | IfEvent.Op10)),
+                    "paid": packet("run_client_script", run_client_script(3478, 0, 0)[1]),
+                    "unlocked": packet("varp_small", encode_varp(261, 38, "")[1]),
                 })
             finally:
                 browser.close()
@@ -338,6 +358,8 @@ class InventoryTests(TestCase):
         self.assertTrue(result["cancelled"])
         self.assertTrue(result["consumed"])
         self.assertTrue(result["invalidated"])
+        self.assertEqual(result["retrieval"][:4], ["Unlock", "Take-All", 120, 385])
+        self.assertCountEqual(result["retrieval"][4], ["Take-All", "Value", "Examine"])
         self.assertEqual(result["sent"], [
             {"type": "widget_action", "uid": 149 << 16, "slot": 0, "op": 3, "itemId": 1323},
             {"type": "widget_action", "uid": 149 << 16, "slot": 1, "op": 7, "itemId": 995},
@@ -345,6 +367,8 @@ class InventoryTests(TestCase):
             {"type": "inventory_use_on", "payload": {
                 "slot": 0, "itemId": 1323, "target": {"kind": "inv", "slot": 1, "itemId": 995},
             }},
+            {"type": "widget_action", "uid": 602 << 16 | 6, "slot": -1, "op": 1},
+            {"type": "widget_action", "uid": 602 << 16 | 3, "slot": 0, "op": 2, "itemId": 385},
         ])
         self.assertTrue(result["hiddenAfterUpdate"])
         self.assertEqual(result["moves"], [[1, 0, 995, -1], [0, 3, 995, -1], [3, 0, 995, -1], [3, 0, 995, -1]])

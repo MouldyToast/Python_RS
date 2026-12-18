@@ -6,10 +6,12 @@ from unittest.mock import Mock, patch
 
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
+from api.account.character.persistence_registry import PersistenceRegistry
 from api.account.saver.account_saving_service import AccountSavingService
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.spec.effect import Poison
 from api.combat.combat import CombatSystem
+from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.combat.combat_commons.dragonfire_protection import CHROMATIC, METAL, WYVERN_ICE, resolve_max_hit
 from api.combat.combat_commons.types import CombatState, IncomingHit
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
@@ -49,7 +51,8 @@ from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
-from net.browser_server import browser_player_position, visible_ground_items
+from net.browser_server import _UI_PACKET_TYPES, browser_player_position, visible_ground_items
+from net.browser_widget_actions import BrowserWidgetActions
 from net.player_registry import PlayerRegistry
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt, ServerProt
@@ -1018,6 +1021,8 @@ class FoodTests(unittest.TestCase):
 
     def enter_toa(self, *invocations, member=None):
         self.store.defs.update({
+            4112: (83, 8, 8), 1777: (499, 3, 5), 10670: (1021, 28, 28),
+            275: (108, 0, 0), 276: (108, 1, 31), 2668: (439, 8, 8),
             14345: (3588, 0, 1), 14354: (3589, 10, 13), 14380: (3592, 12, 22),
         })
         for slot in range(8):
@@ -1037,6 +1042,12 @@ class FoodTests(unittest.TestCase):
         self.enterContext(patch.dict(toa_party._parties, clear=True))
         self.enterContext(patch.dict(toa_party._player_party, clear=True))
         self.enterContext(patch.object(teleport, "_VALIDATORS", []))
+        self.server.persistence_registry = PersistenceRegistry()
+        self.server.obj_types = {
+            obj: SimpleNamespace(cost=self.defs.objs[obj].get_int("cost", 1),
+                                 tradeable=True, name=self.defs.objs[obj].name)
+            for obj in (385, 379, 995, 4151, 13190)
+        }
         self.toa = ToaInstanceScript()
         self.toa.startup(self.server.bus, self.server)
         if invocations or member:
@@ -1841,6 +1852,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(12)
         self.assertFalse(instance.toa_raid.tombs_failure)
+        self.assertNotIn(525, self.player.invs)
         self.assertEqual(self.inv[0][0], 27351)
         self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
             "Your party failed to complete the challenge. You have <col=ef1020>2</col> attempts remaining..."
@@ -1945,6 +1957,221 @@ class FoodTests(unittest.TestCase):
         self.advance_death(3)
         self.assertIsNone(self.inv[0])
         self.assertIsNone(_get_inv(member)[0])
+
+    def reload_retrieval(self):
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        registry = self.server.persistence_registry
+        logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo, registry), self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        loader = AccountLoader(repo, persistence_registry=registry)
+        self.player = self.new_player("tester", 1)
+        saved = loader.load("tester")
+        loader.apply_entity(self.player, saved)
+        loader.apply_varps(self.player, saved)
+        self.inv = _get_inv(self.player)
+        self.server._players[1] = self.player
+
+    def claim(self):
+        self.server.bus.publish("loc_op1", 46078, session=self.player, info={"id": 46078})
+
+    def retrieval_click(self, component=6, op=1, slot=-1):
+        packet = client_encoders.if_buttonx(602 << 16 | component, op, slot)
+        return self.send_inputs(self.player, packet)
+
+    def test_retrieval_survives_logout_and_collects_only_what_fits(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        self.assertEqual(len(chest), 120)
+        chest[0] = item_stack(385, 1, {"charges": 7})
+        chest[119] = (385, 1)
+        self.inv[:27] = [(379, 1)] * 27
+        self.reload_retrieval()
+        self.retrieval_click()
+        self.assertIsNone(self.inv[27])
+        self.player.packet_writer.reset_mock()
+        self.claim()
+        self.assertIn(525, self.player.inv_transmitted)
+        self.retrieval_click()
+        self.assertEqual(item_meta(self.inv[27]), {"charges": 7})
+        self.assertEqual(self.player.invs[525][0], (385, 1))
+        self.reload_retrieval()
+        self.inv[2] = None
+        self.claim()
+        self.retrieval_click(3, 2, 0)
+        self.assertEqual(self.inv[2], (385, 1))
+        self.assertTrue(self.player.invs[525].is_empty())
+        self.assertNotIn(525, self.player.inv_transmitted)
+
+    def test_retrieval_browser_actions_require_open_chest_and_authorized_slots(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        get_inv(self.player, 525)[119] = (385, 1)
+        self.player.packet_writer.reset_mock()
+        self.claim()
+        ui = BrowserWidgetActions()
+        for call in self.player.packet_writer.send_raw.call_args_list:
+            protocol, payload = call.args
+            ui.record(_UI_PACKET_TYPES[protocol[0]], payload)
+        for component, op, slot, allowed in (
+                (6, 1, -1, True), (10, 1, -1, True), (3, 2, 119, True),
+                (3, 9, 0, True), (3, 10, 0, True), (3, 2, 120, False), (3, 3, 0, False)):
+            with self.subTest(component=component, op=op, slot=slot):
+                self.assertEqual(ui.allows_action(602 << 16 | component, op, slot,
+                                                  self.server.bus, self.player), allowed)
+        self.retrieval_click()
+        for call in self.player.packet_writer.send_raw.call_args_list:
+            protocol, payload = call.args
+            ui.record(_UI_PACKET_TYPES[protocol[0]], payload)
+        self.assertFalse(ui.allows_action(602 << 16 | 3, 2, 0, self.server.bus, self.player))
+
+    def test_hardcore_wipe_stores_after_raid_cleanup(self):
+        instance, _, member = self.start_het("Hardcore Run")
+        self.toa.default_leave_flow(member)
+        self.inv[:5] = [(385, 1)] * 5
+        self.inv[6] = (27351, 5)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertEqual(self.inv.occupied_space(), 3)
+        self.assertEqual(self.player.invs[525][:2], [(385, 1)] * 2)
+        self.reload_retrieval()
+        self.claim()
+        self.retrieval_click()
+        self.assertEqual(self.inv[:5], [(385, 1)] * 5)
+
+    def test_hardcore_protect_item_survives_prayer_reset(self):
+        _, _, member = self.start_het("Hardcore Run")
+        self.toa.default_leave_flow(member)
+        self.inv[:5] = [(385, 1)] * 5
+        self.player.varps.set_varbit(4112, 1)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertFalse(self.player.varps.get_varbit(4112))
+        self.assertEqual(self.inv.occupied_space(), 4)
+        self.assertEqual(self.player.invs[525].occupied_space(), 1)
+
+    def test_limited_challenge_logout_stores_before_save_with_attempts_left(self):
+        instance, _, member = self.start_het("Softcore Run")
+        self.inv[:5] = [(385, 1)] * 5
+        self.player.worn[3] = item_stack(4151, 1, {"charges": 15})
+        self.reload_retrieval()
+        self.assertFalse(instance.toa_raid.tombs_failure)
+        self.assertTrue(self.player.worn.is_empty())
+        self.assertEqual(self.inv[0], (4151, 1))
+        self.assertEqual(item_meta(self.inv[0]), {"charges": 15})
+        self.assertEqual(self.player.invs[525].occupied_space(), 3)
+
+    def test_retrieval_ultimate_keeps_only_bonds_and_merges_lost_stacks(self):
+        self.start_het("Softcore Run")
+        self.player.varps.set_varbit(1777, 2)
+        self.inv[:4] = [(13190, 1), (385, 1), (995, 60_000), (995, 50_000)]
+        self.manager.handle_logout(self.player, 101)
+        self.assertEqual(self.inv.occupied_space(), 1)
+        self.assertEqual(self.inv[0], (13190, 1))
+        self.assertEqual(self.player.invs[525][:2], [(385, 1), (995, 110_000)])
+        self.assertTrue(self.player.toa_retrieval_locked)
+
+    def test_retrieval_voluntary_exit_preserves_carried_items_and_previous_chest(self):
+        self.start_het("Hardcore Run")
+        self.inv[:5] = [(385, 1)] * 5
+        chest = get_inv(self.player, 525)
+        chest[:3] = [(379, 1), (385, 1), (379, 1)]
+        self.toa.default_leave_flow(self.player)
+        self.assertEqual(self.inv.occupied_space(), 5)
+        self.claim()
+        self.assertIn(social_codecs.game_message("The value of Lobster x 1 is 70 coins."),
+                      self.retrieval_click(3, 9, 0))
+        self.assertIn(social_codecs.game_message(self.defs.objs[379].desc),
+                      self.retrieval_click(3, 10, 0))
+        self.retrieval_click(3, 2, 0)
+        self.assertEqual(self.inv[5:7], [(379, 1)] * 2)
+        self.assertEqual(chest[0], (385, 1))
+        self.assertEqual(chest.occupied_space(), 1)
+
+    def test_retrieval_fee_uses_unit_price_for_protection_and_stack_total_for_payment(self):
+        _, _, member = self.start_het("Hardcore Run")
+        self.toa.default_leave_flow(member)
+        self.inv[:4] = [(385, 1)] * 3 + [(995, 100_000)]
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.reload_retrieval()
+        self.assertEqual(self.player.invs[525][0], (995, 100_000))
+        self.inv[3] = (995, 400)
+        bank = get_inv(self.player, 95)
+        bank[0] = (995, 599)
+        self.claim()
+        self.assertEqual(self.player.varps.get_varp(261), 39)
+        self.retrieval_click(3, 2, 0)
+        self.retrieval_click()
+        self.assertEqual(self.inv[3], (995, 400))
+        self.assertEqual(bank[0], (995, 599))
+        bank[0] = (995, 700)
+        self.retrieval_click()
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(bank[0], (995, 100))
+        self.assertEqual(self.player.varps.get_varp(261), 38)
+        self.reload_retrieval()
+        self.claim()
+        self.retrieval_click()
+        self.assertEqual(self.inv[3], (995, 100_000))
+        self.assertTrue(self.player.invs[525].is_empty())
+
+    def test_retrieval_tiers_cap_and_iron_discount(self):
+        self.enter_toa()
+        chest = get_inv(self.player, 525)
+        for mode, expected in ((0, 500_000), (1, 250_000), (2, 500_000)):
+            with self.subTest(mode=mode):
+                self.player.varps.set_varbit(1777, mode)
+                chest[:6] = [(995, 10_000_000)] * 6
+                self.assertEqual(self.toa.retrieval.fee(self.player, chest), expected)
+        chest[:6] = [(995, amount) for amount in (99_999, 100_000, 1_000_000, 10_000_000, 1, 1)]
+        self.assertEqual(self.toa.retrieval.fee(self.player, chest), 111_000)
+
+    def test_retrieval_overflow_and_discard_confirmation(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        chest[0] = (995, 5)
+        self.inv[0] = (995, 2_147_483_647)
+        self.claim()
+        self.retrieval_click()
+        self.assertEqual(chest[0], (995, 5))
+        self.retrieval_click(10)
+        self.player.pending_choice_input[0](2)
+        self.assertEqual(chest[0], (995, 5))
+        self.retrieval_click(10)
+        self.player.pending_choice_input[0](1)
+        self.assertTrue(chest.is_empty())
+
+    def test_retrieval_replaces_old_chest_and_normal_death_discards_it(self):
+        _, _, member = self.start_het("Hardcore Run")
+        self.toa.default_leave_flow(member)
+        get_inv(self.player, 525)[0] = (379, 1)
+        self.server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), self.server, None, None, None)
+        self.player.worn[3] = (4151, 1)
+        self.inv[:5] = [(385, 1)] * 4 + [(13190, 1)]
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertEqual(self.inv[:4], [(13190, 1), (4151, 1), (385, 1), (385, 1)])
+        self.assertTrue(self.player.worn.is_empty())
+        self.assertEqual(self.player.player_info_state.worn_objs, [None] * 12)
+        chest = self.player.invs[525]
+        self.assertEqual(chest[:2], [(385, 1)] * 2)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertTrue(chest.is_empty())
+
+    def test_retrieval_missing_definition_preserves_both_inventories(self):
+        self.start_het("Hardcore Run")
+        self.inv[:5] = [(385, 1)] * 5
+        self.server.obj_types.clear()
+        chest = get_inv(self.player, 525)
+        chest[0] = (379, 1)
+        with self.assertLogs("rsprox.content.bosses.toa", "WARNING"):
+            self.manager.handle_logout(self.player, 101)
+        self.assertEqual(self.inv[:5], [(385, 1)] * 5)
+        self.assertEqual(chest[0], (379, 1))
 
     def test_hardcore_death_exhausts_attempt_and_ejects_party(self):
         instance, room, member = self.start_het("Hardcore Run")
@@ -2054,6 +2281,7 @@ class FoodTests(unittest.TestCase):
         logout.process()
         self.assertEqual(snapshots, [(False, False, instance.spec.exit_coord, 0, 1, 1)] * 2)
         self.assertEqual(raid.team_deaths, 0)
+        self.assertNotIn(525, self.player.invs)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
         self.assertEqual(instance.occupants, {"member"})
         member.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with Tombs of Amascut item retrieval after limited attempts.**
+**Start with Tombs of Amascut puzzle exits and Osmumten.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,26 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut item retrieval after limited attempts
+## Active batch · Tombs of Amascut room progression
 
-**First change** · Extend [the Hardcore failure and challenge logout tests](tests/test_food.py).
-Use start_het("Hardcore Run"), let the other player leave, put five
-sharks (385) in separate slots, apply a lethal hit and advance 12 ticks.
-All five remain in the backpack and inventory 525 is absent. Compare
-ToaDeathScript.wipeAftermath, ToaRaidManager.leave, ToaRetrieval.store,
-ToaRetrievalScript and ToaRetrievalTest with
-[the wipe and leave handlers](content/bosses/toa/instance.py).
-Verify the ordinary keep count and Protect Item snapshot before prayer
-reset. Distinguish exhausted attempts from unsafe logout in a limited
-raid, ordinary retry, voluntary leave and unlimited attempts.
+**First change** · Extend [the Het tests](tests/test_food.py). Start Het
+with start_het(), leave the room stage STARTED and the puzzle game state
+absent, then use door 45131. [The continue handler](content/bosses/toa/instance.py)
+checks an optional game-state flag, so missing state can allow travel.
+Verify against ToaRaidScript.puzzleExit and the actual completion callers.
+Use the encounter stage as the authority. Check 45131, 45397, 45337 and
+45500 against cache 2796, including op1 confirmation and op2 quick travel.
+Reject incomplete challenges and stale confirmations after leaving, room
+replacement or a wipe. Prove a completed puzzle advances exactly once.
 
-Trace item selection, equipment, metadata, prices, fees, chest access
-and recovery through the existing inventory and JSON save paths.
-Verify revision 243 gravestone inventory 525, the chest location and
-client actions against cache 2796. Prove recovery across logout and
-relogin before enabling item loss. Keep raid-only cleanup ahead of
-selection. Check capacity, repeat deaths, interrupted collection and
-unavailable price data. Preserve other gameplay and existing saves.
+**Next** · Compare ToaRaidScript.osmumten and rewardCrystal with
+_on_osmumten_click, mark_path_cleared and _do_complete_room. The NPC
+handler currently grants path credit and returns to the Nexus without
+checking completion. Verify boss completion, reward-room exit, both
+NPC actions, ghost restrictions and disconnects before changing travel.
+Keep path credit with the verified completion owner.
 
-**Related checks** · Compare puzzle continuation and Osmumten with
-ToaRaidScript before allowing room changes or granting path credit.
-Check wipe fade, minimap and music separately. Verify pit-fall callers
+**Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,
 TidalWaves and ZebakPoison before extending encounter mechanics.
 Keep content-specific movement and damage separate from shared death timing.

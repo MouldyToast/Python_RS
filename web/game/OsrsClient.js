@@ -84,6 +84,9 @@ export const INVENTORY_GROUP_ID = 149;
 export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
+const MAIN_MODAL_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 16;
+const GRAVESTONE_RETRIEVAL_GROUP_ID = 602;
+const GRAVESTONE_TRANSMIT_DATA = 3478;
 const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
 const SCRIPT_CHATMENU_OPTIONS = 58;
@@ -113,6 +116,7 @@ const BUFF_BAR_SCRIPTS = new Set([5929, 5931, 5937]);
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
 const WELCOME_BANNER_SCRIPT = 1207;
 const GAMEFRAME_SCRIPTS = new Set([
+    GRAVESTONE_TRANSMIT_DATA,
     LOGIN_SCRIPT, 109, 1749, SCRIPT_CHATMENU_OPTIONS, CHATDEFAULT_STOPINPUT_SCRIPT, CHATDEFAULT_RESTOREINPUT_SCRIPT,
     227, 915, 917, 2524, // Steel border, side tab and modal.
     8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
@@ -1009,10 +1013,11 @@ export class OsrsClient {
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
         const isBuffBar = target.uid === BUFF_BAR_TARGET_UID && payload.groupId === BUFF_BAR_GROUP_ID;
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
+        const isRetrieval = target.uid === MAIN_MODAL_UID && payload.groupId === GRAVESTONE_RETRIEVAL_GROUP_ID;
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
+            target.uid !== PM_CHAT_PANE && !isRetrieval && !isWorldMap && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);

@@ -79,7 +79,7 @@ class ChallengeResult:
 class PlayerRaidState:
     __slots__ = ("username", "individual_deaths", "points",
                  "damage_done", "damage_taken", "is_ghost", "ghost_type", "hidden_tabs",
-                 "locust_drops")
+                 "locust_drops", "protect_item_at_death")
 
     def __init__(self, username):
         self.username = username
@@ -91,6 +91,7 @@ class PlayerRaidState:
         self.ghost_type = None
         self.hidden_tabs = {}
         self.locust_drops = []
+        self.protect_item_at_death = False
 
 
 # ======================================================================

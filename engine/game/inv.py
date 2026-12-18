@@ -17,6 +17,7 @@ api/player/output/UpdateInventory.kt, not the inv model.
 
 __all__ = [
     "INV_BANK",
+    "INV_GRAVESTONE",
     "INV_CAPACITY",
     "INV_GROUP_STORAGE",
     "INV_INVENTORY",
@@ -49,41 +50,18 @@ from engine.game.item import item_meta, item_stack
 logger = logging.getLogger("rsprox.inv")
 
 
-INV_INVENTORY = 93        # backpack
-INV_WORN = 94             # equipment  (also defined in
-                          # api/combat/combat_weapon/combat_equipment.py
-                          # as INV_WORN — engine cannot import that, and
-                          # retiring the duplicate is its own patch)
-INV_BANK = 95             # bank
-# Group Ironman shared storage.  BOTH ids are hardcoded in the
-# rev-239 clientscripts and cannot be substituted:
-# [proc,shared_bank_update] reads inv_getobj(inv_group_temp, ...) and
-# [proc,shared_bank_side_build] reads inv_size(inv_player_temp).  The
-# shared bank's side panel is a SECOND container, not inv 93.
-INV_GROUP_STORAGE = 659   # inv_group_temp,  dump.inv size=200
-INV_PLAYER_TEMP = 660     # inv_player_temp, dump.inv size=28
-# [clientscript,bankside_init] draws 15:11 from this inv directly —
-# ~bankside_bag_draw($lootingbag_items, looting_bag) plus an
-# if_setoninvtransmit over {looting_bag} — so transmitting it is the
-# whole of populating the panel.
-INV_LOOTING_BAG = 516     # looting_bag, dump.inv size=28
-INV_CAPACITY = 28         # legacy alias for INV_SIZES[INV_INVENTORY]
+INV_INVENTORY = 93
+INV_WORN = 94
+INV_BANK = 95
+INV_LOOTING_BAG = 516
+INV_GRAVESTONE = 525
+INV_GROUP_STORAGE = 659
+INV_PLAYER_TEMP = 660
+INV_CAPACITY = 28
 
-# Container rules, keyed by inv id.  rsmod reads these off the cache
-# InvType (dump.inv `size=`) plus per-inv overrides in
-# api/config/editors/InvEdits.kt.  dump.inv is already parsed by
-# api/parsers/entity_defs.py (`invs[id].raw["size"]`); sourcing
-# INV_SIZES from it lands with the bank, when a 1410-slot container
-# makes the literal untenable.
-# 95 = 1410 in dump.inv, not the 800 rsmod calls "capacity".  The array
-# is the full 1410; usable capacity is gated separately — rsmod puts it
-# behind the `bank_capacity` varbit on a SYNTHETIC varp
-# (inv_capacity_65530, built in VarpBuilds.kt, absent from the cache),
-# so it is pure server state the client never sees.  Not needed to
-# render the interface; it lands with the deposit path.
-INV_SIZES = {INV_INVENTORY: 28, INV_WORN: 14, INV_BANK: 1410,
+INV_SIZES = {INV_INVENTORY: INV_CAPACITY, INV_WORN: 14, INV_BANK: 1410,
              INV_GROUP_STORAGE: 200, INV_PLAYER_TEMP: 28,
-             INV_LOOTING_BAG: 28,
+             INV_LOOTING_BAG: 28, INV_GRAVESTONE: 120,
              **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds (dump.inv)
              207: 42,                 # trail_puzzlehintinv (loadout preview)
              # Revision 243 InvType capacity. GE payouts use slots 0 and 1.

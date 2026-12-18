@@ -10,7 +10,7 @@ SAILING_INTERFACES = frozenset(
     if name.startswith(("sailing_", "port_task_")) and type(value) is int
 )
 
-ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings, interfaces.poh_options}
+ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval}
 
 
 class BrowserWidgetActions(InterfaceState):

@@ -86,6 +86,7 @@ class interfaces:
     account                 = 109
     chatbox                 = 162
     combat_interface        = 593
+    gravestone_retrieval    = 602
     emote                   = 216
     friends                 = 429
     questlist               = 399

@@ -1,19 +1,33 @@
 import logging
 import random
 
-from api.config import refs
-from api.player_output.ui_api import if_close_sub, if_open_overlay, translate_target
-from api.combat.hit.player_hit_processor import apply_typeless_hit
-from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
+from api.account.character.persistence_registry import PersistenceSegment
+from api.bank.bank_storage import MAX_STACK_SIZE, remove_banked_item
 from api.combat.combat_commons.combat_effects import replace_active_prayers
-from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
-from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
+from api.combat.hit.player_hit_processor import apply_typeless_hit
+from api.config import refs
+from api.grand_exchange.ge_price_manager import get_guide_price
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from api.player_output.output import _send
+from api.inv_plugin.combat_equipment_ops import after_equipment_change
+from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
+from api.player.worn.equipment_checks import held_item
+from api.player_output.dialogs import choice_dialog, mesbox
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps, _send
+from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
+from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
+from api.player_output.ui_api import (
+    if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
+    mes, run_client_script, translate_target,
+)
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
 from content.consumables.consumable_defs import POTIONS
-from engine.game.inv import _get_inv, inv_add, inv_has, inv_send
+from engine.game.inv import (
+    INV_BANK, INV_GRAVESTONE, Inv, _get_inv, get_inv, inv_add, inv_count, inv_has, inv_remove,
+    inv_send, inv_send_stop,
+)
+from engine.game.item import item_meta, item_stack
 from engine.game.teleport import register_teleport_validator
 from net.interface_codecs import pack_combined
 
@@ -433,10 +447,225 @@ GHOST_TABS = {
 }
 
 
+PROTECT_ITEM = 4112
+BONDS = {13190, 13192}
+ULTIMATE_IRONMAN = 2
+
+
+class ToaRetrieval(PersistenceSegment):
+    key = "toa_retrieval_locked"
+    INTERFACE = refs.interfaces.gravestone_retrieval
+    ITEMS = (INTERFACE, 3)
+    COINS = 995
+
+    def __init__(self, bus, server):
+        self.server = server
+        server.persistence_registry.register(self)
+        bus.subscribe("loc_op1", 46078, self.open)
+        bus.subscribe("if_close", self.INTERFACE, self.close)
+        bus.subscribe("if_button", pack_combined(*self.ITEMS), self.item_op)
+        bus.subscribe("if_button", pack_combined(self.INTERFACE, 6), self.unlock_or_collect)
+        bus.subscribe("if_button", pack_combined(self.INTERFACE, 10), self.confirm_discard)
+        bus.subscribe_unbound("player_death_finish", self.on_death)
+
+    def save(self, session):
+        return getattr(session, self.key, False) or None
+
+    def load(self, session, data):
+        session.toa_retrieval_locked = bool(data)
+
+    def price(self, item):
+        return get_guide_price(item[0], self.server.obj_types)
+
+    def fee(self, player, chest):
+        total = 0
+        for item in chest:
+            if not item:
+                continue
+            value = self.price(item) * item[1]
+            if value >= 10_000_000:
+                total += 100_000
+            elif value >= 1_000_000:
+                total += 10_000
+            elif value >= 100_000:
+                total += 1_000
+        total = min(total, 500_000)
+        mode = player.varps.get_varbit(refs.varbits.ironman)
+        return total if mode in (0, ULTIMATE_IRONMAN) else total // 2
+
+    def store(self, player, protect_item, logout):
+        inv = _get_inv(player)
+        worn = player.worn
+        carried = [item for item in inv if item]
+        carried.extend(held_item(item) for item in worn if item)
+        definitions = self.server.obj_types or {}
+        if any(item[0] not in definitions for item in carried):
+            logger.warning("Missing item definition during Tombs retrieval for %s", player.username)
+            return
+        keep = 4 if protect_item else 3
+        if player.varps.get_varbit(refs.varbits.ironman) == ULTIMATE_IRONMAN:
+            keep = 0
+        protected = [item for item in carried if item[0] in BONDS]
+        normal = sorted((item for item in carried if item[0] not in BONDS),
+                        key=self.price, reverse=True)
+        kept = protected + normal[:keep]
+        lost = normal[keep:]
+        lost.sort(key=lambda item: not definitions[item[0]].tradeable)
+        chest = get_inv(player, INV_GRAVESTONE)
+        if len(kept) > len(inv):
+            return
+        pending = Inv(INV_GRAVESTONE, len(chest))
+        for item in lost:
+            obj_id, count = item
+            if inv_count(pending, obj_id) + count > MAX_STACK_SIZE:
+                return
+            if inv_add(pending, self.server, obj_id, count, meta=item_meta(item)) != count:
+                return
+        player.toa_retrieval_locked = self.fee(player, pending) > 0
+        chest[:] = pending
+        inv[:] = kept + [None] * (len(inv) - len(kept))
+        equipped = not worn.is_empty()
+        worn.clear()
+        if logout:
+            return
+        if equipped:
+            after_equipment_change(self.server.combat_system.equip_ctx, player)
+        else:
+            inv_send(player, inv)
+        if lost:
+            mes(player, "A magical chest has retrieved some of your items. You can collect them "
+                "from it in the Tombs of Amascut lobby.")
+
+    def on_death(self, session):
+        if INV_GRAVESTONE in session.invs and session.combat.death_override is None:
+            session.invs[INV_GRAVESTONE].clear()
+            session.toa_retrieval_locked = False
+
+    def active_chest(self, session):
+        if self.INTERFACE in (getattr(session, "open_modal_ifaces", None) or ()):
+            return session.invs.get(INV_GRAVESTONE)
+
+    def display_fee(self, session, fee):
+        session.toa_retrieval_locked = fee > 0
+        run_client_script(session, 3478, fee, 0)
+        session.varps.set_varp(refs.varps.if1, 39 if fee else 38)
+        session.varps.set_varp(refs.varps.if2, 0)
+        session.varps.set_varp(refs.varps.if3, 0)
+        _flush_varps(session)
+
+    def open(self, session, **_):
+        chest = session.invs.get(INV_GRAVESTONE)
+        if not chest or chest.is_empty():
+            mesbox(session, "There is nothing to collect.", None)
+            return
+        definitions = self.server.obj_types or {}
+        if any(item and item[0] not in definitions for item in chest):
+            mes(session, "The retrieval service is temporarily unavailable.")
+            return
+        fee = self.fee(session, chest) if getattr(session, "toa_retrieval_locked", False) else 0
+        self.display_fee(session, fee)
+        inv_send(session, chest, force_full=True)
+        if_open_main_modal(session, self.INTERFACE)
+        if_set_events(session, self.ITEMS, 0, len(chest) - 1, IfEvent.Op2 | IfEvent.Op9 | IfEvent.Op10)
+
+    def close(self, session):
+        inv_send_stop(session, session.invs[INV_GRAVESTONE])
+
+    def unlock_or_collect(self, session, op, **_):
+        chest = self.active_chest(session)
+        if op != 1 or not chest or chest.is_empty():
+            return
+        if not getattr(session, "toa_retrieval_locked", False):
+            self.collect(session, chest)
+            return
+        fee = self.fee(session, chest)
+        inv = _get_inv(session)
+        bank = get_inv(session, INV_BANK)
+        carried = min(fee, inv_count(inv, self.COINS))
+        if carried + inv_count(bank, self.COINS) < fee:
+            mes(session, f"You need at least {fee:,} coins to unlock your retrieval service.")
+            return
+        if carried:
+            inv_remove(inv, self.COINS, carried)
+            inv_send(session, inv)
+        if fee > carried:
+            remove_banked_item(session, bank, self.COINS, fee - carried)
+        self.display_fee(session, 0)
+        mes(session, "You've unlocked the contents of the retrieval service.")
+
+    def item_op(self, session, op, sub, **_):
+        chest = self.active_chest(session)
+        if not chest or not 0 <= sub < len(chest) or not chest[sub]:
+            return
+        item = chest[sub]
+        obj_id, count = item
+        if op == 2:
+            if getattr(session, "toa_retrieval_locked", False):
+                mes(session, "You need to unlock your retrieval service first.")
+            else:
+                self.collect(session, chest, obj_id)
+        elif op == 9:
+            obj = self.server.obj_types.get(obj_id)
+            if obj and obj.tradeable:
+                mes(session, f"The value of {obj.name} x {count} is {self.price(item) * count:,} coins.")
+            else:
+                mes(session, "This item is untradeable.")
+        elif op == 10:
+            obj = self.server.entity_defs.objs.get(obj_id)
+            mes(session, obj.desc if obj and obj.desc else "It's an item.")
+
+    def collect(self, session, chest, selected=None):
+        inv = _get_inv(session)
+        remaining = []
+        for item in chest:
+            if not item:
+                continue
+            obj_id, count = item
+            if ((selected is not None and obj_id != selected)
+                    or inv_count(inv, obj_id) + count > MAX_STACK_SIZE):
+                remaining.append(item)
+                continue
+            meta = item_meta(item)
+            moved = inv_add(inv, self.server, obj_id, count, meta=meta)
+            if moved < count:
+                remaining.append(item_stack(obj_id, count - moved, meta))
+        chest[:] = remaining + [None] * (len(chest) - len(remaining))
+        inv_send(session, inv)
+        if remaining:
+            inv_send(session, chest)
+            if selected is None:
+                mes(session, "Not enough space in your inventory to reclaim all of the items.")
+        else:
+            if_close_modals(session, self.server.bus)
+            mes(session, "You reclaim all of your items from the retrieval service.")
+
+    def confirm_discard(self, session, op, **_):
+        chest = self.active_chest(session)
+        if op != 1 or not chest or chest.is_empty():
+            return
+        if_close_modals(session, self.server.bus)
+
+        contents = list(chest)
+
+        def confirm(pick):
+            if any(before is not after for before, after in zip(contents, chest)):
+                return
+            if pick == 1:
+                chest.clear()
+                session.toa_retrieval_locked = False
+                mes(session, "All the contents of the retrieval service have been discarded.")
+            else:
+                self.open(session)
+
+        choice_dialog(session, "Are you sure you wish to discard all the items?",
+                      ["Yes, discard them all.", "No, keep them."], confirm)
+
+
 class ToaInstanceScript(InstanceScript):
     key = "toa"
 
     def configure(self, bus, server):
+        self.retrieval = ToaRetrieval(bus, server)
         register_teleport_validator(toa_mechanics.teleport_refusal)
         for loc_id in DOOR_TO_PATH:
             bus.subscribe_if_absent("loc_op1", loc_id,
@@ -628,14 +857,19 @@ class ToaInstanceScript(InstanceScript):
         if username not in raid.original_players:
             return
         self._set_ghost(raid, player, False)
-        self._clear_locust_drops(raid.player_states[username])
+        state = raid.player_states[username]
+        self._clear_locust_drops(state)
         self._remove_raid_items(player, logout)
         toa_party.close_raid_hud(player)
-        if self.manager.session_for_id(instance.id) is None:
-            return
         room = raid.get_or_create_room(raid.current_room)
         started = room.stage == toa_scaling.EncounterStage.STARTED
         unsafe = logout and started and self._in_challenge(instance, room, player)
+        if raid.tombs_failure:
+            self.retrieval.store(player, state.protect_item_at_death, logout)
+        elif unsafe and raid.permitted_deaths != -1:
+            self.retrieval.store(player, player.varps.get_varbit(PROTECT_ITEM), logout)
+        if self.manager.session_for_id(instance.id) is None:
+            return
         toa_mechanics.process_leave(raid, username, challenge_logout=unsafe)
         toa_party.sync_raid_hud(instance, self.manager, roster_changed=True)
         if unsafe:
@@ -744,7 +978,6 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self._travel_instance(session)
         if inst_session is None:
             return
-        from api.player_output.dialogs import choice_dialog
 
         def abandon(pick):
             if pick == 1 and self._travel_instance(session) is inst_session:
@@ -812,7 +1045,6 @@ class ToaInstanceScript(InstanceScript):
         elif room.stage in (toa_scaling.EncounterStage.STARTED, toa_scaling.EncounterStage.COMPLETED):
             self._walk_barrier(session, bx, bz)
         elif not inside:
-            from api.player_output.dialogs import choice_dialog
             def _on_confirm(pick):
                 if pick != 1 or self._travel_instance(session) is not inst_session:
                     return
@@ -1354,7 +1586,6 @@ class ToaInstanceScript(InstanceScript):
                 self._enter_zebak(inst_session)
 
         if room_key != "wardens1" and room.stage == toa_scaling.EncounterStage.NOT_STARTED:
-            from api.player_output.dialogs import choice_dialog
             def _on_confirm(pick):
                 if pick == 1 and self._travel_instance(session) is inst_session and inst_session.region is region:
                     _do_enter()
@@ -2206,6 +2437,8 @@ class ToaInstanceScript(InstanceScript):
     def _begin_death(self, session, player):
         if not toa_mechanics.is_raid_member(session, player):
             return None
+        state = session.toa_raid.player_states[player.username.lower()]
+        state.protect_item_at_death = player.varps.get_varbit(PROTECT_ITEM)
         deaths = refs.varps.tracking_deaths
         player.varps.set_varp(deaths, player.varps.get_varp(deaths) + 1)
         raid = session.toa_raid
