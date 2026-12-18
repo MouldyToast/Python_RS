@@ -116,42 +116,21 @@ def _to_i32(v):
     return v - 0x100000000 if v >= 0x80000000 else v
 
 
-class _OrderedDirty(dict):
-    """Insertion-ordered dirty set (dict keyed by varp_id).  Keeps the
-    author's set order as the wire order — sorting by varp ID broke
-    capture-faithful varp sequences (e.g. sidepanel boat_type 5117
-    flushing before 5118/5119 on disembark, firing CS2 vartransmit
-    hooks against a null dbrow).  .add() kept for the force-send call
-    sites (gameframe, commands, movement, prayer, login)."""
-
-    def add(self, varp_id):
-        self[varp_id] = None
-
-
 class PlayerVarps:
-    """Per-player varp state with varbit read/write and dirty tracking.
-
-    Usage:
-        pv = PlayerVarps(varbit_store)
-        pv.set_varbit(4609, 1)
-        for prot, payload, desc in pv.flush_changed():
-            send(prot, payload, desc)
-    """
-
     def __init__(self, varbit_store: VarbitStore):
         self.store = varbit_store
-        self.varps = {}         # {varp_id: int} — current values
-        self.dirty = _OrderedDirty()  # {varp_id} — changed since last flush, in set order
+        self.varps: dict[int, int] = {}
+        self.dirty: dict[int, None] = {}
 
     def get_varp(self, varp_id: int) -> int:
         return self.varps.get(varp_id, 0)
 
-    def set_varp(self, varp_id: int, value: int):
+    def set_varp(self, varp_id: int, value: int, *, force=False):
         value = _to_i32(value)
         old = self.varps.get(varp_id, 0)
-        if old != value:
+        if force or old != value:
             self.varps[varp_id] = value
-            self.dirty.add(varp_id)
+            self.resync_varp(varp_id)
 
     def get_varbit(self, varbit_id: int) -> int:
         """Read a varbit value from the current varp state."""
@@ -175,15 +154,15 @@ class PlayerVarps:
         mask = _BIT_MASKS[bits] << start_bit
 
         old_varp = self.varps.get(varp_id, 0)
-        new_varp = _to_i32((old_varp & ~mask) | ((value & _BIT_MASKS[bits]) << start_bit))
-        if old_varp != new_varp:
-            self.varps[varp_id] = new_varp
-            self.dirty.add(varp_id)
+        self.set_varp(varp_id, (old_varp & ~mask) | ((value << start_bit) & mask))
+
+    def resync_varp(self, varp_id: int):
+        self.dirty[varp_id] = None
 
     def resync_varbit(self, varbit_id: int):
         definition = self.store.get(varbit_id)
         if definition is not None:
-            self.dirty.add(definition[0])
+            self.resync_varp(definition[0])
 
     def reset(self):
         """Clear all varps (matches VARP_RESET)."""

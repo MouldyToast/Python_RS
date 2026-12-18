@@ -4,7 +4,7 @@ from functools import partial
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
-from api.script.script_dsl import on_if_button_id, on_if_close_id, on_overlay_button, on_player_login
+from api.script.script_dsl import on_if_close_id, on_overlay_button, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
 from api.player_output.ui_api import (
     if_open_overlay, if_close_overlay, run_client_script, mes,
@@ -93,11 +93,7 @@ def _map_closed(session):
 class WorldMapPlugin(PluginScript):
     def startup(self, bus, server):
 
-        def orb_click(session, op, sub=-1, *, group):
-            if not session.ui.contains_overlay(group):
-                return
-            if sub != -1 or op not in (1, 2, 3, 4) or not getattr(session, "logged_in", True):
-                return
+        def orb_click(op, session):
             _synth_sound(session, SYNTH_WORLDMAP_CLICK)
             if op == 4:
                 _toggle_minimap(session)
@@ -109,7 +105,7 @@ class WorldMapPlugin(PluginScript):
                 open_floating(session)
 
         for comp in (components.orbs_worldmap, components.orbs_nomap_worldmap):
-            on_if_button_id(bus, *comp, partial(orb_click, group=comp[0]))
+            on_overlay_button(bus, comp, {op: partial(orb_click, op) for op in (1, 2, 3, 4)})
 
         def close_click(session):
             _synth_sound(session, SYNTH_WORLDMAP_CLICK)

@@ -3,16 +3,21 @@ from collections import deque
 from pathlib import Path
 import json
 import subprocess
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.account.character.character_applier import CharacterApplier
+from api.account.character.character_repository import CharacterRepository
+from api.account.saver.account_saving_service import AccountSavingService
 from api.combat.combat_commons.types import CombatState
 from api.config.gameframe_loader import GameframeLoader
 from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output import ui_api
 from api.stats.stats import init_stats
+from content.interfaces.combat_tab import CombatTabPlugin
+from content.interfaces.xp_orb import XpOrbPlugin
 from content.interfaces.emotes import EmotesPlugin
 from content.interfaces.gameframe import move_gameframe
 from content.interfaces.settings_plugin import SettingsPlugin
@@ -40,6 +45,173 @@ OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
 MUSIC = bytes.fromhex("00 00 00 00 00 80 0b 00 ef 00 ff 0f 1f 00 00 00")
+
+
+class OrbPackets(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        player = self.player
+        player.logged_in = True
+        player.ui.bus = self.bus
+        player.ui.set_top_level(161)
+        self.server.dumps_loader = self.loader
+        XpOrbPlugin().startup(self.bus, self.server)
+        SettingsPlugin().startup(self.bus, self.server)
+
+    def test_replaced_orbs_ignore_toggle_and_setup(self):
+        self.player.ui.open_overlay(895, 161, 33)
+        self.button((160, 6), 1)
+        self.button((160, 6), 2)
+        self.assertEqual(self.player.varps.get_varbit(4702), 0)
+        self.assertFalse(self.output)
+
+    def test_stale_setup_buttons_leave_settings_open(self):
+        ui_api.if_open_main_modal(self.player, 134)
+        self.output.clear()
+        for child in (45, 46):
+            self.button((137, child), 1)
+            self.assertEqual(self.player.open_modal_ifaces, [134])
+            self.assertFalse(self.output)
+
+    def test_orb_layouts_validate_operations_and_setup_lifetime(self):
+        player = self.player
+        for group, xp, run, close in ((160, 6, 28, 45), (895, 4, 26, 46)):
+            with self.subTest(group=group):
+                player.ui.open_overlay(group, 161, 33)
+                self.output.clear()
+                self.button((group, xp), 3)
+                self.button((group, xp), 2, 0)
+                self.button((group, run), 2)
+                self.assertFalse(self.output)
+                self.button((group, xp), 1)
+                self.assertEqual(player.ui.get_overlay_target(122), 161 << 16 | 9)
+                self.button((group, xp), 2)
+                self.assertEqual(player.open_modal_ifaces, [137])
+                self.button((137, close), 2)
+                self.button((137, close), 1, 0)
+                self.assertEqual(player.open_modal_ifaces, [137])
+                self.button((137, close), 1)
+                self.assertFalse(player.open_modal_ifaces)
+                self.output.clear()
+                self.button((137, close), 1)
+                self.assertFalse(self.output)
+                self.button((group, xp), 1)
+                self.assertFalse(player.ui.contains_overlay(122))
+
+    def test_run_controls_follow_mounted_layout_and_logout(self):
+        player = self.player
+        player.player_info_state = Mock()
+        player.running = False
+        for group, child, target in ((160, 28, 33), (895, 26, 33), (116, 30, 87)):
+            with self.subTest(group=group):
+                self.button((group, child), 1)
+                self.assertFalse(player.running)
+                player.ui.open_overlay(group, 161, target)
+                self.button((group, child), 1, 0)
+                self.assertFalse(player.running)
+                self.button((group, child), 1)
+                self.assertEqual(player.varps.get_varp(173), 1)
+                player.player_info_state.set_move_speed.assert_called_with(2)
+                self.button((group, child), 1)
+                self.assertEqual(player.varps.get_varp(173), 0)
+                player.player_info_state.set_move_speed.assert_called_with(1)
+        self.button((895, 4), 2)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(player)
+        self.output.clear()
+        for component in ((895, 26), (895, 4), (137, 46), (116, 30)):
+            self.button(component, 1)
+        self.assertFalse(self.output)
+
+    def test_special_orb_routes_each_hand_only_while_mounted(self):
+        CombatTabPlugin().startup(self.bus, self.server)
+        player = self.player
+        player.worn = self.worn
+        self.worn[5] = (34719, 1)
+        for group, child in ((160, 36), (895, 34)):
+            with self.subTest(group=group):
+                self.worn[3] = (1215, 1)
+                orb = group, child
+                self.output.clear()
+                self.button(orb, 1)
+                player.ui.open_overlay(group, 161, 33)
+                self.button(orb, 3)
+                self.button(orb, 1, 0)
+                self.assertFalse(self.output)
+                self.button(orb, 1)
+                self.assertEqual(player.varps.get_varp(301), 1)
+                self.output.clear()
+                self.button(orb, 2)
+                self.assertEqual(player.varps.get_varp(301), 1)
+                self.assertEqual([prot for prot, _ in self.output], [ServerProt.MESSAGE_GAME, ServerProt.VARP_SMALL])
+                self.button(orb, 1)
+                self.worn[3] = None
+                self.output.clear()
+                self.button(orb, 2)
+                self.assertFalse(self.output)
+                self.button(orb, 1)
+                self.assertEqual(player.varps.get_varp(301), 0)
+                self.assertEqual(self.output[0][0], ServerProt.MESSAGE_GAME)
+
+    def test_xp_toggle_round_trips_through_json_and_login_defaults(self):
+        repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        saver = AccountSavingService(repository)
+        player = self.player
+        player.ui.open_overlay(160, 161, 33)
+        player.varps.set_varbit(4702, 1)
+        baseline = dict(player.varps.varps)
+        session = SimpleNamespace(player=player, _login_varp_baseline=baseline)
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.button((160, 6), 1)
+                self.assertTrue(saver.save(session))
+                saved = repository.load(player.username)
+                self.assertEqual(1055 in saved["varps"], not enabled)
+                restored, _ = self.new_player(player.username)
+                restored.varps.set_varbit(4702, 1)
+                CharacterApplier().apply_varps(restored, saved)
+                self.bus.publish_unbound("session_engine_login", session=restored, players={})
+                self.assertEqual(restored.ui.contains_overlay(122), enabled)
+
+    def test_saved_visibility_welcome_frame_moves_and_spyglass(self):
+        player = self.player
+        player._gameframe = GameframeLoader()
+        player.packet_writer.byte_offset = 0
+        player.stats = init_stats()
+        player.hp = 10
+        player.combat = CombatState()
+        send_login_packets(player, self.bus)
+        self.assertEqual(player.varps.get_varbit(4702), 1)
+        self.assertFalse(player.ui.contains_overlay(122))
+        for enabled in (0, 1):
+            with self.subTest(enabled=enabled):
+                saved = 3 | (enabled << 13)
+                CharacterApplier().apply_varps(player, {"varps": {1055: saved}})
+                self.bus.publish_unbound("session_engine_login", session=player, players={})
+                self.assertEqual(player.varps.get_varp(1055), saved)
+                player.ui.set_top_level(welcome_screen.ROOT)
+                player.browser_welcome_root = 161
+                self.output.clear()
+                self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+                self.assertEqual(self.output.count((ServerProt.IF_OPENSUB,
+                                                    interface_codecs.open_sub(122, 161, 9, 1))), enabled)
+                for frame, child in ((548, 34), (164, 9), (161, 9)):
+                    move_gameframe(player, frame)
+                    target = frame << 16 | child if enabled else None
+                    self.assertEqual(player.ui.get_overlay_target(122), target)
+                    spy._close_cutscene_tabs(player)
+                    self.assertFalse(player.ui.contains_overlay(122))
+                    spy._reopen_all_tabs(player)
+                    self.assertEqual(player.ui.get_overlay_target(122), target)
+
+    def test_replacement_survives_toggle_and_spyglass(self):
+        player = self.player
+        player.ui.open_overlay(160, 161, 33)
+        player.ui.open_overlay(481, 161, 9)
+        self.button((160, 6), 1)
+        spy._close_cutscene_tabs(player)
+        spy._reopen_all_tabs(player)
+        self.button((160, 6), 1)
+        self.assertEqual(player.ui.get_overlay_target(481), 161 << 16 | 9)
 
 
 class JournalPackets(BankPacketTestCase):
@@ -213,6 +385,31 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ui.allows_resume(options - 1, 1))
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
+
+    async def test_browser_orb_and_setup_actions_follow_mounts(self):
+        ui = BrowserWidgetActions()
+        bus = EventBus()
+        XpOrbPlugin().startup(bus, None)
+        native = SimpleNamespace(if_buttonx=AsyncMock())
+
+        async def stream():
+            for group, child, target, mode, op in (
+                (160, 6, 33, 1, 2), (895, 4, 33, 1, 1),
+                (137, 45, 16, 0, 1), (137, 46, 16, 0, 1),
+            ):
+                uid = group << 16 | child
+                action = {"type": "widget_action", "uid": uid, "op": op}
+                yield json.dumps(action)
+                ui.record("if_open_sub", interface_codecs.open_sub(group, 161, target, mode))
+                for invalid in ({"op": 3}, {"slot": 0}, {"subOpId": 1}):
+                    yield json.dumps(action | invalid)
+                yield json.dumps(action)
+                ui.record("if_open_sub", interface_codecs.open_sub(481, 161, target, mode))
+                yield json.dumps(action)
+                native.if_buttonx.assert_awaited_once_with(uid, op, -1, -1)
+                native.if_buttonx.reset_mock()
+
+        await relay_input(stream(), native, self.session, SimpleNamespace(bus=bus), ui)
 
     async def test_self_cast_requires_mounted_spellbook_and_registered_static_cast(self):
         for child in (6, 26, 60, 71, 108, 109, 118, 122, 130, 133, 147, 148, 153, 175, *range(179, 187), 188):

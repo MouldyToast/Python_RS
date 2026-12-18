@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with XP orb and setup ownership.**
+**Improve the shared gameplay API and engine first. Start with settings side-panel controls.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,24 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · XP orb and setup ownership
+## Active batch · Settings side-panel controls
 
-**First change** · Add stale-click cases using BankPacketTestCase and
-[XpOrbPlugin](content/interfaces/xp_orb.py). Bind the UI bus, set root
-161 and mount 895 at 161:33 without orbs (160). IF_BUTTONX 160:6 op 1
-sub -1 still changes varbit 4702 from 0 to 1 and opens XP drops (122)
-at 161:9. With settings (134) as the main modal, stale Cancel on
-137:45 op 1 closes settings. Both inputs should leave state unchanged.
+**First change** · Add a packet regression in [the interface tests](tests/test_protocol_interfaces.py).
+With SettingsPlugin, the UI bus and root 161, open 116 on 161:87 through
+if_open_overlay. IF_BUTTONX 116:66 op 2 sub 0 changes the panel varbit
+9683 from 0 to 1. Only op 1 sub -1 should select Audio. Test the invalid
+op and sub separately, then replace or close 116 and repeat the valid click.
 
-1. Trace XpDropsToggleScript and GameframeScript.moveXpDrops against
-   revision 243 orbs.if3 and xpdrops_setup.if3. Use shared overlay and
-   modal button validation. Preserve toggle, op 2 Setup and Cancel/Save
-   (137:45/46). Reject invalid and stale operations after replacement,
-   close and disconnect.
-2. Verify hidden and visible XP drops after saved varps load, welcome
-   replay, spyglass restoration and native frame changes. Check the
-   browser relay and click through root 161 in Chromium. Then inspect
-   run orb and world map registrations for the same ownership gaps.
+1. Compare [SettingsPlugin.register_settings_side](content/interfaces/settings_plugin.py)
+   with SettingsSideScript, AudioSettingsScript, DisplaySettingsScript,
+   settings_side.if3 and the revision-243 slider listeners. Migrate the
+   raw tab, mute, volume, brightness, display and toggle registrations to
+   shared overlay checks. Use live grants for dynamic controls. Verify
+   116:94 cannot change volume outside 0..21 or after grant revocation.
+2. Preserve mute restoration, saved varps, client-side brightness and
+   native display moves. Test login, welcome replay, frame moves, spyglass
+   close/restore and logout. Trace BrowserWidgetActions and Chromium input
+   on 161 before exposing additional controls. Keep unsupported frame moves
+   separate. Inspect attack-priority grants against their actual listeners
+   before deciding whether any server input is missing.
+
+**Orb follow-up** · CS2 2792 also uses the special orb for Wind Mote
+Release when 9482 selects sailing wind. Verify the charge source, locked-in
+facility and sailing owner before implementing that action. XP setup Save
+and Discard close the modal. Editing and persisting tracker goals is a
+separate gameplay feature.
 
 **Browser frame limitation** · The browser currently renders gameplay
 root 161. IF_MOVESUB is absent from net/browser_server.py's relay map,

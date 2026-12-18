@@ -6,7 +6,7 @@ from net.interface_codecs import pack_combined
 from api.player_output.output import _flush_varps
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_overlay_button, on_player_login
+from api.script.script_dsl import on_overlay_button, on_player_login
 from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
 from api.player_output.interfaces import IfEvent
@@ -96,28 +96,32 @@ class CombatTabPlugin(PluginScript):
         def special(session):
             session.varps.set_varp(varp_sa_attack, int(not session.varps.get_varp(varp_sa_attack)))
 
+        def has_main_special(session):
+            weapon = session.worn[WEARPOS_RIGHTHAND]
+            return weapon and registry_for(server).has_special(weapon[0])
+
         def offhand_special(session):
             shield = session.worn[WEARPOS_LEFTHAND]
-            return registry_for(server).effects(shield[0]).offhand_special if shield else None
-
-        def shield_slam(session):
-            if activate := offhand_special(session):
+            if shield and (activate := registry_for(server).effects(shield[0]).offhand_special):
                 activate(server, session)
+                session.varps.resync_varp(varp_sa_attack)
 
-        def primary_special(session, op=1, **_):
-            weapon = session.worn[WEARPOS_RIGHTHAND]
-            activate = offhand_special(session)
-            if activate and (not weapon or not registry_for(server).has_special(weapon[0])):
-                if op == 1:
-                    activate(server, session)
-            else:
+        def primary_special(session):
+            if has_main_special(session):
                 special(session)
+            else:
+                offhand_special(session)
+
+        def secondary_special(session):
+            if has_main_special(session):
+                offhand_special(session)
 
         on_overlay_button(bus, components.combat_interface_retaliate, retaliate)
         on_overlay_button(bus, components.combat_interface_special_attack, primary_special)
         on_overlay_button(bus, components.combat_interface_special_attack_mainhand, special)
-        on_overlay_button(bus, components.combat_interface_special_attack_offhand, shield_slam)
-        on_if_button_id(bus, *components.orbs_specbutton, primary_special)
+        on_overlay_button(bus, components.combat_interface_special_attack_offhand, offhand_special)
+        for orb in (components.orbs_specbutton, components.orbs_nomap_specbutton):
+            on_overlay_button(bus, orb, {1: primary_special, 2: secondary_special})
 
         aw = getattr(server, "autocast_weapons", None)
         registry = getattr(server, "magic_spell_registry", None)

@@ -16,6 +16,24 @@ ACTION_INTERFACES = SAILING_INTERFACES | {
 }
 
 
+OVERLAY_OPS = {
+    components.orbs_prayerbutton: (1, 2),
+    components.orbs_nomap_prayerbutton: (1, 2),
+    components.orbs_specbutton: (1, 2),
+    components.orbs_nomap_specbutton: (1, 2),
+    components.orbs_xp_drops: (1, 2),
+    components.orbs_nomap_xp_drops: (1, 2),
+    components.orbs_runbutton: (1,),
+    components.orbs_nomap_runbutton: (1,),
+    components.settings_side_runmode: (1,),
+    components.orbs_worldmap: (2,),
+    components.orbs_nomap_worldmap: (2,),
+    components.worldmap_close: (1,),
+    components.worldmap_esckey: (1,),
+    components.worldmap_key_toggle: (1,),
+}
+
+
 class BrowserWidgetActions(InterfaceState):
     def record(self, packet_type, payload):
         buf = JagBuf(payload)
@@ -43,8 +61,11 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        if (group, child) == components.orbs_prayerbutton:
-            return slot == -1 and op in (1, 2) and self.contains_overlay(group) and bus.contains("if_button", uid)
+        ops = OVERLAY_OPS.get((group, child))
+        if ops:
+            return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
+        if (group, child) in (components.xpdrops_setup_cancel, components.xpdrops_setup_save):
+            return slot == -1 and op == 1 and self.contains_modal(group) and bus.contains("if_button", uid)
         if group in (interfaces.prayerbook, interfaces.quickprayer, interfaces.side_journal, interfaces.account_summary):
             if op != 1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
                 return False

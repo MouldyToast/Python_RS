@@ -24,7 +24,7 @@ class StatePackets(unittest.IsolatedAsyncioTestCase):
         for key, value in [(0x1234, 1), (2, 127), (0x1234, -128), (3, 128),
                            (4, -129), (5, 0x80000000), (6, 0xffffffff), (2, 127)]:
             pv.set_varp(key, value)
-        pv.dirty.add(7)
+        pv.resync_varp(7)
         _flush_varps(self.session)
         self.assertEqual(self.packets, [
             ((83, 3), "00b412"), ((83, 3), "ff8200"),

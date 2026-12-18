@@ -16,17 +16,10 @@ from collections import deque
 from engine.game.step_factory import validated_step
 from engine.interact.interaction_state import cancel_interaction_action
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
-# engine -> api.player_output is the one blessed upward import
-# direction (batch 1, move #11).
+from api.config.refs import varps
 from api.player_output.output import _flush_varps
 
 logger = logging.getLogger("rsprox.movement")
-
-# --- Varp 173: option_run (rsmod varp.sym line 87) ---
-# Controls client-side run orb + animation state.
-# Value 0 = walk, 1 = run.
-# Encoding (rsprot osrs-239 VarpSmallEncoder.kt): p1Alt1(value) + p2Alt3(id)
-VARP_RUN_ID = 173
 
 
 class MoveSpeed:
@@ -422,30 +415,17 @@ def force_walk(session, x, z):
 
 
 def sync_run_varp_login(session):
-    """
-    Send varp 173 = 0 (walk mode) at login.
-    Called from the login sequence after IF_OPENTOP.
-
-    Force-dirties the varp: the store starts zeroed, so a plain
-    set_varp(173, 0) is a no-change no-op and nothing would go on the
-    wire — but "not sent" != "sent with value 0"; the client needs the
-    explicit transmit to leave its boot state (VARP learnings).
-    """
     session.running = False
-    session.varps.set_varp(VARP_RUN_ID, 0)
-    session.varps.dirty.add(VARP_RUN_ID)   # force-send even if unchanged
+    session.varps.set_varp(varps.option_run, 0, force=True)
     _flush_varps(session)
 
 
-def _sync_run_varp(session):
-    """
-    Sync varp 173 (option_run) through the session varp store.
+def toggle_run(session):
+    session.running = not session.running
+    _sync_run_varp(session)
+    session.player_info_state.set_move_speed(MoveSpeed.RUN if session.running else MoveSpeed.WALK)
 
-    Batch 1 (move #11) retired the hand-built VARP_SMALL and the
-    session._last_run_varp shadow — a parallel mechanism that bypassed
-    session.varps' dirty-tracking, so get_varp(173) read a stale 0
-    while running. The store only wires changed varps, which is the
-    same only-on-transition send the shadow implemented.
-    """
-    session.varps.set_varp(VARP_RUN_ID, 1 if session.running else 0)
+
+def _sync_run_varp(session):
+    session.varps.set_varp(varps.option_run, 1 if session.running else 0)
     _flush_varps(session)

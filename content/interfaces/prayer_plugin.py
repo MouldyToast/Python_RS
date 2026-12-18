@@ -71,7 +71,8 @@ class PrayerTabScript(PluginScript):
         on_if_open_id(bus, interfaces.quickprayer, _grant_picker)
         for pd in PRAYERS:
             on_overlay_button(bus, (PRAYERBOOK_IFACE, pd.comsub), partial(self._toggle, pd))
-        on_overlay_button(bus, components.orbs_prayerbutton, {1: self._toggle_quick_prayers, 2: _setup_quick_prayers})
+        for orb in (components.orbs_prayerbutton, components.orbs_nomap_prayerbutton):
+            on_overlay_button(bus, orb, {1: self._toggle_quick_prayers, 2: _setup_quick_prayers})
         on_overlay_button(bus, components.quickprayer_buttons, self._toggle_qp_selection, dynamic=True)
         on_overlay_button(bus, components.quickprayer_close, _close_qp_setup)
         on_overlay_button(bus, components.prayerbook_filtermenu, _toggle_filter, dynamic=True)

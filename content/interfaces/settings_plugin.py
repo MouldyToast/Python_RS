@@ -12,10 +12,10 @@ from api.player_output.ui_api import (
 )
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
+from engine.game.movement import toggle_run
 from api.script.script_dsl import on_if_button_id, on_if_close_id, on_if_open_id, on_modal_button, on_overlay_button, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
-run_logger = logging.getLogger("rsprox.settings")
 
 IFACE = interfaces.all_settings
 CHATDEFAULT_STOPINPUT_SCRIPT = 2157
@@ -279,7 +279,8 @@ def close_dropdown(session, op, sub=-1, **_):
 
 class SettingsPlugin(PluginScript):
     def startup(self, bus, server):
-        self.register_run_toggle(bus)
+        for button in (components.orbs_runbutton, components.orbs_nomap_runbutton, components.settings_side_runmode):
+            on_overlay_button(bus, button, toggle_run)
 
         def close_all_settings(session, op, sub=-1, **_):
             if_close_modals(session, bus)
@@ -289,26 +290,6 @@ class SettingsPlugin(PluginScript):
         on_if_close_id(bus, IFACE, end_settings_search)
         self.register_all_settings(bus, server)
         self.register_settings_side(bus)
-
-    def register_run_toggle(self, bus):
-        # ── Run toggle ─────────────────────────────────────────
-        # Two buttons, same action: orbs:runbutton (160:28) and
-        # settings_side:runmode (116:30).
-        # Replaces: BUTTON_HANDLERS[(160,28)] = _toggle_run
-        #           BUTTON_HANDLERS[(116,30)] = _toggle_run
-
-        def toggle_run(session, op, sub=-1, **_):
-            from engine.game.movement import _sync_run_varp
-            session.running = not session.running
-            _sync_run_varp(session)
-            session.player_info_state.set_move_speed(
-                2 if session.running else 1)
-            run_logger.info(
-                f"[{session.username}] Run toggled → "
-                f"{'RUN' if session.running else 'WALK'}")
-
-        on_if_button_id(bus, *components.orbs_runbutton, toggle_run)
-        on_if_button_id(bus, *components.settings_side_runmode, toggle_run)
 
     def register_all_settings(self, bus, server):
         dumps = getattr(server, "dumps_loader", None)

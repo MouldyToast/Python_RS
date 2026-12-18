@@ -86,6 +86,9 @@ export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
 const MAIN_MODAL_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 16;
 const GRAVESTONE_RETRIEVAL_GROUP_ID = 602;
+const XP_DROPS_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 9;
+const XP_DROPS_GROUP_ID = 122;
+const XP_DROPS_SETUP_GROUP_ID = 137;
 const GRAVESTONE_TRANSMIT_DATA = 3478;
 const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
@@ -1013,11 +1016,14 @@ export class OsrsClient {
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
         const isBuffBar = target.uid === BUFF_BAR_TARGET_UID && payload.groupId === BUFF_BAR_GROUP_ID;
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
-        const isRetrieval = target.uid === MAIN_MODAL_UID && payload.groupId === GRAVESTONE_RETRIEVAL_GROUP_ID;
+        const isXpDrops = target.uid === XP_DROPS_UID && payload.groupId === XP_DROPS_GROUP_ID;
+        const isMainModal = target.uid === MAIN_MODAL_UID &&
+            [GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
         const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isRetrieval && !isWorldMap && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
+            target.uid !== PM_CHAT_PANE && !isMainModal && !isXpDrops && !isWorldMap &&
+            !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);

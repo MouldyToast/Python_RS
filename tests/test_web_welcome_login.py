@@ -58,6 +58,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
                             await self.verify_minimap(page, trace)
+                            await self.verify_xp_orb(page)
                             await self.verify_world_map_open_and_escape(page, trace)
                             session = next(iter(server.game._players.values()))
                             await self.verify_side_frame(page, session)
@@ -302,6 +303,34 @@ class WelcomeLoginTests(unittest.TestCase):
                 break
             await asyncio.sleep(0.05)
         self.assertIn(target["tile"], trace["walks"])
+
+    async def verify_xp_orb(self, page):
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.widgetManager.groups.has(122)")
+        for visible in (False, True):
+            await page.mouse.click(*await self.widget_point(page, 160, 6))
+            await page.wait_for_function("""visible => {
+                const manager = window.testWidgetsOverlay().client.widgetManager;
+                return manager.groups.has(122) === visible &&
+                    manager.getWidgetByUid((160 << 16) | 6)?.actions[0] === (visible ? "Hide" : "Show");
+            }""", arg=visible, timeout=15000)
+
+        for child in (45, 46):
+            await page.mouse.click(*await self.widget_point(page, 160, 6), button="right")
+            setup = await page.wait_for_function("""() => {
+                const menu = window.testWidgetsOverlay().menu;
+                const row = menu?.entries.findIndex(entry => entry.option === "Setup");
+                if (row >= 0) return [menu.x + menu.width / 2, menu.y + 25 + row * 15];
+            }""")
+            await page.mouse.click(*await setup.json_value())
+            await page.mouse.click(*await self.widget_point(page, 137, 17, 0))
+            await page.mouse.click(*await self.widget_point(page, 137, child))
+            await page.wait_for_function("() => !window.testWidgetsOverlay().client.widgetManager.groups.has(137)")
+
+        for running in (1, 0):
+            await page.mouse.click(*await self.widget_point(page, 160, 28))
+            await page.wait_for_function("""running =>
+                window.testWidgetsOverlay().client.cs2Vm.varManager.getVarp(173) === running
+            """, arg=running)
 
     async def verify_world_map_open_and_escape(self, page, trace):
         orb = await page.wait_for_function("""() => {

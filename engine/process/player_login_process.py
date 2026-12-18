@@ -17,7 +17,7 @@ from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.ui_api import if_open_overlay
 from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
-from engine.game.varbits import PlayerVarps, _to_i32, epoch_minute
+from engine.game.varbits import PlayerVarps, epoch_minute
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
 from api.stats.stats import NUM_STATS, send_run_energy, send_stat
@@ -140,8 +140,7 @@ def send_login_packets(session, bus=None, *, write=None):
         (_v.follower_npc_secondary,    0, "follower_npc_secondary — secondary pet type id (0=none)"),
     ]
     for varp_id, value, _desc in CLIENTCODE_VARPS:
-        pv.varps[varp_id] = _to_i32(value)
-        pv.dirty.add(varp_id)
+        pv.set_varp(varp_id, value, force=True)
     for prot, payload, desc in pv.flush_changed():
         _send(prot, payload, desc)
 

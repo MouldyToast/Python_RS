@@ -34,8 +34,8 @@ def move_gameframe(session, dest, *, display_mode=None):
         session.varps.set_varbit(arrangement, desired)
         _flush_varps(session)
 
-    session.varps.dirty.add(varps.chat_filter_assist)
-    session.varps.dirty.add(varps.settings_tracking)
+    session.varps.resync_varp(varps.chat_filter_assist)
+    session.varps.resync_varp(varps.settings_tracking)
     _flush_varps(session)
     if intermediate is not None:
         if_move_gameframe(session, intermediate)

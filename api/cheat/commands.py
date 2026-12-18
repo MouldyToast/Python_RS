@@ -426,8 +426,7 @@ def cmd_varp(session, server, args):
         session.varps.set_varbit(vid, value)
         session.varps.resync_varbit(vid)
     else:
-        session.varps.set_varp(vid, value)
-        session.varps.dirty.add(vid)           # force-send even if unchanged
+        session.varps.set_varp(vid, value, force=True)
     _flush_varps(session)
     _msg(session, f"{vtype} {args[0]} ({vid}) = {value}")
 

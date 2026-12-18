@@ -1097,21 +1097,6 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                     elif op != 10:
                         await native.if_subop(uid, op, slot, item_id, sub_op_id)
                 continue
-            if slot == -1 and sub_op_id == 0:
-                if op == 2 and any(
-                    uid == ((comp[0] << 16) | comp[1]) and session.ui.contains_overlay(comp[0])
-                    for comp in (components.orbs_worldmap, components.orbs_nomap_worldmap) if comp is not None
-                ):
-                    await native.if_buttonx(uid, op)
-                    continue
-                # The native world-map plugin tracks its floater separately from the login overlays.
-                if op == 1 and worldmap.is_open(session) and any(
-                    uid == ((comp[0] << 16) | comp[1])
-                    for comp in (components.worldmap_close, components.worldmap_esckey, components.worldmap_key_toggle)
-                    if comp is not None
-                ):
-                    await native.if_buttonx(uid, op)
-                    continue
             if op != 1 or sub_op_id:
                 continue
             if (slot == -1

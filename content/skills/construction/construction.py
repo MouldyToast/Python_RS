@@ -575,12 +575,12 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                 house.tele_inside = child == 8
                 self._send_house_varbits(session, house)
             else:
-                session.varps.dirty.add(refs.varps.cws_var_3)
+                session.varps.resync_varp(refs.varps.cws_var_3)
         elif child in (11, 12):
             session.varps.set_varbit(refs.varbits.poh_teleport_building_mode, int(child == 11))
             if child == 12:
                 # Cache 2796 runs CS2 1079 here, resetting Teleport Inside on the client.
-                session.varps.dirty.add(refs.varps.cws_var_3)
+                session.varps.resync_varp(refs.varps.cws_var_3)
         elif child == 20:
             mes(session, "Expelling guests is not available yet.")
         elif child == 22:

@@ -48,6 +48,13 @@ class PrayerPacketTests(BankPacketTestCase):
         if_open_overlay(player, 541, (161, 81))
         if_open_overlay(player, 160, (161, 33))
 
+    def test_minimised_orbs_replace_the_quick_prayer_button(self):
+        if_open_overlay(self.player, 895, (161, 33))
+        self.button((160, 20), 2)
+        self.assertTrue(self.player.ui.contains_overlay(541))
+        self.button((895, 18), 2)
+        self.assertTrue(self.player.ui.contains_overlay(77))
+
     def test_closed_picker_ignores_selection(self):
         self.button((77, 4), 1, 0)
         self.assertEqual(self.player.varps.get_varbit(4102), 0)

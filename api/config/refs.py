@@ -320,6 +320,10 @@ class components:
     orbs_worldmap                                      = Comp( 160,   55, "orbs:worldmap")
 
     # --- orbs_nomap (895) --- minimap-minimised variant of 160
+    orbs_nomap_xp_drops                                = Comp( 895,    4, "orbs_nomap:xp_drops")
+    orbs_nomap_prayerbutton                            = Comp( 895,   18, "orbs_nomap:prayerbutton")
+    orbs_nomap_runbutton                               = Comp( 895,   26, "orbs_nomap:runbutton")
+    orbs_nomap_specbutton                              = Comp( 895,   34, "orbs_nomap:specbutton")
     orbs_nomap_worldmap                                = Comp( 895,   53, "orbs_nomap:worldmap")
 
     # --- worldmap (595) ---

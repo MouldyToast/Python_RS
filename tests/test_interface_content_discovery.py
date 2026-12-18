@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
+from api.player_output.interfaces import InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.script import script_dsl
 from content.interfaces import item_picker
@@ -123,15 +124,16 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                        ClientProt.RESUME_P_NAMEDIALOG):
             self.assertIsNotNone(server.packet_registry.get(packet[0]))
 
-        # Both original run-toggle entry points must still execute once.
-        session = SimpleNamespace(username="test", running=False, player_info_state=Mock())
+        session = SimpleNamespace(ui=InterfaceState(), running=False, player_info_state=Mock())
         with patch("engine.game.movement._sync_run_varp") as sync:
-            for comp, running, speed in (
-                (components.orbs_runbutton, True, 2),
-                (components.settings_side_runmode, False, 1),
+            for comp, target, running, speed in (
+                (components.orbs_runbutton, 33, True, 2),
+                (components.orbs_nomap_runbutton, 33, False, 1),
+                (components.settings_side_runmode, 87, True, 2),
             ):
+                session.ui.open_overlay(comp[0], 161, target)
                 self.assertTrue(bus.publish("if_button", (comp[0] << 16) | comp[1],
                                             session=session, op=1))
                 self.assertIs(session.running, running)
                 session.player_info_state.set_move_speed.assert_called_with(speed)
-            self.assertEqual(sync.call_count, 2)
+            self.assertEqual(sync.call_count, 3)

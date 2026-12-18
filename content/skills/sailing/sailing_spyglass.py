@@ -14,6 +14,7 @@ from api.player_output.ui_api import (
 )
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _synth_sound
+from content.interfaces.xp_orb import sync_xp_drops
 from .sailing_sidepanel import deck_owner, open_sidepanel
 from .sailing_defs import IF_COMBAT_INTERFACE, SLOT_SIDE0, SLOT_STONE0, VB_SIDEPANEL_VISIBLE
 from net import effect_codecs as effects, interface_output
@@ -69,7 +70,6 @@ CS2_CC_DELETEALL       = refs.client_scripts.cc_deleteall
 COMP_HPBAR_HP         = refs.components.hpbar_hud_hp    # hpbar_hud:hp
 COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:container
 
-COMP_XP_DROPS = refs.components.toplevel_osrs_stretch_xp_drops
 CUTSCENE_TABS = (0, 1, 2, 3, 4, 5, 6, 11, 12)
 RESTRICTED_TABS = {
     9: IfEvent.Op1 | IfEvent.Op2,
@@ -130,7 +130,7 @@ def _close_cutscene_tabs(session):
         if_set_events(session, stone, -1, -1, 0)
     for index, mask in RESTRICTED_TABS.items():
         if_set_events(session, SIDE_SLOTS[index], 0, 0, mask)
-    if_close_sub(session, COMP_XP_DROPS)
+    sync_xp_drops(session, suspended=True)
     run_client_script(session, refs.client_scripts.music_now_playing_text)
     run_client_script(session, CS2_HIGHLIGHTING_OFF)
     run_client_script(session, CS2_SETTINGS_DRAW_DIST)
@@ -152,8 +152,7 @@ def _reopen_all_tabs(session):
     for index, stone in enumerate(TAB_STONES[1:], 1):
         mask = IfEvent.Op1 | IfEvent.Op2 if index in (5, 6) else IfEvent.Op1
         if_set_events(session, stone, -1, -1, mask)
-    if session.varps.get_varbit(refs.varbits.xpdrops_enabled):
-        if_open_overlay(session, refs.interfaces.xp_drops, COMP_XP_DROPS)
+    sync_xp_drops(session)
 
     run_client_script(session, CS2_SETTINGS_DRAW_DIST)
     run_client_script(session, CS2_HIGHLIGHTING_ON)
