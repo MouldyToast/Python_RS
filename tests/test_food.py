@@ -150,6 +150,7 @@ class FoodTests(unittest.TestCase):
     def test_salt_reapplies_after_25_ticks_without_restarting_passive_recovery(self):
         player = self.player
         player.stats[STAT_ATTACK] = [50, xp_for_level(50) * 100]
+        player.stats[STAT_DEFENCE] = [72, xp_for_level(50) * 100]
         self.inv[3] = (27343, 1)
         with patch.dict(GATES, toa=lambda player: True):
             self.click((3, 27343))
@@ -161,6 +162,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.stats[STAT_ATTACK][0], 60)
         self.server.bus.publish_unbound("player_tick", session=player, tick=124)
         self.assertEqual(player.stats[STAT_ATTACK][0], 69)
+        self.assertEqual(player.stats[STAT_DEFENCE][0], 72)
         self.assertEqual(player.boost_restore_clock, 75)
 
     def test_silk_heals_before_expiry(self):

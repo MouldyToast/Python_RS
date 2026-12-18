@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the worn Crafting cape’s Boost action at 387:16.**
+**Start with the Prayer cape bonus on prayer potion 139 at 149:0.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,25 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Ordinary cape stat boosts
+## Active batch · Prayer restoration bonuses
 
-**First change** · In [TeleportTests](tests/test_teleport.py), equip
-Crafting cape 9780 or 9781 via 149:0 button 3 at base level 99.
-Send 387:16 button 2. Both capes leave Crafting at 99. Param 451 and
-CS2 7777–7778 expose Boost. OpenRune's `CraftingCapeScript.boostCrafting`
-requires base 99 and calls `PlayerStatExtensions.statBoost` with a
-constant of 1 and zero percent. Increase current level by one up to
-base + 1, preserving stronger boosts and XP.
+**First change** · In [FoodTests](tests/test_food.py), set current
+Prayer to 10 and XP to one centi-XP below level 52. Click potion 139
+at 149:0 button 2. Carrying cape 9759 gives 29 instead of 30. Carrying
+ring 13202 gives 30 instead of 29. The unmodified dose gives 29.
 
-Compare [consumable boosts](content/consumables/consumables.py)
-in `_apply_boosts`. Share the increase and cap calculation alongside
-`set_current_level` in [stats](api/stats/stats.py). Migrate the
-consumable caller and bind both variants in
-[SkillcapePlugin](content/items/skillcapes.py). Verify 99 to 100,
-drained levels, repeated use, stronger boosts, base below 99, XP,
-natural decay, stale or blocked clicks and the live equipment menu.
-Check each additional ordinary cape against the pin and revision
-definitions before sharing its Boost binding.
+Compare OpenRune's `PotionEffectService` and `PrayerRestoreBonus` with
+[`_apply_boosts`](content/consumables/consumables.py). Replace the
+combined `_carrying` check with the actual inventory and equipment
+rules. Check both Prayer capes and standard Max forms, carried wrench
+6714 and worn rings 13202, 25252 and 26764 against the revision data.
+Apply two extra percentage points once. Verify single and multi-stat
+potions, stacking, base cap, fractional XP, dose replacement, blocked
+input and unrelated food restores. Keep the perk with consumables.
+
+**Unverified Boost actions** · Param 451 exposes Boost on Prayer
+9759–9760 and Hitpoints 9768–9769. The pin only scripts Crafting.
+[Stat recovery](api/stats/player_regen.py) treats these resources
+separately. Establish whether drained points can be restored, any
+reuse limits and the overboost rules before enabling either pair in
+[SkillcapePlugin](content/items/skillcapes.py). Verify worn Agility
+13340–13341 button 3 separately against the held stamina action.
 
 There are no existing players. Keep the JSON save format and use
 recorded visits for Farming cape access without a backfill.

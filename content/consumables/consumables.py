@@ -12,7 +12,7 @@ from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.stats.stats import (
-    STAT_HITPOINTS, STAT_PRAYER, base_level, current_level,
+    STAT_HITPOINTS, STAT_PRAYER, base_level, boost_stat, current_level,
     add_run_energy, heal_hitpoints, set_current_level, set_run_energy,
 )
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY
@@ -107,13 +107,12 @@ def _carrying(session, *obj_ids):
 
 def _apply_boosts(session, boosts):
     for kind, stat, percent, amount, *limits in boosts:
+        if kind == "boost":
+            boost_stat(session, stat, amount, percent)
+            continue
         current = current_level(session, stat)
         base = session.max_hp if stat == STAT_HITPOINTS else base_level(session.stats, stat)
-        if kind == "boost":
-            boosted = int(min(current, base) + amount + base * percent)
-            if boosted > current:
-                set_current_level(session, stat, boosted)
-        elif kind == "restore":
+        if kind == "restore":
             if current >= base:
                 continue
             if stat == STAT_PRAYER and _carrying(session, HOLY_WRENCH, RING_OF_THE_GODS_I):
@@ -318,9 +317,7 @@ def _fx_toa_ambrosia(session, tick):
 
 def _apply_salt(session):
     for stat in SALT_STATS:
-        cur = current_level(session, stat)
-        base = base_level(session.stats, stat)
-        set_current_level(session, stat, int(min(cur, base) + 11 + base * 0.16))
+        boost_stat(session, stat, 11, 0.16)
 
 
 def _fx_toa_salt(session, tick):

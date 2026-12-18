@@ -4,13 +4,16 @@ from functools import partial
 
 from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
-from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
+from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, WORN_FORMS
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
 from api.spells_autocast.autocast_weapons import active_spellbook, set_spellbook
-from api.stats.stats import STAT_CRAFTING, STAT_FARMING, STAT_IDS, base_level, set_run_energy
+from api.stats.stats import (
+    STAT_CRAFTING, STAT_FARMING, STAT_HITPOINTS, STAT_IDS, STAT_PRAYER,
+    base_level, boost_stat, set_run_energy,
+)
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
@@ -21,10 +24,10 @@ CAPES = {
     "attack":       (9747, 9748),
     "strength":     (9750, 9751),
     "defence":      (9753, 9754),
-    "ranging":      (9756, 9757),
+    "ranged":       (9756, 9757),
     "prayer":       (9759, 9760),
     "magic":        (9762, 9763),
-    "runecrafting":  (9765, 9766),
+    "runecraft":    (9765, 9766),
     "hitpoints":    (9768, 9769),
     "agility":      (9771, 9772),
     "herblore":     (9774, 9775),
@@ -41,6 +44,13 @@ CAPES = {
     "woodcutting":  (9807, 9808),
     "farming":      (9810, 9811),
     "hunter":       (9948, 9949),
+    "sailing":      (31288, 31290),
+}
+
+WORN_CAPE_STATS = {
+    WORN_FORMS.get(cape, cape): STAT_IDS[skill]
+    for skill, capes in CAPES.items()
+    for cape in capes
 }
 
 SEARCH_ANIM = 1376
@@ -78,25 +88,23 @@ HUNTING_GROUNDS = {
 
 SPELLBOOK_NAMES = ["Standard", "Ancient", "Lunar", "Arceuus"]
 
-
 def is_wearing_cape(session, skill_name):
-    pair = CAPES.get(skill_name)
     worn = getattr(session, "worn", None)
-    if not pair or not worn:
+    if not worn or skill_name not in CAPES:
         return False
     cape = worn[WEARPOS_BACK]
-    return cape is not None and (cape[0] in pair or cape[0] in MAX_CAPE_IDS)
+    return cape is not None and (
+        cape[0] in MAX_CAPE_IDS or WORN_CAPE_STATS.get(cape[0]) == STAT_IDS[skill_name]
+    )
 
 
 class SkillcapePlugin(PluginScript):
-    _TELEPORT_STATS = {
-        cape: STAT_IDS[skill]
-        for skill in ("strength", "fishing", "crafting", "farming", "hunter", "construction")
-        for cape in CAPES[skill]
-    }
-
     def startup(self, bus, server):
         self.server = server
+
+        for cape, stat in WORN_CAPE_STATS.items():
+            if stat not in (STAT_HITPOINTS, STAT_PRAYER):
+                on_op_worn(bus, 2, cape, self._boost)
 
         for skill, op, handler in (
             ("fletching", 3, self._fletching_search),
@@ -147,6 +155,18 @@ class SkillcapePlugin(PluginScript):
             on_op_held_subop(bus, held_op, MAX_CAPE, handler)
             on_op_worn_subop(bus, worn_op, MAX_CAPE_WORN, handler)
 
+    @staticmethod
+    def _has_level(session, stat):
+        if stat is None or base_level(session.stats, stat) >= 99:
+            return True
+        mes(session, "You need to have a level of 99 in that skill.")
+        return False
+
+    def _boost(self, session, obj_id, **_):
+        stat = WORN_CAPE_STATS[obj_id]
+        if self._has_level(session, stat):
+            boost_stat(session, stat, 1)
+
     def _fletching_search(self, session, **_):
         CROSSBOW = 9174
         GRAPPLE = 9419
@@ -194,9 +214,8 @@ class SkillcapePlugin(PluginScript):
         selected = container[slot]
         if selected is None or selected[0] != obj_id:
             return
-        stat = self._TELEPORT_STATS.get(obj_id)
-        if stat is not None and base_level(session.stats, stat) < 99:
-            mes(session, "You need to have a level of 99 in that skill.")
+        stat = WORN_CAPE_STATS.get(obj_id)
+        if not self._has_level(session, stat):
             return
 
         def still_valid():

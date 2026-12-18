@@ -19,7 +19,7 @@ from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import (
     STAT_CONSTRUCTION, STAT_CRAFTING, STAT_FARMING, STAT_FISHING, STAT_HUNTER,
-    STAT_MAGIC, STAT_STRENGTH, init_stats, xp_for_level,
+    STAT_IDS, STAT_MAGIC, STAT_STRENGTH, init_stats, xp_for_level,
 )
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
 from content.interfaces.equipment_tab import EquipmentTabPlugin
@@ -39,7 +39,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
-from net import client_encoders, effect_codecs, social_codecs
+from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 from net.protocol import encode_inv_full
 from tests.fixtures import DUMPS, loaded_dumps
@@ -192,7 +192,7 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual(len(self.ground.find_at(player.cur_x, player.cur_z)), 1)
         self.assertEqual(player.combat.action_delay, 105)
 
-    def test_max_cape_equipment_swap_removal_and_saved_forms(self):
+    def test_max_cape_equipment_swap(self):
         player = self.player()
         inv = _get_inv(player)
         inv[2:4] = [(13280, 1), (9789, 1)]
@@ -204,16 +204,19 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual(inv[3], (13280, 1))
         self.assertEqual(player.worn[1], (9789, 1))
         self.assertFalse(is_wearing_cape(player, "smithing"))
-        for obj in (13280, 13342):
-            with self.subTest(saved=obj):
-                player = self.player()
-                row = {"slot": 1, "obj": obj, "count": 1, "meta": {"test": 42}}
-                CharacterApplier().apply(player, {"invs": [{"type": INV_WORN, "objs": [row]}]})
-                self.assertEqual(player.worn[1], (13342, 1))
-                self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
-                self.assertIsNone(player.worn[1])
-                self.assertEqual(_get_inv(player)[0], (13280, 1))
-                self.assertEqual(_get_inv(player)[0].meta, {"test": 42})
+
+    def test_saved_cape_forms_preserve_metadata_on_removal(self):
+        for held, worn in ((13280, 13342), (9771, 13340), (9772, 13341)):
+            for obj in (held, worn):
+                with self.subTest(saved=obj):
+                    player = self.player()
+                    row = {"slot": 1, "obj": obj, "count": 1, "meta": {"test": 42}}
+                    CharacterApplier().apply(player, {"invs": [{"type": INV_WORN, "objs": [row]}]})
+                    self.assertEqual(player.worn[1], (worn, 1))
+                    self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
+                    self.assertIsNone(player.worn[1])
+                    self.assertEqual(_get_inv(player)[0], (held, 1))
+                    self.assertEqual(_get_inv(player)[0].meta, {"test": 42})
 
     def test_cape_portal_submenus_use_their_own_one_based_rows_without_a_house(self):
         portals = (
@@ -248,6 +251,72 @@ class TeleportTests(unittest.TestCase):
                     self.assertEqual(container[slot], (cape, 1))
                     self.send(player, click)
                     self.assertFalse(is_delayed(player))
+
+    def test_worn_skillcape_boosts_from_equipment_menu(self):
+        xp = xp_for_level(99) * 100 + 37
+        for skill, first in (
+            ("crafting", 9780), ("attack", 9747), ("strength", 9750), ("defence", 9753),
+            ("ranged", 9756), ("magic", 9762), ("runecraft", 9765), ("agility", 9771),
+            ("herblore", 9774), ("thieving", 9777), ("fletching", 9783), ("slayer", 9786),
+            ("construction", 9789), ("mining", 9792), ("smithing", 9795), ("fishing", 9798),
+            ("cooking", 9801), ("firemaking", 9804), ("woodcutting", 9807), ("farming", 9810),
+            ("hunter", 9948), ("sailing", 31288),
+        ):
+            stat = STAT_IDS[skill]
+            for cape in (first, first + (2 if skill == "sailing" else 1)):
+                with self.subTest(skill=skill, cape=cape):
+                    player = self.player()
+                    player.stats[stat] = [99, xp]
+                    _get_inv(player)[2] = (cape, 1)
+                    self.send(player, client_encoders.if_buttonx(149 << 16, 3, 2, cape))
+                    worn = player.worn[1][0]
+                    self.assertEqual(self.defs.objs[worn].params["param_451"], "Boost")
+                    self.assertTrue(is_wearing_cape(player, skill))
+                    player.packet_writer.reset_mock()
+                    click = client_encoders.if_buttonx(387 << 16 | 16, 2)
+                    self.send(player, click)
+                    self.send(player, click)
+                    self.assertEqual(player.stats[stat], [100, xp])
+                    player.packet_writer.send_raw.assert_called_once()
+                    self.assertEqual(player.packet_writer.send_raw.call_args.args,
+                                     player_codecs.update_stat(stat, 100, xp // 100))
+                    self.assertEqual(player.combat.action_delay, 0)
+                    self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
+                    self.assertEqual(_get_inv(player)[0], (cape, 1))
+
+    def test_crafting_boost_uses_base_level_and_existing_decay_clock(self):
+        PluginScan("api.stats").start(self.bus, None)
+        player = self.player()
+        player.worn[1] = (9781, 1)
+        click = client_encoders.if_buttonx(387 << 16 | 16, 2)
+        player.stats[STAT_CRAFTING] = [99, xp_for_level(98) * 100]
+        self.send(player, click)
+        self.assertEqual(player.stats[STAT_CRAFTING][0], 99)
+        self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
+        xp = xp_for_level(99) * 100
+        player.boost_restore_clock = 1
+        for level, expected in ((95, 96), (104, 104), (99, 100)):
+            player.stats[STAT_CRAFTING] = [level, xp]
+            self.send(player, click)
+            self.assertEqual(player.stats[STAT_CRAFTING], [expected, xp])
+        self.bus.publish_unbound("player_tick", session=player, tick=100)
+        self.assertEqual(player.stats[STAT_CRAFTING], [99, xp])
+
+    def test_worn_boost_rejects_stale_and_blocked_clicks(self):
+        for reason in ("stale", "modal", "delayed", "closed"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                player.worn[1] = (9780, 1)
+                player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
+                if reason == "modal":
+                    player.ui.open_modal(12, 161, 16)
+                elif reason == "delayed":
+                    delay(player, 1)
+                elif reason == "closed":
+                    player.ui.close_overlay(387)
+                obj = 9781 if reason == "stale" else -1
+                self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 2, -1, obj))
+                self.assertEqual(player.stats[STAT_CRAFTING][0], 99)
 
     def test_ordinary_cape_teleports_require_base_level_and_share_landings(self):
         for cape, stat, button, row, worn_op, landing in (

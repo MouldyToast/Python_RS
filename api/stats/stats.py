@@ -43,6 +43,7 @@ __all__ = [
     "add_ranged_xp",
     "add_run_energy",
     "base_level",
+    "boost_stat",
     "current_level",
     "heal_hitpoints",
     "init_stats",
@@ -152,6 +153,14 @@ def set_current_level(session, stat_id, level):
     else:
         session.stats[stat_id] = [level, session.stats[stat_id][1]]
     send_stat(session, stat_id)
+
+
+def boost_stat(session, stat_id, amount, percent=0):
+    current = current_level(session, stat_id)
+    base = session.max_hp if stat_id == STAT_HITPOINTS else base_level(session.stats, stat_id)
+    boosted = int(min(current, base) + amount + base * percent)
+    if boosted > current:
+        set_current_level(session, stat_id, boosted)
 
 
 def heal_hitpoints(session, amount):
