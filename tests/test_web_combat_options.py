@@ -195,6 +195,10 @@ class CombatOptionsTests(TestCase):
                     await send("endAdrenaline");
                     await send("energyInactive");
                     adrenaline.push(raidBuff(1097, 27339));
+                    await send("silk");
+                    const silk = [raidBuff(1095, 27323)];
+                    await send("endSilk");
+                    silk.push(raidBuff(1095, 27323));
                     await send("scarab");
                     const scarab = [raidBuff(1096, 27335)];
                     await send("endScarab");
@@ -220,7 +224,7 @@ class CombatOptionsTests(TestCase):
                     await send("mark");
                     const hiddenMark = timers();
                     return {
-                        states, energy, buffs, adrenaline, scarab, mark, hiddenMark, towns, alternates,
+                        states, energy, buffs, adrenaline, silk, scarab, mark, hiddenMark, towns, alternates,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -238,6 +242,8 @@ class CombatOptionsTests(TestCase):
                     "veilActive": varp(1042, 1 << 22),
                     "veilCooldown": varp(2972, 1 << 8),
                     "mapClock": varp(3079, 150),
+                    "silk": packet("run_client_script", run_client_script(5931, 4373, 245)[1]),
+                    "endSilk": packet("run_client_script", run_client_script(5931, 4373, 0)[1]),
                     "scarab": packet("run_client_script", run_client_script(5931, 4374, 182)[1]),
                     "endScarab": packet("run_client_script", run_client_script(5931, 4374, 0)[1]),
                     "energyActive": varp(3590, 6),
@@ -283,6 +289,7 @@ class CombatOptionsTests(TestCase):
                 browser.close()
         self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
         self.assertEqual(result["adrenaline"], [[400, True, ["2m"]], [0, False, []]])
+        self.assertEqual(result["silk"], [[245, True, ["57s"]], [0, False, []]])
         self.assertEqual(result["scarab"], [[182, True, ["20s"]], [0, False, []]])
         names = ["Grand Exchange", "Seers'", "Yanille"]
         self.assertEqual(result["towns"], [["Cast", name, "", "Configure"] for name in names])

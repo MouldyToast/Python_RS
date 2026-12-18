@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with silk dressing 27323 and timed Hitpoints restoration.**
+**Start with smelling salts 27343 and raid effect cleanup.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,33 +23,28 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs of Amascut silk dressing
+## Active batch · Tombs of Amascut smelling salts
 
-**First change** · Exercise 27323 through 149:0 button 2 before and
-after [FoodTests.enter_toa](tests/test_food.py). The current silk test
-sets a deadline directly. [Food definitions](content/consumables/consumable_defs.py)
-register 27323 and 27325 as unrestricted food. The cache says Apply.
-[ConsumablesPlugin](content/consumables/consumables.py) currently heals
-one HP per tick for 100 ticks.
+**First change** · Apply 27343 via 149:0 button 2 after
+[FoodTests.enter_toa](tests/test_food.py). Leave before the next
+25-tick refresh, drain Attack and advance through that refresh.
+[ConsumablesPlugin](content/consumables/consumables.py) leaves
+`salt_until` and `salt_clock` running outside the raid. Compare
+ToaSmellingSaltsEffect.clear and Player.statRestore. The pin returns
+the five affected stats to base only when the effect was active.
 
-Compare the pin's PotionData, ConsumePotionScript, ToaConsumableGate,
-ToaPotionEffect, ToaOverTimeEffect and ToaPotionTimerScript. Verify the
-potion delay and invocation checks. The row has zero direct heal and
-the timed handler is absent from the Dehydration list. Keep the raid
-check in [ToA mechanics](content/bosses/toa/toa_mechanics.py). Check
-27323 → 27325 → empty, refusal, cooldown and stale inventory clicks.
+Use the existing raid supply cleanup hooks. Check death, room changes,
+exit, forced teardown, logout before save, login and repeated cleanup.
+Preserve unrelated boosts when inactive. Verify natural expiry at 800
+ticks, renewal, the 17-tick warning, energy restoration, timer varbit
+and revision-243 buff scripts against the pin and cache. Exercise both
+27343 and 27345 and retain concurrent supply coverage.
 
-Restore 5 HP immediately and 19 more times five ticks apart. Test the
-last pulse and expiry at +95, caps and overboosts, refresh, concurrent
-scarab use and cleanup through the existing raid supply hooks. Verify
-struct 4373 and varc 1095 in [CombatOptionsTests](tests/test_web_combat_options.py).
-Remove the old food path and check the remaining anglerfish caller of
-HEAL_FNS. Keep normal food and potion behaviour intact.
-
-**Related supply checks** · Compare smelling salt cleanup against
-ToaSmellingSaltsEffect.clear on death, exit and logout. Check why
-PlayerLogoutProcess removes the occupant before ToA's logout handler
-looks up their challenge state before changing wipe handling.
+**Related logout check** · PlayerLogoutProcess calls handle_logout
+before saving and publishing session_logout. ToA's _on_toa_logout
+then looks up the instance by player. Reproduce a challenge logout
+and verify membership and coordinates at each step before changing
+wipe handling. Preserve the saved exit location.
 
 **Tears of Elidinis** · Compare 27327 against applyTearsOfElidinis
 and restoreAlliesPrayer. Python_RS can lower overboosted Prayer,

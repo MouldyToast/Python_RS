@@ -253,16 +253,6 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.stats[STAT_DEFENCE][0], 72)
         self.assertEqual(player.boost_restore_clock, 75)
 
-    def test_silk_heals_before_expiry(self):
-        player = self.player
-        player.silk_until = 101
-        for tick in (100, 101, 102):
-            self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
-        self.assertEqual((player.hp, player.silk_until), (21, 0))
-        self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
-            player_codecs.update_stat(STAT_HITPOINTS, 21, 1154),
-        ])
-
     def test_antipoison_downgrades_venom_then_cures_before_the_due_hit(self):
         player = self.player
         self.assertTrue(try_venom(player, 70))
@@ -984,9 +974,73 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv[3], (item, 1))
         self.assertEqual(self.player.hp, 20)
         self.assertIsNone(self.player.player_info_state.pending_seq)
-        for field in ("food_delay_until", "potion_delay_until", "adrenaline_until",
-                      "scarab_until", "salt_until"):
+        for field in ("food_delay_until", "potion_delay_until", "adrenaline_until", "salt_until"):
             self.assertEqual(getattr(self.player, field, 0), 0, field)
+        self.assertFalse(self.player.toa_restores)
+
+    def test_silk_requires_membership_but_allows_both_invocations(self):
+        for item in (27323, 27325):
+            with self.subTest(item=item):
+                self.assert_refused(item)
+        self.enter_toa("On a Diet", "Dehydration")
+        self.inv[3] = (27323, 1)
+        self.player.food_delay_until = 102
+        self.player.combat.action_delay = 101
+        packets = self.click((3, 27323))
+        self.assertEqual(self.inv[3], (27325, 1))
+        self.assertEqual(self.player.food_delay_until, 102)
+        self.assertEqual(self.player.combat.action_delay, 101)
+        self.assertEqual(self.player.potion_delay_until, 103)
+        self.assertIn(social_codecs.game_message("You consume the silk dressing."), packets)
+        self.assertEqual(packets[-4:], [
+            self.update(3), player_codecs.update_stat(STAT_HITPOINTS, 25, 1154),
+            encode_varp(3079, 100, "")[:2], script_codecs.run_client_script(5931, 4373, 195),
+        ])
+        self.assertEqual(self.click((3, 27325)), [])
+        self.server.tick = 103
+        self.assertEqual(self.click((3, 27323)), [self.snapshot()])
+        packets = self.click((3, 27325))
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(packets[-1], script_codecs.run_client_script(5931, 4373, 198))
+        for tick in range(103, 199):
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            self.assertEqual(self.player.hp, min(60, 30 + (tick - 103) // 5 * 5), tick)
+            self.assertEqual(bool(self.player.toa_restores), tick < 198, tick)
+
+    def test_silk_restores_five_immediately_and_nineteen_more_times(self):
+        self.enter_toa()
+        self.inv[3] = (27323, 1)
+        self.click((3, 27323))
+        self.assertEqual(self.player.hp, 25)
+        self.player.packet_writer.reset_mock()
+        damage = 0
+        for tick in range(100, 201):
+            self.server.tick = tick
+            if tick in (129, 159, 189):
+                damage += 30
+                self.player.hp -= 30
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            restored = self.player.hp + damage - 20
+            self.assertEqual(restored, min(100, 5 + (tick - 100) // 5 * 5), tick)
+        packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(len(packets), 21)
+        self.assertEqual(packets[-3:], [
+            player_codecs.update_stat(STAT_HITPOINTS, 30, 1154),
+            script_codecs.run_client_script(5931, 4373, 0),
+            social_codecs.game_message("The effects of the silk dressing have worn off."),
+        ])
+
+    def test_silk_preserves_overboost_and_caps_after_damage(self):
+        self.enter_toa()
+        self.player.hp = 65
+        self.inv[3] = (27325, 1)
+        self.click((3, 27325))
+        self.assertEqual(self.player.hp, 65)
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=105)
+        self.assertEqual(self.player.hp, 65)
+        self.player.hp = 58
+        self.server.bus.publish_unbound("player_tick", session=self.player, tick=110)
+        self.assertEqual(self.player.hp, 60)
 
     def test_scarab_restores_only_the_user_on_crack_then_eight_times(self):
         member = self.new_player("other", 2)
@@ -1153,7 +1207,10 @@ class FoodTests(unittest.TestCase):
         self.server.tick = 103
         self.inv[3] = (27335, 1)
         self.click((3, 27335))
-        self.assertEqual(self.player.scarab_until, 135)
+        self.server.tick = 106
+        self.inv[3] = (27323, 1)
+        self.click((3, 27323))
+        self.assertEqual(sorted(self.player.toa_restores.values()), [135, 201])
         return instance
 
     def test_scarab_is_independent_for_party_members_after_leader_exit(self):
@@ -1170,25 +1227,32 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(member.stats[STAT_PRAYER][0], 16)
 
     def assert_raid_effects_cleared(self):
-        self.assertEqual(self.player.scarab_until, 0)
+        self.assertFalse(self.player.toa_restores)
         self.assertEqual(self.player.adrenaline_until, 0)
         self.assertEqual(self.player.varps.get_varbit(14361), 0)
         self.assertEqual(adjusted_cost(self.server, self.player, 250), 250)
         packets = [call.args for call in self.player.packet_writer.send_raw.call_args_list]
-        for buff in (4374, 4375):
+        for buff in (4373, 4374, 4375):
             self.assertEqual(packets.count(script_codecs.run_client_script(5931, buff, 0)), 1)
-        for effect in ("liquid adrenaline", "blessed crystal scarab"):
+        for effect in ("silk dressing", "liquid adrenaline", "blessed crystal scarab"):
             self.assertNotIn(social_codecs.game_message(f"The effects of the {effect} have worn off."), packets)
 
-    def test_scarab_expiry_leaves_adrenaline_active(self):
+    def test_scarab_expiry_leaves_silk_and_adrenaline_active(self):
         self.activate_raid_effects()
-        self.server.tick = 135
-        self.server.bus.publish_unbound("player_tick", session=self.player, tick=135)
-        self.assertEqual(self.player.scarab_until, 0)
+        self.player.stats[STAT_PRAYER] = [1, xp_for_level(99) * 100]
+        for tick in range(107, 137):
+            self.server.tick = tick
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            if tick == 111:
+                self.assertEqual(self.player.hp, 30)
+                self.assertEqual(self.player.stats[STAT_PRAYER][0], 17)
+        self.assertEqual(list(self.player.toa_restores.values()), [201])
+        self.assertEqual(self.player.hp, 55)
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 65)
         self.assertEqual(adjusted_cost(self.server, self.player, 250), 125)
         self.assertEqual(self.player.varps.get_varbit(14361), 1)
 
-    def test_login_cancels_a_stale_scarab_before_the_next_pulse(self):
+    def test_login_cancels_stale_restores_before_the_next_pulse(self):
         self.activate_raid_effects()
         self.player.stats[STAT_PRAYER] = [1, xp_for_level(60) * 100]
         self.server.bus.publish_unbound("session_engine_login", session=self.player)
@@ -1200,7 +1264,10 @@ class FoodTests(unittest.TestCase):
         self.activate_raid_effects()
         self.server.combat_system.server = self.server
         apply_typeless_hit(self.player, self.player.hp)
-        for tick in range(104, 110):
+        for tick in range(110, 116):
+            self.server.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+            if tick == 111:
+                self.assertEqual(self.player.hp, 0)
             CombatSystem.process_tick(self.server.combat_system, self.player, tick)
         self.assert_raid_effects_cleared()
 
@@ -1225,7 +1292,7 @@ class FoodTests(unittest.TestCase):
         self.assert_raid_effects_cleared()
 
     def test_all_supply_chains_require_membership_in_the_current_room(self):
-        supplies = ((27315, 27317), (27327, 27329), (27347, 27349),
+        supplies = ((27315, 27317), (27323, 27325), (27327, 27329), (27347, 27349),
                     (27343, 27345), (27335, 27337), (27339, 27341))
         instance = self.enter_toa()
         other = self.new_player("other", 2)

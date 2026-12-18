@@ -32,10 +32,22 @@ class FoodDef:
     boosts: tuple = ()
     heal_range: tuple | None = None
     heal_pct: float | None = None
-    heal_fn: str | None = None
     end_fn: str | None = None
     gate: str | None = None
     name: str = ""
+
+
+@dataclass(frozen=True)
+class TimedRestore:
+    name: str
+    buff: int
+    interval: int
+    delayed_pulses: int
+    boosts: tuple
+
+    @property
+    def duration(self):
+        return self.interval * self.delayed_pulses
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,7 @@ class PotionDef:
     end: str | None = DEFAULT
     empty: str | None = "You have finished your potion."
     vial: int | None = 229
+    timed_restore: TimedRestore | None = None
 
     @property
     def restores_hitpoints(self):
@@ -354,7 +367,7 @@ FOODS = {
              name="DRAGONFRUIT_PIE"),
     22792: F(20, leftover=2313, boosts=(("boost", FLE, 0, 4),),
              name="HALF_A_DRAGONFRUIT_PIE"),
-    13441: F(0, heal_fn="anglerfish", end_fn="anglerfish",
+    13441: F(0, effect="anglerfish", end_fn="anglerfish",
              name="ANGLERFISH"),
     20883: F(23, name="PSYKK_BAT"),
     24785: F(5, end="It heals some health, and tastes concerningly nice.",
@@ -362,13 +375,8 @@ FOODS = {
     25958: F(16, combo=True, name="CORRUPTED_PADDLEFISH"),
     25960: F(16, combo=True, name="CRYSTAL_PADDLEFISH"),
     27351: F(0, boosts=(("boost", HP, 0, 20),), name="HONEY_LOCUST"),
-    27323: F(0, leftover=27325, start=None,
-             end="You consume the silk dressing.",
-             heal_fn="silk_dressing", name="SILK_DRESSING_2"),
-    27325: F(0, start=None, end="You consume the silk dressing.",
-             heal_fn="silk_dressing", name="SILK_DRESSING_1"),
     24589: F(22, gate="wilderness", name="BLIGHTED_MANTA_RAY"),
-    24592: F(0, heal_fn="anglerfish", end_fn="anglerfish",
+    24592: F(0, effect="anglerfish", end_fn="anglerfish",
              gate="wilderness", name="BLIGHTED_ANGLERFISH"),
     24595: F(18, combo=True, gate="wilderness",
              name="BLIGHTED_KARAMBWAN"),
@@ -515,8 +523,11 @@ POTIONS = (
       vial=None, start="You crush the salts. Your heart rate increases.",
       end="You have 1 dose left.",
       empty="You've used all of the remaining salt."),
-    P("blessed_crystal_scarab", (27337, 27335), effect="toa_scarab",
-      gate="toa", vial=None,
+    P("toa_silk_dressing", (27325, 27323), gate="toa", vial=None,
+      timed_restore=TimedRestore("silk dressing", 4373, 5, 19, (("restore", HP, 0, 5),)),
+      start="You consume the silk dressing.", end=None, empty=None),
+    P("blessed_crystal_scarab", (27337, 27335), gate="toa", vial=None,
+      timed_restore=TimedRestore("blessed crystal scarab", 4374, 4, 8, (("restore", PRAY, 0, 8),)),
       start="You consume the blessed crystal scarab.",
       end="You have 1 dose left.", empty="There is nothing left."),
     P("toa_adrenaline", (27341, 27339), effect="toa_adrenaline",

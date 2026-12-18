@@ -57,10 +57,6 @@ IMBUED_RINGS_OF_THE_GODS = (13202, 25252, 26764)
 POTION_PUSHES_ACTION_DELAY = False
 POTION_DELAY = 3
 
-SCARAB_BUFF = 4374
-SCARAB_INTERVAL = 4
-SCARAB_DURATION = 8 * SCARAB_INTERVAL
-SCARAB_RESTORE = (("restore", PRAY, 0, 8),)
 ADRENALINE_DURATION = 250
 ADRENALINE_WARNING_LEAD = 17
 ADRENALINE_BUFF = 4375
@@ -129,18 +125,8 @@ def _angler_heal(base):
     return base // 10 + 2 * (base // 25) + 5 * (base // 93) + 2
 
 
-def _heal_anglerfish(session, fdef, tick):
+def _fx_anglerfish(session, tick):
     boost_stat(session, STAT_HITPOINTS, _angler_heal(session.max_hp))
-
-
-def _heal_silk_dressing(session, fdef, tick):
-    session.silk_until = tick + 100
-
-
-HEAL_FNS = {
-    "anglerfish": _heal_anglerfish,
-    "silk_dressing": _heal_silk_dressing,
-}
 
 
 def _end_onion(session, fdef):
@@ -303,17 +289,26 @@ def _fx_toa_salt(session, tick):
     _apply_salt(session)
 
 
-def _fx_toa_scarab(session, tick):
-    _apply_boosts(session, SCARAB_RESTORE)
-    session.scarab_until = tick + SCARAB_DURATION
-    start_buff_timers(session, tick, SCARAB_BUFF, duration=session.scarab_until)
+def _start_restore(session, tick, restore):
+    _apply_boosts(session, restore.boosts)
+    deadline = tick + restore.duration
+    session.toa_restores[restore] = deadline
+    start_buff_timers(session, tick, restore.buff, duration=deadline)
 
 
-def _clear_scarab(session):
-    active = getattr(session, "scarab_until", 0)
-    session.scarab_until = 0
-    if active:
-        run_client_script(session, refs.client_scripts.buff_bar_start, SCARAB_BUFF, 0)
+def _clear_restore(session, restore):
+    del session.toa_restores[restore]
+    run_client_script(session, refs.client_scripts.buff_bar_start, restore.buff, 0)
+
+
+def _tick_restores(session, tick):
+    for restore, deadline in tuple(session.toa_restores.items()):
+        remaining = deadline - tick
+        if 0 <= remaining < restore.duration and remaining % restore.interval == 0:
+            _apply_boosts(session, restore.boosts)
+        if remaining <= 0:
+            _clear_restore(session, restore)
+            mes(session, f"The effects of the {restore.name} have worn off.")
 
 
 def _fx_toa_adrenaline(session, tick):
@@ -332,7 +327,10 @@ def _clear_adrenaline(session):
 
 
 def _clear_toa_effects(session, **_):
-    _clear_scarab(session)
+    if not hasattr(session, "toa_restores"):
+        session.toa_restores = {}
+    for restore in tuple(session.toa_restores):
+        _clear_restore(session, restore)
     _clear_adrenaline(session)
 
 
@@ -342,6 +340,7 @@ def _on_instance_leave(player, key, **_):
 
 
 EFFECTS = {
+    "anglerfish": _fx_anglerfish,
     "yum": _fx_yum,
     "yuck": _fx_yuck,
     "kebab": _fx_kebab,
@@ -373,7 +372,6 @@ EFFECTS = {
     "toa_tears": _fx_toa_tears,
     "toa_ambrosia": _fx_toa_ambrosia,
     "toa_salt": _fx_toa_salt,
-    "toa_scarab": _fx_toa_scarab,
     "toa_adrenaline": _fx_toa_adrenaline,
 }
 
@@ -493,9 +491,7 @@ class ConsumablesPlugin(PluginScript):
             session.potion_delay_until = tick + POTION_DELAY
         if food.effect:
             EFFECTS[food.effect](session, tick)
-        if food.heal_fn:
-            HEAL_FNS[food.heal_fn](session, food, tick)
-        elif food.heal_range:
+        if food.heal_range:
             heal_hitpoints(session, random.randint(*food.heal_range))
         elif food.heal_pct:
             heal_hitpoints(session, math.ceil(session.max_hp * food.heal_pct))
@@ -539,6 +535,8 @@ class ConsumablesPlugin(PluginScript):
         session.potion_delay_until = tick + POTION_DELAY
         if POTION_PUSHES_ACTION_DELAY:
             self._push_action_delay(session, tick, POTION_DELAY)
+        if potion.timed_restore:
+            _start_restore(session, tick, potion.timed_restore)
         if potion.effect:
             EFFECTS[potion.effect](session, tick)
         if potion.boosts:
@@ -578,13 +576,8 @@ class ConsumablesPlugin(PluginScript):
             _clear_stamina(session)
             mes(session, "Your stamina potion has expired.")
 
-        if session.scarab_until:
-            remaining = session.scarab_until - tick
-            if 0 <= remaining < SCARAB_DURATION and remaining % SCARAB_INTERVAL == 0:
-                _apply_boosts(session, SCARAB_RESTORE)
-            if remaining <= 0:
-                _clear_scarab(session)
-                mes(session, "The effects of the blessed crystal scarab have worn off.")
+        if session.toa_restores and session.hp > 0:
+            _tick_restores(session, tick)
 
         if session.adrenaline_until:
             remaining = session.adrenaline_until - tick
@@ -605,9 +598,3 @@ class ConsumablesPlugin(PluginScript):
             if session.salt_clock <= 0:
                 session.salt_clock = SALT_REAPPLY_INTERVAL
                 _apply_salt(session)
-
-        silk_until = getattr(session, "silk_until", 0)
-        if silk_until and tick < silk_until:
-            heal_hitpoints(session, 1)
-        elif silk_until:
-            session.silk_until = 0
