@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections import deque
 from itertools import product
 from pathlib import Path
@@ -73,6 +74,8 @@ from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, script_codecs, social_codecs, zone_codecs
+from net.browser_server import relay_input
+from net.browser_widget_actions import BrowserWidgetActions
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_varp
@@ -738,6 +741,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def mark_player(self, level=85):
         player = self.veil_player(level)
+        player.ui.open_overlay(218, 161, 82)
         player.varps.store.defs.update(self.dumps.varbit_defs)
         _get_inv(player)[:4] = [(566, 8), (554, 14), (564, 2), (562, 2)]
         return player
@@ -1332,6 +1336,89 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         self.tick(player)
                     self.assertEqual(list(inv), snapshot)
                     self.assertEqual((player.cur_x, player.cur_z), start)
+
+    def test_teleport_menu_casts_only_visible_destinations(self):
+        cases = (
+            (26, 4585, 3500, (3213, 3424, 0), (3165, 3479, 0)),
+            (37, 4560, 5550, (2757, 3479, 0), (2726, 3487, 0)),
+            (50, 4548, 6800, (2549, 3114, 2), (2584, 3097, 0)),
+        )
+        for child, toggle, reward, town, alternate in cases:
+            for browser, default, op in product((False, True), (0, 1), (1, 2, 3, 10)):
+                with self.subTest(child=child, browser=browser, default=default, op=op):
+                    player = self.mark_player()
+                    player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                    player.varps.set_varbit(toggle, default)
+                    uid = 218 << 16 | child
+                    spell = self.spells.get_by_component(uid)
+                    inv = _get_inv(player)
+                    cost = [(req.obj, req.count) for req in spell.obj_reqs]
+                    inv[:len(cost)] = cost
+                    start = player.cur_x, player.cur_z, player.cur_level
+                    xp = player.stats[STAT_MAGIC][1]
+                    target = {3 if default else 1: town, 2: alternate}.get(op)
+                    loader = self.server.map_loader
+                    loader.load_area.reset_mock()
+                    loader.collision = player._collision_ref = CollisionFlagMap()
+                    if browser:
+                        self.browser_cast(player, uid, op, expected=target is not None)
+                    else:
+                        self.cast(player, child, op=op)
+                    self.assertEqual(inv[:len(cost)], [None] * len(cost) if target else cost)
+                    self.assertEqual(player.combat.action_delay, self.server.tick + 5 if target else 0)
+                    if target is None:
+                        self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+                        self.assertIsNone(player.player_info_state.pending_teleport)
+                        continue
+                    player.varps.set_varbit(toggle, 1 - default)
+                    for _ in range(3):
+                        self.tick(player)
+                    self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+                    loader.load_area.assert_not_called()
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), start)
+                    x, z, plane = target
+                    for dx, dz in product(range(-2, 3), repeat=2):
+                        loader.collision.set(x + dx, z + dz, plane, BLOCK_PLAYERS)
+                    loader.collision.set(x + 1, z, plane, 0)
+                    self.tick(player)
+                    loader.load_area.assert_called_once_with(x, z, radius=2)
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x + 1, z, plane))
+                    self.assertEqual(player.stats[STAT_MAGIC][1], xp + reward)
+
+    def browser_cast(self, player, uid, op, *, expected):
+        ui = BrowserWidgetActions()
+        action = dict(type="widget_action", uid=uid, op=op, slot=-1)
+        forwarded = []
+
+        async def stream():
+            yield json.dumps(action)
+            ui.open_overlay(218, 161, 82)
+            yield json.dumps(action | {"subOpId": 1})
+            yield json.dumps(action | {"slot": 0})
+            yield json.dumps(action)
+            ui.close_overlay(218)
+            yield json.dumps(action)
+
+        async def forward(*args):
+            forwarded.append(args)
+            self.send_input(player, *client_encoders.if_buttonx(*args))
+
+        asyncio.run(relay_input(stream(), SimpleNamespace(if_buttonx=forward), player, self.server, ui))
+        self.assertEqual(forwarded, [(uid, op, -1, -1)] if expected else [])
+
+    def test_teleport_requires_mounted_static_button(self):
+        for slot, mounted in ((0, True), (-1, False)):
+            with self.subTest(slot=slot, mounted=mounted):
+                player = self.mark_player()
+                if not mounted:
+                    player.ui.close_overlay(218)
+                player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
+                inv = _get_inv(player)
+                inv[:3] = [(563, 1), (556, 3), (554, 1)]
+                before = list(inv)
+                self.cast(player, 26, op=2, slot=slot)
+                self.assertEqual(list(inv), before)
+                self.assertEqual(player.combat.action_delay, 0)
 
     def test_paid_teleport_checks_current_collision_after_the_wait(self):
         for obstacle in (BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC):

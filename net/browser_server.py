@@ -1064,7 +1064,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if type(sub_op_id) is not int or not 0 <= sub_op_id <= 20:
                 continue
             if (widget_actions is not None and sub_op_id == 0
-                    and widget_actions.allows_action(uid, op, slot, game.bus)):
+                    and widget_actions.allows_action(uid, op, slot, game.bus, session)):
                 item_id = message.get("itemId", -1)
                 if type(item_id) is int and -1 <= item_id < 65535:
                     await native.if_buttonx(uid, op, slot, item_id)

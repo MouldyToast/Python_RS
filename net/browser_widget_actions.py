@@ -1,5 +1,3 @@
-"""Track widget mounts and operation masks from the native output stream."""
-
 from api.config.refs import components, interfaces
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
@@ -40,12 +38,16 @@ class BrowserWidgetActions(InterfaceState):
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
-    def allows_action(self, uid, op, slot, bus):
+    def allows_action(self, uid, op, slot, bus, session):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
         if group == interfaces.magic_spellbook or (group, child) == (593, 48):
-            return self.contains_overlay(group) and op == 1 and slot == -1 and bus.contains("if_button", uid)
+            if slot != -1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
+                return False
+            if bus.contains("spellbook_destination", uid):
+                return bus.publish_claimable("spellbook_destination", uid, session=session, op=op)
+            return op == 1
         if (group, child) == components.settings_side_settings_open:
             return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
         if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
@@ -53,8 +55,9 @@ class BrowserWidgetActions(InterfaceState):
         mask = self.events.get(group, {}).get((uid, slot))
         if mask is None and (group, child) == components.settings_close:
             return slot == -1 and op in (1, 2)
-        # Static cache controls can transmit their primary action without a range packet.
-        return bool(mask & (IfEvent.Op1 << (op - 1))) if mask is not None else slot == -1 and op == 1
+        if mask is None:
+            return slot == -1 and op == 1
+        return bool(mask & (IfEvent.Op1 << (op - 1)))
 
     def allows_resume(self, uid, slot):
         if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):

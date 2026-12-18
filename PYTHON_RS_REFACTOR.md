@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with secondary spellbook clicks for Varrock, Camelot and Watchtower.**
+**Start with Teleport to House and the existing Construction entry and exit paths.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,39 +23,40 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Secondary spellbook teleport operations
+## Active batch · Teleport to House
 
-**Reproduce through both inputs.** Use `InterfacePackets.check_static_cast`
-in [protocol interfaces](tests/test_protocol_interfaces.py). Mount 218
-under 161:82 and register the Magic handlers. Relay `widget_action` for
-children 26, 37 and 50 with slot −1 and ops 1, 2, 3 and 10. Only op 1
-reaches `native.if_buttonx`. The test currently expects op 2 to fail
-even for Varrock.
+**First change** · Replace the `67_house_teleport` stub in
+[standard spells](content/skills/magic/standard_defs.py). Reproduce with
+[Magic discovery](tests/test_magic_content_discovery.py), a player with
+a saved house and standard spell 8828 on 218:34. Give the player level
+40 Magic and one law, air and earth rune. Op 1 says Construction is
+unavailable even with a house. Op 2 (Outside) and op 3 silently fail.
 
-Use [Magic discovery](tests/test_magic_content_discovery.py) to send
-the equivalent native clicks with the correct book, level and runes.
-Op 2 reaches the Grand Exchange, Seers' Village or Yanille. Op 3 does
-nothing even when the client presents it as Cast. Verify the dynamic
-menu with varbits 4585, 4560 and 4548 respectively. Check the complete
-revision-243 `magic_spellbook.if3`, CS2 2615 and its redraw caller.
+Check `magic_spellbook.if3`, CS2 2615 and `poh_tele_toggle` (4744).
+Inside is op 1 when clear and op 3 when set. Outside stays on op 2.
+Trace the saved `House.tele_inside` preference through login, House
+Options and redraw. Keep group choices 4 and 5 separate.
 
-Start with [MagicPlugin](content/skills/magic/magic.py) and the existing
-[spell definitions](content/skills/magic/standard_defs.py). Compare
-`SpellTeleportScript.castSpellTeleport` and `SpellTeleport.option`
-at the pin. Keep one owner for the supported cast options. Trace
-`WidgetActionRouter` through [relay_input](net/browser_server.py) and
-[BrowserWidgetActions](net/browser_widget_actions.py) before changing
-the shared browser check. Keep the mounted interface, registered
-handler, slot and sub-operation checks. Never enable secondary clicks
-for every spell simply because its primary action exists.
+Compare the pin's `SpellTeleportScript.castSpellTeleport` and
+`TeleportToHouse` options. They distinguish missing-house refusals
+before payment but provide no working house entry. Trace
+[ConstructionPlugin](content/skills/construction/construction.py)
+from the portal to `enter_house`, `leave_house` and pre-save logout.
+Check existing ownership rules first. `_house_of` creates a default
+house when none is loaded. Do not create one just to check eligibility.
 
-**Done when** valid town and alternate clicks reach the same Magic
-handler on both transports. Verify selected centre, level, payment,
-XP, delay and collision at arrival. Check hidden, unmounted and
-unrelated actions. Configure (op 10) must never cast or consume
-runes. Check other teleport options separately against the pin and
-cache. Preserve existing diary and quest policy. Keep browser entity
-targeting and new unlock systems separate.
+Keep payment, delay, arrival validation and XP with
+[MagicPlugin](content/skills/magic/magic.py). Reuse the spellbook
+destination check on both transports. Construction owns the outside
+portal tile, instance allocation, rebuild and cleanup. Verify a saved
+house inside and outside, re-entry, both menu settings, no house,
+unavailable instancing, hidden options, insufficient runes, blocked
+arrival, death and logout. Check one payment and 30 XP on success,
+no leaked regions and no instance coordinates in JSON saves.
+
+Check boat buttons 218:82 and 218:83 separately afterwards. CS2 2615
+labels op 2 for the last boat. The pin has missing-destination messages.
+Verify Sailing's actual boat state before offering any destination.
 
 Diary-dependent alternate tablet destinations and toggles remain
 deferred. The pin lacks those unlocks. Keep the Varrock diary refusal
@@ -74,8 +75,8 @@ to deferred content features after their shared dependencies are ready.
   amount, stacking or accurate-zero behaviour. Do not infer those rules
   from Ancient Shadow. Keep arena unlocks separate.
 - **Deferred Magic gaps** include browser spell targeting of NPCs and
-  players, secondary spellbook operations and missing Corruption hit consumers. Keep
-  player-target Grasp with the PvP spell path.
+  players and missing Corruption hit consumers. Keep player-target Grasp
+  with the PvP spell path.
 - **Boss gap** · OpenRune's `WildernessBear.resetFight` grants a one-use
   guaranteed Ice freeze on spawn and respawn for Callisto (6609) and
   Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat

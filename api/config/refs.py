@@ -1211,7 +1211,9 @@ class varbits:
     # prayer filter menu (541:42), comsub 0..n
     prayer_filter_blocklowtier      = 6574
 
-    # spellbook filters
+    varrock_ge_teleport             = 4585
+    seers_camelot_teleport          = 4560
+    yanille_teleport_location       = 4548
     magic_filter_blockcombat        = 6605
     magic_filter_blocklacklevel     = 6607
     magic_filter_blocklackrunes     = 6608

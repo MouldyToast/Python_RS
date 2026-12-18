@@ -184,9 +184,19 @@ class CombatOptionsTests(TestCase):
                     await send("clearVeil");
                     await send("endVeil");
                     await send("clearCooldown");
-                    await send("arceuus");
                     await send("spellbook");
                     await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 65), 1);
+                    await transmit();
+                    const teleports = [26, 37, 50].map(child => manager.getWidgetByUid(218 << 16 | child));
+                    const menu = () => teleports.map(spell => [1, 2, 3, 10].map(op => spell.actions[op - 1] || ""));
+                    const towns = menu();
+                    for (const spell of teleports) await router.handleWidgetAction(spell, 2);
+                    await send("alternateTowns");
+                    await send("yanille");
+                    await transmit();
+                    const alternates = menu();
+                    for (const spell of teleports) await router.handleWidgetAction(spell, 3);
+                    await send("arceuus");
                     await transmit();
                     await router.handleWidgetAction(manager.getWidgetByUid(218 << 16 | 175), 1);
                     await send("mark");
@@ -195,7 +205,7 @@ class CombatOptionsTests(TestCase):
                     await send("mark");
                     const hiddenMark = timers();
                     return {
-                        states, energy, buffs, mark, hiddenMark,
+                        states, energy, buffs, mark, hiddenMark, towns, alternates,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -213,6 +223,8 @@ class CombatOptionsTests(TestCase):
                     "veilActive": varp(1042, 1 << 22),
                     "veilCooldown": varp(2972, 1 << 8),
                     "mapClock": varp(3079, 150),
+                    "alternateTowns": varp(318, (1 << 29) | (1 << 18)),
+                    "yanille": varp(635, 1 << 21),
                     "arceuus": varp(439, 3),
                     "spellbook": packet("if_open_sub", interface_codecs.open_sub(218, 161, 82, 1)),
                     "mark": packet("run_client_script", run_client_script(5931, 3120, 180)[1]),
@@ -249,6 +261,9 @@ class CombatOptionsTests(TestCase):
             finally:
                 browser.close()
         self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
+        names = ["Grand Exchange", "Seers'", "Yanille"]
+        self.assertEqual(result["towns"], [["Cast", name, "", "Configure"] for name in names])
+        self.assertEqual(result["alternates"], [["", name, "Cast", "Configure"] for name in names])
         self.assertEqual(result["mark"], ["1m"])
         self.assertEqual(result["hiddenMark"], [])
         self.assertEqual(result["energy"], ["100", 4575, "45", 14])
@@ -278,6 +293,8 @@ class CombatOptionsTests(TestCase):
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
             {"type": "widget_action", "uid": (593 << 16) | 67, "op": 1, "slot": -1},
+            *({"type": "widget_action", "uid": (218 << 16) | child, "op": op, "slot": -1}
+              for op in (2, 3) for child in (26, 37, 50)),
             {"type": "widget_action", "uid": (218 << 16) | 175, "op": 1, "slot": -1},
         ])
         self.assertTrue(result["closed"])

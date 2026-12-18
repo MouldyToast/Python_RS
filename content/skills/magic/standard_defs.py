@@ -36,14 +36,17 @@ TELEPORT_TABLETS = (
 HOME = SpellTeleport("48_home_teleport", 3221, 3218, landing_radius=1)
 
 TELEPORTS = (
-    SpellTeleport("25_varrock_teleport", 3213, 3424, alt=(3165, 3479, 0)),
+    SpellTeleport("25_varrock_teleport", 3213, 3424, alt=(3165, 3479, 0),
+                  alt_varbit=refs.varbits.varrock_ge_teleport),
     SpellTeleport("31_lumbridge_teleport", 3221, 3218),
     SpellTeleport("37_falador_teleport", 2964, 3378),
-    SpellTeleport("45_camelot_teleport", 2757, 3479, alt=(2726, 3487, 0)),
+    SpellTeleport("45_camelot_teleport", 2757, 3479, alt=(2726, 3487, 0),
+                  alt_varbit=refs.varbits.seers_camelot_teleport),
     SpellTeleport("cert_deadman_level99_lamp", 1641, 3673),
     SpellTeleport("51_ardougne_teleport", 2662, 3305),
     SpellTeleport("placeholder_blighted_sack_snare", 1681, 3136),
-    SpellTeleport("58_watchtower_teleport", 2549, 3114, level=2, alt=(2584, 3097, 0)),
+    SpellTeleport("58_watchtower_teleport", 2549, 3114, level=2, alt=(2584, 3097, 0),
+                  alt_varbit=refs.varbits.yanille_teleport_location),
     SpellTeleport("61_trollheim_teleport", 2890, 3679),
     SpellTeleport("64_ape_atoll_teleport", 2797, 2798, level=1,
                   consume_sym="banana",

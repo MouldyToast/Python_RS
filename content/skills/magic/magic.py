@@ -154,6 +154,8 @@ class MagicPlugin(PluginScript):
                     ))
                 handler = partial(self._cast_teleport, spell=spell, tele=tele, fx=mod.FX, consume_id=consume_id)
                 if self._bind(bus, spell.component, handler, tele.sym):
+                    if tele.alt is not None:
+                        bus.subscribe("spellbook_destination", spell.component, tele.destination)
                     teleports += 1
 
             home = self._resolve(registry, by_sym, mod.HOME.sym)
@@ -436,14 +438,11 @@ class MagicPlugin(PluginScript):
         delay(session, TABLET_STAGE_TICKS)
         queue_action(session, TABLET_STAGE_TICKS, absorb)
 
-    def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, **_):
-        if op == 2 and tele.alt is not None:
-            destination = tele.alt
-        elif op == 1:
-            destination = tele.x, tele.z, tele.level
-        else:
+    def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, sub=-1):
+        if sub != -1 or not session.ui.contains_overlay(refs.interfaces.magic_spellbook):
             return
-        if not self._can_cast(session, 1) or not can_teleport(session):
+        destination = tele.destination(session, op)
+        if destination is None or not self._can_cast(session) or not can_teleport(session):
             return
         if consume_id is not None:
             if not self.runes.can_cast_spell(session, spell):
@@ -976,7 +975,7 @@ class MagicPlugin(PluginScript):
 
     def _op_telegrab(self, session, spell, info, **_):
         clear_route(session)
-        if not self._can_cast(session, 1):
+        if not self._can_cast(session):
             return
         obj = info["ground_obj"]
         if self.server.bus.contains("obj_op3", obj.obj_id):
@@ -1012,12 +1011,12 @@ class MagicPlugin(PluginScript):
         queue_action(session, ticks, pickup)
 
     def _op_teleother(self, session, target, info):
-        if self._can_cast(session, 1):
+        if self._can_cast(session):
             start_player_approach(session, target, info, self.server._players, self.server.bus)
 
     def _offer_teleother(self, session, target, spell, tele, **_):
         clear_route(session)
-        if not self._can_cast(session, 1):
+        if not self._can_cast(session):
             return
         sd = standard_defs
         if target.varps.get_varbit(sd.ACCEPT_AID_VARBIT) != 1:
@@ -1047,7 +1046,7 @@ class MagicPlugin(PluginScript):
             return
         session.pending_teleother = None
         if_close_sub(session, MAINMODAL)
-        if not accepted or not self._can_cast(session, 1) or not can_teleport(session):
+        if not accepted or not self._can_cast(session) or not can_teleport(session):
             return
         x, z, level, _ = pending
         self._launch_teleport(session, (x, z, level), standard_defs.FX)
@@ -1729,7 +1728,7 @@ class MagicPlugin(PluginScript):
 
         logger.info("magic: %s utility spells registered", count)
 
-    def _can_cast(self, session, op):
+    def _can_cast(self, session, op=1):
         combat = session.combat
         return (op == 1 and combat.action_delay <= self.server.tick and not is_delayed(session)
                 and session.hp > 0 and combat.dying_ticks < 0)
