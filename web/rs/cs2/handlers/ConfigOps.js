@@ -33,6 +33,12 @@ export function registerConfigOps(handlers) {
         const itemId = ctx.popInt();
         ctx.pushInt(Number(ctx.context.objTypeLoader?.load(itemId)?.stackability === 1));
     });
+    handlers.set(Opcodes.OC_UNCERT, ctx => {
+        const itemId = ctx.popInt();
+        const obj = ctx.context.objTypeLoader?.load(itemId);
+        const noted = obj && obj.noteTemplate !== -1 && obj.note >= 0;
+        ctx.pushInt(noted ? obj.note : itemId);
+    });
     handlers.set(Opcodes.OC_MEMBERS, ctx => {
         const itemId = ctx.popInt();
         ctx.pushInt(ctx.context.objTypeLoader?.load(itemId)?.isMembers ? 1 : 0);

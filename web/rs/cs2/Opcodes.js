@@ -417,6 +417,7 @@ export const Opcodes = Object.freeze({
     PARAWIDTH: 4109,
     OC_NAME: 4200,
     OC_STACKABLE: 4204,
+    OC_UNCERT: 4206,
     OC_MEMBERS: 4207,
     OC_PARAM: 6515,
     MINIMENU_TYPE: 7100,

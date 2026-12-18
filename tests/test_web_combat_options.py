@@ -184,6 +184,17 @@ class CombatOptionsTests(TestCase):
                     await send("clearVeil");
                     await send("endVeil");
                     await send("clearCooldown");
+                    await send("energyActive");
+                    await send("adrenaline");
+                    const energyBuff = () => [
+                        client.cs2Vm.varManager.getVarcInt(1097),
+                        manager.getWidgetByUid(651 << 16 | 4).children?.some(child => child.itemId === 27339) ?? false,
+                        timers(),
+                    ];
+                    const adrenaline = [energyBuff()];
+                    await send("endAdrenaline");
+                    await send("energyInactive");
+                    adrenaline.push(energyBuff());
                     await send("spellbook");
                     await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 65), 1);
                     await transmit();
@@ -205,7 +216,7 @@ class CombatOptionsTests(TestCase):
                     await send("mark");
                     const hiddenMark = timers();
                     return {
-                        states, energy, buffs, mark, hiddenMark, towns, alternates,
+                        states, energy, buffs, adrenaline, mark, hiddenMark, towns, alternates,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -223,6 +234,10 @@ class CombatOptionsTests(TestCase):
                     "veilActive": varp(1042, 1 << 22),
                     "veilCooldown": varp(2972, 1 << 8),
                     "mapClock": varp(3079, 150),
+                    "energyActive": varp(3590, 6),
+                    "energyInactive": varp(3590, 4),
+                    "adrenaline": packet("run_client_script", run_client_script(5931, 4375, 400)[1]),
+                    "endAdrenaline": packet("run_client_script", run_client_script(5931, 4375, 0)[1]),
                     "alternateTowns": varp(318, (1 << 29) | (1 << 18)),
                     "yanille": varp(635, 1 << 21),
                     "arceuus": varp(439, 3),
@@ -261,6 +276,7 @@ class CombatOptionsTests(TestCase):
             finally:
                 browser.close()
         self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
+        self.assertEqual(result["adrenaline"], [[400, True, ["2m"]], [0, False, []]])
         names = ["Grand Exchange", "Seers'", "Yanille"]
         self.assertEqual(result["towns"], [["Cast", name, "", "Configure"] for name in names])
         self.assertEqual(result["alternates"], [["", name, "Cast", "Configure"] for name in names])
