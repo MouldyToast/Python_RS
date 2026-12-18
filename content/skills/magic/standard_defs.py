@@ -20,30 +20,30 @@ __all__ = [
     "MODE_ENCHANT", "RING_ANIM", "RING_GFX", "STUBS",
     "SUPERHEAT_ANIM", "SUPERHEAT_COAL_MSG", "SUPERHEAT_GFX",
     "SUPERHEAT_GFX_HEIGHT", "SUPERHEAT_NOT_ORE_MSG", "SUPERHEAT_SYM",
-    "TELEPORTS", "UI_BACK_COMPONENT", "UI_JEWELLERY_SYM",
+    "TELEPORTS", "TELEPORT_TABLETS", "UI_BACK_COMPONENT", "UI_JEWELLERY_SYM",
 ]
 
 FX = BookFx(anim=714, spotanim=111, spotanim_height=92,
             jump_delay=4, end_anim=715)
 
-# Lumbridge Home Teleport — no runes, 0 xp (cache), 5-stage choreography.
+TELEPORT_TABLETS = (
+    "poh_tablet_varrockteleport", "poh_tablet_lumbridgeteleport",
+    "poh_tablet_faladorteleport", "poh_tablet_camelotteleport",
+    "poh_tablet_ardougneteleport", "poh_tablet_watchtowerteleport",
+    "poh_tablet_kourendteleport", "poh_tablet_fortisteleport",
+)
+
 HOME = SpellTeleport("48_home_teleport", 3221, 3218)
 
 TELEPORTS = (
-    SpellTeleport("25_varrock_teleport", 3213, 3424,
-                  alt=(3165, 3479, 0)),                  # GE (medium diary)
+    SpellTeleport("25_varrock_teleport", 3213, 3424, alt=(3165, 3479, 0)),
     SpellTeleport("31_lumbridge_teleport", 3221, 3218),
     SpellTeleport("37_falador_teleport", 2964, 3378),
-    SpellTeleport("45_camelot_teleport", 2757, 3479,
-                  alt=(2726, 3487, 0)),                  # Seers' (hard diary)
-    SpellTeleport("cert_deadman_level99_lamp",           # Kourend Castle —
-                  1641, 3673),                           # cache name is wrong,
-                                                         # params are Kourend's
+    SpellTeleport("45_camelot_teleport", 2757, 3479, alt=(2726, 3487, 0)),
+    SpellTeleport("cert_deadman_level99_lamp", 1641, 3673),
     SpellTeleport("51_ardougne_teleport", 2662, 3305),
-    SpellTeleport("placeholder_blighted_sack_snare",     # Civitas illa Fortis
-                  1681, 3136),                           # (same cache quirk)
-    SpellTeleport("58_watchtower_teleport", 2549, 3114, level=2,
-                  alt=(2584, 3097, 0)),                  # Yanille (hard diary)
+    SpellTeleport("placeholder_blighted_sack_snare", 1681, 3136),
+    SpellTeleport("58_watchtower_teleport", 2549, 3114, level=2, alt=(2584, 3097, 0)),
     SpellTeleport("61_trollheim_teleport", 2890, 3679),
     SpellTeleport("64_ape_atoll_teleport", 2797, 2798, level=1,
                   consume_sym="banana",

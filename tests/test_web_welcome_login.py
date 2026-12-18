@@ -63,7 +63,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             await self.verify_side_frame(page, session)
                             await self.verify_chatbox(page)
                             backpack = get_inv(session, INV_INVENTORY)
-                            backpack[0:5] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1)]
+                            backpack[0:6] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1), (8008, 3)]
                             await self.verify_logout(page, server, session, trace)
                             await self.disconnect(page, server)
 
@@ -393,8 +393,8 @@ class WelcomeLoginTests(unittest.TestCase):
         slots = await page.wait_for_function("""() => {
             const overlay = window.testWidgetsOverlay();
             const hits = overlay.hitRects.filter(({widget}) =>
-                widget.groupId === 149 && [1323, 946, 1511, 385, 13280].includes(widget.itemId));
-            if (hits.length !== 5) return;
+                widget.groupId === 149 && [1323, 946, 1511, 385, 13280, 8008].includes(widget.itemId));
+            if (hits.length !== 6) return;
             const {left, top} = overlay.canvas.getBoundingClientRect();
             return Object.fromEntries(hits.map(({widget, x0, y0, x1, y1}) =>
                 [widget.itemId, [left + (x0 + x1) / 2, top + (y0 + y1) / 2]]));
@@ -643,7 +643,21 @@ class WelcomeLoginTests(unittest.TestCase):
             const loc = window.testCurrentScene()?.testLocAnimation(24970, x, z);
             return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;
         }""", arg=[x, z], timeout=35000)
-        telejump(session, 3222, 3218, 0)
+        await page.mouse.click(*points["8008"])
+        async with asyncio.timeout(10):
+            while not session.varps.get_varbit(12393):
+                await asyncio.sleep(0.05)
+            await page.mouse.click(*points["8008"])
+            while session.debug_inv[5] == (8008, 3):
+                await asyncio.sleep(0.05)
+            await page.mouse.click(*points["8008"])
+            while session.varps.get_varbit(12393):
+                await asyncio.sleep(0.05)
+        tablet_click = {"uid": 149 << 16, "op": 2, "slot": 5, "itemId": 8008, "type": "widget_action"}
+        self.assertEqual(trace["widgetPackets"].count(tablet_click), 3)
+        self.assertEqual(session.debug_inv[5], (8008, 2))
+        self.assertLessEqual(max(abs(session.cur_x - 3221), abs(session.cur_z - 3218)), 1)
+        self.assertEqual(session.cur_level, 0)
 
     async def wait_for_scenery(self, page, expression, args, timeout):
         async with asyncio.timeout(timeout):

@@ -3,6 +3,7 @@ __all__ = ["MagicPlugin", "start_spell_timer"]
 import dataclasses
 import logging
 import math
+import random
 from functools import partial
 
 from api.config import refs
@@ -47,6 +48,8 @@ from engine.game.proj_types import (
 from engine.game.teleport import can_teleport, land_teleport
 from engine.game.varbits import epoch_minute
 from engine.interact.interaction_ops import start_player_approach
+from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC
+from engine.routefinder.line_validator import has_line_of_walk
 
 from content.skills.herblore.herblore_defs import CLEAN_BY_GRIMY
 from content.skills.magic import (
@@ -72,6 +75,11 @@ MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
 HOME_COOLDOWN_MINUTES = 30
+TABLET_STAGE_TICKS = 2
+TABLET_BREAK_ANIM = 4069
+TABLET_BREAK_SOUND = 965
+TABLET_ABSORB_ANIM = 4071
+TABLET_ABSORB_SPOT = 678
 
 _INV_ITEMS_COMPONENT = "inventory:items"
 
@@ -128,12 +136,15 @@ class MagicPlugin(PluginScript):
         self._route_fn = self._menu_route
         by_sym = getattr(defs, "objs_by_sym", {}) or {}
 
+        destinations = {}
         teleports = homes = stubs = 0
         for mod in _BOOKS:
             for tele in mod.TELEPORTS:
                 spell = self._resolve(registry, by_sym, tele.sym)
                 if spell is None:
                     continue
+                if mod is standard_defs:
+                    destinations[tele.sym] = tele
                 consume_id = None
                 if tele.consume_sym is not None:
                     item = by_sym.get(tele.consume_sym)
@@ -168,6 +179,7 @@ class MagicPlugin(PluginScript):
 
         logger.info(f"magic: {teleports} teleports, {homes} home "
                     f"teleports, {stubs} stubs registered")
+        self._register_tablets(bus, by_sym, destinations)
         self._register_standard_utility(bus, registry, by_sym, loader)
         self._register_targeted_spells(bus, registry, by_sym, loader)
         self._register_lunar(bus, registry, by_sym)
@@ -371,6 +383,73 @@ class MagicPlugin(PluginScript):
             f"magic: {enchants} enchant tiers, superheat "
             f"{'on' if superheat_ok else 'OFF'}, {bones_n} bones-to, "
             f"bolt enchants {'on' if bolts_ok else 'OFF'}")
+
+    def _register_tablets(self, bus, by_sym, destinations):
+        for symbol in standard_defs.TELEPORT_TABLETS:
+            tablet = by_sym.get(symbol)
+            if tablet is None:
+                continue
+            tele = destinations.get(tablet.params.get("param_608"))
+            if tele is None:
+                logger.warning("Missing teleport destination for %s", symbol)
+                continue
+            handler = partial(self._break_tablet, tele=tele)
+            on_op_held_named(bus, 1, symbol, handler)
+            if 2 in tablet.iops:
+                on_op_held_named(bus, 2, symbol, handler)
+
+        def diary_locked(session, **_):
+            mes(session, "You must complete the medium, hard or elite tier of the Varrock achievement diary "
+                         "to use that option.")
+
+        on_op_held_named(bus, 3, "poh_tablet_varrockteleport", diary_locked)
+
+    def _break_tablet(self, session, slot, obj_id, tele, **_):
+        if session.varps.get_varbit(refs.varbits.busy) or not can_teleport(session):
+            return
+        stack = _get_inv(session)[slot]
+        session.varps.set_varbit(refs.varbits.busy, 1)
+        clear_route(session)
+        cancel(session)
+        _play_player_anim(session, session.combat, TABLET_BREAK_ANIM, prio=0, delay=16)
+        _synth_sound(session, TABLET_BREAK_SOUND, delay=15)
+
+        def absorb(player):
+            inv = _get_inv(player)
+            if (not can_teleport(player) or inv[slot] is not stack
+                    or not inv_remove(inv, obj_id, slot=slot)):
+                finish(player)
+                return
+            inv_send(player, inv)
+            _send_player_spotanim(player, TABLET_ABSORB_SPOT)
+            _play_player_anim(player, player.combat, TABLET_ABSORB_ANIM, prio=0)
+            delay(player, TABLET_STAGE_TICKS)
+            queue_action(player, TABLET_STAGE_TICKS, partial(finish, destination=tele))
+
+        def finish(player, *, destination=None):
+            player.varps.set_varbit(refs.varbits.busy, 0)
+            if not player.logged_in or player.combat.dying_ticks >= 0:
+                return
+            if destination is not None:
+                x, z = self._tablet_landing(destination)
+                if not land_teleport(player, x, z, destination.level):
+                    _send_player_spotanim(player, -1)
+            player.player_info_state.set_sequence(-1)
+
+        delay(session, TABLET_STAGE_TICKS)
+        queue_action(session, TABLET_STAGE_TICKS, absorb)
+
+    def _tablet_landing(self, tele):
+        loader = self.server.map_loader
+        loader.load_area(tele.x, tele.z, radius=1)
+        squares = [(tele.x + dx, tele.z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
+        random.shuffle(squares)
+        for x, z in squares:
+            if loader.collision.get(x, z, tele.level) & (BLOCK_PLAYERS | BLOCK_WALK | GROUND_DECOR | LOC):
+                continue
+            if has_line_of_walk(loader.collision, tele.level, tele.x, tele.z, x, z, extra_flag=BLOCK_PLAYERS):
+                return x, z
+        return tele.x, tele.z
 
     def _cast_teleport(self, session, spell, tele, fx, consume_id, op=1, **_):
         if op == 2 and tele.alt is not None:
@@ -2343,6 +2422,7 @@ class MagicPlugin(PluginScript):
                           arceuus_defs.DEATH_CHARGE_COOLDOWN_BUFF)
 
     def _reset_spell_timers(self, session, **_):
+        session.varps.set_varbit(refs.varbits.busy, 0)
         session.varps.set_varp(refs.varps.magearena_charge, 0)
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 0)
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_cooldown, 0)

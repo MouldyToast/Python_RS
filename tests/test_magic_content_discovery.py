@@ -56,7 +56,7 @@ from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
 from engine.game.multiway_areas import init_multiway_areas
 from engine.game.npc_world import Npc, NpcWorld, npc_effective_level
-from engine.routefinder.collision_flags import WALL_EAST_PROJ_BLOCKER
+from engine.routefinder.collision_flags import BLOCK_PLAYERS, WALL_EAST_PROJ_BLOCKER
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.route_finding import find_route
 from engine.game.player_queue import delay, is_delayed, process_queues
@@ -188,7 +188,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             12289: (2972, 5, 5), 12291: (2972, 8, 8), 12414: (1042, 22, 22),
             12292: (2972, 9, 9), 12423: (2972, 11, 11), 3923: (638, 12, 12), 5314: (1377, 1, 1),
             11028: (1320, 31, 31), 4145: (375, 1, 1), 12356: (3074, 6, 6), 12406: (3075, 3, 3),
-            276: (108, 1, 31), 2668: (439, 8, 8),
+            276: (108, 1, 31), 2668: (439, 8, 8), 12393: (3077, 16, 16),
             4125: (83, 21, 21), 4127: (83, 23, 23), 5465: (83, 27, 27), 275: (108, 0, 0),
         })
         player.varps = PlayerVarps(store)
@@ -1191,6 +1191,144 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual((target.cur_x, target.cur_z), start)
                 self.assertEqual(_get_inv(player)[:3], [(563, 1), (566, 2), None])
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
+
+    def enable_held_input(self):
+        self.server.map_loader = Mock(collision=CollisionFlagMap())
+        self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={})
+        self.server.combat_system.equip_ctx.server = self.server
+        self.server.combat_system.equip_ctx.equipment = self.equipment
+        load_plugins("api.inv_plugin", self.bus, self.server)
+
+    def tablet_player(self, tablet=8007):
+        player = self.arceuus_buff_player()
+        player.stats[STAT_MAGIC] = [1, 0]
+        player.combat.action_delay = 500
+        _get_inv(player)[2:4] = [(tablet, 1), (tablet, 5)]
+        return player
+
+    def test_tablets_pay_from_the_clicked_stack_on_tick_two_and_land_on_tick_four(self):
+        self.enable_held_input()
+        destinations = {
+            8007: (3213, 3424, 0), 8008: (3221, 3218, 0), 8009: (2964, 3378, 0),
+            8010: (2757, 3479, 0), 8011: (2662, 3305, 0), 8012: (2549, 3114, 2),
+            28790: (1641, 3673, 0), 28824: (1681, 3136, 0),
+        }
+        for tablet, (x, z, level) in destinations.items():
+            for op in (2, 3) if tablet in (8007, 8010, 8012) else (2,):
+                with self.subTest(tablet=tablet, op=op):
+                    player = self.tablet_player(tablet)
+                    inv = _get_inv(player)
+                    start = player.cur_x, player.cur_z
+                    click = client_encoders.if_buttonx(149 << 16, op, 3, tablet)
+                    self.send_input(player, *click)
+                    self.assertEqual(player.player_info_state.pending_seq, (4069, 16))
+                    self.assertEqual(player.varps.get_varbit(12393), 1)
+                    for tick in range(1, 5):
+                        self.send_input(player, *click)
+                        self.send_input(player, *client_encoders.if_buttond(149 << 16, 3, 4, tablet, -1))
+                        self.tick(player)
+                        self.assertEqual(inv[2:5], [(tablet, 1), (tablet, 5 if tick == 1 else 4), None])
+                        self.assertEqual(is_delayed(player), tick < 4)
+                        self.assertEqual(player.varps.get_varbit(12393), int(tick < 4))
+                        if tick < 4:
+                            self.assertEqual((player.cur_x, player.cur_z), start)
+                        if tick == 2:
+                            self.assertEqual(player.player_info_state.pending_seq, (4071, 0))
+                    self.assertLessEqual(max(abs(player.cur_x - x), abs(player.cur_z - z)), 1)
+                    self.assertEqual(player.cur_level, level)
+                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                    self.assertEqual(player.combat.action_delay, 500)
+                    self.assertEqual(player.stats[STAT_MAGIC], [1, 0])
+                    packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
+                    self.assertEqual(packets.count(effect_codecs.synth_sound(965, 1, 15)), 1)
+                    self.assertEqual(packets.count(effect_codecs.player_spot(1, 678, 0, 0, 0)), 1)
+
+    def test_tablet_uses_the_only_reachable_square_and_consumes_the_last_item(self):
+        self.enable_held_input()
+        player = self.tablet_player()
+        collision = self.server.map_loader.collision
+        for x, z in product(range(3212, 3215), range(3423, 3426)):
+            collision.set(x, z, 0, 0 if (x, z) == (3214, 3424) else BLOCK_PLAYERS)
+        self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 2, 8007))
+        for _ in range(4):
+            self.tick(player)
+        self.assertEqual((player.cur_x, player.cur_z), (3214, 3424))
+        self.assertEqual(_get_inv(player)[2:4], [None, (8007, 5)])
+
+    def test_tablet_logout_preserves_payment_and_clears_busy_on_login(self):
+        self.enable_held_input()
+        for tick in (1, 3):
+            with self.subTest(tick=tick):
+                player = self.tablet_player()
+                player.varps.set_varp(3077, 7)
+                self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, 8007))
+                for _ in range(tick):
+                    self.tick(player)
+                repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+                logout = PlayerLogoutProcess(self.server._players, Mock(), AccountSavingService(repo), self.bus)
+                logout.queue_logout(player)
+                logout.process()
+                restored = self.arceuus_buff_player()
+                loader = AccountLoader(repo)
+                saved = repo.load(player.username)
+                loader.apply_entity(restored, saved)
+                loader.apply_varps(restored, saved)
+                self.bus.publish_unbound("session_engine_login", session=restored)
+                self.assertEqual(restored.varps.get_varp(3077), 7)
+                self.assertEqual(_get_inv(restored)[3], (8007, 5 if tick == 1 else 4))
+                self.assertFalse(is_delayed(restored))
+
+    def test_tablet_denial_and_varrock_diary_refusal_leave_the_stack_alone(self):
+        self.enable_held_input()
+        for op, message in ((2, b"Blocked"), (4, b"Varrock achievement diary")):
+            with self.subTest(op=op):
+                player = self.tablet_player()
+                with patch("engine.game.teleport._VALIDATORS", [lambda *_: "Blocked"]):
+                    self.send_input(player, *client_encoders.if_buttonx(149 << 16, op, 3, 8007))
+                self.assertTrue(any(message in c.args[1] for c in player.packet_writer.send_raw.call_args_list))
+                self.assertFalse(is_delayed(player))
+                self.assertEqual(player.varps.get_varbit(12393), 0)
+                self.assertIsNone(player.player_info_state.pending_seq)
+                self.assertEqual(_get_inv(player)[3], (8007, 5))
+
+    def test_tablet_cancellation_cannot_charge_another_stack_or_land_later(self):
+        self.enable_held_input()
+        for tick in (1, 3):
+            for cause in ("denial", "death", "logout", "moved", "replaced"):
+                if tick == 3 and cause in ("moved", "replaced"):
+                    continue
+                with self.subTest(tick=tick, cause=cause):
+                    player = self.tablet_player()
+                    inv = _get_inv(player)
+                    start = player.cur_x, player.cur_z
+                    self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 3, 8007))
+                    for _ in range(tick):
+                        self.tick(player)
+                    if cause == "moved":
+                        inv[4], inv[3] = inv[3], None
+                    elif cause == "replaced":
+                        inv[3] = (8007, 2)
+                    elif cause == "death":
+                        apply_typeless_hit(player, player.hp)
+                        player.player_info_state.set_sequence(836)
+                    elif cause == "logout":
+                        logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.bus)
+                        logout.queue_logout(player)
+                        logout.process()
+                    snapshot = list(inv)
+                    denial = "Blocked" if cause == "denial" else None
+                    with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                        self.tick(player)
+                    self.assertEqual(player.varps.get_varbit(12393), 0)
+                    self.assertFalse(is_delayed(player))
+                    if cause == "death":
+                        self.assertEqual(player.player_info_state.pending_seq, (836, 0))
+                    elif cause != "logout":
+                        self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                    for _ in range(4):
+                        self.tick(player)
+                    self.assertEqual(list(inv), snapshot)
+                    self.assertEqual((player.cur_x, player.cur_z), start)
 
     def test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival(self):
         for outcome in ("success", "blocked", "death", "logout", "alternate"):
@@ -2736,9 +2874,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(spots.count(effect_codecs.player_spot(1, graphic, 0, 0, 0)), 1)
 
     def test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers(self):
-        self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={})
-        self.server.combat_system.equip_ctx.server = self.server
-        load_plugins("api.inv_plugin", self.bus, self.server)
+        self.enable_held_input()
         player = self.arceuus_buff_player()
         inv = _get_inv(player)
         inv[4] = inv[5] = (30806, 1)

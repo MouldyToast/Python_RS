@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with delayed payment for spell teleport tablets.**
+**Start with landing-square selection for spellbook teleports.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,53 +23,41 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Spell teleport tablets
+## Active batch · Spellbook teleport landing squares
 
-Start with the shared [player queue](engine/game/player_queue.py) and
-[teleport checks](engine/game/teleport.py) at the payment boundary. Trace
-input before `PlayerMainProcess.process` and the order in which
-`process_queues` releases the delay and runs due callbacks. Verify
-`inv_remove(..., slot=slot)` on the original stack in
-[the inventory API](engine/game/inv.py). Reuse these owners and change
-them only for a demonstrated gap. Keep the tablet sequence in Magic.
+**Reproduce through a spellbook click.** In
+[Magic discovery](tests/test_magic_content_discovery.py), use the setup
+from `test_varrock_teleport_spends_at_cast_and_awards_xp_only_on_valid_arrival`.
+Give the player and server map loader the same `CollisionFlagMap`. Set
+`BLOCK_PLAYERS` at (3213, 3424, 0) and leave (3214, 3424, 0) open.
+Cast component 26 on interface 218 and advance four ticks. The spell
+lands on the blocked centre even with a reachable neighbour.
 
-**Reproduce through inventory input.** Use the inventory plugin setup from
-`test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers`
-in [Magic discovery](tests/test_magic_content_discovery.py). Give slot 3
-five Varrock tablets (8007). Send `client_encoders.if_buttonx(149 << 16, 2, 3, 8007)`
-through `self.send_input`. There is no `held_op1` handler for 8007.
-After four ticks all five tablets remain and the player is still at
-(3222, 3218) with the full plugin scan and cache 2796.
+Trace [MagicPlugin](content/skills/magic/magic.py) from `_cast_teleport`
+through `_launch_teleport` to [land_teleport](engine/game/teleport.py).
+Compare the pin's `SpellTeleportScript.processQueuedTeleport`,
+`processHomeTeleport`, `landingSquare` and `ProtectedAccess.mapFindSquareLineOfWalk`.
+Generalise the existing `_tablet_landing` in place for the Magic callers.
+Keep the selected centre, plane and radius distinct. Load the relevant
+collision area at arrival, check player and walk blocking and use the
+existing line-of-walk validator. Keep one square selector.
 
-Trace `PlayerInputProcess` through [HeldOpScript](api/inv_plugin/held_op_script.py)
-and [inventory dispatch](api/inv_plugin/combat_equipment_ops.py). Register
-Break via `on_op_held_named` in [MagicPlugin](content/skills/magic/magic.py).
-Compare the pin's `TabletTeleportScript.breakTablet` and
-`TabletTeleportScriptTest`. Validate with `can_teleport` before starting
-and use `land_teleport` at arrival. Do not charge runes or award Magic XP.
-Keep the player delay separate from the combat action clock. Check
-[held input](tests/test_teleport.py) and [browser inventory](tests/test_web_inventory.py)
-during both two-tick waits.
+**Done when** a paid cast can reach the only open tile within the pinned
+radius, avoids wall-separated tiles and falls back to the centre when
+there is no valid candidate. Verify the default radius of two, Lumbridge
+Home and tablet radius of one, and exact Edgeville and Arceuus Home
+destinations. Check other books against the pin before changing them.
+Keep existing coordinates, payment, XP, denial and interruption timing.
+Test a changed collision map during the wait and a raised destination.
+Preserve Teleother's exact landing through the shared launcher unless
+its own reference establishes a different rule. Keep non-Magic jumps
+separate. Cover [tablet and spell inputs](tests/test_magic_content_discovery.py),
+[teleport regressions](tests/test_teleport.py) and
+[browser inventory](tests/test_web_welcome_login.py).
 
-Follow revision 243 `param_608` from `poh_tablet_varrockteleport` to
-`25_varrock_teleport`. Reuse [the existing destinations](content/skills/magic/standard_defs.py).
-Check busy varbit 12393, sequences 4069 and 4071, sound 965 and spot
-animation 678 in the dump and cache. Check the server's quest completion
-defaults before applying any quest restrictions.
-
-**Done when** the Break action validates the player and destination,
-consumes exactly one tablet from the original slot on tick 2 and lands
-near (3213, 3424) on tick 4. Test a stale or moved stack, repeated
-clicks, denial, death and logout on either side of payment. Verify busy
-state and animation cleanup, no double payment and no stale landing.
-Keep the spellbook, Home Teleport and Teleother paths covered.
-
-### Other tablets
-
-Check all eight tablets in the pin (8007–8012, 28790 and 28824),
-including named destination options for Varrock, Camelot and Watchtower.
-Trace the Varrock diary refusal separately. Check both native and browser
-inventory input. Keep new diary or quest systems out of scope.
+Diary-dependent alternate tablet destinations and toggles remain
+deferred. The pin lacks those unlocks. Keep the Varrock diary refusal
+separate and preserve the server's completed-quest defaults.
 
 ## What follows
 
