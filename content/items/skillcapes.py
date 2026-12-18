@@ -9,12 +9,12 @@ from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
-from api.stats.stats import STAT_CONSTRUCTION, base_level, set_run_energy
+from api.stats.stats import STAT_CRAFTING, STAT_IDS, base_level, set_run_energy
 from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
-from engine.game.teleport import standard_teleport
+from engine.game.teleport import TELE_DELAY, standard_teleport
 
 CAPES = {
     "attack":       (9747, 9748),
@@ -89,6 +89,11 @@ def is_wearing_cape(session, skill_name):
 
 
 class SkillcapePlugin(PluginScript):
+    _TELEPORT_STATS = {
+        cape: STAT_IDS[skill]
+        for skill in ("strength", "fishing", "crafting", "farming", "hunter", "construction")
+        for cape in CAPES[skill]
+    }
 
     def startup(self, bus, server):
         self.server = server
@@ -99,11 +104,6 @@ class SkillcapePlugin(PluginScript):
             ("fletching",    3, self._fletching_search),
             ("herblore",     3, self._herblore_search),
             ("agility",      3, self._agility_stamina),
-            ("strength", 3, partial(self._cape_teleport, WARRIORS_GUILD)),
-            ("crafting", 3, partial(self._cape_teleport, CRAFTING_GUILD)),
-            ("farming", 3, partial(self._cape_teleport, FARMING_GUILD)),
-            ("fishing", 3, partial(self._cape_teleport, FISHING_GUILD)),
-            ("fishing", 4, partial(self._cape_teleport, OTTOS_GROTTO)),
             ("construction", 3, partial(self._teleport_menu, "Teleport to which portal?", portal_choices)),
             ("hunter", 3, partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)),
             ("magic",        3, self._magic_spellbook),
@@ -113,6 +113,23 @@ class SkillcapePlugin(PluginScript):
         for skill_name, op, handler in perks:
             for cape_id in CAPES[skill_name]:
                 on_op_held(bus, op, cape_id, handler)
+
+        for skill, op, destination in (
+            ("strength", 3, WARRIORS_GUILD),
+            ("fishing", 3, FISHING_GUILD),
+            ("fishing", 4, OTTOS_GROTTO),
+            ("crafting", 3, CRAFTING_GUILD),
+            ("farming", 3, FARMING_GUILD),
+        ):
+            teleport = partial(self._cape_teleport, destination)
+            for cape_id in CAPES[skill]:
+                on_op_held(bus, op, cape_id, teleport)
+                on_op_worn(bus, op, cape_id, teleport)
+
+        for cape_id in CAPES["hunter"]:
+            on_op_held_subop(bus, 3, cape_id, partial(self._teleport_subop, self._HUNTER_SUBOPS))
+            for row, destination in self._HUNTER_SUBOPS.items():
+                on_op_worn(bus, row + 2, cape_id, partial(self._cape_teleport, destination))
 
         portal = partial(self._teleport_subop, self._PORTAL_SUBOPS)
         for cape_id in CAPES["construction"]:
@@ -173,14 +190,16 @@ class SkillcapePlugin(PluginScript):
         selected = container[slot]
         if selected is None or selected[0] != obj_id:
             return
-        if obj_id in CAPES["construction"] and base_level(session.stats, STAT_CONSTRUCTION) < 99:
+        stat = self._TELEPORT_STATS.get(obj_id)
+        if stat is not None and base_level(session.stats, stat) < 99:
             mes(session, "You need to have a level of 99 in that skill.")
             return
 
         def still_in_slot():
             return container[slot] is selected
 
-        if standard_teleport(session, *destination, still_valid=still_in_slot):
+        delay = 4 if stat == STAT_CRAFTING else TELE_DELAY
+        if standard_teleport(session, *destination, delay=delay, still_valid=still_in_slot):
             session.combat.action_delay = self.server.tick + CAPE_ACTION_DELAY
 
     def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
@@ -211,6 +230,7 @@ class SkillcapePlugin(PluginScript):
         name = SPELLBOOK_NAMES[current] if current < len(SPELLBOOK_NAMES) else "Unknown"
         mes(session, f"Your spellbook is currently set to {name}.")
 
+    _HUNTER_SUBOPS = {1: HUNTER_GUILD, 2: FELDIP_HILLS, 3: WILDERNESS_CHIN}
     _PORTAL_SUBOPS = dict(enumerate(CONSTRUCTION_PORTALS.values(), start=2))
     _MAX_TELE_SUBOPS = {
         1: WARRIORS_GUILD,

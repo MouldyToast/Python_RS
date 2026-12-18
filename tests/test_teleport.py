@@ -11,7 +11,10 @@ from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.parsers.entity_defs import EntityDefs
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
-from api.stats.stats import STAT_CONSTRUCTION, STAT_MAGIC, init_stats, xp_for_level
+from api.stats.stats import (
+    STAT_CONSTRUCTION, STAT_CRAFTING, STAT_FARMING, STAT_FISHING, STAT_HUNTER,
+    STAT_MAGIC, STAT_STRENGTH, init_stats, xp_for_level,
+)
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
 from content.interfaces.equipment_tab import EquipmentTabPlugin
 from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
@@ -99,6 +102,7 @@ class TeleportTests(unittest.TestCase):
         player = self.player()
         inv = _get_inv(player)
         inv[2:6] = [(9750, 1), (9774, 1), (13280, 1), (1323, 1)]
+        player.stats[STAT_STRENGTH] = [99, xp_for_level(99) * 100]
         teleport_click = client_encoders.if_buttonx(149 << 16, 4, 2, 9750)
         search = client_encoders.if_buttonx(149 << 16, 4, 3, 9774)
         self.send(player, teleport_click)
@@ -237,6 +241,56 @@ class TeleportTests(unittest.TestCase):
                     self.assertEqual(container[slot], (cape, 1))
                     self.send(player, click)
                     self.assertFalse(is_delayed(player))
+
+    def test_ordinary_cape_teleports_require_base_level_and_share_landings(self):
+        for cape, stat, button, row, worn_op, landing in (
+            (9750, STAT_STRENGTH, 4, None, 3, (2846, 3541)),
+            (9798, STAT_FISHING, 4, None, 3, (2611, 3393)),
+            (9798, STAT_FISHING, 6, None, 4, (2501, 3488)),
+            (9780, STAT_CRAFTING, 4, None, 3, (2933, 3285)),
+            (9810, STAT_FARMING, 4, None, 3, (1248, 3718)),
+            (9948, STAT_HUNTER, 4, 1, 3, (1558, 3046)),
+            (9948, STAT_HUNTER, 4, 2, 4, (2525, 2916)),
+            (9948, STAT_HUNTER, 4, 3, 5, (3138, 3783)),
+        ):
+            for item in (cape, cape + 1):
+                for worn in (False, True):
+                    with self.subTest(item=item, worn=worn, op=worn_op):
+                        player = self.player()
+                        _get_inv(player)[2] = (item, 1)
+                        player.stats[stat] = [99, xp_for_level(99) * 100]
+                        if worn:
+                            self.send(player, client_encoders.if_buttonx(149 << 16, 3, 2, item))
+                            self.assertEqual(player.worn[1], (item, 1))
+                            click = client_encoders.if_buttonx(387 << 16 | 16, worn_op)
+                        elif row:
+                            click = client_encoders.if_subop(149 << 16, button, 2, item, row)
+                        else:
+                            click = client_encoders.if_buttonx(149 << 16, button, 2, item)
+                        player.stats[stat] = [99, xp_for_level(98) * 100]
+                        self.send(player, click)
+                        self.assertEqual(player.combat.action_delay, 0)
+                        self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
+                        player.stats[stat] = [98, xp_for_level(99) * 100]
+                        self.send(player, click)
+                        self.assertEqual(player.combat.action_delay, 105)
+                        for _ in range(3 if stat == STAT_CRAFTING else 2):
+                            process_queues(player)
+                            self.assertIsNone(player.player_info_state.pending_teleport)
+                        process_queues(player)
+                        self.assertEqual((player.cur_x, player.cur_z), landing)
+                        self.send(player, click)
+                        self.assertFalse(is_delayed(player))
+
+    def test_hunter_submenu_rejects_unmapped_rows_and_wrong_button(self):
+        for button, row in ((4, 4), (4, 20), (6, 1)):
+            with self.subTest(button=button, row=row):
+                player = self.player()
+                player.stats[STAT_HUNTER] = [99, xp_for_level(99) * 100]
+                _get_inv(player)[2] = (9949, 1)
+                self.send(player, client_encoders.if_subop(149 << 16, button, 2, 9949, row))
+                self.assertEqual(player.combat.action_delay, 0)
+                self.assertIsNone(getattr(player, "pending_choice_input", None))
 
     def test_max_cape_held_and_worn_teleport_rows(self):
         for held_row, op, worn_row, x, z in (
@@ -399,6 +453,8 @@ class TeleportTests(unittest.TestCase):
 
         back = 387 << 16 | 16
         for cape, click, destination in (
+            (9751, client_encoders.if_buttonx(back, 3), (2846, 3541)),
+            (9781, client_encoders.if_buttonx(back, 3), (2933, 3285)),
             (9789, client_encoders.if_subop(back, 3, -1, 9789, 2), (2954, 3224)),
             (13342, client_encoders.if_subop(back, 6, -1, 13342, 2), (2954, 3224)),
             (13342, client_encoders.if_subop(back, 4, -1, -1, 4), (1558, 3046)),
@@ -416,6 +472,8 @@ class TeleportTests(unittest.TestCase):
                 inv, slot = (player.worn, 1) if worn else (_get_inv(player), 2)
                 inv[slot] = (cape, 1)
                 player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
+                player.stats[STAT_STRENGTH] = [99, xp_for_level(99) * 100]
+                player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
                 check = Mock(return_value="Blocked" if reason == "initial" else None)
                 teleport.register_teleport_validator(check)
                 self.send(player, click)
@@ -426,8 +484,8 @@ class TeleportTests(unittest.TestCase):
                 else:
                     self.assertEqual(player.player_info_state.pending_seq, (714, 0))
                     self.send(player, click)
-                    process_queues(player)
-                    process_queues(player)
+                    for _ in range(3 if cape == 9781 else 2):
+                        process_queues(player)
                     self.assertEqual((player.cur_x, player.cur_z), origin)
                     if reason == "blocked":
                         check.return_value = "Blocked"
@@ -473,6 +531,7 @@ class TeleportTests(unittest.TestCase):
                     player.combat.dying_ticks = 0
                 else:
                     player.logged_in = False
+                player.stats[STAT_STRENGTH] = [99, xp_for_level(99) * 100]
                 _get_inv(player)[2] = (9750, 1)
                 self.send(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9750))
                 self.assertIsNone(player.player_info_state.pending_seq)
@@ -493,6 +552,7 @@ class TeleportTests(unittest.TestCase):
                     inv[2] = (item, 1)
                     player.stats[STAT_CONSTRUCTION] = [99, xp_for_level(99) * 100]
                     origin = player.cur_x, player.cur_z
+                    player.stats[STAT_HUNTER] = [99, xp_for_level(99) * 100]
                     if item == 13280:
                         self.send(player, client_encoders.if_subop(149 << 16, 3, 2, item, pick))
                     else:

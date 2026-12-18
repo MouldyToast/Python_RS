@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Start with the worn Strength cape’s Warriors’ Guild action at 387:16.**
+**Start with the worn Max cape’s Spellbook menu at 387:16.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,40 +23,35 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Ordinary skillcape teleports
+## Active batch · Cape spellbook and feature actions
 
 **First change** · In [TeleportTests](tests/test_teleport.py), equip
-Strength cape 9750 or 9751 from 149:0 button 3 with base Strength 99.
-Send `client_encoders.if_buttonx(387 << 16 | 16, 3)`. The worn click
-leaves the player at the origin with no action delay. Held button 4
-already reaches (2846, 3541, 0). Object param 452 and CS2 7777–7778
-expose Warriors' Guild on the worn cape. Bind both forms in
-[SkillcapePlugin](content/items/skillcapes.py) using the same destination
-and the existing slot-aware teleport. The browser already forwards
-registered direct worn actions.
+Max cape 13280 via 149:0 button 2, then send
+`client_encoders.if_subop(387 << 16 | 16, 7, -1, -1, 2)`.
+On worn 13342 the book stays Standard. Compare held button 4 row 2
+and verify the Ancient selection and visible spellbook refresh.
+[SkillcapePlugin](content/items/skillcapes.py) binds the held submenu
+only. Compare param 456 and the five subops in CS2 7777–7778 with the
+held rows. Check the pin for spellbook switching under related actions.
+Reuse the existing handler and the authoritative book-change path.
+Verify Check, current book, invalid rows, stale equipment, modal and
+delay rejection, persistence and real browser clicks. Preserve existing
+access until any switch limits and unlocks are verified.
 
-Compare the pin's `SkillcapeTeleportTable`, `SkillcapeTeleportScript`
-and `ItemTeleportCaster.cast`. Check base level 99 versus a boost on
-both paths. Existing held tests use low-level players, so verify the
-restriction before changing them. Preserve Python's existing landing
-tiles. Cover both variants, real clicks, the three-tick wait, five-tick
-cooldown, slot replacement, death, logout and the Max cape's distinct
-eligibility. Keep the checks with cape content and the standard teleport.
+Next compare worn Features op 8 with held button 6. Verify Search and
+Stamina Boost against existing reward, free-space and cooldown rules.
+Keep Ring of Life, Commune, boat actions and rename separate until
+their state and rules are known. Leave held Teleports row 20 and worn
+Skilling Areas rows 5–6 disabled pending Boat and Last Boat rules.
 
-- Check Fishing 9798/9799 for Fishing Guild and Otto's Grotto (held
-  ops 3/4, worn 3/4). For Farming 9810/9811 trace Kourend visit varbit
-  4897 (varp 1317 bit 31) through login and travel before applying the
-  pin's unlock at departure and landing. Avoid locking out existing saves.
-- Hunter 9948/9949 expose held button 4 rows 1–3 and worn ops 3–5.
-  Compare Hunter Guild and both chinchompa destinations with the current
-  two-choice dialogue. Check direct inventory clicks before removing
-  any reachable dialogue.
-- Crafting 9780/9781 use the pin's separate `CraftingCapeScript`.
-  Compare its four-tick queue and level check with Python's existing
-  held action before binding worn op 3. Keep Max cape timing separate.
-- Max cape spellbook and feature actions still need a separate review
-  of their bindings and rules. Leave held Teleports row 20 and worn
-  Skilling Areas rows 5–6 disabled until Boat and Last Boat are verified.
+**Farming cape visit check remains unresolved.** The pin's
+`KourendVisitScript` sets varbit 4897 (varp 1317 bit 31) on entering
+Great Kourend, area 32737. Python restores saved varps but has no
+matching visit writer and defaults Client of Kourend to complete.
+Requiring the bit alone would strand existing accounts. Before adding
+a departure and landing check to 9810/9811, verify the area definition,
+travel and login ownership, and existing-save eligibility. Preserve
+the Max cape's separate access rules.
 
 **Personal Home remains unresolved.** Held Construction button 6
 (Tele to POH) returns "Nothing interesting happens." Held Construction
