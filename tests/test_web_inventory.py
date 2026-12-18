@@ -87,6 +87,25 @@ class InventoryInputTests(TestCase):
         self.assertEqual(self.inv[:4], [(995, 700), None, None, (1323, 1)])
         self.assertIs(self.player.interaction, action)
 
+    def test_inventory_reorder_after_script_6013_redraws_widgets(self):
+        self.inv[:2] = [(1323, 1), (995, 700)]
+        for target, displayed_source in ((1, 995), (3, 6512)):
+            with self.subTest(target=target):
+                source = 0 if target == 1 else 1
+                packets = self.send(client_encoders.if_buttond(
+                    149 << 16, source, target, displayed_source, 1323))
+                self.assertEqual(self.inv[target], (1323, 1))
+                self.assertEqual(packets, [encode_inv_full(93, self.inv)[:2]])
+        self.assertEqual(self.inv[:4], [(995, 700), None, None, (1323, 1)])
+
+    def test_browser_sends_original_ids_and_cannot_replay_the_swap(self):
+        self.player.browser_client = True
+        self.inv[:2] = [(1323, 1), (995, 700)]
+        drag = client_encoders.if_buttond(149 << 16, 0, 1, 1323, 995)
+        self.send(drag)
+        self.send(drag)
+        self.assertEqual(self.inv[:2], [(995, 700), (1323, 1)])
+
     def test_native_inventory_subop_checks_the_slot_and_modal_before_dispatch(self):
         self.inv[0] = (13280, 1)
         handler = Mock()

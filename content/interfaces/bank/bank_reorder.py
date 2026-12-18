@@ -58,9 +58,8 @@ def _reorder_tabs(session, source, target, source_obj, target_obj):
     inv_send(session, bank)
 
 
-def _reorder_bank(session, bank, source, target):
+def _reorder_bank(session, bank, source, target, *, insert):
     tab = bank_storage.tab_of_slot(session, bank, source)
-    insert = bool(session.varps.get_varbit(VARBIT_INSERT_MODE))
     cross_tab = tab != bank_storage.tab_of_slot(session, bank, target)
     empty_insert = insert and bank[target] is None and abs(target - source) > 1
     if cross_tab or (empty_insert and tab != bank_storage.TAB_ALL):
@@ -71,8 +70,8 @@ def _reorder_bank(session, bank, source, target):
 
 
 def register_backpack_drag(bus, server, component, modal):
-    def swap(session, backpack, source, target):
-        backpack.reorder(source, target)
+    def swap(session, backpack, source, target, *, insert):
+        backpack.reorder(source, target, insert=insert)
         inv_send(session, backpack)
         bank_side_ops.refresh_side_ops(session, server)
 
@@ -85,6 +84,6 @@ def register_handlers(bus, server):
     on_modal_drag(bus, grid, tabs, BANK_MODAL, _drop_on_icon)
     on_modal_drag(bus, tabs, tabs, BANK_MODAL, _reorder_tabs)
     on_inventory_drag(bus, grid, BANK_MODAL, partial(get_inv, inv_id=INV_BANK),
-                      _reorder_bank, extended=_drop_past_tab)
+                      _reorder_bank, insert_varbit=VARBIT_INSERT_MODE, extended=_drop_past_tab)
     register_backpack_drag(bus, server, bank_item_ops.COMP_SIDE_ITEMS, BANK_MODAL)
     register_backpack_drag(bus, server, bank_worn.COMP_SIDE_WORNOPS, BANK_MODAL)

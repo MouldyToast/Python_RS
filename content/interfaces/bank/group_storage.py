@@ -135,10 +135,8 @@ def _on_group_deposit_inv(session, server):
             _group_deposit(session, server, slot, _ALL)
 
 
-def _reorder_group(session, items, source, target):
-    insert = (items.inv_id == INV_GROUP_STORAGE and items[target] is not None
-              and session.varps.get_varbit(VARBIT_INSERT_MODE))
-    items.reorder(source, target, insert=insert)
+def _reorder_group(session, items, source, target, *, insert):
+    items.reorder(source, target, insert=insert and items[target] is not None)
     _group_send(session)
 
 
@@ -227,7 +225,7 @@ def register_handlers(bus, server, open_bank):
 
     resync = partial(_group_send, resync=True)
     on_inventory_drag(bus, COMP_GROUP_ITEMS, GROUP_MODAL, partial(get_inv, inv_id=INV_GROUP_STORAGE),
-                      _reorder_group, resync=resync)
+                      _reorder_group, insert_varbit=VARBIT_INSERT_MODE, resync=resync)
     on_inventory_drag(bus, COMP_GROUP_SIDE_ITEMS, GROUP_MODAL, _get_inv,
                       _reorder_group, resync=resync)
 

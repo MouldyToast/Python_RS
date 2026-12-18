@@ -225,6 +225,52 @@ class StorageInputTests(BankPacketTestCase):
         self.packet(client_encoders.if_buttond(192 << 16 | 24, 0, 1, source, target))
         self.assertEqual(self.backpack[:2], [(385, 1), (1323, 1)])
 
+    def test_redrawn_drag_widgets_move_the_server_stack(self):
+        for group, child in ((12, 12), (15, 3), (15, 4), (192, 24)):
+            with self.subTest(group=group, child=child):
+                items = self.bank if group == 12 else self.backpack
+                items[:3] = [(385, 1), (995, 500), None]
+                if group == 192:
+                    self.box()
+                else:
+                    self.open()
+                uid = group << 16 | child
+                self.packet(client_encoders.if_buttond(uid, 0, 1, 995, 385))
+                self.assertEqual(items[:2], [(995, 500), (385, 1)])
+                self.packet(client_encoders.if_buttond(uid, 1, 2, 6512, 385))
+                self.assertEqual(items[:3], [(995, 500), None, (385, 1)])
+
+    def test_redrawn_insert_checks_the_neighbour_in_both_directions(self):
+        self.bank[:4] = [(385, 1), (379, 1), (1323, 1), (995, 500)]
+        original = self.bank[:4]
+        self.open()
+        uid = 12 << 16 | 12
+        self.packet(client_encoders.if_buttond(uid, 0, 3, 379, 385))
+        self.assertEqual(self.bank[:4], original)
+        self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
+        for stale in ((1323, 385), (379, 995)):
+            self.packet(client_encoders.if_buttond(uid, 0, 3, *stale))
+            self.assertEqual(self.bank[:4], original)
+        self.packet(client_encoders.if_buttond(uid, 0, 3, 379, 385))
+        self.assertEqual(self.bank[:4], original[1:] + original[:1])
+        self.packet(client_encoders.if_buttond(uid, 3, 0, 995, 385))
+        self.assertEqual(self.bank[:4], original)
+
+    def test_group_storage_redraw_shifts_the_grid_but_swaps_the_backpack(self):
+        storage = get_inv(self.player, INV_GROUP_STORAGE)
+        staged = get_inv(self.player, INV_PLAYER_TEMP)
+        original = [(385, 1), (379, 1), (1323, 1)]
+        storage[:3] = self.backpack[:3] = original
+        self.player.varps.set_varbit(group_storage.VARBIT_IRONMAN, 4)
+        self.open()
+        self.button((12, group_storage.COMP_GIM_STORAGE), 1)
+        self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
+        self.packet(client_encoders.if_buttond(724 << 16 | 10, 0, 2, 379, 385))
+        self.packet(client_encoders.if_buttond(725 << 16, 0, 2, 1323, 385))
+        self.assertEqual(storage[:3], original[1:] + original[:1])
+        self.assertEqual(self.backpack[:3], original[::-1])
+        self.assertEqual(staged[:3], self.backpack[:3])
+
     def test_closed_box_rejects_matching_drag(self):
         self.assert_box_drag_rejected(385, 1323)
 

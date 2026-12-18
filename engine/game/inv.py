@@ -181,6 +181,19 @@ class Inv:
             return obj in (-1, BLANK_OBJECT)
         return self.matches(slot, obj)
 
+    def matches_drag(self, source, target, source_obj, target_obj, *, insert=False, allow_redraw=True):
+        if not (0 <= source < self.size and 0 <= target < self.size) or source == target:
+            return False
+        if self.matches(source, source_obj) and self.matches_drop(target, target_obj):
+            return True
+        if not allow_redraw or not self.matches(source, target_obj):
+            return False
+        # Drag-complete scripts can redraw both widgets before IF_BUTTOND.
+        replacement = target
+        if insert and self[target] is not None:
+            replacement = source + (1 if source < target else -1)
+        return self.matches_drop(replacement, source_obj)
+
     def reorder(self, source, target, *, insert=False):
         if not insert or abs(target - source) == 1:
             self[source], self[target] = self[target], self[source]

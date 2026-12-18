@@ -549,16 +549,18 @@ def on_modal_drag(bus, source, target, modal, handler):
     on_if_drag_id(bus, pack_combined(*source), pack_combined(*target), handle)
 
 
-def on_inventory_drag(bus, component, modal, inventory, handler, *, resync=None, extended=None):
+def on_inventory_drag(bus, component, modal, inventory, handler, *,
+                      insert_varbit=None, resync=None, extended=None):
     from engine.game.inv import inv_send
 
     def drag(session, source, target, source_obj, target_obj):
         items = inventory(session)
-        if items.matches(source, source_obj):
-            if items.matches_drop(target, target_obj):
-                return handler(session, items, source, target)
-            if extended and target >= items.size and target_obj in (-1, BLANK_OBJECT):
-                return extended(session, items, source, target)
+        if (extended and target >= items.size and target_obj in (-1, BLANK_OBJECT)
+                and items.matches(source, source_obj)):
+            return extended(session, items, source, target)
+        insert = insert_varbit is not None and bool(session.varps.get_varbit(insert_varbit))
+        if items.matches_drag(source, target, source_obj, target_obj, insert=insert):
+            return handler(session, items, source, target, insert=insert)
         if resync:
             resync(session)
         else:

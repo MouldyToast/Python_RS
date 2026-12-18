@@ -72,6 +72,17 @@ class BankWornTests(BankEquipmentFixture):
         self.assertEqual(self.changes, [])
         self.assertTrue(bank.is_bank_open(self.player))
 
+    def test_equipment_side_redrawn_drag_keeps_the_stats_modal(self):
+        self.server.combat_system.equipment_bonus_texts = lambda player: equipment_bonus_texts(self.ctx, player)
+        EquipmentTabPlugin().startup(self.bus, self.server)
+        self.backpack[4] = SWORD
+        self.click(refs.components.wornitems_equipment)
+        _, payload = client_encoders.if_buttond(85 << 16, 4, 2, 6512, 1323)
+        PlayerInputProcess._handle_component_pair(
+            self.input, self.player, interface_codecs.decode_if_buttond(payload), "if_drag")
+        self.assertEqual((self.backpack[4], self.backpack[2]), (None, SWORD))
+        self.assertEqual(self.player.open_modal_ifaces, [84, 85])
+
     def test_equipment_side_drag_and_equip_keep_the_stats_modal(self):
         combat = self.server.combat_system
         combat.equipment_bonus_texts = lambda session: equipment_bonus_texts(self.ctx, session)

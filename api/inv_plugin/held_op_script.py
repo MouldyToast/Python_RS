@@ -51,6 +51,8 @@ def move_inventory_item(session, sel_sub, sel_obj, tgt_sub, tgt_obj, **_):
     inv = _get_inv(session)
     if not 0 <= tgt_sub < len(inv) or not 0 <= sel_sub < len(inv) or sel_sub == tgt_sub:
         return
-    if not inventory_blocked(session) and inv.matches(sel_sub, sel_obj) and inv.matches_drop(tgt_sub, tgt_obj):
+    if not inventory_blocked(session) and inv.matches_drag(
+        sel_sub, tgt_sub, sel_obj, tgt_obj, allow_redraw=not getattr(session, "browser_client", False)
+    ):
         inv.reorder(sel_sub, tgt_sub)
     inv_send(session, inv, force_full=True)

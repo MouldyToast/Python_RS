@@ -47,6 +47,14 @@ against the revision 243 interface and scripts before changing grants.
    IF_MOVESUB reaches the browser before relying on moved tab mounts.
    Review other raw tab swaps separately after completing side0.
 
+**Native drag verification** · When a live revision 243 RuneLite session
+is available, compare IF_BUTTOND item IDs after CS2 6013, 285, 298 and
+705 with the packet cases in tests/test_web_inventory.py and
+tests/test_storage_input.py. Check an empty drop, an occupied swap and
+a non-adjacent bank insert in both directions. Confirm the new positions
+after reopening the interfaces. The browser snapshots backpack IDs before
+the listener. Keep its replay checks separate from native widget redraws.
+
 **Browser follow-up** · BrowserWidgetActions does not currently list
 100 or 300 among its supported widget actions. Verify the browser's
 actual item IDs, sub indices and operation grants before expanding it.
