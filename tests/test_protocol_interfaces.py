@@ -13,9 +13,12 @@ from api.account.character.character_repository import CharacterRepository
 from api.account.saver.account_saving_service import AccountSavingService
 from api.combat.combat_commons.types import CombatState
 from api.config.gameframe_loader import GameframeLoader
+from api.music.music_defs import MusicDefs
+from api.music.music_system import MusicSystem
 from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output import ui_api
 from api.stats.stats import init_stats
+from content.interfaces.music_plugin import MusicPlugin
 from content.interfaces.combat_tab import CombatTabPlugin
 from content.interfaces.xp_orb import XpOrbPlugin
 from content.interfaces.emotes import EmotesPlugin
@@ -39,12 +42,180 @@ from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
 from net.browser_widget_actions import BrowserWidgetActions
 from net.protocol_defs_r243 import ClientProt, ServerProt
-from tests.fixtures import loaded_dumps
+from tests.fixtures import DUMPS, loaded_dumps
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
-MUSIC = bytes.fromhex("00 00 00 00 00 80 0b 00 ef 00 ff 0f 1f 00 00 00")
+
+
+class MusicPackets(BankPacketTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tracks = MusicDefs(DUMPS).load()
+
+    def setUp(self):
+        super().setUp()
+        self.server.music = MusicSystem(self.tracks, {12850: [3]})
+        MusicPlugin().startup(self.bus, self.server)
+        player = self.player
+        player.logged_in = True
+        player.ui.bus = self.bus
+        player.ui.set_top_level(161)
+        player.music_mode = 2
+        player.varps.set_varp(3796, 100)
+        player.varps.set_varp(168, 50)
+        ui_api.if_open_overlay(player, 239, (161, 89))
+
+    def test_modes_require_mounted_static_action(self):
+        player = self.player
+        for op, slot in ((2, 0), (2, -1), (1, 0)):
+            with self.subTest(op=op, slot=slot):
+                player.music_mode = 2
+                self.button((239, 15), op, slot)
+                self.assertEqual(player.music_mode, 2)
+        self.button((239, 15), 1)
+        self.assertEqual(player.music_mode, 1)
+        self.assertEqual(player.varps.get_varp(18), 1)
+        ui_api.if_open_overlay(player, 320, (161, 89))
+        self.button((239, 16), 1)
+        self.assertEqual(player.music_mode, 1)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_jukebox_matches_packed_music_table_and_midi_archives(self):
+        from api.cache.cache_store import ArchiveIndex, CacheStore
+        from api.cache.db_repository import DbRepository
+
+        cache = CacheStore(TEST_CACHE)
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        midi = ArchiveIndex.parse(cache, 6).group_file_ids
+        rows = [(row.id, db.require_scalar(row, 4, 11)) for row in db.get_rows(44)
+                if not db.require_scalar(row, 9, 1)]
+        self.assertEqual([(track.dbrow_id, track.midi_id) for track in self.tracks.jukebox], rows)
+        self.assertTrue(all(track_id in midi for _, track_id in rows))
+
+    def test_play_uses_visible_cache_index_and_live_grant(self):
+        player = self.player
+        self.assertEqual(len(self.tracks.jukebox), 868)
+        for op, slot in ((2, 810), (1, -1), (1, 868)):
+            with self.subTest(op=op, slot=slot):
+                self.button((239, 11), op, slot)
+                self.assertIsNone(player.music_track)
+        self.button((239, 11), 1, 810)
+        self.assertEqual(player.music_track.display_name, "All Aboard")
+        self.assertEqual(player.varps.get_varp(3883), 7073)
+        player.ui.set_events(239, 11, 1, 1, 0)
+        self.button((239, 11), 1, 1)
+        self.assertEqual(player.music_track.dbrow_id, 7073)
+        self.button((239, 11), 1, 3)
+        self.assertEqual(player.music_track.midi_id, 177)
+        self.assertEqual(player.varps.get_varp(3883), 2513)
+        self.assertEqual(sum(packet == ServerProt.MIDI_SONG_V2 for packet, _ in self.output), 2)
+
+    def test_area_manual_selection_and_playlist_preference(self):
+        player = self.player
+        for keep in (0, 1):
+            with self.subTest(keep=keep):
+                player.varps.set_varbit(19731, 2)
+                player.varps.set_varbit(19736, keep)
+                player.varps.set_varbit(19737, keep)
+                self.button((239, 14), 1)
+                self.assertEqual(player.varps.get_varbit(19731), 2 if keep else 0)
+                self.server.music.tick(player)
+                self.assertEqual(player.music_track.midi_id, 177)
+                self.button((239, 17), 1)
+                self.assertEqual(player.music_track.midi_id, 177)
+                self.button((239, 11), 1, 1)
+                self.assertEqual(player.music_mode, 1 if keep else 2)
+                self.assertEqual(player.music_track.midi_id, 363)
+                self.server.music.stop(player)
+
+    def test_shuffle_skip_mute_and_completion(self):
+        player = self.player
+        music = self.server.music
+        self.button((239, 11), 1, 3)
+        self.button((239, 17), 1)
+        self.assertEqual(player.music_track.midi_id, 177)
+        self.button((239, 15), 1)
+        for key in (168, 3796):
+            with self.subTest(key=key):
+                player.varps.set_varp(key, 0)
+                self.button((239, 17), 1)
+                music.tick(player)
+                self.assertEqual(player.music_track.midi_id, 177)
+                self.assertEqual(player.music_ticks, 0)
+                player.varps.set_varp(key, 50)
+        self.button((239, 17), 1)
+        self.assertNotEqual(player.music_track.midi_id, 177)
+        player.music_ticks = player.music_track.duration
+        music.tick(player)
+        self.assertIsNone(player.music_track)
+        music.tick(player)
+        self.assertIsNotNone(player.music_track)
+        self.button((239, 16), 1)
+        player.music_ticks = player.music_track.duration
+        music.tick(player)
+        music.tick(player)
+        self.assertIsNone(player.music_track)
+
+    def test_settings_and_json_restore_one_mode_without_a_stale_track(self):
+        player = self.player
+        self.server.dumps_loader = self.loader
+        SettingsPlugin().startup(self.bus, self.server)
+        player.settings_searching = False
+        ui_api.if_open_overlay(player, 116, (161, 87))
+        self.button((116, 32), 1)
+        self.button((134, 24), 1, 1)
+        self.button((134, 20), 1, 7)
+        self.button((134, 29), 1, 5)
+        self.assertEqual((player.music_mode, player.varps.get_varp(18)), (1, 1))
+        self.button((239, 11), 1, 810)
+        repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        self.assertTrue(AccountSavingService(repository).save(SimpleNamespace(player=player)))
+        saved = repository.load(player.username)
+        self.assertEqual(saved["music_mode"], 1)
+        self.assertNotIn(3883, saved["varps"])
+        saved["varps"].update({18: 2, 3883: 7073})
+        restored, _ = self.new_player(player.username)
+        CharacterApplier().apply(restored, saved, varps=False)
+        self.login(restored)
+        CharacterApplier().apply_varps(restored, saved)
+        self.assertEqual((restored.music_mode, restored.varps.get_varp(18)), (1, 1))
+        self.assertEqual(restored.varps.get_varp(3883), 0)
+
+    def login(self, player):
+        player.ui = InterfaceState(self.bus)
+        player._gameframe = GameframeLoader()
+        player.packet_writer.byte_offset = 0
+        player.stats = init_stats()
+        player.hp = 10
+        player.combat = CombatState()
+        send_login_packets(player, self.bus)
+
+    def test_one_grant_on_login_and_welcome_survives_moves_and_spyglass(self):
+        player = self.player
+        self.output.clear()
+        self.login(player)
+        grant = (ServerProt.IF_SETEVENTS_V2, interface_codecs.set_events(239, 11, 0, 867, 31 << 32))
+        self.assertEqual(self.output.count(grant), 1)
+        player.ui.set_top_level(welcome_screen.ROOT)
+        player.browser_welcome_root = 161
+        self.output.clear()
+        self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
+        self.assertEqual(self.output.count(grant), 1)
+        for frame in (548, 164, 161):
+            move_gameframe(player, frame)
+            spy._close_cutscene_tabs(player)
+            self.assertTrue(player.ui.contains_overlay(239))
+            spy._reopen_all_tabs(player)
+            self.assertTrue(player.ui.has_event(239, 11, 867, IfEvent.Op1))
+        self.button((239, 11), 1, 3)
+        self.assertEqual(player.music_track.midi_id, 177)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(player)
+        self.button((239, 11), 1, 1)
+        self.assertEqual(player.music_track.midi_id, 177)
 
 
 class SettingsSidePackets(BankPacketTestCase):
@@ -540,6 +711,29 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
         self.assertFalse(ui.allows_resume(options, 1))
 
+    async def test_browser_jukebox_requires_a_current_play_grant(self):
+        game = SimpleNamespace(bus=EventBus(), music=Mock())
+        MusicPlugin().startup(game.bus, game)
+        ui = BrowserWidgetActions()
+        native = SimpleNamespace(if_buttonx=AsyncMock())
+        uid = 239 << 16 | 11
+        play = dict(type="widget_action", uid=uid, op=1, slot=810)
+
+        async def stream():
+            ui.record("if_open_sub", interface_codecs.open_sub(239, 161, 89, 1))
+            yield json.dumps(play)
+            ui.record("if_set_events_v2", interface_codecs.set_events(239, 11, 0, 867, 31 << 32))
+            for invalid in (dict(slot=-1), dict(slot=868), dict(op=2), dict(subOpId=1)):
+                yield json.dumps(play | invalid)
+            yield json.dumps(play)
+            ui.record("if_set_events_v2", interface_codecs.set_events(239, 11, 810, 810, 0))
+            yield json.dumps(play)
+            ui.record("if_open_sub", interface_codecs.open_sub(320, 161, 89, 1))
+            yield json.dumps(play | dict(slot=3))
+
+        await relay_input(stream(), native, self.session, game, ui)
+        native.if_buttonx.assert_awaited_once_with(uid, 1, 810, -1)
+
     async def test_browser_orb_and_setup_actions_follow_mounts(self):
         ui = BrowserWidgetActions()
         bus = EventBus()
@@ -834,7 +1028,7 @@ assert.deepEqual(decoded, [
 
         with self.assertRaises(MountsSent):
             send_login_packets(session, SimpleNamespace(publish_unbound=stop_after_mounts))
-        self.assertEqual(self.packets[-3:], [((1, 7), OPEN), ((46, 16), MUSIC), ((46, 16), FLAGS)])
+        self.assertEqual(self.packets[-2:], [((1, 7), OPEN), ((46, 16), FLAGS)])
         self.assertEqual(session.ui.overlays, {0x23450189: 0x12ab})
         session.ui.open_modal(0x1234, 0x2345, 0x190)
         session.ui.set_events(0x2345, 0x189, 0x183, 0x183, MASK)

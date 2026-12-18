@@ -21,7 +21,7 @@ the init_session defaults (+ the quest_completion_varps template,
 wired in Sitting S-C) stand.
 """
 
-from api.config.refs import varps
+from api.config.refs import NON_PERSISTENT_VARPS
 from api.player.worn.equipment_checks import worn_item
 from engine.game.inv import INV_WORN, get_inv
 from engine.game.item import item_stack
@@ -137,5 +137,5 @@ class CharacterApplier:
 
     def _apply_varps(self, session, seg):
         for varp_id, value in seg.varps.items():
-            if varp_id != varps.date_minutes:
+            if varp_id not in NON_PERSISTENT_VARPS:
                 session.varps.set_varp(varp_id, value)

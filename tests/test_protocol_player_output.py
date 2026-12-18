@@ -54,11 +54,13 @@ class PlayerOutputTests(unittest.TestCase):
         ])
 
     def test_music_order_and_repeat_suppression(self):
-        music = MusicSystem(None, None)
-        for midi in (0x1234, 0x1234, 0x5678):
-            track = SimpleNamespace(midi_id=midi, dbrow_id=midi, duration=100, display_name="A")
-            music._send_music(self.session, track)
-        music._stop_music(self.session)
+        tracks = [SimpleNamespace(midi_id=midi, dbrow_id=midi, duration=100, display_name="A")
+                  for midi in (0x1234, 0x5678)]
+        music = MusicSystem(SimpleNamespace(jukebox=tracks), {})
+        self.session.music_mode = 2
+        for slot in (0, 0, 1):
+            music.play_track(self.session, slot)
+        music.stop(self.session)
         self.assertEqual(self.packets[0], ((35, 10), "34128000800080000080"))
         self.assertEqual(self.packets[3], ((35, 10), "7856bc00bc0080000080"))
         self.assertEqual(self.packets[6], ((78, 4), "14008000"))

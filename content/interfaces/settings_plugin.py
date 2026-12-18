@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from api.config.refs import components, interfaces, varbits, varps
+from api.music.music_system import select_mode
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
@@ -519,7 +520,9 @@ class SettingsPlugin(PluginScript):
                              f"no mapped var (device option?) — ignored")
                 return
             kind, var_id = var
-            if kind == "varbit":
+            if key == 477:
+                select_mode(session, value)
+            elif kind == "varbit":
                 session.varps.set_varbit(var_id, value)
             else:
                 session.varps.set_varp(var_id, value)

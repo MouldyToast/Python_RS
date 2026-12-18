@@ -45,7 +45,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus, PluginScan
 from api.script.script_dsl import init_resolver
 from engine.game.loc_world import LocWorld
-from api.music.music_defs import MusicDefs
+from api.music.music_defs import MusicDefs, load_music_regions
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
 from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
@@ -968,37 +968,18 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
+        region_tracks = load_music_regions((
+            DATA_DIR / "music_regions.json",
+            Path(__file__).parent / "music_regions.json",
+            RUNELITE_HOME / "data" / "music_regions.json",
+        ))
+        self.music = MusicSystem(MusicDefs(dumps_path).load(), region_tracks)
+
         plugins.start(self.bus, self)
         self.special_attack_registry.validate()
 
         refs.verify(self.dumps_loader)
 
-        # Music track definitions (dbrow id → midi id) for the jukebox.
-        self.music_defs = MusicDefs(dumps_path).load()
-        # Region → track index mapping for area music.
-        # Source: GregHib/void music_tracks.toml (602 regions, 645 tracks).
-        import json
-        from config import DATA_DIR
-        _region_candidates = [
-            DATA_DIR / "music_regions.json",
-            Path(__file__).parent / "music_regions.json",
-            RUNELITE_HOME / "data" / "music_regions.json",
-        ]
-        self._region_tracks = {}  # {region_id: [track_index, ...]}
-        for rp in _region_candidates:
-            if rp.exists():
-                with open(rp) as f:
-                    raw = json.load(f)
-                    self._region_tracks = {int(k): v for k, v in raw.items()}
-                logger.info(f"Loaded {len(self._region_tracks)} music regions from {rp}")
-                break
-        if not self._region_tracks:
-            logger.warning("music_regions.json not found — area music disabled")
-
-        # Music system (Phase 4) — the seven _music* methods now live on
-        # MusicSystem in api/music/music_system.py; the plugin's buttons
-        # route through self.music, PlayerMainProcess ticks it.
-        self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
         self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
         self.main_process = PlayerMainProcess(
@@ -1068,11 +1049,6 @@ class GameServer:
             f"pos=({x},{y}) payload={len(payload)}B packet={len(packet)}B"
         )
         logger.info(f"  REBUILD first 16 bytes: {packet[:16].hex()}")
-
-    # Client read loop + packet handlers moved to
-    # engine/process/player_input_process.py; _send_message_game is
-    # module-level send_message_game there. The seven _music* methods
-    # moved to MusicSystem in api/music/music_system.py. (Phase 4)
 
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""

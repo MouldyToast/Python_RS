@@ -1147,9 +1147,8 @@ class varps:
     toa_temp_transmit_5 = 3592
 
 
-# ---------------------------------------------------------------------------
-# Varbits
-# ---------------------------------------------------------------------------
+NON_PERSISTENT_VARPS = frozenset((varps.date_minutes, varps.musicplay, varps.music_current_track))
+
 
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
@@ -1187,6 +1186,8 @@ class varbits:
     # tabs / hud
     combat_weapon_category          = 357
     music_current_playlist          = 19731
+    dont_update_music_on_playlist_change = 19736
+    use_shuffle_mode_on_manual_music_selection = 19737
     quickprayer_active              = 4103
     side_journal_tab                = 8168
     xpdrops_enabled                 = 4702
@@ -1747,8 +1748,6 @@ class client_scripts:
 
 # (iface, child): (start, end, op_numbers)
 _EVENT_TABLE = {
-    # music jukebox rows -- built by CS2 script9290 with cc_setop(1..5)
-    components.music_jukebox: (0, 4095, (1, 2, 3, 4, 5)),
     # chatbox achievement click — unlocked achievement notifications
     components.chatbox_chat_achievement_click: (0, 646, (1,)),
 

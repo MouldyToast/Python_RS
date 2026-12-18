@@ -7,7 +7,7 @@ from collections import deque
 
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
-from net.protocol import encode_if_set_events, encode_varp_reset
+from net.protocol import encode_varp_reset
 from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.worldentity_info import build_worldentity_packets
@@ -16,7 +16,7 @@ from api.config.refs import varbits, varps as _v
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.ui_api import if_open_overlay
-from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
+from api.player_output.interfaces import InterfaceState, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, epoch_minute
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
@@ -25,28 +25,10 @@ from api.stats.stats import NUM_STATS, send_run_energy, send_stat
 logger = logging.getLogger("rsprox.login")
 
 
-# ---------------------------------------------------------------------------
-# Login packet sequence — ported from rsmod LoginScript.kt
-# ---------------------------------------------------------------------------
-# Interface 548 (fixed mode) child component IDs for sub-interface targets.
-# These are cache-defined and may shift between revisions.
-# Format: (sub_interface_id, child_component_on_548)
-# Verified against rsmod StandardOverlays.kt overlay ordering.
-#
-# CombinedId packing: (dest_interface_id << 16) | dest_component_id
-# IF_OPENSUB wire format (rev 243):
-#   p2(sub_interface_id) + p4(combined_id) + p1Alt3(type)
-#   type: 0=modal, 1=overlay
-#
-
-
-
-# musicmulti_1..27 varp IDs (from osrs-dumps symbols/varp.sym).
-# Setting all to -1 (all bits set) unlocks every music track.
 MUSICMULTI_VARPS = [
     20, 21, 22, 23, 24, 25, 298, 311, 346, 414, 464, 598, 662,
     721, 906, 1009, 1338, 1681, 2065, 2237, 2950, 3418, 3575,
-    4066, 4411, 4944, 5238,
+    4066, 4411, 4944, 5238, 6014,
 ]
 
 
@@ -106,12 +88,9 @@ def send_login_packets(session, bus=None, *, write=None):
     pv.set_varbit(4609, 1)  # side_transparency — dark opaque side panel
     pv.set_varbit(4608, 1)  # chatbox_transparency — dark opaque chatbox
     pv.set_varbit(8119, 1)  # has_displayname — unlocks chat, friends, ignore
-    # Unlock all music tracks — set every musicmulti varp to -1 (all bits on).
-    # The client's music_isunlocked proc calls get_music_varbit which does
-    # testbit(musicmulti_N, bitpos); -1 has all bits set so every track passes.
     for varp_id in MUSICMULTI_VARPS:
         pv.set_varp(varp_id, -1)
-    pv.set_varp(18, 2)   # musicplay = 2 (Single mode)
+    pv.set_varp(_v.musicplay, getattr(session, "music_mode", 2), force=True)
 
     # Force-send ALL engine-level "clientcode" varps. VARP_RESET zeros the
     # storage array but does NOT trigger clientcode handlers — the engine
@@ -166,15 +145,6 @@ def send_login_packets(session, bus=None, *, write=None):
     for sub_if, child, _ in gf.overlays:
         if_open_overlay(session, sub_if, (toplevel, child), send=_send)
 
-    # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
-    #     Music jukebox (239:11): track rows are created by CS2 script9290
-    #     with cc_setop(1,"Play") etc. Server must authorize ops 1-5 for
-    #     the client to actually send IF_SUBOP when clicked.
-    music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
-    packet, payload = encode_if_set_events(239, 11, start=0, end=4095, mask=music_events)
-    _send(packet, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
-
-    # 4c. Component grants follow the interface mounts, as at welcome restore.
     for packet, payload, description in gameframe_flag_packets():
         _send(packet, payload, description)
 

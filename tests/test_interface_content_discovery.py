@@ -24,7 +24,7 @@ from tests.fixtures import loaded_dumps
 class InterfaceContentDiscoveryTest(unittest.TestCase):
     def test_interface_plugins_register_their_handlers(self):
         server = SimpleNamespace(
-            dumps_loader=loaded_dumps(),
+            dumps_loader=loaded_dumps(), music=Mock(),
             packet_registry=PacketHandlerRegistry(),
             combat_system=SimpleNamespace(
                 equipment=object(), equip_ctx=object(), npc_combat=object(),

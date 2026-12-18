@@ -59,13 +59,7 @@ class PlayerMainProcess:
         # --- Player death countdown, regeneration, and poison ---
         self.combat_system.process_tick(session, tick)
 
-        # --- Music ---
-        self.music._music_tick(session)
-        if session.music_mode == 0:
-            new_region = (session.cur_x >> 6) << 8 | (session.cur_z >> 6)
-            if new_region != session.music_region:
-                session.music_region = new_region
-                self.music._music_play_region(session)
+        self.music.tick(session)
 
         from api.areas import record_kourend_visit
         from api.areas.multiway import update_multiway_indicator

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with music tab controls.**
+**Improve the shared gameplay API and engine first. Start with logout and world switcher controls.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,26 +23,37 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Music tab controls
+## Active batch · Logout and world switcher controls
 
-**First change** · Add a packet regression in [the interface tests](tests/test_protocol_interfaces.py).
-Start MusicPlugin, mount 239 on 161:89 through if_open_overlay and set
-music_mode to 2. IF_BUTTONX 239:15 op 2 sub 0 changes the mode to 1.
-Reject the wrong op and sub separately. Accept op 1 sub -1 while mounted.
+**First change** · Add packet regressions in [the interface tests](tests/test_protocol_interfaces.py).
+Start LogoutTabPlugin with a logged-in player outside combat, mount 182
+on 161:86 and leave the side modal empty. IF_BUTTONX 69:25 op 1 sub -1
+currently sends LOGOUT and queues removal even with the switcher closed.
+With a fresh player, 182:3 op 2 sub 0 opens 69. Reject the invalid op and
+sub independently. Only op 1 sub -1 should open it.
 
-1. Compare [MusicPlugin](content/interfaces/music_plugin.py) and
-   [MusicSystem](api/music/music_system.py) with MusicTabScript,
-   MusicPlayer and revision-243 jukebox listeners. Trace area, shuffle,
-   single, skip and track selection through input, playback and ticks.
-   Check saved music_mode against the login write of 2 to varp 18.
-2. Login sends 239:11 grants directly and again via gameframe_flag_packets
-   from refs._EVENT_TABLE. Move the verified row grants to the overlay
-   open handler and remove both old sources. Verify one grant per mount,
-   live row checks, valid track IDs and rejection after revocation.
-3. Test login, welcome replay, native frame moves, replacement, spyglass
-   restore and logout. Check browser routing on root 161 against Chromium
-   and the cache before enabling actions. Keep audio mixing and new
-   playlist features separate.
+1. Compare [LogoutTabPlugin](content/interfaces/logout_tab.py) with
+   LogoutTabScript, ProtectedAccess.logOut and canLogout. Trace the
+   browser logout request and native clicks through PlayerLogoutProcess.
+   Use mounted overlay checks for 182:3 and 182:8 and the exact side
+   modal for 69:5 and 69:25. Keep a single manual logout path with the
+   existing combat restriction. Keep transport disconnects separate.
+2. Verify the combat boundary, replacement, stale close, native frame
+   moves, welcome replay and duplicate requests. Assert one response,
+   one save and removal, and no effect on another open modal. Exercise
+   Chromium on root 161. Check the switcher controls against the cache
+   before exposing them. World hopping is separate.
+
+**Music follow-up** · Browser gameplay MIDI playback remains separate.
+The relay in net/browser_server.py lacks MIDI_SONG_V2 and MIDI_SONG_STOP.
+Trace TSPS playback and cancellation before extending the title synth.
+Keep playlist editing separate. Validate the source indices in
+data/music_regions.json before changing regional track assignments.
+Fourteen regions have indices beyond the 893 music records in cache 2796.
+Keep area indices distinct from the 868 visible jukebox slots.
+Before unifying scripted playback, verify boarding and shipyard fades,
+repeat sends and exit timing. Their _play_music calls bypass MusicSystem
+and the gangplank writes varp 3883 directly.
 
 **Orb follow-up** · CS2 2792 also uses the special orb for Wind Mote
 Release when 9482 selects sailing wind. Verify the charge source, locked-in

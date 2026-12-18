@@ -11,7 +11,7 @@ SAILING_INTERFACES = frozenset(
 )
 
 ACTION_INTERFACES = SAILING_INTERFACES | {
-    interfaces.settings_side, interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
+    interfaces.music, interfaces.settings_side, interfaces.all_settings, interfaces.poh_options, interfaces.gravestone_retrieval,
     interfaces.prayerbook, interfaces.quickprayer, interfaces.account_summary,
 }
 
@@ -65,14 +65,14 @@ class BrowserWidgetActions(InterfaceState):
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
         if (group, child) in (components.xpdrops_setup_cancel, components.xpdrops_setup_save):
             return slot == -1 and op == 1 and self.contains_modal(group) and bus.contains("if_button", uid)
-        if group in (interfaces.settings_side, interfaces.prayerbook, interfaces.quickprayer,
+        if group in (interfaces.music, interfaces.settings_side, interfaces.prayerbook, interfaces.quickprayer,
                      interfaces.side_journal, interfaces.account_summary):
             if op != 1 or not self.contains_overlay(group) or not bus.contains("if_button", uid):
                 return False
             if (group, child) in (components.settings_side_display_dynamic_setting_1_buttons,
                                   components.settings_side_display_dynamic_setting_2):
                 return False
-            if (group, child) in (components.prayerbook_filtermenu, components.quickprayer_buttons,
+            if (group, child) in (components.music_jukebox, components.prayerbook_filtermenu, components.quickprayer_buttons,
                                   components.account_summary_sidepanel_summary_click_layer,
                                   components.settings_side_attack_priority_player_buttons,
                                   components.settings_side_attack_priority_npc_buttons,

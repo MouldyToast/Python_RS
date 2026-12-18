@@ -177,6 +177,30 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(await page.locator("#status").text_content(), "")
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
+    async def verify_music_tab(self, page, session):
+        async def click(child, slot=None):
+            await page.mouse.click(*await self.widget_point(page, 239, child, slot))
+
+        async with asyncio.timeout(15):
+            await click(15)
+            while session.music_mode != 1 or session.music_track is None:
+                await asyncio.sleep(0.05)
+            previous = session.music_track
+            await click(17)
+            while session.music_track is previous:
+                await asyncio.sleep(0.05)
+            await click(16)
+            while session.music_mode != 2:
+                await asyncio.sleep(0.05)
+            for slot, row, name in ((810, 7073, "All Aboard"), (3, 2513, "Adventure")):
+                await click(11, slot)
+                await page.wait_for_function("""([row, name]) => {
+                    const client = window.testWidgetsOverlay().client;
+                    return client.cs2Vm.varManager.getVarp(3883) === row &&
+                        client.widgetManager.getWidgetByUid((239 << 16) | 4).text === name;
+                }""", arg=[row, name])
+                self.assertEqual(session.music_track.dbrow_id, row)
+
     async def verify_settings_side(self, page, session):
         async def click(child, read, expected):
             await page.mouse.click(*await self.widget_point(page, 116, child))
@@ -264,6 +288,8 @@ class WelcomeLoginTests(unittest.TestCase):
         for index, point in enumerate(points):
             await page.mouse.click(*point)
             await assert_selected(index)
+            if index == 13:
+                await self.verify_music_tab(page, session)
             if index == 11:
                 await self.verify_settings_side(page, session)
             if index == 2:

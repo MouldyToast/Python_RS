@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from api.config.refs import varps
+from api.config.refs import NON_PERSISTENT_VARPS
 
 
 @dataclass
@@ -88,7 +88,8 @@ class Player:
         varp_map = None
         if self.varps is not None:
             varp_map = self.varps.varps.copy()
-            varp_map.pop(varps.date_minutes, None)
+            for key in NON_PERSISTENT_VARPS:
+                varp_map.pop(key, None)
         autocast = None
         if self.saved_autocast is not None:
             autocast = {k: list(v) for k, v in self.saved_autocast.items()}
