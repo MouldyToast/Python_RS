@@ -30,7 +30,7 @@ class TaskLifecycleTests(unittest.TestCase):
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
         self.session = SimpleNamespace(username="Fixture", invs={}, open_modal_ifaces=[],
-            player_info_state=Mock(), varps=SimpleNamespace(
+            player_info_state=Mock(combat_level=3), varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
                 get_varp=lambda key: self.varps.get(key, 0),
@@ -51,7 +51,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
         stack = self.enterContext(ExitStack())
-        for name in ("_open_sub", "_close_sub", "run_client_script", "if_set_events", "if_set_text", "mes"):
+        for name in ("_send_now", "mes"):
             stack.enter_context(patch("api.player_output.ui_api." + name))
         for name in ("_flush_varps", "_synth_sound"):
             stack.enter_context(patch("api.player_output.output." + name))

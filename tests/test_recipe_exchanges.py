@@ -504,6 +504,201 @@ class RecipeTests(BankTestCase):
         (opcode, _), payload = client_encoders.resume_pause_button(uid, quantity)
         self.inputs._handle_client_packet(player or self.player, opcode, payload)
 
+    def button(self, interface, child, op=1):
+        (opcode, _), payload = client_encoders.if_buttonx((interface << 16) | child, op)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+
+    def close_modal(self):
+        (opcode, _), payload = client_encoders.close_modal()
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+
+    def count_reply(self, amount):
+        from net.protocol_defs_r243 import ClientProt
+        self.inputs._handle_client_packet(self.player, ClientProt.RESUME_P_COUNTDIALOG[0],
+                                          amount.to_bytes(4, signed=True))
+
+    def use_on_loc(self, slot, loc_id):
+        from engine.interact.interaction_dispatcher import InteractionDispatcher
+        from engine.interact.interaction_processor import process_interaction
+
+        definitions = SimpleNamespace(objs=self.server.entity_defs.objs, locs={})
+        self.inputs.interactions = InteractionDispatcher(definitions, None)
+        self.inputs.interactions.bus = self.bus
+        self.player.prev_x, self.player.prev_z = self.player.cur_x, self.player.cur_z
+        (opcode, _), payload = client_encoders.oploct(
+            149 << 16, slot, self.backpack[slot][0], loc_id, self.player.cur_x + 1, self.player.cur_z)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        process_interaction(self.player, None, self.bus, 1)
+
+    def open_gold(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        CraftingPlugin().startup(self.bus, self.server)
+        self.player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
+        self.backpack[:4] = [(1592, 1)] + [(2357, 1)] * 3
+        self.use_on_loc(1, 2030)
+
+    def test_closed_gold_buttons_cannot_change_quantity_or_start_production(self):
+        self.open_gold()
+        self.assertEqual(self.player.varps.get_varp(2224), 1)
+        self.close_modal()
+        before = self.backpack[:]
+        for child in (61, 63, 8):
+            with self.subTest(child=child):
+                self.button(446, child)
+                self.assertEqual(self.player.varps.get_varp(2224), 1)
+                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(getattr(self.player, "crafting_task", None))
+        self.ticks(15)
+        self.assertEqual(self.backpack[:], before)
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], xp_for_level(99) * 100)
+
+    def test_gold_quantity_changes_supersede_prompts_and_duplicate_products(self):
+        self.open_gold()
+        for child, expected in ((61, 5), (62, 10), (64, 28), (60, 1)):
+            with self.subTest(child=child):
+                self.button(446, 63)
+                self.assertIsNotNone(self.player.pending_count_input)
+                self.button(446, child)
+                self.count_reply(7)
+                self.assertEqual(self.player.varps.get_varp(2224), expected)
+        for amount, expected in ((0, 1), (50, 28), (-2, 2)):
+            with self.subTest(amount=amount):
+                self.button(446, 63)
+                self.button(446, 61, op=2)
+                self.count_reply(amount)
+                self.count_reply(10)
+                self.assertEqual(self.player.varps.get_varp(2224), expected)
+        self.button(446, 63)
+        self.button(446, 8)
+        task = self.player.crafting_task
+        self.ticks(1)
+        self.button(446, 8)
+        self.count_reply(22)
+        self.assertIs(self.player.crafting_task, task)
+        self.assertEqual(self.player.varps.get_varp(2224), 2)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 1635), 2)
+        self.assertIsNone(self.player.crafting_task)
+
+    def test_silver_replaces_gold_without_accepting_its_clicks_or_reply(self):
+        from content.skills.crafting.crafting import FURNACES
+
+        self.open_gold()
+        self.button(446, 63)
+        self.backpack[4:8] = [(1609, 1), (2355, 1)] * 2
+        self.bus.publish("loc_u_obj", 2355, session=self.player, info=dict(id=next(iter(FURNACES)), obj=2355))
+        self.count_reply(5)
+        self.assertEqual(self.player.varps.get_varp(2224), 1)
+        self.button(6, 35)
+        self.button(446, 61)
+        self.button(446, 8)
+        self.assertEqual(self.player.open_modal_ifaces, [6])
+        self.assertEqual(self.player.varps.get_varp(2224), 1)
+        self.count_reply(2)
+        self.button(6, 7)
+        self.button(6, 33)
+        self.ticks(6)
+        self.assertEqual(inv_count(self.backpack, 21081), 2)
+        self.assertEqual(inv_count(self.backpack, 2357), 3)
+        self.assertEqual(self.player.varps.get_varp(2224), 2)
+
+    def test_command_replacement_cancels_make_x_but_overlay_does_not(self):
+        from api.cheat.commands import cmd_if
+        from api.player_output.ui_api import if_open_overlay
+
+        self.open_gold()
+        self.button(446, 63)
+        if_open_overlay(self.player, 289)
+        self.count_reply(2)
+        self.assertEqual(self.player.varps.get_varp(2224), 2)
+        self.button(446, 63)
+        cmd_if(self.player, self.server, ["100"])
+        self.count_reply(7)
+        self.button(446, 8)
+        self.assertEqual(self.player.open_modal_ifaces, [100])
+        self.assertEqual(self.player.varps.get_varp(2224), 2)
+        self.assertIsNone(getattr(self.player, "crafting_task", None))
+
+    def test_logout_discards_gold_input_and_buttons(self):
+        self.open_gold()
+        self.button(446, 63)
+        PlayerLogoutProcess({1: self.player}, Mock(), None, self.bus).queue_logout(self.player)
+        self.count_reply(3)
+        self.button(446, 61)
+        self.button(446, 8)
+        self.assertEqual(self.player.varps.get_varp(2224), 1)
+        self.assertIsNone(getattr(self.player, "crafting_task", None))
+
+    def test_tanning_rechecks_hides_and_payment_after_prompt(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        CraftingPlugin().startup(self.bus, self.server)
+        self.backpack[:4] = [(995, 3)] + [(1739, 1)] * 3
+        self.bus.publish("npc_op1", 3231, session=self.player)
+        self.button(324, 132)
+        self.close_modal()
+        self.bus.publish("npc_op1", 3231, session=self.player)
+        self.count_reply(2)
+        self.assertEqual(inv_count(self.backpack, 1739), 3)
+        self.button(324, 132)
+        self.backpack[0] = (995, 1)
+        self.count_reply(3)
+        self.button(324, 132)
+        self.assertIsNone(self.player.pending_count_input)
+        self.assertEqual(inv_count(self.backpack, 1741), 1)
+        self.assertEqual(inv_count(self.backpack, 995), 0)
+        self.backpack[0] = (995, 2)
+        self.button(324, 124)
+        self.assertEqual(inv_count(self.backpack, 1739), 2)
+        self.bus.publish("npc_op1", 3231, session=self.player)
+        self.button(324, 148)
+        self.assertEqual(inv_count(self.backpack, 1739), 1)
+
+    def test_anvil_count_close_reopen_and_tool_validation(self):
+        from api.parsers.component_names import COMPONENT_EVENTS
+        from api.skills.skill_registry import SkillRegistry
+        from content.skills.smithing.smithing import SmithingPlugin
+
+        self.enterContext(patch.dict(COMPONENT_EVENTS))
+        self.server.skill_registry = SkillRegistry()
+        self.server.dumps_loader = self.loader
+        smithing = SmithingPlugin()
+        smithing.startup(self.bus, self.server)
+        self.backpack[:4] = [(2347, 1)] + [(2349, 1)] * 3
+        anvil = next(iter(smithing._anvil_ids))
+
+        def open_anvil():
+            self.use_on_loc(1, anvil)
+            self.assertEqual(self.player.open_modal_ifaces, [312])
+
+        open_anvil()
+        self.button(312, 6)
+        self.close_modal()
+        self.button(312, 4)
+        self.button(312, 9)
+        self.button(312, 6)
+        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(getattr(self.player, "smithing_task", None))
+        open_anvil()
+        self.count_reply(3)
+        self.assertEqual(self.player.varps.get_varp(2224), 1)
+        self.button(312, 4)
+        self.assertEqual(self.player.varps.get_varp(2224), 5)
+        self.backpack[0] = None
+        self.button(312, 9)
+        self.assertIsNone(getattr(self.player, "smithing_task", None))
+        self.backpack[0] = (2347, 1)
+        open_anvil()
+        self.button(312, 6)
+        self.count_reply(2)
+        self.button(312, 9)
+        self.ticks(1)
+        self.button(312, 9)
+        self.ticks(9)
+        self.assertEqual(inv_count(self.backpack, 1205), 2)
+        self.assertIsNone(self.player.smithing_task)
+
     def wine_menu(self):
         self.backpack[2:4] = [(1987, 1), (1937, 1)]
         self.use(1987, 1937)

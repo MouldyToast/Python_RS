@@ -45,7 +45,6 @@ from content.skills.sailing.sailing_task_defs import (
     COMP_NOTICEBOARD_LIST,
     TASK_BOARD_SLOTS,
     TASK_BOARD_EVENTS_END,
-    CS2_MAINMODAL_OPEN,
     CS2_TASK_BOARD_INIT,
     CS2_TASK_INFO_DRAW,
     IF_TASK_INFO,
@@ -260,7 +259,7 @@ def _show_objectbox(session, obj_id, text, callback=None):
 def open_task_board(session, dock: DockDef, tables: PortTaskTables):
     """Open the task notice board for a dock."""
     from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, run_client_script, if_set_events, _note_open_modal,
+        if_open_main_modal, run_client_script, if_set_events,
     )
     from api.player_output.interfaces import IfEvent
 
@@ -279,9 +278,7 @@ def open_task_board(session, dock: DockDef, tables: PortTaskTables):
     session._task_board_dbrows = board_dbrows
     session._task_board_dock = dock
 
-    run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
-    _open_sub(session, IF_NOTICEBOARD, 161, 16, SUB_MODAL, "task_board")
-    _note_open_modal(session, IF_NOTICEBOARD)
+    if_open_main_modal(session, IF_NOTICEBOARD, transparency=-3)
     run_client_script(session, CS2_TASK_BOARD_INIT, *board_dbrows)
     if_set_events(session, COMP_NOTICEBOARD_LIST,
                   0, TASK_BOARD_EVENTS_END, IfEvent.Op1)
@@ -309,7 +306,7 @@ def _task_board_open(session):
 
 def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
     from api.player_output.ui_api import (
-        _open_sub, SUB_OVERLAY, run_client_script,
+        if_open_overlay, run_client_script, set_count_input,
     )
     board = getattr(session, "_task_board_dbrows", None)
     if board is None or op != 1 or not _task_board_open(session):
@@ -321,9 +318,7 @@ def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
     if dbrow == 0:
         return
 
-    _open_sub(session, IF_TASK_INFO,
-              IF_NOTICEBOARD, COMP_TASK_BOARD_POPUP[1],
-              SUB_OVERLAY, "task_info")
+    if_open_overlay(session, IF_TASK_INFO, COMP_TASK_BOARD_POPUP)
     packed_popup = (IF_NOTICEBOARD << 16) | COMP_TASK_BOARD_POPUP[1]
     run_client_script(session, CS2_TASK_INFO_DRAW,
                       packed_popup, dbrow, 0, 0)
@@ -337,7 +332,7 @@ def _on_task_board_click(session, op=1, sub=-1, *, server, **_):
         _on_task_accept_decline(session, count, dbrow, server)
 
     session._task_board_callback = resume
-    session.pending_count_input = resume
+    set_count_input(session, resume)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -412,8 +407,6 @@ def _show_cancel_confirm(session, task_id, task, slot_idx, server):
     _close_sub(session, 161, 16, "task_board")
     dock = getattr(session, "_task_board_dock", None)
     _forget_task_board(session)
-    session.open_modal_ifaces = [iface for iface in session.open_modal_ifaces
-                                 if iface != IF_NOTICEBOARD]
     token = session._task_cancel_token = object()
     expected = TaskSlot.read(session.varps, TASK_SLOTS[slot_idx])
 
@@ -660,9 +653,6 @@ def withdraw_cargo_to_worn(session, server, slot: int, obj_id: int):
 
     _close_sub(session, 161, 74, "cargo_side")
     _close_sub(session, 161, 16, "cargo_main")
-    from content.skills.sailing.sailing_cargo_hold import IF_CARGOHOLD, IF_CARGOHOLD_SIDE
-    session.open_modal_ifaces = [iface for iface in getattr(session, "open_modal_ifaces", ())
-                                 if iface not in (IF_CARGOHOLD, IF_CARGOHOLD_SIDE)]
 
     tables = server.sailing_content.port_tasks
     slot_idx = next(_cargo_task_slots(session, tables, obj_id), None)

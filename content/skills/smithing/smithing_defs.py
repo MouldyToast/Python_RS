@@ -69,7 +69,7 @@ __all__ = [
     "ANVILS", "FURNACES", "BAR_ORDER", "SMITH_XP", "GRID",
     "SMELTABLE", "GOLD_XP_WITH_GAUNTLETS", "HAMMERS",
     "RING_OF_FORGING", "GOLDSMITH_GAUNTLETS",
-    "SMITHING_IFACE", "QUANTITY_VARP", "VARBIT_SMITHING_BAR_TYPE",
+    "SMITHING_IFACE", "VARBIT_SMITHING_BAR_TYPE",
     "SEQ_SMITH", "SEQ_SMELT", "SEQ_PICKUP", "SYNTH_SMITH", "SYNTH_SMELT",
     "ENUM_QTY", "ENUM_BARS", "ENUM_LEVEL",
     "AMMO_MOULD", "DOUBLE_AMMO_MOULD", "CANNONBALL",
@@ -79,9 +79,6 @@ __all__ = [
 
 # ── interface / var wiring ─────────────────────────────────────
 SMITHING_IFACE = refs.interfaces.smithing            # interface.sym: smithing
-QUANTITY_VARP = refs.varps.makexcrafting            # varp.sym: makexcrafting — shared with
-                                # the generic skillmain interface; the
-                                # client reads/writes it whole
 VARBIT_SMITHING_BAR_TYPE = refs.varbits.smithing_bar_type  # varbit.sym — varp 210 `smithbars`
                                  # bits 0..2. Varp 210 hosts ~10 OTHER
                                  # varbits in rev-239: NEVER send the

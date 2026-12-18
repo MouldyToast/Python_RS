@@ -92,15 +92,15 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
     hands (session, dock, data_slot, server) to the purpose callback."""
     from engine.game.inv import get_inv, inv_send
     from api.player_output.ui_api import (
-        run_client_script, _open_sub, _note_open_modal, if_set_events,
+        run_client_script, if_open_main_modal, if_set_events,
     )
     from api.player_output.output import _flush_varps
     from api.player_output.interfaces import IfEvent
     from content.skills.sailing.sailing_defs import (
         IF_BOAT_SELECTION, COMP_BOAT_SEL_CLICK_LAYER,
         VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
-        CS2_MAINMODAL_OPEN, CS2_BOAT_SELECTION_INIT,
-        SLOT_MAINMODAL, INV_BANK_ID,
+        CS2_BOAT_SELECTION_INIT,
+        INV_BANK_ID,
     )
 
     # Selection varbits BEFORE the modal — script8621 reads them onload
@@ -115,11 +115,7 @@ def open_boat_selection(session, dock, server, purpose="board", *, on_board_frie
     for inv_id in INV_CARGO_HOLD.values():
         inv_send(session, get_inv(session, inv_id), force_full=True, other=True)
 
-    # Open the modal
-    run_client_script(session, CS2_MAINMODAL_OPEN, -1, -3)
-    _open_sub(session, IF_BOAT_SELECTION, *SLOT_MAINMODAL, 0,
-              "sailing_boat_selection")
-    _note_open_modal(session, IF_BOAT_SELECTION)
+    if_open_main_modal(session, IF_BOAT_SELECTION, transparency=-3)
     run_client_script(session, CS2_BOAT_SELECTION_INIT)
     if_set_events(session, COMP_BOAT_SEL_CLICK_LAYER, 1, 5,
                   IfEvent.PauseButton | IfEvent.Op1)
@@ -198,11 +194,11 @@ def _teardown_selection(session, *, close=True):
     """Common close-out (capture tick 259): stop the inv transmits,
     zero the selection varbits, hide the minimap, restore chat input,
     close the modal. Purpose callbacks continue from here (fade etc.)."""
-    from api.player_output.ui_api import run_client_script, _close_sub
+    from api.player_output.ui_api import MAINMODAL, if_close_sub, run_client_script
     from api.player_output.output import _flush_varps, _send_inv_stop
     from content.skills.sailing.sailing_defs import (
-        IF_BOAT_SELECTION, VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
-        VB_MINIMAP_STATE, CS2_CHAT_RESTORE_INPUT, SLOT_MAINMODAL,
+        VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
+        VB_MINIMAP_STATE, CS2_CHAT_RESTORE_INPUT,
         INV_BANK_ID,
     )
 
@@ -214,6 +210,4 @@ def _teardown_selection(session, *, close=True):
     _flush_varps(session)
     run_client_script(session, CS2_CHAT_RESTORE_INPUT)
     if close:
-        session.open_modal_ifaces = [group for group in getattr(session, "open_modal_ifaces", ())
-                                     if group != IF_BOAT_SELECTION]
-        _close_sub(session, *SLOT_MAINMODAL, "sailing_boat_selection")
+        if_close_sub(session, MAINMODAL, "sailing_boat_selection")

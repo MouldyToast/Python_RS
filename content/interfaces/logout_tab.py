@@ -63,5 +63,6 @@ class LogoutTabPlugin(PluginScript):
         comp = components.worldswitcher_close
         if comp and sidemodal:
             def close_world_switcher(session, op, sub=-1, **_):
-                if_close_sub(session, sidemodal, "worldswitcher")
+                if IFACE_WORLDSWITCHER in getattr(session, "open_modal_ifaces", ()):
+                    if_close_sub(session, sidemodal, "worldswitcher")
             on_if_button_id(bus, comp[0], comp[1], close_world_switcher)

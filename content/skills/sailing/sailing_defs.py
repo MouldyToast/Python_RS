@@ -259,10 +259,8 @@ IF_BOAT_SELECTION           = refs.interfaces.sailing_boat_selection
 COMP_BOAT_SEL_CLICK_LAYER   = refs.components.sailing_boat_selection_boats_click_layer
 VB_BOAT_SELECTION_TYPE      = refs.varbits.sailing_boat_selection_type   # 3 = player boats
 VP_BOAT_SELECTION_DOCK      = refs.varps.sailing_boat_selection_current_dock    # dbrow of the dock
-CS2_MAINMODAL_OPEN          = refs.client_scripts.toplevel_mainmodal_open    # toplevel_mainmodal_open
 CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init    # sailing_boat_selection_init
 CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
-SLOT_MAINMODAL              = (161, 16)
 
 INV_BANK_ID = 95
 

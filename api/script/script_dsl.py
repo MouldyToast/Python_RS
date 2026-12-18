@@ -374,6 +374,19 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
+def on_main_button(bus, interface, child, action):
+    """Bind the primary action of a static main-modal button."""
+    def handle(session, op, sub):
+        if op != 1 or sub != -1 or not getattr(session, "logged_in", True):
+            return
+        if getattr(session, "open_modal_ifaces", None) != [interface]:
+            return
+        session.pending_count_input = None
+        action(session)
+
+    on_if_button_id(bus, interface, child, handle)
+
+
 def on_if_buttonx_id(bus, iface, child, handler):
     """Opt-in item-aware button routing; False leaves the ordinary button handler."""
     bus.subscribe("if_buttonx", (iface << 16) | child, handler)

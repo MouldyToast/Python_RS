@@ -278,22 +278,6 @@ def _on_tutorial_page_button(session, delta):
 
 
 def _end_bank_tutorial(session, server, open_bank):
-    """[rsmod BankTutorialScript.onTutorialClose + selectTutorial tail]
-
-    Reached from RESUME_PAUSEBUTTON on 664:9.  Both client exits land
-    there: [clientscript,highlight_next] fires
-    if_resume_pausebutton on the last page (Finish), and
-    [clientscript,highlight_close_op] fires the same for the X.
-
-    rsmod splits this — onIfClose(tutorial_overlay) does the two clear
-    scripts, selectTutorial's tail does ifClose + openBank.  Nothing
-    publishes "if_close" for an OVERLAY here (ui_api._note_open_modal
-    records modal slots only), so both halves run in one place.
-
-    The two clear scripts act on 12:108 and 15:58, which live inside
-    bankmain and bankside — so they must go out BEFORE close_modals
-    takes those interfaces down.
-    """
     if getattr(session, "bank_tutorial_page", None) is None:
         return
     session.bank_tutorial_page = None

@@ -826,7 +826,6 @@ def _facility_tools_box(session, edit, server):
     from api.player_output.ui_api import close_modals
 
     close_modals(session)
-    session.open_modal_ifaces = []
     _handle_customisation_close(session)
 
     def reopen():
@@ -972,7 +971,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     if option.construction_xp:
         stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
     close_modals(session)
-    session.open_modal_ifaces = []
     _handle_customisation_close(session)
     _fade_to_black(session)
     if hull_preview is not None:
@@ -1128,7 +1126,6 @@ def _facility_build_close(session):
 
     session.player_info_state.set_sequence(SEQ_BUILD)
     close_modals(session)
-    session.open_modal_ifaces = []
     _synth_sound(session, SYNTH_BUILD)
 
 

@@ -2,10 +2,10 @@ __all__ = ["SmithingPlugin"]
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 
-from api.player_output.dialogs import SkillOption, skill_menu
-from api.player_output.output import _flush_varps
-from api.player_output.ui_api import close_modals, count_dialog, if_open_main_modal, mes
+from api.player_output.dialogs import SkillOption, bind_make_quantity, init_make_quantity, make_quantity, skill_menu
+from api.player_output.ui_api import close_modals, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -15,7 +15,7 @@ from engine.game.inv import _get_inv, inv_count, inv_has
 from content.skills.smithing.smithing_defs import (
     ANVILS, BAR_ORDER, ENUM_BARS, ENUM_LEVEL, ENUM_QTY, FURNACES,
     GOLD_XP_WITH_GAUNTLETS, GOLDSMITH_GAUNTLETS, GRID, HAMMERS,
-    QUANTITY_VARP, RING_OF_FORGING, SEQ_PICKUP, SEQ_SMELT, SEQ_SMITH,
+    RING_OF_FORGING, SEQ_PICKUP, SEQ_SMELT, SEQ_SMITH,
     SMELTABLE, SMITH_XP, SMITHING_IFACE, SYNTH_SMELT, SYNTH_SMITH,
     VARBIT_SMITHING_BAR_TYPE, CANNONBALL_DOUBLE_QTY, CANNONBALL_QTY,
     CANNONBALL_CYCLE, CANNONBALL_LEVEL, CANNONBALL_XP, CANNONBALL,
@@ -190,7 +190,7 @@ class SmithingPlugin(SkillPlugin):
     def _register_hooks(self, bus, server):
         from api.parsers.component_names import COMPONENT_EVENTS
         from api.player_output.interfaces import IfEvent
-        from api.script.script_dsl import on_if_button_id
+        from api.script.script_dsl import on_main_button
 
         # Loc routing through the registry — one shared handler per
         # (op, verb), routed by type id, same as Mining/Woodcutting.
@@ -199,35 +199,12 @@ class SmithingPlugin(SkillPlugin):
         self.registry.bind_verb(bus, "loc", 1, "Smith", self)
         self.registry.bind_verb(bus, "loc", 2, "Smelt", self)
 
-        # Interface 312's ops are set client-side (cs2 430 if_setop),
-        # but the CLIENT still consults the server events mask before
-        # sending IF_BUTTON — component-level ops authorize on the
-        # (-1, -1) sub range (rsmod GameframeScript: ifSetEvents(
-        # component, -1..-1, IfEvent.Op1)). Registered at login via
-        # COMPONENT_EVENTS so opens cost zero packets.
-        for child in range(3, 39):      # quantity row + product grid
-            COMPONENT_EVENTS[(SMITHING_IFACE, child)] = \
-                (-1, -1, IfEvent.Op1)
+        for child in range(3, 39):
+            COMPONENT_EVENTS[(SMITHING_IFACE, child)] = (-1, -1, IfEvent.Op1)
 
-        # Quantity buttons: the client updates its own varp copy of
-        # 2224 (skillmain_setquantity) for the highlight; the server
-        # mirrors it here so the product click reads the right count.
-        # The if_button pipeline flushes varps after dispatch, so the
-        # echoed value reaches the client too (a visual no-op).
-        def qty(value):
-            def handler(session=None, **_):
-                session.varps.set_varp(QUANTITY_VARP, value)
-            return handler
-        on_if_button_id(bus, SMITHING_IFACE, 3, qty(1))
-        on_if_button_id(bus, SMITHING_IFACE, 4, qty(5))
-        on_if_button_id(bus, SMITHING_IFACE, 5, qty(10))
-        on_if_button_id(bus, SMITHING_IFACE, 6, self._qty_x)
-        on_if_button_id(bus, SMITHING_IFACE, 7, qty(28))
-
+        bind_make_quantity(bus, "smithing")
         for child in sorted(self._product_children):
-            def handler(session=None, _child=child, **_):
-                self._product_click(session, _child)
-            on_if_button_id(bus, SMITHING_IFACE, child, handler)
+            on_main_button(bus, SMITHING_IFACE, child, partial(self._smith_product, child=child))
 
         production_task.bind(bus, "smithing_task")
 
@@ -292,13 +269,12 @@ class SmithingPlugin(SkillPlugin):
             mes(session, "You need some metal bars to work with.")
             return
 
-        session.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, bar.index)
-        if session.varps.get_varp(QUANTITY_VARP) < 1:
-            session.varps.set_varp(QUANTITY_VARP, 1)
-        _flush_varps(session)
-        if_open_main_modal(session, SMITHING_IFACE)
+        self._show_anvil(session, bar)
 
-    # ── anvil: open the smithing interface ──────────────────────
+    def _show_anvil(self, session, bar):
+        session.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, bar.index)
+        init_make_quantity(session)
+        if_open_main_modal(session, SMITHING_IFACE)
 
     def _has_hammer(self, session, inv):
         held = {s[0] for s in inv if s is not None}
@@ -343,43 +319,26 @@ class SmithingPlugin(SkillPlugin):
                                  "with.")
                 return
 
-        session.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, pick.index)
-        if session.varps.get_varp(QUANTITY_VARP) < 1:
-            session.varps.set_varp(QUANTITY_VARP, 1)
-        _flush_varps(session)   # BEFORE the open — see module note
-        if_open_main_modal(session, SMITHING_IFACE)
+        self._show_anvil(session, pick)
 
-    # ── anvil: interface clicks ─────────────────────────────────
-
-    def _qty_x(self, session=None, **_):
-        def resume(count, _s=session):
-            _s.varps.set_varp(QUANTITY_VARP,
-                              max(1, min(28, int(count))))
-            # Resume packets don't share the if_button flush — send it.
-            _flush_varps(_s)
-        count_dialog(session, "How many would you like to make?",
-                     resume)
-
-    def _product_click(self, session, child):
+    def _smith_product(self, session, child):
         bar = self._bars.get(
             session.varps.get_varbit(VARBIT_SMITHING_BAR_TYPE))
         if bar is None:
             return
         product = bar.products.get(child)
         if product is None:
-            return          # slot empty for this metal (client hides it)
-        qty = max(1, session.varps.get_varp(QUANTITY_VARP))
+            return
 
         close_modals(session)
         if not self._can_smith(session, bar, product):
             return
-        production_task.start(session, "smithing_task",
-            count=qty,
-            step=lambda s, b=bar, p=product: self._smith_step(s, b, p),
-            cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH,
-            sound=SYNTH_SMITH,
-            guard=lambda s, b=bar, p=product: inv_count(
-                _get_inv(s), b.obj_id) >= p.bars)
+        production_task.start(
+            session, "smithing_task", count=make_quantity(session),
+            step=lambda player: self._smith_step(player, bar, product),
+            cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH, sound=SYNTH_SMITH,
+            guard=lambda player: inv_count(_get_inv(player), bar.obj_id) >= product.bars,
+        )
 
     def _can_smith(self, session, bar, product):
         inv = _get_inv(session)

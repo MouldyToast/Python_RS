@@ -47,7 +47,6 @@ VB_TASKS_COMPLETED_TODAY = refs.varbits.port_tasks_completed_today
 # Notice board protocol (941/942).
 IF_NOTICEBOARD       = refs.interfaces.port_task_board
 COMP_NOTICEBOARD_LIST = refs.components.port_task_board_container
-CS2_MAINMODAL_OPEN    = refs.client_scripts.toplevel_mainmodal_open
 CS2_TASK_BOARD_INIT   = refs.client_scripts.port_task_board_init
 CS2_TASK_INFO_DRAW    = refs.client_scripts.port_task_info_draw
 IF_TASK_INFO          = refs.interfaces.port_task_info

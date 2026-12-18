@@ -4,12 +4,15 @@ from net import interface_output
 import logging
 import random
 from dataclasses import dataclass
+from functools import partial
 
-from api.player_output.dialogs import SkillOption, skill_menu
-from api.player_output.output import _flush_varps, _play_player_anim
-from api.player_output.ui_api import count_dialog, mes, run_client_script
+from api.player_output.dialogs import (
+    SkillOption, bind_make_quantity, init_make_quantity, make_quantity, production_count_dialog, skill_menu,
+)
+from api.player_output.output import _play_player_anim
+from api.player_output.ui_api import MAINMODAL, if_close_sub, if_open_main, mes, run_client_script
 from api.skills.skill_xp import stat_advance
-from api.script.script_dsl import on_op_held_u
+from api.script.script_dsl import on_main_button, on_op_held_u
 from api.stats.stats import STAT_CRAFTING
 from api.skills import production_task
 from engine.events.event_bus import PluginScript
@@ -43,13 +46,9 @@ from content.skills.crafting.crafting_defs import (
     SEAWEED_ID,
   
     GOLD_JEWELLERY, SILVER_JEWELLERY, JewelleryDef,
-    JEWELLERY_ANIM, JEWELLERY_VARP,
+    JEWELLERY_ANIM,
     GOLD_IFACE, SILVER_IFACE,
     CS2_CRAFTING_INIT, CS2_SILVER_CRAFTING_INIT, CS2_CRAFTING_CLOSE,
-    GOLD_BTN_MAKE1, GOLD_BTN_MAKE5, GOLD_BTN_MAKE10,
-    GOLD_BTN_MAKEX, GOLD_BTN_MAKEALL,
-    SILVER_BTN_MAKE1, SILVER_BTN_MAKE5, SILVER_BTN_MAKE10,
-    SILVER_BTN_MAKEX, SILVER_BTN_MAKEALL,
     GOLD_BAR_ID, SILVER_BAR_ID,
 
     TAN_LEATHERS, TanLeatherDef, TANNING_IFACE,
@@ -120,9 +119,6 @@ class CraftingPlugin(PluginScript):
         self._pottery_fire_by_mat = {}  # {unfired_id: PotteryFireDef}
         self._spin_by_mat = {}   # {material_id: SpinDef}
         self._weave_by_mat = {}  # {material_id: WeaveDef}
-        # S4 tables
-        self._gold_by_comp = {}  # {component_id: JewelleryDef}
-        self._silver_by_comp = {}  # {component_id: JewelleryDef}
 
     # ── startup ─────────────────────────────────────────────────
 
@@ -131,12 +127,11 @@ class CraftingPlugin(PluginScript):
         self._resolve_s1(server)
         self._resolve_s2(server)
         self._resolve_s3()
-        self._resolve_s4()
         self._register_s1(bus)
         self._register_s2(bus)
         self._register_s3(bus)
-        self._register_s4(bus)
-        self._register_s5(bus)
+        self._register_jewellery(bus)
+        self._register_tanning_and_guild(bus)
         logger.info(
             f"CraftingPlugin S1: {len(self._gems)} gems, "
             f"{sum(len(v) for v in self._amulets.values())} amulet "
@@ -151,9 +146,6 @@ class CraftingPlugin(PluginScript):
             f"{len(POTTERY_FIRES)} pottery fires, "
             f"{len(SPIN_ITEMS)} spin, {len(WEAVE_ITEMS)} weave, "
             f"molten glass, soda ash")
-        logger.info(
-            f"CraftingPlugin S4: {len(self._gold_by_comp)} gold, "
-            f"{len(self._silver_by_comp)} silver jewellery")
         logger.info(
             f"CraftingPlugin S5: {len(TAN_LEATHERS)} tan entries, "
             f"{len(TANNER_NPCS)} tanners, crafting guild door")
@@ -356,61 +348,18 @@ class CraftingPlugin(PluginScript):
         # Soda ash: loc_u seaweed on range/fire
         bus.subscribe("loc_u_obj", SEAWEED_ID, self._on_soda_ash_item)
 
-    # ── S4 resolve ──────────────────────────────────────────────
+    def _register_jewellery(self, bus):
+        bus.subscribe("loc_u_obj", GOLD_BAR_ID,
+                      partial(self._open_jewellery, interface=GOLD_IFACE, init_script=CS2_CRAFTING_INIT))
+        bus.subscribe("loc_u_obj", SILVER_BAR_ID,
+                      partial(self._open_jewellery, interface=SILVER_IFACE, init_script=CS2_SILVER_CRAFTING_INIT))
+        bind_make_quantity(bus, "crafting_gold")
+        bind_make_quantity(bus, "silver_crafting")
+        for recipe in (*GOLD_JEWELLERY, *SILVER_JEWELLERY):
+            on_main_button(bus, recipe.interface, recipe.component_id,
+                           partial(self._make_jewellery, recipe=recipe))
 
-    def _resolve_s4(self):
-        for jd in GOLD_JEWELLERY:
-            self._gold_by_comp[jd.component_id] = jd
-        for jd in SILVER_JEWELLERY:
-            self._silver_by_comp[jd.component_id] = jd
-
-    # ── S4 register ─────────────────────────────────────────────
-
-    def _register_s4(self, bus):
-        # Gold bar on furnace → open gold jewellery interface
-        bus.subscribe("loc_u_obj", GOLD_BAR_ID, self._on_gold_bar)
-        # Silver bar on furnace → open silver jewellery interface
-        bus.subscribe("loc_u_obj", SILVER_BAR_ID, self._on_silver_bar)
-
-        # IF_BUTTON handlers for gold interface (446)
-        for comp_id, jd in self._gold_by_comp.items():
-            packed = (GOLD_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
-                          self._make_jewellery_click_handler(jd))
-        # Gold quantity buttons
-        qty_map = {GOLD_BTN_MAKE1: 1, GOLD_BTN_MAKE5: 5,
-                   GOLD_BTN_MAKE10: 10, GOLD_BTN_MAKEALL: 28}
-        for comp_id, qty_val in qty_map.items():
-            packed = (GOLD_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
-                          self._make_jewellery_qty_handler(
-                              qty_val, GOLD_IFACE))
-        # Gold make-X — opens count dialog
-        packed = (GOLD_IFACE << 16) | GOLD_BTN_MAKEX
-        bus.subscribe("if_button", packed,
-                      self._make_jewellery_makex_handler())
-
-        # IF_BUTTON handlers for silver interface (6)
-        for comp_id, jd in self._silver_by_comp.items():
-            packed = (SILVER_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
-                          self._make_jewellery_click_handler(jd))
-        # Silver quantity buttons
-        qty_map = {SILVER_BTN_MAKE1: 1, SILVER_BTN_MAKE5: 5,
-                   SILVER_BTN_MAKE10: 10, SILVER_BTN_MAKEALL: 28}
-        for comp_id, qty_val in qty_map.items():
-            packed = (SILVER_IFACE << 16) | comp_id
-            bus.subscribe("if_button", packed,
-                          self._make_jewellery_qty_handler(
-                              qty_val, SILVER_IFACE))
-        # Silver make-X — opens count dialog
-        packed = (SILVER_IFACE << 16) | SILVER_BTN_MAKEX
-        bus.subscribe("if_button", packed,
-                      self._make_jewellery_makex_handler())
-
-    # ── S5 register ─────────────────────────────────────────────
-
-    def _register_s5(self, bus):
+    def _register_tanning_and_guild(self, bus):
         from api.script.script_dsl import on_op_npc
 
         # Tanner NPCs: op1 "Trade" / op3 "Trade" (varies by NPC)
@@ -418,14 +367,12 @@ class CraftingPlugin(PluginScript):
             on_op_npc(bus, 1, npc_id, self._on_tanner_npc)
             on_op_npc(bus, 3, npc_id, self._on_tanner_npc)
 
-        # Tanning interface button clicks (324)
-        for ordinal in range(len(TAN_LEATHERS)):
-            for offset, qty in ((0, 28), (8, -1), (16, 5), (24, 1)):
-                comp = 124 + offset + ordinal
-                packed = (TANNING_IFACE << 16) | comp
-                bus.subscribe(
-                    "if_button", packed,
-                    self._make_tan_handler(ordinal, qty))
+        for index, leather in enumerate(TAN_LEATHERS):
+            for first_child, quantity in ((124, 28), (140, 5), (148, 1)):
+                on_main_button(bus, TANNING_IFACE, first_child + index,
+                               partial(self._tan_leather, leather=leather, count=quantity))
+            on_main_button(bus, TANNING_IFACE, 132 + index,
+                           partial(self._prompt_tanning, leather=leather))
 
         on_door_op1(bus, CRAFTING_GUILD_DOOR_ID, self._on_guild_door)
 
@@ -1360,204 +1307,95 @@ class CraftingPlugin(PluginScript):
         mes(session, "You heat the seaweed and create soda ash.")
         return True
 
-    # ════════════════════════════════════════════════════════════
-    # JEWELLERY CRAFTING
-    # ════════════════════════════════════════════════════════════
-
-    def _on_gold_bar(self, session=None, info=None, **_):
-        """loc_u: gold bar on a furnace."""
-        loc_id = info.get("id") if info else None
-        if loc_id not in FURNACES:
+    def _open_jewellery(self, session, info, *, interface, init_script, **_):
+        if info.get("id") not in FURNACES:
             return
-        self._open_jewellery_iface(session, GOLD_IFACE,
-                                   CS2_CRAFTING_INIT)
-
-    def _on_silver_bar(self, session=None, info=None, **_):
-        """loc_u: silver bar on a furnace."""
-        loc_id = info.get("id") if info else None
-        if loc_id not in FURNACES:
-            return
-        self._open_jewellery_iface(session, SILVER_IFACE,
-                                   CS2_SILVER_CRAFTING_INIT)
-
-    def _open_jewellery_iface(self, session, iface_id, cs2_init):
-        """Open a jewellery interface (446 gold or 6 silver)."""
-        from api.player_output.ui_api import if_open_main
-
-        if_open_main(session, iface_id)
-        run_client_script(session, cs2_init)
-
-        # Ensure quantity varp is at least 1
-        cur = session.varps.get_varp(JEWELLERY_VARP)
-        if cur < 1:
-            session.varps.set_varp(JEWELLERY_VARP, 1)
-            _flush_varps(session)
-
-        session.pending_craft_jewellery = iface_id
+        if_open_main(session, interface)
+        run_client_script(session, init_script)
+        init_make_quantity(session)
 
     def _close_jewellery_iface(self, session):
-        """Close whichever jewellery interface is open."""
-        from api.player_output.ui_api import _close_sub, MAINMODAL
-        _close_sub(session, MAINMODAL[0], MAINMODAL[1],
-                   "jewellery_close")
+        if_close_sub(session, MAINMODAL)
         run_client_script(session, CS2_CRAFTING_CLOSE)
-        session.pending_craft_jewellery = None
 
-    def _make_jewellery_click_handler(self, jd):
-        """Create a closure that captures the JewelleryDef for a
-        specific component button. Called once per item at registration
-        time."""
-        def handler(session=None, op=None, sub=None, **_):
-            self._on_jewellery_item(session, jd)
-        return handler
-
-    def _on_jewellery_item(self, session, jd):
-        """Handle a jewellery item button click."""
+    def _make_jewellery(self, session, recipe: JewelleryDef):
         level = session.stats[STAT_CRAFTING][0]
-        if level < jd.level:
+        if level < recipe.level:
             self._close_jewellery_iface(session)
-            mes(session, f"You need at least level {jd.level} "
+            mes(session, f"You need at least level {recipe.level} "
                 f"Crafting to make that.")
             return
 
         inv = _get_inv(session)
 
-        # Mould check — moulds are NOT consumed, just required
-        if not inv_has(inv, jd.mould_id):
-            mould_name = self._obj_name(jd.mould_id).lower()
+        if not inv_has(inv, recipe.mould_id):
+            mould_name = self._obj_name(recipe.mould_id).lower()
             mes(session, f"You need a {mould_name} to make that.")
             return
 
-        for mat_id, mat_qty in jd.materials:
+        for mat_id, mat_qty in recipe.materials:
             if not inv_has(inv, mat_id, mat_qty):
                 mes(session, "You don't have the items needed to "
                     "make this.")
                 return
 
-        # Get quantity from varp
-        qty = session.varps.get_varp(JEWELLERY_VARP)
-        if qty < 1:
-            qty = 1
-        qty = min(qty, 28)
-
         self._close_jewellery_iface(session)
-        self._start_jewellery(session, jd, qty)
+        production_task.start(
+            session, "crafting_task", count=make_quantity(session),
+            step=lambda player: self._jewellery_step(player, recipe),
+            anim=JEWELLERY_ANIM, cycle=3,
+            guard=lambda player: all(inv_has(_get_inv(player), item, amount)
+                                     for item, amount in recipe.materials),
+        )
 
-    def _make_jewellery_qty_handler(self, qty_value, iface_id):
-        """Create a closure for a quantity button (make 1/5/10/all)."""
-        def handler(session=None, **_):
-            session.varps.set_varp(JEWELLERY_VARP, qty_value)
-            _flush_varps(session)
-        return handler
-
-    def _make_jewellery_makex_handler(self):
-        """Create a closure for the Make-X button on gold/silver
-        jewellery interfaces.  Opens the count dialog; on resume sets
-        JEWELLERY_VARP so the next item-click uses the entered qty."""
-        def handler(session=None, **_):
-            def _resume(count, _s=session):
-                _s.varps.set_varp(JEWELLERY_VARP,
-                                  max(1, min(28, int(count))))
-                _flush_varps(_s)
-            count_dialog(session,
-                         "How many would you like to make?", _resume)
-        return handler
-
-    def _start_jewellery(self, session, jd, count):
-        """Start the jewellery crafting loop."""
-
-        production_task.start(session, "crafting_task",
-            count=count,
-            step=lambda s, d=jd: self._jewellery_step(s, d),
-            anim=JEWELLERY_ANIM,
-            cycle=3,
-            guard=lambda s, d=jd: all(
-                inv_has(_get_inv(s), m, q)
-                for m, q in d.materials))
-
-    def _jewellery_step(self, session, jd):
-        """One jewellery craft. Return False to end the run."""
+    def _jewellery_step(self, session, recipe):
         inv = _get_inv(session)
-        if not inv_has(inv, jd.mould_id):
+        if not inv_has(inv, recipe.mould_id):
             return False
-        if session.stats[STAT_CRAFTING][0] < jd.level:
+        if session.stats[STAT_CRAFTING][0] < recipe.level:
             return False
-        if not inv_exchange(session, self.server, jd.materials, [(jd.product, jd.product_qty)]):
+        if not inv_exchange(session, self.server, recipe.materials, [(recipe.product, recipe.product_qty)]):
             return False
-        stat_advance(session, STAT_CRAFTING, jd.xp)
+        stat_advance(session, STAT_CRAFTING, recipe.xp)
         return True
-
-    # ════════════════════════════════════════════════════════════
-    # TANNING
-    # ════════════════════════════════════════════════════════════
 
     def _on_tanner_npc(self, session=None, info=None, **_):
         """NPC op on a tanner — open the tanning interface."""
-        from api.player_output.ui_api import if_open_main
         from api.player_output.output import _send
 
         if_open_main(session, TANNING_IFACE)
 
-        # Populate the interface: set item, name, and cost for each
-        # leather type. Components: 100+i = item, 108+i = name,
-        # 116+i = cost text.
-        for i, tl in enumerate(TAN_LEATHERS):
-            hide_name = self._obj_name(tl.product)
-            # IF_SETOBJECT (component 324:100+i, item=tl.hide, zoom=250)
-            _send(session, *interface_output.set_object(TANNING_IFACE, 100 + i,
-                                      tl.hide, 250),
-                  f"tan_item_{i}")
-            # IF_SETTEXT for name and cost
-            _send(session, *interface_output.set_text(TANNING_IFACE, 108 + i,
-                                    hide_name),
-                  f"tan_name_{i}")
-            _send(session, *interface_output.set_text(TANNING_IFACE, 116 + i,
-                                    f"{tl.cost} coins"),
-                  f"tan_cost_{i}")
+        for index, leather in enumerate(TAN_LEATHERS):
+            _send(session, *interface_output.set_object(TANNING_IFACE, 100 + index, leather.hide, 250),
+                  f"tan_item_{index}")
+            _send(session, *interface_output.set_text(TANNING_IFACE, 108 + index, self._obj_name(leather.product)),
+                  f"tan_name_{index}")
+            _send(session, *interface_output.set_text(TANNING_IFACE, 116 + index, f"{leather.cost} coins"),
+                  f"tan_cost_{index}")
 
-    def _make_tan_handler(self, ordinal, qty):
-        """Create a closure for a tanning button click.
-        qty=-1 means make-X (opens count dialog)."""
-        if qty == -1:
-            def handler(session=None, **_):
-                def _resume(count, _s=session, _o=ordinal):
-                    self._tan_leather(_s, _o,
-                                      max(1, min(28, int(count))))
-                count_dialog(session,
-                             "How many would you like to tan?",
-                             _resume)
-            return handler
-        def handler(session=None, **_):
-            self._tan_leather(session, ordinal, qty)
-        return handler
+    def _prompt_tanning(self, session, leather):
+        production_count_dialog(session, "How many would you like to tan?",
+                                partial(self._tan_leather, session, leather))
 
-    def _tan_leather(self, session, ordinal, count):
-        """Tan `count` hides of the given type. Instant batch."""
-        if ordinal < 0 or ordinal >= len(TAN_LEATHERS):
-            return
-        tl = TAN_LEATHERS[ordinal]
-
+    def _tan_leather(self, session, leather: TanLeatherDef, count):
         inv = _get_inv(session)
-        # Close the interface
-        from api.player_output.ui_api import _close_sub, MAINMODAL
-        _close_sub(session, MAINMODAL[0], MAINMODAL[1], "tan_close")
-
-        hides = inv_count(inv, tl.hide)
+        if_close_sub(session, MAINMODAL)
+        hides = inv_count(inv, leather.hide)
         if hides == 0:
             mes(session, "You don't have any hides to tan.")
             return
 
         coins = inv_count(inv, COINS_ID)
-        affordable = coins // tl.cost if tl.cost > 0 else count
+        affordable = coins // leather.cost if leather.cost > 0 else count
         actual = min(count, hides, affordable)
         if actual <= 0:
             mes(session, "You don't have enough coins.")
             return
 
-        costs = [(tl.hide, actual)]
-        if tl.cost:
-            costs.append((COINS_ID, actual * tl.cost))
-        inv_exchange(session, self.server, costs, [(tl.product, actual)])
+        costs = [(leather.hide, actual)]
+        if leather.cost:
+            costs.append((COINS_ID, actual * leather.cost))
+        inv_exchange(session, self.server, costs, [(leather.product, actual)])
 
     @staticmethod
     def _on_guild_door(session, _info, operate):

@@ -10,7 +10,7 @@ from api.instances.instance_region import (
     get_region_manager, in_instance_area, rotate_zone_local,
 )
 from api.player_output.ui_api import (
-    mes, if_open_side, _note_open_modal, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
+    mes, if_open_side, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
     close_modals, if_close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
 )
 from api.player_output.output import _synth_sound, _play_player_anim
@@ -559,7 +559,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if op != 1 or sub != -1 or not session.ui.contains_overlay(refs.interfaces.settings_side):
             return
         if_open_side(session, IF_HOUSE_OPTIONS)
-        _note_open_modal(session, IF_HOUSE_OPTIONS)
         house = getattr(session, "poh_house", None)
         if_set_text(session, COMPONENT_ROOM_COUNT, f"Number of rooms: {len(house.rooms) if house else 0}")
         if house is not None:

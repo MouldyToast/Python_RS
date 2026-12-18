@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with button validation for production interfaces.**
+**Improve the shared gameplay API and engine first. Start with dynamic item catalogue buttons and deferred setup.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,35 +23,35 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Production interface buttons and Make-X
+## Active batch · Dynamic item catalogues and Take-X
 
-**First change** · Extend [the recipe tests](tests/test_recipe_exchanges.py)
-with a closed gold jewellery interface. Register Crafting, use a gold bar
-on a furnace, send CLOSE_MODAL, then IF_BUTTONX op 1 on 446:61 (Make 5).
-With a fresh player, pending_craft_jewellery is cleared but varp 2224
-changes from 1 to 5. The quantity handler receives the interface ID and
-ignores it. Test product selection and Make-X after closure as well.
+**First change** · Reproduce a closed [Tournament Supplies](content/interfaces/tournament_supplies/tournament_supplies.py)
+grid in a BankTestCase. Register TournamentSuppliesScript, give the fresh
+server a one-entry _tournament_supplies_items list containing 385, call
+open_supplies, send CLOSE_MODAL and advance two player ticks. IF_BUTTONX
+on 100:4, op 4, sub 0 still opens a prompt. RESUME_P_COUNTDIALOG with 2
+gave the player two sharks with no modal open. The deferred configure
+pass also runs unconditionally. Test both before fixing the shared path.
 
-1. Trace [Crafting](content/skills/crafting/crafting.py) interfaces 446
-   and 6 and [Smithing](content/skills/smithing/smithing.py) interface 312
-   through [input](engine/process/player_input_process.py), if_open_main,
-   [InterfaceState](api/player_output/interfaces.py) and close. Compare
-   the pin's button dispatch, UI ownership and ProtectedAccess.countDialog.
-   Check which main-modal opens actually populate the tracking state
-   before relying on it. Preserve valid overlays and inventory actions.
-2. Consolidate repeated quantity selection and validation in the existing
-   owners. Use the active interface to validate each button and any later
-   numeric reply. Keep material, tool and level checks in the skill.
-   Exercise valid quantities, close, replacement, logout, repeated clicks
-   and delayed RESUME_P_COUNTDIALOG through packets. A stale action must
-   leave the current interface, quantity, inventory, XP and tasks unchanged.
-3. Check tanning (324) and other shared numeric prompts for the same
-   problem. Review direct pending_count_input writers in bank slot locks
-   and Sailing task boards against count_dialog and confirm_overlay.
-   Keep the separate interface 270 pause-button path covered by recipe tests.
-   Review the resulting calls in the jewellery and anvil scripts. A reader
-   should be able to identify the product, quantity and action from the
-   names at the call site without tracing tuple positions or abbreviations.
+1. Compare [Item Picker](content/interfaces/item_picker.py) and Supplies
+   with the pin's If3ButtonHandler, InterfaceEvents, OmnishopScript and
+   ProtectedAccess.countDialog. Trace the revision-243 component grants,
+   actual dynamic sub indices, operations and client item IDs. Check
+   deferred setup, replacement and close in both scripts.
+2. Extend the existing [button registration](api/script/script_dsl.py)
+   and [UI operations](api/player_output/ui_api.py) where shared behaviour
+   belongs. on_main_button currently handles static op 1 at sub -1.
+   Dynamic grids need valid operations and live slots. Keep regular
+   inventory and overlay actions independent. Migrate catalogue, Apply,
+   preview, Examine, fixed amounts and X together. Verify through packets
+   and ticks that closed, replaced, invalid and premature clicks cannot
+   configure a new window, change a loadout, give items or displace a
+   current prompt. Check normal selection, duplicate replies and logout.
+3. Review paired storage windows next. Check the leprechaun, deposit box
+   and bank grid registrations against Sailing cargo's host and slot
+   validation. Distinguish a stale button opening a new prompt from a
+   reply to a cancelled prompt. The count packet carries only an integer.
+   Preserve interface 270 pause replies and static production buttons.
 
 **Set interface follow-up** · CS2 8023 also recognises a full set of noted
 components for Pack. Python currently packs the listed unnoted components.

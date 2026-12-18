@@ -1,16 +1,3 @@
-"""Shared deposit-lock interface 906 for bankmain and the deposit box.
-
-The editor mirrors the client's slot and setting writes to bank_locked_slots
-(varp 4611). The API's bulk-deposit lock check remains in bank_transactions;
-nothing here changes transfer rules. Both hosts share this editor, but open it
-over their own popup anchors.
-
-Ownership reference: TSPS main 7b4e860766b7f15a7c11542d6cd4631ba12e13fd,
-server/plugins/interface/banksettings/DepositLocks.BankSettings.js.
-Keep Python_RS's existing count-dialog lifecycle and open/init/grant order;
-do not substitute TSPS's separate attribute storage or editor tracking.
-"""
-
 import logging
 
 from api.bank.bank_transactions import (
@@ -18,7 +5,7 @@ from api.bank.bank_transactions import (
 )
 from api.config import refs
 from api.player_output.interfaces import pack_combined
-from api.player_output.ui_api import if_close_sub, if_open_overlay, if_set_events, run_client_script
+from api.player_output.ui_api import if_close_sub, if_open_overlay, if_set_events, run_client_script, set_count_input
 from api.script.script_dsl import on_if_button_id
 from .bank_controls import _ops
 
@@ -52,31 +39,10 @@ VARBIT_LOCKS_SHOWOP = refs.varbits.bank_side_slot_showop      # bank_side_slot_s
 
 
 def _open_lock_panel(session, target):
-    """Open bank_side_locks (906) over `target`.  No rsmod equivalent.
+    def close_panel(count):
+        if_close_sub(session, target, "bank_side_locks")
 
-    Same choreography as ui_api.confirm_overlay, because it is the
-    same client helper — popupoverlay's [clientscript,script4212] and
-    [clientscript,bank_side_locks_init] both call ~script4206(clamp,
-    fader, window, 0, $component).  Overlay sub on the popup
-    component, then the init CS2 with that component packed as its one
-    argument; ~script612 wires if_setonsubchange and
-    if_setondialogabort on it, which is what dismisses the panel when
-    the bank closes underneath it.
-
-    Both close paths end in resume_countdialog — Done via
-    [proc,script614]:9, click-outside via [clientscript,script4207]:19
-    — so the reply lands on RESUME_P_COUNTDIALOG like a confirm
-    overlay's cancel.  The int is always 0 here, so there is no answer
-    to read.
-
-    This borrows session.pending_count_input, so opening the panel
-    discards a pending Withdraw-X exactly as a second count dialog
-    would.  Same trade ui_api.confirm_overlay documents.
-    """
-    def _resume(_count, _s=session, _t=target):
-        if_close_sub(_s, _t, "bank_side_locks")
-
-    session.pending_count_input = _resume
+    set_count_input(session, close_panel)
     if_open_overlay(session, IFACE_BANK_SIDE_LOCKS, target)
     run_client_script(session, CS2_BANK_SIDE_LOCKS_INIT,
                       pack_combined(*target))

@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, Mock, patch
 from api.instances import instance_region
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
-from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.multiloc_builder import build_multiloc_table
 from api.script import script_dsl
 from api.stats.stats import STAT_CRAFTING, init_stats
@@ -36,7 +35,7 @@ from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf, PacketReader
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
-from tests.fixtures import MapTestCase
+from tests.fixtures import MapTestCase, loaded_dumps
 
 
 METAL_GATE = (Loc(1727, 2816, 3182, 0, 0, 0), Loc(1728, 2816, 3183, 0, 0, 0))
@@ -73,7 +72,7 @@ class DoorAndGateTests(MapTestCase):
             }
         self.dispatcher.loc_world = self.world
         self.server = SimpleNamespace(loc_world=self.world, entity_defs=self.defs,
-                                      dumps_loader=DumpsLoader(self.defs.path),
+                                      dumps_loader=loaded_dumps(),
                                       map_loader=self.map_loader, combat_system=Mock(),
                                       persistence_registry=Mock(), _players={})
 

@@ -10,6 +10,7 @@ from api.player_output.output import _flush_varps, _send as _send_now
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
+    "count_dialog", "set_count_input", "confirm_overlay",
     "mes", "run_client_script", "start_buff_timers",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
@@ -128,7 +129,15 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
-    if (dest_if, dest_child) == components.chatbox_chatmodal:
+    target = (dest_if, dest_child)
+    if target == MAINMODAL:
+        session.pending_count_input = None
+        session.open_modal_ifaces = []
+    elif target == SIDEMODAL:
+        mounted = getattr(session, "open_modal_ifaces", ())
+        if len(mounted) == 2:
+            session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
+    if target == components.chatbox_chatmodal:
         clear_chat_dialog(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
@@ -141,14 +150,19 @@ def _set_text(session, comp, text):
 
 
 def close_modals(session, bus=None):
-    """Close tracked floating modals and both ordinary modal slots — the CLOSE_MODAL client packet (opcode
-    95), sent by the standard steelborder X button (`if_close`) and the
-    Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
+    closed = getattr(session, "open_modal_ifaces", ()) or ()
     if_close_floating_modal(session, bus)
-    _close_sub(session, *components.toplevel_osrs_stretch_mainmodal,
-               "mainmodal")
-    _close_sub(session, *components.toplevel_osrs_stretch_sidemodal,
-               "sidemodal")
+    _close_sub(session, *MAINMODAL, "mainmodal")
+    _close_sub(session, *SIDEMODAL, "sidemodal")
+
+    if bus is not None:
+        for interface in closed:
+            if interface is None:
+                continue
+            try:
+                bus.publish("if_close", interface, session=session)
+            except Exception:
+                logger.exception("if_close handler failed for interface %s", interface)
 
 
 def mes(session, text):
@@ -171,57 +185,24 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
 
 def if_open_main_side_pair(session, main_if, side_if,
                            colour=-1, transparency=-1):
-    """CS2 917 background + main-modal + side-modal (both Modal subs).
-    OpenRune: Player.ifOpenMainSidePair(main, side, colour,
-    transparency, eventBus)."""
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
-    _open_sub(session, main_if, MAINMODAL[0], MAINMODAL[1], SUB_MODAL,
-              f"{main_if}→mainmodal")
-    _open_sub(session, side_if, SIDEMODAL[0], SIDEMODAL[1], SUB_MODAL,
-              f"{side_if}→sidemodal")
-    _note_open_modal(session, main_if, side_if)
-
-
-def _note_open_modal(session, *interface_ids):
-    """Remember which interfaces occupy the modal slots.
-
-    CLOSE_MODAL carries no interface id, so without this the server
-    cannot tell what it just closed and script_dsl.on_if_close has
-    nothing to fire on.  Overlays are deliberately not tracked — only
-    what close_modals actually closes.
-    """
-    session.open_modal_ifaces = [i for i in interface_ids if i]
+    if_open_main(session, main_if)
+    _open_sub(session, side_if, *SIDEMODAL, SUB_MODAL, f"{side_if}→sidemodal")
+    session.open_modal_ifaces.append(side_if)
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
                        defer_background=False):
-    """CS2 2524 open + main-modal sub.
-    OpenRune: Player.ifOpenMainModal(interf, eventBus, colour,
-    transparency) = topLevelMainModalOpen + ifOpenMain.
-
-    defer_background skips CS2 2524, leaving the modal dim undrawn. For a
-    host whose own onload draws content the caller is about to replace:
-    open the sub with the interface root hidden, dress it a tick later,
-    then send CS2 2524 and unhide together so the dim and the finished
-    window appear on the same frame. Without it the dim lands a tick early,
-    over an empty screen.
-
-    The caller owns the deferred CS2 2524 in that case —
-    CS2_MAINMODAL_OPEN (this module). The modal slot is registered here
-    either way, so close_modals and on_if_close keep working.
-    """
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     if_open_main(session, interface_id)
-    _note_open_modal(session, interface_id)
 
 
 def if_open_main(session, interface_id):
-    """Main-modal sub only (no CS2).
-    OpenRune: Player.ifOpenMain(interf, eventBus)."""
-    _open_sub(session, interface_id, MAINMODAL[0], MAINMODAL[1],
-              SUB_MODAL, f"{interface_id}→mainmodal")
+    session.pending_count_input = None
+    session.open_modal_ifaces = [interface_id]
+    _open_sub(session, interface_id, *MAINMODAL, SUB_MODAL, f"{interface_id}→mainmodal")
 
 
 def if_open_floating_modal(session, interface_id):
@@ -244,10 +225,9 @@ def if_close_floating_modal(session, bus=None):
 
 
 def if_open_side(session, interface_id):
-    """Side-modal Modal sub.
-    OpenRune: Player.ifOpenSide(interf, eventBus)."""
-    _open_sub(session, interface_id, SIDEMODAL[0], SIDEMODAL[1],
-              SUB_MODAL, f"{interface_id}→sidemodal")
+    session.pending_count_input = None
+    session.open_modal_ifaces = [None, interface_id]
+    _open_sub(session, interface_id, *SIDEMODAL, SUB_MODAL, f"{interface_id}→sidemodal")
 
 
 def if_open_overlay(session, interface_id, target=None):
@@ -276,47 +256,26 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-def count_dialog(session, title, callback):
+def set_count_input(session, callback):
     clear_chat_dialog(session)
     session.pending_count_input = callback
+
+
+def count_dialog(session, title, callback):
+    set_count_input(session, callback)
     _runclientscript(session, 108, title)
 
 
-# [rsmod ProtectedAccess.confirmOverlay -> ifConfirmOverlay]
-# interfaces.popupoverlay; symbols/interface.sym gives 289.
 POPUPOVERLAY = 289
-# ClientScripts.kt:244-251 —
-#   runClientScript(4212, "$title|$text|$cancel|$confirm", target.packed)
-# Rev-239 [clientscript,script4212] takes (string, component), which
-# confirms the argument order and the single pipe-joined string.
 CS2_CONFIRM_OVERLAY = 4212
 
 
-def confirm_overlay(session, target, title, text, cancel, confirm,
-                    callback):
-    """Popup confirmation over a (iface, child) target.
+def confirm_overlay(session, target, title, text, cancel, confirm, callback):
+    def resume(count):
+        if_close_sub(session, target, "confirm_overlay")
+        callback(count != 0)
 
-    The reply arrives on RESUME_P_COUNTDIALOG — the same packet
-    count_dialog uses.  rsmod pauses on ResumePCountDialogInput and
-    reads `input.count != 0` as the answer (ProtectedAccess.kt:2818).
-    So this borrows session.pending_count_input; opening a confirm
-    while a count dialog is pending replaces it, exactly as a second
-    count dialog would.
-
-    rsmod closes the overlay after capturing the answer and before
-    the caller acts on it (ifConfirmOverlayClose, ProtectedAccess.kt:
-    2820) — same order here.
-
-    callback(True) on confirm, callback(False) on cancel.
-    """
-    from api.player_output.interfaces import pack_combined
-
-    def _resume(count, _s=session, _t=target, _cb=callback):
-        if_close_sub(_s, _t, "confirm_overlay")
-        _cb(count != 0)
-
-    clear_chat_dialog(session)
-    session.pending_count_input = _resume
+    set_count_input(session, resume)
     if_open_overlay(session, POPUPOVERLAY, target)
     run_client_script(session, CS2_CONFIRM_OVERLAY,
                       f"{title}|{text}|{cancel}|{confirm}",
@@ -351,7 +310,6 @@ def clear_chat_dialog(session):
 
 
 _PENDING_DIALOG_ATTRS = (
-    "pending_craft_jewellery",
     # combat equipment (destroy dialog)
     "pending_destroy",
     # construction build menu
@@ -372,15 +330,6 @@ def has_modal(session):
 def if_close_modals(session, bus=None):
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
     close_modals(session, bus)
-    if bus is not None:
-        for iface in list(getattr(session, "open_modal_ifaces", ()) or ()):
-            try:
-                bus.publish("if_close", iface, session=session)
-            except Exception:
-                logger.exception(
-                    f"[{getattr(session, 'username', '?')}] "
-                    f"if_close handler failed for interface {iface}")
-    session.open_modal_ifaces = []
 
 
 def if_close(session, bus=None, *, from_overlay=False):

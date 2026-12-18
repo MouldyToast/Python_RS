@@ -615,15 +615,12 @@ def cmd_god(session, server, args):
 @command("if", usage="<interface id>", aliases=("openif", "interface"),
          help="Open an interface as a main modal")
 def cmd_if(session, server, args):
-    from api.player_output.ui_api import _open_sub, _runclientscript, \
-        SUB_MODAL, CS2_MAINMODAL_OPEN
-    from api.config.refs import components
+    from api.player_output.ui_api import if_open_main_modal
+
     if not args:
         raise CommandError("Which interface?")
     iface = _int(args[0], "interface id")
-    _runclientscript(session, CS2_MAINMODAL_OPEN, -1, -1)
-    _open_sub(session, iface, *components.toplevel_osrs_stretch_mainmodal,
-              SUB_MODAL, f"::if {iface}")
+    if_open_main_modal(session, iface)
     _msg(session, f"Opened interface {iface} in mainmodal.")
 
 

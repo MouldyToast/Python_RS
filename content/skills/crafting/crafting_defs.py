@@ -54,13 +54,9 @@ __all__ = [
     "STUDS_ID", "IMCANDO_HAMMER_ID", "HAMMER_ID",
 
     "GOLD_JEWELLERY", "SILVER_JEWELLERY", "JewelleryDef",
-    "JEWELLERY_ANIM", "JEWELLERY_VARP",
+    "JEWELLERY_ANIM",
     "GOLD_IFACE", "SILVER_IFACE",
     "CS2_CRAFTING_INIT", "CS2_SILVER_CRAFTING_INIT", "CS2_CRAFTING_CLOSE",
-    "GOLD_BTN_MAKE1", "GOLD_BTN_MAKE5", "GOLD_BTN_MAKE10",
-    "GOLD_BTN_MAKEX", "GOLD_BTN_MAKEALL",
-    "SILVER_BTN_MAKE1", "SILVER_BTN_MAKE5", "SILVER_BTN_MAKE10",
-    "SILVER_BTN_MAKEX", "SILVER_BTN_MAKEALL",
     "GOLD_BAR_ID", "SILVER_BAR_ID",
 
     "TAN_LEATHERS", "TanLeatherDef", "TANNING_IFACE",
@@ -727,27 +723,11 @@ SEAWEED_ID = 401
 # From OpenRune CraftingDefinitions.JewelleryData enum.
 
 JEWELLERY_ANIM = 3243
-JEWELLERY_VARP = refs.varps.makexcrafting     # makexcrafting
 GOLD_IFACE     = refs.interfaces.crafting_gold      # crafting_gold
 SILVER_IFACE   = refs.interfaces.silver_crafting        # silver_crafting
 CS2_CRAFTING_INIT       = refs.client_scripts.crafting_init   # sets %crafting_listening = 1
 CS2_SILVER_CRAFTING_INIT = refs.client_scripts.silver_crafting_init  # sets %crafting_listening = 1
 CS2_CRAFTING_CLOSE      = refs.client_scripts.crafting_close   # clears %crafting_listening = 0
-
-# Gold interface quantity buttons (446:child)
-GOLD_BTN_MAKE1  = refs.components.crafting_gold_make_1.child
-GOLD_BTN_MAKE5  = refs.components.crafting_gold_make_5.child
-GOLD_BTN_MAKE10 = refs.components.crafting_gold_make_10.child
-GOLD_BTN_MAKEX  = refs.components.crafting_gold_make_x.child
-GOLD_BTN_MAKEALL = refs.components.crafting_gold_make_all.child
-
-# Silver interface quantity buttons (6:child)
-SILVER_BTN_MAKE1  = refs.components.silver_crafting_make_1.child
-SILVER_BTN_MAKE5  = refs.components.silver_crafting_make_5.child
-SILVER_BTN_MAKE10 = refs.components.silver_crafting_make_10.child
-SILVER_BTN_MAKEX  = refs.components.silver_crafting_make_x.child
-SILVER_BTN_MAKEALL = refs.components.silver_crafting_make_all.child
-
 
 @dataclass(frozen=True)
 class JewelleryDef:

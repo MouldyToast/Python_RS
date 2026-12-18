@@ -1,8 +1,9 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
-from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces
+from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
 from engine.game.player_queue import is_delayed
@@ -40,6 +41,41 @@ class _SkillMenu:
     on_select: Callable
 
 
+def _bounded_quantity(amount):
+    return max(1, min(28, amount))
+
+
+def make_quantity(session):
+    return _bounded_quantity(session.varps.get_varp(varps.makexcrafting))
+
+
+def init_make_quantity(session):
+    session.varps.set_varp(varps.makexcrafting, make_quantity(session))
+    _flush_varps(session)
+
+
+def production_count_dialog(session, title, on_select):
+    from api.player_output.ui_api import count_dialog
+
+    count_dialog(session, title, lambda amount: on_select(_bounded_quantity(amount)))
+
+
+def bind_make_quantity(bus, interface_name):
+    from api.script.script_dsl import on_main_button, resolve_sym
+
+    def select(session, quantity):
+        session.varps.set_varp(varps.makexcrafting, quantity)
+
+    def prompt(session):
+        production_count_dialog(session, "How many would you like to make?", partial(select, session))
+
+    for button, quantity in (("make_1", 1), ("make_5", 5), ("make_10", 10), ("make_all", 28)):
+        component = resolve_sym("component_tuple", f"{interface_name}:{button}")
+        on_main_button(bus, *component, partial(select, quantity=quantity))
+    make_x = resolve_sym("component_tuple", f"{interface_name}:make_x")
+    on_main_button(bus, *make_x, prompt)
+
+
 def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
     """Call on_select(player, recipe, quantity) once for a displayed option."""
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
@@ -50,7 +86,7 @@ def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
     item_ids = [option.item_id for option in options]
     item_ids.extend([-1] * (len(SKILLMULTI_ITEMS) - len(options)))
     labels = "|".join([title] + [option.label for option in options])
-    max_quantity = min(28, max(1, max_quantity))
+    max_quantity = _bounded_quantity(max_quantity)
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
     _flush_varps(session)
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)

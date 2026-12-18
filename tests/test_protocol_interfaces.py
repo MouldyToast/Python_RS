@@ -313,6 +313,25 @@ assert.deepEqual(decoded, [
         ])
         self.assertFalse(welcome_screen.play(session, welcome_screen.PLAY, 1, -1))
 
+    def test_side_close_keeps_the_main_window_and_its_count_prompt(self):
+        session = self.session
+        ui_api.if_open_main(session, 446)
+        ui_api.count_dialog(session, "How many?", Mock())
+        prompt = session.pending_count_input
+        ui_api.if_close_sub(session, ui_api.SIDEMODAL)
+        self.assertEqual(session.open_modal_ifaces, [446])
+        self.assertIs(session.pending_count_input, prompt)
+        ui_api.if_open_main_side_pair(session, 12, 15)
+        self.assertIsNone(session.pending_count_input)
+        ui_api.if_close_sub(session, ui_api.SIDEMODAL)
+        self.assertEqual(session.open_modal_ifaces, [12])
+        ui_api.close_modals(session)
+        ui_api.if_open_side(session, 69)
+        bus = Mock()
+        ui_api.if_close_modals(session, bus)
+        bus.publish.assert_called_once_with("if_close", 69, session=session)
+        self.assertEqual(session.open_modal_ifaces, [])
+
     def test_modal_tracking_and_close_order(self):
         session = self.session
         bus = Mock()
