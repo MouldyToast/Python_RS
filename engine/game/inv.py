@@ -455,13 +455,8 @@ def inv_send(session, inv, force_full=False, other=False):
     inv.clear_modified()
 
 
-def inv_send_stop(session, inv):
-    """Tell the client to stop listening to a container and drop its
-    cached copy.  [rsmod Player.stopInvTransmit]
-
-    Forget the previous transmit so the next inv_send sends a full
-    snapshot even if only one slot changed.
-    """
+def inv_send_stop(session, inv, *, notify=True):
     from api.player_output.output import _send_inv_stop
     _transmitted(session).discard(inv.inv_id)
-    _send_inv_stop(session, inv.inv_id)
+    if notify:
+        _send_inv_stop(session, inv.inv_id)

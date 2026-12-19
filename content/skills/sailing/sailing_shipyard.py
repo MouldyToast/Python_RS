@@ -16,7 +16,7 @@ from api.player_output.ui_api import (
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.movement import telejump
-from engine.game.inv import get_inv, inv_send, inv_send_stop, inv_count, inv_remove, INV_INVENTORY
+from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
@@ -1291,14 +1291,7 @@ def _num_word(n):
 def _open_supply_shop(session, server, **_):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    display = stock.display()
-
-    def stop_display(player):
-        if player.logged_in:
-            inv_send_stop(player, display)
-
-    if_open_main_side_pair(session, *SUPPLY_SHOP, data=display, on_close=stop_display)
-    inv_send(session, display, force_full=True)
+    if_open_main_side_pair(session, *SUPPLY_SHOP, inventory=stock.display())
     inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
     _set_varbit(session, VB_SHOP_QUANTITY, 0)
     _flush_varps(session)

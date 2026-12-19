@@ -1,8 +1,10 @@
 from collections import deque
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import asyncio
+import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
@@ -25,7 +27,7 @@ from api.instances.instance_region import InstanceRegionManager
 from api.npc.npc_info import NpcInfoState
 from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
-from api.player_output.ui_api import SIDEMODAL, if_close_sub, translate_target
+from api.player_output.ui_api import MAINMODAL, SIDEMODAL, if_close_sub, if_open_main_modal, translate_target
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
     STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
@@ -56,7 +58,7 @@ from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_add,
 from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -64,12 +66,13 @@ from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
-from net.browser_server import _UI_PACKET_TYPES, browser_player_position, visible_ground_items
+from net.browser_server import _UI_PACKET_TYPES, browser_player_position, relay_input, visible_ground_items
 from net.browser_widget_actions import BrowserWidgetActions
 from net.player_registry import PlayerRegistry
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt, ServerProt
-from net.protocol import encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
 from tests.fixtures import item_definitions
 
 
@@ -2313,9 +2316,72 @@ class FoodTests(unittest.TestCase):
     def claim(self):
         self.server.bus.publish("loc_op1", 46078, session=self.player, info={"id": 46078})
 
-    def retrieval_click(self, component=6, op=1, slot=-1):
-        packet = client_encoders.if_buttonx(602 << 16 | component, op, slot)
+    def retrieval_click(self, component=6, op=1, slot=-1, obj=-1):
+        packet = client_encoders.if_buttonx(602 << 16 | component, op, slot, obj)
         return self.send_inputs(self.player, packet)
+
+    def test_retrieval_requires_granted_live_item_after_delay(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        for reason in ("item", "delay", "grant", "missing"):
+            with self.subTest(reason=reason):
+                chest[0] = (385, 1)
+                self.inv[0] = None
+                self.claim()
+                if reason == "delay":
+                    delay(self.player, 2)
+                if reason == "grant":
+                    self.player.ui.clear_events(602)
+                obj = {"item": 379, "missing": -1}.get(reason, 385)
+                self.retrieval_click(3, 2, 0, obj)
+                self.assertEqual(chest[0], (385, 1))
+                self.assertIsNone(self.inv[0])
+                if reason == "delay":
+                    process_queues(self.player)
+                    self.retrieval_click(3, 2, 0, 385)
+                    self.assertIsNone(self.inv[0])
+                    process_queues(self.player)
+                if reason == "grant":
+                    self.claim()
+                self.retrieval_click(3, 2, 0, 385)
+                self.assertEqual(self.inv[0], (385, 1))
+                self.assertTrue(chest.is_empty())
+
+    def test_retrieval_display_stops_on_every_exit_and_reopens_in_order(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        chest[0] = (995, 100_000)
+        self.player.toa_retrieval_locked = True
+        for action in ("reopen", "replace", "walk", "main", "close", "logout"):
+            with self.subTest(action=action):
+                self.claim()
+                self.player.packet_writer.reset_mock()
+                if action == "reopen":
+                    self.claim()
+                elif action == "replace":
+                    if_open_main_modal(self.player, 212)
+                elif action == "walk":
+                    self.send_inputs(self.player, encode_game_click(MoveGameClick(3223, 3218, 0)))
+                elif action == "main":
+                    if_close_sub(self.player, MAINMODAL)
+                elif action == "close":
+                    self.send_inputs(self.player, (ClientProt.CLOSE_MODAL, b""))
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.server.bus).queue_logout(self.player)
+                packets = [call.args[0] for call in self.player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(525 in self.player.inv_transmitted, action == "reopen")
+                self.assertEqual(packets.count(ServerProt.UPDATE_INV_STOPTRANSMIT), int(action != "logout"))
+                if action == "reopen":
+                    self.assertLess(packets.index(ServerProt.UPDATE_INV_STOPTRANSMIT),
+                                    packets.index(ServerProt.UPDATE_INV_FULL))
+                    self.assertLess(packets.index(ServerProt.UPDATE_INV_FULL), packets.index(ServerProt.IF_OPENSUB))
+                else:
+                    self.assertNotIn(602, self.player.ui.events)
+                    self.assertIsNone(self.player.main_modal_data)
+                self.assertEqual(chest[0], (995, 100_000))
+                self.assertTrue(self.player.toa_retrieval_locked)
 
     def test_retrieval_survives_logout_and_collects_only_what_fits(self):
         self.enter_toa()
@@ -2337,7 +2403,7 @@ class FoodTests(unittest.TestCase):
         self.reload_retrieval()
         self.inv[2] = None
         self.claim()
-        self.retrieval_click(3, 2, 0)
+        self.retrieval_click(3, 2, 0, 385)
         self.assertEqual(self.inv[2], (385, 1))
         self.assertTrue(self.player.invs[525].is_empty())
         self.assertNotIn(525, self.player.inv_transmitted)
@@ -2358,7 +2424,19 @@ class FoodTests(unittest.TestCase):
             with self.subTest(component=component, op=op, slot=slot):
                 self.assertEqual(ui.allows_action(602 << 16 | component, op, slot,
                                                   self.server.bus, self.player), allowed)
-        self.retrieval_click()
+
+        async def socket():
+            for obj in (379, 385):
+                yield json.dumps({"type": "widget_action", "uid": 602 << 16 | 3,
+                                  "op": 2, "slot": 119, "itemId": obj})
+
+        native = AsyncMock()
+        asyncio.run(relay_input(socket(), native, self.player, self.server, ui))
+        stale, current = native.if_buttonx.await_args_list
+        self.send_inputs(self.player, client_encoders.if_buttonx(*stale.args))
+        self.assertIsNone(self.inv[0])
+        self.send_inputs(self.player, client_encoders.if_buttonx(*current.args))
+        self.assertEqual(self.inv[0], (385, 1))
         for call in self.player.packet_writer.send_raw.call_args_list:
             protocol, payload = call.args
             ui.record(_UI_PACKET_TYPES[protocol[0]], payload)
@@ -2419,10 +2497,10 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv.occupied_space(), 5)
         self.claim()
         self.assertIn(social_codecs.game_message("The value of Lobster x 1 is 70 coins."),
-                      self.retrieval_click(3, 9, 0))
+                      self.retrieval_click(3, 9, 0, 379))
         self.assertIn(social_codecs.game_message(self.defs.objs[379].desc),
-                      self.retrieval_click(3, 10, 0))
-        self.retrieval_click(3, 2, 0)
+                      self.retrieval_click(3, 10, 0, 379))
+        self.retrieval_click(3, 2, 0, 379)
         self.assertEqual(self.inv[5:7], [(379, 1)] * 2)
         self.assertEqual(chest[0], (385, 1))
         self.assertEqual(chest.occupied_space(), 1)
@@ -2440,11 +2518,16 @@ class FoodTests(unittest.TestCase):
         bank[0] = (995, 599)
         self.claim()
         self.assertEqual(self.player.varps.get_varp(261), 39)
-        self.retrieval_click(3, 2, 0)
+        self.retrieval_click(3, 2, 0, 995)
         self.retrieval_click()
         self.assertEqual(self.inv[3], (995, 400))
         self.assertEqual(bank[0], (995, 599))
         bank[0] = (995, 700)
+        delay(self.player, 1)
+        self.retrieval_click()
+        self.assertEqual(self.inv[3], (995, 400))
+        self.assertEqual(bank[0], (995, 700))
+        process_queues(self.player)
         self.retrieval_click()
         self.assertIsNone(self.inv[3])
         self.assertEqual(bank[0], (995, 100))
@@ -2466,7 +2549,41 @@ class FoodTests(unittest.TestCase):
         chest[:6] = [(995, amount) for amount in (99_999, 100_000, 1_000_000, 10_000_000, 1, 1)]
         self.assertEqual(self.toa.retrieval.fee(self.player, chest), 111_000)
 
+    def test_retrieval_discard_rejects_stale_and_cancelled_answers(self):
+        self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        for reason in ("death", "chest", "modal", "logout"):
+            with self.subTest(reason=reason):
+                chest = get_inv(self.player, 525)
+                chest[0] = (995, 100_000)
+                self.player.toa_retrieval_locked = True
+                self.claim()
+                self.retrieval_click(10)
+                self.assertIsNotNone(self.player.pending_choice_input)
+                if reason == "death":
+                    self.server.bus.publish_unbound("player_death_finish", session=self.player)
+                    self.assertTrue(chest.is_empty())
+                    chest[0] = (995, 200_000)
+                    self.player.toa_retrieval_locked = True
+                elif reason == "chest":
+                    del self.player.invs[525]
+                    get_inv(self.player, 525)[0] = chest[0]
+                elif reason == "modal":
+                    if_open_main_modal(self.player, 212)
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.server.bus).queue_logout(self.player)
+                if reason != "logout":
+                    self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
+                self.assertIsNone(self.player.pending_choice_input)
+                self.assertIsNotNone(chest[0])
+                self.assertEqual(self.player.invs[525][0], chest[0])
+                self.assertTrue(self.player.toa_retrieval_locked)
+
     def test_retrieval_overflow_and_discard_confirmation(self):
+        self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
         self.enter_toa()
         self.toa.default_leave_flow(self.player)
         chest = get_inv(self.player, 525)
@@ -2475,11 +2592,15 @@ class FoodTests(unittest.TestCase):
         self.claim()
         self.retrieval_click()
         self.assertEqual(chest[0], (995, 5))
+        self.retrieval_click(10, slot=0)
+        self.retrieval_click(10, obj=995)
+        self.retrieval_click(10, op=2)
+        self.assertIsNone(getattr(self.player, "pending_choice_input", None))
         self.retrieval_click(10)
-        self.player.pending_choice_input[0](2)
+        self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 2))
         self.assertEqual(chest[0], (995, 5))
         self.retrieval_click(10)
-        self.player.pending_choice_input[0](1)
+        self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
         self.assertTrue(chest.is_empty())
 
     def test_retrieval_replaces_old_chest_and_normal_death_discards_it(self):

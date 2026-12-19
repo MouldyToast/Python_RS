@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with Tombs retrieval input.**
+**Improve the shared gameplay API and engine first. Start with bank display cleanup.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,28 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Tombs retrieval input
+## Active batch · Bank display cleanup
 
-**First change** · Extend the retrieval cases in [test_food.py](tests/test_food.py).
-Put a shark in chest 525, open object 46078 with claim(), then send
-IF_BUTTONX 602:3 op 2 sub 0 with a different item ID through PlayerInputProcess.
-Repeat independently during a two-tick delay and after revoking the grant.
-The raw if_button subscriptions in [ToaRetrieval](content/bosses/toa/instance.py)
-lose the packet item and active_chest only checks the interface ID.
-Verify the backpack and chest remain unchanged until a valid click.
+**First change** · Use [BankTestCase](tests/bank_fixture.py) to open 12/15,
+replace it with if_open_main_modal(player, 212) and check inventory 95.
+Repeat with if_close_sub(player, SIDEMODAL). Both leave 95 in
+inv_transmitted after the pair breaks. The close subscriber in
+[bank.py](content/interfaces/bank/bank.py) depends on an if_close event
+that direct subinterface close and replacement without a bus bypass.
 
-1. Compare ToaRetrievalScript.openChest, itemOp, unlockOrTakeAll and
-   discardAll with If3ButtonHandler and PlayerInterfaceExtensions. Verify
-   CS2 1985, 1992 and 3478, the native item and slot fields and the browser
-   relay for 602. The retrieval_click test helper currently omits the item.
-2. Bind the item grid and buttons 6 and 10 to the displayed chest using
-   on_inventory_button and on_modal_button where applicable. Preserve
-   Examine, value, partial moves, locked fees and backpack then bank payment.
-   Verify cancelled or stale discard after death, replacement and logout.
-3. Check when transmission of 525 stops on close, replacement, walking,
-   logout and reopening. Keep stored items and lock persistence independent
-   of modal cleanup. Review other temporary inventory displays with the
-   same cleanup boundary before moving on.
+1. Trace BankOpenScript.onBankOpen/onBankClose, PlayerInterfaceExtensions,
+   bank search and [bank_tutorial.py](content/interfaces/bank/bank_tutorial.py).
+   Verify the tutorial's close and remount of 12/15, its highlight overlay
+   and the return to normal banking in [test_bank_tutorial.py](tests/test_bank_tutorial.py).
+2. Bind cleanup to the displayed bank pair through the existing modal API.
+   Preserve the view varp flush before opening, grants, side operations and
+   compression before transmitting 95. The temporary inventory option sends
+   before opening. Check ordering before reusing it here.
+3. Verify normal close, replacement, either panel closing, walking, logout
+   and tutorial completion or interruption. Stop the bank display once,
+   cancel search and stale replies, clear tutorial state and restore a full
+   snapshot on reopen. Keep worn and backpack transmission independent.
+   Check bank settings and incinerator child panels for stale grants.
+
+**Retrieval client follow-up** · Capture live native and browser 243 clicks
+on 602:3, 6 and 10. Check the item ID and slot from CS2 1985/1992, fee
+display from 3478 and discard replies against the registered packet tests.
 
 **Exchange client follow-up** · Capture native 243 clicks on 465:26,
 465:24, 467:0 and 402:5–12 and compare them with the registered packet

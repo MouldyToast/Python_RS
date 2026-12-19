@@ -239,7 +239,7 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
         run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
 
 
-def _open_modals(session, main, side=None, *, data=None, on_close=None):
+def _open_modals(session, main, side=None, *, data=None, on_close=None, inventory=None):
     if has_chat_dialog(session):
         clear_chat_dialog(session)
     mounted = [main] if side is None else [main, side]
@@ -249,8 +249,18 @@ def _open_modals(session, main, side=None, *, data=None, on_close=None):
     else:
         clear_main_input(session)
     session.open_modal_ifaces = mounted
-    session.main_modal_data = data
+    session.main_modal_data = inventory if data is None else data
     session.main_modal_cleanup = on_close
+    if inventory is not None:
+        from engine.game.inv import inv_send, inv_send_stop
+
+        def stop_display(player):
+            inv_send_stop(player, inventory, notify=player.logged_in)
+            if on_close is not None:
+                on_close(player)
+
+        session.main_modal_cleanup = stop_display
+        inv_send(session, inventory, force_full=True)
     if main is not None:
         _open_sub(session, main, *MAINMODAL, SUB_MODAL, f"{main}→mainmodal")
     if side is not None:
@@ -258,18 +268,18 @@ def _open_modals(session, main, side=None, *, data=None, on_close=None):
 
 
 def if_open_main_side_pair(session, main_if, side_if,
-                           colour=-1, transparency=-1, *, data=None, on_close=None):
+                           colour=-1, transparency=-1, *, data=None, on_close=None, inventory=None):
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
-    _open_modals(session, main_if, side_if, data=data, on_close=on_close)
+    _open_modals(session, main_if, side_if, data=data, on_close=on_close, inventory=inventory)
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
                        defer_background=False, *, data=None, configure=None, on_close=None,
-                       busy=False, deferred_busy_if=None):
+                       busy=False, deferred_busy_if=None, inventory=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
-    _open_modals(session, interface_id, data=data, on_close=on_close)
+    _open_modals(session, interface_id, data=data, on_close=on_close, inventory=inventory)
     opened = session.open_modal_ifaces
     if busy:
         _claim_busy(session, MAINMODAL)

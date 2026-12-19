@@ -16,6 +16,7 @@ from api.player.worn.equipment_checks import held_item
 from api.player_output.dialogs import choice_dialog, mesbox
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
+from api.script.script_dsl import on_inventory_button, on_modal_button, on_op_loc
 from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
 from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
 from api.player_output.ui_api import (
@@ -26,7 +27,7 @@ from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
 from content.consumables.consumable_defs import POTIONS
 from engine.game.inv import (
     INV_BANK, INV_GRAVESTONE, Inv, _get_inv, get_inv, inv_add, inv_count, inv_has, inv_remove,
-    inv_send, inv_send_stop,
+    inv_send,
 )
 from engine.game.item import item_meta, item_stack
 from engine.game.teleport import register_teleport_validator
@@ -462,11 +463,13 @@ class ToaRetrieval(PersistenceSegment):
     def __init__(self, bus, server):
         self.server = server
         server.persistence_registry.register(self)
-        bus.subscribe("loc_op1", 46078, self.open)
-        bus.subscribe("if_close", self.INTERFACE, self.close)
-        bus.subscribe("if_button", pack_combined(*self.ITEMS), self.item_op)
-        bus.subscribe("if_button", pack_combined(self.INTERFACE, 6), self.unlock_or_collect)
-        bus.subscribe("if_button", pack_combined(self.INTERFACE, 10), self.confirm_discard)
+        on_op_loc(bus, 1, 46078, self.open)
+        modal = (self.INTERFACE,)
+        on_inventory_button(bus, self.ITEMS, modal, self.displayed_chest, self.item_op, ops=(2, 9, 10))
+        on_modal_button(bus, (self.INTERFACE, 6), modal, self.unlock_or_collect,
+                        guard=self.displayed_chest, with_data=True)
+        on_modal_button(bus, (self.INTERFACE, 10), modal, self.confirm_discard,
+                        guard=self.displayed_chest, with_data=True)
         bus.subscribe_unbound("player_death_finish", self.on_death)
 
     def save(self, session):
@@ -542,9 +545,10 @@ class ToaRetrieval(PersistenceSegment):
             session.invs[INV_GRAVESTONE].clear()
             session.toa_retrieval_locked = False
 
-    def active_chest(self, session):
-        if self.INTERFACE in (getattr(session, "open_modal_ifaces", None) or ()):
-            return session.invs.get(INV_GRAVESTONE)
+    def displayed_chest(self, session):
+        chest = session.invs.get(INV_GRAVESTONE)
+        if chest is session.main_modal_data:
+            return chest
 
     def display_fee(self, session, fee):
         session.toa_retrieval_locked = fee > 0
@@ -565,16 +569,11 @@ class ToaRetrieval(PersistenceSegment):
             return
         fee = self.fee(session, chest) if getattr(session, "toa_retrieval_locked", False) else 0
         self.display_fee(session, fee)
-        inv_send(session, chest, force_full=True)
-        if_open_main_modal(session, self.INTERFACE)
+        if_open_main_modal(session, self.INTERFACE, inventory=chest)
         if_set_events(session, self.ITEMS, 0, len(chest) - 1, IfEvent.Op2 | IfEvent.Op9 | IfEvent.Op10)
 
-    def close(self, session):
-        inv_send_stop(session, session.invs[INV_GRAVESTONE])
-
-    def unlock_or_collect(self, session, op, **_):
-        chest = self.active_chest(session)
-        if op != 1 or not chest or chest.is_empty():
+    def unlock_or_collect(self, session, chest, op):
+        if chest.is_empty():
             return
         if not getattr(session, "toa_retrieval_locked", False):
             self.collect(session, chest)
@@ -594,10 +593,8 @@ class ToaRetrieval(PersistenceSegment):
         self.display_fee(session, 0)
         mes(session, "You've unlocked the contents of the retrieval service.")
 
-    def item_op(self, session, op, sub, **_):
-        chest = self.active_chest(session)
-        if not chest or not 0 <= sub < len(chest) or not chest[sub]:
-            return
+    def item_op(self, session, op, sub):
+        chest = session.main_modal_data
         item = chest[sub]
         obj_id, count = item
         if op == 2:
@@ -640,15 +637,16 @@ class ToaRetrieval(PersistenceSegment):
             if_close_modals(session, self.server.bus)
             mes(session, "You reclaim all of your items from the retrieval service.")
 
-    def confirm_discard(self, session, op, **_):
-        chest = self.active_chest(session)
-        if op != 1 or not chest or chest.is_empty():
+    def confirm_discard(self, session, chest, op):
+        if chest.is_empty():
             return
         if_close_modals(session, self.server.bus)
 
         contents = list(chest)
 
         def confirm(pick):
+            if session.invs.get(INV_GRAVESTONE) is not chest:
+                return
             if any(before is not after for before, after in zip(contents, chest)):
                 return
             if pick == 1:

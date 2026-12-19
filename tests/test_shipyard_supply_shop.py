@@ -160,7 +160,7 @@ class SupplyShopTests(TestCase):
         self.assertTrue(bus.publish("npc_op3", shop.NPC_SHIPYARD_MANAGER_VIS, session=session))
         self.assertEqual(session.open_modal_ifaces, [300, 301])
         self.assertEqual(old[0], (4819, 99999))
-        self.assertEqual(send.call_args_list[0].args[1][0], (4819, 1000))
+        self.assertEqual(session.main_modal_data[0], (4819, 1000))
         self.assertTrue(bus.publish("npc_op3", shop.NPC_SHIPYARD_MANAGER, session=viewer))
         self.assertIsNot(session.main_modal_data, viewer.main_modal_data)
         delay(session, 1)
@@ -205,6 +205,7 @@ class SupplyShopTests(TestCase):
         self.assertEqual(session.main_modal_data[0], (4819, 991))
         PlayerLogoutProcess({}, Mock(), bus=bus).queue_logout(session)
         self.assertIsNone(session.main_modal_data)
+        self.assertNotIn(INV_SHIPYARD_SHOP, session.inv_transmitted)
         send.reset_mock()
         self.server.tick += 1
         bus.publish_unbound("player_tick", session=session)
