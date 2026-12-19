@@ -1,6 +1,8 @@
 import logging
 
 from api.config import refs
+from api.player_output.dialogs import register_modal_pausebutton
+from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_overlay, if_open_overlay, run_client_script
 from content.bosses.toa.toa_mechanics import is_raid_member
@@ -65,7 +67,6 @@ VB_PARTYSTATUS = refs.varbits.toa_client_partystatus              # 0=No Party 1
 VB_PARTYSLOT   = refs.varbits.toa_client_partyslot              # 1-based own slot
 VB_RAID_LEVEL  = refs.varbits.toa_client_raid_level
 
-EV_PAUSEBUTTON = 1 << 0             # IfEvent.PauseButton (dialogs.py)
 
 MAX_PARTY = 8
 
@@ -132,19 +133,11 @@ class ToaParty:
         self.applicants = []                 # pending join requests
 
 
-# ======================================================================
-# Wiring (called from ToaInstanceScript.configure)
-# ======================================================================
-
 def init(bus, server):
-    """Stash the server ref, register pausebutton dispatch, and hook
-    the preset Select/Clear buttons (plain IF_BUTTONX, not
-    pausebuttons — their onop cs2 6843 is only a click sound)."""
     global _server
     _server = server
-    from api.player_output.dialogs import register_pausebutton_handler
-    register_pausebutton_handler(IF_PARTYLIST, _on_partylist_button)
-    register_pausebutton_handler(IF_PARTYDETAILS, _on_partydetails_button)
+    register_modal_pausebutton(IF_PARTYLIST, _on_partylist_button)
+    register_modal_pausebutton(IF_PARTYDETAILS, _on_partydetails_button)
     bus.subscribe_if_absent(
         "if_button",
         (PRESET_CLICK_COMP[0] << 16) | PRESET_CLICK_COMP[1],
@@ -272,11 +265,10 @@ def open_party_list(session):
     _list_lines[uname] = lines
     _viewing.pop(uname, None)
 
-    # Authorize the pausebutton packets (chatmenu-style).
     if_set_events(session, PARTYLIST_CONTENTS, start=0, end=2,
-                  mask=EV_PAUSEBUTTON)
+                  mask=IfEvent.PauseButton)
     if_set_events(session, PARTYLIST_LIST, start=0,
-                  end=PARTYLIST_LINES - 1, mask=EV_PAUSEBUTTON)
+                  end=PARTYLIST_LINES - 1, mask=IfEvent.PauseButton)
 
 
 def open_party_details(session, party, role=None, tab=None):
@@ -339,7 +331,7 @@ def open_party_details(session, party, role=None, tab=None):
                       party.invocations[2])
 
     if_set_events(session, DETAILS_PAUSEBUTTONS, start=0,
-                  end=DETAILS_MAX_SUB, mask=EV_PAUSEBUTTON)
+                  end=DETAILS_MAX_SUB, mask=IfEvent.PauseButton)
     if_set_events(session, PRESET_CLICK_COMP, start=0,
                   end=PRESET_SLOTS - 1, mask=EV_OP1_OP2)
 
@@ -352,10 +344,6 @@ def on_obelisk_click(session):
     else:
         open_party_list(session)
 
-
-# ======================================================================
-# Pausebutton dispatch (registered with dialogs.py)
-# ======================================================================
 
 def _on_partylist_button(session, child, sub):
     uname = session.username.lower()

@@ -320,6 +320,31 @@ def register_pausebutton_handler(iface_id, handler):
     PAUSEBUTTON_HANDLERS[iface_id] = handler
 
 
+def register_modal_pausebutton(interface, handler):
+    from api.script.script_dsl import modal_open
+
+    def resume(session, child, sub):
+        if not modal_open(session, (interface,)) or is_delayed(session):
+            return
+        if session.ui.has_event(interface, child, sub, IfEvent.PauseButton):
+            handler(session, child, sub)
+
+    register_pausebutton_handler(interface, resume)
+
+
+def register_modal_selection(component, handler):
+    from api.player_output.ui_api import close_modals
+
+    def select(session, child, sub):
+        data = session.main_modal_data
+        if child != component[1] or data is None:
+            return
+        close_modals(session)
+        handler(session, data, sub)
+
+    register_modal_pausebutton(component[0], select)
+
+
 def handle_resume_pausebutton(session, message, players):
     iface, component, sub = message
     handler = PAUSEBUTTON_HANDLERS.get(iface)

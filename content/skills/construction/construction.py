@@ -1,4 +1,5 @@
 import logging
+import random
 from dataclasses import dataclass
 from functools import partial
 
@@ -9,13 +10,14 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_region import (
     get_region_manager, in_instance_area, rotate_zone_local,
 )
+from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import (
-    mes, if_open_side, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
+    if_set_events, mes, if_open_side, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
     close_modals, if_close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
 )
 from api.player_output.output import _synth_sound, _play_player_anim
 from api.player_output.dialogs import (
-    choice_dialog, mesbox, register_pausebutton_handler,
+    choice_dialog, mesbox, register_modal_selection,
 )
 from api.cheat.commands import command, CommandError
 from api.skills import production_task
@@ -28,11 +30,11 @@ from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
 from content.skills.construction.rooms import portal_nexus
 from content.skills.construction.construction_defs import (
     HOUSES, ROOMS, STYLES, FURNITURE, SPACES, OPEN_AIR_ROOMS,
-    GROUND_ONLY_ROOMS, DUNGEON_ONLY_ROOMS, ROOM_BY_SLOT,
+    GROUND_ONLY_ROOMS, DUNGEON_ONLY_ROOMS, ROOM_BY_SLOT, ROOM_MENU_RANGES,
     HOTSPOT_TO_SPACE, LOC_TO_FURNITURE, CENTER_BY_YARD,
     EXIT_PORTAL_LOC, WINDOW_HOTSPOT, COINS, HAMMER, SAW, NAILS,
     ANIM_BUILD, ANIM_BUILD_FLOOR, ANIM_BUILD_WALL, ANIM_WATERING,
-    IF_LOADING, IF_ADD_ROOM, IF_BUILD_MENU, IF_HOUSE_OPTIONS,
+    IF_LOADING, ROOM_LIST, FURNITURE_CONTENTS, IF_HOUSE_OPTIONS,
     CS_BUILD_MENU_ENTRY,
     CS_BUILD_MENU_LAYOUT, COMPONENT_ROOM_COUNT, SOUND_ENTER_HOUSE,
     VARBIT_BUILDING_MODE, VARBIT_DOORS_OPTION, VARBIT_TELE_INSIDE,
@@ -299,6 +301,27 @@ class ActiveHouse:
         self.amulet_digsite = None   # (x, z, level, loc_id, shape, angle)
 
 
+@dataclass(frozen=True)
+class _BuildSite:
+    active: ActiveHouse
+    room: Room
+    space: str
+    previous: FurnitureItem | None
+    x: int
+    z: int
+    shape: int
+    angle: int
+
+
+@dataclass
+class _Build:
+    site: _BuildSite
+    fkey: str
+    direction: str | None
+    remaining: int
+    nails: int
+
+
 class ConstructionPlugin(PluginScript, PersistenceSegment):
     key = "construction"
 
@@ -346,8 +369,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         for door_id in _POH_DOOR_TOGGLE:
             on_door_op1(bus, door_id, self._poh_door_click)
 
-        register_pausebutton_handler(IF_ADD_ROOM, self._room_menu_pick)
-        bus.subscribe("if_close", IF_ADD_ROOM, self._on_add_room_close)
+        register_modal_selection(ROOM_LIST, self._room_menu_pick)
+        register_modal_selection(FURNITURE_CONTENTS, self._build_menu_pick)
 
         for spot_id in HOTSPOT_TO_SPACE:
             bus.subscribe("loc_op5", spot_id, self._furniture_hotspot)
@@ -355,11 +378,10 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             bus.subscribe("loc_op5", built_id, self._remove_clicked)
         for upg_id in UPGRADE_LOCS:
             bus.subscribe("loc_op4", upg_id, self._upgrade_clicked)
-        register_pausebutton_handler(IF_BUILD_MENU, self._build_menu_pick)
-        bus.subscribe("if_close", IF_BUILD_MENU, self._on_build_menu_close)
 
         production_task.register("poh_build_task")
         bus.subscribe_unbound("player_tick", self._house_tick)
+        bus.subscribe_unbound("dialog_close", self._clear_preview)
         bus.subscribe_unbound("map_build_complete", self._on_map_built)
         bus.subscribe_unbound("session_login", self._on_session_login)
 
@@ -503,8 +525,9 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 
     def _release_house(self, session, active, *, saving=False):
         self._clear_preview(session)
-        session.poh_pending_create = None
-        session.poh_pending_build = None
+        mounted = getattr(session, "open_modal_ifaces", None)
+        if not saving and mounted in ([ROOM_LIST[0]], [FURNITURE_CONTENTS[0]]):
+            close_modals(session)
         session.poh_build_task = None
         session.poh_active = None
         if active.pending_load and not saving:
@@ -856,36 +879,18 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                 active.amulet_digsite = (x, z, room.plane, built, shape, angle)
         return n
 
-    # ── room creation / removal (Sitting 3) ──────────────────────
-
     def _relational_spawn(self, session, active):
-        """(grid_x, grid_z, local_x, local_z, plane) of the player's
-        current tile — survives the yard resizing across a rebuild.
-        (Zenyte getRelationalSpawnTile double-counts yardOffset; this
-        is the corrected form.)"""
         gx = ((session.cur_x - active.region.base_x) >> 3) + active.off
         gz = ((session.cur_z - active.region.base_z) >> 3) + active.off
         return (gx, gz, session.cur_x & 7, session.cur_z & 7,
                 session.cur_level)
 
     def _door_hotspot(self, session, info, **_):
-        """Op5 "Build" on a door hotspot — Zenyte
-        sendRoomCreationMenu.  The player walked to the doorway, so
-        their own edge tile identifies the neighbouring target cell."""
-        active = getattr(session, "poh_active", None)
+        active = self._building_house(session)
         if active is None:
             return
-        if active.owner != session.username:
-            mes(session, "Only the house owner can build.")
-            return
-        if not active.house.build_mode:
-            mes(session, "You can only do that in building mode.")
-            return
         self._clear_preview(session)
-
-        gx = ((session.cur_x - active.region.base_x) >> 3) + active.off
-        gz = ((session.cur_z - active.region.base_z) >> 3) + active.off
-        lx, lz = session.cur_x & 7, session.cur_z & 7
+        gx, gz, lx, lz, plane = self._relational_spawn(session, active)
         if lx == 7:
             gx += 1
         elif lx == 0:
@@ -894,7 +899,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             gz += 1
         elif lz == 0:
             gz -= 1
-        plane = session.cur_level
 
         target = active.house.room_at(gx, gz, plane)
         if target is not None:
@@ -906,30 +910,18 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                 mes(session, "You can't build a room that would have "
                              "no room to support it.")
                 return
-        session.poh_pending_create = (gx, gz, plane)
-        if_open_main_modal(session, IF_ADD_ROOM)
+        if_open_main_modal(session, ROOM_LIST[0], data=(active, gx, gz, plane))
+        for first, last in ROOM_MENU_RANGES:
+            if_set_events(session, ROOM_LIST, first, last, IfEvent.PauseButton)
 
-    def _on_add_room_close(self, session, **_):
-        session.poh_pending_create = None
-
-    def _room_menu_pick(self, session, child, sub):
-        """Interface 212 slot pick — Zenyte createRoom(slot)."""
-        pending = getattr(session, "poh_pending_create", None)
-        active = getattr(session, "poh_active", None)
-        if pending is None or active is None:
+    def _room_menu_pick(self, session, site, sub):
+        active, gx, gz, plane = site
+        if self._building_house(session) is not active or session.cur_level != plane:
             return
-        kind = ROOM_BY_SLOT.get(sub)
-        if kind is None:
-            mes(session, "That room type is not recognized.")
+        if active.house.room_at(gx, gz, plane) is not None:
             return
-        gx, gz, plane = pending
-        close_modals(session)
-        session.poh_pending_create = None
-
+        kind = ROOM_BY_SLOT[sub]
         room_def = ROOMS[kind]
-        # Plane gates.  Zenyte only blocked gardens on plane 0 and
-        # nothing above — corrected: ground-only means exactly plane 1
-        # and the dungeon accepts only dungeon rooms.
         if kind in GROUND_ONLY_ROOMS and plane != 1:
             mes(session, "This room can only be built on the ground.")
             return
@@ -957,31 +949,26 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         self._creation_dialog(session)
 
     def _creation_dialog(self, session):
-        """The rotate/preview loop — Zenyte RoomCreationD."""
-        st = getattr(session, "poh_preview", None)
-        active = getattr(session, "poh_active", None)
-        if st is None or active is None:
-            return
-        if not st["placed_keys"]:
-            self._preview_place(active, st, session)
+        preview = session.poh_preview
+        active = session.poh_active
+        self._preview_place(active, preview, session)
 
         def picked(pick):
-            st2 = getattr(session, "poh_preview", None)
-            act = getattr(session, "poh_active", None)
-            if st2 is None or act is None:
+            if getattr(session, "poh_preview", None) is not preview:
+                return
+            if self._building_house(session) is not active:
+                self._preview_unplace(active, preview, session)
+                session.poh_preview = None
                 return
             if pick in (1, 2):
-                self._preview_unplace(act, st2, session)
-                st2["rot"] = (st2["rot"] + (1 if pick == 1 else -1)) & 3
+                self._preview_unplace(active, preview, session)
+                preview["rot"] = (preview["rot"] + (1 if pick == 1 else -1)) & 3
                 self._creation_dialog(session)
             elif pick == 3:
-                # The commit recompose frees the slot; clear_rect in
-                # the teardown purges the preview entries wholesale.
-                session.poh_preview = None
-                self._commit_room(session, act, st2)
+                self._clear_preview(session)
+                self._commit_room(session, active, preview)
             else:
-                self._preview_unplace(act, st2, session)
-                session.poh_preview = None
+                self._clear_preview(session)
 
         choice_dialog(session, "Select an Option",
                       ["Rotate clockwise", "Rotate anticlockwise",
@@ -1087,23 +1074,20 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
     def _clear_preview(self, session):
         st = getattr(session, "poh_preview", None)
         active = getattr(session, "poh_active", None)
-        if st is not None and active is not None and st["placed_keys"]:
+        if st is None:
+            return
+        if active is not None:
             self._preview_unplace(active, st, session)
         session.poh_preview = None
 
     def _commit_room(self, session, active, st):
-        """Zenyte createRoom(reference): coins, staircase _DS
-        mutation, append, full recompose with relational spawn."""
         house = active.house
         kind, rot = st["kind"], st["rot"]
         gx, gz, plane = st["gx"], st["gz"], st["plane"]
+        if house.room_at(gx, gz, plane) is not None or session.cur_level != plane:
+            return
         room = Room(kind, gx, gz, plane, rot)
 
-        # Staircase auto-mutation: a hall built directly above a hall
-        # whose staircase is set, with matching rotation, becomes the
-        # _DS variant and inherits the staircase's upper half.
-        # (Corrected to plane 2 over plane 1 — Zenyte tested plane 1
-        # over plane 0, which halls can never satisfy.)
         if kind in _HALL_TO_DS and plane == 2:
             below = house.room_at(gx, gz, 1)
             if (below is not None and below.rot == rot
@@ -1434,11 +1418,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             return
         self._start_remove_dialog(session, active, below)
 
-    # ── furniture build menu + hammer loop (Sitting 4) ───────────
-
-    def _gate_furniture(self, session):
-        """Common owner/build-mode gate.  Returns the ActiveHouse or
-        None (with the message already sent)."""
+    def _building_house(self, session):
         active = getattr(session, "poh_active", None)
         if active is None:
             return None
@@ -1451,9 +1431,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         return active
 
     def _room_of_click(self, session, active):
-        gx = ((session.cur_x - active.region.base_x) >> 3) + active.off
-        gz = ((session.cur_z - active.region.base_z) >> 3) + active.off
-        return active.house.room_at(gx, gz, session.cur_level)
+        gx, gz, _, _, plane = self._relational_spawn(session, active)
+        return active.house.room_at(gx, gz, plane)
 
     def _obj_name(self, obj_id):
         t = getattr(self.server, "obj_types", {}).get(obj_id)
@@ -1477,67 +1456,50 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                 return item
         return None
 
-    def _can_build(self, session, f):
-        """True when the player meets the level + material requirements
-        for furniture dict *f*.  Pure check — no chat messages."""
+    def _build_refusal(self, session, f):
         if getattr(session, "poh_free_build", False):
-            return True
+            return None
         if session.stats[STAT_CONSTRUCTION][0] < f["lvl"]:
-            return False
-        for stat_name, lvl in f.get("reqs", ()):
-            stat_id = _REQ_STAT.get(stat_name)
-            if stat_id is not None and \
-                    session.stats[stat_id][0] < lvl:
-                return False
+            return f"You need a Construction level of {f['lvl']} to build that."
+        for name, level in f.get("reqs", ()):
+            stat = _REQ_STAT.get(name)
+            if stat is not None and session.stats[stat][0] < level:
+                return f"You need a {name.title()} level of {level} to build that."
         inv = _get_inv(session)
         if f.get("water"):
-            if not any(inv_count(inv, wc) for wc in WATERING_CANS):
-                return False
-        else:
-            if not (inv_count(inv, HAMMER) and inv_count(inv, SAW)):
-                return False
-        nails = f.get("nails", -1)
-        if nails != -1 and not any(inv_count(inv, n) for n in NAILS):
-            return False
-        for oid, amt in f["mats"]:
-            if inv_count(inv, oid) < amt:
-                return False
-        return True
+            if not any(inv_count(inv, can) for can in WATERING_CANS):
+                return "You need a watering can to plant that."
+        elif not (inv_count(inv, HAMMER) and inv_count(inv, SAW)):
+            return "You need a hammer and a saw to build furniture."
+        if f.get("nails", -1) != -1 and not any(inv_count(inv, nail) for nail in NAILS):
+            return "You need some nails to build that."
+        if any(inv_count(inv, item) < amount for item, amount in f["mats"]):
+            return "You don't have enough materials to build that."
+        return None
 
-    def _open_build_menu(self, session, active, room, space_key,
-                         info, upgrade_from=None):
-        """Fill + open interface 458 for the space.  Hidden rows
-        (furniture:hidden_in_build_menu) are skipped, so the resume
-        slot indexes the FILTERED list carried in the pending state."""
-        spots, furn_keys = SPACES[space_key]
-        current = self._space_item(room, space_key)
-        shown = [k for k in furn_keys if not FURNITURE[k].get("hidden")]
+    def _site_current(self, session, site):
+        return (self._building_house(session) is site.active
+                and self._room_of_click(session, site.active) is site.room
+                and self._space_item(site.room, site.space) is site.previous)
+
+    def _open_build_menu(self, session, active, room, space_key, info, previous=None):
+        shown = tuple(key for key in SPACES[space_key][1] if not FURNITURE[key].get("hidden"))
         if not shown:
             mes(session, "Nothing can be built here.")
             return
         x, z = info["x"], info["z"]
-        placed = self.server.loc_world.loc_angles.get(
-            (x, z, session.cur_level, info["id"]))
-        shape, angle = placed if placed is not None else (10, 0)
-
-        if_open_main_modal(session, IF_BUILD_MENU)
-        for i, fkey in enumerate(shown):
-            f = FURNITURE[fkey]
-            can = self._can_build(session, f)
-            run_client_script(session, CS_BUILD_MENU_ENTRY, i + 1,
-                              f["row"], f["lvl"],
-                              self._mats_string(f),
-                              1 if can else 0)
+        shape, angle = self.server.loc_world.loc_angles.get((x, z, session.cur_level, info["id"]), (10, 0))
+        site = _BuildSite(active, room, space_key, previous, x, z, shape, angle)
+        if_open_main_modal(session, FURNITURE_CONTENTS[0], data=(site, shown))
+        for index, key in enumerate(shown, 1):
+            f = FURNITURE[key]
+            run_client_script(session, CS_BUILD_MENU_ENTRY, index, f["row"], f["lvl"],
+                              self._mats_string(f), int(self._build_refusal(session, f) is None))
         run_client_script(session, CS_BUILD_MENU_LAYOUT, len(shown), 0)
-        session.poh_pending_build = {
-            "space": space_key, "furn": shown,
-            "room": (room.grid_x, room.grid_z, room.plane),
-            "x": x, "z": z, "shape": shape, "angle": angle,
-            "upgrade_from": upgrade_from,
-        }
+        if_set_events(session, FURNITURE_CONTENTS, 1, len(shown), IfEvent.PauseButton)
 
     def _furniture_hotspot(self, session, info, **_):
-        active = self._gate_furniture(session)
+        active = self._building_house(session)
         if active is None:
             return
         space_key = HOTSPOT_TO_SPACE.get(info["id"])
@@ -1545,8 +1507,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if space_key is None or room is None:
             return
         if self._space_item(room, space_key) is not None:
-            # A composed hotspot for an already-built space should not
-            # exist; defensive against stale state.
             mes(session, "Something is already built there.")
             return
         self._open_build_menu(session, active, room, space_key, info)
@@ -1574,9 +1534,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         return None
 
     def _upgrade_clicked(self, session, info, **_):
-        """Op4 "Upgrade" on a built upgrade-group tier — reopens the
-        menu; the pick gate enforces the sequential step."""
-        active = self._gate_furniture(session)
+        active = self._building_house(session)
         if active is None:
             return
         room = self._room_of_click(session, active)
@@ -1586,140 +1544,58 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         item = self._find_item_by_click(room, info["id"], lx, lz)
         if item is None:
             return
-        self._open_build_menu(session, active, room, item.space, info,
-                              upgrade_from=item.furniture)
+        self._open_build_menu(session, active, room, item.space, info, previous=item)
 
-    def _on_build_menu_close(self, session, **_):
-        session.poh_pending_build = None
-
-    def _build_menu_pick(self, session, child, sub):
-        pend = getattr(session, "poh_pending_build", None)
-        active = getattr(session, "poh_active", None)
-        if pend is None or active is None:
+    def _build_menu_pick(self, session, menu, sub):
+        site, shown = menu
+        if not self._site_current(session, site):
             return
-        if not (1 <= sub <= len(pend["furn"])):
-            return
-        fkey = pend["furn"][sub - 1]
+        fkey = shown[sub - 1]
         f = FURNITURE[fkey]
-        close_modals(session)
-        session.poh_pending_build = None
-
-        room = active.house.room_at(*pend["room"])
-        if room is None:
-            return
-
-        # Sequential-upgrade gate (cache upgrade_source_relative).
-        upgrade_from = pend.get("upgrade_from")
         if f.get("upg"):
-            idx = pend["furn"].index(fkey)
-            need = pend["furn"][idx - 1] if idx > 0 else None
-            if need != upgrade_from:
-                if upgrade_from is None and idx > 0:
-                    mes(session, "You must build the previous tier "
-                                 "first.")
-                    return
-                if upgrade_from is not None and need != upgrade_from:
-                    mes(session, "You can only upgrade to the next "
-                                 "tier.")
-                    return
-        elif upgrade_from is not None:
-            return
-
-        free = getattr(session, "poh_free_build", False)
-        if not free:
-            if session.stats[STAT_CONSTRUCTION][0] < f["lvl"]:
-                mes(session, f"You need a Construction level of "
-                             f"{f['lvl']} to build that.")
+            if site.previous is None and sub > 1:
+                mes(session, "You must build the previous tier first.")
                 return
-            for stat_name, lvl in f.get("reqs", ()):
-                stat_id = _REQ_STAT.get(stat_name)
-                if stat_id is not None and \
-                        session.stats[stat_id][0] < lvl:
-                    mes(session, f"You need a {stat_name.title()} level "
-                                 f"of {lvl} to build that.")
-                    return
-            inv = _get_inv(session)
-            if f.get("water"):
-                if not any(inv_count(inv, wc) for wc in WATERING_CANS):
-                    mes(session, "You need a watering can to plant that.")
-                    return
-            else:
-                if not (inv_count(inv, HAMMER) and inv_count(inv, SAW)):
-                    mes(session, "You need a hammer and a saw to build "
-                                 "furniture.")
-                    return
-            nails = f.get("nails", -1)
-            if nails != -1 and not any(inv_count(inv, n) for n in NAILS):
-                mes(session, "You need some nails to build that.")
+            if site.previous and (sub == 1 or shown[sub - 2] != site.previous.furniture):
+                mes(session, "You can only upgrade to the next tier.")
                 return
-            for oid, amt in f["mats"]:
-                if inv_count(inv, oid) < amt:
-                    mes(session, "You don't have enough materials to "
-                                 "build that.")
-                    return
-
-        # Hall staircases prompt for direction before the hammer
-        # comes out (BuildStaircaseD).
-        if pend["space"] in ("SKILL_HALL_STAIRCASE",
-                            "QUEST_HALL_STAIRCASE") and \
-                session.cur_level >= 1:
-            self._staircase_direction_dialog(session, active, room,
-                                             pend, fkey)
+        elif site.previous is not None:
             return
-        self._start_build_task(session, active, room, pend, fkey,
-                               direction=None)
+        refusal = self._build_refusal(session, f)
+        if refusal:
+            mes(session, refusal)
+            return
+        if site.space in ("SKILL_HALL_STAIRCASE", "QUEST_HALL_STAIRCASE") and session.cur_level >= 1:
+            self._staircase_direction_dialog(session, site, fkey)
+        else:
+            self._start_build_task(session, site, fkey)
 
-    def _staircase_direction_dialog(self, session, active, room,
-                                    pend, fkey):
+    def _staircase_direction_dialog(self, session, site, fkey):
         def picked(pick):
-            act = getattr(session, "poh_active", None)
-            if act is None:
+            if not self._site_current(session, site):
                 return
-            r = act.house.room_at(*pend["room"])
-            if r is None:
-                return
-            if pick == 1:      # Up
-                if r.plane >= 2:
-                    # Zenyte allowed this (rooms can't exist at plane
-                    # 3) — corrected.
+            room, house = site.room, site.active.house
+            if pick == 1:
+                if room.plane >= 2:
                     mes(session, "You cannot build any higher.")
                     return
-                above = act.house.room_at(r.grid_x, r.grid_z,
-                                          r.plane + 1)
-                if above is not None and (
-                        above.kind not in _HALL_TO_DS
-                        or above.rot != r.rot):
-                    mes(session, "You cannot connect stairs to the "
-                                 "room above.")
+                above = house.room_at(room.grid_x, room.grid_z, room.plane + 1)
+                if above and (above.kind not in _HALL_TO_DS or above.rot != room.rot):
+                    mes(session, "You cannot connect stairs to the room above.")
                     return
-                self._start_build_task(session, act, r, pend, fkey,
-                                       direction="up")
-            elif pick == 2:    # Down
-                below = act.house.room_at(r.grid_x, r.grid_z,
-                                          r.plane - 1)
-                if below is not None and (
-                        (below.kind not in _HALL_TO_DS
-                         and below.kind != "DUNGEON_STAIRS_ROOM")
-                        or below.rot != r.rot):
-                    mes(session, "You cannot connect stairs to the "
-                                 "room below.")
+                self._start_build_task(session, site, fkey, direction="up")
+            elif pick == 2:
+                below = house.room_at(room.grid_x, room.grid_z, room.plane - 1)
+                if below and (below.rot != room.rot or
+                              (below.kind not in _HALL_TO_DS and below.kind != "DUNGEON_STAIRS_ROOM")):
+                    mes(session, "You cannot connect stairs to the room below.")
                     return
-                self._start_build_task(session, act, r, pend, fkey,
-                                       direction="down")
+                self._start_build_task(session, site, fkey, direction="down")
 
         choice_dialog(session, "Build stairs in which direction?",
                       ["Up", "Down"], picked)
 
-    @dataclass
-    class _Build:
-        pend: dict
-        fkey: str
-        direction: str
-        remaining: int
-        nails: int
-
-    def _start_build_task(self, session, active, room, pend, fkey,
-                          direction):
+    def _start_build_task(self, session, site, fkey, direction=None):
         f = FURNITURE[fkey]
         nails = f.get("nails", -1)
         if f.get("water"):
@@ -1729,16 +1605,16 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             if nails != -1:
                 swings = nails
             else:
-                import random as _r
-                swings = _r.randint(f["ticks"], f["ticks"] + 3)
-            shape = pend["shape"]
+                swings = random.randint(f["ticks"], f["ticks"] + 3)
+            shape = site.shape
             anim = (ANIM_BUILD_FLOOR if shape == 22 else
                     ANIM_BUILD_WALL if shape == 5 else ANIM_BUILD)
         swings = min(swings, 10)
 
-        build = self._Build(pend, fkey, direction, swings, nails)
+        build = _Build(site, fkey, direction, swings, nails)
         production_task.start(session, "poh_build_task",
-            cycle=1, anim=anim, step=lambda player: self._hammer_swing(player, build))
+            cycle=1, anim=anim, guard=lambda player: self._site_current(player, site),
+            step=lambda player: self._hammer_swing(player, build))
 
     def _house_tick(self, session, **_):
         active = getattr(session, "poh_active", None)
@@ -1753,24 +1629,16 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         production_task.tick(session, "poh_build_task")
 
     def _hammer_swing(self, session, task):
-        """One hammer swing per tick (Zenyte hammer()): consume a
-        nail best-first, roll the bend, progress or abort.  Returning
-        False ends the task."""
-        if task.nails != -1 and not getattr(session, "poh_free_build",
-                                            False):
+        if task.nails != -1 and not getattr(session, "poh_free_build", False):
             inv = _get_inv(session)
             nail_id = next((n for n in NAILS if inv_count(inv, n)),
                            None)
             if nail_id is None:
-                # Zenyte's version completed the build here — a bug;
-                # aborting leaves the materials intact (they are only
-                # consumed at completion).
                 mes(session, "You have run out of nails.")
                 return False
             inv_remove(inv, nail_id, 1)
             inv_send(session, inv)
-            import random as _r
-            if _r.randrange(100) < NAIL_BEND[nail_id]:
+            if random.randrange(100) < NAIL_BEND[nail_id]:
                 mes(session, "You accidentally bend a nail!")
                 return True
         task.remaining -= 1
@@ -1780,13 +1648,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         return False
 
     def _complete_build(self, session, task):
-        active = getattr(session, "poh_active", None)
-        if active is None:
-            return
-        pend, fkey = task.pend, task.fkey
-        room = active.house.room_at(*pend["room"])
-        if room is None:
-            return
+        site, fkey = task.site, task.fkey
+        active, room = site.active, site.room
         f = FURNITURE[fkey]
 
         if not getattr(session, "poh_free_build", False):
@@ -1805,9 +1668,9 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if f.get("water"):
             stat_advance(session, STAT_FARMING, f["xp"])
 
-        lx, lz = pend["x"] & 7, pend["z"] & 7
-        space_key = pend["space"]
-        old = self._space_item(room, space_key)
+        lx, lz = site.x & 7, site.z & 7
+        space_key = site.space
+        old = site.previous
 
         if task.direction == "down":
             # The hall becomes _DS and stores the _DS staircase at
@@ -1817,15 +1680,15 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                 SPACES[space_key][1].index(fkey)]
             room.kind = _HALL_TO_DS[room.kind]
             room.furniture.append(FurnitureItem(
-                ds_space, ds_furn, lx, lz, pend["shape"],
-                pend["angle"]))
+                ds_space, ds_furn, lx, lz, site.shape,
+                site.angle))
             self.enter_house(session, active.house.build_mode,
                              spawn=self._relational_spawn(session,
                                                           active))
             return
 
-        item = FurnitureItem(space_key, fkey, lx, lz, pend["shape"],
-                             pend["angle"])
+        item = FurnitureItem(space_key, fkey, lx, lz, site.shape,
+                             site.angle)
         if old is not None:
             room.furniture.remove(old)
         room.furniture.append(item)
@@ -1834,14 +1697,12 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             above = active.house.room_at(room.grid_x, room.grid_z,
                                          room.plane + 1)
             if above is not None and above.kind in _HALL_STAIR_SPACE:
-                # A plain hall above gains the opening + top half
-                # (Zenyte left it unconverted — corrected).
                 ds_name = fkey + "_DS"
                 if ds_name in FURNITURE:
                     above.kind = _HALL_TO_DS[above.kind]
                     above.furniture.append(FurnitureItem(
                         _HALL_STAIR_TO_DS_SPACE[space_key], ds_name,
-                        lx, lz, pend["shape"], pend["angle"]))
+                        lx, lz, site.shape, site.angle))
             self.enter_house(session, active.house.build_mode,
                              spawn=self._relational_spawn(session,
                                                           active))
@@ -1856,11 +1717,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 
         tiles = self._room_tiles(active, room)
         if old is not None:
-            self._apply_item(active, room,
-                             FurnitureItem(space_key, old.furniture,
-                                           old.x, old.z, old.shape,
-                                           old.rot),
-                             tiles, remove=True)
+            self._apply_item(active, room, old, tiles, remove=True)
             tiles = self._room_tiles(active, room)
         self._apply_item(active, room, item, tiles)
         if f.get("refresh") == 1:
@@ -1872,7 +1729,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
     # ── furniture removal (RemoveObjectD) ────────────────────────
 
     def _remove_clicked(self, session, info, **_):
-        active = self._gate_furniture(session)
+        active = self._building_house(session)
         if active is None:
             return
         room = self._room_of_click(session, active)

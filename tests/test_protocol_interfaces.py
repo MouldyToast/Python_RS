@@ -57,6 +57,41 @@ MASK = 0x89ABCDEF12345678
 FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
 
 
+class PartySelectionPackets(BankPacketTestCase):
+    def test_party_actions_require_the_current_granted_modal(self):
+        from api.player_output.dialogs import register_dialog_packets
+        from content.bosses.toa import toa_party
+        from engine.packet_handler_registry import PacketHandlerRegistry
+
+        self.enterContext(patch.multiple(toa_party, _server=None, _parties={}, _player_party={},
+                                         _list_lines={}, _viewing={}, _details_tab={}, _next_party_id=1))
+        self.server._players = {}
+        self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
+        toa_party.init(self.bus, self.server)
+        self.player.logged_in = True
+        name = self.player.username.lower()
+        create = client_encoders.resume_pause_button(772 << 16 | 1, 1)
+        disband = client_encoders.resume_pause_button(774 << 16 | 1, 4)
+        self.packet(create)
+        self.assertIsNone(toa_party.get_party(name))
+        toa_party.on_obelisk_click(self.player)
+        self.player.ui.clear_events(772)
+        self.packet(create)
+        self.assertIsNone(toa_party.get_party(name))
+        toa_party.on_obelisk_click(self.player)
+        self.packet(create)
+        self.assertEqual(self.player.open_modal_ifaces, [774])
+        party = toa_party.get_party(name)
+        self.assertIsNotNone(party)
+        self.packet(client_encoders.close_modal())
+        self.packet(disband)
+        self.assertIs(toa_party.get_party(name), party)
+        toa_party.on_obelisk_click(self.player)
+        self.packet(disband)
+        self.assertIsNone(toa_party.get_party(name))
+
+
 class FairyRingPackets(BankPacketTestCase):
     def setUp(self):
         super().setUp()

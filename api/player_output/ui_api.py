@@ -430,9 +430,6 @@ def clear_chat_dialog(session):
 _PENDING_DIALOG_ATTRS = (
     # combat equipment (destroy dialog)
     "pending_destroy",
-    # construction build menu
-    "poh_pending_build",
-    "poh_pending_create",
     # alchemy cast-in-progress
     "alchemy_pending",
     # teleother accept/decline

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with POH room and furniture selections.**
+**Improve the shared gameplay API and engine first. Start with Teleother offer ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,27 +23,35 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · POH room and furniture selections
+## Active batch · Teleother offer ownership
 
-**First change** · Add a RESUME_PAUSEBUTTON regression through
-[ConstructionPlugin](content/skills/construction/construction.py).
-Open the room menu with a pending site, then send 212:0 sub 1. The
-_room_menu_pick handler ignores the child and consumes the site.
-Prove that only 212:4 sub 1 can start the Parlour confirmation.
-Check the equivalent wrong child on 458 before a valid furniture pick.
+**First change** · Extend [the magic packet tests](tests/test_magic_content_discovery.py).
+Use teleother_players(distance=8), cast child 67 and advance one approach
+tick. Replace the recipient's 326 with if_open_main_modal(target, 212).
+The offer survives replacement and a late RESUME_PAUSEBUTTON 326:97
+sub -1 closes 212. Verify the replacement stays open, no travel starts
+and a new offer can be received once the player is available.
 
-1. Trace CS2 648 and 652 for 212:4 and 1405 and the keyboard listener
-   for 458:2. Verify one-based room IDs, filtered furniture rows and
-   the actual grants. Compare OpenRune ResumePauseButtonHandler and
-   PlayerInterfaceExtensions with dialogs.handle_resume_pausebutton.
-2. Use the existing main modal data lifetime for the site and build
-   selection. Check both poh_pending_create and poh_pending_build,
-   their close subscriptions and house release. Keep accepted build
-   work separate from menu cleanup. Test a repeated open, replacement,
-   walk, logout, delay and stale selection after changing houses.
-3. Check related pause handlers in portal_nexus, bank_tutorial, magic
-   and toa_party for shared validation. Distinguish static or scripted
-   rows from server-granted rows before sharing registration logic.
+1. Trace [MagicPlugin's offer and reply](content/skills/magic/magic.py)
+   through both packet registrations and the recipient's close path.
+   Check 326:97 and 326:99 in teleport_other.if. These legacy type 6
+   buttons use static input. Compare OpenRune ResumePauseButtonHandler,
+   If3ButtonHandler and PlayerInterfaceExtensions. Keep static replies
+   distinct from server-granted dynamic rows.
+2. Tie the offer to the main interface lifetime. Preserve the existing
+   opening packets, Accept Aid, busy refusal, approach, payment, XP and
+   recipient teleport checks. Check wrong op and sub, delay, decline,
+   duplicate answers, walk, replacement, death and either player logging
+   out. Remove obsolete pending state and cleanup after migrating callers.
+3. Check other standalone main panels with manual pending state. Review
+   ToA party preset Select and Clear separately. The raw IF_BUTTONX
+   handler for 774:98 checks leadership and slot but lacks a modal check.
+   Confirm the component and op grants before migrating it.
+
+**POH client follow-up** · Check native room and furniture selection with
+mouse and number shortcuts. BrowserWidgetActions currently restricts
+non-chat resume input to sailing. Verify browser CS2 652, 1405 and 1632
+and the emitted components and slots before enabling 212 and 458.
 
 **Nexus follow-up** · Capture native 243 IF_BUTTOND targets for empty
 panels, occupied rows, reorder and left-click. Check CS2 2360 and 2361

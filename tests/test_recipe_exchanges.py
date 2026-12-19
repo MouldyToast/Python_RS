@@ -460,20 +460,6 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 121), 2)
         self.assertIsNone(self.player.herblore_task)
 
-    def test_build_progress_is_separate_from_production_timing(self):
-        from content.skills.construction.construction import ConstructionPlugin
-
-        house = ConstructionPlugin()
-        self.player.poh_active = SimpleNamespace(region=Mock(contains=Mock(return_value=True)), pending_load=False)
-        self.bus.subscribe_unbound("player_tick", house._house_tick)
-        with patch.object(house, "_complete_build") as finish:
-            house._start_build_task(self.player, self.player.poh_active, None, {}, "SMALL_SUNFLOWER", None)
-            self.ticks(1)
-            finish.assert_not_called()
-            self.ticks(1)
-            finish.assert_called_once()
-            self.assertIsNone(self.player.poh_build_task)
-
     def test_tending_rechecks_original_campfire_before_each_log(self):
         from api.stats.stats import STAT_FIREMAKING
         from content.skills.firemaking.campfire import CampfirePlugin

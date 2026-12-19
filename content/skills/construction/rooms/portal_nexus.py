@@ -2,11 +2,11 @@ from dataclasses import dataclass
 from functools import partial
 
 from api.config import refs
-from api.player_output.dialogs import choice_dialog, register_pausebutton_handler
+from api.player_output.dialogs import choice_dialog, register_modal_pausebutton
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_modals, if_open_main_modal, if_set_events, mes
-from api.script.script_dsl import modal_open, on_modal_button, on_modal_drag, on_op_loc
+from api.script.script_dsl import on_modal_button, on_modal_drag, on_op_loc
 from api.stats.stats import STAT_MAGIC, base_level
 from engine.game.loc_world import send_loc_add_ops_to
 from engine.game.player_queue import is_delayed
@@ -306,10 +306,6 @@ def _op2_teleport_menu(session, info, **_):
 
 
 def _on_teleport_resume(session, component, sub):
-    if not modal_open(session, (_IF_TELEPORT,)) or is_delayed(session):
-        return
-    if not session.ui.has_event(_IF_TELEPORT, component, sub, IfEvent.PauseButton):
-        return
     slots = (session.varps.get_varbit(_VB_SLOT[i]) for i in range(1, _slot_limit(session) + 1))
     rows = [dest for dest in slots if dest in NEXUS_DESTINATIONS]
     extra = component in (_EXTRA_ROWS, _EXTRA_KEYS)
@@ -431,7 +427,7 @@ def register_interactions(bus):
         for op in (1, 2, 3):
             on_op_loc(bus, op, loc_id, _amulet_op)
 
-    register_pausebutton_handler(_IF_TELEPORT, _on_teleport_resume)
+    register_modal_pausebutton(_IF_TELEPORT, _on_teleport_resume)
     button = partial(on_modal_button, bus, modal=_CONFIG)
     confirming = partial(_config_active, confirming=True)
     button(refs.components.telenexus_telenexus_donebutton, handler=_done, guard=_config_active)

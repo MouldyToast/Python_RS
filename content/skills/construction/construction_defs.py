@@ -1,61 +1,4 @@
-"""
-content/skills/construction/construction_defs.py — the Construction (POH)
-data tables.
-
-PURE DATA. No logic, no engine imports. Same contract as
-crafting_defs.py / fletching_defs.py: reviewable against the sources
-without reading any code.
-
-Ported from the Zenyte construction package (rsmod and OpenRune carry no
-construction content):
-    construction/Construction.java              (core flows)
-    construction/ConstructionConstants.java     (anims, doors, nails)
-    construction/constants/RoomType.java        (rooms + template zones)
-    construction/constants/House.java           (house locations)
-    construction/constants/FurnitureSpace.java  (hotspot -> furniture)
-    construction/constants/Furniture.java       (595 entries)
-
-Rev-239 verification (osrs-dumps):
-  * Every loc / obj id below machine-checked against symbols/loc.sym +
-    symbols/obj.sym — zero misses after one Zenyte typo fix
-    (STAINED_GLASS 132300 -> 13230 poh_lumbridge_window_guthix2).
-  * Anims (seq.sym): 3676 human_poh_build, 3683 human_poh_build_floor,
-    3684 human_poh_build_wall, 2293 farming_watering.
-  * Interfaces (interface.sym): 71 poh_loading, 212 poh_add_room,
-    370 poh_options, 458 poh_furniture_creation.
-  * Varbits (varbit.sym): 2176 poh_building_mode, 4744 poh_tele_toggle,
-    6269 poh_doors_option.  Zenyte used 3983 for the doors toggle —
-    at rev 239 that bit is poh_menagerie_multiform_corppet; 6269 is
-    the correct doors bit.
-  * FURNITURE levels + materials arbitrated against the cache
-    `furniture` dbtable (525 rows, dump.dbrow table 110): CACHE WINS
-    on every conflict.  4 Zenyte construction-level errors and ~45
-    material errors corrected (e.g. MEDIUM/LARGE_STATUES used 8486
-    adamant fire arrows for 8786 marble_block; CURTAINS used planks
-    for 8790 cloth; OAK_LEVER/TEAK_LEVER had swapped planks+levels).
-    XP is not in the cache — Zenyte values kept; they match the
-    per-plank XP system (plank 29 / oak 60 / teak 90 / mahogany 140).
-  * secondary skill requirements (reqs=) come straight from the cache
-    rows — data Zenyte only had as TODO comments (barrels need
-    Cooking, trophy armour needs Smithing, rune cases Runecraft...).
-  * ROOM costs/levels arbitrated against the cache `poh_room` dbtable
-    (table 111): one fix — ACHIEVEMENT_GALLERY costs 200000, not
-    Zenyte's 250000.  slot numbers == poh_add_room menu ids
-    (confirmed against [clientscript,poh_add_room_init]).
-  * row= is the `furniture` dbtable row id.  At rev 239
-    [clientscript,poh_furniture_creation_entry] (1404) takes
-    (slot:int, row:dbrow, level:int, materials:string, built:boolean)
-    and pulls the display name + model item from the row itself.
-
-Template zone coordinates (ROOMS chunk=) are Zenyte-sourced map data
-and cannot be verified from the dumps — in-game verification is a
-Sitting 2 checklist item in construction_masterplan_v1.md.
-
-Deliberately not ported (masterplan do-not-port ledger): raids storage
-units + wilderness STASH units (not POH systems), LOW/MID/HIGH_LEVEL_
-PLANTS placeholders (loc id 0), DISPLAYED_RUNE_CASES duplicate, and the
-rev-239 League Hall / Portal Nexus rooms (no Zenyte template data).
-"""
+# Construction data adapted from the Zenyte construction package.
 from api.config import refs
 
 
@@ -108,14 +51,13 @@ VARBIT_HOUSE_STYLE    = refs.varbits.poh_house_style   # poh_house_style
 VARBIT_HOUSE_LOCATION = refs.varbits.poh_house_location   # poh_house_location
 
 IF_LOADING       = refs.interfaces.poh_loading    # poh_loading (overlay while the map builds)
-IF_ADD_ROOM      = refs.interfaces.poh_add_room   # poh_add_room
+ROOM_LIST = (refs.interfaces.poh_add_room, 4)
 IF_HOUSE_OPTIONS = refs.interfaces.poh_options   # poh_options
-IF_BUILD_MENU    = refs.interfaces.poh_furniture_creation   # poh_furniture_creation
+FURNITURE_CONTENTS = (refs.interfaces.poh_furniture_creation, 2)
 COMPONENT_ROOM_COUNT = (370, 23)   # poh_options:roomcount text child
 
-CS_BUILD_MENU_ENTRY  = 1404  # poh_furniture_creation_entry
-                             # (slot, dbrow, level, materials_str, built)
-CS_BUILD_MENU_LAYOUT = 1406  # script1406 (visible_count, is_refresh)
+CS_BUILD_MENU_ENTRY = 1404
+CS_BUILD_MENU_LAYOUT = 1406
 
 EXIT_PORTAL_LOC = 4525   # poh_exit_portal
 WINDOW_HOTSPOT  = 13830  # poh_dynamic_window (transparent wall filler)
@@ -306,4 +248,8 @@ for _k, _v in FURNITURE.items():
     for _loc in _v["locs"]:
         LOC_TO_FURNITURE.setdefault(_loc, _k)
 
-ROOM_BY_SLOT = {v["slot"]: k for k, v in ROOMS.items() if v["slot"] > 0}
+ROOM_MENU_RANGES = ((1, 7), (9, 9), (11, 29))
+ROOM_BY_SLOT = {
+    room["slot"]: kind for kind, room in ROOMS.items()
+    if any(first <= room["slot"] <= last for first, last in ROOM_MENU_RANGES)
+}
