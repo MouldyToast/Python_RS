@@ -98,7 +98,7 @@ class SailingCargoTests(unittest.TestCase):
         bus = EventBus()
         hold.register_cargo_hold(bus, self.server)
         self.hold[0] = (995, 8)
-        self.session.pending_count_input = None
+        self.session.pending_input = None
         with patch("api.player_output.ui_api._runclientscript"), patch.object(hold, "inv_send"):
             for change in ("slot", "boat"):
                 with self.subTest(change=change):
@@ -109,7 +109,7 @@ class SailingCargoTests(unittest.TestCase):
                         self.hold[0] = (377, 1)
                     else:
                         self.session.sailing_boat = object()
-                    self.session.pending_count_input(1)
+                    self.session.pending_input(1)
                     self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
 
     def test_withdraw_x_reply_after_boat_switch_does_not_touch_either_hold(self):

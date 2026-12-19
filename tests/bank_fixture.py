@@ -10,6 +10,7 @@ from api.player.player import Player
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
+from api.player_output.ui_api import count_dialog
 from api.script import script_dsl
 from content.interfaces.bank import bank, bank_controls, bank_item_ops, bank_side_ops
 from engine.events.event_bus import EventBus
@@ -53,6 +54,11 @@ class BankTestCase(TestCase):
         )
         player.writer = Mock()
         return player, output
+
+    def start_count(self, callback):
+        count_dialog(self.player, "How many?", callback)
+        self.output.clear()
+        return self.player.pending_input
 
     def open(self):
         bank.open_bank(self.player, self.server)

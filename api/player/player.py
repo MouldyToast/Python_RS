@@ -50,7 +50,7 @@ class Player:
     _path: object = None             # movement route (BFS output)
     _route: object = None            # deque of waypoints (movement.py)
     alchemy_pending: object = None   # alchemy.py cast-in-progress
-    pending_count_input: object = None  # dialog resume callback
+    pending_input: object = None
     regen_clock: int | None = None
     interaction: object = None       # InteractionState or None — unified
                                      # interaction intent (engine/interact/

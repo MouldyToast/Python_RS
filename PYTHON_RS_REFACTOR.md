@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with count prompt cancellation and busy state.**
+**Improve the shared gameplay API and engine first. Start with delayed chat continuations.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,37 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Count prompt cancellation and busy state
+## Active batch · Delayed chat continuations
 
-**First change** · Extend [the sceptre tests](tests/test_accursed_sceptre.py)
-using the real count_dialog. Use 1,000 revenant ether on an uncharged
-Accursed sceptre, replace the quantity prompt with mesbox and send a late
-RESUME_P_COUNTDIALOG. Replacement clears pending_count_input but leaves
-accursed_sceptre_prompt and busy varbit 12393 set. The new message must
-survive, the player must be free and the items must stay unchanged.
+**First change** · Extend [the gate tests](tests/test_doors_and_gates.py)
+with real dialogues, InterfaceState and registered pause-button packets.
+Click the south Al Kharid gate as 44052 from the west before quest stage
+100. With the player's opening line mounted, delay the player two ticks
+and send RESUME_PAUSEBUTTON 217:5 sub -1. The guard's reply (231) opens
+while the delay is still two ticks. The existing toll test calls mocked
+callbacks directly. No delayed reply should advance dialogue or pay a toll.
 
-1. Compare OpenRune count input, protected access and chat close with
-   [CountDialog and clear_chat_dialog](api/player_output/ui_api.py).
-   [Accursed sceptre](content/items/accursed_sceptre.py) compares the
-   submit callback with a CountDialog object. The activation test mocks
-   count_dialog and stores the callback directly, masking this mismatch.
-2. Trace [Warped sceptre](content/items/warped_sceptre.py) through charging,
-   refund choices and item statements. It stores prompt attribute names
-   and clears session fields itself. Consolidate prompt completion and
-   cancellation in the existing API. Check where a client abort is needed
-   and avoid clearing another action's busy state.
-3. Verify submit, duplicate, replacement, walk, logout and invalidation
-   by a main modal or inventory change. Include count-to-statement
-   transitions and preserve overlay quantity prompts and bank interactions.
-   Then check name and string prompts for the same ownership problems.
+1. Trace OpenRune ResumePauseButtonHandler and ProtectedAccess
+   resumePauseButtonWithProtectedAccess through failed resumption and
+   chat close. Compare [_continue_chat](api/player_output/dialogs.py),
+   choice and skill menus. Only the destroy path checks delay in
+   _continue_chat. Distinguish invalid grants from lost protected access.
+2. Verify delayed player and NPC lines, messages, item statements and
+   confirmations. Preserve replacement prompts, release owned busy state
+   on cancellation and verify duplicates, walking and logout. Run the
+   normal toll path through the third choice, payment and next tick.
+3. Check [_master_reply](content/skills/sailing/sailing_tasks.py) and
+   [gate callbacks](content/generic/locs/al_kharid_gate.py) for shared
+   continuation checks. Keep NPC identity, location and toll rules with
+   their actual owners. Keep main-modal and overlay button handling separate.
+
+**Browser input follow-up** · The gameframe script list includes 109
+(name) but lacks 108 (count) and 110 (string). Check the browser relay
+and widget listeners for TRIGGER_ONDIALOGABORT (84), CS2 138 and
+meslayer_close before enabling other inputs. Verify keyboard submit,
+Escape, replacement and walking with cache 2796 and the TSPS client.
+Native count replies contain only the amount, so a late packet after a
+second count opens cannot be distinguished by a prompt ID.
 
 **Browser chat follow-up** · Thammaron's dismantle starts with objectbox
 193 before the confirmation. Check CS2 2868 and 2869, IF_SETOBJECT and

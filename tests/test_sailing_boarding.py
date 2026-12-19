@@ -539,7 +539,13 @@ class BoatSelectionPackets(unittest.TestCase):
         self.send(friend)
         self.assert_stopped()
         self.assertEqual(self.contexts().count("CS2_109"), 1)
-        self.assertTrue(callable(player.pending_name_input))
+        self.assertEqual(player.pending_input.kind, "name")
+        with patch.object(gangplank, "_board_boat_of") as board:
+            if_open_main_modal(player, 212)
+            self.send(resume_namedialog("Owner"))
+            board.assert_not_called()
+        self.assertIsNone(player.pending_input)
+        self.assertEqual(player.open_modal_ifaces, [212])
         self.board.assert_not_called()
 
     def test_walk_replacement_and_logout_discard_selection(self):

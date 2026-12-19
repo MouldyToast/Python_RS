@@ -37,7 +37,7 @@ class StorageInputTests(BankPacketTestCase):
                           (192, deposit_box.COMP_BOX_DEPOSITWORN_TOGGLE)):
             with self.subTest(component=component):
                 self.button(component, 1)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
                 self.assertEqual(self.output, [])
 
     def test_lock_editor_packets_and_grants_on_both_hosts(self):
@@ -55,7 +55,7 @@ class StorageInputTests(BankPacketTestCase):
                     script_codecs.run_client_script(7784, popup[0] << 16 | popup[1]),
                     encode_if_set_events(906, 8, 0, 27, IfEvent.Op1),
                 ])
-                prompt = self.player.pending_count_input
+                prompt = self.player.pending_input
                 self.assertIsNotNone(prompt)
                 for child, op, sub in ((8, 2, 0), (8, 1, -1), (8, 1, 28), (10, 1, 0), (11, 2, -1)):
                     self.button((906, child), op, sub)
@@ -69,7 +69,7 @@ class StorageInputTests(BankPacketTestCase):
                 self.assertEqual(self.player.varps.get_varp(4611), (1 << 27) | (1 << 30))
                 self.button((906, 10), 1)
                 self.button((906, 8), 1, 27)
-                self.assertIs(self.player.pending_count_input, prompt)
+                self.assertIs(self.player.pending_input, prompt)
                 self.output.clear()
                 self.reply(0)
                 self.reply(0)
@@ -82,21 +82,21 @@ class StorageInputTests(BankPacketTestCase):
         self.bank[0] = (15469, 0)
         self.open()
         self.button((12, 141), 1)
-        old = self.player.pending_count_input
+        old = self.player.pending_input
         self.button((12, 140), 1)
-        confirm = self.player.pending_count_input
+        confirm = self.player.pending_input
         self.assertTrue(self.player.ui.contains_overlay(289))
         self.assertNotIn(906, self.player.ui.events)
         self.output.clear()
         old(1)
         self.button((906, 10), 1)
-        self.assertIs(self.player.pending_count_input, confirm)
+        self.assertIs(self.player.pending_input, confirm)
         self.assertEqual(self.output, [])
         self.button((12, 141), 1)
-        current = self.player.pending_count_input
+        current = self.player.pending_input
         confirm(1)
         old(0)
-        self.assertIs(self.player.pending_count_input, current)
+        self.assertIs(self.player.pending_input, current)
         self.assertEqual(self.bank[0], (15469, 0))
         self.assertTrue(self.player.ui.contains_overlay(906))
         self.reply(0)
@@ -106,7 +106,7 @@ class StorageInputTests(BankPacketTestCase):
             with self.subTest(action=action):
                 self.open()
                 self.button((12, 141), 1)
-                old = self.player.pending_count_input
+                old = self.player.pending_input
                 if action == "side":
                     ui_api.if_close_sub(self.player, ui_api.SIDEMODAL)
                 elif action == "close":
@@ -117,7 +117,7 @@ class StorageInputTests(BankPacketTestCase):
                     self.box()
                 else:
                     PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
                 self.assertFalse(self.player.ui.contains_overlay(906))
                 self.assertNotIn(906, self.player.ui.events)
                 self.output.clear()
@@ -161,7 +161,7 @@ class StorageInputTests(BankPacketTestCase):
     def test_box_reply_cannot_deposit_replacement_or_change_quantity(self):
         self.box()
         self.button(deposit_box.COMP_BOX_INVENTORY, 5, 0, 385)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         self.backpack[0] = (1323, 1)
         self.reply(1)
         self.assertTrue(self.bank.is_empty())
@@ -170,7 +170,7 @@ class StorageInputTests(BankPacketTestCase):
     def test_invalid_clicks_keep_the_live_bank_prompt(self):
         self.open()
         self.button(bank_item_ops.COMP_SIDE_ITEMS, 7, 0, 385)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.assertIsNotNone(prompt)
         for component, op, slot, item in (
             ((15, 3), 7, 0, -1), ((15, 3), 7, 0, 1323), ((15, 3), 2, 0, 995),
@@ -180,7 +180,7 @@ class StorageInputTests(BankPacketTestCase):
         ):
             with self.subTest(component=component, op=op, slot=slot, item=item):
                 self.button(component, op, slot, item)
-                self.assertIs(self.player.pending_count_input, prompt)
+                self.assertIs(self.player.pending_input, prompt)
                 self.assertTrue(self.bank.is_empty())
         self.reply(1)
         self.assertEqual(self.bank[0], (385, 1))
@@ -205,7 +205,7 @@ class StorageInputTests(BankPacketTestCase):
             with self.subTest(action=action):
                 self.box()
                 self.button((192, 24), 5, 0, 385)
-                self.assertIsNotNone(self.player.pending_count_input)
+                self.assertIsNotNone(self.player.pending_input)
                 if action == "replace":
                     self.open()
                 elif action == "close":
@@ -215,7 +215,7 @@ class StorageInputTests(BankPacketTestCase):
                 else:
                     PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
                     self.button((192, 24), 5, 0, 385)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
                 self.reply(1)
                 self.assertTrue(self.bank.is_empty())
                 self.assertEqual(self.backpack[0], (385, 1))
@@ -286,7 +286,7 @@ class StorageInputTests(BankPacketTestCase):
         self.backpack[1] = (1323, 1)
         self.box()
         self.button((192, 24), 5, 0, 385)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.assertIsNotNone(prompt)
         for slot in (0, 1):
             with self.subTest(slot=slot):
@@ -294,7 +294,7 @@ class StorageInputTests(BankPacketTestCase):
                 self.assert_box_drag_rejected(385, 1323)
                 ui_api.if_set_events(self.player, (192, 24), slot, slot, deposit_box.BOX_EVENTS)
         self.assert_box_drag_rejected(385, 995)
-        self.assertIs(self.player.pending_count_input, prompt)
+        self.assertIs(self.player.pending_input, prompt)
         self.reply(1)
         self.assertEqual(self.bank[0], (385, 1))
 
@@ -378,7 +378,7 @@ class StorageInputTests(BankPacketTestCase):
         self.box()
         self.button((192, 24), 5, 0, 385)
         self.packet(client_encoders.if_buttond(192 << 16 | 24, 0, 1, 385, 1323))
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.reply(1)
         self.assertEqual(self.backpack[:2], [(1323, 1), (385, 1)])
         self.assertTrue(self.bank.is_empty())
@@ -390,9 +390,9 @@ class StorageInputTests(BankPacketTestCase):
         self.bank[0] = (995, 7)
         self.open()
         self.button((12, 12), 6, 0, 995)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         if_close_sub(self.player, SIDEMODAL)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.button((12, 12), 7, 0, 995)
         self.button((15, 3), 2, 0, 385)
         self.reply(1)
@@ -406,7 +406,7 @@ class StorageInputTests(BankPacketTestCase):
         self.assertEqual(self.player.open_modal_ifaces, [724, 725])
         storage = get_inv(self.player, INV_GROUP_STORAGE)
         self.button((725, 0), 6, 0, 385)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         self.backpack[0] = (995, 9)
         self.reply(3)
         self.assertTrue(storage.is_empty())
@@ -414,7 +414,7 @@ class StorageInputTests(BankPacketTestCase):
         self.reply(4)
         self.assertEqual(storage[0], (995, 4))
         self.button((724, 10), 6, 0, 995)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         storage[0] = (385, 1)
         self.reply(1)
         self.assertEqual(storage[0], (385, 1))
@@ -432,11 +432,11 @@ class StorageInputTests(BankPacketTestCase):
         self.backpack[0] = (5341, 1)
         self.exchange()
         self.button((126, 1), 3)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.assertIsNotNone(prompt)
         for component, op, slot in (((126, 1), 3, 0), ((126, 1), 9, -1), ((126, 2), 3, -1)):
             self.button(component, op, slot)
-            self.assertIs(self.player.pending_count_input, prompt)
+            self.assertIs(self.player.pending_input, prompt)
         self.reply(1)
         self.assertEqual(tools.stored_get(self.player, "rake"), 1)
         self.button((125, 8), 3)
@@ -452,13 +452,13 @@ class StorageInputTests(BankPacketTestCase):
         self.exchange()
         tools.stored_set(self.player, "secateurs", 1)
         self.button((125, 11), 3)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         tools.secateurs_set_fairy(self.player, True)
         self.reply(1)
         self.assertEqual(tools.stored_get(self.player, "secateurs"), 1)
         self.backpack[0] = (tools.OBJ_FAIRY_SECATEURS, 1)
         self.button((126, 4), 3)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         tools.secateurs_set_fairy(self.player, False)
         self.reply(1)
         self.assertEqual(self.backpack[0], (tools.OBJ_FAIRY_SECATEURS, 1))

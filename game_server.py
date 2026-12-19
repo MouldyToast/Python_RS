@@ -217,7 +217,7 @@ class PlayerSession:
         "ctrl_run", "build_center_x", "build_center_z",
         "visible_zone_keys", "last_processed_zone",
         "music_track", "music_ticks", "music_region", "combat",
-        "_path", "_route", "alchemy_pending", "pending_count_input",
+        "_path", "_route", "alchemy_pending", "pending_input",
         "regen_clock", "interaction",
     ))
 

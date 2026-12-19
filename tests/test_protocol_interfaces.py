@@ -1511,12 +1511,12 @@ assert.deepEqual(decoded, [
         session = self.session
         ui_api.if_open_main(session, 446)
         ui_api.count_dialog(session, "How many?", Mock())
-        prompt = session.pending_count_input
+        prompt = session.pending_input
         ui_api.if_close_sub(session, ui_api.SIDEMODAL)
         self.assertEqual(session.open_modal_ifaces, [446])
-        self.assertIs(session.pending_count_input, prompt)
+        self.assertIs(session.pending_input, prompt)
         ui_api.if_open_main_side_pair(session, 12, 15)
-        self.assertIsNone(session.pending_count_input)
+        self.assertIsNone(session.pending_input)
         ui_api.if_close_sub(session, ui_api.SIDEMODAL)
         self.assertEqual(session.open_modal_ifaces, [12])
         ui_api.close_modals(session)

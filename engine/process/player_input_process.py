@@ -290,14 +290,9 @@ class PlayerInputProcess:
             _flush_varps(session)
 
     def _handle_resume_countdialog(self, session, count):
-        callback = getattr(session, "pending_count_input", None)
-        if callback is None:
-            return
-        try:
-            callback(abs(count))
-        except Exception:
-            logger.exception(
-                f"[{session.username}] count-dialog callback failed")
+        from api.player_output.ui_api import resume_input
+
+        resume_input(session, "count", abs(count))
         _flush_varps(session)
 
     def _handle_public_chat(self, session, message):

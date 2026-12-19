@@ -57,7 +57,7 @@ class BankItemOpsTests(BankEquipmentFixture):
                 self.click(SIDE, op, 0)
                 self.assertEqual(self.bank[0], (995, amount))
                 self.assertEqual(self.backpack[0], (995, 20 - amount) if amount < 20 else None)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
 
     def test_withdraw_fixed_default_remembered_and_all_but_one(self):
         self.open()
@@ -77,7 +77,7 @@ class BankItemOpsTests(BankEquipmentFixture):
                 self.click(GRID, op, 0)
                 self.assertEqual(self.backpack[0], (995, amount))
                 self.assertEqual(self.bank[0], (995, 20 - amount) if amount < 20 else None)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
         self.bank[0] = (995, 1)
         self.output.clear()
         self.click(GRID, 8, 0)
@@ -105,7 +105,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.assertEqual(self.backpack[0], (995, 16))
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 3)
         self.assertEqual(self.player.varps.get_varbit(QTY), 2)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.click(GRID, 6, 0)
         self.resume(0)
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
@@ -123,7 +123,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.click((12, 29))
         self.click(QTY_X, 1)
         self.assertEqual(self.player.varps.get_varbit(QTY), 3)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.click(QTY_X, 2)
         self.resume(0)
         self.assertEqual(self.player.varps.get_varbit(QTY), 0)
@@ -151,7 +151,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
         self.click(GRID, 6, 0)
         if_close(self.player, self.bus)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.resume(3)
         self.assertEqual(self.bank[0], COINS)
 
@@ -196,7 +196,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.bank[:2] = [(venator_bow.ESSENCE, 4), bow]
         self.open()
         self.click(GRID, 9, 1)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         self.resume(6)
         charged = next(e for e in self.bank if e is not None)
         self.assertEqual(venator_bow.charges(charged), 6)
@@ -238,7 +238,7 @@ class BankItemOpsTests(BankEquipmentFixture):
             for slot in (-1, 1):
                 with self.subTest(component=component, slot=slot):
                     self.click(component, op, slot)
-                    self.assertIsNone(self.player.pending_count_input)
+                    self.assertIsNone(self.player.pending_input)
 
 
 if __name__ == "__main__":

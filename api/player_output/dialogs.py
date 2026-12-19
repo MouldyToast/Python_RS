@@ -119,14 +119,14 @@ def _skill_menu_continue(session, child, sub):
         menu.on_select(session, menu.options[slot].recipe, quantity)
 
 
-def _open_chat_menu(session, interface, *, unclamp):
+def _open_chat_menu(session, interface, *, unclamp, busy=False):
     from api.player_output.ui_api import SUB_MODAL, _open_sub, run_client_script
 
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, unclamp)
     _flush_varps(session)
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
     _show_chatmodal(session)
-    _open_sub(session, interface, *CHAT_MODAL, SUB_MODAL, "chatmodal")
+    _open_sub(session, interface, *CHAT_MODAL, SUB_MODAL, "chatmodal", busy=busy)
     run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
 
 
@@ -159,10 +159,10 @@ def _continue_chat(component, session, child, sub):
         callback()
 
 
-def choice_dialog(session, title, options, callback):
+def choice_dialog(session, title, options, callback, *, busy=False):
     from api.player_output.ui_api import if_set_events, run_client_script
 
-    _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1)
+    _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1, busy=busy)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
     if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
     session.pending_choice_input = (callback, len(options))
@@ -249,16 +249,17 @@ CS2_OBJBOX_SETBUTTONS = 2868
 ITEM_STATEMENT_ZOOM = 400
 
 
-def item_statement(session, item_id, text, callback=None, *, announce=True):
-    """Open TSPS ItemStatementDialogue's revision-243 item and text box."""
-    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script
+def item_statement(session, item_id, text, callback=None, *, announce=True, busy=False):
+    from api.player_output.ui_api import (
+        SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script,
+    )
 
     if announce:
         mes(session, text)
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
     _flush_varps(session)
     _show_chatmodal(session)
-    _open_sub(session, OBJECTBOX_INTERFACE, *CHAT_MODAL, SUB_MODAL, "objectbox")
+    _open_sub(session, OBJECTBOX_INTERFACE, *CHAT_MODAL, SUB_MODAL, "objectbox", busy=busy)
     run_client_script(session, CS2_OBJBOX_SETBUTTONS, "Click here to continue")
     if_set_events(session, OBJECTBOX_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
     _send(session, *interface_output.set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
@@ -284,13 +285,19 @@ def double_item_statement(session, first, second, text, callback=None):
 
 
 def string_dialog(session, title, callback):
-    """Chatbox text-entry.  callback(text)."""
-    from api.player_output.ui_api import clear_chat_dialog, run_client_script
+    from api.player_output.ui_api import InputDialog, clear_chat_dialog, run_client_script
 
     clear_chat_dialog(session)
+    session.pending_input = InputDialog(session, "string", callback)
     run_client_script(session, CS2_MESLAYER_MODE9, title, 0)
-    session.pending_string_input = callback
-    logger.info(f"[{session.username}] string_dialog '{title}'")
+
+
+def name_dialog(session, title, callback):
+    from api.player_output.ui_api import InputDialog, clear_chat_dialog, run_client_script
+
+    clear_chat_dialog(session)
+    session.pending_input = InputDialog(session, "name", callback)
+    run_client_script(session, 109, title)
 
 
 PAUSEBUTTON_HANDLERS = {
@@ -375,30 +382,15 @@ def handle_resume_pausebutton(session, message, players):
 
 
 def handle_resume_stringdialog(session, text, players):
-    logger.info(f"[{session.username}] RESUME_P_STRINGDIALOG '{text}'")
-    callback = getattr(session, "pending_string_input", None)
-    session.pending_string_input = None
-    if callback is None:
-        return
-    try:
-        callback(text)
-    except Exception:
-        logger.exception(f"[{session.username}] string callback failed")
+    from api.player_output.ui_api import resume_input
 
-
-def name_dialog(session, title, callback):
-    from api.player_output.ui_api import clear_chat_dialog, run_client_script
-
-    clear_chat_dialog(session)
-    session.pending_name_input = callback
-    run_client_script(session, 109, title)
+    resume_input(session, "string", text)
 
 
 def handle_resume_namedialog(session, text, players):
-    callback = getattr(session, "pending_name_input", None)
-    session.pending_name_input = None
-    if callback is not None:
-        callback(text)
+    from api.player_output.ui_api import resume_input
+
+    resume_input(session, "name", text)
 
 
 def register_dialog_packets(server):

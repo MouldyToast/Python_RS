@@ -533,7 +533,7 @@ class RecipeTests(BankTestCase):
             with self.subTest(child=child):
                 self.button(446, child)
                 self.assertEqual(self.player.varps.get_varp(2224), 1)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
                 self.assertIsNone(getattr(self.player, "crafting_task", None))
         self.ticks(15)
         self.assertEqual(self.backpack[:], before)
@@ -544,7 +544,7 @@ class RecipeTests(BankTestCase):
         for child, expected in ((61, 5), (62, 10), (64, 28), (60, 1)):
             with self.subTest(child=child):
                 self.button(446, 63)
-                self.assertIsNotNone(self.player.pending_count_input)
+                self.assertIsNotNone(self.player.pending_input)
                 self.button(446, child)
                 self.count_reply(7)
                 self.assertEqual(self.player.varps.get_varp(2224), expected)
@@ -631,7 +631,7 @@ class RecipeTests(BankTestCase):
         self.backpack[0] = (995, 1)
         self.count_reply(3)
         self.button(324, 132)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.assertEqual(inv_count(self.backpack, 1741), 1)
         self.assertEqual(inv_count(self.backpack, 995), 0)
         self.backpack[0] = (995, 2)
@@ -664,7 +664,7 @@ class RecipeTests(BankTestCase):
         self.button(312, 4)
         self.button(312, 9)
         self.button(312, 6)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.assertIsNone(getattr(self.player, "smithing_task", None))
         open_anvil()
         self.count_reply(3)

@@ -1,23 +1,19 @@
-"""The Accursed and Thammaron's sceptres from TSPS AccursedSceptre.plugin.js."""
-
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from random import randint
 
-from api.config import refs
 from api.areas.wilderness import is_in_location
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import after_equipment_change, confirm_item_action
 from api.player_output.dialogs import item_statement
-from api.player_output.output import _flush_varps, _send, _synth_sound
+from api.player_output.output import _synth_sound
 from api.player_output.ui_api import count_dialog, mes
-from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_logout
+from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import PRESET_TEXT, PoweredStaff, restricted
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import PROJ_MAGIC_SPELL
-from net.interface_output import trigger_on_dialog_abort
 
 ACCURSED, ACCURSED_U, ACCURSED_A, ACCURSED_AU = 27665, 27662, 27679, 27676
 THAMMARONS, THAMMARONS_U, THAMMARONS_A, THAMMARONS_AU = 22555, 22552, 27788, 27785
@@ -36,7 +32,6 @@ ETHER, SKULL = 21820, 27673
 ACTIVATION_ETHER = 1000
 MAX_CHARGES = 16_000
 DISMANTLE_ETHER = 7500
-BUSY_VARBIT = refs.varbits.busy
 WILDERNESS_MULTIPLIER = 1.5
 NO_ETHER = "There is not enough revenant ether left powering your sceptre."
 
@@ -169,26 +164,10 @@ class AccursedSceptre(PoweredStaff):
             return
 
         def submit(amount):
-            self.close_charge_prompt(session)
-            self.add_ether(session, inv, item, amount)
+            if _get_inv(session) is inv:
+                self.add_ether(session, inv, item, amount)
 
-        self.close_charge_prompt(session)
-        session.varps.set_varbit(BUSY_VARBIT, 1)
-        _flush_varps(session)
-        count_dialog(session, f"How many ether would you like to add? (0 - {most:,})", submit)
-        session.accursed_sceptre_prompt = submit
-
-    @staticmethod
-    def close_charge_prompt(session, **_):
-        prompt = getattr(session, "accursed_sceptre_prompt", None)
-        if prompt is None:
-            return
-        session.accursed_sceptre_prompt = None
-        if session.pending_count_input is prompt:
-            session.pending_count_input = None
-            _send(session, *trigger_on_dialog_abort(), "abort sceptre ether prompt")
-        session.varps.set_varbit(BUSY_VARBIT, 0)
-        _flush_varps(session)
+        count_dialog(session, f"How many ether would you like to add? (0 - {most:,})", submit, busy=True)
 
     def add_ether(self, session, inv, item, amount):
         slot = inv.slot_of(item)
@@ -288,8 +267,6 @@ class AccursedSceptrePlugin(PluginScript):
             else:
                 on_op_held(bus, 3, obj_id, sceptre.dismantle)
                 on_op_worn(bus, 2, obj_id, sceptre.swap)
-        bus.subscribe_unbound("dialog_close", sceptre.close_charge_prompt)
-        on_player_logout(bus, sceptre.close_charge_prompt)
 
 
 

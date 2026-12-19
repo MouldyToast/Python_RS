@@ -3,16 +3,17 @@ from net import script_codecs as script_packets
 import logging
 from functools import partial
 
-from engine.game.player_queue import clear_queue, queue_action
+from engine.game.player_queue import clear_queue, is_delayed, queue_action
 
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, client_scripts, components, varps
+from api.config.refs import FRAME_TARGETS, client_scripts, components, varbits, varps
 from api.player_output.output import _flush_varps, _send as _send_now
 
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
+    "InputDialog", "cancel_input_dialog", "resume_input",
     "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
@@ -127,9 +128,11 @@ def _runclientscript(session, script_id, *args):
               f"CS2_{script_id}")
 
 
-def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None):
+def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None, busy=False):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
         _clear_chat_input(session)
+        if busy:
+            _claim_chat_busy(session)
         if getattr(session, "ui", None) is not None:
             session.ui.open_modal(sub_if, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
@@ -143,9 +146,7 @@ MAIN_MODAL_SETUP = "main_modal_setup"
 
 
 def clear_main_input(session):
-    prompt = getattr(session, "pending_count_input", None)
-    if isinstance(prompt, CountDialog) and prompt.target == FLOATER:
-        if_close_floater(session)
+    cancel_input_dialog(session)
     ui = getattr(session, "ui", None)
     if ui is not None:
         for interface in getattr(session, "open_modal_ifaces", ()) or ():
@@ -153,7 +154,6 @@ def clear_main_input(session):
             ui.clear_events(interface)
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
-    session.pending_count_input = None
     cleanup = getattr(session, "main_modal_cleanup", None)
     if cleanup is not None:
         session.main_modal_cleanup = None
@@ -168,14 +168,10 @@ def _close_sub(session, dest_if, dest_child, ctx):
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
         if len(mounted) == 2:
-            prompt = getattr(session, "pending_count_input", None)
-            if isinstance(prompt, CountDialog) and prompt.target is not None:
-                if_close_sub(session, prompt.target)
+            cancel_input_dialog(session)
             for interface in mounted:
                 session.ui.close_children(interface)
             session.ui.clear_events(mounted[1])
-            if isinstance(prompt, CountDialog):
-                session.pending_count_input = None
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
     if target == components.chatbox_chatmodal:
         _clear_chat_input(session)
@@ -307,9 +303,9 @@ def if_open_side(session, interface_id):
 
 
 def _cancel_overlay_reply(session, target):
-    prompt = getattr(session, "pending_count_input", None)
-    if isinstance(prompt, CountDialog) and prompt.target == target:
-        session.pending_count_input = None
+    prompt = getattr(session, "pending_input", None)
+    if isinstance(prompt, InputDialog) and prompt.target == target:
+        session.pending_input = None
 
 
 def if_open_overlay(session, interface_id, target=FLOATER, *, data=None, send=None):
@@ -351,36 +347,79 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-class CountDialog:
-    def __init__(self, session, callback, target=None):
-        self.target = target
+def _claim_chat_busy(session):
+    if not session.varps.get_varbit(varbits.busy):
+        session.chat_owns_busy = True
+        session.varps.set_varbit(varbits.busy, 1)
+        _flush_varps(session)
+
+
+def _release_chat_busy(session):
+    if getattr(session, "chat_owns_busy", False):
+        session.chat_owns_busy = False
+        session.varps.set_varbit(varbits.busy, 0)
+        if getattr(session, "logged_in", True):
+            _flush_varps(session)
+
+
+class InputDialog:
+    def __init__(self, session, kind, callback, target=None):
         self.session = session
+        self.kind = kind
+        self.target = target
         self.modal = getattr(session, "open_modal_ifaces", None)
         self.callback = callback
         self.source = None
 
-    def __call__(self, amount):
-        if self.session.pending_count_input is not self:
+    def finish(self, *, cancelled):
+        session = self.session
+        if session.pending_input is not self:
+            return False
+        session.pending_input = None
+        _release_chat_busy(session)
+        if not getattr(session, "logged_in", True):
+            return False
+        if self.target is not None:
+            if_close_sub(session, self.target)
+        elif cancelled:
+            _send_now(session, *interface_output.trigger_on_dialog_abort(), "abort input dialog")
+        return True
+
+    def __call__(self, value):
+        if not self.finish(cancelled=False):
             return
-        self.session.pending_count_input = None
-        if not getattr(self.session, "logged_in", True):
-            return
-        if self.modal is not getattr(self.session, "open_modal_ifaces", None):
+        session = self.session
+        if is_delayed(session) or self.modal is not getattr(session, "open_modal_ifaces", None):
             return
         if self.source is not None:
             inventory, slot, obj = self.source
-            if (self.session.invs.get(inventory.inv_id) is not inventory
-                    or not inventory.matches(slot, obj)):
+            if session.invs.get(inventory.inv_id) is not inventory or not inventory.matches(slot, obj):
                 return
-        if self.target is not None:
-            if_close_sub(self.session, self.target)
         if self.callback is not None:
-            self.callback(amount)
+            self.callback(value)
 
 
-def count_dialog(session, title, callback):
+def cancel_input_dialog(session):
+    prompt = getattr(session, "pending_input", None)
+    if prompt is not None:
+        prompt.finish(cancelled=True)
+
+
+def resume_input(session, kind, value):
+    prompt = getattr(session, "pending_input", None)
+    if prompt is None or prompt.kind != kind:
+        return
+    try:
+        prompt(value)
+    except Exception:
+        logger.exception("[%s] %s dialog callback failed", session.username, kind)
+
+
+def count_dialog(session, title, callback, *, busy=False):
     clear_chat_dialog(session)
-    session.pending_count_input = CountDialog(session, callback)
+    session.pending_input = InputDialog(session, "count", callback)
+    if busy:
+        _claim_chat_busy(session)
     _runclientscript(session, 108, title)
 
 
@@ -389,9 +428,9 @@ CS2_CONFIRM_OVERLAY = 4212
 
 
 def open_input_overlay(session, interface_id, target, callback=None):
-    if_open_overlay(session, interface_id, target)
     clear_chat_dialog(session)
-    session.pending_count_input = CountDialog(session, callback, target)
+    if_open_overlay(session, interface_id, target)
+    session.pending_input = InputDialog(session, "count", callback, target)
 
 
 def confirm_overlay(session, target, title, text, cancel, confirm, callback):
@@ -417,30 +456,31 @@ _CHAT_DIALOG_ATTRS = (
     "pending_chat_continue",
     "pending_skill_menu",
     "pending_choice_input",
-    "pending_string_input",
-    "pending_name_input",
-    "pending_count_input",
 )
 
 
 def clear_chat_dialog(session):
     ui = getattr(session, "ui", None)
-    if ui is not None:
-        ui.close_at_target(pack_combined(*components.chatbox_chatmodal))
-    _clear_chat_input(session)
+    target = components.chatbox_chatmodal
+    if ui is not None and pack_combined(*target) in ui.modals and getattr(session, "logged_in", True):
+        if_close_sub(session, target)
+    else:
+        _clear_chat_input(session)
 
 
 def _clear_chat_input(session):
-    prompt = getattr(session, "pending_count_input", None)
-    if isinstance(prompt, CountDialog) and prompt.target is not None:
-        if_close_sub(session, prompt.target)
+    if getattr(session, "pending_input", None) is not None:
+        cancel_input_dialog(session)
+    else:
+        _release_chat_busy(session)
     for attr in _CHAT_DIALOG_ATTRS:
         if getattr(session, attr, None) is not None:
             setattr(session, attr, None)
 
 
 def has_chat_dialog(session):
-    return any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS)
+    return (getattr(session, "pending_input", None) is not None
+            or any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS))
 
 
 def has_modal(session):

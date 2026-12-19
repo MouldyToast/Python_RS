@@ -115,11 +115,11 @@ class CaptainsLogTests(BankPacketTestCase):
         self.backpack[1] = (22997, 1)
         self.button((149, 0), 4, 0, 31986)
         self.button((149, 0), 7, 1, 22997)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.button((935, 8), 1)
         self.assertTrue(self.player.ui.contains_overlay(289))
         toa_party.open_raid_hud(self.player, 0)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         prompt(1)
         self.assertTrue(self.player.ui.contains_overlay(481))
         self.assertEqual(self.backpack[1], (22997, 1))

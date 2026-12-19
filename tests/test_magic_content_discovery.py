@@ -3228,6 +3228,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         from engine.game.inv import inv_count
 
         player = self.charge_player()
+        player.ui = InterfaceState(self.bus)
         player.varps.store.defs[10670] = self.dumps.varbit_defs[10670]
         inv = _get_inv(player)
         objects = self.defs.objs_by_sym

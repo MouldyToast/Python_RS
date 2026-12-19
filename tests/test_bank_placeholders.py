@@ -72,35 +72,36 @@ class BankPlaceholderTests(BankGridTestCase):
         self.assert_layout([COINS] * 9, [1] * 9)
 
     def test_no_placeholders_and_other_ops_leave_existing_prompt_alone(self):
-        pending = Mock()
-        self.player.pending_count_input = pending
+        callback = Mock()
+        pending = self.start_count(callback)
         self.click(RELEASE_ALL)
         self.assertEqual(self.output, [])
-        self.assertIs(self.player.pending_count_input, pending)
+        self.assertIs(self.player.pending_input, pending)
         self.seed([PLACEHOLDER, COINS], [1])
-        self.player.pending_count_input = pending
+        pending = self.start_count(callback)
         self.click(RELEASE_ALL, op=2)
         self.assertEqual(self.output, [])
-        self.assertIs(self.player.pending_count_input, pending)
+        self.assertIs(self.player.pending_input, pending)
         self.assert_layout([PLACEHOLDER, COINS], [1])
-        pending.assert_not_called()
+        callback.assert_not_called()
 
     def test_cancel_exact_confirmation_and_consume_answer_once(self):
         self.seed([PLACEHOLDER, COINS], [1])
-        pending = Mock()
-        self.player.pending_count_input = pending
+        callback = Mock()
+        pending = self.start_count(callback)
         self.click(RELEASE_ALL)
+        self.assertEqual(self.output.pop(0), interface_output.trigger_on_dialog_abort())
         self.assert_popup()
-        self.assertIsNot(self.player.pending_count_input, pending)
+        self.assertIsNot(self.player.pending_input, pending)
         self.output.clear()
         self.resume(0)
         self.assertEqual(self.output, [interface_output.close_sub(*POPUP)])
         self.assert_layout([PLACEHOLDER, COINS], [1])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.output.clear()
         self.resume(1)
         self.assertEqual(self.output, [])
-        pending.assert_not_called()
+        callback.assert_not_called()
 
     def test_confirm_removes_only_placeholders_and_defers_compaction_until_reopen(self):
         charged = item_stack(1323, 1, {"charges": 7})
@@ -123,7 +124,7 @@ class BankPlaceholderTests(BankGridTestCase):
         ])
         self.assertTrue(self.backpack.is_empty())
         self.assertTrue(self.worn.is_empty())
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.assertFalse(self.player.varps.dirty)
         self.output.clear()
         if_close(self.player, self.bus)
@@ -140,9 +141,9 @@ class BankPlaceholderTests(BankGridTestCase):
     def test_close_cancels_pending_release_before_reopen(self):
         self.seed([PLACEHOLDER, COINS], [1])
         self.click(RELEASE_ALL)
-        self.assertIsNotNone(self.player.pending_count_input)
+        self.assertIsNotNone(self.player.pending_input)
         if_close(self.player, self.bus)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         bank.open_bank(self.player, self.server)
         _flush_varps(self.player)
         self.output.clear()

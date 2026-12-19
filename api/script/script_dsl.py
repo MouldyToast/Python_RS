@@ -379,16 +379,16 @@ def modal_open(session, modal):
 
 
 def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
-    from api.player_output.ui_api import CountDialog
+    from api.player_output.ui_api import InputDialog, cancel_input_dialog
 
-    previous = getattr(session, "pending_count_input", None)
+    previous = getattr(session, "pending_input", None)
     handled = handler(session, *args, **kwargs)
     if handled is False:
         return
-    prompt = getattr(session, "pending_count_input", None)
-    if isinstance(prompt, CountDialog) and prompt.target is None:
+    prompt = getattr(session, "pending_input", None)
+    if isinstance(prompt, InputDialog) and prompt.target is None:
         if prompt is previous:
-            session.pending_count_input = None
+            cancel_input_dialog(session)
         elif selection is not None:
             prompt.source = selection
 
@@ -472,7 +472,6 @@ def on_side_button(bus, component, action):
 
 def on_main_button(bus, interface, child, action):
     def handle(session, op):
-        session.pending_count_input = None
         action(session)
 
     on_modal_button(bus, (interface, child), (interface,), handle)
@@ -501,11 +500,8 @@ def on_inventory_button(bus, component, modal, inventory, handler, *,
 
 
 def on_configured_button(bus, component, handler):
-    """A handled click supersedes the previous prompt, preserving any new one."""
     def handle(session, view, op, sub, obj):
-        previous = session.pending_count_input
-        if handler(session, view, op, sub, obj) and session.pending_count_input is previous:
-            session.pending_count_input = None
+        _dispatch_modal(session, handler, view, op, sub, obj)
 
     interface, child = component
     bus.subscribe("configured_button", (interface << 16) | child, handle)

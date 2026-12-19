@@ -131,14 +131,15 @@ class BankFillerTests(BankGridTestCase):
         self.select(4)
         self.output.clear()
         old_count = Mock()
-        self.player.pending_count_input = old_count
+        previous = self.start_count(old_count)
         self.fill()
-        self.assertEqual(self.output, [script_codecs.run_client_script(108, "Enter amount:")])
-        self.assertIsNot(self.player.pending_count_input, old_count)
+        self.assertEqual(self.output, [interface_output.trigger_on_dialog_abort(),
+                                       script_codecs.run_client_script(108, "Enter amount:")])
+        self.assertIsNot(self.player.pending_input, previous)
         self.output.clear()
         self.resume(0)
         self.assertEqual(self.output, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.fill()
         self.output.clear()
         self.resume(-3)
@@ -169,21 +170,22 @@ class BankFillerTests(BankGridTestCase):
         self.assertFalse(self.player.varps.dirty)
         self.assertTrue(self.backpack.is_empty())
         callback.assert_not_called()
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
     def test_clear_all_confirms_or_cancels_then_trims_each_affected_tab(self):
         charged = item_stack(1323, 1, {"charges": 7})
         entries = [FILLER, PLACEHOLDER, FILLER, charged, FILLER, COINS, FILLER, FILLER]
         self.seed(entries, [2, 2, 1], selected=3)
         old_count = Mock()
-        self.player.pending_count_input = old_count
+        self.start_count(old_count)
         self.click(GRID, op=CLEAR_ALL, sub=0)
+        self.assertEqual(self.output.pop(0), interface_output.trigger_on_dialog_abort())
         self.assert_popup()
         self.output.clear()
         self.resume(0)
         self.assertEqual(self.output, [interface_output.close_sub(*POPUP)])
         self.assert_contents(entries, [2, 2, 1])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         old_count.assert_not_called()
         self.output.clear()
         self.click(GRID, op=CLEAR_ALL, sub=6)
@@ -197,7 +199,7 @@ class BankFillerTests(BankGridTestCase):
         self.assertEqual(self.output[0], interface_output.close_sub(*POPUP))
         self.assertEqual(self.output[1][0], ServerProt.UPDATE_INV_PARTIAL)
         self.assertFalse(self.player.varps.dirty)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.output.clear()
         self.resume(1)
         self.assertEqual(self.output, [])
@@ -220,7 +222,7 @@ class BankFillerTests(BankGridTestCase):
             encode_varp(current_varp, self.player.varps.get_varp(current_varp), "")[:2],
         ])
         self.assertFalse(self.player.varps.dirty)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         # No reopen/repair pass: an immediately following deposit uses the
         # free slot, and withdrawing it restores the same packed bank.
         self.backpack[0] = (1323, 1)

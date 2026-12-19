@@ -10,6 +10,7 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK
 from engine.game.item import item_stack, item_meta
 from engine.process.player_input_process import PlayerInputProcess
+from net import interface_output
 from net.protocol import encode_if_set_events, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full
 from tests.bank_fixture import BankGridTestCase
@@ -56,15 +57,15 @@ class BankIncineratorTests(BankGridTestCase):
         self.drag(0)
         self.assert_contents([COINS])
         self.assertEqual(self.output, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
     def test_confirmation_removes_whole_stack_at_offset_and_preserves_metadata(self):
         charged = item_stack(1323, 1, {"charges": 7})
         self.seed([charged, COINS, SHARK], [])
         self.backpack[0] = (379, 1)
         self.worn[3] = (1277, 1)
-        pending = Mock()
-        self.player.pending_count_input = pending
+        callback = Mock()
+        self.start_count(callback)
         PlayerInputProcess._handle_if_button(
             self.input, self.player, *CONFIRM, 1, 2, obj=COINS[0])
         self.assert_contents([charged, SHARK])
@@ -72,9 +73,10 @@ class BankIncineratorTests(BankGridTestCase):
         self.assertEqual(item_meta(self.bank[0]), {"charges": 7})
         self.assertEqual(self.backpack[0], (379, 1))
         self.assertEqual(self.worn[3], (1277, 1))
-        self.assertEqual(self.output, [encode_inv_partial(INV_BANK, self.bank, [1, 2])[:2]])
-        self.assertIs(self.player.pending_count_input, pending)
-        pending.assert_not_called()
+        self.assertEqual(self.output, [encode_inv_partial(INV_BANK, self.bank, [1, 2])[:2],
+                                       interface_output.trigger_on_dialog_abort()])
+        self.assertIsNone(self.player.pending_input)
+        callback.assert_not_called()
 
     def test_empty_numbered_tab_compacts_and_resets_selection(self):
         self.seed([COINS, SHARK, (379, 1)], [1, 1], selected=2)
@@ -96,7 +98,7 @@ class BankIncineratorTests(BankGridTestCase):
         self.click(CONFIRM, sub=1)
         self.assert_contents([PLACEHOLDER, COINS], [1])
         self.assertEqual(self.output, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
     def test_only_granted_empty_slots_resend_the_bank(self):
         for sub in (-1, 0, self.bank.size + 1):

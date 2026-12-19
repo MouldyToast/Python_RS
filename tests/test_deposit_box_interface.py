@@ -182,7 +182,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertEqual(self.effects.mock_calls, [])
         self.click(deposit_box.COMP_BOX_LOCK_MENU, op=1)
         self.assertTrue(self.player.ui.contains_overlay(906))
-        self.player.pending_count_input(0)
+        self.player.pending_input(0)
         self.assertFalse(self.player.ui.contains_overlay(906))
 
     def test_grid_drag_swaps_and_refreshes_shared_masks(self):

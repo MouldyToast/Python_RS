@@ -6,7 +6,7 @@ from content.interfaces.tournament_supplies import tournament_supplies as suppli
 from engine.game.inv import inv_count
 from engine.game.player_queue import process_queues, process_timers
 from engine.process.player_logout_process import PlayerLogoutProcess
-from net import client_encoders
+from net import client_encoders, interface_output
 from tests.bank_fixture import BankPacketTestCase
 
 
@@ -34,7 +34,7 @@ class ItemCatalogueTests(BankPacketTestCase):
         self.reply(2)
         self.assertEqual(inv_count(self.backpack, 385), 0)
         self.assertEqual(configured, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
     def test_supplies_do_not_accept_clicks_before_setup_or_after_logout(self):
         supplies.open_supplies(self.player, self.server)
@@ -48,7 +48,7 @@ class ItemCatalogueTests(BankPacketTestCase):
         PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
         self.ticks()
         self.button(supplies.LIST_COMP, 4, 0, 385)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.assertEqual(self.output, [])
 
     def test_supply_slot_identity_ops_and_one_shot_count(self):
@@ -56,14 +56,14 @@ class ItemCatalogueTests(BankPacketTestCase):
         supplies.open_supplies(self.player, self.server)
         self.ticks()
         self.button(supplies.LIST_COMP, 4, 0, 385)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.assertIsNotNone(prompt)
         for op, slot, item in ((1, -1, 385), (4, 2, 385), (1, 0, 995), (1, 0, -1),
                                (2, 1, 995), (3, 1, 995), (5, 0, 385), (10, 1, 385)):
             with self.subTest(op=op, slot=slot, item=item):
                 self.output.clear()
                 self.button(supplies.LIST_COMP, op, slot, item)
-                self.assertIs(self.player.pending_count_input, prompt)
+                self.assertIs(self.player.pending_input, prompt)
                 self.assertEqual(self.output, [])
                 self.assertTrue(self.backpack.is_empty())
         self.reply(2)
@@ -110,19 +110,20 @@ class ItemCatalogueTests(BankPacketTestCase):
         mask = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10
         self.assertEqual(self.output[-1][1], set_events(*item_picker.CANVAS, 0, len(results) - 1, mask))
         self.button(item_picker.CANVAS, 4, 0, 385)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         self.assertIsNotNone(prompt)
         for op, slot, item in ((9, 0, 385), (1, len(results), 385), (1, 1, 385), (4, 0, 386)):
             with self.subTest(op=op, slot=slot, item=item):
                 self.button(item_picker.CANVAS, op, slot, item)
-                self.assertIs(self.player.pending_count_input, prompt)
+                self.assertIs(self.player.pending_input, prompt)
         self.reply(3)
         self.assertEqual(inv_count(self.backpack, 385), 3)
         self.button(item_picker.CANVAS, 4, 0, 385)
         self.button(item_picker.CANVAS, 10, 0, 385)
         self.reply(2)
         self.assertEqual(inv_count(self.backpack, 385), 3)
-        self.assertIn(self.server.entity_defs.objs[385].raw["desc"].encode(), self.output[-1][1])
+        self.assertEqual(self.output[-1], interface_output.trigger_on_dialog_abort())
+        self.assertIn(self.server.entity_defs.objs[385].raw["desc"].encode(), self.output[-2][1])
 
     def test_active_prompt_is_cancelled_by_close_replacement_and_logout(self):
         for boundary in ("close", "replace", "logout"):
@@ -130,7 +131,7 @@ class ItemCatalogueTests(BankPacketTestCase):
                 supplies.open_supplies(self.player, self.server)
                 self.ticks()
                 self.button(supplies.LIST_COMP, 4, 0, 385)
-                self.assertIsNotNone(self.player.pending_count_input)
+                self.assertIsNotNone(self.player.pending_input)
                 if boundary == "close":
                     self.packet(client_encoders.close_modal())
                 elif boundary == "replace":
@@ -149,7 +150,7 @@ class ItemCatalogueTests(BankPacketTestCase):
         loadout = supplies.LOADOUTS[0]
         preview = get_inv(self.player, supplies.INV_PREVIEW)
         self.button(supplies.LIST_COMP, 4, 0, 385)
-        prompt = self.player.pending_count_input
+        prompt = self.player.pending_input
         for component, op, slot, item in (
             (supplies.COMP_CATALOGUE_LIST, 1, len(supplies.LOADOUTS), -1),
             (supplies.COMP_CATALOGUE_LIST, 1, 0, 385),
@@ -158,10 +159,10 @@ class ItemCatalogueTests(BankPacketTestCase):
             (supplies.WORN_SLOT_COMPS[0], 10, -1, -1),
         ):
             self.button(component, op, slot, item)
-            self.assertIs(self.player.pending_count_input, prompt)
+            self.assertIs(self.player.pending_input, prompt)
             self.assertTrue(preview.is_empty())
         self.button(supplies.COMP_CATALOGUE_LIST, 1, 0)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.assertEqual(preview[:], loadout["worn"] + loadout["inv"])
         self.output.clear()
         self.button(supplies.PREVIEW_ITEMS, 10, 0, 385)

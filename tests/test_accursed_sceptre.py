@@ -1,3 +1,4 @@
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -5,13 +6,24 @@ from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.player_output import dialogs
+from api.config.refs import varbits
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.combat.spec_attacks import try_spec_attack
 from content.items import accursed_sceptre as sceptre
+from content.items import warped_sceptre as warped
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net import client_encoders, interface_output
+from net.messages import MoveGameClick
+from net.player_info import PlayerInfoState
+from net.protocol import encode_game_click
+from net.protocol_defs_r243 import ClientProt, ServerProt
 from engine.events.event_bus import EventBus
-from engine.game.inv import _get_inv
+from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from tests.fixtures import WeaponTestCase
 
@@ -31,6 +43,7 @@ class AccursedSceptreTests(WeaponTestCase):
         )
         self.bus = EventBus()
         sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
+        HeldOpScript().startup(self.bus, self.server)
         self.varps = {43: 3, 300: 1000, 301: 0}
         self.player = SimpleNamespace(
             username="test", combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
@@ -166,26 +179,136 @@ class AccursedSceptreTests(WeaponTestCase):
                         self.assertEqual(inv[0], (sceptre.ETHER, sceptre.DISMANTLE_ETHER))
                     self.assertIsNone(inv[1])
 
-    def test_activation_with_zero_charges_then_swap_and_refund_only_paid_deposit(self):
-        player = self.player
-        player.ui = InterfaceState(self.bus)
-        player.writer = player.packet_writer = Mock()
-        inv = _get_inv(player)
+    def setup_charging(self):
+        player = self.player = SimpleNamespace(
+            username="test", combat=CombatState(), invs={}, hp=80, varps=Mock(flush_changed=lambda: ()),
+            cur_x=3100, cur_z=3600, cur_level=0, logged_in=True, ui=InterfaceState(self.bus),
+            writer=Mock(), packet_writer=Mock(),
+        )
+        player.incoming_packets = deque()
+        player.player_info_state = PlayerInfoState(1)
+        player.running = False
+        player.interaction = None
+        get_inv(player, INV_WORN)
+        self.bits = {}
+        player.varps.get_varbit = lambda key: self.bits.get(key, 0)
+        player.varps.set_varbit = self.bits.__setitem__
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None,
+                                         Mock(), packet_registry=self.server.packet_registry)
+        self.enterContext(patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER, 562, 557}))
+        return _get_inv(player)
+
+    def start_activation(self):
+        inv = self.setup_charging()
         inv[:2] = [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)]
+        prot, payload = client_encoders.if_buttont(149 << 16, 1, 0, sceptre.ETHER, sceptre.ACCURSED_U)
+        self.player.incoming_packets.append((prot[0], payload))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+        self.assertEqual(self.bits[varbits.busy], 1)
+        return inv
+
+    def resume(self, amount):
+        self.player.incoming_packets.append((ClientProt.RESUME_P_COUNTDIALOG[0], amount.to_bytes(4)))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def aborts(self):
+        return sum(call.args[0] == ServerProt.TRIGGER_ONDIALOGABORT
+                   for call in self.player.packet_writer.send_raw.call_args_list)
+
+    def test_replacing_ether_prompt_preserves_message_and_inventory(self):
+        inv = self.start_activation()
+        callback = Mock()
+        dialogs.mesbox(self.player, "Replacement", callback)
+        self.resume(0)
+        self.assertEqual(self.bits[varbits.busy], 0)
+        self.assertEqual(self.aborts(), 1)
+        dialogs.handle_resume_pausebutton(self.player, (*dialogs.MESSAGEBOX_CONTINUE, -1), {})
+        callback.assert_called_once_with()
+        self.assertEqual(inv[:2], [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)])
+
+    def test_replacing_busy_item_statement_closes_client_before_count(self):
+        self.setup_charging()
+        player = self.player
+        dialogs.item_statement(player, warped.CHARGED, "Charged", busy=True)
+        player.packet_writer.reset_mock()
+        ui_api.count_dialog(player, "Amount", Mock())
+        self.assertEqual(self.bits[varbits.busy], 0)
+        self.assertFalse(player.ui.contains_modal(193))
+        packets = player.packet_writer.send_raw.call_args_list
+        self.assertEqual(packets[0].args, interface_output.close_sub(*dialogs.CHAT_MODAL))
+        self.assertEqual(packets[1].kwargs["context"], "CS2_108")
+
+    def test_charge_interruption(self):
+        for reason in ("main", "walk", "logout", "item", "inventory", "delay"):
+            with self.subTest(reason=reason):
+                inv = self.start_activation()
+                player = self.player
+                if reason == "main":
+                    ui_api.if_open_main(player, 446)
+                elif reason == "walk":
+                    prot, payload = encode_game_click(MoveGameClick(3101, 3600, 0))
+                    player.incoming_packets.append((prot[0], payload))
+                elif reason == "logout":
+                    PlayerLogoutProcess({}, Mock()).queue_logout(player)
+                elif reason == "item":
+                    inv[0] = item_stack(sceptre.ACCURSED_U, 1, {"serial": 2})
+                elif reason == "inventory":
+                    player.invs = {}
+                else:
+                    player._delay_ticks = 1
+                self.resume(0)
+                self.assertEqual(self.bits[varbits.busy], 0)
+                self.assertEqual(self.aborts(), int(reason in ("main", "walk")))
+                self.assertEqual(inv[1], (sceptre.ETHER, 1000))
+                self.assertIsNone(player.pending_input)
+
+    def test_warped_charge_and_refund_transfer_busy_to_item_statement(self):
+        inv = self.setup_charging()
+        player = self.player
+        warped.WarpedSceptrePlugin().startup(self.bus, self.server)
+        inv[:3] = [(warped.UNCHARGED, 1), (562, 4), (557, 10)]
+        self.bus.publish("held_op4", warped.UNCHARGED, session=player, slot=0)
+        old = player.pending_input
+        self.resume(2)
+        self.assertEqual(inv[0][0], warped.CHARGED)
+        self.assertEqual(inv[1:3], [None, None])
+        old(2)
+        self.assertEqual(self.bits[varbits.busy], 1)
+        dialogs.handle_resume_pausebutton(player, (193, 0, 0), {})
+        self.assertEqual(self.bits[varbits.busy], 0)
+        for option in (2, 1):
+            self.bus.publish("held_op5", warped.CHARGED, session=player, slot=0)
+            self.assertEqual(self.bits[varbits.busy], 1)
+            dialogs.handle_resume_pausebutton(player, (*dialogs.CHATMENU_OPTIONS, option), {})
+            self.assertEqual(self.bits[varbits.busy], int(option == 1))
+        self.assertEqual(inv[:3], [(warped.UNCHARGED, 1), (562, 4), (557, 10)])
+        dialogs.mesbox(player, "Replacement", None)
+        self.assertEqual(self.bits[varbits.busy], 0)
+        self.assertEqual(self.aborts(), 0)
+
+    def test_prompt_does_not_clear_an_existing_busy_flag(self):
+        inv = self.setup_charging()
+        inv[:2] = [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)]
+        self.bits[varbits.busy] = 1
         key = EventBus.compose_key(sceptre.ACCURSED_U, sceptre.ETHER)
+        self.bus.publish("held_u", key, session=self.player, first_slot=0, second_slot=1)
+        ui_api.clear_chat_dialog(self.player)
+        self.assertEqual(self.aborts(), 1)
+        self.assertEqual(self.bits[varbits.busy], 1)
+
+    def test_activation_with_zero_charges_then_swap_and_refund_only_paid_deposit(self):
+        inv = self.start_activation()
+        player = self.player
         module = "content.items.accursed_sceptre."
-        with (patch(module + "inv_send"), patch(module + "mes"),
-              patch(module + "count_dialog") as prompt,
-              patch(module + "_synth_sound"),
-              patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER})):
-            def open_prompt(session, title, callback):
-                session.pending_count_input = callback
-            prompt.side_effect = open_prompt
-            self.assertTrue(self.bus.publish("held_u", key, session=player, first_slot=0, second_slot=1))
-            self.assertEqual(prompt.call_args.args[1], "How many ether would you like to add? (0 - 0)")
-            submit = player.pending_count_input
-            player.pending_count_input = None
-            submit(0)
+        with patch(module + "_synth_sound"):
+            self.resume(0)
+            self.resume(0)
+            self.assertEqual(self.bits[varbits.busy], 0)
+            self.assertEqual(self.aborts(), 0)
             self.assertIsNone(inv[1])
             self.assertEqual(inv[0][0], sceptre.ACCURSED)
             self.assertEqual(item_meta(inv[0]), {sceptre.DEPOSIT_META: True})

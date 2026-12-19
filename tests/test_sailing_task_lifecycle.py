@@ -32,6 +32,7 @@ class TaskLifecycleTests(unittest.TestCase):
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
         self.session = SimpleNamespace(username="Fixture", invs={}, ui=InterfaceState(), open_modal_ifaces=[],
+            pending_input=None,
             player_info_state=Mock(combat_level=3), varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
@@ -87,7 +88,7 @@ class TaskLifecycleTests(unittest.TestCase):
         tasks._on_task_board_click(
             self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE, server=self.server,
         )
-        return self.session.pending_count_input
+        return self.session.pending_input
 
     def carry(self, obj=700):
         self.worn[tasks.CARGO_WORN_SLOT] = (obj, 1)
@@ -112,10 +113,10 @@ class TaskLifecycleTests(unittest.TestCase):
             for op, sub in ((2, 0), (1, 1), (1, 5), (1, 48)):
                 with self.subTest(op=op, sub=sub):
                     bus.publish("if_button", key, session=self.session, op=op, sub=sub)
-                    self.assertIsNone(self.session.pending_count_input)
+                    self.assertIsNone(self.session.pending_input)
             self.assertTrue(bus.publish("if_button", key, session=self.session,
                                         op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE))
-            self.session.pending_count_input(1)
+            self.session.pending_input(1)
             self.assertEqual(self.slot().task_id, 10)
 
     def test_missing_or_bounty_cargo_cannot_enter_courier_path(self):
@@ -140,7 +141,7 @@ class TaskLifecycleTests(unittest.TestCase):
         old(1)
         self.assertEqual(self.slot().task_id, 0)
         close_modals(self.session)
-        self.assertIsNone(self.session.pending_count_input)
+        self.assertIsNone(self.session.pending_input)
         replacement(1)
         self.assertEqual(self.slot().task_id, 0)
         self.board()
