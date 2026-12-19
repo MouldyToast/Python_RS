@@ -1041,6 +1041,34 @@ class TeleportTests(unittest.TestCase):
                 self.send(player, select)
                 self.assertFalse(player._action_queue)
 
+    def test_delayed_nexus_selection_consumes_only_valid_travel_rows(self):
+        for child in (13, 8, 17, 7):
+            with self.subTest(child=child):
+                player = self.player()
+                player.varps.set_varbit(varbits.poh_nexus_tele_2, 1)
+                self.click_loc(player, 33408, 2)
+                start = player.cur_x, player.cur_z
+                select = client_encoders.resume_pause_button(17 << 16 | child, 0)
+                delay(player, 2)
+                self.send(player, client_encoders.resume_pause_button(17 << 16 | child, 1))
+                self.assertEqual(player.open_modal_ifaces, [17])
+                if child in (17, 7):
+                    self.send(player, select)
+                    self.assertEqual(player.open_modal_ifaces, [17])
+                    player.stats[STAT_MAGIC] = [25, xp_for_level(25) * 100]
+                    player.varps.set_varbit(4520, 1)
+                self.send(player, select)
+                self.assertFalse(player.open_modal_ifaces)
+                self.assertNotIn(17, player.ui.events)
+                self.assertEqual(player._delay_ticks, 2)
+                process_queues(player)
+                process_queues(player)
+                self.send(player, select)
+                self.assertFalse(is_delayed(player))
+                for _ in range(3):
+                    process_queues(player)
+                self.assertEqual((player.cur_x, player.cur_z), start)
+
     def test_nexus_alternates_use_separate_rows_and_require_unlocks(self):
         for dest, level, reward, expected in ((1, 25, 4520, (3164, 3487)), (4, 45, 4518, (2725, 3472)),
                                               (6, 58, 4501, (2544, 3095)), (41, 67, None, (1735, 3087))):

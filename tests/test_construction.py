@@ -5,15 +5,16 @@ from unittest.mock import Mock, patch
 
 from api.cheat.commands import COMMANDS
 from api.combat.combat_commons.types import CombatState
+from api.config.refs import interfaces
 from api.instances import instance_region
-from api.player_output import dialogs
+from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from api.stats.stats import init_stats
 from content.skills.construction.construction import ActiveHouse, ConstructionPlugin, FurnitureItem, House, Room
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.loc_world import _zone_queue
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -242,18 +243,57 @@ class ConstructionPackets(MapTestCase):
         self.ticks(10)
         self.assertEqual([item.space for item in self.room.furniture], ["CHAIR_SPACE2"])
 
-    def test_delay_and_revoked_grants_leave_the_menu_untouched(self):
+    def test_delayed_selection_leaves_floating_modal_and_chat_open(self):
+        self.click(15305)
+        ui_api.if_open_floating_modal(self.player, interfaces.all_settings)
+        callback = Mock()
+        dialogs.mesbox(self.player, "Still here", callback)
+        delay(self.player, 2)
+        self.pick(212, 4, 1)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertTrue(self.player.ui.contains_modal(interfaces.all_settings))
+        self.assertTrue(self.player.ui.contains_modal(229))
+        delay(self.player, 0)
+        self.pick(229, 4, -1)
+        callback.assert_called_once_with()
+
+    def test_delayed_selection_consumes_menu_without_building_or_replay(self):
+        self.player.poh_free_build = False
+        _get_inv(self.player)[1:6] = [(2347, 1), (8794, 1), (960, 1), (960, 1), (1539, 2)]
         for loc, group, child in ((15305, 212, 4), (4515, 458, 2)):
             with self.subTest(group=group):
                 self.click(loc)
-                menu = self.player.main_modal_data
-                delay(self.player, 1)
+                before = _get_inv(self.player)[:]
+                delay(self.player, 2)
                 self.pick(group, child, 1)
-                delay(self.player, 0)
+                self.assertFalse(self.player.open_modal_ifaces)
+                self.assertIsNone(self.player.main_modal_data)
+                self.assertNotIn(group, self.player.ui.events)
+                self.assertEqual(self.player._delay_ticks, 2)
+                process_queues(self.player)
+                process_queues(self.player)
+                self.pick(group, child, 1)
+                self.ticks(10)
+                self.assertIsNone(getattr(self.player, "poh_preview", None))
+                self.assertIsNone(getattr(self.player, "poh_build_task", None))
+                self.assertFalse(self.room.furniture)
+                self.assertEqual(_get_inv(self.player)[:], before)
+
+    def test_delayed_invalid_or_revoked_selection_preserves_current_menu(self):
+        for loc, group, child, previous in ((15305, 212, 4, (458, 2)), (4515, 458, 2, (212, 4))):
+            with self.subTest(group=group):
+                self.click(loc)
+                menu = self.player.main_modal_data
+                delay(self.player, 2)
+                self.pick(*previous, 1)
+                self.pick(group, 0, 1)
+                self.pick(group, child, 0)
                 self.assertIs(self.player.main_modal_data, menu)
                 self.player.ui.clear_events(group)
                 self.pick(group, child, 1)
                 self.assertIs(self.player.main_modal_data, menu)
+                self.assertEqual(self.player.open_modal_ifaces, [group])
+                delay(self.player, 0)
                 self.send(client_encoders.close_modal())
                 self.assertIsNone(self.player.main_modal_data)
 

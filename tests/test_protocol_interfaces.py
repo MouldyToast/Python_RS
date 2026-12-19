@@ -118,6 +118,21 @@ class PartySelectionPackets(BankPacketTestCase):
         self.assertEqual([self.player.varps.get_varp(v) for v in preset], [0, 0, 0])
         self.assertEqual(self.player.open_modal_ifaces, [774])
 
+    def test_delayed_party_controls_remain_available_after_delay(self):
+        name = self.player.username.lower()
+        toa_party.on_obelisk_click(self.player)
+        for group, sub in ((772, 1), (774, 4)):
+            with self.subTest(group=group):
+                party = toa_party.get_party(name)
+                packet = client_encoders.resume_pause_button(group << 16 | 1, sub)
+                delay(self.player, 1)
+                self.packet(packet)
+                self.assertEqual(self.player.open_modal_ifaces, [group])
+                self.assertIs(toa_party.get_party(name), party)
+                process_queues(self.player)
+                self.packet(packet)
+                self.assertIsNot(toa_party.get_party(name), party)
+
     def test_party_actions_require_the_current_granted_modal(self):
         name = self.player.username.lower()
         create = client_encoders.resume_pause_button(772 << 16 | 1, 1)

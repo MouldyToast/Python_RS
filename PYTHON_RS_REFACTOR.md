@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with delayed main-modal selections.**
+**Improve the shared gameplay API and engine first. Start with party panel ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,28 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Delayed main-modal selections
+## Active batch · Party panel ownership
 
-**First change** · Extend [ConstructionPackets](tests/test_construction.py).
-Click 15305, delay two ticks and send RESUME_PAUSEBUTTON 212:4 sub 1.
-The menu survives. Clear the delay and replay the same packet to open a
-Parlour preview. Repeat with 4515 and 458:2 sub 1 to start a chair build.
-The current delay test explicitly groups valid delayed replies with
-revoked grants and does not replay them.
+**First change** · Extend [PartySelectionPackets](tests/test_protocol_interfaces.py).
+Create a party for the player with invocations [1, 0, 0]. Register a
+second party led by someone else and show its details with
+open_party_details. Send RESUME_PAUSEBUTTON 774:1 sub 5 (Clear All).
+This clears the player's own invocations and switches the displayed
+party. A leader viewing another party must not edit either party.
 
-1. Trace the pinned ResumePauseButtonHandler, PlayerMainProcess close
-   queue, ProtectedAccess.resumeWithMainModalProtectedAccess and live
-   main-modal selection callers. Check which replies consume the menu.
-   Compare [register_modal_selection and register_modal_pausebutton](api/player_output/dialogs.py).
-2. For one-shot selections, distinguish an invalid grant from a valid
-   response that loses protected access. Verify no preview, build, cost
-   or replay after cancellation. Preserve wrong-row and revoked-grant
-   behaviour, replacement menus, valid selections, walking and logout.
-3. Check [Nexus travel](content/skills/construction/rooms/portal_nexus.py)
-   and [party controls](content/bosses/toa/toa_party.py) before changing
-   shared dispatch. Distinguish persistent controls, Teleother confirmations
-   and ordinary IF_BUTTON actions from one-shot selections. Keep overlays
-   and chat separate. Verify unsuccessful replies cannot close a newer menu.
+1. Trace the pinned ToaPartyListScript.partyDetailsLoop, handleClearInvocations,
+   preset, membership and refresh handlers. Compare
+   [toa_party.py](content/bosses/toa/toa_party.py) with the shared main
+   modal data and cleanup in [ui_api.py](api/player_output/ui_api.py).
+   The 774:98 preset handler checks the viewed party. Several 774:1
+   actions use membership alone.
+2. Bind displayed list rows, party identity and tab to the live panel
+   where appropriate. Review _list_lines, _viewing and _details_tab
+   and all readers before removing duplicate state. Keep membership
+   independent of panel closure. Revalidate the displayed party, role
+   and selected member or applicant before mutation.
+3. Cover 772 and 774 refresh, navigation, application and leader actions,
+   changed rows, disband, replacement, delay, walk and logout. Verify
+   ordinary IF_BUTTON presets separately. Preserve persistent controls
+   and keep raid gameplay separate from the panel lifecycle.
 
 **Port task preference** · Both affirmative noticeboard cancellation
 choices currently cancel the task. Verify the preference source and
