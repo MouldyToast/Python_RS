@@ -25,6 +25,7 @@ from api.stats.stats import (
 )
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
 
+from content.skills.construction.rooms import portal_nexus
 from content.skills.construction.construction_defs import (
     HOUSES, ROOMS, STYLES, FURNITURE, SPACES, OPEN_AIR_ROOMS,
     GROUND_ONLY_ROOMS, DUNGEON_ONLY_ROOMS, ROOM_BY_SLOT,
@@ -372,10 +373,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             register_interactions as _reg_superior_garden,
         )
         _reg_superior_garden(bus)
-        from content.skills.construction.rooms.portal_nexus import (
-            register_interactions as _reg_portal_nexus,
-        )
-        _reg_portal_nexus(bus)
+        portal_nexus.register_interactions(bus)
 
         bus.subscribe("loc_op1", 4529, self._dungeon_enter)
         bus.subscribe("loc_op4", 4529, self._dungeon_remove_room)
@@ -530,19 +528,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         active.pending_load = False
         if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
         _synth_sound(session, SOUND_ENTER_HOUSE)
-        nexus = active.nexus_tile
-        if nexus:
-            nx, nz, nlevel, nloc, nshape, nangle = nexus
-            dest_id = session.varps.get_varbit(refs.varbits.poh_nexus_left_click)
-            from content.skills.construction.rooms.portal_nexus import (
-                _send_nexus_loc_override,
-            )
-            _send_nexus_loc_override(session, nloc, nx, nz, nlevel,
-                                     dest_id)
-        from content.skills.construction.rooms.portal_nexus import (
-            apply_amulet_overrides,
-        )
-        apply_amulet_overrides(session, active)
+        portal_nexus.apply_nexus_overrides(session, active)
 
     def _on_session_login(self, session, **_):
         if in_instance_area(session.cur_x):
@@ -838,6 +824,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                     la[(x, z, room.plane, hotspot)] = (shape, angle)
                 else:
                     continue
+                if item.space == "PORTAL_NEXUS_SPACE":
+                    active.nexus_tile = None
                 n += 1
                 continue
             if loc_id not in spots:
@@ -860,7 +848,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             n += 1
             if item.furniture == "EXIT_PORTAL":
                 active.portal_tile = (x, z, room.plane)
-            if built in (33408, 33409, 33410):
+            if item.space == "PORTAL_NEXUS_SPACE":
                 active.nexus_tile = (x, z, room.plane, built, shape, angle)
             if built == 33419:
                 active.amulet_xeric = (x, z, room.plane, built, shape, angle)

@@ -24,6 +24,7 @@ from api.stats.stats import (
 from content.bosses.zulrah.instance import EXIT_SCROLL, ZUL_ANDRA, ZulrahInstanceScript
 from content.interfaces.equipment_tab import EquipmentTabPlugin
 from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
+from content.skills.construction.construction import ConstructionPlugin, FurnitureItem
 from content.skills.construction.rooms import portal_nexus
 from content.transports.fairy_ring import FairyRingScript
 from engine.events.event_bus import EventBus, PluginScan
@@ -41,6 +42,9 @@ from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
+from net import zone_codecs as zones
+from net.packet_framing import JagBuf
+from net.protocol_defs_r243 import ClientProt
 from net.player_info import PlayerInfoState
 from net.protocol import encode_inv_full
 from tests.fixtures import DUMPS, loaded_dumps
@@ -836,6 +840,180 @@ class TeleportTests(unittest.TestCase):
                         process_queues(player)
                     self.assertEqual((player.cur_x, player.cur_z), dest)
 
+    def nexus_drag(self, player, source, slot, target, sub=-1):
+        self.send(player, client_encoders.if_buttond(
+            19 << 16 | source, slot, sub, -1, -1, target_uid=19 << 16 | target))
+
+    def test_nexus_edit_confirm_cancel_and_save_once(self):
+        player = self.player()
+        placement = (player.cur_x + 1, player.cur_z, player.cur_level, 33408, 10, 3)
+        player.poh_active = SimpleNamespace(nexus_tile=placement)
+        self.click_loc(player, 33408, 3)
+        read = player.varps.get_varbit
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 27, 1, 5))
+        self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 0)
+        self.nexus_drag(player, 27, 5, 9)
+        self.nexus_drag(player, 27, 5, 42)
+        self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 11)
+        self.assertEqual(read(varbits.poh_nexus_tele_2_temp), 0)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 44, 1, 1))
+        self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 11)
+        done = client_encoders.if_buttonx(19 << 16 | 15, 1)
+        confirm = client_encoders.if_buttonx(19 << 16 | 35, 1)
+        with patch.object(zones, "build_loc_add_change", wraps=zones.build_loc_add_change) as update:
+            self.send(player, confirm)
+            self.send(player, done)
+            self.nexus_drag(player, 44, 1, 25)
+            self.send(player, client_encoders.if_buttonx(19 << 16 | 36, 1))
+            self.send(player, confirm)
+            self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 11)
+            self.assertEqual(read(varbits.poh_nexus_tele_1), 0)
+            update.assert_not_called()
+            self.nexus_drag(player, 27, 1, 44, 1)
+            self.nexus_drag(player, 44, 2, 14)
+            self.send(player, done)
+            delay(player, 1)
+            self.send(player, confirm)
+            update.assert_not_called()
+            delay(player, 0)
+            self.send(player, confirm)
+            self.send(player, confirm)
+            update.assert_called_once()
+            self.assertEqual(update.call_args.args[:5], (33408, *placement[:2], 10, 3))
+            self.assertEqual(update.call_args.args[-1][1], "Varrock")
+        expected = zones.build_loc_add_change(*update.call_args.args)
+        self.assertEqual(sum(call.args == expected for call in player.packet_writer.send_raw.call_args_list), 1)
+        player.packet_writer.reset_mock()
+        player.poh_active.pending_load = True
+        ConstructionPlugin()._on_map_built(player)
+        self.assertIn(expected, [call.args for call in player.packet_writer.send_raw.call_args_list])
+        self.assertEqual(read(varbits.poh_nexus_tele_1), 11)
+        self.assertEqual(read(varbits.poh_nexus_tele_2), 1)
+        self.assertEqual(read(varbits.poh_nexus_left_click), 1)
+        self.assertIsNone(player.main_modal_data)
+        self.assertFalse(player.open_modal_ifaces)
+
+    def test_nexus_drag_grants_capacity_and_reorder(self):
+        for loc, limit, last in ((33408, 4, 4), (33409, 8, 6), (33410, 41, 41)):
+            with self.subTest(loc=loc):
+                player = self.player()
+                self.click_loc(player, loc, 3)
+                read = player.varps.get_varbit
+                for drag in ((27, 0, 42), (27, 42, 42), (27, 1, 42, 0), (27, 1, 9, 0),
+                             (27, 1, 44, 1), (27, 1, 14)):
+                    self.nexus_drag(player, *drag)
+                delay(player, 1)
+                self.nexus_drag(player, 27, 1, 42)
+                delay(player, 0)
+                self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 0)
+                for ordinal in range(1, limit + 2):
+                    self.nexus_drag(player, 27, ordinal, 42)
+                self.assertEqual(read(getattr(varbits, f"poh_nexus_tele_{limit}_temp")), last)
+                overflow = getattr(varbits, f"poh_nexus_tele_{limit + 1}_temp")
+                self.assertEqual(read(overflow), 0)
+                self.nexus_drag(player, 44, 1, 44, limit + 1)
+                self.nexus_drag(player, 44, 1, 14, 0)
+                self.nexus_drag(player, 44, 1, 44, 2)
+                self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 2)
+                self.assertEqual(read(varbits.poh_nexus_tele_2_temp), 1)
+                self.send(player, client_encoders.if_buttonx(19 << 16 | 15, 1))
+                self.send(player, client_encoders.if_buttonx(19 << 16 | 35, 1))
+                self.click_loc(player, loc, 3)
+                self.nexus_drag(player, 44, 2, 14)
+                self.nexus_drag(player, 44, 2, 25)
+                self.assertEqual(read(varbits.poh_nexus_left_click_temp), 0)
+                self.nexus_drag(player, 44, 1, 44, 2)
+                self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 2)
+                self.assertEqual(read(varbits.poh_nexus_tele_2_temp), 0)
+                self.assertEqual(read(varbits.poh_nexus_tele_2), 1)
+                player.ui.clear_events(19)
+                self.nexus_drag(player, 44, 1, 25)
+                self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 2)
+
+    def test_nexus_rejects_hidden_rows_and_replaced_furniture(self):
+        player = self.player()
+        tile = (player.cur_x + 1, player.cur_z, player.cur_level, 33408, 10, 1)
+        player.poh_active = SimpleNamespace(nexus_tile=tile)
+        self.click_loc(player, 33408, 3)
+        self.nexus_drag(player, 27, 5, 42)
+        self.nexus_drag(player, 44, 1, 27, 5)
+        self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_tele_1_temp), 11)
+        self.nexus_drag(player, 44, 1, 27, 3)
+        self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_tele_1_temp), 0)
+        self.nexus_drag(player, 27, 5, 42)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 15, 1))
+        plugin = ConstructionPlugin()
+        plugin.server = SimpleNamespace(loc_world=Mock(loc_angles={tile[:4]: tile[4:]}))
+        item = FurnitureItem("PORTAL_NEXUS_SPACE", "MARBLE_PORTAL_NEXUS", 0, 0, 10, 1)
+        x, z, level, loc, shape, angle = tile
+        plugin._apply_item(player.poh_active, SimpleNamespace(plane=level), item,
+                           [(x, z, loc, shape, angle)], remove=True)
+        self.assertIsNone(player.poh_active.nexus_tile)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 35, 1))
+        self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_tele_1), 0)
+
+    def test_nexus_done_saves_selection_without_confirmation(self):
+        player = self.player()
+        player.varps.set_varbit(varbits.poh_nexus_tele_1, 3)
+        self.click_loc(player, 33408, 3)
+        self.nexus_drag(player, 44, 1, 14)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 15, 1))
+        self.assertFalse(player.open_modal_ifaces)
+        self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_left_click), 3)
+
+    def test_nexus_interruption_drops_configuration_and_rejects_replays(self):
+        for reason in ("close", "walk", "picker", "logout"):
+            with self.subTest(reason=reason):
+                player = self.player()
+                self.click_loc(player, 33408, 3)
+                self.nexus_drag(player, 27, 1, 42)
+                self.send(player, client_encoders.if_buttonx(19 << 16 | 15, 1))
+                if reason == "close":
+                    self.send(player, client_encoders.close_modal())
+                elif reason == "walk":
+                    move = JagBuf()
+                    move.p2(player.cur_x + 1)
+                    move.p2_alt3(player.cur_z)
+                    move.p1_alt1(0)
+                    self.send(player, (ClientProt.MOVE_GAMECLICK, move.to_bytes()))
+                elif reason == "picker":
+                    self.click_loc(player, 33408, 2)
+                    self.assertEqual(player.open_modal_ifaces, [17])
+                else:
+                    PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
+                self.assertIsNone(player.main_modal_data)
+                self.assertNotIn(19, player.ui.events)
+                read = player.varps.get_varbit
+                before = read(varbits.poh_nexus_tele_1_temp)
+                with patch.object(zones, "build_loc_add_change") as update:
+                    self.nexus_drag(player, 44, 1, 25)
+                    self.nexus_drag(player, 27, 2, 42)
+                    for child in (35, 17, 15):
+                        self.send(player, client_encoders.if_buttonx(19 << 16 | child, 1))
+                    update.assert_not_called()
+                self.assertEqual(read(varbits.poh_nexus_tele_1_temp), before)
+                self.assertEqual(read(varbits.poh_nexus_tele_1), 0)
+                self.assertEqual(read(varbits.poh_nexus_left_click), 0)
+                if reason != "logout":
+                    self.click_loc(player, 33408, 3)
+                    self.assertEqual(read(varbits.poh_nexus_tele_1_temp), 0)
+                    self.send(player, client_encoders.if_buttonx(19 << 16 | 35, 1))
+                    self.assertEqual(player.open_modal_ifaces, [19])
+
+    def test_nexus_checkbox_requires_mounted_static_operation(self):
+        player = self.player()
+        selected = varbits.poh_nexus_left_click_temp
+        for mounted in (False, True):
+            if mounted:
+                self.click_loc(player, 33408, 3)
+                self.assertEqual(player.open_modal_ifaces, [19])
+            for op, sub in ((2, 0), (2, -1), (1, 0), (1, -1)):
+                with self.subTest(mounted=mounted, op=op, sub=sub):
+                    player.varps.set_varbit(selected, 1)
+                    self.send(player, client_encoders.if_buttonx(19 << 16 | 17, op, sub, -1))
+                    expected = 0 if mounted and (op, sub) == (1, -1) else 1
+                    self.assertEqual(player.varps.get_varbit(selected), expected)
+
     def test_nexus_picker_requires_open_modal_and_uses_visible_rows(self):
         for child in (13, 8):
             with self.subTest(child=child):
@@ -846,6 +1024,9 @@ class TeleportTests(unittest.TestCase):
                 self.assertFalse(getattr(player, "_action_queue", None))
                 self.click_loc(player, 33408, 2)
                 self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_tele_2_temp), 1)
+                player.ui.clear_events(17)
+                self.send(player, select)
+                self.assertEqual(player.open_modal_ifaces, [17])
                 self.send(player, client_encoders.close_modal())
                 self.send(player, select)
                 self.assertFalse(getattr(player, "_action_queue", None))
@@ -889,7 +1070,8 @@ class TeleportTests(unittest.TestCase):
     def test_nexus_quick_teleport_rechecks_access(self):
         player = self.player()
         self.click_loc(player, 33408, 3)
-        self.send(player, client_encoders.if_buttonx(19 << 16 | 27, 1, 1))
+        self.nexus_drag(player, 27, 1, 42)
+        self.send(player, client_encoders.if_buttonx(19 << 16 | 15, 1))
         self.send(player, client_encoders.if_buttonx(19 << 16 | 35, 1))
         self.assertEqual(player.varps.get_varbit(varbits.poh_nexus_left_click), 1)
         self.click_loc(player, 33408, 1)

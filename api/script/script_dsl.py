@@ -550,7 +550,7 @@ def on_if_button_t(bus, sel_comp, tgt_comp, handler):
     bus.subscribe("if_button_t", EventBus.compose_key(sel, tgt), handler)
 
 
-def on_modal_drag(bus, source, target, modal, handler):
+def on_modal_drag(bus, source, target, modal, handler, *, guard=None):
     from api.player_output.interfaces import IfEvent, pack_combined
 
     def handle(session, sel_sub, tgt_sub, sel_obj, tgt_obj, **_):
@@ -559,6 +559,8 @@ def on_modal_drag(bus, source, target, modal, handler):
         if not session.ui.has_event(*source, sel_sub, IfEvent.DragTarget):
             return
         if not session.ui.has_event(*target, tgt_sub, IfEvent.DragTarget):
+            return
+        if guard is not None and not guard(session):
             return
         _dispatch_modal(session, handler, sel_sub, tgt_sub, sel_obj, tgt_obj)
 

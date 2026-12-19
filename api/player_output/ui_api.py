@@ -261,10 +261,11 @@ def if_open_main_side_pair(session, main_if, side_if,
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
-                       defer_background=False, *, configure=None):
+                       defer_background=False, *, data=None, configure=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     if_open_main(session, interface_id)
+    session.main_modal_data = data
     if configure is None:
         return
 

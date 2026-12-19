@@ -233,9 +233,9 @@ def if_subop(uid, op, slot, item_id, sub_op_id):
     return ClientProt.IF_SUBOP, payload
 
 
-def if_buttond(uid, source_slot, target_slot, source_item, target_item):
+def if_buttond(uid, source_slot, target_slot, source_item, target_item, *, target_uid=None):
     payload = JagBuf()
-    payload.p4_alt3(uid)
+    payload.p4_alt3(uid if target_uid is None else target_uid)
     payload.p2_alt2(target_slot)
     payload.p4_alt1(uid)
     payload.p2_alt1(target_item)

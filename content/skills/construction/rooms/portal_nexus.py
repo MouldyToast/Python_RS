@@ -1,15 +1,16 @@
-import logging
+from dataclasses import dataclass
+from functools import partial
 
 from api.config import refs
 from api.player_output.dialogs import choice_dialog, register_pausebutton_handler
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_modals, if_open_main_modal, if_set_events, mes
+from api.script.script_dsl import modal_open, on_modal_button, on_modal_drag, on_op_loc
 from api.stats.stats import STAT_MAGIC, base_level
 from engine.game.loc_world import send_loc_add_ops_to
+from engine.game.player_queue import is_delayed
 from engine.game.teleport import standard_teleport
-
-logger = logging.getLogger("rsprox.portal_nexus")
 
 
 FURNITURE_PORTAL_NEXUS = {
@@ -62,118 +63,23 @@ _AMULETS = {
 
 _NEXUS_TIER = {33408: 1, 33409: 2, 33410: 3}
 
-# Max slots per tier (from CS2 telenexus_slotted_init / script2665).
 _TIER_MAX_SLOTS = {1: 4, 2: 8, 3: 41}
+_IF_CONFIG = refs.interfaces.telenexus
+_IF_TELEPORT = refs.interfaces.telenexus_teleport
+_CONFIG = (_IF_CONFIG,)
+_AVAILABLE = refs.components.telenexus_non_slotted_list
+_SLOTTED = refs.components.telenexus_slotted_list
+_CLICK_LAYER = refs.components.telenexus_click_layer
+_AVAILABLE_PANEL = refs.components.telenexus_scrolling1
+_SLOT_PANELS = (refs.components.telenexus_scrolling2, refs.components.telenexus_list2)
 
-_IF_CONFIG = refs.interfaces.telenexus         # telenexus — configuration
-_IF_TELEPORT = refs.interfaces.telenexus_teleport       # telenexus_teleport — destination picker
-
-_COMP_DONE_BUTTON = refs.components.telenexus_telenexus_donebutton.child  # telenexus:telenexus_donebutton
-_COMP_CONFIRM = refs.components.telenexus_telenexus_confirm.child      # telenexus:telenexus_confirm
-
-# Varbits.
-_VB_LEFT_CLICK      = refs.varbits.poh_nexus_left_click
+_VB_LEFT_CLICK = refs.varbits.poh_nexus_left_click
 _VB_LEFT_CLICK_TEMP = refs.varbits.poh_nexus_left_click_temp
-_VB_NEXUS_ID        = refs.varbits.poh_nexus_id
-_VB_SCRY_MODE       = refs.varbits.poh_nexus_tele_scry_mode
+_VB_NEXUS_ID = refs.varbits.poh_nexus_id
+_VB_SCRY_MODE = refs.varbits.poh_nexus_tele_scry_mode
 
-_VB_SLOT = {
-    1: refs.varbits.poh_nexus_tele_1,
-    2: refs.varbits.poh_nexus_tele_2,
-    3: refs.varbits.poh_nexus_tele_3,
-    4: refs.varbits.poh_nexus_tele_4,
-    5: refs.varbits.poh_nexus_tele_5,
-    6: refs.varbits.poh_nexus_tele_6,
-    7: refs.varbits.poh_nexus_tele_7,
-    8: refs.varbits.poh_nexus_tele_8,
-    9: refs.varbits.poh_nexus_tele_9,
-    10: refs.varbits.poh_nexus_tele_10,
-    11: refs.varbits.poh_nexus_tele_11,
-    12: refs.varbits.poh_nexus_tele_12,
-    13: refs.varbits.poh_nexus_tele_13,
-    14: refs.varbits.poh_nexus_tele_14,
-    15: refs.varbits.poh_nexus_tele_15,
-    16: refs.varbits.poh_nexus_tele_16,
-    17: refs.varbits.poh_nexus_tele_17,
-    18: refs.varbits.poh_nexus_tele_18,
-    19: refs.varbits.poh_nexus_tele_19,
-    20: refs.varbits.poh_nexus_tele_20,
-    21: refs.varbits.poh_nexus_tele_21,
-    22: refs.varbits.poh_nexus_tele_22,
-    23: refs.varbits.poh_nexus_tele_23,
-    24: refs.varbits.poh_nexus_tele_24,
-    25: refs.varbits.poh_nexus_tele_25,
-    26: refs.varbits.poh_nexus_tele_26,
-    27: refs.varbits.poh_nexus_tele_27,
-    28: refs.varbits.poh_nexus_tele_28,
-    29: refs.varbits.poh_nexus_tele_29,
-    30: refs.varbits.poh_nexus_tele_30,
-    31: refs.varbits.poh_nexus_tele_31,
-    32: refs.varbits.poh_nexus_tele_32,
-    33: refs.varbits.poh_nexus_tele_33,
-    34: refs.varbits.poh_nexus_tele_34,
-    35: refs.varbits.poh_nexus_tele_35,
-    36: refs.varbits.poh_nexus_tele_36,
-    37: refs.varbits.poh_nexus_tele_37,
-    38: refs.varbits.poh_nexus_tele_38,
-    39: refs.varbits.poh_nexus_tele_39,
-    40: refs.varbits.poh_nexus_tele_40,
-    41: refs.varbits.poh_nexus_tele_41,
-    42: refs.varbits.poh_nexus_tele_42,
-    43: refs.varbits.poh_nexus_tele_43,
-    44: refs.varbits.poh_nexus_tele_44,
-    45: refs.varbits.poh_nexus_tele_45,
-}
-_VB_SLOT_TEMP = {
-    1: refs.varbits.poh_nexus_tele_1_temp,
-    2: refs.varbits.poh_nexus_tele_2_temp,
-    3: refs.varbits.poh_nexus_tele_3_temp,
-    4: refs.varbits.poh_nexus_tele_4_temp,
-    5: refs.varbits.poh_nexus_tele_5_temp,
-    6: refs.varbits.poh_nexus_tele_6_temp,
-    7: refs.varbits.poh_nexus_tele_7_temp,
-    8: refs.varbits.poh_nexus_tele_8_temp,
-    9: refs.varbits.poh_nexus_tele_9_temp,
-    10: refs.varbits.poh_nexus_tele_10_temp,
-    11: refs.varbits.poh_nexus_tele_11_temp,
-    12: refs.varbits.poh_nexus_tele_12_temp,
-    13: refs.varbits.poh_nexus_tele_13_temp,
-    14: refs.varbits.poh_nexus_tele_14_temp,
-    15: refs.varbits.poh_nexus_tele_15_temp,
-    16: refs.varbits.poh_nexus_tele_16_temp,
-    17: refs.varbits.poh_nexus_tele_17_temp,
-    18: refs.varbits.poh_nexus_tele_18_temp,
-    19: refs.varbits.poh_nexus_tele_19_temp,
-    20: refs.varbits.poh_nexus_tele_20_temp,
-    21: refs.varbits.poh_nexus_tele_21_temp,
-    22: refs.varbits.poh_nexus_tele_22_temp,
-    23: refs.varbits.poh_nexus_tele_23_temp,
-    24: refs.varbits.poh_nexus_tele_24_temp,
-    25: refs.varbits.poh_nexus_tele_25_temp,
-    26: refs.varbits.poh_nexus_tele_26_temp,
-    27: refs.varbits.poh_nexus_tele_27_temp,
-    28: refs.varbits.poh_nexus_tele_28_temp,
-    29: refs.varbits.poh_nexus_tele_29_temp,
-    30: refs.varbits.poh_nexus_tele_30_temp,
-    31: refs.varbits.poh_nexus_tele_31_temp,
-    32: refs.varbits.poh_nexus_tele_32_temp,
-    33: refs.varbits.poh_nexus_tele_33_temp,
-    34: refs.varbits.poh_nexus_tele_34_temp,
-    35: refs.varbits.poh_nexus_tele_35_temp,
-    36: refs.varbits.poh_nexus_tele_36_temp,
-    37: refs.varbits.poh_nexus_tele_37_temp,
-    38: refs.varbits.poh_nexus_tele_38_temp,
-    39: refs.varbits.poh_nexus_tele_39_temp,
-    40: refs.varbits.poh_nexus_tele_40_temp,
-    41: refs.varbits.poh_nexus_tele_41_temp,
-    42: refs.varbits.poh_nexus_tele_42_temp,
-    43: refs.varbits.poh_nexus_tele_43_temp,
-    44: refs.varbits.poh_nexus_tele_44_temp,
-    45: refs.varbits.poh_nexus_tele_45_temp,
-}
-_MAX_SLOT = 45
-
-# Permanent ↔ temp varp pairs (for bulk copy on open / save).
+_VB_SLOT = {i: getattr(refs.varbits, f"poh_nexus_tele_{i}") for i in range(1, 46)}
+_VB_SLOT_TEMP = {i: getattr(refs.varbits, f"poh_nexus_tele_{i}_temp") for i in _VB_SLOT}
 _SLOT_VARP_PAIRS = (
     (refs.varps.poh_nexus_teleport1, refs.varps.poh_nexus_teleport1_temp),
     (refs.varps.poh_nexus_teleport2, refs.varps.poh_nexus_teleport2_temp),
@@ -186,18 +92,6 @@ _SLOT_VARP_PAIRS = (
     (refs.varps.poh_nexus_teleport9, refs.varps.poh_nexus_teleport9_temp),
 )
 
-# Used as IF_BUTTOND source / target anchors.
-_PACK = lambda iface, child: (iface << 16) | child
-
-_COMP_NON_SLOTTED_LIST = _PACK(*refs.components.telenexus_non_slotted_list)   # available destination rows
-_COMP_SLOTTED_LIST     = _PACK(*refs.components.telenexus_slotted_list)   # assigned destination rows
-_COMP_SCROLLING1       = _PACK(*refs.components.telenexus_scrolling1)   # available-side scroll area
-_COMP_SCROLLING2       = _PACK(*refs.components.telenexus_scrolling2)   # slotted-side scroll area
-_COMP_LIST2            = _PACK(*refs.components.telenexus_list2)    # slotted-side layer
-
-# enum_1375 (from dump.enum): ordinal index → destination ID.
-# The client cc_creates available list items with subid = ordinal key.
-# IF_BUTTOND sel_sub for an available-list drag is this ordinal.
 _ENUM_1375 = {
      1: 1,   2: 2,   3: 3,   4: 4,   5: 11,  6: 5,   7: 31,
      8: 6,   9: 8,  10: 7,  11: 9,  12: 18, 13: 14, 14: 17,
@@ -262,85 +156,67 @@ def _slot_limit(session):
     return _TIER_MAX_SLOTS.get(session.varps.get_varbit(_VB_NEXUS_ID), 4)
 
 
-def _get_temp_slot(session, slot):
-    vb = _VB_SLOT_TEMP.get(slot)
-    return session.varps.get_varbit(vb) if vb else 0
+@dataclass
+class NexusConfig:
+    placement: tuple[int, int, int, int, int, int]
+    house: object
+    confirming: bool = False
 
 
-def _set_temp_slot(session, slot, dest_id):
-    vb = _VB_SLOT_TEMP.get(slot)
-    if vb:
-        session.varps.set_varbit(vb, dest_id)
+def _config_active(session, *, confirming=False):
+    config = getattr(session, "main_modal_data", None)
+    if not isinstance(config, NexusConfig) or config.confirming != confirming or is_delayed(session):
+        return False
+    house = getattr(session, "poh_active", None)
+    return (house is config.house and session.cur_level == config.placement[2]
+            and (house is None or house.nexus_tile == config.placement))
 
 
-def _is_dest_slotted(session, dest_id):
-    """CS2 proc script2670: is this dest already in a temp slot?"""
-    for s in range(1, _slot_limit(session) + 1):
-        if _get_temp_slot(session, s) == dest_id:
-            return True
-    return False
+def _available_destination(session, row):
+    destination = _ENUM_1375[row]
+    if any(session.varps.get_varbit(bit) == destination for bit in _VB_SLOT_TEMP.values()):
+        return None
+    return destination
 
 
-def _find_empty_slot(session):
-    """CS2 proc script2665: first empty temp slot within tier limit."""
-    for s in range(1, _slot_limit(session) + 1):
-        if _get_temp_slot(session, s) == 0:
-            return s
-    return -1
-
-
-def _add_dest_to_slot(session, dest_id):
-    """Assign dest_id to the first empty temp slot.  Returns the slot
-    index (1-based), or -1 if full / already slotted."""
-    if dest_id <= 0 or _is_dest_slotted(session, dest_id):
-        return -1
-    slot = _find_empty_slot(session)
-    if slot == -1:
-        return -1
-    _set_temp_slot(session, slot, dest_id)
-    if session.varps.get_varbit(_VB_LEFT_CLICK_TEMP) == 0:
-        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, dest_id)
-    return slot
-
-
-def _remove_dest_from_slot(session, slot):
-    """CS2 proc telenexus_remove_tele: clear a slot by index.
-
-    Also clears left_click_temp if it matched the removed dest."""
-    dest_id = _get_temp_slot(session, slot)
-    if dest_id == 0:
+def _add_destination(session, source, target, source_obj, target_obj):
+    if target != -1 and not session.varps.get_varbit(_VB_SLOT_TEMP[target]):
         return
-    _set_temp_slot(session, slot, 0)
-    if session.varps.get_varbit(_VB_LEFT_CLICK_TEMP) == dest_id:
-        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, 0)
-
-
-def _swap_slots(session, slot_a, slot_b):
-    """CS2 script2361 reorder: swap two temp slot values.
-
-    Also updates left_click_temp via telenexus_set_slot semantics."""
-    lim = _slot_limit(session)
-    if not (1 <= slot_a <= lim and 1 <= slot_b <= lim):
+    destination = _available_destination(session, source)
+    if destination is None:
         return
-    if slot_a == slot_b:
+    for slot in range(1, _slot_limit(session) + 1):
+        if not session.varps.get_varbit(_VB_SLOT_TEMP[slot]):
+            session.varps.set_varbit(_VB_SLOT_TEMP[slot], destination)
+            break
+    else:
         return
-    val_a = _get_temp_slot(session, slot_a)
-    val_b = _get_temp_slot(session, slot_b)
-    lc = session.varps.get_varbit(_VB_LEFT_CLICK_TEMP)
-    _set_temp_slot(session, slot_a, val_b)
-    _set_temp_slot(session, slot_b, val_a)
-    # telenexus_set_slot updates left_click_temp when it matches the
-    # old slot value (or old + 150 for sub-destinations).
-    if lc == val_a or lc == val_a + 150:
-        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, val_b)
-    elif lc == val_b or lc == val_b + 150:
-        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, val_a)
+    if not session.varps.get_varbit(_VB_LEFT_CLICK_TEMP):
+        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, destination)
 
 
-def _set_left_click(session, slot):
-    """Set left_click_temp to the dest in the given slot."""
-    dest_id = _get_temp_slot(session, slot)
-    session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, dest_id)
+def _move_destination(session, source, target, source_obj, target_obj, *, drop):
+    varps = session.varps
+    destination = varps.get_varbit(_VB_SLOT_TEMP[source])
+    if not destination:
+        return
+    if drop == _AVAILABLE and _available_destination(session, target) is None:
+        return
+    if drop == _CLICK_LAYER:
+        varps.set_varbit(_VB_LEFT_CLICK_TEMP, destination)
+        return
+    selected = varps.get_varbit(_VB_LEFT_CLICK_TEMP)
+    other = 0
+    if drop == _SLOTTED:
+        other = varps.get_varbit(_VB_SLOT_TEMP[target])
+        if not other:
+            return
+        varps.set_varbit(_VB_SLOT_TEMP[target], destination)
+        if selected in (other, other + 150):
+            varps.set_varbit(_VB_LEFT_CLICK_TEMP, destination)
+    varps.set_varbit(_VB_SLOT_TEMP[source], other)
+    if selected in (destination, destination + 150):
+        varps.set_varbit(_VB_LEFT_CLICK_TEMP, other)
 
 
 DEST_NAMES = {
@@ -414,12 +290,12 @@ def _op1_teleport(session, **_):
     _nexus_teleport(session, dest_id)
 
 
-def _open_nexus(session, info, interface_id):
+def _open_nexus(session, info, interface_id, data=None):
     _copy_permanent_to_temp(session)
     session.varps.set_varbit(_VB_NEXUS_ID, _NEXUS_TIER[info["id"]])
     session.varps.set_varbit(_VB_SCRY_MODE, 0)
     _flush_varps(session)
-    if_open_main_modal(session, interface_id)
+    if_open_main_modal(session, interface_id, data=data)
 
 
 def _op2_teleport_menu(session, info, **_):
@@ -430,7 +306,9 @@ def _op2_teleport_menu(session, info, **_):
 
 
 def _on_teleport_resume(session, component, sub):
-    if _IF_TELEPORT not in getattr(session, "open_modal_ifaces", ()):
+    if not modal_open(session, (_IF_TELEPORT,)) or is_delayed(session):
+        return
+    if not session.ui.has_event(_IF_TELEPORT, component, sub, IfEvent.PauseButton):
         return
     slots = (session.varps.get_varbit(_VB_SLOT[i]) for i in range(1, _slot_limit(session) + 1))
     rows = [dest for dest in slots if dest in NEXUS_DESTINATIONS]
@@ -465,123 +343,45 @@ def _copy_temp_to_permanent(session):
 
 
 def _op3_configuration(session, info, **_):
-    session.poh_nexus_loc = (info["id"], info["x"], info["z"])
-    _open_nexus(session, info, _IF_CONFIG)
-    drag = IfEvent.DragTarget | IfEvent.Depth1
-    if_set_events(session, refs.components.telenexus_non_slotted_list, 0, 41, IfEvent.Op1 | drag)
-    if_set_events(session, refs.components.telenexus_slotted_list, 0, _MAX_SLOT, IfEvent.Op1 | drag)
-    if_set_events(session, refs.components.telenexus_click_layer, 0, 0, drag)
+    tile = (info["x"], info["z"], session.cur_level, info["id"])
+    house = getattr(session, "poh_active", None)
+    placement = house.nexus_tile if house is not None else (*tile, 10, 1)
+    if not placement or placement[:4] != tile:
+        return
+    _open_nexus(session, info, _IF_CONFIG, NexusConfig(placement, house))
+    drag = IfEvent.DragTarget | IfEvent.Depth5
+    if_set_events(session, _AVAILABLE, 1, len(_ENUM_1375), drag)
+    if_set_events(session, _SLOTTED, 1, _slot_limit(session), drag)
+    for target in (_AVAILABLE_PANEL, *_SLOT_PANELS, _CLICK_LAYER):
+        if_set_events(session, target, -1, -1, IfEvent.DragTarget)
 
 
-def _save_config(session):
+def _apply_portal_override(session, placement):
+    x, z, level, loc, shape, angle = placement
+    destination = session.varps.get_varbit(_VB_LEFT_CLICK)
+    _send_nexus_loc_override(session, loc, x, z, level, destination, shape, angle)
+
+
+def _save_config(session, op):
     _copy_temp_to_permanent(session)
-    loc_info = getattr(session, 'poh_nexus_loc', None)
-    if loc_info:
-        loc_id, lx, lz = loc_info
-        _send_nexus_loc_override(session, loc_id, lx, lz,
-                                 session.cur_level,
-                                 session.varps.get_varbit(_VB_LEFT_CLICK))
-    logger.debug(
-        f"[{getattr(session, 'username', '?')}] nexus config saved "
-        f"(left_click={session.varps.get_varbit(_VB_LEFT_CLICK)})")
-
-
-def _on_config_confirm(session, **_):
-    _save_config(session)
+    _apply_portal_override(session, session.main_modal_data.placement)
     if_close_modals(session)
 
 
-def _on_config_done(session, **_):
-    """OK/done button (19:15): save (no close — let client decide).
-
-    The client's telenexus_okbutton_click compares temp vs perm.
-    Saving here transmits the updated permanent varps, making them
-    equal, so the client's if(temp==perm) calls if_close immediately.
-    """
-    _save_config(session)
+def _done(session, op):
+    read = session.varps.get_varbit
+    if sum(map(read, _VB_SLOT_TEMP.values())) == sum(map(read, _VB_SLOT.values())):
+        _save_config(session, op)
+    else:
+        session.main_modal_data.confirming = True
 
 
-# The client's cc_setonop scripts run on click (show_cost cosmetic).
-# IF_BUTTON also fires to the server — we handle it here to do the
-# actual slot assignment.  The varp update flows back to the client,
-# vartransmit listeners rebuild both lists, and the item moves.
-
-def _click_available(session, op=1, sub=-1, **_):
-    """IF_BUTTON on available list item (19:27[sub]).
-
-    sub = enum_1375 ordinal key (the cc_create subid from script2271).
-    Translate to dest_id and assign to first empty temp slot.
-    The client concurrently shows the cost panel (cosmetic); the
-    varp update we send triggers vartransmit which rebuilds the
-    lists and moves the destination from Available to Slots.
-    """
-    dest_id = _ENUM_1375.get(sub)
-    if dest_id is None:
-        return
-    _add_dest_to_slot(session, dest_id)
+def _cancel(session, op):
+    session.main_modal_data.confirming = False
 
 
-def _click_slotted(session, op=1, sub=-1, **_):
-    """IF_BUTTON on slotted list item (19:44[sub]).
-
-    sub = 1-based slot index.  Removes the destination from the slot.
-    The slotted list items don't have cc_setop in the vanilla client
-    (only drag), but if an IF_BUTTON arrives we handle it as remove.
-    """
-    if sub < 1 or sub > _MAX_SLOT:
-        return
-    _remove_dest_from_slot(session, sub)
-
-
-# Drag operations also fire IF_BUTTOND so the server can mirror the
-# same slot mutations that the CS2 scripts perform client-side.
-
-def _drag_add(session, sel_sub=-1, **_):
-    """Available list → slotted area: add destination to first empty slot.
-
-    sel_sub = enum_1375 ordinal key.  Translate to dest_id and assign.
-    """
-    dest_id = _ENUM_1375.get(sel_sub)
-    if dest_id is None:
-        return
-    _add_dest_to_slot(session, dest_id)
-
-
-def _drag_remove(session, sel_sub=-1, **_):
-    """Slotted list → available area: remove destination from slot.
-
-    sel_sub = 1-based slot index within the slotted list.
-    """
-    if sel_sub < 1 or sel_sub > _MAX_SLOT:
-        return
-    _remove_dest_from_slot(session, sel_sub)
-
-
-def _drag_reorder(session, sel_sub=-1, tgt_sub=-1, **_):
-    """Slotted → slotted: swap two slots.
-
-    sel_sub = source slot, tgt_sub = target slot (both 1-based).
-    """
-    _swap_slots(session, sel_sub, tgt_sub)
-
-
-def _drag_set_left_click(session, sel_sub=-1, **_):
-    """Slotted → click layer: set as the left-click destination."""
-    if sel_sub < 1 or sel_sub > _MAX_SLOT:
-        return
-    _set_left_click(session, sel_sub)
-
-
-def _click_checkbox(session, **_):
-    """click_text (19:17) Op1 'Select' — mirrors CS2 telenexus_tick_op.
-
-    The CS2 sets left_click_temp = 0 when it's > 0 (untick).
-    Sync the server so _save_config sees the cleared value.
-    """
-    if session.varps.get_varbit(_VB_LEFT_CLICK_TEMP) > 0:
-        session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, 0)
-        logger.debug(f"[{getattr(session, 'username', '?')}] nexus "
-                     f"left-click checkbox unticked (server synced)")
+def _click_checkbox(session, op):
+    session.varps.set_varbit(_VB_LEFT_CLICK_TEMP, 0)
 
 
 def _amulet_op(session, info, **_):
@@ -611,7 +411,9 @@ def _amulet_op(session, info, **_):
         choice_dialog(session, "Set left-click destination:", [*names.values(), "None"], configure)
 
 
-def apply_amulet_overrides(session, active):
+def apply_nexus_overrides(session, active):
+    if active.nexus_tile:
+        _apply_portal_override(session, active.nexus_tile)
     for loc, (attr, varbit, _, _) in _AMULETS.items():
         placement = getattr(active, attr, None)
         if placement is not None:
@@ -621,8 +423,6 @@ def apply_amulet_overrides(session, active):
 
 
 def register_interactions(bus):
-    from api.script.script_dsl import on_if_button_id, on_if_drag_id, on_op_loc
-
     for loc_id in _NEXUS_TIER:
         on_op_loc(bus, 1, loc_id, _op1_teleport)
         on_op_loc(bus, 2, loc_id, _op2_teleport_menu)
@@ -632,16 +432,15 @@ def register_interactions(bus):
             on_op_loc(bus, op, loc_id, _amulet_op)
 
     register_pausebutton_handler(_IF_TELEPORT, _on_teleport_resume)
-    on_if_button_id(bus, _IF_CONFIG, _COMP_CONFIRM, _on_config_confirm)
-    on_if_button_id(bus, _IF_CONFIG, _COMP_DONE_BUTTON, _on_config_done)
-    on_if_button_id(bus, _IF_CONFIG, 27, _click_available)
-    on_if_button_id(bus, _IF_CONFIG, 44, _click_slotted)
-    on_if_button_id(bus, _IF_CONFIG, 17, _click_checkbox)
+    button = partial(on_modal_button, bus, modal=_CONFIG)
+    confirming = partial(_config_active, confirming=True)
+    button(refs.components.telenexus_telenexus_donebutton, handler=_done, guard=_config_active)
+    button((_IF_CONFIG, 17), handler=_click_checkbox, guard=_config_active)
+    button(refs.components.telenexus_telenexus_confirm, handler=_save_config, guard=confirming)
+    button((_IF_CONFIG, 36), handler=_cancel, guard=confirming)
 
-    for target in (_COMP_SCROLLING2, _COMP_SLOTTED_LIST, _COMP_LIST2):
-        on_if_drag_id(bus, _COMP_NON_SLOTTED_LIST, target, _drag_add)
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, target, _drag_reorder)
-    for target in (_COMP_SCROLLING1, _COMP_NON_SLOTTED_LIST):
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, target, _drag_remove)
-    for child in (14, 16, 17, 18, 19, 20, 21, 22):
-        on_if_drag_id(bus, _COMP_SLOTTED_LIST, _PACK(_IF_CONFIG, child), _drag_set_left_click)
+    for target in (*_SLOT_PANELS, _SLOTTED):
+        on_modal_drag(bus, _AVAILABLE, target, _CONFIG, _add_destination, guard=_config_active)
+    for target in (_AVAILABLE_PANEL, _AVAILABLE, _SLOTTED, _CLICK_LAYER):
+        on_modal_drag(bus, _SLOTTED, target, _CONFIG,
+                      partial(_move_destination, drop=target), guard=_config_active)
