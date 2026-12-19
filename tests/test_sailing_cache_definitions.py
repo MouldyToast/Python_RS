@@ -555,16 +555,17 @@ class SailingPackedCacheTests(unittest.TestCase):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)
         db = DbRepository(cache)
-        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
-        server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=definitions, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
-        values = {shipyard.VB_CUST_HOTSPOT_ID: 0, shipyard.VB_CUST_TYPE: 1, shipyard.VB_CUST_BOAT_SLOT: 2, hotspot_varbit(1, 0): 15, boat_slot_varbit(2, _SLOT_OWNED): 1}
+        boats = load_sailing_boat_definitions(db)
+        definitions = load_sailing_facility_definitions(db, boats)
+        server = SimpleNamespace(sailing_content=SimpleNamespace(boats=boats, facilities=definitions, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
+        values = {hotspot_varbit(1, 0): 15, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
-            username="Owner", invs={}, open_modal_ifaces=[939], player_info_state=Mock(), _shipyard_active=True,
+            username="Owner", invs={}, ui=InterfaceState(), player_info_state=Mock(), _shipyard_active=True,
             _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
             stats={STAT_SAILING: (99, xp_for_level(99)*100), STAT_CONSTRUCTION: (99, xp_for_level(99)*100)},
             _shipyard_region=InstanceRegion(0, 0, 6432, 32, 0, 0, 0, 8, 8),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
-                                  set_varbit=values.__setitem__),
+                                  set_varbit=values.__setitem__, set_varp=Mock()),
         )
         hs = definitions.get_hotspot("raft", 0)
         session.cur_x, session.cur_z = instance_coord(RAFT_TYPE, session._shipyard_region, hs.x, hs.z)
@@ -576,7 +577,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             backpack[slot] = entry
 
         with (
-            patch.object(shipyard, "_facility_build_close"),
+            patch("api.player_output.ui_api._send_now"),
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "_if_setevents"),
             patch.object(shipyard, "set_sidepanel_events"),
@@ -590,6 +591,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.sailing.boat_scene.send_we_zone_block") as zones,
             patch("api.sailing.boat_scene.toggle_facility_collision") as collision,
         ):
+            edit = shipyard._capture_facility_edit(session, RAFT_TYPE, 2, 0, server)
+            shipyard._open_customisation(session, server, edit)
             shipyard._handle_facility_build_trigger(session, 8434, server)
             queue.call_args.args[2](session)
             self.assertTrue(backpack.is_empty())
@@ -697,7 +700,8 @@ class SailingPackedCacheTests(unittest.TestCase):
 
             click(5, facility.loc_id)
             dialog.call_args.args[3](2)
-            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+            edit = shipyard._capture_facility_edit(session, SLOOP_TYPE, slot, second.index, server)
+            open_modal.assert_called_once_with(session, server, edit, busy=True)
 
             click(5, facility.loc_id)
             dialog.call_args.args[3](1)
@@ -713,14 +717,16 @@ class SailingPackedCacheTests(unittest.TestCase):
             click(5, facility.loc_id)
             dialog.assert_not_called()
             click(1, second.loc_id)
-            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+            edit = shipyard._capture_facility_edit(session, SLOOP_TYPE, slot, second.index, server)
+            open_modal.assert_called_once_with(session, server, edit)
 
             # Invalid legacy selections project an empty hotspot, without
             # rewriting the saved choice merely by opening its modal.
             open_modal.reset_mock()
             values[second_key] = len(second.options) + 1
             click(1, second.loc_id)
-            open_modal.assert_called_once_with(session, SLOOP_TYPE, slot, second.index, 1, server)
+            edit = shipyard._capture_facility_edit(session, SLOOP_TYPE, slot, second.index, server)
+            open_modal.assert_called_once_with(session, server, edit)
             self.assertEqual(values[second_key], len(second.options) + 1)
 
     def test_cargo_whitelist_matches_packed_items_and_category_members(self):
@@ -1000,18 +1006,17 @@ class SailingPackedCacheTests(unittest.TestCase):
         mast = parts[0].upgrades["sails"][2]
         self.assertEqual((mast.row_id, mast.loc_id, mast.cloth_loc_id), (8301, 59532, 29507))
         self.assertEqual(mast.materials, ((6333, 5), (1539, 20), (31475, 5)))
-        server = SimpleNamespace(sailing_content=SimpleNamespace(boat_parts=parts, facilities=facilities))
-        values = {shipyard.VB_CUST_BOAT_SLOT: 2, boat_slot_varbit(1, _SLOT_SAIL): 1, boat_slot_varbit(2, _SLOT_OWNED): 1}
+        server = SimpleNamespace(sailing_content=SimpleNamespace(boats=boats, boat_parts=parts, facilities=facilities))
+        values = {boat_slot_varbit(1, _SLOT_SAIL): 1, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=RAFT_TYPE,
             _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
             stats={STAT_SAILING: [35, xp_for_level(35)*100], STAT_CONSTRUCTION: [26, xp_for_level(26)*100]},
-            ui=InterfaceState(), open_modal_ifaces=[939], varps=SimpleNamespace(
+            ui=InterfaceState(), varps=SimpleNamespace(
                 get_varbit=lambda key: values.get(key, 0), set_varbit=values.__setitem__, set_varp=Mock(),
             ),
         )
         session.ui.open_overlay(937, 161, 76)
-        session.ui.open_modal(939, 161, 16)
         backpack = get_inv(session, INV_INVENTORY)
         for index, entry in enumerate(mast.materials):
             backpack[index] = entry
@@ -1028,6 +1033,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.skills.skill_xp.stat_advance") as xp,
             patch("api.sailing.boat_scene.send_we_zone_block") as zone,
         ):
+            shipyard._open_customisation(session, server)
             shipyard._handle_facility_build_trigger(session, 8301, server)
             self.assertEqual(backpack[0], mast.materials[0])
             queue.assert_not_called()
@@ -1046,8 +1052,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertEqual(session.open_modal_ifaces, [])
             self.assertFalse(session.ui.contains_modal(939))
             self.assertTrue(session.ui.contains_overlay(937))
-            session.open_modal_ifaces = [939]
-            values[shipyard.VB_CUST_BOAT_SLOT] = 2
+            shipyard._open_customisation(session, server)
             shipyard._handle_facility_build_trigger(session, 8301, server)
             xp.assert_called_once()
 
@@ -1287,7 +1292,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(
             sailing_content=SimpleNamespace(
-                boat_parts=parts,
+                boats=boats, boat_parts=parts,
                 facilities=load_sailing_facility_definitions(db, boats),
             ),
         )
@@ -1296,7 +1301,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         rebuilt = SimpleNamespace(base_x=6688, base_z=32, contains=lambda x, z: True)
         new = SimpleNamespace(base_x=6944, base_z=32)
         session = SimpleNamespace(
-            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            username="Owner", invs={}, ui=InterfaceState(), _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
             _shipyard_boat_slot=2, _shipyard_region=old, cur_x=6436, cur_z=36, cur_level=1,
             _shipyard_scene=WorldEntityScene.resolve(SKIFF_TYPE.we_type_id, SKIFF_TYPE.subscene_size),
             stats={STAT_SAILING: [99, xp_for_level(99)*100], STAT_CONSTRUCTION: [99, xp_for_level(99)*100]},
@@ -1322,7 +1327,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "queue_action") as queue,
             patch.object(shipyard, "telejump", side_effect=teleport) as move,
-            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.ui_api._send_now"),
             patch("api.player_output.output._synth_sound"),
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),
             patch("api.skills.skill_xp.stat_advance") as xp,
@@ -1339,8 +1344,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     allocate.return_value = rebuilt if tier == 1 else new
                 for index, entry in enumerate(option.materials):
                     backpack[index] = entry
-                session.open_modal_ifaces = [939]
-                values[shipyard.VB_CUST_BOAT_SLOT] = 2
+                shipyard._open_customisation(session, server)
                 queue.reset_mock()
                 zone.reset_mock()
 
@@ -1395,14 +1399,14 @@ class SailingPackedCacheTests(unittest.TestCase):
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(
             sailing_content=SimpleNamespace(
-                boat_parts=parts,
+                boats=boats, boat_parts=parts,
                 facilities=load_sailing_facility_definitions(db, boats),
             ),
         )
         self.assertEqual([len(parts[i].upgrades["sail_pattern"]) for i in range(3)], [10, 10, 10])
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1, sail_pattern_varbit(1): 3}
         session = SimpleNamespace(
-            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            username="Owner", invs={}, ui=InterfaceState(), _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
             _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
             stats={STAT_SAILING: [99, xp_for_level(99)*100], STAT_CONSTRUCTION: [99, xp_for_level(99)*100]},
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
@@ -1415,8 +1419,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual((paint.row_id, paint.loc_id, paint.materials), (16292, 29519, ((4622, 10),)))
 
         def submit(option):
-            session.open_modal_ifaces = [939]
-            values[shipyard.VB_CUST_BOAT_SLOT] = 2
+            shipyard._open_customisation(session, server)
             shipyard._handle_facility_build_trigger(
                 session, option.row_id, server,
             )
@@ -1427,7 +1430,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "run_client_script"),
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "queue_action") as queue,
-            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.ui_api._send_now"),
             patch("api.player_output.output._synth_sound") as sound,
             patch("api.player_output.dialogs.item_statement") as statement,
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),

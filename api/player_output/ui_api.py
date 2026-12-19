@@ -132,7 +132,7 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None,
     if (dest_if, dest_child) == components.chatbox_chatmodal:
         _clear_chat_input(session)
         if busy:
-            _claim_chat_busy(session)
+            _claim_busy(session)
         if getattr(session, "ui", None) is not None:
             session.ui.open_modal(sub_if, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
@@ -152,6 +152,7 @@ def clear_main_input(session):
         for interface in getattr(session, "open_modal_ifaces", ()) or ():
             ui.close_children(interface)
             ui.clear_events(interface)
+    _release_busy(session, MAINMODAL)
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
     cleanup = getattr(session, "main_modal_cleanup", None)
@@ -265,15 +266,21 @@ def if_open_main_side_pair(session, main_if, side_if,
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
-                       defer_background=False, *, data=None, configure=None, on_close=None):
+                       defer_background=False, *, data=None, configure=None, on_close=None,
+                       busy=False, deferred_busy_if=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     if_open_main(session, interface_id, data=data)
     session.main_modal_cleanup = on_close
+    opened = session.open_modal_ifaces
+    if busy:
+        _claim_busy(session, MAINMODAL)
+    elif deferred_busy_if is not None:
+        _defer_busy(session, MAINMODAL,
+                    lambda player: player.open_modal_ifaces is opened and deferred_busy_if(player))
+
     if configure is None:
         return
-
-    opened = session.open_modal_ifaces
 
     def setup(player):
         if player.open_modal_ifaces is opened and getattr(player, "logged_in", True):
@@ -349,16 +356,24 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-def _claim_chat_busy(session):
+def _claim_busy(session, target=components.chatbox_chatmodal):
     if not session.varps.get_varbit(varbits.busy):
-        session.chat_owns_busy = True
+        session.busy_modal = target
         session.varps.set_varbit(varbits.busy, 1)
         _flush_varps(session)
 
 
-def _release_chat_busy(session):
-    if getattr(session, "chat_owns_busy", False):
-        session.chat_owns_busy = False
+def _defer_busy(session, target, eligible):
+    def claim(player):
+        if getattr(player, "logged_in", True) and eligible(player):
+            _claim_busy(player, target)
+
+    queue_action(session, 1, claim)
+
+
+def _release_busy(session, target=components.chatbox_chatmodal):
+    if getattr(session, "busy_modal", None) == target:
+        session.busy_modal = None
         session.varps.set_varbit(varbits.busy, 0)
         if getattr(session, "logged_in", True):
             _flush_varps(session)
@@ -378,7 +393,7 @@ class InputDialog:
         if session.pending_input is not self:
             return False
         session.pending_input = None
-        _release_chat_busy(session)
+        _release_busy(session)
         if not getattr(session, "logged_in", True):
             return False
         if self.target is not None:
@@ -421,7 +436,7 @@ def count_dialog(session, title, callback, *, busy=False):
     clear_chat_dialog(session)
     session.pending_input = InputDialog(session, "count", callback)
     if busy:
-        _claim_chat_busy(session)
+        _claim_busy(session)
     _runclientscript(session, 108, title)
 
 
@@ -474,7 +489,7 @@ def _clear_chat_input(session):
     if getattr(session, "pending_input", None) is not None:
         cancel_input_dialog(session)
     else:
-        _release_chat_busy(session)
+        _release_busy(session)
     for attr in _CHAT_DIALOG_ATTRS:
         if getattr(session, attr, None) is not None:
             setattr(session, attr, None)

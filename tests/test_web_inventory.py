@@ -132,11 +132,11 @@ class DestroyConfirmationTests(TestCase):
                 self.send(client_encoders.resume_pause_button(uid, 7))
                 self.assertTrue(player.ui.contains_modal(group))
                 if group in (193, 219):
-                    self.assertTrue(player.chat_owns_busy)
+                    self.assertEqual(player.busy_modal, dialogs.CHAT_MODAL)
                 self.send(reply)
                 self.assertFalse(player.ui.modals)
                 self.assertNotIn(group, player.ui.events)
-                self.assertFalse(getattr(player, "chat_owns_busy", False))
+                self.assertIsNone(getattr(player, "busy_modal", None))
                 delay(player, 0)
                 self.send(reply)
                 callback.assert_not_called()

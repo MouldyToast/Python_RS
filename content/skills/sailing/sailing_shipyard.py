@@ -1,19 +1,21 @@
 import logging
+from dataclasses import dataclass
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
-    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_if_script_trigger, on_player_logout,
+    modal_open, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_if_script_trigger,
+    on_op_held, on_op_loc, on_op_npc, on_player_logout,
 )
 from api.player_output.ui_api import (
     has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
     if_open_main_side_pair, if_open_overlay, if_set_events, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import queue_action, delay
+from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
-from api.instances.instance_region import get_region_manager
+from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
@@ -33,8 +35,7 @@ from api.stats.stats import STAT_SAILING, base_level
 from content.skills.sailing.sailing_sidepanel import open_sidepanel, set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
-    # Struct lookups
-    resolve_boat_type,
+    BoatTypeDef, resolve_boat_type,
     # Interfaces / components (shared with gangplank)
     IF_FADE_OVERLAY,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
@@ -140,19 +141,14 @@ SHIPYARD_BOAT_FINE_Z        = 2724 * 128         # 348672
 SHIPYARD_BOAT_LEVEL         = 0
 SHIPYARD_BOAT_ANGLE         = 1536               # East
 
-# -- Schematics table (customisation interface trigger) --
-LOC_SHIPYARD_SCHEMATICS     = 59718
-
-# -- Customisation interface (IF 939) --
-IF_CUSTOMISATION            = refs.interfaces.sailing_customisation
-COMP_CUST_FACILITY_CLICKS   = refs.components.sailing_customisation_facility_click_layer    # facility_click_layer
-CS2_CUSTOMISATION_INIT      = refs.client_scripts.sailing_customisation_init
-
-# -- Customisation varps --
-VP_CUST_BOAT                = refs.varps.sailing_boat_customisation_boat         # boat type dbrow or -1
-VB_CUST_BOAT_SLOT           = refs.varbits.sailing_boat_customisation_boat_slot        # boat slot (1-5) or 0
-VB_CUST_TYPE                = refs.varbits.sailing_boat_customisation_type        # 0=schematics, 1=hotspot
-VB_CUST_HOTSPOT_ID          = refs.varbits.sailing_boat_customisation_hotspot_id        # hotspot index (0-12) or 0
+LOC_SHIPYARD_SCHEMATICS = 59718
+IF_CUSTOMISATION = refs.interfaces.sailing_customisation
+COMP_CUST_FACILITY_CLICKS = refs.components.sailing_customisation_facility_click_layer
+CS2_CUSTOMISATION_INIT = refs.client_scripts.sailing_customisation_init
+VP_CUST_BOAT = refs.varps.sailing_boat_customisation_boat
+VB_CUST_BOAT_SLOT = refs.varbits.sailing_boat_customisation_boat_slot
+VB_CUST_TYPE = refs.varbits.sailing_boat_customisation_type
+VB_CUST_HOTSPOT_ID = refs.varbits.sailing_boat_customisation_hotspot_id
 
 # -- Shipyard manager (shop + repair) --
 NPC_SHIPYARD_MANAGER        = 15351
@@ -514,47 +510,68 @@ def _shipyard_arrive(session):
     logger.info(f"[{session.username}] SHIPYARD: arrived, fade cleared")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# CUSTOMISATION INTERFACE — schematics table (loc 59718)
-# ═══════════════════════════════════════════════════════════════════
+@dataclass(frozen=True)
+class BoatCustomisation:
+    region: InstanceRegion
+    model: BoatTypeDef
+    slot: int
+    edit: PlacementEdit | None
 
-def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, server):
-    """Open IF 939 with context varbits, events, and double CS2 init.
+    def current(self, session, server):
+        if self.edit is not None:
+            return (_facility_edit_current(session, self.edit, server)
+                    and self.region.contains(session.cur_x, session.cur_z))
+        return (getattr(session, "_shipyard_active", False)
+                and session._shipyard_region is self.region
+                and session._shipyard_boat_type is self.model
+                and session._shipyard_boat_slot == self.slot
+                and owns_slot(session, self.slot))
 
-    cust_type: 0 = schematics (full boat), 1 = hotspot (single slot).
-    All three open paths (placeholder click, schematics, replace)
-    route through here.
-    """
-    session._shipyard_pending_build = None
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
-    _set_varp(session, VP_CUST_BOAT,
-              server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]].row_id)
-    _set_varbit(session, VB_CUST_TYPE, cust_type)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, boat_slot)
-    _flush_varps(session)
 
-    if_open_main_modal(session, IF_CUSTOMISATION)
-    run_client_script(session, CS2_CUSTOMISATION_INIT)
+def _open_customisation(session, server, edit=None, *, busy=False):
+    model = getattr(session, "_shipyard_boat_type", None)
+    slot = getattr(session, "_shipyard_boat_slot", None)
+    region = getattr(session, "_shipyard_region", None)
+    if (model is None or region is None or getattr(session, "_shipyard_pending_build", None)
+            or not getattr(session, "logged_in", True) or is_delayed(session)):
+        return
+    view = BoatCustomisation(region, model, slot, edit)
 
-    options = tuple(h.options for h in server.sailing_content.facilities.hotspots_for(boat_type.key))
-    if cust_type == 1 and hotspot < len(options):
-        end = len(options[hotspot]) - 1
-    elif options:
-        end = max(len(hs) for hs in options) - 1
+    def current(player):
+        return view.current(player, server)
+
+    if not current(session):
+        return
+    content = server.sailing_content
+    type_id = BOAT_TYPE_IDS[model.key]
+    if edit is None:
+        slots = max(map(len, content.boat_parts[type_id].upgrades.values()))
     else:
-        end = 25
-    if_set_events(session, COMP_CUST_FACILITY_CLICKS, 0, end, IfEvent.Op1 | IfEvent.IfScriptTrigger)
+        slots = len(content.facilities.get_hotspot(model.key, edit.index).options)
 
+    if_open_main_modal(session, IF_CUSTOMISATION, data=view, on_close=_clear_customisation,
+                       busy=busy, deferred_busy_if=current)
+    _set_varbit(session, VB_CUST_HOTSPOT_ID, edit.index if edit else 0)
+    _set_varp(session, VP_CUST_BOAT, content.boats[type_id].row_id)
+    _set_varbit(session, VB_CUST_TYPE, int(edit is not None))
+    _set_varbit(session, VB_CUST_BOAT_SLOT, slot)
+    _flush_varps(session)
     run_client_script(session, CS2_CUSTOMISATION_INIT)
+    if slots:
+        if_set_events(session, COMP_CUST_FACILITY_CLICKS, 0, slots - 1, IfEvent.Op1 | IfEvent.IfScriptTrigger)
+    run_client_script(session, CS2_CUSTOMISATION_INIT)
+
+
+def _clear_customisation(session):
+    _set_varbit(session, VB_CUST_TYPE, 0)
+    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
+    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
+    _set_varp(session, VP_CUST_BOAT, -1)
+    if getattr(session, "logged_in", True):
+        _flush_varps(session)
 
 
 def _clicked_hotspot(session, info, server, op):
-    """Resolve a deck click against the owner's current preview and option.
-
-    TSPS ShipyardFacilities.Sailing.js clickedHotspot / BoatFacilities.Sailing.js
-    hotspotAt (62775a1694d0) use coordinates, not the first matching loc ID.
-    Revision 243 OPLOC supplies instance x/z; the player's plane supplies level.
-    """
     from api.sailing.boat_scene import hotspot_loc, instance_coord
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
@@ -588,49 +605,9 @@ def _clicked_hotspot(session, info, server, op):
 
 
 def _handle_placeholder_click(session, info, server):
-    """OPLOC1 on the current empty hotspot opens its customisation modal."""
     edit = _clicked_hotspot(session, info, server, 1)
-    if edit is None:
-        return
-
-    _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
-
-    def _set_busy(s):
-        if (_facility_edit_current(s, edit, server)
-                and IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
-                and s.varps.get_varbit(VB_CUST_TYPE) == 1
-                and s.varps.get_varbit(VB_CUST_HOTSPOT_ID) == edit.index):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-    logger.info(f"[{session.username}] SHIPYARD: placeholder click "
-                f"hotspot={edit.index} (boat slot {edit.slot})")
-
-
-def _handle_schematics_open(session, info, server):
-    """OPLOC1 on sailing_shipyard_schematics (59718).
-    Opens the customisation interface (IF 939) as a modal."""
-    if not getattr(session, "_shipyard_active", False):
-        return
-
-    boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None or not owns_slot(session, boat_slot):
-        return
-
-    _open_customisation(session, boat_type, boat_slot, 0, 0, server)
-
-    def _set_busy(s):
-        if (IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
-                and s.varps.get_varbit(VB_CUST_TYPE) == 0
-                and s.varps.get_varbit(VB_CUST_BOAT_SLOT) == boat_slot):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-    logger.info(f"[{session.username}] SHIPYARD: customisation "
-                f"interface opened (boat slot {boat_slot})")
+    if edit is not None:
+        _open_customisation(session, server, edit)
 
 
 def _read_schematic(session, slot, *, schematic, **_):
@@ -656,25 +633,6 @@ def _read_schematic(session, slot, *, schematic, **_):
                    f"<col=000080>{schematic.part}<col=000000> on boats. You take in everything "
                    "the schematic covers and then discard it.", announce=False)
 
-
-def _handle_customisation_close(session):
-    """IF_CLOSE handler for sailing_customisation (939).
-    Clears all four context varbits + busy.
-    Capture: open_hook_customising.txt tick 260."""
-    _set_varbit(session, VB_CUST_TYPE, 0)
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
-    _set_varp(session, VP_CUST_BOAT, -1)
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
-
-    logger.info(f"[{session.username}] SHIPYARD: customisation "
-                f"interface closed")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
-# ═══════════════════════════════════════════════════════════════════
 
 def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
     region = getattr(session, "_shipyard_region", None)
@@ -736,49 +694,38 @@ def _facility_tools_box(session, edit, server):
     from api.player_output.ui_api import close_modals
 
     close_modals(session)
-    _handle_customisation_close(session)
 
     def reopen():
         position = (session.cur_x, session.cur_z, session.cur_level)
+        closed = session.open_modal_ifaces
 
         def next_tick(s):
-            if (_facility_edit_current(s, edit, server)
-                    and edit.region.contains(s.cur_x, s.cur_z)
-                    and (s.cur_x, s.cur_z, s.cur_level) == position
-                    and not getattr(s, "open_modal_ifaces", ())):
-                _open_customisation(s, edit.model, edit.slot, edit.index, 1, server)
+            if (s.open_modal_ifaces is closed and not has_chat_dialog(s)
+                    and (s.cur_x, s.cur_z, s.cur_level) == position):
+                _open_customisation(s, server, edit)
         queue_action(session, 1, next_tick)
 
-    # These tool IDs are members of the packed workbench tool sets.
     double_item_statement(session, 8794, 2347,
                           "You need a saw and a hammer in order to build a<br>facility.", reopen)
 
 
 def _handle_facility_build_trigger(session, row, server):
-    if (not getattr(session, "_shipyard_active", False)
-            or IF_CUSTOMISATION not in getattr(session, "open_modal_ifaces", ())
-            or getattr(session, "_shipyard_pending_build", None) is not None):
+    if not modal_open(session, (IF_CUSTOMISATION,)):
         return
-
-    boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", None)
-    if (boat_type is None or not owns_slot(session, boat_slot)
-            or session.varps.get_varbit(VB_CUST_BOAT_SLOT) != boat_slot):
+    view = session.main_modal_data
+    if not isinstance(view, BoatCustomisation):
         return
-    mode = session.varps.get_varbit(VB_CUST_TYPE)
-    if mode == 0:
-        if not _try_build_part(session, boat_type, boat_slot, row, server):
+    if is_delayed(session) or not view.current(session, server):
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
+        return
+    edit = view.edit
+    if edit is None:
+        if not _try_build_part(session, view.model, view.slot, row, server):
             run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
-    if mode != 1:
-        return
 
-    hotspot = session.varps.get_varbit(VB_CUST_HOTSPOT_ID)
-    edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot, server)
-    if edit is None or not edit.region.contains(session.cur_x, session.cur_z):
-        return
     facility, option_index = server.sailing_content.facilities.get_facility_by_dbrow(
-        boat_type.key, hotspot, row)
+        edit.model.key, edit.index, row)
     if facility is None:
         run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
@@ -806,6 +753,8 @@ def _queue_facility_edit(session, edit, apply):
             return
         player._shipyard_pending_build = None
         _set_varbit(player, VB_BUSY, 0)
+        if not getattr(player, "logged_in", True):
+            return
         if edit.region.contains(player.cur_x, player.cur_z):
             apply(player)
         _flush_varps(player)
@@ -880,7 +829,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     if option.construction_xp:
         stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
     close_modals(session)
-    _handle_customisation_close(session)
     _fade_to_black(session)
     if hull_preview is not None:
         region = _replace_hull_preview(session, region, hull_preview)
@@ -1022,16 +970,8 @@ def _refresh_mast_preview(session, region, boat_type, fitted_parts):
 
 
 def _facility_build_close(session):
-    """T+0: close the 939 modal, play build anim + sound.
-    Capture: build_hook_location.txt tick 490."""
     from api.player_output.ui_api import close_modals
     from api.player_output.output import _synth_sound
-
-    _set_varbit(session, VB_CUST_TYPE, 0)
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
-    _set_varp(session, VP_CUST_BOAT, -1)
-    _flush_varps(session)
 
     session.player_info_state.set_sequence(SEQ_BUILD)
     close_modals(session)
@@ -1167,8 +1107,7 @@ def _handle_facility_op5(session, info, server):
         if pick == 1:
             choice_dialog(session, "Really remove it?", ("Yes.", "No."), confirm, busy=True)
         elif pick == 2:
-            _set_varbit(session, VB_BUSY, 1)
-            _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
+            _open_customisation(session, server, edit, busy=True)
 
     def confirm(pick):
         if pick == 1 and current(session):
@@ -1935,7 +1874,11 @@ def _handle_exit_portal(session, info, server):
             or getattr(session, "_shipyard_return_coords", None) is None):
         return
 
-    # ── Tick 0: fade to black ──
+    from api.player_output.ui_api import MAINMODAL, if_close_sub
+
+    if modal_open(session, (IF_CUSTOMISATION,)):
+        if_close_sub(session, MAINMODAL)
+    _cancel_pending_facility_build(session)
     _set_varbit(session, VB_BUSY, 1)
     from api.sailing.sailing_ui_helpers import _fade_to_black
     _fade_to_black(session)
@@ -2150,11 +2093,8 @@ class SailingShipyardScript(PluginScript):
                     _handle_shipwright_customise(session, info or kw, _s,
                                                  npc=npc))
 
-        # Register OPLOC1 on schematics table (customisation interface)
-        from api.script.script_dsl import on_op_loc, on_if_close_id
         on_op_loc(bus, 1, LOC_SHIPYARD_SCHEMATICS,
-            lambda session, dispatcher=None, info=None, _s=server, **kw:
-                _handle_schematics_open(session, info or kw, _s))
+            lambda session, **_: _open_customisation(session, server))
 
         placeholder_locs = {h.loc_id for hotspots in server.sailing_content.facilities.hotspots_by_type.values()
                             for h in hotspots}
@@ -2188,10 +2128,6 @@ class SailingShipyardScript(PluginScript):
             on_op_loc(bus, 1, _gp_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
                     _handle_shipyard_gangplank(session, info or kw, _s))
-
-        # Register IF_CLOSE for customisation interface (IF 939)
-        on_if_close_id(bus, IF_CUSTOMISATION,
-            lambda session, **kw: _handle_customisation_close(session))
 
         def build(session, slot, row, action):
             if action == 0:

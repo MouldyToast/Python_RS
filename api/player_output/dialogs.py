@@ -6,7 +6,7 @@ from functools import partial
 from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
-from engine.game.player_queue import is_delayed, queue_action
+from engine.game.player_queue import is_delayed
 from net import interface_output
 from net.interface_codecs import pack_combined
 from net.protocol import register_interface_handler
@@ -160,7 +160,7 @@ def _continue_chat(component, session, child, sub):
 
 
 def choice_dialog(session, title, options, callback, *, busy=False, on_close=None, deferred_busy_if=None):
-    from api.player_output.ui_api import _claim_chat_busy, if_set_events, run_client_script
+    from api.player_output.ui_api import _defer_busy, if_set_events, run_client_script
 
     _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1, busy=busy)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
@@ -168,11 +168,8 @@ def choice_dialog(session, title, options, callback, *, busy=False, on_close=Non
     pending = session.pending_choice_input = (callback, len(options))
     session.chat_modal_cleanup = on_close
     if deferred_busy_if is not None:
-        def claim(player):
-            if player.pending_choice_input is pending and deferred_busy_if(player):
-                _claim_chat_busy(player)
-
-        queue_action(session, 1, claim)
+        _defer_busy(session, CHAT_MODAL,
+                    lambda player: player.pending_choice_input is pending and deferred_busy_if(player))
 
 
 def _chatmenu_continue(session, child, sub):

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with shipyard customisation ownership.**
+**Improve the shared gameplay API and engine first. Start with shipwright shop ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Shipyard customisation ownership
+## Active batch · Shipwright shop ownership
 
-**First change** · Extend PackedBuildLifecycle in
-[test_sailing_build_lifecycle.py](tests/test_sailing_build_lifecycle.py).
-Use the real _open_customisation instead of its fixture mock. Register
-SailingShipyardScript, open the sloop in slot 2 at hotspot 1 in mode 1,
-then replace 939 with main modal 212 without an attached ui.bus.
-The boat row, slot, mode and hotspot remain (8112, 2, 1, 1) instead of
-(-1, 0, 0, 0). Repeat with the bus attached and with direct close.
+**First change** · Extend ShipyardServiceTests in
+[test_shipyard_services.py](tests/test_shipyard_services.py). Use the real
+if_open_main_side_pair with InterfaceState and capture packet output.
+Open the Port Sarim shop, delay the player two ticks and select row zero.
+The selection changes from -1 to 0 during delay. Replace 819/806 with 212
+without ui.bus. The open flag, stock, parts, dock and selected row survive.
+Repeat through the registered OPNPC3 and IF_BUTTON handlers.
 
-1. Trace [sailing_shipyard.py](content/skills/sailing/sailing_shipyard.py)
-   from schematics, hotspot and replacement through 939:17, tool refusal,
-   closing and next-tick commit. Compare OpenRune interface cleanup and
-   IfScriptTriggerHandler. It uses launchBeside. Python dispatches CRC
-   3442404753 with sub 0 and args [8434, 0] during delay. Verify build
-   eligibility separately from settings volume and overlay triggers.
-2. Bind the displayed context and cleanup to the existing main modal.
-   Check _handle_customisation_close, _facility_build_close and manual
-   resets in _build_part. Clear the outgoing view before writing the new
-   context. Keep the queued edit's busy state separate from the panel.
-3. Verify same-interface replacement, stale rows, changed boat ownership,
-   tool prompt reopen, walking, logout and shipyard exit. Prove a valid
-   edit still consumes materials and awards XP exactly once. Check the
-   related delayed setup callbacks before moving to other panels.
+1. Compare OpenRune TackleBoxScript and PlayerInterfaceExtensions paired
+   modal opening, validation and close with if_open_main_side_pair and
+   [sailing_shipyard.py](content/skills/sailing/sailing_shipyard.py).
+   Verify 819:34 and 819:22–25 against revision 243 listeners, grants,
+   row stride and item IDs. Check for other users of 819 before changing
+   dispatch. Keep the standalone picker separate.
+2. Bind the shop and selection to the displayed pair. Migrate list,
+   examine, direct purchase, buy buttons and close together. Remove
+   superseded session fields and manual cleanup. Verify same-pair reopen
+   at another dock, direct side close, walking, logout, revoked grants,
+   delayed retry and stale inputs. Preserve price, ownership limits,
+   sparse slots, payment and delivery to the selected dock.
+3. Check the manager supply shop's _supply_stock_view and refresh path
+   in [test_shipyard_supply_shop.py](tests/test_shipyard_supply_shop.py)
+   for the same lifetime issue. Keep shared stock distinct from the
+   stock each visitor saw.
 
 **Browser input follow-up** · The gameframe script list includes 109
 (name) but lacks 108 (count) and 110 (string). Check the browser relay

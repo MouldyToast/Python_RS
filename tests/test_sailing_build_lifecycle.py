@@ -15,7 +15,15 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.db_repository import DbRepository
 from api.instances.instance_region import InstanceRegion
 from api.player.player import Player
-from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output import dialogs, ui_api
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.game.player_queue import delay, process_queues, queue_action
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net import client_encoders
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
+from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import load_sailing_boat_parts
@@ -58,11 +66,11 @@ class PackedBuildLifecycle(unittest.TestCase):
         s.cur_x, s.cur_z, s.cur_level = 6403, 67, 1
         s.ui = InterfaceState()
         s.ui.open_overlay(937, 161, 76)
-        s.ui.open_modal(939, 161, 16)
-        s.open_modal_ifaces = [939]
+        s.logged_in = True
+        s.open_modal_ifaces = []
+        s.packet_writer = Mock()
+        s.writer = Mock()
         s.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
-        s.varps.set_varbit(yard.VB_CUST_BOAT_SLOT, 2)
-        s.varps.set_varbit(yard.VB_CUST_TYPE, 1)
         self.server = SimpleNamespace(sailing_content=SimpleNamespace(
             facilities=self.facilities, boat_parts=self.parts, schematics=self.schematics,
             workbench=self.workbench, boats=self.boats))
@@ -71,7 +79,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.worn[3], self.worn[5] = (24880, 1), (29775, 1)
         stack = self.enterContext(ExitStack())
         for name in ("_flush_varps", "run_client_script", "_if_setevents", "set_sidepanel_events",
-                     "inv_send", "_facility_build_close", "_open_customisation"):
+                     "inv_send"):
             stack.enter_context(patch.object(yard, name))
         self.message = stack.enter_context(patch.object(yard, "mes"))
         self.queue = stack.enter_context(patch.object(yard, "queue_action"))
@@ -80,13 +88,44 @@ class PackedBuildLifecycle(unittest.TestCase):
         stack.enter_context(patch("api.sailing.boat_scene.toggle_facility_collision"))
         stack.enter_context(patch("api.player_output.ui_api._send_now"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
-        self.box = stack.enter_context(patch("api.player_output.dialogs.double_item_statement"))
+        self.box = stack.enter_context(patch("api.player_output.dialogs.double_item_statement",
+                                             wraps=dialogs.double_item_statement))
         self.read_box = stack.enter_context(patch("api.player_output.dialogs.item_statement"))
+
+        self.bus = EventBus()
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None)
+        self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        yard.SailingShipyardScript().startup(self.bus, self.server)
+
+    def open_hotspot(self, index):
+        edit = yard._capture_facility_edit(self.session, SLOOP_TYPE, 2, index, self.server)
+        self.assertIsNotNone(edit)
+        yard._open_customisation(self.session, self.server, edit)
+
+    def context(self):
+        vp = self.session.varps
+        return (vp.get_varp(yard.VP_CUST_BOAT), vp.get_varbit(yard.VB_CUST_BOAT_SLOT),
+                vp.get_varbit(yard.VB_CUST_TYPE), vp.get_varbit(yard.VB_CUST_HOTSPOT_ID))
+
+    def test_replacement_and_direct_close_clear_context(self):
+        for attached in (False, True):
+            with self.subTest(attached=attached):
+                s = self.session
+                s.ui.bus = self.bus if attached else None
+                self.open_hotspot(1)
+                self.assertEqual(self.context(), (8112, 2, 1, 1))
+                ui_api.if_open_main_modal(s, 212)
+                self.assertEqual(self.context(), (-1, 0, 0, 0))
+                self.open_hotspot(1)
+                ui_api.if_close_sub(s, ui_api.MAINMODAL)
+                self.assertEqual(self.context(), (-1, 0, 0, 0))
+                self.assertTrue(s.ui.contains_overlay(937))
 
     def select(self, row, hotspot=None):
         hs = next(h for h in self.facilities.hotspots_for("sloop")
                   if row in h.options and (hotspot is None or h.index == hotspot))
-        self.session.varps.set_varbit(yard.VB_CUST_HOTSPOT_ID, hs.index)
+        self.open_hotspot(hs.index)
         facility = self.facilities.facilities[row]
         return hs, facility
 
@@ -98,17 +137,143 @@ class PackedBuildLifecycle(unittest.TestCase):
     def submit(self, row):
         yard._handle_facility_build_trigger(self.session, row, self.server)
 
-    def test_only_granted_build_action_reaches_shipyard(self):
-        bus = EventBus()
-        yard.SailingShipyardScript().startup(bus, self.server)
-        player = self.session
-        player.logged_in = True
-        player.ui.set_events(939, 17, 0, 4, IfEvent.IfScriptTrigger)
-        with patch.object(yard, "_handle_facility_build_trigger") as build:
-            for slot, action in ((0, 1), (5, 0), (0, 0)):
-                bus.publish("if_script_trigger", 939 << 16 | 17, session=player,
-                            sub=slot, crc=3442404753, args=[8434, action])
-            build.assert_called_once_with(player, 8434, self.server)
+    def packet(self, encoded):
+        (opcode, _), payload = encoded
+        self.inputs._handle_client_packet(self.session, opcode, payload)
+
+    def build(self, row, slot=0, action=0):
+        self.packet(client_encoders.if_script_trigger(939 << 16 | 17, slot, 3442404753, [row, action]))
+
+    def walk(self):
+        self.packet(encode_game_click(MoveGameClick(6404, 67, 0)))
+
+    def test_build_packet_checks_grant_action_and_delay_then_commits_once(self):
+        s = self.session
+        hs, gale = self.select(8517)
+        self.fill(gale)
+        s.varps.set_varbit(gale.required_unlocks[0], 1)
+        self.queue.side_effect = queue_action
+        self.build(8517, action=1)
+        self.build(8517, slot=len(hs.options))
+        s.ui.clear_events(939)
+        self.build(8517)
+        self.queue.assert_not_called()
+        self.open_hotspot(hs.index)
+        delay(s, 2)
+        self.build(8517)
+        self.queue.assert_not_called()
+        yard.run_client_script.assert_called_with(s, yard.CS2_CUSTOMISATION_INIT)
+        process_queues(s)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
+        process_queues(s)
+        self.build(8517)
+        self.build(8517)
+        self.assertEqual(self.context(), (-1, 0, 0, 0))
+        self.assertFalse(s.open_modal_ifaces)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
+        self.queue.assert_called_once()
+        self.xp.assert_not_called()
+        process_queues(s)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+        self.assertEqual([item for item in self.pack if item], [(31745, 1)])
+        self.xp.assert_called_once_with(s, STAT_CONSTRUCTION, 1517)
+        self.zones.assert_called_once()
+
+    def test_schematics_replace_hotspot_and_only_current_panel_claims_busy(self):
+        s = self.session
+        self.open_hotspot(1)
+        self.bus.publish("loc_op1", yard.LOC_SHIPYARD_SCHEMATICS, session=s)
+        self.assertEqual(self.context(), (8112, 2, 0, 0))
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+        process_queues(s)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
+        self.build(8517)
+        self.queue.assert_not_called()
+        self.walk()
+        self.assertEqual(self.context(), (-1, 0, 0, 0))
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+        self.assertIsNone(s.main_modal_data)
+
+    def test_hotspot_replacement_revokes_old_options_and_grants(self):
+        s = self.session
+        _, cannon = self.select(8427, 3)
+        self.fill(cannon)
+        process_queues(s)
+        self.open_hotspot(9)
+        self.assertEqual(self.context(), (8112, 2, 1, 9))
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+        yard.run_client_script.reset_mock()
+        self.build(8427, slot=1)
+        yard.run_client_script.assert_not_called()
+        self.build(8427)
+        yard.run_client_script.assert_called_once_with(s, yard.CS2_CUSTOMISATION_INIT)
+        self.queue.assert_not_called()
+        self.assertEqual(self.pack[0], cannon.materials[0])
+
+    def test_changed_placement_or_revoked_ownership_invalidates_displayed_options(self):
+        hs, cannon = self.select(8427)
+        self.fill(cannon)
+        vp = self.session.varps
+        vp.set_varbit(hotspot_varbit(2, hs.index), 1)
+        self.build(8427)
+        self.open_hotspot(hs.index)
+        vp.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 0)
+        self.build(8427)
+        process_queues(self.session)
+        self.assertEqual(vp.get_varbit(yard.VB_BUSY), 0)
+        self.queue.assert_not_called()
+        self.xp.assert_not_called()
+
+    def test_closing_panel_preserves_external_busy(self):
+        self.session.varps.set_varbit(yard.VB_BUSY, 1)
+        self.open_hotspot(1)
+        process_queues(self.session)
+        ui_api.close_modals(self.session)
+        self.assertEqual(self.session.varps.get_varbit(yard.VB_BUSY), 1)
+
+    def test_logout_between_trigger_and_commit_preserves_materials(self):
+        _, cannon = self.select(8427)
+        self.fill(cannon)
+        self.build(8427)
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.session)
+        self.queue.call_args.args[2](self.session)
+        self.assertEqual(self.pack[0], cannon.materials[0])
+        self.xp.assert_not_called()
+        self.zones.assert_not_called()
+
+    def test_logout_clears_panel_and_deferred_claim(self):
+        self.open_hotspot(1)
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.session)
+        process_queues(self.session)
+        self.assertEqual(self.context(), (-1, 0, 0, 0))
+        self.assertEqual(self.session.varps.get_varbit(yard.VB_BUSY), 0)
+        self.assertIsNone(self.session.main_modal_data)
+
+    def test_exit_revokes_pending_build_before_fade(self):
+        s = self.session
+        s._shipyard_return_coords = (3000, 3100, 0)
+        _, cannon = self.select(8427)
+        self.fill(cannon)
+        self.build(8427)
+        commit = self.queue.call_args.args[2]
+        with patch("api.sailing.sailing_ui_helpers._fade_to_black"):
+            self.bus.publish("loc_op1", yard.LOC_SHIPYARD_PORTAL_EXIT, session=s)
+        commit(s)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
+        self.assertEqual(self.pack[0], cannon.materials[0])
+        self.zones.assert_not_called()
+        self.xp.assert_not_called()
+
+    def test_walk_after_tool_continue_cannot_reopen_panel(self):
+        self.select(8427)
+        self.worn[3] = None
+        self.build(8427)
+        self.assertTrue(self.session.ui.contains_modal(11))
+        self.packet(client_encoders.resume_pause_button(11 << 16 | 4, -1))
+        self.walk()
+        self.queue.call_args.args[2](self.session)
+        self.assertFalse(self.session.open_modal_ifaces)
+        self.assertEqual(self.context(), (-1, 0, 0, 0))
 
     def test_all_28_gates_match_actual_compiled_9078_switch(self):
         data = read_group_files(self.cache, 12, ArchiveIndex.parse(self.cache, 12), 9078)[0]
@@ -197,9 +362,10 @@ console.log(JSON.stringify(gates));'''
         self.assertFalse(self.session.open_modal_ifaces)
         self.assertTrue(self.session.ui.contains_overlay(937))
         self.queue.assert_not_called()
-        self.box.call_args.args[4]()
+        self.assertTrue(self.session.ui.contains_modal(11))
+        self.packet(client_encoders.resume_pause_button(11 << 16 | 4, -1))
         self.queue.call_args.args[2](self.session)
-        yard._open_customisation.assert_called_once()
+        self.assertEqual(self.session.open_modal_ifaces, [939])
         self.xp.assert_not_called()
 
     def test_packed_variant_limit_excludes_replaced_hotspot(self):
@@ -223,16 +389,15 @@ console.log(JSON.stringify(gates));'''
     def test_closed_wrong_mode_and_wrong_slot_refuse_and_cancel_pending(self):
         hs, cannon = self.select(8427)
         self.fill(cannon)
-        self.session.open_modal_ifaces = []
+        ui_api.close_modals(self.session)
         self.submit(8427)
-        self.session.open_modal_ifaces = [939]
-        self.session.varps.set_varbit(yard.VB_CUST_TYPE, 0)
+        yard._open_customisation(self.session, self.server)
         self.submit(8427)
-        self.session.varps.set_varbit(yard.VB_CUST_TYPE, 1)
-        self.session.varps.set_varbit(yard.VB_CUST_BOAT_SLOT, 1)
+        self.open_hotspot(hs.index)
+        self.session._shipyard_boat_slot = 1
         self.submit(8427)
         self.queue.assert_not_called()
-        self.session.varps.set_varbit(yard.VB_CUST_BOAT_SLOT, 2)
+        self.session._shipyard_boat_slot = 2
         self.submit(8427)
         commit = self.queue.call_args.args[2]
         yard._cancel_pending_facility_build(self.session)

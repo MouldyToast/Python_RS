@@ -173,14 +173,12 @@ class SailingBoardingTests(unittest.TestCase):
 
     def test_customisation_uses_the_loaded_row_not_the_saved_type_id(self):
         session = SimpleNamespace(username="Fixture", _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
-                                  _shipyard_boat_slot=2, ui=InterfaceState(),
+                                  _shipyard_boat_slot=2, _shipyard_region=object(), ui=InterfaceState(),
                                   varps=SimpleNamespace(get_varbit=lambda key: int(key == boat_slot_varbit(2, _SLOT_OWNED))))
         server = SimpleNamespace(
             sailing_content=SimpleNamespace(
                 boats={1: SailingBoatDefinition(9998, 1, "Fixture", 15, 5, 3750)},
-                facilities=SimpleNamespace(hotspots_for=lambda key: (
-                    SimpleNamespace(options=(1, 2)), SimpleNamespace(options=(3,)),
-                )),
+                boat_parts={1: SimpleNamespace(upgrades={"sails": (1, 2), "keel": (3,)})},
             ),
         )
         with ExitStack() as stack:
@@ -188,7 +186,7 @@ class SailingBoardingTests(unittest.TestCase):
             for name in ("_set_varbit", "_flush_varps", "run_client_script"):
                 stack.enter_context(patch.object(shipyard, name))
             set_varp = stack.enter_context(patch.object(shipyard, "_set_varp"))
-            shipyard._handle_schematics_open(session, {}, server)
+            shipyard._open_customisation(session, server)
             self.assertTrue(session.ui.has_event(939, 17, 1, IfEvent.IfScriptTrigger))
             self.assertFalse(session.ui.has_event(939, 17, 2, IfEvent.IfScriptTrigger))
             set_varp.assert_called_once_with(session, shipyard.VP_CUST_BOAT, 9998)
@@ -210,9 +208,11 @@ class SailingBoardingTests(unittest.TestCase):
             facilities=SailingFacilityDefinitions({1: (hotspot,)}, {}),
         ))
         info = {"id": 123, "x": 6403, "z": 67}
-        with (patch.object(shipyard, "_open_customisation") as open_modal,
-              patch.object(shipyard, "queue_action") as queue,
-              patch.object(shipyard, "_set_varbit") as set_varbit):
+        session.ui = InterfaceState()
+        session.varps.set_varbit = values.__setitem__
+        session.varps.set_varp = Mock()
+        server.sailing_content.boats = {1: SimpleNamespace(row_id=9998)}
+        with (patch("api.player_output.ui_api._send_now"), patch.object(shipyard, "_flush_varps")):
             for bad in ({"id": 123}, {**info, "id": 124}, {**info, "x": 6404},
                         {**info, "z": 75}):
                 shipyard._handle_placeholder_click(session, bad, server)
@@ -224,17 +224,13 @@ class SailingBoardingTests(unittest.TestCase):
             session.cur_x = 6403
             values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
             shipyard._handle_placeholder_click(session, info, server)
-            open_modal.assert_not_called()
-            queue.assert_not_called()
-
+            self.assertFalse(getattr(session, "open_modal_ifaces", None))
             values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
             shipyard._handle_placeholder_click(session, info, server)
-            open_modal.assert_called_once_with(session, SKIFF_TYPE, 2, 0, 1, server)
-            queue.assert_called_once()
-            # An old preview must not set busy on a new one.
+            self.assertEqual(session.main_modal_data.edit.index, 0)
             session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 0, 8, 8)
-            queue.call_args.args[2](session)
-            set_varbit.assert_not_called()
+            process_queues(session)
+            self.assertFalse(values.get(shipyard.VB_BUSY))
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest

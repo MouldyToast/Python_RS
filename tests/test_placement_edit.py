@@ -17,17 +17,17 @@ from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
 
 class PlacementEditTests(unittest.TestCase):
     def setUp(self):
-        self.model = SimpleNamespace(key="fixture", subscene_base=(100, 200), stats={})
+        self.model = SimpleNamespace(key="skiff", subscene_base=(100, 200), stats={})
         hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
         self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
         self.key = hotspot_varbit(2, 0)
-        self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1,
-                       shop.VB_CUST_HOTSPOT_ID: 0, shop.VB_CUST_TYPE: 1, shop.VB_CUST_BOAT_SLOT: 2}
+        self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1}
         self.session = SimpleNamespace(username="Fixture", invs={}, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2, _shipyard_region=self.region,
-            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), open_modal_ifaces=[939], stats={STAT_SAILING: [30, xp_for_level(30)*100], STAT_CONSTRUCTION: [30, xp_for_level(30)*100]},
+            cur_x=6403, cur_z=66, cur_level=1, player_info_state=Mock(), ui=InterfaceState(),
+            stats={STAT_SAILING: [30, xp_for_level(30)*100], STAT_CONSTRUCTION: [30, xp_for_level(30)*100]},
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),
-                                 set_varbit=self.values.__setitem__))
+                                 set_varbit=self.values.__setitem__, set_varp=Mock()))
         self.old = SailingFacilityDefinition(200, (124,), (), 1, 1, "Old fixture", 0)
         self.new = SailingFacilityDefinition(201, (125,), ((100, 3),), 20, 20, "New fixture", 0)
         repo = Mock()
@@ -36,13 +36,15 @@ class PlacementEditTests(unittest.TestCase):
         repo.get_facility_by_dbrow.return_value = (self.new, 1)
         repo.build_limit_refusal.return_value = None
         repo.get_facility.side_effect = lambda _, hotspot, option: (self.old, self.new)[option]
-        self.server = SimpleNamespace(sailing_content=SimpleNamespace(facilities=repo, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
+        self.server = SimpleNamespace(sailing_content=SimpleNamespace(
+            facilities=repo, boats={1: SimpleNamespace(row_id=9998)},
+            workbench=SimpleNamespace(hammers={29775}, saws={24880})))
         worn = get_inv(self.session, INV_WORN)
         worn[3], worn[5] = (24880, 1), (29775, 1)
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.backpack[0] = (100, 3)
         stack = self.enterContext(ExitStack())
-        for name in ("_facility_build_close", "_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
+        for name in ("_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
         self.cargo = stack.enter_context(patch.object(shop, "_fit_cargo_after_facility_change", return_value=True))
@@ -50,6 +52,10 @@ class PlacementEditTests(unittest.TestCase):
         self.zones = stack.enter_context(patch("api.sailing.boat_scene.send_we_zone_block"))
         stack.enter_context(patch("api.player_output.ui_api.run_client_script"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
+
+        stack.enter_context(patch("api.player_output.ui_api._send_now"))
+        edit = shop._capture_facility_edit(self.session, self.model, 2, 0, self.server)
+        shop._open_customisation(self.session, self.server, edit)
 
     def queue_build(self):
         shop._handle_facility_build_trigger(self.session, 201, self.server)
@@ -116,17 +122,17 @@ class PlacementEditTests(unittest.TestCase):
         self.zones.assert_not_called()
 
     def test_invalid_hotspot_and_unowned_slot_never_queue(self):
-        self.values[shop.VB_CUST_HOTSPOT_ID] = 1
+        self.server.sailing_content.facilities.get_hotspot.return_value = None
+        self.server.sailing_content.facilities.get_hotspot.side_effect = None
         shop._handle_facility_build_trigger(self.session, 201, self.server)
-        self.values[shop.VB_CUST_HOTSPOT_ID] = 0
+        self.server.sailing_content.facilities.get_hotspot.return_value = Mock()
         self.values[boat_slot_varbit(2, _SLOT_OWNED)] = 0
         shop._handle_facility_build_trigger(self.session, 201, self.server)
         self.queue.assert_not_called()
         self.server.sailing_content.facilities.get_facility_by_dbrow.assert_not_called()
 
     def modify(self):
-        self.session.ui = InterfaceState()
-        self.session.open_modal_ifaces = []
+        ui_api.close_modals(self.session)
         self.session.varps.flush_changed = lambda: ()
         self.session.packet_writer = Mock()
         self.session.writer = Mock()
@@ -135,6 +141,17 @@ class PlacementEditTests(unittest.TestCase):
 
     def choose(self, pick):
         dialogs.handle_resume_pausebutton(self.session, (219, 1, pick), {})
+
+    def test_replace_transfers_busy_to_the_panel_until_close(self):
+        self.modify()
+        process_queues(self.session)
+        self.choose(2)
+        self.assertEqual(self.session.open_modal_ifaces, [939])
+        self.assertEqual(self.values[shop.VB_BUSY], 1)
+        ui_api.clear_chat_dialog(self.session)
+        self.assertEqual(self.values[shop.VB_BUSY], 1)
+        ui_api.close_modals(self.session)
+        self.assertEqual(self.values[shop.VB_BUSY], 0)
 
     def test_modify_busy_ends_with_its_menu(self):
         for reason in ("early", "replacement", "delay", "decline", "no"):
