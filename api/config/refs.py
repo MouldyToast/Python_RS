@@ -1376,6 +1376,7 @@ class varbits:
     sailing_last_personal_boat_boarded = 18554
     sailing_log_tab_opened = 18572
     sailing_player_is_on_player_boat = 19104
+    sailing_port_task_cancel_warning_disabled = 18130
     sailing_port_task_opened_slot = 19135
     sailing_preloaded_anims = 19118
     sailing_previous_boat_data_slot = 19130

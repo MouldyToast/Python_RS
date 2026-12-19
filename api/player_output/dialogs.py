@@ -353,7 +353,7 @@ def register_modal_confirmation(bus, accept, decline, on_accept):
     modal = (accept[0],)
 
     def answer(session, op, *, accepted):
-        if not modal_open(session, modal) or is_delayed(session):
+        if not modal_open(session, modal):
             return False
         offer = session.main_modal_data
         if offer is None:

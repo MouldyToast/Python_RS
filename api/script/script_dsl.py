@@ -41,6 +41,7 @@ import logging
 
 from engine.events.event_bus import EventBus
 from engine.game.inv import BLANK_OBJECT
+from engine.game.player_queue import is_delayed
 
 logger = logging.getLogger("rsprox.dsl")
 
@@ -381,6 +382,8 @@ def modal_open(session, modal):
 def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
     from api.player_output.ui_api import InputDialog, cancel_input_dialog
 
+    if is_delayed(session):
+        return
     previous = getattr(session, "pending_input", None)
     handled = handler(session, *args, **kwargs)
     if handled is False:
@@ -487,7 +490,8 @@ def on_inventory_button(bus, component, modal, inventory, handler, *,
         sub -= slot_offset
         source = inventory(session)
         if not source.matches(sub, obj):
-            if empty_slot and 0 <= sub < source.size and source[sub] is None and obj == BLANK_OBJECT:
+            if (empty_slot and obj == BLANK_OBJECT and 0 <= sub < source.size
+                    and source[sub] is None and not is_delayed(session)):
                 if empty_slot(session, op, sub):
                     return True
             if resync:

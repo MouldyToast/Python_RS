@@ -242,6 +242,8 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
 
 
 def _open_modals(session, main, side=None):
+    if has_chat_dialog(session):
+        clear_chat_dialog(session)
     mounted = [main] if side is None else [main, side]
     previous = getattr(session, "open_modal_ifaces", None)
     if previous and previous != mounted:

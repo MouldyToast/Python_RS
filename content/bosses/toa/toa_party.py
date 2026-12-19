@@ -605,7 +605,7 @@ def _sanitize_invocations(fields):
 
 def _on_preset_slot_button(session, op, sub):
     view = session.main_modal_data
-    if is_delayed(session) or not _leader_view(session, view):
+    if not _leader_view(session, view):
         return False
     if op == 1:
         session.varps.set_varbit(VB_PRESET_SELECTED, sub + 1)

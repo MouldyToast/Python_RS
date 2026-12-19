@@ -9,7 +9,6 @@ from api.player_output.ui_api import if_close_modals, if_open_main_modal, if_set
 from api.script.script_dsl import on_modal_button, on_modal_drag, on_op_loc
 from api.stats.stats import STAT_MAGIC, base_level
 from engine.game.loc_world import send_loc_add_ops_to
-from engine.game.player_queue import is_delayed
 from engine.game.teleport import standard_teleport
 
 
@@ -165,7 +164,7 @@ class NexusConfig:
 
 def _config_active(session, *, confirming=False):
     config = getattr(session, "main_modal_data", None)
-    if not isinstance(config, NexusConfig) or config.confirming != confirming or is_delayed(session):
+    if not isinstance(config, NexusConfig) or config.confirming != confirming:
         return False
     house = getattr(session, "poh_active", None)
     return (house is config.house and session.cur_level == config.placement[2]

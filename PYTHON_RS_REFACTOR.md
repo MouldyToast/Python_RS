@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with sailing noticeboard ownership.**
+**Improve the shared gameplay API and engine first. Start with shipyard customisation ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,31 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Sailing noticeboard ownership
+## Active batch · Shipyard customisation ownership
 
-**First change** · Extend the registered noticeboard test in
-[test_sailing_task_lifecycle.py](tests/test_sailing_task_lifecycle.py).
-Open the board, call delay(session, 2), then publish the registered
-IF_BUTTON Op1 for row 101 at index × TASK_BOARD_WIDGET_STRIDE.
-The task info prompt opens during the delay. Replacing the board with
-main modal 212 also leaves _task_board_dbrows and _task_board_dock set.
+**First change** · Extend PackedBuildLifecycle in
+[test_sailing_build_lifecycle.py](tests/test_sailing_build_lifecycle.py).
+Use the real _open_customisation instead of its fixture mock. Register
+SailingShipyardScript, open the sloop in slot 2 at hotspot 1 in mode 1,
+then replace 939 with main modal 212 without an attached ui.bus.
+The boat row, slot, mode and hotspot remain (8112, 2, 1, 1) instead of
+(-1, 0, 0, 0). Repeat with the bus attached and with direct close.
 
-1. Trace pinned OpenRune modal selection, delay and resume handling.
-   Check for a port task counterpart and follow AGENTS.md for gaps.
-   Compare [sailing_tasks.py](content/skills/sailing/sailing_tasks.py)
-   with on_modal_button, open_input_overlay and main modal cleanup.
-2. Bind dock and displayed rows to the live board. Migrate selection,
-   reply, redraw and cancellation callers together. Remove superseded
-   session fields and close hooks. Check which input owns the popup
-   before changing any shared dispatch rules.
-3. Verify delayed selection and retry, invalid or revoked rows, valid
-   acceptance and decline, replacement including another dock, walking,
-   logout and stale replies. Preserve active task slots and cargo.
-   Check the related task cancellation prompt for the same lifetime gap.
-
-**Port task preference** · Both affirmative noticeboard cancellation
-choices currently cancel the task. Verify the preference source and
-persistence before implementing “don't ask again”.
+1. Trace [sailing_shipyard.py](content/skills/sailing/sailing_shipyard.py)
+   from schematics, hotspot and replacement through 939:17, tool refusal,
+   closing and next-tick commit. Compare OpenRune interface cleanup and
+   IfScriptTriggerHandler. It uses launchBeside. Python dispatches CRC
+   3442404753 with sub 0 and args [8434, 0] during delay. Verify build
+   eligibility separately from settings volume and overlay triggers.
+2. Bind the displayed context and cleanup to the existing main modal.
+   Check _handle_customisation_close, _facility_build_close and manual
+   resets in _build_part. Clear the outgoing view before writing the new
+   context. Keep the queued edit's busy state separate from the panel.
+3. Verify same-interface replacement, stale rows, changed boat ownership,
+   tool prompt reopen, walking, logout and shipyard exit. Prove a valid
+   edit still consumes materials and awards XP exactly once. Check the
+   related delayed setup callbacks before moving to other panels.
 
 **Browser input follow-up** · The gameframe script list includes 109
 (name) but lacks 108 (count) and 110 (string). Check the browser relay

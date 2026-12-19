@@ -14,7 +14,6 @@ from api.sailing.sailing_state import BOAT_SLOT_COUNT
 from api.script.script_dsl import modal_open, on_modal_button
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_BANK, get_inv, inv_send, inv_send_stop
-from engine.game.player_queue import is_delayed
 
 _INTERFACE = interfaces.sailing_boat_selection
 _SLOTS = components.sailing_boat_selection_boats_click_layer
@@ -81,7 +80,7 @@ class BoatSelectionPlugin(PluginScript):
         modal = (_INTERFACE,)
 
         def ready(session):
-            return modal_open(session, modal) and not is_delayed(session)
+            return modal_open(session, modal)
 
         register_modal_pausebutton(_INTERFACE, _select)
         on_modal_button(bus, _SLOTS, modal, lambda session, op, sub: _select(session, _SLOTS.child, sub),
