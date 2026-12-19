@@ -1,10 +1,12 @@
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
-    modal_open, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_if_script_trigger,
+    modal_open, on_if_script_trigger, on_inventory_button, on_modal_button,
     on_op_held, on_op_loc, on_op_npc, on_player_logout,
 )
 from api.player_output.ui_api import (
@@ -14,7 +16,7 @@ from api.player_output.ui_api import (
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.movement import telejump
-from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
+from engine.game.inv import get_inv, inv_send, inv_send_stop, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
@@ -22,9 +24,9 @@ from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_lifecycle import open_boat_selection
-from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
+from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME, BoatStock
 from api.sailing.workbench_definitions import has_build_tools
-from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
+from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DockDef
 from api.sailing.sailing_state import (
     BOAT_SLOT_COUNT, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE,
     BoatLocation, boat_slot_varbit, boat_type_for_slot, current_boat_hp, get_sailing_state,
@@ -74,12 +76,12 @@ from api.player_output.output import _flush_varps
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_part_definitions import (
-    clear_cosmetic_sidepanel, part_varbit, sync_cosmetic_sidepanel,
+    SailingBoatParts, clear_cosmetic_sidepanel, part_varbit, sync_cosmetic_sidepanel,
 )
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_settext,
-    _minimap_toggle, _play_music, _if_setevents, supplemental_defence_varps,
+    _minimap_toggle, _play_music, supplemental_defence_varps,
 )
 
 logger = logging.getLogger("rsprox.sailing.shipyard")
@@ -155,11 +157,9 @@ NPC_SHIPYARD_MANAGER        = 15351
 NPC_SHIPYARD_MANAGER_VIS    = 15352        # multinpc variant
 
 # Shop
-IF_SHOPMAIN = refs.interfaces.shopmain
-IF_SHOPSIDE = refs.interfaces.shopside
+SUPPLY_SHOP = (refs.interfaces.shopmain, refs.interfaces.shopside)
 COMP_SHOP_ITEMS = refs.components.shopmain_items
 COMP_SHOPSIDE_ITEMS = refs.components.shopside_items
-# TSPS ShopManager quantity mode; component/varbit names verified in rev243 symbols.
 VB_SHOP_QUANTITY = refs.varbits.shop_quantity
 SHOP_QUANTITY_BUTTONS = (
     refs.components.shopmain_value, refs.components.shopmain_quantity1,
@@ -177,33 +177,15 @@ SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
 SYNTH_REPAIR_2_DELAY        = 15
 
-# -- Omnishop (boat purchase — OPNPC3 on shipwright) --
-IF_OMNISHOP_MAIN            = refs.interfaces.omnishop_main           # omnishop_main
-IF_OMNISHOP_SIDE            = refs.interfaces.omnishop_side           # omnishop_side
+BOAT_SHOP = (refs.interfaces.omnishop_main, refs.interfaces.omnishop_side)
+BOAT_LIST = refs.components.omnishop_main_list
+BOAT_ROW_STRIDE = 12
+BOAT_BUY_BUTTONS = (
+    refs.components.omnishop_main_button_1, refs.components.omnishop_main_button_2,
+    refs.components.omnishop_main_button_3, refs.components.omnishop_main_button_4,
+)
+SHOP_EVENTS = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10
 
-# Rev-239 component IDs (osrs-dumps/symbols/component.sym)
-COMP_OMNISHOP_LIST          = 34            # omnishop_main:list
-COMP_OMNISHOP_BUTTON_1      = 22            # omnishop_main:button_1
-COMP_OMNISHOP_BUTTON_2      = 23            # omnishop_main:button_2
-COMP_OMNISHOP_BUTTON_3      = 24            # omnishop_main:button_3
-COMP_OMNISHOP_BUTTON_4      = 25            # omnishop_main:button_4
-COMP_OMNISHOP_DROPDOWN      = 37            # omnishop_main:dropdown_content
-COMP_SIDE_ITEMS             = refs.components.omnishop_side_items.child             # omnishop_side:items
-COMP_SIDE_INFO_LAYER        = refs.components.omnishop_side_info_layer.child             # omnishop_side:info_layer
-
-# Omnishop clientscripts (rev-239)
-CS2_OMNISHOP_MAIN_INIT      = refs.client_scripts.omnishop_main_init          # omnishop_main_init(dbrow, inv, dbrow)
-CS2_OMNISHOP_SIDE_INIT      = refs.client_scripts.omnishop_side_init          # omnishop_side_init(dbrow)
-CS2_OMNISHOP_INFO_SETUP     = refs.client_scripts.omnishop_main_info_setup          # omnishop_main_info_setup
-                                            # (dbrow, inv, stock, 0, 0, -1, desc, bool)
-
-# Omnishop varps
-VP_OMNISHOP_SELECTED_ID     = refs.varps.omnishop_selected_id          # omnishop_selected_id
-VP_OMNISHOP_SELECTED_SIDE   = refs.varps.omnishop_selected_side_id          # omnishop_selected_side_id
-VP_OMNISHOP_FILTER          = refs.varps.omnishop_filter          # omnishop_filter
-VP_OMNISHOP_LASTSHOP        = refs.varps.omnishop_lastshop          # omnishop_lastshop
-
-# Descriptive notes are authored separately from the packed stock values.
 _BOAT_SHOP_NOTES = {
     0: "A basic raft. It's not much, but it floats.",
     1: "Comes with a pre-built basic cargo hold.",
@@ -223,10 +205,6 @@ def _boat_stock_description(entry):
     if note:
         fields.extend(("", note))
     return "<br>".join(fields)
-
-
-def _boat_stock(session):
-    return getattr(session, "_boat_shop_stock", ())
 
 
 OBJ_COINS                   = 995
@@ -1193,159 +1171,67 @@ def _facility_remove_commit(session, edit, server):
                 f"hotspot {hotspot} (slot={boat_slot})")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# OMNISHOP — boat purchase (OPNPC3 on shipwright)
-# ═══════════════════════════════════════════════════════════════════
+@dataclass
+class BoatShop:
+    dock: DockDef
+    stock: tuple[BoatStock, ...]
+    parts: Mapping[int, SailingBoatParts]
+    selected: BoatStock | None = None
 
-def _handle_shipwright_buy(session, info, server, npc=None):
-    """OPNPC3 on a shipwright NPC — open the omnishop boat purchase UI.
 
-    Rev-239 flow (verified against osrs-dumps CS2 scripts):
-      1. CS2 917 background + IF_OPENSUB 819 (main) + 806 (side)
-      2. CS2 7140 omnishop_main_init(dbrow, inv, dbrow)
-      3. CS2 7246 omnishop_side_init(dbrow)
-      4. IF_SETEVENTS on rev-239 component IDs (NOT live-capture IDs)
-      5. No IF_SCRIPT_TRIGGER — trigger components don't exist in rev-239
+def _reset_boat_selection(session):
+    _set_varp(session, refs.varps.omnishop_selected_id, -1)
+    _set_varp(session, refs.varps.omnishop_selected_side_id, -1)
+    if session.logged_in:
+        _flush_varps(session)
 
-    Script 9772 does NOT exist in rev-239 (max CS2 ID = 9714).
-    Info text is delivered via RUNCLIENTSCRIPT 7146 instead.
-    """
+
+def _open_boat_shop(session, content, npc=None, **_):
     dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
     if dock is None:
         return
-    db = BOAT_SHOP_ROW
-
-    # Reset the previous selection before the client runs the init scripts.
-    _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
-    _flush_varps(session)
-
-    # Open omnishop modal pair (CS2 917 background + both subs)
-    if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
-                           colour=-1, transparency=-3)
-    session._boat_shop_stock = server.sailing_content.shops.boat_stock
-    session._boat_shop_parts = server.sailing_content.boat_parts
-    session._boat_shop_dock = dock
-    session._boat_shop_open = True
-
-    # Init scripts
-    run_client_script(session, CS2_OMNISHOP_MAIN_INIT, db, -1, db)
-    run_client_script(session, CS2_OMNISHOP_SIDE_INIT, db)
-
-    # IF_SETEVENTS — rev-239 component IDs
-    # List: ops 1-6 + 10 (Select, Buy-1/5/10/50, Examine), end=36 (3 items × 12 children)
-    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST, 0, len(_boat_stock(session)) * 12,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
-                  IfEvent.Op10)
-
-    # Side items
-    _if_setevents(session, IF_OMNISHOP_SIDE, COMP_SIDE_ITEMS, 0, 28,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
-                  IfEvent.Op10, IfEvent.Depth1, IfEvent.DragTarget)
-
-    # Side info layer
-    _if_setevents(session, IF_OMNISHOP_SIDE, COMP_SIDE_INFO_LAYER, 0, 0,
-                  IfEvent.Op1)
-
-    # Dropdown filter
-    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_DROPDOWN, 0, 8,
-                  IfEvent.Op1)
-
-    _flush_varps(session)
-    logger.info(f"[{session.username}] Omnishop opened (shipwright buy)")
+    view = BoatShop(dock, content.shops.boat_stock, content.boat_parts)
+    _set_varp(session, refs.varps.omnishop_lastshop, BOAT_SHOP_ROW)
+    _reset_boat_selection(session)
+    if_open_main_side_pair(session, *BOAT_SHOP, transparency=-3, data=view, on_close=_reset_boat_selection)
+    run_client_script(session, refs.client_scripts.omnishop_main_init, BOAT_SHOP_ROW, -1, -1)
+    run_client_script(session, refs.client_scripts.omnishop_side_init, BOAT_SHOP_ROW)
+    for index in range(len(view.stock)):
+        sub = index * BOAT_ROW_STRIDE
+        if_set_events(session, BOAT_LIST, sub, sub, SHOP_EVENTS)
+    if_set_events(session, refs.components.omnishop_side_items, 0, 27,
+                  SHOP_EVENTS | IfEvent.Op6 | IfEvent.Depth1 | IfEvent.DragTarget)
+    if_set_events(session, refs.components.omnishop_side_info_layer, 0, 0, IfEvent.Op1)
+    if_set_events(session, refs.components.omnishop_main_dropdown_content, 0, 8, IfEvent.Op1)
 
 
-def _omnishop_send_info(session, stock_index):
-    """Send item info text via RUNCLIENTSCRIPT 7146.
-
-    Script 7146 = [clientscript,omnishop_main_info_setup]:
-      params: dbrow, inv, stock_count, int, int, int, string, boolean
-    The proc uses stock_count for "N in stock" and button visibility.
-    Pass -1 for unlimited stock.
-    """
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
+def _boat_list_click(session, view, op, sub):
+    index, child = divmod(sub, BOAT_ROW_STRIDE)
+    if child or index >= len(view.stock):
         return
-    desc = _boat_stock_description(_boat_stock(session)[stock_index])
-    run_client_script(session, CS2_OMNISHOP_INFO_SETUP,
-                      BOAT_SHOP_ROW,  # dbrow
-                      -1,                        # inv (null)
-                      1,                         # stock count (1 → only Buy button)
-                      0, 0, -1,                  # int3, int4, int5 (unused)
-                      desc,                      # description text
-                      0)                         # boolean (don't reset scroll)
-
-
-def _boat_shop_is_open(session):
-    interfaces = getattr(session, "open_modal_ifaces", ()) or ()
-    return (getattr(session, "_boat_shop_open", False)
-            and getattr(session, "_boat_shop_dock", None) is not None
-            and IF_OMNISHOP_MAIN in interfaces and IF_OMNISHOP_SIDE in interfaces)
-
-
-def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
-    """IF_BUTTONX on omnishop_main:list (819:34).
-
-    Each stock item uses 12 child components (from CS2 list_item_setup:
-    $int5 = calc($int0 * 12)).  sub // 12 = stock index.
-
-    Ops (from cc_setop in list_item_setup):
-      1 = Select   → set varp + send info
-      2 = Buy-1    → attempt purchase of 1
-      3 = Buy-5    → attempt purchase of 5
-      4 = Buy-10   → attempt purchase of 10
-      5 = Buy-50   → attempt purchase of 50
-      10 = Examine → game message with description
-    """
-    if not _boat_shop_is_open(session):
-        return
-    stock_index = sub // 12 if sub >= 0 else -1
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
-        return
-
+    entry = view.stock[index]
     if op == 1:
-        # Select: update varp and send info text
-        _set_varp(session, VP_OMNISHOP_SELECTED_ID, stock_index)
+        view.selected = None if view.selected is entry else entry
+        selected = index if view.selected else -1
+        _set_varp(session, refs.varps.omnishop_selected_id, selected)
         _flush_varps(session)
-        _omnishop_send_info(session, stock_index)
+        if view.selected:
+            run_client_script(session, refs.client_scripts.omnishop_main_info_update,
+                              BOAT_SHOP_ROW, -1, index, _boat_stock_description(entry), 1, 0, 1)
     elif op == 10:
-        # Examine
-        desc = _boat_stock_description(_boat_stock(session)[stock_index])
-        plain = desc.replace("<br>", " ").replace("<br><br>", " ")
-        mes(session, plain)
-    elif 2 <= op <= 5:
-        # Direct buy from list (Buy-1/5/10/50)
-        # Boats are one-at-a-time, but handle the op correctly
-        _omnishop_try_buy(session, stock_index)
+        mes(session, _boat_stock_description(entry).replace("<br>", " "))
+    else:
+        _buy_boat(session, view, entry)
 
 
-def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
-    """IF_BUTTONX on omnishop_main:button_1..4 (819:22..25).
-
-    All buy buttons fire Op1. The selected stock item is in VP 3869.
-    button_child identifies the quantity:
-      22 (button_1) = Buy-1
-      23 (button_2) = Buy-5
-      24 (button_3) = Buy-10
-      25 (button_4) = Buy-50
-    Boats are single-purchase items, so quantity doesn't matter —
-    we just process one purchase.
-    """
-    if op != 1 or not _boat_shop_is_open(session):
-        return
-    stock_index = session.varps.get_varp(VP_OMNISHOP_SELECTED_ID)
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
+def _buy_selected_boat(session, view, op):
+    if view.selected is None:
         mes(session, "Please select an item first.")
         return
-    _omnishop_try_buy(session, stock_index)
+    _buy_boat(session, view, view.selected)
 
 
-def _omnishop_try_buy(session, stock_index):
-    """Validate and process a boat purchase."""
-    if not _boat_shop_is_open(session) or not 0 <= stock_index < len(_boat_stock(session)):
-        return
-
-    entry = _boat_stock(session)[stock_index]
+def _buy_boat(session, view, entry):
     type_id, level_req, cost = entry.type_id, entry.level_required, entry.cost
 
     sailing_level = base_level(session.stats, STAT_SAILING)
@@ -1366,12 +1252,9 @@ def _omnishop_try_buy(session, stock_index):
         return
     data_slot = free_slot + 1  # 1-indexed for boat_slot_varbit
     name = next(key for key, value in BOAT_TYPE_IDS.items() if value == type_id)
-    dock = session._boat_shop_dock
     state = get_sailing_state(session)
-    # Preserve the previous selection, including legacy varp-only saves.
     previous = previous_boat_slot(session)
 
-    # Check cost (coins)
     if cost > 0:
         backpack = get_inv(session, INV_INVENTORY)
         if inv_count(backpack, OBJ_COINS) < cost:
@@ -1379,19 +1262,16 @@ def _omnishop_try_buy(session, stock_index):
             return
         inv_remove(backpack, OBJ_COINS, cost)
 
-    # CS2 sailing_boat_get_type looks up the saved type ID in sailing_boat:type_id.
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_TYPE), type_id)
 
     set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)
-    parts = session._boat_shop_parts[type_id]
+    parts = view.parts[type_id]
     maximum = parts.fitted(session.varps, data_slot).stats().hitpoints
     sync_boat_hp(session.varps, data_slot, maximum, new_boat=True)
-    # TSPS BoatShop.Sailing.js deliver -> Sailing.giveBoat: record delivery
-    # at the selling shipwright's dock without selecting a different owned boat.
     state.active_boat_slot = previous
-    state.record(data_slot, name, BoatLocation("docked", dock.name), activate=False)
+    state.record(data_slot, name, BoatLocation("docked", view.dock.name), activate=False)
 
     if cost > 0:
         inv_send(session, backpack, force_full=False)
@@ -1404,104 +1284,56 @@ def _omnishop_try_buy(session, stock_index):
                 f"type_id {type_id})")
 
 
-def _handle_omnishop_close(session, **kw):
-    """IF_CLOSE for omnishop (IF 819).
-
-    Clean up omnishop varps so the next open starts fresh.
-    The init script (7140) checks omnishop_lastshop != current shop
-    to decide whether to reset selection — but we clean up anyway
-    to be safe.
-    """
-    session._boat_shop_open = False
-    session._boat_shop_stock = ()
-    session._boat_shop_parts = None
-    session._boat_shop_dock = None
-    _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
-    _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
-    _flush_varps(session)
-    logger.debug(f"[{session.username}] Omnishop closed")
-
-
 def _num_word(n):
-    """Small integer → English word for game messages."""
     return {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}.get(n, str(n))
 
 
-def _handle_manager_shop(session, info, server):
+def _open_supply_shop(session, server, **_):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    _send_supply_stock(session, stock)
+    display = stock.display()
+
+    def stop_display(player):
+        if player.logged_in:
+            inv_send_stop(player, display)
+
+    if_open_main_side_pair(session, *SUPPLY_SHOP, data=display, on_close=stop_display)
+    inv_send(session, display, force_full=True)
     inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
-    if_open_main_side_pair(session, IF_SHOPMAIN, IF_SHOPSIDE)
     _set_varbit(session, VB_SHOP_QUANTITY, 0)
     _flush_varps(session)
-
     shop_main_init(session, stock.inv_id, SHIPYARD_SUPPLY_NAME)
-
-    # The first child is reserved by the existing shop-main script.
-    _if_setevents(session, *COMP_SHOP_ITEMS, 1, stock.capacity,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
-
+    if_set_events(session, COMP_SHOP_ITEMS, 1, stock.capacity, SHOP_EVENTS)
     interface_inv_init(session, COMP_SHOPSIDE_ITEMS, INV_INVENTORY, columns=4, rows=7,
                        options=("Value<col=ff9040>", "Sell 1<col=ff9040>", "Sell 5<col=ff9040>",
                                 "Sell 10<col=ff9040>", "Sell 50<col=ff9040>"))
-    _if_setevents(session, *COMP_SHOPSIDE_ITEMS, 0, 27,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
-
-    logger.info(f"[{session.username}] SHIPYARD: shop opened")
-
-
-def _supply_shop_open(session):
-    return getattr(session, "open_modal_ifaces", None) == [IF_SHOPMAIN, IF_SHOPSIDE]
-
-
-def _send_supply_stock(session, stock):
-    inv_send(session, stock.display(), force_full=True)
-    session._supply_stock_view = tuple(stock.counts.items())
+    if_set_events(session, COMP_SHOPSIDE_ITEMS, 0, 27, SHOP_EVENTS)
 
 
 def _refresh_supply_shop(session, server):
-    if not _supply_shop_open(session):
+    if not modal_open(session, SUPPLY_SHOP) or session.main_modal_data is None:
         return
+    display = session.main_modal_data
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    if getattr(session, "_supply_stock_view", None) != tuple(stock.counts.items()):
-        _send_supply_stock(session, stock)
+    if stock.refresh(display):
+        inv_send(session, display, force_full=True)
 
 
-def _supply_quantity(session, mode):
-    if _supply_shop_open(session):
-        _set_varbit(session, VB_SHOP_QUANTITY, mode)
-
-
-def _supply_slot_op(session, server, *, buying, op, sub, obj):
-    if not _supply_shop_open(session):
-        return False
+def _supply_slot_op(session, server, *, buying, op, sub):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     backpack = get_inv(session, INV_INVENTORY)
-    if buying:
-        slot = sub - 1
-        ids = tuple(stock.original)
-        current = ids[slot] if 0 <= slot < len(ids) else None
-    else:
-        slot = sub
-        held = backpack[slot] if 0 <= slot < len(backpack) else None
-        current = held[0] if held else None
-    if current is None or obj != current:
-        _refresh_supply_shop(session, server)
-        return True
+    obj = (session.main_modal_data if buying else backpack)[sub][0]
     typ = server.obj_types.get(obj)
     if typ is None:
-        return True
+        return
     if op == 10:
         entity = server.entity_defs.objs.get(obj)
         mes(session, (entity.raw.get("desc") if entity else None)
             or typ.desc or typ.name)
-        return True
-    amount = {2: 1, 3: 5, 4: 10, 5: 50}.get(op, 0)
+        return
+    amount = SHOP_QUANTITIES[op - 1]
     if buying and op == 1:
         mode = session.varps.get_varbit(VB_SHOP_QUANTITY)
         if 0 <= mode < len(SHOP_QUANTITIES):
@@ -1510,43 +1342,38 @@ def _supply_slot_op(session, server, *, buying, op, sub, obj):
     price = stock.price(server.obj_types, stock_id, buying=buying)
     if price is None:
         mes(session, "This shop does not trade that item.")
-        return True
-    if op == 1 and not amount:
-        mes(session, f"{typ.name}: {price:,} coins each.")
-        return True
+        return
     if not amount:
-        return True
+        mes(session, f"{typ.name}: {price:,} coins each.")
+        return
     moved = (stock.buy(backpack, server, obj, amount) if buying
-             else stock.sell(backpack, server, slot, obj, amount))
+             else stock.sell(backpack, server, sub, obj, amount))
     if moved:
         inv_send(session, backpack)
-        _send_supply_stock(session, stock)
-        # Broadcast the same shared stock to other currently open viewers.
+        _refresh_supply_shop(session, server)
         for viewer in server._players.values():
-            if viewer is not session and _supply_shop_open(viewer):
+            if viewer is not session:
                 _refresh_supply_shop(viewer, server)
     else:
         mes(session, "The transaction could not be completed.")
         _refresh_supply_shop(session, server)
-    return True
 
 
 def _register_supply_shop(bus, server):
-    # The placed NPC is the visible variant, while both packed types
-    # expose the same service options.
     for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
-        on_op_npc(bus, 3, npc_id,
-            lambda session, info=None, **kw:
-                _handle_manager_shop(session, info or kw, server))
-    for buying, component in ((True, COMP_SHOP_ITEMS), (False, COMP_SHOPSIDE_ITEMS)):
-        on_if_buttonx_id(bus, *component,
-            lambda session, op, sub, obj, _buy=buying:
-                _supply_slot_op(session, server, buying=_buy, op=op, sub=sub, obj=obj))
+        on_op_npc(bus, 3, npc_id, partial(_open_supply_shop, server=server))
+
+    def resync(session, source, op, sub):
+        _refresh_supply_shop(session, server)
+
+    on_inventory_button(bus, COMP_SHOP_ITEMS, SUPPLY_SHOP, lambda session: session.main_modal_data,
+                        partial(_supply_slot_op, server=server, buying=True), slot_offset=1, resync=resync)
+    on_inventory_button(bus, COMP_SHOPSIDE_ITEMS, SUPPLY_SHOP, lambda session: get_inv(session, INV_INVENTORY),
+                        partial(_supply_slot_op, server=server, buying=False), resync=resync)
     for mode, component in enumerate(SHOP_QUANTITY_BUTTONS):
-        on_if_button_id(bus, *component,
-            lambda session, _mode=mode, **_: _supply_quantity(session, _mode))
-    bus.subscribe_unbound("player_tick",
-        lambda session, **_: _refresh_supply_shop(session, server))
+        on_modal_button(bus, component, SUPPLY_SHOP,
+                        lambda session, op, mode=mode: _set_varbit(session, VB_SHOP_QUANTITY, mode))
+    bus.subscribe_unbound("player_tick", lambda session, **_: _refresh_supply_shop(session, server))
 
 
 def _repair_selection_current(session, region, boat_type, boat_slot):
@@ -2143,33 +1970,12 @@ class SailingShipyardScript(PluginScript):
                        npc=None, _s=server, **kw:
                     _handle_manager_repair(session, info or kw, _s, npc=npc))
 
-        # ── Omnishop (boat purchase — OPNPC3 on shipwright) ──
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:
-            on_op_npc(bus, 3, npc_id,
-                lambda session, dispatcher=None, info=None,
-                       npc=None, _s=server, **kw:
-                    _handle_shipwright_buy(session, info or kw, _s,
-                                           npc=npc))
-
-        # List item click (819:34)
-        on_if_button_id(bus, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST,
-            lambda session, **kw:
-                _handle_omnishop_list_click(session, **kw))
-
-        # Buy buttons (819:22..25)
-        for _child in (COMP_OMNISHOP_BUTTON_1, COMP_OMNISHOP_BUTTON_2,
-                        COMP_OMNISHOP_BUTTON_3, COMP_OMNISHOP_BUTTON_4):
-            on_if_button_id(bus, IF_OMNISHOP_MAIN, _child,
-                lambda session, _c=_child, **kw:
-                    _handle_omnishop_buy_button(session, _c, **kw))
-
-        # Dropdown filter (819:37) — acknowledge but no server action needed
-        on_if_button_id(bus, IF_OMNISHOP_MAIN, COMP_OMNISHOP_DROPDOWN,
-            lambda session, **kw: None)
-
-        # Close cleanup
-        on_if_close_id(bus, IF_OMNISHOP_MAIN,
-            lambda session, **kw: _handle_omnishop_close(session, **kw))
+            on_op_npc(bus, 3, npc_id, partial(_open_boat_shop, content=server.sailing_content))
+        on_modal_button(bus, BOAT_LIST, BOAT_SHOP, _boat_list_click,
+                        ops=(1, 2, 3, 4, 5, 10), dynamic=True, with_data=True)
+        for button in BOAT_BUY_BUTTONS:
+            on_modal_button(bus, button, BOAT_SHOP, _buy_selected_boat, with_data=True)
 
         logger.info("Sailing shipyard: shipwright OPNPC3 (omnishop) + "
                      "OPNPC4 + boat selection (IF 934) + schematics "

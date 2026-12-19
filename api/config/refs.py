@@ -672,6 +672,13 @@ class components:
     # shared_bank_side
     shared_bank_side_items = Comp(interfaces.shared_bank_side, 0, "shared_bank_side:items")
 
+    omnishop_main_button_1 = Comp(interfaces.omnishop_main, 26, "omnishop_main:button_1")
+    omnishop_main_button_2 = Comp(interfaces.omnishop_main, 27, "omnishop_main:button_2")
+    omnishop_main_button_3 = Comp(interfaces.omnishop_main, 28, "omnishop_main:button_3")
+    omnishop_main_button_4 = Comp(interfaces.omnishop_main, 29, "omnishop_main:button_4")
+    omnishop_main_list = Comp(interfaces.omnishop_main, 38, "omnishop_main:list")
+    omnishop_main_dropdown_content = Comp(interfaces.omnishop_main, 41, "omnishop_main:dropdown_content")
+
     # omnishop_side
     omnishop_side_items = Comp(interfaces.omnishop_side, 0, "omnishop_side:items")
     omnishop_side_info_layer = Comp(interfaces.omnishop_side, 1, "omnishop_side:info_layer")
@@ -1711,7 +1718,7 @@ class client_scripts:
     meslayer_mode14 = 750
     music_now_playing_text = 3932
     notification_display_init = 3343
-    omnishop_main_info_setup = 7146
+    omnishop_main_info_update = 9772
     omnishop_main_init = 7140
     omnishop_side_init = 7246
     playermember = 828

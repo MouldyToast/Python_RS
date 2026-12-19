@@ -579,7 +579,6 @@ class SailingPackedCacheTests(unittest.TestCase):
         with (
             patch("api.player_output.ui_api._send_now"),
             patch.object(shipyard, "_flush_varps"),
-            patch.object(shipyard, "_if_setevents"),
             patch.object(shipyard, "set_sidepanel_events"),
             patch.object(shipyard, "inv_send"),
             patch("api.skills.skill_xp.stat_advance"),

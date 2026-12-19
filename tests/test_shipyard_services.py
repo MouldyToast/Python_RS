@@ -1,5 +1,3 @@
-"""Synthetic purchases and repair confirmations through the service handlers."""
-
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -7,6 +5,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import SIDEMODAL, close_modals, if_close_sub, if_open_main_modal
+from engine.game.player_queue import delay, process_queues
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net.client_encoders import if_buttonx
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
+from net.script_codecs import run_client_script
 from api.bank import bank_storage
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.sailing.boat_shop import BoatStock
@@ -41,7 +48,8 @@ class ShipyardServiceTests(unittest.TestCase):
         self.varps = {}
         self.region = object()
         self.session = SimpleNamespace(
-            username="Fixture", invs={}, _shipyard_active=True,
+            username="Fixture", invs={}, ui=InterfaceState(), logged_in=True, running=False,
+            player_info_state=Mock(), cur_x=3222, cur_z=3218, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
             _shipyard_region=self.region, open_modal_ifaces=[],
             stats={shop.STAT_SAILING: (15, xp_for_level(15) * 100)},
@@ -67,27 +75,122 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory = get_inv(self.session, INV_INVENTORY)
         self.inventory[0] = (shop.OBJ_COINS, 1000)
         stack = self.enterContext(ExitStack())
-        for name in ("_flush_varps", "_if_settext", "if_set_hide", "_if_setevents",
-                     "inv_send", "mes", "run_client_script"):
+        for name in ("_flush_varps", "_if_settext", "if_set_hide",
+                     "inv_send", "mes"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
         self.dialog = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
         stack.enter_context(patch("api.player_output.ui_api.mes"))
-        self.overlay = stack.enter_context(patch("api.player_output.ui_api._open_sub"))
+        self.output = stack.enter_context(patch("api.player_output.ui_api._send_now"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
-        stack.enter_context(patch.object(shop, "if_open_main_side_pair",
-            side_effect=lambda session, main, side, **kw:
-                setattr(session, "open_modal_ifaces", [main, side])))
+        stack.enter_context(patch("engine.process.player_input_process._flush_varps"))
+        self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})
+        self.server.sailing_content.schematics = SimpleNamespace(by_item={})
+        self.bus = EventBus()
+        shop.SailingShipyardScript().startup(self.bus, self.server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None)
 
-    def open_shop(self):
-        shop._handle_shipwright_buy(self.session, {}, self.server,
-                                    npc=SimpleNamespace(type_id=DOCK_BY_NAME["Port Sarim"].shipwright_npc_id))
+    def open_shop(self, name="Port Sarim"):
+        npc_id = DOCK_BY_NAME[name].shipwright_npc_id
+        self.assertTrue(self.bus.publish("npc_op3", npc_id, session=self.session,
+                                         npc=SimpleNamespace(type_id=npc_id), info={}))
 
-    def select(self):
-        shop._handle_omnishop_list_click(self.session, op=1, sub=0)
+    def packet(self, encoded):
+        prot, payload = encoded
+        self.inputs._handle_client_packet(self.session, prot[0], payload)
+
+    def click(self, child, op=1, sub=-1, obj=-1):
+        self.packet(if_buttonx(819 << 16 | child, op, sub, obj))
+
+    def select(self, index=0):
+        self.click(38, 1, index * 12)
 
     def buy(self, op=1):
-        shop._handle_omnishop_buy_button(self.session, shop.COMP_OMNISHOP_BUTTON_1, op=op)
+        self.click(26, op)
+
+    def test_delayed_selection_and_retry(self):
+        self.open_shop()
+        delay(self.session, 2)
+        self.select()
+        self.assertEqual(self.varps[3869], -1)
+        process_queues(self.session)
+        self.select()
+        self.assertEqual(self.varps[3869], -1)
+        process_queues(self.session)
+        self.select()
+        self.assertEqual(self.varps[3869], 0)
+
+    def test_replacement_without_bus(self):
+        self.open_shop()
+        self.select()
+        self.assertEqual(self.varps[3869], 0)
+        if_open_main_modal(self.session, 212)
+        self.assertEqual(self.varps[3869], -1)
+        self.assertIsNone(self.session.main_modal_data)
+
+    def test_live_row_grants_examine_direct_buy_and_stale_children(self):
+        self.open_shop()
+        for child, op, sub, obj in ((34, 2, 0, -1), (38, 2, 1, -1), (38, 2, 12, -1),
+                                     (38, 2, 0, 3), (38, 6, 0, -1), (38, 1, 0, 2)):
+            self.click(child, op, sub, obj)
+        self.click(38, 10, 0)
+        self.assertIn("Size: Fixture", shop.mes.call_args.args[1])
+        self.assertEqual(self.varps[3869], -1)
+        self.session.ui.clear_events(819)
+        self.select()
+        self.click(38, 2, 0)
+        self.assertEqual(self.varps[3869], -1)
+        self.assertEqual(self.inventory[0], (995, 1000))
+        self.open_shop()
+        self.click(38, 5, 0)
+        self.assertEqual(self.inventory[0], (995, 900))
+
+    def test_reopen_replaces_selection_and_delivery_dock(self):
+        self.open_shop()
+        self.select()
+        self.open_shop("Civitas illa Fortis")
+        self.assertEqual(self.varps[3869], -1)
+        self.varps[3869] = 0
+        self.buy()
+        self.select()
+        self.select()
+        self.assertEqual(self.varps[3869], -1)
+        self.buy()
+        self.select()
+        for button in range(26, 30):
+            self.click(button, sub=0)
+            self.click(button, obj=3)
+        self.click(22)
+        delay(self.session, 1)
+        self.buy()
+        self.click(38, 2, 0)
+        self.assertEqual(self.inventory[0], (995, 1000))
+        process_queues(self.session)
+        self.click(29)
+        self.assertEqual(self.inventory[0], (995, 900))
+        self.assertEqual(get_sailing_state(self.session).boats[1].location, BoatLocation("docked", "Civitas illa Fortis"))
+
+    def test_interruptions_revoke_both_halves_and_stale_purchases(self):
+        for action in ("side", "walk", "logout"):
+            with self.subTest(action=action):
+                self.open_shop()
+                self.select()
+                self.varps[3870] = 3
+                if action == "side":
+                    if_close_sub(self.session, SIDEMODAL)
+                    self.assertEqual(self.session.open_modal_ifaces, [819])
+                elif action == "walk":
+                    self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.session)
+                self.assertIsNone(self.session.main_modal_data)
+                self.assertNotIn(819, self.session.ui.events)
+                self.assertNotIn(806, self.session.ui.events)
+                self.assertEqual((self.varps[3869], self.varps[3870]), (-1, -1))
+                self.select()
+                self.buy()
+                self.click(38, 2, 0)
+                self.assertEqual(self.inventory[0], (995, 1000))
 
     def confirm(self):
         shop._handle_manager_repair(self.session, {}, self.server)
@@ -127,12 +230,12 @@ class ShipyardServiceTests(unittest.TestCase):
         self.session.stats[shop.STAT_SAILING] = (99, xp_for_level(10) * 100 - 1)
         self.buy()
         self.session.stats[shop.STAT_SAILING] = (15, xp_for_level(15) * 100)
-        self.session.open_modal_ifaces = []
+        close_modals(self.session)
         self.buy()
         self.open_shop()
         self.select()
-        shop._handle_omnishop_close(self.session)
-        shop._handle_omnishop_list_click(self.session, op=2, sub=0)
+        close_modals(self.session)
+        self.click(38, 2, 0)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.open_shop()
         self.select()
@@ -148,9 +251,9 @@ class ShipyardServiceTests(unittest.TestCase):
         state.record(2, "skiff", original)
         state.return_point = other.return_coords
         # No shop opens from an unregistered NPC (including a forged dock in info).
-        shop._handle_shipwright_buy(self.session, {"dock": other}, self.server,
-                                    npc=SimpleNamespace(type_id=-1))
-        self.assertFalse(shop._boat_shop_is_open(self.session))
+        self.assertFalse(self.bus.publish("npc_op3", -1, session=self.session,
+                                          npc=SimpleNamespace(type_id=-1), info={"dock": other}))
+        self.assertFalse(self.session.open_modal_ifaces)
         self.open_shop()
         self.select()
         # A drained current level is not a refusal when the base level is sufficient.
@@ -166,8 +269,8 @@ class ShipyardServiceTests(unittest.TestCase):
         restored = SailingState.from_save(self.session, state.to_save())
         restored.reconcile_owned_slots(self.session)
         self.assertEqual(restored, state)
-        shop._handle_omnishop_close(self.session)
-        self.assertIsNone(self.session._boat_shop_dock)
+        close_modals(self.session)
+        self.assertIsNone(self.session.main_modal_data)
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 100))
 
@@ -195,18 +298,14 @@ class ShipyardServiceTests(unittest.TestCase):
                     self.assertEqual(plan.call_args.args[1], limit)
 
     def test_registered_existing_shipwrights_use_the_same_dock_for_both_services(self):
-        self.server.sailing_content.facilities = SimpleNamespace(hotspots_by_type={}, facilities={})
-        self.server.sailing_content.schematics = SimpleNamespace(by_item={})
-        self.server.packet_registry = Mock()
         self.session._shipyard_active = False
-        bus = EventBus()
-        shop.SailingShipyardScript().startup(bus, self.server)
+        bus = self.bus
         for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
             with self.subTest(dock=dock.name), patch.object(shop, "open_boat_selection") as select:
                 npc = SimpleNamespace(type_id=npc_id)
                 self.assertTrue(bus.publish("npc_op3", npc_id, session=self.session, npc=npc, info={}))
-                self.assertIs(self.session._boat_shop_dock, dock)
-                shop._handle_omnishop_close(self.session)
+                self.assertIs(self.session.main_modal_data.dock, dock)
+                close_modals(self.session)
                 self.assertTrue(bus.publish("npc_op4", npc_id, session=self.session, npc=npc, info={}))
                 select.assert_called_once_with(self.session, dock, self.server, shop._shipyard_boat_selected, purpose="shipyard")
         self.assertFalse(bus.publish("npc_op3", -1, session=self.session, npc=SimpleNamespace(type_id=-1)))
@@ -307,9 +406,8 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory[0] = (shop.OBJ_COINS, entry.cost)
         self.session.stats[shop.STAT_SAILING] = (1, xp_for_level(entry.level_required) * 100)
         dock = DOCK_BY_NAME["Civitas illa Fortis"]
-        shop._handle_shipwright_buy(self.session, {}, self.server,
-                                    npc=SimpleNamespace(type_id=dock.shipwright_npc_id))
-        shop._handle_omnishop_list_click(self.session, op=1, sub=index * 12)
+        self.open_shop(dock.name)
+        self.select(index)
         self.buy()
         self.assertIsNone(self.inventory[0])
         self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], entry.type_id)
@@ -322,14 +420,16 @@ class ShipyardServiceTests(unittest.TestCase):
         second = BoatStock(7, 0, 13, 14, 10, 125, "Second", 2, 0, 1)
         self.server.sailing_content.shops.boat_stock = (first, second)
         self.open_shop()
-        shop._handle_omnishop_list_click(self.session, op=1, sub=12)
-        self.assertIn("Size: Second", shop.run_client_script.call_args.args[-2])
-        self.assertIn("Player capacity: 2", shop.run_client_script.call_args.args[-2])
+        self.select(1)
+        packet = self.output.call_args.args[1:3]
+        self.assertEqual(packet, run_client_script(9772, 8548, -1, 1, shop._boat_stock_description(second), 1, 0, 1))
+        self.assertIn(b"Size: Second", packet[1])
+        self.assertIn(b"Player capacity: 2", packet[1])
         self.buy()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000 - 125))
         self.assertEqual(self.bits[boat_slot_varbit(1, _SLOT_TYPE)], 0)
-        shop._handle_omnishop_close(self.session)
-        self.assertEqual(self.session._boat_shop_stock, ())
+        close_modals(self.session)
+        self.assertIsNone(self.session.main_modal_data)
 
     def test_stale_repair_context_and_invalid_choices_do_not_charge(self):
         for choice in (0, 3, 4):
@@ -385,13 +485,14 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.bits[shop.VB_REPAIR_WARNING_DISMISSED], 1)
         self.queue.assert_called_once()
         reveal = self.queue.call_args.args[2]
-        self.overlay.reset_mock()
+        self.output.reset_mock()
         self.session._shipyard_region = object()
         reveal(self.session)
-        self.overlay.assert_not_called()
+        self.output.assert_not_called()
         self.session._shipyard_region = self.region
         reveal(self.session)
-        self.overlay.assert_called_once()
+        opened = [call for call in self.output.call_args_list if call.args[-1].startswith("IF_OPENSUB")]
+        self.assertEqual(len(opened), 1)
         # Saved "don't ask again" skips only the quote, not the fee/checks.
         self.bits[self.hp] = 29
         self.dialog.reset_mock()

@@ -44,7 +44,7 @@ class PlacementEditTests(unittest.TestCase):
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.backpack[0] = (100, 3)
         stack = self.enterContext(ExitStack())
-        for name in ("_flush_varps", "_if_setevents", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
+        for name in ("_flush_varps", "set_sidepanel_events", "inv_send", "mes", "run_client_script"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
         self.cargo = stack.enter_context(patch.object(shop, "_fit_cargo_after_facility_change", return_value=True))

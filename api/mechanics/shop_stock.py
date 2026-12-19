@@ -39,9 +39,16 @@ class ShopStock:
 
     def display(self):
         inv = Inv(self.inv_id, self.capacity, stack="always", scope="shared")
-        for slot, (obj, count) in enumerate(self.counts.items()):
-            inv[slot] = (obj, count)  # preserve identity at zero stock
+        self.refresh(inv)
         return inv
+
+    def refresh(self, display):
+        changed = False
+        for slot, item in enumerate(self.counts.items()):
+            if display[slot] != item:
+                display[slot] = item
+                changed = True
+        return changed
 
     def price(self, obj_types, obj, *, buying):
         if obj not in self.original:

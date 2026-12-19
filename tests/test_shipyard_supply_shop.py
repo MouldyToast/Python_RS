@@ -9,6 +9,10 @@ import os
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.inv_type import decode_inv_capacity
+from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import SIDEMODAL, if_close_sub, if_open_main_modal
+from engine.game.player_queue import delay, process_queues
+from engine.process.player_logout_process import PlayerLogoutProcess
 from api.sailing.boat_shop import INV_SHIPYARD_SHOP, SHOP_STOCK, load_shipyard_shop
 from content.interfaces import item_picker
 from content.skills.sailing import sailing_shipyard as shop
@@ -127,22 +131,25 @@ class SupplyShopTests(TestCase):
         # The shop must neither read it as stock nor overwrite its rows.
         old = Inv(INV_SHIPYARD_SHOP, 28)
         old[0] = (4819, 99999)
-        bits = {}
-        session = SimpleNamespace(username="buyer", invs={INV_SHIPYARD_SHOP: old},
-                                  open_modal_ifaces=[],
-                                  varps=SimpleNamespace(
-                                      get_varbit=lambda key: bits.get(key, 0),
-                                      set_varbit=bits.__setitem__))
-        viewer = SimpleNamespace(username="viewer", invs={}, open_modal_ifaces=[300, 301])
+
+        def visitor(name):
+            bits = {}
+            return SimpleNamespace(username=name, invs={}, logged_in=True, ui=InterfaceState(),
+                                   packet_writer=Mock(), writer=Mock(),
+                                   open_modal_ifaces=[], varps=SimpleNamespace(
+                                       get_varbit=lambda key: bits.get(key, 0),
+                                       set_varbit=bits.__setitem__))
+
+        session = visitor("buyer")
+        session.invs[INV_SHIPYARD_SHOP] = old
+        viewer = visitor("viewer")
         self.server._players = {1: session, 2: viewer}
         backpack = get_inv(session, INV_INVENTORY)
         backpack[0] = (995, 100)
         self.enterContext(patch.object(shop, "_flush_varps"))
-        self.enterContext(patch.object(shop, "_if_setevents"))
         self.enterContext(patch("api.player_output.ui_api._send_now"))
-        self.enterContext(patch.object(shop, "if_open_main_side_pair",
-            side_effect=lambda s, main, side: setattr(s, "open_modal_ifaces", [main, side])))
-        send = self.enterContext(patch.object(shop, "inv_send"))
+        self.enterContext(patch.object(shop, "mes"))
+        send = self.enterContext(patch.object(shop, "inv_send", wraps=shop.inv_send))
         self.enterContext(patch("engine.process.player_input_process._flush_varps"))
         input_process = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), bus, None, None)
 
@@ -154,22 +161,53 @@ class SupplyShopTests(TestCase):
         self.assertEqual(session.open_modal_ifaces, [300, 301])
         self.assertEqual(old[0], (4819, 99999))
         self.assertEqual(send.call_args_list[0].args[1][0], (4819, 1000))
+        self.assertTrue(bus.publish("npc_op3", shop.NPC_SHIPYARD_MANAGER, session=viewer))
+        self.assertIsNot(session.main_modal_data, viewer.main_modal_data)
+        delay(session, 1)
+        click(300, 8, 1, -1, -1)
+        click(300, 16, 2, 1, 4819)
+        self.assertEqual(session.varps.get_varbit(shop.VB_SHOP_QUANTITY), 0)
+        process_queues(session)
+        click(300, 16, 1, 1, 4819)
+        self.assertIn("2 coins each", shop.mes.call_args.args[1])
+        click(300, 16, 2, 0, 4819)
         click(300, 16, 2, 1, 4820)  # stale item id
         self.assertEqual(backpack[0], (995, 100))
         click(300, 8, 1, -1, -1)  # quantity mode Buy-1
         click(300, 16, 1, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 1)
         self.assertEqual(inv_count(backpack, 995), 98)
-        self.assertEqual(viewer._supply_stock_view[0], (4819, 999))
+        self.assertEqual(viewer.main_modal_data[0], (4819, 999))
         click(301, 0, 2, 1, 4820)  # wrong inventory id
         self.assertEqual(inv_count(backpack, 4819), 1)
         click(301, 0, 2, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 0)
         self.assertEqual(inv_count(backpack, 995), 99)
+        session.ui.clear_events(300)
+        click(300, 16, 2, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 0)
-        session.open_modal_ifaces = []
-        click(300, 16, 2, 0, 4819)
+        self.assertIn(INV_SHIPYARD_SHOP, session.inv_transmitted)
+        if_close_sub(session, SIDEMODAL)
+        self.assertNotIn(INV_SHIPYARD_SHOP, session.inv_transmitted)
+        self.assertIsNone(session.main_modal_data)
+        click(300, 16, 2, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 0)
-        session.open_modal_ifaces = [300]
-        click(300, 16, 1, 0, 4819)
-        self.assertEqual(inv_count(backpack, 4819), 0)
+        self.stock.counts[4819] = 990
+        self.server.tick += 1
+        send.reset_mock()
+        for player in (session, viewer, viewer):
+            bus.publish_unbound("player_tick", session=player)
+        send.assert_called_once_with(viewer, viewer.main_modal_data, force_full=True)
+        self.assertEqual(viewer.main_modal_data[0], (4819, 991))
+        if_open_main_modal(viewer, 212)
+        self.assertIsNone(viewer.main_modal_data)
+        bus.publish("npc_op3", shop.NPC_SHIPYARD_MANAGER, session=session)
+        self.assertEqual(session.main_modal_data[0], (4819, 991))
+        PlayerLogoutProcess({}, Mock(), bus=bus).queue_logout(session)
+        self.assertIsNone(session.main_modal_data)
+        send.reset_mock()
+        self.server.tick += 1
+        bus.publish_unbound("player_tick", session=session)
+        click(300, 16, 2, 1, 4819)
+        send.assert_not_called()
+        self.assertEqual(old[0], (4819, 99999))

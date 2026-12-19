@@ -406,7 +406,7 @@ def _button_enabled(session, component, op, sub, dynamic):
     return sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1))
 
 
-def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, guard=None):
+def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, guard=None, with_data=False):
     def handle(session, op=1, sub=-1):
         if op not in ops or not getattr(session, "logged_in", True):
             return
@@ -417,11 +417,20 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, 
             return
         if guard is not None and not guard(session):
             return
+        args = ()
+        if with_data:
+            view = getattr(session, "main_modal_data", None)
+            if view is None:
+                return
+            args = (view,)
         if dynamic:
-            _dispatch_modal(session, handler, op=op, sub=sub)
+            _dispatch_modal(session, handler, *args, op=op, sub=sub)
         else:
-            _dispatch_modal(session, handler, op)
+            _dispatch_modal(session, handler, *args, op)
 
+    if with_data:
+        # Claim item packets before ordinary button dispatch discards the object ID.
+        on_if_buttonx_id(bus, *component, lambda session, op, sub, obj: obj != -1)
     on_if_button_id(bus, *component, handle)
     return handle
 

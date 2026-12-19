@@ -78,7 +78,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.worn = get_inv(s, INV_WORN)
         self.worn[3], self.worn[5] = (24880, 1), (29775, 1)
         stack = self.enterContext(ExitStack())
-        for name in ("_flush_varps", "run_client_script", "_if_setevents", "set_sidepanel_events",
+        for name in ("_flush_varps", "run_client_script", "set_sidepanel_events",
                      "inv_send"):
             stack.enter_context(patch.object(yard, name))
         self.message = stack.enter_context(patch.object(yard, "mes"))

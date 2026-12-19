@@ -169,10 +169,7 @@ def _close_sub(session, dest_if, dest_child, ctx):
     elif target == SIDEMODAL:
         mounted = getattr(session, "open_modal_ifaces", ())
         if len(mounted) == 2:
-            cancel_input_dialog(session)
-            for interface in mounted:
-                session.ui.close_children(interface)
-            session.ui.clear_events(mounted[1])
+            clear_main_input(session)
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
     if target == components.chatbox_chatmodal:
         _clear_chat_input(session)
@@ -242,7 +239,7 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
         run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
 
 
-def _open_modals(session, main, side=None):
+def _open_modals(session, main, side=None, *, data=None, on_close=None):
     if has_chat_dialog(session):
         clear_chat_dialog(session)
     mounted = [main] if side is None else [main, side]
@@ -252,6 +249,8 @@ def _open_modals(session, main, side=None):
     else:
         clear_main_input(session)
     session.open_modal_ifaces = mounted
+    session.main_modal_data = data
+    session.main_modal_cleanup = on_close
     if main is not None:
         _open_sub(session, main, *MAINMODAL, SUB_MODAL, f"{main}→mainmodal")
     if side is not None:
@@ -259,10 +258,10 @@ def _open_modals(session, main, side=None):
 
 
 def if_open_main_side_pair(session, main_if, side_if,
-                           colour=-1, transparency=-1):
+                           colour=-1, transparency=-1, *, data=None, on_close=None):
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
-    _open_modals(session, main_if, side_if)
+    _open_modals(session, main_if, side_if, data=data, on_close=on_close)
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
@@ -270,8 +269,7 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
                        busy=False, deferred_busy_if=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
-    if_open_main(session, interface_id, data=data)
-    session.main_modal_cleanup = on_close
+    _open_modals(session, interface_id, data=data, on_close=on_close)
     opened = session.open_modal_ifaces
     if busy:
         _claim_busy(session, MAINMODAL)
@@ -290,8 +288,7 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
 
 
 def if_open_main(session, interface_id, *, data=None):
-    _open_modals(session, interface_id)
-    session.main_modal_data = data
+    _open_modals(session, interface_id, data=data)
 
 
 def if_close_floater(session, *, modal_only=False):

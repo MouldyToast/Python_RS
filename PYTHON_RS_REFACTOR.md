@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with shipwright shop ownership.**
+**Improve the shared gameplay API and engine first. Start with Grand Exchange offer input.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,32 +23,34 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Shipwright shop ownership
+## Active batch · Grand Exchange offer input
 
-**First change** · Extend ShipyardServiceTests in
-[test_shipyard_services.py](tests/test_shipyard_services.py). Use the real
-if_open_main_side_pair with InterfaceState and capture packet output.
-Open the Port Sarim shop, delay the player two ticks and select row zero.
-The selection changes from -1 to 0 during delay. Replace 819/806 with 212
-without ui.bus. The open flag, stock, parts, dock and selected row survive.
-Repeat through the registered OPNPC3 and IF_BUTTON handlers.
+**First change** · Extend [test_grand_exchange_services.py](tests/test_grand_exchange_services.py).
+Register GrandExchangePlugin with isolated persistence. With no modal
+open and a two-tick delay, send IF_BUTTONX on 465:7, op 1, sub 3, item -1
+through PlayerInputProcess. The empty slot sets varbit 4439 to 1 and
+opens CS2 750. Test each refusal independently, then open 465/467 at
+the booth and retry after the delay.
 
-1. Compare OpenRune TackleBoxScript and PlayerInterfaceExtensions paired
-   modal opening, validation and close with if_open_main_side_pair and
-   [sailing_shipyard.py](content/skills/sailing/sailing_shipyard.py).
-   Verify 819:34 and 819:22–25 against revision 243 listeners, grants,
-   row stride and item IDs. Check for other users of 819 before changing
-   dispatch. Keep the standalone picker separate.
-2. Bind the shop and selection to the displayed pair. Migrate list,
-   examine, direct purchase, buy buttons and close together. Remove
-   superseded session fields and manual cleanup. Verify same-pair reopen
-   at another dock, direct side close, walking, logout, revoked grants,
-   delayed retry and stale inputs. Preserve price, ownership limits,
-   sparse slots, payment and delivery to the selected dock.
-3. Check the manager supply shop's _supply_stock_view and refresh path
-   in [test_shipyard_supply_shop.py](tests/test_shipyard_supply_shop.py)
-   for the same lifetime issue. Keep shared stock distinct from the
-   stock each visitor saw.
+1. Compare OpenRune TackleBoxScript, PlayerInterfaceExtensions and
+   If3ButtonHandler with [grand_exchange.py](content/grand_exchange/grand_exchange.py).
+   Check 465:7–14, the setup controls, CS2 805 and 467:0 against cache
+   2796. The current ordinary side button discards the packet item ID.
+2. Bind offer setup, sell selection, search replies, quantity, price,
+   confirmation and cancellation to the displayed pair. Trace
+   RESUME_P_OBJDIALOG and _ge_server_ref before removing stale state.
+   Verify wrong grants, changed backpack items, delay, side close,
+   walking, replacement, reopening and logout through registered input.
+3. Check offer details, abort and collection controls sharing this pair.
+   Keep persistent offers, matching, payments and offline payouts independent
+   of panel lifetime. Check separate history and collection windows next.
+
+**Shipwright client follow-up** · Capture native and browser 243 list
+selection and redraw on 819:38. Check CS2 7144, 9768, 9771 and 9772
+including deselection and resizing. Verify whether an independent
+819:5 request is needed after redraw. Check the browser producer's
+item IDs, slots and grants before enabling 819/806 in BrowserWidgetActions.
+Keep a single transaction per click when checking local buy triggers.
 
 **Browser input follow-up** · The gameframe script list includes 109
 (name) but lacks 108 (count) and 110 (string). Check the browser relay
