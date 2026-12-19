@@ -373,9 +373,8 @@ export function registerWidgetOps(handlers) {
         ctx.pushInt(widget?.rotationZ ?? widget?.modelAngleZ ?? 0);
     });
 
-    const setObject = (ctx, intOp, itemQuantityMode) => {
+    const setObject = (ctx, widget, itemQuantityMode) => {
         const [itemId, amount] = ctx.takeInts(2);
-        const widget = getTargetWidget(ctx, intOp);
         if (widget) {
             Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode});
             const obj = ctx.context.objTypeLoader?.load(itemId);
@@ -383,8 +382,9 @@ export function registerWidgetOps(handlers) {
             ctx.widgetManager.invalidateWidgetRender(widget);
         }
     };
-    handlers.set(Opcodes.CC_SETOBJECT, (ctx, intOp) => setObject(ctx, intOp, 2));
-    handlers.set(Opcodes.CC_SETOBJECT_NONUM, (ctx, intOp) => setObject(ctx, intOp, 0));
+    handlers.set(Opcodes.CC_SETOBJECT, (ctx, intOp) => setObject(ctx, getTargetWidget(ctx, intOp), 2));
+    handlers.set(Opcodes.IF_SETOBJECT, ctx => setObject(ctx, getWidgetFromStack(ctx), 2));
+    handlers.set(Opcodes.CC_SETOBJECT_NONUM, (ctx, intOp) => setObject(ctx, getTargetWidget(ctx, intOp), 0));
 
     for (const [opcode, property] of [
         [Opcodes.CC_SETOUTLINE, "borderType"],

@@ -171,6 +171,11 @@ class Inv:
 
     # ── rsmod Inventory helpers ─────────────────────────────────────
 
+    def slot_of(self, item):
+        if item is None:
+            return None
+        return next((slot for slot, held in enumerate(self.slots) if held is item), None)
+
     def matches(self, slot, obj):
         return 0 <= slot < self.size and self[slot] is not None and self[slot][0] == obj
 

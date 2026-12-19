@@ -5,6 +5,7 @@ __all__ = [
     "_update_appearance",
     "_update_combat_tab",
     "after_equipment_change",
+    "confirm_item_action",
     "drop_from_inv",
     "equip_from_inv",
     "equipment_bonus_texts",
@@ -16,6 +17,7 @@ __all__ = [
 
 import logging
 from collections import namedtuple
+from copy import deepcopy
 
 from api.combat.combat_commons import (
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
@@ -120,7 +122,7 @@ def _wear_op(equipment, obj):
 
 
 def _dispatch_held_op(ctx, session, slot, item, held_op):
-    obj, count = item
+    obj = item[0]
     if ctx.server.bus.publish(f"held_op{held_op}", obj, session=session, slot=slot, obj_id=obj, op=held_op):
         return
     label = ctx.equipment.iops(obj).get(held_op, "").strip().lower()
@@ -131,7 +133,8 @@ def _dispatch_held_op(ctx, session, slot, item, held_op):
     elif label == "drop" or (held_op == 5 and not label):
         drop_from_inv(ctx, session, slot)
     elif label in ("destroy", "release"):
-        _confirm_destroy(ctx, session, slot, obj, count)
+        confirm_item_action(session, item, "Are you sure you want to destroy this item?",
+                            "This action cannot be undone.", _destroy_item, slot=slot)
     else:
         _msg(session, "Nothing interesting happens.")
 
@@ -280,79 +283,31 @@ def drop_from_inv(ctx, session, inv_slot):
                 f"{ctx.equipment.name(obj_id)} x{count}")
 
 
-def _confirm_destroy(ctx, session, slot, obj_id, count, *,
-                     title="Are you sure you want to destroy this item?",
-                     note="This action cannot be undone.", confirm=None):
-    from api.player_output.dialogs import (
-        CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND, CS2_CHAT_ONSETUPCHANGE,
-        EV_PAUSEBUTTON, VARBIT_CHATMODAL_UNCLAMP,
-        register_pausebutton_handler,
-    )
-    from api.player_output.output import _flush_varps
-    from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, if_set_events, run_client_script,
-    )
+def confirm_item_action(session, item, title, note, on_confirm, *, slot=None):
+    from api.player_output.dialogs import confirm_destroy
 
-    IFACE_CONFIRMDESTROY = 584
-    COMP_UNIVERSE = (584, 0)
-    CS2_CONFIRMDESTROY_INIT = 814
-
-    session.pending_destroy = (slot, obj_id, _inv(session)[slot], confirm)
-
-    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
-    _flush_varps(session)
-    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-    _open_sub(session, IFACE_CONFIRMDESTROY,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "confirmdestroy")
-    run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-    # CS2 814: confirmdestroy_init(obj, count, header, message)
-    run_client_script(session, CS2_CONFIRMDESTROY_INIT,
-                      obj_id, count, title, note)
-
-    # Grant PauseButton events on universe children 0 (No) and 1 (Yes)
-    if_set_events(session, COMP_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
-
-    register_pausebutton_handler(
-        IFACE_CONFIRMDESTROY,
-        lambda s, child, sub, _c=ctx: _on_destroy_confirm(s, child, sub, _c))
-
-    logger.info(f"[{session.username}] confirm destroy: "
-                f"{ctx.equipment.name(obj_id)} x{count} slot={slot}")
-
-
-def _on_destroy_confirm(session, child, sub, ctx):
-    """RESUME_PAUSEBUTTON handler for confirmdestroy (interface 584).
-    sub=1 -> Yes (destroy), sub=0 -> No (cancel)."""
-    from api.player_output.output import _send_inv
-    from api.player_output.ui_api import _close_sub
-    from api.player_output.dialogs import CHAT_MODAL
-
-    pending = getattr(session, "pending_destroy", None)
-    session.pending_destroy = None
-
-    # Close the chat modal
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "confirmdestroy")
-
-    if sub != 1 or pending is None:
-        return   # No / dismissed / stale
-
-    slot, obj_id, item, confirm = pending
     inv = _inv(session)
-    if confirm is not None:
-        owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-        if owned_slot is not None:
-            confirm(session, inv, owned_slot, item)
+    if slot is None:
+        if inv.slot_of(item) is None:
+            return
+    elif not 0 <= slot < len(inv) or inv[slot] is not item:
         return
-    if not (0 <= slot < len(inv)) or inv[slot] is None or inv[slot][0] != obj_id:
-        return
-    _, cur_count = inv[slot]
+    metadata = deepcopy(item_meta(item))
 
-    # Destroy: remove from inv, NO ground item.
+    def accept():
+        if _inv(session) is not inv:
+            return
+        current = slot if slot is not None else inv.slot_of(item)
+        if current is None or inv[current] is not item or item_meta(item) != metadata:
+            return
+        on_confirm(session, inv, current, item)
+
+    confirm_destroy(session, item, title, note, accept)
+
+
+def _destroy_item(session, inv, slot, item):
     inv[slot] = None
-    _send_inv(session, INV_INVENTORY, inv)
-    logger.info(f"[{session.username}] destroyed "
-                f"{ctx.equipment.name(obj_id)} x{cur_count}")
+    inv_send(session, inv, force_full=True)
 
 
 # ------------------------------------------------------------------

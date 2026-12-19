@@ -97,6 +97,7 @@ const GRAVESTONE_TRANSMIT_DATA = 3478;
 const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
 const SCRIPT_CHATMENU_OPTIONS = 58;
+const SCRIPT_CONFIRMDESTROY_INIT = 814;
 const CHATDEFAULT_STOPINPUT_SCRIPT = 2157;
 const CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158;
 export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
@@ -947,7 +948,8 @@ export class OsrsClient {
                 const buffScript = manager.groups.has(BUFF_BAR_GROUP_ID) && BUFF_BAR_SCRIPTS.has(payload.scriptId);
                 const equipmentGrid = payload.scriptId === INTERFACE_INV_INIT &&
                     payload.args[0] === (EQUIPMENT_SIDE_GROUP_ID << 16) && manager.groups.has(EQUIPMENT_SIDE_GROUP_ID);
-                if (equipmentGrid || buffScript || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
+                const destroyPrompt = payload.scriptId === SCRIPT_CONFIRMDESTROY_INIT && manager.groups.has(584);
+                if (equipmentGrid || buffScript || destroyPrompt || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
                     await this.runClientScript(payload.scriptId, payload.args);
                 }
             }

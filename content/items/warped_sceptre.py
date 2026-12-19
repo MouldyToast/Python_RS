@@ -106,7 +106,7 @@ class WarpedSceptre(PoweredStaff):
 
         def submit(amount):
             self.close_charging_interface(session)
-            owned_slot = self.find_staff(inv, staff)
+            owned_slot = inv.slot_of(staff)
             if owned_slot is None:
                 return
             current = self.charges_of(staff)
@@ -142,7 +142,7 @@ class WarpedSceptre(PoweredStaff):
 
         def confirm(option):
             self.close_charging_interface(session)
-            owned_slot = self.find_staff(inv, staff)
+            owned_slot = inv.slot_of(staff)
             if option != 1 or owned_slot is None:
                 return
             if not inv_add_all(inv, self.server, refunds):
@@ -159,10 +159,6 @@ class WarpedSceptre(PoweredStaff):
         self.mark_interface_busy(session, "pending_choice_input")
 
     @staticmethod
-    def find_staff(inv, staff):
-        return next((slot for slot, item in enumerate(inv) if item is staff), None)
-
-    @staticmethod
     def refund_space_message(session):
         mes(session, "You don't have enough inventory space for the runes gained from uncharging your warped sceptre.")
 
@@ -173,7 +169,7 @@ class WarpedSceptre(PoweredStaff):
 
     def item_statement(self, session, item, text):
         item_statement(session, item[0], text, lambda: self.close_charging_interface(session), announce=False)
-        self.mark_interface_busy(session, "pending_item_statement")
+        self.mark_interface_busy(session, "pending_chat_continue")
 
     @staticmethod
     def mark_interface_busy(session, pending_attr):

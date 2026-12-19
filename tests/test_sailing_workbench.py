@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from api.cache.cache_store import CacheStore
 from api.player_output import dialogs, ui_api
+from api.player_output.interfaces import InterfaceState
 from api.config import refs
 from api.sailing.workbench_definitions import load_workbench_definitions
 from api.stats.stats import STAT_CONSTRUCTION
@@ -37,7 +38,7 @@ class WorkbenchTests(TestCase):
         self.plugin = wb.SailingWorkbenchPlugin()
         self.plugin.startup(self.bus, self.server)
         self.session = SimpleNamespace(
-            username="fixture", invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
+            username="fixture", ui=InterfaceState(self.bus), invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
             varps=Mock(), cur_x=100, cur_z=200, combat=Mock(),
         )
         self.inv = get_inv(self.session, INV_INVENTORY)
@@ -50,7 +51,6 @@ class WorkbenchTests(TestCase):
         self.enterContext(patch.object(wb, "mesbox"))
         self.enterContext(patch.object(ui_api, "_send_now"))
         self.enterContext(patch.object(dialogs, "_flush_varps"))
-        self.enterContext(patch.object(ui_api, "if_set_events"))
         self.scripts = self.enterContext(patch.object(ui_api, "run_client_script"))
         self.enterContext(patch("api.player_output.output._play_player_anim"))
         self.enterContext(patch("api.player_output.output._synth_sound"))

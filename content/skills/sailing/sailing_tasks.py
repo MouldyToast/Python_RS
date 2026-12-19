@@ -859,7 +859,7 @@ def _roll_bag(catalog, item_id):
 
 
 def _open_reward_bag(session, slot, obj_id, *, server, **_):
-    from api.player_output.ui_api import mes
+    from api.player_output.ui_api import has_chat_dialog, mes
     from engine.game.inv import get_inv
 
     backpack = get_inv(session, INV_INVENTORY)
@@ -868,8 +868,7 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
             or getattr(session, "open_modal_ifaces", ())
             or session.varps.get_varbit(VB_BUSY)
             or getattr(session, "_port_master_action", None) is not None
-            or any(getattr(session, attr, None) is not None for attr in
-                   ("pending_head_dialogue", "pending_choice_input", "pending_item_statement", "pending_mesbox_callback"))):
+            or has_chat_dialog(session)):
         return
     entry = backpack[slot]
     if entry is None or entry[0] != obj_id or entry[1] <= 0:

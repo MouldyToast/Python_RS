@@ -1,6 +1,7 @@
 """Revision-243 inventory scripts, cache icons, and widget action payloads."""
 
 from base64 import b64encode
+from collections import deque
 import logging
 import os
 from types import SimpleNamespace
@@ -11,13 +12,18 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
+from api.player_output import dialogs
 from api.player_output.interfaces import IfEvent, InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
+from engine.game.item import item_stack
 from engine.game.player_queue import delay
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders
+from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
-from net.protocol import encode_inv_full, encode_varp
+from net.protocol import encode_game_click, encode_inv_full, encode_varp
 from net.script_codecs import run_client_script
 from net import interface_codecs, interface_output
 from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
@@ -26,11 +32,123 @@ from engine.process.player_input_process import PlayerInputProcess
 from net.interaction_codecs_r243 import decode_oploct_v3
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ClientProt
+from net.protocol_defs_r243 import ClientProt, ServerProt
 
 
 def packet(kind, payload):
     return {"type": kind, "bytes": b64encode(payload).decode("ascii")}
+
+
+class DestroyConfirmationTests(TestCase):
+    def setUp(self):
+        bus = EventBus()
+        server = SimpleNamespace(bus=bus, packet_registry=PacketHandlerRegistry())
+        equipment = Mock()
+        equipment.iops.return_value = {5: "Destroy"}
+        equipment.wearpos.return_value = (None, None, None)
+        ctx = SimpleNamespace(server=server, equipment=equipment)
+        server.combat_system = SimpleNamespace(inv_comp=(149, 0), equip_ctx=ctx)
+        HeldOpScript().startup(bus, server)
+        dialogs.register_dialog_packets(server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), bus, None, Mock(),
+                                         packet_registry=server.packet_registry)
+        self.player = SimpleNamespace(
+            username="test", invs={}, hp=10, combat=CombatState(), ui=InterfaceState(bus),
+            packet_writer=Mock(), writer=Mock(), player_info_state=PlayerInfoState(1),
+            varps=Mock(flush_changed=lambda: ()), logged_in=True, incoming_packets=deque(),
+            cur_x=3200, cur_z=3200, cur_level=0, running=False, interaction=None,
+        )
+        self.inv = _get_inv(self.player)
+        self.inv[0] = (995, 10)
+        self.open = client_encoders.if_buttonx(149 << 16, 7, 0, 995)
+        self.yes = client_encoders.resume_pause_button(584 << 16, 1)
+
+    def send(self, *packets):
+        for prot, payload in packets:
+            self.player.incoming_packets.append((prot[0], payload))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def test_replaced_chat_and_stack_survive_stale_yes(self):
+        for replace in (True, False):
+            with self.subTest(replace_stack=replace):
+                self.inv[0] = (995, 10)
+                self.send(self.open)
+                callback = Mock()
+                dialogs.mesbox(self.player, "Replacement", callback)
+                if replace:
+                    self.inv[0] = (995, 20)
+                item = self.inv[0]
+                self.send(self.yes, client_encoders.resume_pause_button(229 << 16 | 4, -1))
+                self.assertIs(self.inv[0], item)
+                callback.assert_called_once_with()
+
+    def test_changed_item_is_never_destroyed(self):
+        for replacement in ((995, 20), item_stack(995, 10, {"charges": 3}), (385, 1)):
+            with self.subTest(replacement=replacement):
+                self.inv[0] = (995, 10)
+                self.send(self.open)
+                self.inv[0] = replacement
+                self.send(self.yes)
+                self.assertIs(self.inv[0], replacement)
+
+    def test_only_granted_live_answer_can_consume_the_prompt(self):
+        self.send(self.open)
+        ui = self.player.ui
+        self.assertTrue(ui.has_event(584, 0, 1, IfEvent.PauseButton))
+        self.send(client_encoders.resume_pause_button(584 << 16 | 1, 1),
+                  client_encoders.resume_pause_button(584 << 16, 2),
+                  client_encoders.resume_pause_button(584 << 16, -1))
+        delay(self.player, 1)
+        self.send(self.yes)
+        delay(self.player, 0)
+        ui.clear_events(584)
+        self.send(self.yes)
+        self.assertTrue(ui.contains_modal(584))
+        self.assertEqual(self.inv[0], (995, 10))
+        ui.set_events(584, 0, 0, 1, IfEvent.PauseButton)
+        self.send(self.yes, self.yes)
+        self.assertIsNone(self.inv[0])
+        self.assertFalse(ui.contains_modal(584))
+        self.assertNotIn(584, ui.events)
+        output = [call.args[0] for call in self.player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(output.count(ServerProt.UPDATE_INV_FULL), 1)
+        self.assertEqual(output.count(ServerProt.IF_CLOSESUB), 1)
+        self.assertLess(output.index(ServerProt.IF_CLOSESUB), output.index(ServerProt.UPDATE_INV_FULL))
+
+    def test_no_close_walk_and_logout_cancel(self):
+        for packet in (client_encoders.resume_pause_button(584 << 16, 0), client_encoders.close_modal(),
+                       encode_game_click(MoveGameClick(3201, 3200, 0))):
+            with self.subTest(packet=packet[0]):
+                self.send(self.open, packet, self.yes)
+                self.assertEqual(self.inv[0], (995, 10))
+                self.assertNotIn(584, self.player.ui.events)
+        self.send(self.open)
+        PlayerLogoutProcess({}, Mock()).queue_logout(self.player)
+        dialogs.handle_resume_pausebutton(self.player, (584, 0, 1), {})
+        self.assertEqual(self.inv[0], (995, 10))
+        self.assertFalse(self.player.ui.modals)
+
+    def test_ordinary_destroy_requires_the_original_slot_and_metadata(self):
+        self.inv[0] = item_stack(995, 10, {"charges": 1})
+        self.send(self.open)
+        self.inv[0].meta["charges"] = 2
+        self.send(self.yes)
+        self.assertEqual(self.inv[0].meta["charges"], 2)
+        self.send(self.open)
+        self.inv[1], self.inv[0] = self.inv[0], None
+        self.inv[0] = item_stack(995, 10, {"charges": 2})
+        self.send(self.yes)
+        self.assertIsNotNone(self.inv[0])
+        self.assertIsNotNone(self.inv[1])
+
+    def test_message_requires_its_granted_continue_button(self):
+        callback = Mock()
+        dialogs.mesbox(self.player, "Continue", callback)
+        self.send(client_encoders.resume_pause_button(229 << 16, 1))
+        callback.assert_not_called()
+        self.send(client_encoders.resume_pause_button(229 << 16 | 4, -1))
+        callback.assert_called_once_with()
 
 
 class InventoryInputTests(TestCase):
@@ -190,6 +308,70 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
 
 @skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class InventoryTests(TestCase):
+    def test_destroy_prompt_cache_buttons_and_keyboard(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+        from net.browser_server import _UI_PACKET_TYPES
+        from net.browser_widget_actions import BrowserWidgetActions
+
+        player = SimpleNamespace(ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+                                 varps=Mock(flush_changed=lambda: ()))
+        dialogs.confirm_destroy(player, (995, 10), "Destroy coins?", "Test warning", Mock())
+        ui = BrowserWidgetActions()
+        packets = []
+        for call in player.packet_writer.send_raw.call_args_list:
+            prot, payload = call.args
+            kind = _UI_PACKET_TYPES[prot[0]]
+            ui.record(kind, payload)
+            packets.append(packet(kind, payload))
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("PYTHON_RS_CHROMIUM"))
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                result = page.evaluate("""async packets => {
+                    const { OsrsClient } = await import("/game/OsrsClient.js");
+                    const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
+                    const { sendResumePauseButton } = await import("/network/serverConnection/outgoing/widgets.js");
+                    const { InputManager } = await import("/game/InputManager.js");
+                    const { processWidgetKeyboardInput } = await import("/game/widgets/input/widgetKeyboardInput.js");
+                    const client = new OsrsClient();
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 96, groupId:162, mode:1});
+                    const sent = [];
+                    const socket = {readyState:WebSocket.OPEN, send:msg => sent.push(JSON.parse(msg))};
+                    client.sendResumePauseButton = (...args) => sendResumePauseButton(socket, ...args);
+                    const router = new WidgetActionRouter(client, () => socket);
+                    const input = new InputManager(document.createElement("canvas"));
+                    for (const action of [1, 3, "y", "n"]) {
+                        for (const p of packets) await client.applyServerPacket(p, performance.now(), 1);
+                        client.stopClientTickLoop();
+                        const item = manager.getWidgetByUid((584 << 16) | 5);
+                        if (item.itemId !== 995 || item.itemQuantity !== 10) throw Error("Wrong confirmation item");
+                        if (typeof action === "number") {
+                            await router.handleWidgetAction(manager.getWidgetByUid((584 << 16) | action), 1);
+                        } else {
+                            await processWidgetKeyboardInput(client, input.keyDown(new KeyboardEvent("keydown",
+                                {key:action, keyCode:action.toUpperCase().charCodeAt(0), cancelable:true})));
+                        }
+                        await client.handleWidgetPayload({action:"close_sub", targetUid:(162 << 16) | 568});
+                    }
+                    return sent;
+                }""", packets)
+            finally:
+                browser.close()
+        uid = 584 << 16
+        self.assertEqual(result, [dict(type="resume_pause_button", uid=uid, slot=i) for i in (1, 0, 1, 0)])
+        for reply in result:
+            self.assertTrue(ui.allows_resume(reply["uid"], reply["slot"]))
+        self.assertFalse(ui.allows_resume(uid, 2))
+        ui.record("if_open_sub", interface_codecs.open_sub(229, 162, 568, 0))
+        self.assertFalse(ui.allows_resume(uid, 1))
+
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server

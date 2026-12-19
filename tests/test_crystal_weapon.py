@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from content.items.bow_of_faerdhinen import BOW
 from content.items.crystal_shards import CRYSTAL_SHARD
+from engine.game.inv import _get_inv
 from engine.game.item import item_meta, item_stack
 
 
@@ -24,18 +25,18 @@ class CrystalWeaponTests(TestCase):
                 session, "Your bow of Faerdhinen has 500 charges remaining, and 1% progress towards corruption.")
 
     def test_shard_prompt_rechecks_identity_and_caps_charges(self):
-        session = object()
+        session = SimpleNamespace(invs={})
+        inv = _get_inv(session)
         bow = BOW.with_charges(item_stack(BOW.charged, 1, {"tag": True}), 19_950, 24)
-        inv = [bow, (CRYSTAL_SHARD, 2), None]
+        inv[:2] = [bow, (CRYSTAL_SHARD, 2)]
         with (
-            patch("content.items.crystal_weapon._get_inv", return_value=inv),
-            patch("content.items.crystal_shards._get_inv", return_value=inv),
             patch("content.items.crystal_shards.count_dialog") as prompt,
             patch("content.items.crystal_weapon.inv_send"),
         ):
             BOW.add_shards(session, first_slot=0)
             _, text, submit = prompt.call_args.args
             self.assertEqual(text, "How many shards do you wish to add? (0 - 1)")
+            inv[0] = None
             inv[0] = BOW.with_charges(bow, 19_950, 24)
             submit(2)
             self.assertEqual(inv[1], (CRYSTAL_SHARD, 2))
@@ -48,11 +49,10 @@ class CrystalWeaponTests(TestCase):
             })
 
     def test_one_shard_reactivates_inactive_bow(self):
-        session = object()
-        inv = [BOW.with_charges((BOW.inactive, 1), 0, 2000), (CRYSTAL_SHARD, 1)]
+        session = SimpleNamespace(invs={})
+        inv = _get_inv(session)
+        inv[:2] = [BOW.with_charges((BOW.inactive, 1), 0, 2000), (CRYSTAL_SHARD, 1)]
         with (
-            patch("content.items.crystal_weapon._get_inv", return_value=inv),
-            patch("content.items.crystal_shards._get_inv", return_value=inv),
             patch("content.items.crystal_shards.count_dialog") as prompt,
             patch("content.items.crystal_weapon.inv_send"),
         ):

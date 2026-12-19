@@ -18,7 +18,7 @@ __all__ = [
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal",
     "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
-    "if_close", "if_close_modals", "clear_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction", "stop_action",
+    "if_close", "if_close_modals", "clear_chat_dialog", "has_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction", "stop_action",
     "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
@@ -129,7 +129,9 @@ def _runclientscript(session, script_id, *args):
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
-        clear_chat_dialog(session)
+        _clear_chat_input(session)
+        if getattr(session, "ui", None) is not None:
+            session.ui.open_modal(sub_if, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     if send is None:
         send = partial(_send_now, session)
@@ -176,7 +178,7 @@ def _close_sub(session, dest_if, dest_child, ctx):
                 session.pending_count_input = None
             session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
     if target == components.chatbox_chatmodal:
-        clear_chat_dialog(session)
+        _clear_chat_input(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     ui = getattr(session, "ui", None)
     group = ui.close_at_target(pack_combined(dest_if, dest_child)) if ui is not None else None
@@ -412,11 +414,9 @@ def if_set_events(session, comp, start, end, mask, *, send=None):
 
 
 _CHAT_DIALOG_ATTRS = (
+    "pending_chat_continue",
     "pending_skill_menu",
     "pending_choice_input",
-    "pending_head_dialogue",
-    "pending_mesbox_callback",
-    "pending_item_statement",
     "pending_string_input",
     "pending_name_input",
     "pending_count_input",
@@ -424,6 +424,13 @@ _CHAT_DIALOG_ATTRS = (
 
 
 def clear_chat_dialog(session):
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        ui.close_at_target(pack_combined(*components.chatbox_chatmodal))
+    _clear_chat_input(session)
+
+
+def _clear_chat_input(session):
     prompt = getattr(session, "pending_count_input", None)
     if isinstance(prompt, CountDialog) and prompt.target is not None:
         if_close_sub(session, prompt.target)
@@ -432,17 +439,14 @@ def clear_chat_dialog(session):
             setattr(session, attr, None)
 
 
-_PENDING_DIALOG_ATTRS = (
-    # combat equipment (destroy dialog)
-    "pending_destroy",
-    # alchemy cast-in-progress
-    "alchemy_pending",
-)
+def has_chat_dialog(session):
+    return any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS)
 
 
 def has_modal(session):
     return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
-            or any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS + _PENDING_DIALOG_ATTRS))
+            or getattr(session, "alchemy_pending", None) is not None
+            or has_chat_dialog(session))
 
 
 def if_close_modals(session, bus=None):
@@ -461,9 +465,8 @@ def if_close(session, bus=None, *, from_overlay=False):
             return
     else:
         cancel_others(session)
-    for attr in _PENDING_DIALOG_ATTRS:
-        if getattr(session, attr, None) is not None:
-            setattr(session, attr, None)
+    if getattr(session, "alchemy_pending", None) is not None:
+        session.alchemy_pending = None
     if_close_modals(session, bus)
 
 

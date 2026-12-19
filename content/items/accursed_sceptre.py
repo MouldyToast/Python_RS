@@ -6,7 +6,7 @@ from random import randint
 from api.config import refs
 from api.areas.wilderness import is_in_location
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.inv_plugin.combat_equipment_ops import _confirm_destroy, after_equipment_change
+from api.inv_plugin.combat_equipment_ops import after_equipment_change, confirm_item_action
 from api.player_output.dialogs import item_statement
 from api.player_output.output import _flush_varps, _send, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
@@ -191,7 +191,7 @@ class AccursedSceptre(PoweredStaff):
         _flush_varps(session)
 
     def add_ether(self, session, inv, item, amount):
-        slot = next((index for index, held in enumerate(inv) if held is item), None)
+        slot = inv.slot_of(item)
         if slot is None:
             return
         activated = item[0] in UNCHARGED_BY_CHARGED
@@ -212,15 +212,11 @@ class AccursedSceptre(PoweredStaff):
             mes(session, f"You add {further}{added:,} revenant ether to your weapon, "
                          f"giving it a total of {current + added:,} charges.")
 
-    def ask_first(self, session, slot, item, title, note, confirm):
-        _confirm_destroy(self.server.combat_system.equip_ctx, session, slot, *item,
-                         title=title, note=note, confirm=confirm)
-
     def uncharge(self, session, slot, **_):
         item = _get_inv(session)[slot]
-        self.ask_first(session, slot, item, "Are you sure you want to uncharge it?",
-                       "If you uncharge this weapon, all the revenant ether will be returned to your inventory.",
-                       self.uncharge_now)
+        confirm_item_action(session, item, "Are you sure you want to uncharge it?",
+                            "If you uncharge this weapon, all the revenant ether will be returned to your inventory.",
+                            self.uncharge_now)
 
     def uncharge_now(self, session, inv, slot, item):
         paid = (item_meta(item) or {}).get(DEPOSIT_META) is True
@@ -236,25 +232,22 @@ class AccursedSceptre(PoweredStaff):
         _synth_sound(session, 2381)
 
     def dismantle(self, session, slot, **_):
-        inv = _get_inv(session)
-        item = inv[slot]
+        item = _get_inv(session)[slot]
         if restricted(item):
             mes(session, PRESET_TEXT)
             return
         title = "Are you sure you want to dismantle this weapon?"
         if item[0] in ACCURSED_FORMS:
-            self.ask_first(session, slot, item, title, "You will receive its components back.", self.split_now)
+            confirm_item_action(session, item, title, "You will receive its components back.", self.split_now)
             return
         if (item_meta(item) or {}).get(UNPAID_META) is True:
             mes(session, "Your sceptre was never activated with ether, so it cannot be dismantled.")
             return
 
         def confirm():
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-            if owned_slot is not None:
-                self.ask_first(session, owned_slot, item, title,
-                               "Your weapon will be broken down for <col=ef1020>7500 Revenant ether</col>.",
-                               self.dismantle_thammarons_now)
+            confirm_item_action(session, item, title,
+                                "Your weapon will be broken down for <col=ef1020>7500 Revenant ether</col>.",
+                                self.dismantle_thammarons_now)
 
         suffix = "au" if item[0] == THAMMARONS_AU else "u"
         item_statement(session, item[0], f"Thammaron's sceptre ({suffix}) will be dismantled for "

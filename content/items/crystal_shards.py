@@ -15,7 +15,7 @@ def shard_room(charges):
 def prompt_shards(session, item, charges_of, apply):
     def submit(wanted):
         inv = _get_inv(session)
-        slot = next((slot for slot, entry in enumerate(inv) if entry is item), None)
+        slot = inv.slot_of(item)
         count = min(wanted, shard_room(charges_of(item)), inv_count(inv, CRYSTAL_SHARD))
         if slot is None or count < 1:
             return

@@ -8,6 +8,7 @@ from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
 from engine.game.player_queue import is_delayed
 from net import interface_output
+from net.interface_codecs import pack_combined
 from net.protocol import register_interface_handler
 
 logger = logging.getLogger("rsprox.dialogs")
@@ -15,6 +16,8 @@ logger = logging.getLogger("rsprox.dialogs")
 CHATMENU_INTERFACE = interfaces.chatmenu
 CHATMENU_OPTIONS = components.chatmenu_options
 CHAT_MODAL = components.chatbox_chatmodal
+CONFIRM_DESTROY = (584, 0)
+CS2_CONFIRM_DESTROY_INIT = 814
 CS2_CHATBOX_RESET_BACKGROUND = 2379
 CS2_CHATBOX_MULTI_INIT = 58
 CS2_MESLAYER_MODE9 = 110
@@ -95,7 +98,7 @@ def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
     run_client_script(session, client_scripts.skillmulti_setup, mode, labels,
                       max_quantity, *item_ids, max_quantity)
     for button in SKILLMULTI_ITEMS[:len(options)]:
-        if_set_events(session, button, start=0, end=max_quantity, mask=EV_PAUSEBUTTON)
+        if_set_events(session, button, start=0, end=28, mask=EV_PAUSEBUTTON)
     session.pending_skill_menu = _SkillMenu(options, max_quantity, on_select)
 
 
@@ -108,21 +111,58 @@ def _skill_menu_continue(session, child, sub):
     slot = SKILLMULTI_ITEM_INDEX.get(child)
     if slot is None or slot >= len(menu.options) or not 0 <= sub <= 28:
         return
+    if not _chat_enabled(session, SKILLMULTI_ITEMS[slot], sub):
+        return
     _close_sub(session, *CHAT_MODAL, "skillmulti")
     if not is_delayed(session):
         quantity = min(menu.max_quantity, max(1, sub))
         menu.on_select(session, menu.options[slot].recipe, quantity)
 
 
-def choice_dialog(session, title, options, callback):
-    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
+def _open_chat_menu(session, interface, *, unclamp):
+    from api.player_output.ui_api import SUB_MODAL, _open_sub, run_client_script
 
-    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, unclamp)
     _flush_varps(session)
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
     _show_chatmodal(session)
-    _open_sub(session, CHATMENU_INTERFACE, *CHAT_MODAL, SUB_MODAL, "chatmenu")
+    _open_sub(session, interface, *CHAT_MODAL, SUB_MODAL, "chatmodal")
     run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
+
+
+def confirm_destroy(session, item, title, note, on_confirm):
+    from api.player_output.ui_api import if_set_events, run_client_script
+
+    _open_chat_menu(session, CONFIRM_DESTROY[0], unclamp=0)
+    run_client_script(session, CS2_CONFIRM_DESTROY_INIT, *item, title, note)
+    if_set_events(session, CONFIRM_DESTROY, 0, 1, EV_PAUSEBUTTON)
+    session.pending_chat_continue = (on_confirm,)
+
+
+def _chat_enabled(session, component, sub):
+    return (getattr(session, "logged_in", True)
+            and session.ui.modals.get(pack_combined(*CHAT_MODAL)) == component[0]
+            and session.ui.has_event(*component, sub, EV_PAUSEBUTTON))
+
+
+def _continue_chat(component, session, child, sub):
+    from api.player_output.ui_api import if_close_sub
+
+    pending = getattr(session, "pending_chat_continue", None)
+    if pending is None or child != component[1] or not _chat_enabled(session, component, sub):
+        return
+    if component == CONFIRM_DESTROY and (sub not in (0, 1) or is_delayed(session)):
+        return
+    if_close_sub(session, CHAT_MODAL)
+    (callback,) = pending
+    if callback is not None and (component != CONFIRM_DESTROY or sub == 1):
+        callback()
+
+
+def choice_dialog(session, title, options, callback):
+    from api.player_output.ui_api import if_set_events, run_client_script
+
+    _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
     if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
     session.pending_choice_input = (callback, len(options))
@@ -135,7 +175,7 @@ def _chatmenu_continue(session, child, sub):
     if pending is None or child != CHATMENU_OPTIONS[1]:
         return
     callback, count = pending
-    if not 1 <= sub <= count:
+    if not 1 <= sub <= count or not _chat_enabled(session, CHATMENU_OPTIONS, sub):
         return
     _close_sub(session, *CHAT_MODAL, "chatmenu")
     if not is_delayed(session):
@@ -174,22 +214,7 @@ def _head_dialogue(session, iface, head, name_component, text_component, continu
                       1, 1, 16, (text_component[0] << 16) | text_component[1])
     if_set_events(session, continue_component, -1, -1, EV_PAUSEBUTTON)
     if_set_text(session, continue_component, "Click here to continue")
-    session.pending_head_dialogue = (continue_component, callback)
-
-
-def _head_dialogue_continue(session, iface, child):
-    from api.player_output.ui_api import _close_sub
-
-    pending = getattr(session, "pending_head_dialogue", None)
-    if pending is None or pending[0] != (iface, child):
-        return
-    _close_sub(session, *CHAT_MODAL, "head_dialogue")
-    _, callback = pending
-    if callback is not None:
-        try:
-            callback()
-        except Exception:
-            logger.exception("[%s] head dialogue callback failed", session.username)
+    session.pending_chat_continue = (callback,)
 
 
 MESSAGEBOX_INTERFACE = 229
@@ -213,21 +238,7 @@ def mesbox(session, text, callback):
                   start=-1, end=-1, mask=EV_PAUSEBUTTON)
     if_set_text(session, MESSAGEBOX_CONTINUE, "Click here to continue")
     run_client_script(session, 1508, "0")
-    session.pending_mesbox_callback = (callback,)
-
-
-def _mesbox_continue(session, child, sub):
-    from api.player_output.ui_api import _close_sub
-    pending = getattr(session, "pending_mesbox_callback", None)
-    if pending is None:
-        return
-    (cb,) = pending
-    _close_sub(session, *CHAT_MODAL, "messagebox")
-    if cb is not None:
-        try:
-            cb()
-        except Exception:
-            logger.exception(f"[{session.username}] mesbox callback failed")
+    session.pending_chat_continue = (callback,)
 
 
 OBJECTBOX_INTERFACE = 193
@@ -252,7 +263,7 @@ def item_statement(session, item_id, text, callback=None, *, announce=True):
     if_set_events(session, OBJECTBOX_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
     _send(session, *interface_output.set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
     if_set_text(session, OBJECTBOX_TEXT, text)
-    session.pending_item_statement = (callback,)
+    session.pending_chat_continue = (callback,)
 
 
 def double_item_statement(session, first, second, text, callback=None):
@@ -269,30 +280,7 @@ def double_item_statement(session, first, second, text, callback=None):
     _send(session, *interface_output.set_object(11, 1, first, ITEM_STATEMENT_ZOOM), "objectbox first")
     _send(session, *interface_output.set_object(11, 3, second, ITEM_STATEMENT_ZOOM), "objectbox second")
     if_set_text(session, (11, 2), text)
-    session.pending_item_statement = (callback, 11)
-
-
-def _double_item_statement_continue(session, child, sub):
-    from api.player_output.ui_api import _close_sub
-
-    pending = getattr(session, "pending_item_statement", None)
-    if child != 4 or pending is None or len(pending) != 2 or pending[1] != 11:
-        return
-    _close_sub(session, *CHAT_MODAL, "objectbox_double")
-    if pending[0] is not None:
-        pending[0]()
-
-
-def _item_statement_continue(session, child, sub):
-    from api.player_output.ui_api import _close_sub
-
-    pending = getattr(session, "pending_item_statement", None)
-    if child != OBJECTBOX_UNIVERSE[1] or pending is None or len(pending) != 1:
-        return
-    _close_sub(session, *CHAT_MODAL, "objectbox")
-    (callback,) = pending
-    if callback is not None:
-        callback()
+    session.pending_chat_continue = (callback,)
 
 
 def string_dialog(session, title, callback):
@@ -308,11 +296,12 @@ def string_dialog(session, title, callback):
 PAUSEBUTTON_HANDLERS = {
     interfaces.skillmulti: _skill_menu_continue,
     CHATMENU_INTERFACE: _chatmenu_continue,
-    MESSAGEBOX_INTERFACE: _mesbox_continue,
-    OBJECTBOX_INTERFACE: _item_statement_continue,
-    11: _double_item_statement_continue,
-    interfaces.chat_left: lambda session, child, sub: _head_dialogue_continue(session, interfaces.chat_left, child),
-    interfaces.chat_right: lambda session, child, sub: _head_dialogue_continue(session, interfaces.chat_right, child),
+    MESSAGEBOX_INTERFACE: partial(_continue_chat, MESSAGEBOX_CONTINUE),
+    OBJECTBOX_INTERFACE: partial(_continue_chat, OBJECTBOX_UNIVERSE),
+    11: partial(_continue_chat, (11, 4)),
+    interfaces.chat_left: partial(_continue_chat, components.chat_left_continue),
+    interfaces.chat_right: partial(_continue_chat, components.chat_right_continue),
+    CONFIRM_DESTROY[0]: partial(_continue_chat, CONFIRM_DESTROY),
 }
 
 

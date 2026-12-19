@@ -5,6 +5,8 @@ from api.combat.attack_manager import SpellAttackManager
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
+from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.combat.spec_attacks import try_spec_attack
 from content.items import accursed_sceptre as sceptre
@@ -139,14 +141,41 @@ class AccursedSceptreTests(WeaponTestCase):
             manager.attempt_cast(player, attack, self.target, 101)
             self.assertFalse(sceptre.passive_staff(player, self.target))
 
+    def test_dismantle_requires_original_sceptre_at_both_prompts(self):
+        player = self.player
+        player.ui = InterfaceState(self.bus)
+        player.writer = player.packet_writer = Mock()
+        inv = _get_inv(player)
+        with patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER}):
+            for replace in ("statement", "confirmation", None):
+                with self.subTest(replace=replace):
+                    inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 1})
+                    self.bus.publish("held_op3", sceptre.THAMMARONS_U, session=player, slot=0)
+                    self.assertTrue(player.ui.contains_modal(193))
+                    if replace == "statement":
+                        inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
+                    dialogs.handle_resume_pausebutton(player, (193, 0, 0), {})
+                    self.assertEqual(player.ui.contains_modal(584), replace != "statement")
+                    if replace == "confirmation":
+                        inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
+                    for _ in range(2):
+                        dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+                    if replace:
+                        self.assertEqual(item_meta(inv[0]), {"serial": 2})
+                    else:
+                        self.assertEqual(inv[0], (sceptre.ETHER, sceptre.DISMANTLE_ETHER))
+                    self.assertIsNone(inv[1])
+
     def test_activation_with_zero_charges_then_swap_and_refund_only_paid_deposit(self):
         player = self.player
+        player.ui = InterfaceState(self.bus)
+        player.writer = player.packet_writer = Mock()
         inv = _get_inv(player)
         inv[:2] = [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)]
         key = EventBus.compose_key(sceptre.ACCURSED_U, sceptre.ETHER)
         module = "content.items.accursed_sceptre."
         with (patch(module + "inv_send"), patch(module + "mes"),
-              patch(module + "count_dialog") as prompt, patch(module + "_confirm_destroy") as confirm,
+              patch(module + "count_dialog") as prompt,
               patch(module + "_synth_sound"),
               patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER})):
             def open_prompt(session, title, callback):
@@ -162,12 +191,12 @@ class AccursedSceptreTests(WeaponTestCase):
             self.assertEqual(item_meta(inv[0]), {sceptre.DEPOSIT_META: True})
             self.bus.publish("held_op4", sceptre.ACCURSED, session=player, slot=0)
             self.bus.publish("held_op5", sceptre.ACCURSED_A, session=player, slot=0)
-            refund = confirm.call_args.kwargs["confirm"]
-            refund(player, inv, 0, inv[0])
-            self.assertEqual(inv[0], (sceptre.ACCURSED_AU, 1))
-            self.assertEqual(inv[1], (sceptre.ETHER, 1000))
-            inv[0] = (sceptre.THAMMARONS, 1)
-            self.bus.publish("held_op5", sceptre.THAMMARONS, session=player, slot=0)
-            confirm.call_args.kwargs["confirm"](player, inv, 0, inv[0])
-            self.assertEqual(item_meta(inv[0]), {sceptre.UNPAID_META: True})
-            self.assertEqual(inv[1], (sceptre.ETHER, 1000))
+            inv[2], inv[0] = inv[0], None
+            dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+            self.assertEqual(inv[2], (sceptre.ACCURSED_AU, 1))
+            self.assertEqual(inv[0], (sceptre.ETHER, 1000))
+            inv[1] = (sceptre.THAMMARONS, 1)
+            self.bus.publish("held_op5", sceptre.THAMMARONS, session=player, slot=1)
+            dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+            self.assertEqual(item_meta(inv[1]), {sceptre.UNPAID_META: True})
+            self.assertEqual(inv[0], (sceptre.ETHER, 1000))

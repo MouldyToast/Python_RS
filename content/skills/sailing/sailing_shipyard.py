@@ -6,7 +6,7 @@ from api.script.script_dsl import (
     on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_if_script_trigger, on_player_logout,
 )
 from api.player_output.ui_api import (
-    run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
+    has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
     if_open_main_side_pair, if_open_overlay, if_set_events, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
@@ -638,8 +638,7 @@ def _read_schematic(session, slot, *, schematic, **_):
     from api.player_output.output import _synth_sound
 
     if (session.varps.get_varbit(VB_BUSY) or getattr(session, "open_modal_ifaces", ())
-            or any(getattr(session, attr, None) is not None for attr in
-                   ("pending_head_dialogue", "pending_item_statement", "pending_choice_input", "pending_mesbox_callback"))):
+            or has_chat_dialog(session)):
         return
     backpack = get_inv(session, INV_INVENTORY)
     result = learn_from_item(backpack, slot, schematic.item_id, schematic.learned_varbit,

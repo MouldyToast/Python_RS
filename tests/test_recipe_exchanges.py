@@ -689,6 +689,15 @@ class RecipeTests(BankTestCase):
         self.backpack[2:4] = [(1987, 1), (1937, 1)]
         self.use(1987, 1937)
 
+    def test_revoked_wine_choice_cannot_start_production(self):
+        self.wine_menu()
+        self.player.ui.clear_events(270)
+        self.reply(1)
+        self.ticks(2)
+        self.assertTrue(self.player.ui.contains_modal(270))
+        self.assertEqual(inv_count(self.backpack, 1987), 2)
+        self.assertEqual(inv_count(self.backpack, 1995), 0)
+
     def test_closed_wine_menu_cannot_restart_production(self):
         self.wine_menu()
         before = self.backpack[:]

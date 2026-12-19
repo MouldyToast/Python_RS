@@ -1,9 +1,11 @@
 from api.config.refs import components, interfaces
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
+from api.player_output.dialogs import CONFIRM_DESTROY, PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
 
+
+CHAT_REPLIES = (components.chatmenu_options, CONFIRM_DESTROY)
 
 SAILING_INTERFACES = frozenset(
     value for name, value in vars(interfaces).items()
@@ -59,7 +61,7 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in ACTION_INTERFACES or (group, child) == components.chatmenu_options:
+            if group in ACTION_INTERFACES or (group, child) in CHAT_REPLIES:
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
@@ -151,7 +153,7 @@ class BrowserWidgetActions(InterfaceState):
         group, child = unpack_combined(uid)
         if not self.has_event(group, child, slot, IfEvent.PauseButton):
             return False
-        if (group, child) == components.chatmenu_options:
+        if (group, child) in CHAT_REPLIES:
             return self.modals.get(pack_combined(*components.chatbox_chatmodal)) == group
         return group in SAILING_INTERFACES and self.is_open(group) and group in PAUSEBUTTON_HANDLERS
 

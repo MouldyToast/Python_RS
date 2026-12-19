@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with chat confirmation ownership.**
+**Improve the shared gameplay API and engine first. Start with count prompt cancellation and busy state.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,31 +23,35 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Chat confirmation ownership
+## Active batch · Count prompt cancellation and busy state
 
-**First change** · Add a PlayerInputProcess regression in
-[the inventory tests](tests/test_web_inventory.py). Open _confirm_destroy
-for 10 coins in slot 0, replace the prompt with mesbox, put a new stack of
-20 coins in slot 0 and send RESUME_PAUSEBUTTON 584:0 sub 1. This removes
-the new stack and clears the replacement callback. Both must survive.
-Repeat the replacement cases independently, including a same-ID item
-with different metadata.
+**First change** · Extend [the sceptre tests](tests/test_accursed_sceptre.py)
+using the real count_dialog. Use 1,000 revenant ether on an uncharged
+Accursed sceptre, replace the quantity prompt with mesbox and send a late
+RESUME_P_COUNTDIALOG. Replacement clears pending_count_input but leaves
+accursed_sceptre_prompt and busy varbit 12393 set. The new message must
+survive, the player must be free and the items must stay unchanged.
 
-1. Trace [combat_equipment_ops.py](api/inv_plugin/combat_equipment_ops.py)
-   and [Accursed sceptre](content/items/accursed_sceptre.py) through
-   ask_first, inventory changes and cancellation. Compare OpenRune
-   ProtectedAccess.confirmDestroy, ifConfirmDestroy and ResumePauseButtonHandler
-   with cache 2796 CS2 814. Verify the static parent and dynamic slots.
-2. Move shared prompt setup and checked replies into the existing chat
-   lifecycle. _confirm_destroy installs a global handler capturing ctx on
-   every open. pending_destroy survives clear_chat_dialog and if_set_events
-   sends the grant without recording it for an untracked chat mount.
-   Check how chat ownership is recorded before enforcing live grants.
-3. Cover Yes and No, malformed or revoked replies, duplicate input, delay,
-   chat replacement, walking and logout. Preserve the sceptre's identity
-   check when the original item moves. Verify ordinary destruction cannot
-   consume a replacement. Check other chat replies for the same stale
-   close behaviour after completing confirmation ownership.
+1. Compare OpenRune count input, protected access and chat close with
+   [CountDialog and clear_chat_dialog](api/player_output/ui_api.py).
+   [Accursed sceptre](content/items/accursed_sceptre.py) compares the
+   submit callback with a CountDialog object. The activation test mocks
+   count_dialog and stores the callback directly, masking this mismatch.
+2. Trace [Warped sceptre](content/items/warped_sceptre.py) through charging,
+   refund choices and item statements. It stores prompt attribute names
+   and clears session fields itself. Consolidate prompt completion and
+   cancellation in the existing API. Check where a client abort is needed
+   and avoid clearing another action's busy state.
+3. Verify submit, duplicate, replacement, walk, logout and invalidation
+   by a main modal or inventory change. Include count-to-statement
+   transitions and preserve overlay quantity prompts and bank interactions.
+   Then check name and string prompts for the same ownership problems.
+
+**Browser chat follow-up** · Thammaron's dismantle starts with objectbox
+193 before the confirmation. Check CS2 2868 and 2869, IF_SETOBJECT and
+IF_SETTEXT, the rendered Continue button and Space. BrowserWidgetActions
+does not yet relay 193:0. Check double item statements, message and
+chathead continuations and skillmulti 270 separately against cache 2796.
 
 **POH client follow-up** · Check native room and furniture selection with
 mouse and number shortcuts. BrowserWidgetActions currently restricts

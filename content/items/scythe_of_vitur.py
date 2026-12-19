@@ -346,7 +346,7 @@ class ScytheOfViturPlugin(PluginScript):
 
     def apply_sets(self, session, item, requested):
         inv = _get_inv(session)
-        slot = next((index for index, entry in enumerate(inv) if entry is item), None)
+        slot = inv.slot_of(item)
         sets = min(requested, well_sets(session), scythe_room(item))
         if slot is None or sets < 1:
             return
@@ -374,7 +374,7 @@ class ScytheOfViturPlugin(PluginScript):
     @staticmethod
     def uncharge_into_well(session, item):
         inv = _get_inv(session)
-        slot = next((index for index, entry in enumerate(inv) if entry is item), None)
+        slot = inv.slot_of(item)
         sets = charges(item) // CHARGES_PER_VIAL
         total = well_sets(session) + sets
         if slot is None or not sets or total > WELL_MAX_SETS:

@@ -143,7 +143,7 @@ class EyeOfAyak(PoweredStaff):
             return
 
         def submit(amount):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
+            owned_slot = inv.slot_of(item)
             if owned_slot is None:
                 return
             added = min(amount, room, self.affordable(inv, material))
@@ -171,7 +171,7 @@ class EyeOfAyak(PoweredStaff):
         material = self.material_of(item) or "runes"
 
         def confirm(option):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
+            owned_slot = inv.slot_of(item)
             if option != 1 or owned_slot is None:
                 return
             refunds = [(obj, count * quantity) for obj, quantity in RECIPES[material]]
@@ -189,7 +189,7 @@ class EyeOfAyak(PoweredStaff):
         item = inv[slot]
 
         def confirm(option):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
+            owned_slot = inv.slot_of(item)
             if option != 1 or owned_slot is None:
                 return
             inv[owned_slot] = None
