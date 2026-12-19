@@ -152,6 +152,10 @@ def clear_main_input(session):
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
     session.pending_count_input = None
+    cleanup = getattr(session, "main_modal_cleanup", None)
+    if cleanup is not None:
+        session.main_modal_cleanup = None
+        cleanup(session)
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
@@ -261,10 +265,11 @@ def if_open_main_side_pair(session, main_if, side_if,
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
-                       defer_background=False, *, data=None, configure=None):
+                       defer_background=False, *, data=None, configure=None, on_close=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     if_open_main(session, interface_id, data=data)
+    session.main_modal_cleanup = on_close
     if configure is None:
         return
 

@@ -15,6 +15,7 @@ from api.player_output.ui_api import (
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
+from api.sailing.boat_lifecycle import open_boat_selection
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
@@ -25,7 +26,7 @@ from api.sailing.boarding import (
     moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
 )
 from api.sailing.sailing_state import (
-    BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
+    BOAT_SLOT_COUNT, BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
     previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name, sync_boat_hp,
     boat_slot_varbit, _SLOT_OWNED, _SLOT_BOTTLE_PREV_PORT,
 )
@@ -358,9 +359,6 @@ def _disembark_guest(session, record, dock, server):
 
 
 def _board_tick0(session, info, server):
-    """Tick 0: player clicks gangplank. Resolve dock, check how many
-    boats the player owns. Single boat → fade + board immediately.
-    Multiple boats → open selection interface (934)."""
     dock = _clicked_dock(info)
     if dock is None:
         return
@@ -368,23 +366,12 @@ def _board_tick0(session, info, server):
         from api.player_output.dialogs import mesbox
         mesbox(session, "You're already on a boat.", None)
         return
-    # Count owned boats (check per-slot "owned" varbits 1–5)
-    owned_slots = []
-    for slot in range(1, 6):
-        vb = boat_slot_varbit(slot, _SLOT_OWNED)
-        if session.varps.get_varbit(vb):
-            owned_slots.append(slot)
-
+    owned_slots = [slot for slot in range(1, BOAT_SLOT_COUNT + 1) if owns_slot(session, slot)]
     if len(owned_slots) <= 1:
-        # Single boat (or none) — fast path, no selection interface
-        data_slot = owned_slots[0] if owned_slots else 1
-        _resolve_and_start_board(session, dock, data_slot, server)
+        _resolve_and_start_board(session, dock, owned_slots[0] if owned_slots else 1, server)
     else:
-        # Multiple boats — selection modal via the api (IF 934
-        # single owner); _resolve_and_start_board continues as the
-        # registered "board" purpose callback.
-        from api.sailing.boat_lifecycle import open_boat_selection
-        open_boat_selection(session, dock, server, purpose="board", on_board_friend=_ask_whose_boat)
+        open_boat_selection(session, dock, server, _resolve_and_start_board,
+                            purpose="board", on_board_friend=_ask_whose_boat)
 
     logger.info(f"[{session.username}] BOARD: gangplank at "
                 f"({info['x']},{info['z']}), dock={dock.name}, "
@@ -1188,13 +1175,6 @@ class SailingGangplankScript(PluginScript):
         on_op_loc_generic(bus, 1, "Disembark",
             lambda session, dispatcher, info, **_:
                 _disembark(session, info, self.server))
-
-        # Boat selection (IF 934) — single owner is
-        # api.sailing.boat_lifecycle; register the boarding purpose
-        # (_resolve_and_start_board already has the callback shape).
-        from api.sailing.boat_lifecycle import register_boarding_buttons, register_selection_purpose
-        register_selection_purpose("board", _resolve_and_start_board)
-        register_boarding_buttons(bus)
 
         from content.skills.sailing.sailing_helm import (
             _navigate, _stop_navigating,

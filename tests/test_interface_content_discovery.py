@@ -40,7 +40,7 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         script_dsl.init_resolver(server.dumps_loader, None)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("api", bus, server), 8)
+            self.assertEqual(load_plugins("api", bus, server), 9)
             self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
 
         for comp in (
@@ -119,6 +119,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                                        (target[0] << 16) | target[1])
             self.assertTrue(bus.contains("if_drag", key))
 
+        self.assertIn(934, PAUSEBUTTON_HANDLERS)
+        self.assertTrue(bus.contains("if_button", 934 << 16 | 5))
+        self.assertTrue(bus.contains("if_button", 934 << 16 | 8))
         self.assertIn(bank_tutorial.IFACE_SCREENHIGHLIGHT, PAUSEBUTTON_HANDLERS)
 
         for packet in (ClientProt.CLICKWORLDMAP, ClientProt.TELEPORT,

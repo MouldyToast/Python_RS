@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with sailing boat selection ownership.**
+**Improve the shared gameplay API and engine first. Start with chat confirmation ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,31 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Sailing boat selection ownership
+## Active batch · Chat confirmation ownership
 
-**First change** · Extend [the boarding tests](tests/test_sailing_boarding.py)
-through PlayerInputProcess. Open 934 at a dock, clear its events and send
-RESUME_PAUSEBUTTON and IF_BUTTONX op 1 to 934:5 slot 1 separately.
-[boat_lifecycle.py](api/sailing/boat_lifecycle.py) grants both events on
-slots 1–5 but the handlers check the mounted ID and slot without checking
-the live grants. Neither packet should consume the choice, tear down the
-panel or call a purpose callback after revocation.
+**First change** · Add a PlayerInputProcess regression in
+[the inventory tests](tests/test_web_inventory.py). Open _confirm_destroy
+for 10 coins in slot 0, replace the prompt with mesbox, put a new stack of
+20 coins in slot 0 and send RESUME_PAUSEBUTTON 584:0 sub 1. This removes
+the new stack and clears the replacement callback. Both must survive.
+Repeat the replacement cases independently, including a same-ID item
+with different metadata.
 
-1. Trace sailing_gangplank.py and sailing_shipyard.py through boarding,
-   Board Friend (934:8) and shipyard selection. Compare OpenRune modal
-   input and close handling, cache 2796 script 8621 and browser input.
-   Verify the friend button's static slot and conditional grant separately.
-2. Consolidate _boat_selection and the two input routes with existing
-   main modal data and checked actions. Verify wrong op, child, slot,
-   delay, duplicate reply, walk, replacement, reopen and logout. Check
-   bank and cargo transmits, selection variables, minimap and chat input
-   cleanup exactly once before a valid callback and on cancellation.
-3. Review chat confirmation separately next. Trace pending_destroy and
-   the per-prompt pause handler in api/inv_plugin/combat_equipment_ops.py
-   through 584:0, inventory revalidation and chat replacement. Verify
-   stale replies cannot close another dialogue or destroy a changed item.
+1. Trace [combat_equipment_ops.py](api/inv_plugin/combat_equipment_ops.py)
+   and [Accursed sceptre](content/items/accursed_sceptre.py) through
+   ask_first, inventory changes and cancellation. Compare OpenRune
+   ProtectedAccess.confirmDestroy, ifConfirmDestroy and ResumePauseButtonHandler
+   with cache 2796 CS2 814. Verify the static parent and dynamic slots.
+2. Move shared prompt setup and checked replies into the existing chat
+   lifecycle. _confirm_destroy installs a global handler capturing ctx on
+   every open. pending_destroy survives clear_chat_dialog and if_set_events
+   sends the grant without recording it for an untracked chat mount.
+   Check how chat ownership is recorded before enforcing live grants.
+3. Cover Yes and No, malformed or revoked replies, duplicate input, delay,
+   chat replacement, walking and logout. Preserve the sceptre's identity
+   check when the original item moves. Verify ordinary destruction cannot
+   consume a replacement. Check other chat replies for the same stale
+   close behaviour after completing confirmation ownership.
 
 **POH client follow-up** · Check native room and furniture selection with
 mouse and number shortcuts. BrowserWidgetActions currently restricts

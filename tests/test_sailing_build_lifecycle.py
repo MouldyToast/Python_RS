@@ -100,8 +100,7 @@ class PackedBuildLifecycle(unittest.TestCase):
 
     def test_only_granted_build_action_reaches_shipyard(self):
         bus = EventBus()
-        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            yard.SailingShipyardScript().startup(bus, self.server)
+        yard.SailingShipyardScript().startup(bus, self.server)
         player = self.session
         player.logged_in = True
         player.ui.set_events(939, 17, 0, 4, IfEvent.IfScriptTrigger)

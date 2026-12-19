@@ -19,6 +19,7 @@ from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
+from api.sailing.boat_lifecycle import open_boat_selection
 from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
 from api.sailing.workbench_definitions import has_build_tools
 from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
@@ -243,47 +244,14 @@ SYNTH_REMOVE                = 10753
 _BOAT_SLOT_LEVELS = (1, 15, 50, 78, 91)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 1: OPNPC4 — open boat selection
-# ═══════════════════════════════════════════════════════════════════
-
 def _handle_shipwright_customise(session, info, server, npc=None):
-    """OPNPC4 on a shipwright NPC.  Opens the boat selection modal via
-    api.sailing.boat_lifecycle (IF 934 single owner);
-    _shipyard_boat_selected continues when the player picks a slot."""
-    npc_id = getattr(npc, "type_id", 0) if npc else 0
-    dock = DOCK_BY_SHIPWRIGHT_ID.get(npc_id)
-    if dock is None:
-        logger.warning(f"[{session.username}] Shipwright customise: "
-                       f"unknown NPC {npc_id}")
+    dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
+    if dock is None or getattr(session, "_shipyard_active", False):
         return
+    open_boat_selection(session, dock, server, _shipyard_boat_selected, purpose="shipyard")
 
-    # Already in shipyard? Ignore.
-    if getattr(session, "_shipyard_active", False):
-        return
-
-    from api.sailing.boat_lifecycle import open_boat_selection
-    open_boat_selection(session, dock, server, purpose="shipyard")
-
-    logger.info(f"[{session.username}] SHIPYARD: boat selection opened, "
-                f"dock={dock.name}")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 2: boat selected — purpose callback from api.sailing.boat_lifecycle
-# ═══════════════════════════════════════════════════════════════════
 
 def _shipyard_boat_selected(session, dock, data_slot, server):
-    """Shipyard purpose callback (the IF 934 single owner is
-    api.sailing.boat_lifecycle). The api has already done the common
-    selection teardown — inv stops, selection varbits zeroed, minimap
-    2, input restored, modal closed — so continue with the shipyard
-    part: fade out and queue the teleport tick.
-
-    Shipyard session state is set HERE, on an actual selection — never
-    at OPNPC4 time — so an abandoned modal leaves nothing behind (the
-    old `_shipyard_selection_pending` gate and its stale-attr hijack
-    of gangplank selections are gone)."""
     boat = get_sailing_state(session).boats.get(data_slot)
     if (getattr(session, "worldentity_ride", None) is not None
             or not owns_slot(session, data_slot)
@@ -2225,11 +2193,6 @@ class SailingShipyardScript(PluginScript):
                        npc=None, _s=server, **kw:
                     _handle_shipwright_customise(session, info or kw, _s,
                                                  npc=npc))
-
-        # Boat selection (IF 934) — single owner is
-        # api.sailing.boat_lifecycle; register the shipyard purpose.
-        from api.sailing.boat_lifecycle import register_selection_purpose
-        register_selection_purpose("shipyard", _shipyard_boat_selected)
 
         # Register OPLOC1 on schematics table (customisation interface)
         from api.script.script_dsl import on_op_loc, on_if_close_id

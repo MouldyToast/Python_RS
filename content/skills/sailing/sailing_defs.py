@@ -252,18 +252,6 @@ CAMERA_ZOOM_DEFAULT = (128, 896, 128, 896)
 
 CS2_SCRIPT8778         = refs.client_scripts.sailing_sidepanel_update_and_redraw_captain_and_navigator
 
-# ═══════════════════════════════════════════════════════════════════
-# BOAT SELECTION INTERFACE (934) — shown when player owns 2+ boats
-# ═══════════════════════════════════════════════════════════════════
-IF_BOAT_SELECTION           = refs.interfaces.sailing_boat_selection
-COMP_BOAT_SEL_CLICK_LAYER   = refs.components.sailing_boat_selection_boats_click_layer
-VB_BOAT_SELECTION_TYPE      = refs.varbits.sailing_boat_selection_type   # 3 = player boats
-VP_BOAT_SELECTION_DOCK      = refs.varps.sailing_boat_selection_current_dock    # dbrow of the dock
-CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init    # sailing_boat_selection_init
-CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
-
-INV_BANK_ID = 95
-
 # Animations to preload (from capture — 20 sea creature anims)
 PRELOAD_ANIMS = (
     13199, 13200,

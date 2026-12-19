@@ -200,16 +200,15 @@ class ShipyardServiceTests(unittest.TestCase):
         self.server.packet_registry = Mock()
         self.session._shipyard_active = False
         bus = EventBus()
-        with patch("api.sailing.boat_lifecycle.register_selection_purpose"):
-            shop.SailingShipyardScript().startup(bus, self.server)
+        shop.SailingShipyardScript().startup(bus, self.server)
         for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items():
-            with self.subTest(dock=dock.name), patch("api.sailing.boat_lifecycle.open_boat_selection") as select:
+            with self.subTest(dock=dock.name), patch.object(shop, "open_boat_selection") as select:
                 npc = SimpleNamespace(type_id=npc_id)
                 self.assertTrue(bus.publish("npc_op3", npc_id, session=self.session, npc=npc, info={}))
                 self.assertIs(self.session._boat_shop_dock, dock)
                 shop._handle_omnishop_close(self.session)
                 self.assertTrue(bus.publish("npc_op4", npc_id, session=self.session, npc=npc, info={}))
-                select.assert_called_once_with(self.session, dock, self.server, purpose="shipyard")
+                select.assert_called_once_with(self.session, dock, self.server, shop._shipyard_boat_selected, purpose="shipyard")
         self.assertFalse(bus.publish("npc_op3", -1, session=self.session, npc=SimpleNamespace(type_id=-1)))
 
     def test_shipyard_exit_returns_to_the_visit_entry_and_releases_preview(self):

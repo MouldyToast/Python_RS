@@ -1,213 +1,89 @@
-"""
-api/sailing/boat_lifecycle.py — boat lifecycle api (§3c slice 2).
+from collections.abc import Callable
+from dataclasses import dataclass
 
-Single owner of the boat selection interface (IF 934,
-sailing_boat_selection). Both entry flows route here:
-
-    gangplank boarding    purpose="board"     selection type 3
-    shipwright customise  purpose="shipyard"  selection type 2
-
-Content registers a per-purpose continuation at plugin startup
-(register_selection_purpose) and calls open_boat_selection(); this
-module owns the modal open, the RESUME_PAUSEBUTTON handler, and the
-common teardown, then dispatches to the purpose callback with the
-picked data slot:
-
-    callback(session, dock, data_slot, server)
-
-Why this exists: IF 934 used to have ONE pausebutton handler, in
-sailing_shipyard, that delegated to sailing_gangplank._on_boat_selected
-whenever `_shipyard_selection_pending` was cold (content->content
-delegation), and gangplank had to defensively clear the shipyard attrs
-at _board_tick0 because an abandoned shipyard modal left them set and
-routed a boarding selection into the shipyard teleport (the
-invisible-buttons bug, handoff_skiff_v3 §1.6). Here the selection
-state is a single consume-once session attr (`_boat_selection`) — set
-on open, popped on the click — so an abandoned modal leaves nothing
-routable behind and re-opening simply overwrites.
-
-Wire shape is the capture-verified boarding open (skiff/raft corpus,
-selection cleanup = capture tick 259) for BOTH purposes:
-
-    open:  selection varbits -> flush -> bank + 5 cargo holds
-           (force_full, other=True) -> CS2 2524(-1,-3) -> IF_OPENSUB
-           934 -> mainmodal -> CS2 8621 init -> IF_SETEVENTS 934:5
-           range 1-5 PauseButton|Op1
-    close: inv stops -> selection varbits zeroed + minimap 2 -> flush
-           -> CS2 2158 -> IF_CLOSESUB mainmodal -> purpose callback
-
-Deliberate unifications from the old shipyard open (flagged in
-boat_lifecycle_migration_patch_v1.md): inv sends now other=True, CS2
-2524 transparency now -3, and the shipyard fade now lands after the
-CLOSESUB instead of before (same tick either way).
-
-Layering note: the IF/varbit/CS2/inv constants still live in
-content.skills.sailing.sailing_defs (lazy-imported below, same pattern
-content already uses). Slice 3 of the §3c migration moves the defs
-behind api/sailing; until then this module reaches into content for
-constants only — no behaviour lives there.
-
-Install: api/sailing/boat_lifecycle.py
-         (+ empty api/sailing/__init__.py if the package is new)
-"""
-
-import logging
-from collections import namedtuple
-
+from api.config.refs import client_scripts, components, interfaces, varbits, varps
+from api.player_output.dialogs import register_modal_pausebutton
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import (
+    MAINMODAL, close_modals, if_close_sub, if_open_main_modal, if_set_events, run_client_script,
+)
 from api.sailing.cargo import INV_CARGO_HOLD
+from api.sailing.dock_definitions import DockDef
+from api.sailing.sailing_state import BOAT_SLOT_COUNT
+from api.script.script_dsl import modal_open, on_modal_button
+from engine.events.event_bus import PluginScript
+from engine.game.inv import INV_BANK, get_inv, inv_send, inv_send_stop
+from engine.game.player_queue import is_delayed
 
-logger = logging.getLogger("rsprox.sailing.lifecycle")
-
-# purpose -> VB_BOAT_SELECTION_TYPE (18553) value. script8621
-# (sailing_boat_selection_init) branches on it: 3 = player boats
-# (boarding list), 2 = customise list (shipyard).
+_INTERFACE = interfaces.sailing_boat_selection
+_SLOTS = components.sailing_boat_selection_boats_click_layer
+_FRIEND = (_INTERFACE, 8)
+_INVENTORIES = (INV_BANK, *INV_CARGO_HOLD.values())
 _SELECTION_TYPE = {"board": 3, "shipyard": 2}
 
-# purpose -> callback(session, dock, data_slot, server). Registered by
-# content at plugin startup:
-#   sailing_gangplank: "board"    -> _resolve_and_start_board
-#   sailing_shipyard:  "shipyard" -> _shipyard_boat_selected
-_PURPOSE_CALLBACKS = {}
 
-# Consume-once selection state: stashed by open_boat_selection, popped
-# by _on_boat_selected. Never outlives a completed selection.
-_Selection = namedtuple("_Selection", "purpose dock server on_board_friend")
+@dataclass(frozen=True)
+class _Selection:
+    dock: DockDef
+    server: object
+    on_select: Callable
+    on_board_friend: Callable | None
 
 
-def register_selection_purpose(purpose, callback):
-    """Register the continuation for one purpose and (idempotently)
-    claim the IF 934 pausebutton slot. Called from content plugin
-    startup; registering the same handler twice is a dict overwrite."""
-    if purpose not in _SELECTION_TYPE:
-        raise ValueError(f"unknown boat selection purpose: {purpose!r}")
-    _PURPOSE_CALLBACKS[purpose] = callback
-    from api.player_output.dialogs import register_pausebutton_handler
-    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    register_pausebutton_handler(IF_BOAT_SELECTION, _on_boat_selected)
-
-
-def open_boat_selection(session, dock, server, purpose="board", *, on_board_friend=None):
-    """Open the boat selection modal (IF 934) for `dock`. The player's
-    pick arrives at _on_boat_selected, which tears the modal down and
-    hands (session, dock, data_slot, server) to the purpose callback."""
-    from engine.game.inv import get_inv, inv_send
-    from api.player_output.ui_api import (
-        run_client_script, if_open_main_modal, if_set_events,
-    )
-    from api.player_output.output import _flush_varps
-    from api.player_output.interfaces import IfEvent
-    from content.skills.sailing.sailing_defs import (
-        IF_BOAT_SELECTION, COMP_BOAT_SEL_CLICK_LAYER,
-        VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
-        CS2_BOAT_SELECTION_INIT,
-        INV_BANK_ID,
-    )
-
-    # Selection varbits BEFORE the modal — script8621 reads them onload
-    session.varps.set_varbit(VB_BOAT_SELECTION_TYPE,
-                             _SELECTION_TYPE[purpose])
-    session.varps.set_varp(VP_BOAT_SELECTION_DOCK, dock.dbrow)
+def open_boat_selection(session, dock, server, on_select, *, purpose, on_board_friend=None):
+    if getattr(session, "open_modal_ifaces", None):
+        close_modals(session, session.ui.bus)
+    session.varps.set_varbit(varbits.sailing_boat_selection_type, _SELECTION_TYPE[purpose])
+    session.varps.set_varp(varps.sailing_boat_selection_current_dock, dock.dbrow)
     _flush_varps(session)
-
-    # Bank + all 5 cargo holds — the interface renders their contents
-    inv_send(session, get_inv(session, INV_BANK_ID),
-             force_full=True, other=True)
-    for inv_id in INV_CARGO_HOLD.values():
+    for inv_id in _INVENTORIES:
         inv_send(session, get_inv(session, inv_id), force_full=True, other=True)
 
-    if_open_main_modal(session, IF_BOAT_SELECTION, transparency=-3)
-    run_client_script(session, CS2_BOAT_SELECTION_INIT)
-    if_set_events(session, COMP_BOAT_SEL_CLICK_LAYER, 1, 5,
-                  IfEvent.PauseButton | IfEvent.Op1)
-
-    if on_board_friend:
-        if_set_events(session, (IF_BOAT_SELECTION, 8), -1, -1, IfEvent.Op1)
-    session._boat_selection = _Selection(purpose, dock, server, on_board_friend)
-    logger.info(f"[{session.username}] BOAT SELECTION: opened, "
-                f"purpose={purpose}, dock={dock.name}")
+    selection = _Selection(dock, server, on_select, on_board_friend)
+    if_open_main_modal(session, _INTERFACE, transparency=-3, data=selection, on_close=_stop_selection)
+    run_client_script(session, client_scripts.sailing_boat_selection_init)
+    if_set_events(session, _SLOTS, 1, BOAT_SLOT_COUNT, IfEvent.PauseButton | IfEvent.Op1)
+    if on_board_friend is not None:
+        if_set_events(session, _FRIEND, -1, -1, IfEvent.Op1)
 
 
-def register_boarding_buttons(bus):
-    from api.script.script_dsl import on_if_button_id, on_if_close_id
-    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    on_if_button_id(bus, IF_BOAT_SELECTION, 8, _on_board_friend)
-    on_if_button_id(bus, IF_BOAT_SELECTION, 5, _on_boat_slot)
-    on_if_close_id(bus, IF_BOAT_SELECTION, _forget_selection)
+def _stop_selection(session):
+    for inv_id in _INVENTORIES:
+        inv_send_stop(session, get_inv(session, inv_id))
+    session.varps.set_varbit(varbits.sailing_boat_selection_type, 0)
+    session.varps.set_varp(varps.sailing_boat_selection_current_dock, -1)
+    session.varps.set_varbit(varbits.minimap_state, 2)
+    _flush_varps(session)
+    run_client_script(session, client_scripts.chatdefault_restoreinput)
 
 
-def _forget_selection(session, **_):
-    if getattr(session, "_boat_selection", None) is None:
-        return
-    session._boat_selection = None
-    _teardown_selection(session, close=False)
+def _select(session, child, sub):
+    selection = session.main_modal_data
+    if child != _SLOTS.child or not 1 <= sub <= BOAT_SLOT_COUNT or not isinstance(selection, _Selection):
+        return False
+    if_close_sub(session, MAINMODAL)
+    selection.on_select(session, selection.dock, sub, selection.server)
 
 
-def _on_boat_slot(session, op, sub, **_):
-    if op == 1:
-        _on_boat_selected(session, 5, sub)
-
-
-def _on_board_friend(session, op, **_):
-    selection = getattr(session, "_boat_selection", None)
-    if op != 1 or selection is None or selection.on_board_friend is None:
-        return
-    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    if IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
-        return
-    session._boat_selection = None
-    _teardown_selection(session)
+def _board_friend(session, op):
+    selection = session.main_modal_data
+    if not isinstance(selection, _Selection) or selection.on_board_friend is None:
+        return False
+    if not session.ui.has_event(*_FRIEND, -1, IfEvent.Op1):
+        return False
+    if_close_sub(session, MAINMODAL)
     selection.on_board_friend(session, selection.dock, selection.server)
 
 
-def _on_boat_selected(session, child, sub):
-    """RESUME_PAUSEBUTTON on IF 934 — the only registered handler.
-    sub = data slot 1-5 (boats_click_layer 934:5)."""
-    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
-    if child != 5 or IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
-        return
-    sel = getattr(session, "_boat_selection", None)
-    if sel is None:
-        logger.warning(f"[{session.username}] BOAT SELECTION: "
-                       f"pausebutton with no live selection (sub={sub})")
-        return
-    if not (1 <= sub <= 5):
-        # Leave the state live — the modal is still open and the
-        # player can click a valid slot.
-        logger.warning(f"[{session.username}] BOAT SELECTION: "
-                       f"invalid sub={sub}")
-        return
-    session._boat_selection = None  # consume-once
+class BoatSelectionPlugin(PluginScript):
+    def startup(self, bus, server):
+        modal = (_INTERFACE,)
 
-    _teardown_selection(session)
+        def ready(session):
+            return modal_open(session, modal) and not is_delayed(session)
 
-    cb = _PURPOSE_CALLBACKS.get(sel.purpose)
-    if cb is None:
-        logger.error(f"[{session.username}] BOAT SELECTION: no "
-                     f"callback for purpose {sel.purpose!r}")
-        return
-    logger.info(f"[{session.username}] BOAT SELECTION: "
-                f"purpose={sel.purpose}, picked slot {sub}")
-    cb(session, sel.dock, sub, sel.server)
-
-
-def _teardown_selection(session, *, close=True):
-    """Common close-out (capture tick 259): stop the inv transmits,
-    zero the selection varbits, hide the minimap, restore chat input,
-    close the modal. Purpose callbacks continue from here (fade etc.)."""
-    from api.player_output.ui_api import MAINMODAL, if_close_sub, run_client_script
-    from api.player_output.output import _flush_varps, _send_inv_stop
-    from content.skills.sailing.sailing_defs import (
-        VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
-        VB_MINIMAP_STATE, CS2_CHAT_RESTORE_INPUT,
-        INV_BANK_ID,
-    )
-
-    for inv_id in [INV_BANK_ID] + list(INV_CARGO_HOLD.values()):
-        _send_inv_stop(session, inv_id)
-    session.varps.set_varbit(VB_BOAT_SELECTION_TYPE, 0)
-    session.varps.set_varp(VP_BOAT_SELECTION_DOCK, -1)
-    session.varps.set_varbit(VB_MINIMAP_STATE, 2)
-    _flush_varps(session)
-    run_client_script(session, CS2_CHAT_RESTORE_INPUT)
-    if close:
-        if_close_sub(session, MAINMODAL, "sailing_boat_selection")
+        register_modal_pausebutton(_INTERFACE, _select)
+        on_modal_button(bus, _SLOTS, modal, lambda session, op, sub: _select(session, _SLOTS.child, sub),
+                        dynamic=True, guard=ready)
+        on_modal_button(bus, _FRIEND, modal, _board_friend, guard=ready)
