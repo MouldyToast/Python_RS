@@ -66,12 +66,214 @@ class PartySelectionPackets(BankPacketTestCase):
         from engine.packet_handler_registry import PacketHandlerRegistry
 
         self.enterContext(patch.multiple(toa_party, _server=None, _parties={}, _player_party={},
-                                         _list_lines={}, _viewing={}, _details_tab={}, _next_party_id=1))
+                                         _next_party_id=1))
         self.server._players = {}
         self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
         register_dialog_packets(self.server)
         toa_party.init(self.bus, self.server)
         self.player.logged_in = True
+
+    def pause(self, sub, *, group=774, child=1, player=None):
+        (opcode, _), payload = client_encoders.resume_pause_button(group << 16 | child, sub)
+        self.inputs._handle_client_packet(player or self.player, opcode, payload)
+
+    def online(self, name):
+        player, _ = self.new_player(name)
+        player.logged_in = True
+        player.stats = init_stats()
+        player.player_index = len(self.server._players) + 1
+        self.server._players[player.player_index] = player
+        return player
+
+    def test_list_uses_rendered_parties_and_details_keep_tab_only_while_open(self):
+        first = toa_party.create_party(self.online("first"))
+        second = toa_party.create_party(self.online("second"))
+        toa_party.on_obelisk_click(self.player)
+        toa_party.disband_party(first)
+        self.pause(0, group=772, child=16)
+        self.assertEqual(self.player.open_modal_ifaces, [772])
+        self.pause(0, group=772)
+        self.pause(0, group=772, child=16)
+        self.assertIs(self.player.main_modal_data.party, second)
+        self.pause(10)
+        self.pause(1)
+        self.assertEqual(self.player.main_modal_data.tab, 2)
+        self.pause(0)
+        self.assertEqual(self.player.open_modal_ifaces, [772])
+        self.pause(0, group=772, child=16)
+        self.assertEqual(self.player.main_modal_data.tab, 0)
+        toa_party.disband_party(second)
+        self.pause(4)
+        self.assertFalse(second.applicants)
+        self.assertEqual(self.player.open_modal_ifaces, [772])
+
+    def test_apply_withdraw_decline_accept_and_leave(self):
+        party = toa_party.create_party(self.player)
+        guest = self.online("Guest")
+        toa_party.open_party_details(guest, party)
+        self.pause(4, player=guest)
+        self.assertEqual(party.applicants, ["guest"])
+        self.pause(4, player=guest)
+        self.assertEqual(party.applicants, [])
+        self.pause(4, player=guest)
+        toa_party.on_obelisk_click(self.player)
+        self.pause(44)
+        self.assertEqual(party.applicants, [])
+        self.assertEqual(guest.main_modal_data.role, 0)
+        self.pause(4, player=guest)
+        self.pause(1)
+        self.pause(36)
+        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertEqual(guest.main_modal_data.role, 1)
+        self.pause(4, player=guest)
+        self.assertEqual(guest.open_modal_ifaces, [772])
+        self.assertIsNone(toa_party.get_party("guest"))
+
+    def test_accept_rechecks_capacity_and_raid_start_before_joining(self):
+        party = toa_party.create_party(self.player)
+        guest = self.online("guest")
+        toa_party.open_party_details(guest, party)
+        self.pause(4, player=guest)
+        toa_party.on_obelisk_click(self.player)
+        party.entered = True
+        self.pause(36)
+        self.assertIsNone(toa_party.get_party("guest"))
+        self.assertEqual(party.applicants, ["guest"])
+        party.entered = False
+        party.members.extend(f"member{i}" for i in range(toa_party.MAX_PARTY - 1))
+        self.pause(36)
+        self.assertIsNone(toa_party.get_party("guest"))
+        self.assertEqual(party.applicants, ["guest"])
+        party.members.pop()
+        guest.ui.clear_events(774)
+        self.pause(36)
+        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertNotIn(774, guest.ui.events)
+
+    def test_accept_does_not_replace_an_applicants_new_panel(self):
+        party = toa_party.create_party(self.player)
+        guest = self.online("Guest")
+        toa_party.open_party_details(guest, party)
+        self.pause(4, player=guest)
+        toa_party.on_obelisk_click(self.player)
+        replacement = object()
+        ui_api.if_open_main_modal(guest, 212, data=replacement)
+        self.pause(36)
+        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertEqual(guest.open_modal_ifaces, [212])
+        self.assertIs(guest.main_modal_data, replacement)
+
+    def test_leader_reorders_kicks_and_edits_own_invocations(self):
+        party = toa_party.create_party(self.player)
+        for name in ("first", "second"):
+            self.assertTrue(toa_party.join_party(self.online(name), party))
+        toa_party.on_obelisk_click(self.player)
+        self.pause(29)
+        self.assertEqual(party.members[1:], ["second", "first"])
+        self.pause(22)
+        self.assertEqual(party.members[1:], ["first", "second"])
+        self.pause(13)
+        self.assertEqual(party.members, [party.leader, "second"])
+        self.assertIsNone(toa_party.get_party("first"))
+        self.pause(52)
+        self.assertEqual(party.raid_level, 5)
+        self.button((774, 98), 1, 0)
+        self.pause(7)
+        self.pause(5)
+        self.assertEqual(party.raid_level, 0)
+        self.pause(6)
+        self.assertEqual(party.raid_level, 5)
+        self.pause(12)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertIsNone(toa_party.get_party("second"))
+
+    def test_role_change_requires_refresh_before_reinterpreting_action(self):
+        party = toa_party.create_party(self.online("leader"))
+        toa_party.open_party_details(self.player, party)
+        self.assertTrue(toa_party.join_party(self.player, party))
+        self.pause(4)
+        self.assertIs(toa_party.get_party(self.player.username), party)
+        self.assertEqual(self.player.main_modal_data.role, 1)
+
+    def test_walk_clears_view_and_logout_ends_membership(self):
+        self.player.hp = 10
+        self.player.combat = CombatState()
+        self.player.player_index = 1
+        self.player.player_info_state = PlayerInfoState(1)
+        party = toa_party.create_party(self.player)
+        toa_party.on_obelisk_click(self.player)
+        self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+        self.assertIsNone(self.player.main_modal_data)
+        self.pause(4)
+        self.assertIs(toa_party.get_party(self.player.username), party)
+        toa_party.on_obelisk_click(self.player)
+        logout = PlayerLogoutProcess({1: self.player}, Mock(), bus=self.bus)
+        logout.queue_logout(self.player)
+        self.assertIsNone(self.player.main_modal_data)
+        self.assertNotIn(774, self.player.ui.events)
+        logout.process()
+        self.assertIsNone(toa_party.get_party(self.player.username))
+
+    def test_leader_cannot_edit_own_party_from_another_partys_panel(self):
+        own = toa_party.create_party(self.player)
+        other = toa_party.ToaParty(100, "other")
+        toa_party._parties[other.id] = other
+        other.invocations = [4, 0, 0]
+        own.members.extend(["second", "third"])
+        own.applicants.append("guest")
+        for sub in (5, 6, 7, 52, 13, 29, 36, 44, 12):
+            with self.subTest(sub=sub):
+                own.invocations = [1, 0, 0]
+                self.player.varps.set_varbit(toa_party.VB_PRESET_SELECTED, 1)
+                preset = refs.TOA_INVOCATION_PRESETS[0]
+                self.player.varps.set_varp(preset[0], 2)
+                toa_party.open_party_details(self.player, other)
+                panel = self.player.main_modal_data
+                self.pause(sub)
+                self.assertEqual(own.invocations, [1, 0, 0])
+                self.assertEqual(other.invocations, [4, 0, 0])
+                self.assertEqual(self.player.varps.get_varp(preset[0]), 2)
+                self.assertEqual(own.members, [own.leader, "second", "third"])
+                self.assertEqual(own.applicants, ["guest"])
+                self.assertIs(toa_party.get_party(self.player.username), own)
+                self.assertIs(self.player.main_modal_data, panel)
+
+    def test_changed_member_and_applicant_rows_cannot_target_replacements(self):
+        party = toa_party.create_party(self.player)
+        for sub in (13, 21, 29, 36, 44):
+            with self.subTest(sub=sub):
+                party.members = [party.leader, "first", "second", "third"]
+                party.applicants = ["alice", "bob"]
+                toa_party.open_party_details(self.player, party)
+                party.members.pop(1)
+                party.applicants.pop(0)
+                self.pause(sub)
+                self.assertEqual(party.members, [party.leader, "second", "third"])
+                self.assertEqual(party.applicants, ["bob"])
+
+    def test_sort_checks_both_rows_and_unrelated_applications_do_not_block_decline(self):
+        party = toa_party.create_party(self.player)
+        party.members.extend(["first", "second", "third"])
+        party.applicants.append("alice")
+        toa_party.on_obelisk_click(self.player)
+        party.members.pop(2)
+        party.applicants.append("bob")
+        self.pause(29)
+        self.assertEqual(party.members, [party.leader, "first", "third"])
+        self.pause(44)
+        self.assertEqual(party.applicants, ["bob"])
+
+    def test_reused_party_id_cannot_redirect_leader_controls(self):
+        original = toa_party.create_party(self.player)
+        toa_party.on_obelisk_click(self.player)
+        replacement = toa_party.ToaParty(original.id, original.leader)
+        toa_party._parties[original.id] = replacement
+        replacement.invocations = [1, 0, 0]
+        self.button((774, 98), 1, 0)
+        self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 0)
+        self.pause(5)
+        self.assertEqual(replacement.invocations, [1, 0, 0])
+        self.assertEqual(self.player.open_modal_ifaces, [772])
 
     def test_presets_require_live_grants_and_the_leaders_own_party(self):
         preset = refs.TOA_INVOCATION_PRESETS[4]

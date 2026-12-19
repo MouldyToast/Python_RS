@@ -1,18 +1,22 @@
 import logging
+from dataclasses import dataclass
+from itertools import islice
 
 from api.config import refs
 from api.config.refs import components, interfaces
 from api.player_output.dialogs import register_modal_pausebutton
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close_overlay, if_open_overlay, run_client_script
-from api.script.script_dsl import on_modal_button
+from api.player_output.ui_api import (
+    MAINMODAL, if_close_overlay, if_close_sub, if_open_main_modal, if_open_overlay,
+    if_set_events, mes, run_client_script,
+)
+from api.script.script_dsl import modal_open, on_modal_button
 from content.bosses.toa.toa_mechanics import is_raid_member
 from engine.game.player_queue import is_delayed
 
 logger = logging.getLogger("rsprox.toa_party")
 
-# ── interface / component ids (api/config/refs.py) ─────────────────
 IF_PARTYLIST    = interfaces.toa_partylist       # 772
 IF_PARTYDETAILS = interfaces.toa_partydetails    # 774
 IF_RAID_HUD = interfaces.toa_hud
@@ -30,10 +34,6 @@ DETAILS_SUB_ACTION      = 4         # Apply / Leave / Disband
 DETAILS_SUB_CLEAR      = 5          # Clear All (invocations tab)
 DETAILS_SUB_TAB_BASE    = 8         # 8=Members 9=Applicants
                                     # 10=Invocations 11=Summary
-# 774:1 cc layout (partydetails_init allocation order):
-#   12-19 kick (12+row, cs2 6725) · 20-27 move up · 28-35 move down
-#   (12+8+row / 12+16+row, cs2 5345) · 36-51 applicant accept/decline
-#   (unused) · 52-97 invocations (52+enum_4664 index, cs2 6754)
 DETAILS_SUB_PRESET_LOAD = 6
 DETAILS_SUB_PRESET_SAVE = 7
 DETAILS_KICK_BASE       = 12
@@ -42,9 +42,7 @@ DETAILS_SORT_DOWN_BASE  = 28
 DETAILS_ACCEPT_BASE     = 36        # applicant accept, 36+row (cs2 6746 op1)
 DETAILS_DECLINE_BASE    = 44        # applicant decline, 44+row (op10)
 DETAILS_INVOC_BASE      = 52
-DETAILS_MAX_SUB         = DETAILS_INVOC_BASE + 46 - 1   # = 97
 
-# ── CS2 ids ────────────────────────────────────────────────────────
 CS2_HUD_STATUSNAMES     = refs.client_scripts.toa_hud_statusnames      # 8 strings
 CS2_PARTYLIST_ADDLINE   = refs.client_scripts.toa_partylist_addline      # (int line, string data14)
 CS2_DETAILS_ADDMEMBER   = refs.client_scripts.toa_partydetails_addmember      # (int viewer_role, string data10)
@@ -60,7 +58,6 @@ PRESET_SLOTS        = len(refs.TOA_INVOCATION_PRESETS)
 VB_PRESET_SELECTED  = refs.varbits.toa_preset_selected
 PRESET_CLICK_COMP   = components.toa_partydetails_presets_button_click
 
-# ── varps / varbits (verified vs dump.varbit) ──────────────────────
 VARP_MYCONTROLLER = refs.varps.toa_mycontroller            # -1 = no party, else party id
 VB_PARTYSTATUS = refs.varbits.toa_client_partystatus              # 0=No Party 1=Party 2=Step Inside Now!
 VB_PARTYSLOT   = refs.varbits.toa_client_partyslot              # 1-based own slot
@@ -68,10 +65,13 @@ VB_RAID_LEVEL  = refs.varbits.toa_client_raid_level
 
 
 MAX_PARTY = 8
+ROLE_VISITOR = 0
+ROLE_MEMBER = 1
+ROLE_LEADER = 2
+ROLE_APPLICANT = 3
 
-# ── invocation table (enum_4664 → structs, list index = enum index) ─
 # (bit, group, level, name)  bit = param_1159, group = param_1161,
-# level = param_1162.  Extracted from rev-239 dump.struct.
+# level = param_1162.
 INVOCATIONS = [
     (1,  3,  5,  "Try Again"),        (2,  3, 10, "Persistence"),
     (3,  3, 15,  "Softcore Run"),     (4,  3, 25, "Hardcore Run"),
@@ -98,26 +98,17 @@ INVOCATIONS = [
     (45, 15, 200, "Blazing Tombs I"), (46, 15, 200, "Blazing Tombs II"),
 ]
 
-# Pick-one tier ladders (wiki-confirmed): attempt limit, time limit,
-# helper reduction, path level.  Other groups stack.  Group 15 is
-# leagues-only — the client hides it (6749 param_1161=15 skip), the
-# server refuses it too.
+DETAILS_MAX_SUB = DETAILS_INVOC_BASE + len(INVOCATIONS) - 1
 EXCLUSIVE_GROUPS = {3, 4, 5, 6}
 LEAGUES_GROUP = 15
 
-# ── module state ───────────────────────────────────────────────────
 _server = None
-_parties = {}            # party_id -> ToaParty
-_player_party = {}       # username(lower) -> party_id
+_parties = {}
+_player_party = {}
 _next_party_id = 1
-_list_lines = {}         # username -> [party_id, ...] (last rendered list)
-_viewing = {}            # username -> party_id currently shown in 774
-_details_tab = {}        # username -> selected 774 tab (0-3)
 
 
 class ToaParty:
-    """In-memory party. members[0] is ALWAYS the leader (leader leaving
-    disbands, so the invariant holds)."""
     __slots__ = ("id", "leader", "members", "raid_level", "entered",
                  "invocations", "applicants")
 
@@ -132,6 +123,31 @@ class ToaParty:
         self.applicants = []                 # pending join requests
 
 
+@dataclass(frozen=True)
+class PartyDetails:
+    party: ToaParty
+    role: int
+    tab: int
+    members: tuple[str, ...]
+    applicants: tuple[str, ...]
+
+
+def _role(party, name):
+    if name == party.leader:
+        return ROLE_LEADER
+    if name in party.members:
+        return ROLE_MEMBER
+    if name in party.applicants:
+        return ROLE_APPLICANT
+    return ROLE_VISITOR
+
+
+def _leader_view(session, view):
+    return (isinstance(view, PartyDetails) and view.role == ROLE_LEADER
+            and get_party(session.username) is view.party
+            and session.username.lower() == view.party.leader)
+
+
 def init(bus, server):
     global _server
     _server = server
@@ -143,10 +159,6 @@ def init(bus, server):
     logger.info("toa_party initialized (772/774 + preset buttons + "
                 "logout cleanup)")
 
-
-# ======================================================================
-# Party model operations
-# ======================================================================
 
 def get_party(username):
     pid = _player_party.get(username.lower())
@@ -170,10 +182,10 @@ def join_party(session, party):
     if uname in party.members:
         return True
     if len(party.members) >= MAX_PARTY:
-        _mes(session, "That party is full.")
+        mes(session, "That party is full.")
         return False
     if get_party(uname) is not None:
-        _mes(session, "You are already in a party.")
+        mes(session, "You are already in a party.")
         return False
     party.members.append(uname)
     _player_party[uname] = party.id
@@ -213,7 +225,8 @@ def kick_member(leader_session, target_username):
     target_session = _resolve(target)
     if target_session is not None:
         _clear_membership(target_session)
-        _mes(target_session, "You have been kicked from the party.")
+        mes(target_session, "You have been kicked from the party.")
+        _refresh_details(target_session, party)
     sync_party(party)
 
 
@@ -224,298 +237,207 @@ def disband_party(party):
         sess = _resolve(uname)
         if sess is not None:
             _clear_membership(sess)
-            _mes(sess, "The party has been disbanded.")
+            mes(sess, "The party has been disbanded.")
     _parties.pop(party.id, None)
 
 
-# ======================================================================
-# Interface openers
-# ======================================================================
-
 def open_party_list(session):
-    """Grouping Obelisk / Back button → interface 772.  The client's
-    onload hook (toa_partylist_init, cs2 6594) resets %raids_count and
-    hides everything, so a full reopen is always clean."""
-    from api.player_output.ui_api import if_open_main_modal, if_set_events
-    uname = session.username.lower()
-    party = get_party(uname)
-
-    # "Make Party" vs "My Party" label reads %toa_mycontroller.
-    session.varps.set_varp(VARP_MYCONTROLLER,
-                           party.id if party else -1)
+    party = get_party(session.username)
+    session.varps.set_varp(VARP_MYCONTROLLER, party.id if party else -1)
     _flush_varps(session)
 
-    if_open_main_modal(session, IF_PARTYLIST)
-
-    # ALL 45 lines, every time: addline's finalize block (scrollbar,
-    # row pausebuttons, unhiding the three control buttons) only runs
-    # on line index 44.
-    lines = []
-    parties = list(_parties.values())
-    for i in range(PARTYLIST_LINES):
-        if i < len(parties):
-            run_client_script(session, CS2_PARTYLIST_ADDLINE, i,
-                              _build_partylist_line(parties[i]))
-            lines.append(parties[i].id)
-        else:
-            run_client_script(session, CS2_PARTYLIST_ADDLINE, i, "")
-    _list_lines[uname] = lines
-    _viewing.pop(uname, None)
-
-    if_set_events(session, PARTYLIST_CONTENTS, start=0, end=2,
-                  mask=IfEvent.PauseButton)
-    if_set_events(session, PARTYLIST_LIST, start=0,
-                  end=PARTYLIST_LINES - 1, mask=IfEvent.PauseButton)
+    listed = tuple(islice(_parties.values(), PARTYLIST_LINES))
+    if_open_main_modal(session, IF_PARTYLIST, data=listed)
+    for row in range(PARTYLIST_LINES):
+        line = _build_partylist_line(listed[row]) if row < len(listed) else ""
+        run_client_script(session, CS2_PARTYLIST_ADDLINE, row, line)
+    if_set_events(session, PARTYLIST_CONTENTS, 0, 2, IfEvent.PauseButton)
+    if_set_events(session, PARTYLIST_LIST, 0, PARTYLIST_LINES - 1, IfEvent.PauseButton)
 
 
-def open_party_details(session, party, role=None, tab=None):
-    """Interface 774 for `party`.  Reopened for every refresh —
-    partydetails_init (onload) is the only thing that resets
-    %raids_count and clears the member list, so append-only addmember
-    calls would otherwise stack rows.  The client's ~10s autorefresh
-    (installed by 6729 on tab 0/1) lands in our Refresh handler and
-    reopens too, giving a free live member-list update."""
-    from api.player_output.ui_api import if_open_main_modal, if_set_events
-    uname = session.username.lower()
-    if role is None:
-        if uname == party.leader:
-            role = 2
-        elif uname in party.members:
-            role = 1
-        elif uname in party.applicants:
-            role = 3                # bottom button reads "Withdraw"
-        else:
-            role = 0
-    _viewing[uname] = party.id
-
-    if_open_main_modal(session, IF_PARTYDETAILS)
-
-    # Leader first (invariant: members[0]) — row 0 titles the frame
-    # ("Party of X") and, for role-2 viewers, gets "Quit Party"
-    # instead of "Kick".
-    #
-    # ALWAYS exactly 8 rows: addmember increments %raids_count
-    # unconditionally, and 6729 computes applicant count as
-    # %raids_count - 8, feeding it to a cs2 array allocation
-    # (def_int $intarray(n) in proc 6759) that throws on negatives.
-    # Empty-string rows are invisible (%raids_count_2 gates the
-    # header count and the kick ops).
-    for i in range(MAX_PARTY):
-        if i < len(party.members):
-            data = _build_member_string(party.members[i])
-        else:
-            data = ""
-        run_client_script(session, CS2_DETAILS_ADDMEMBER, role, data)
-
-    # Applicant rows AFTER exactly 8 member rows: they position at
-    # %raids_count - 8 and drive the Applicants tab badge + the
-    # accept/decline sub indices.
-    for applicant_name in party.applicants:
-        run_client_script(session, CS2_DETAILS_ADDAPPLICANT,
-                          _build_member_string(applicant_name))
-
-    # Finalize: tabs, Back, bottom buttons (Refresh + role action:
-    # 0→Apply 1→Leave 2→Disband).  Args: role, completions,
-    # level_extra, raid_level, tab, then the three invocation
-    # selection bitfields (invocations 0-30 / 31-61 / 62+, read by
-    # proc 6755 testbit) — zeros until the invocations sitting.
+def open_party_details(session, party, *, tab=None):
     if tab is None:
-        tab = _details_tab.get(uname, 0)
-    _details_tab[uname] = tab
-    run_client_script(session, CS2_DETAILS_FINALIZE,
-                      role, 0, _inv_count(party), party.raid_level, tab,
-                      party.invocations[0], party.invocations[1],
-                      party.invocations[2])
+        previous = getattr(session, "main_modal_data", None)
+        tab = previous.tab if isinstance(previous, PartyDetails) and previous.party is party else 0
+    role = _role(party, session.username.lower())
+    view = PartyDetails(party, role, tab, tuple(party.members), tuple(party.applicants))
+    if_open_main_modal(session, IF_PARTYDETAILS, data=view)
+    for row in range(MAX_PARTY):
+        member = _build_member_string(view.members[row]) if row < len(view.members) else ""
+        run_client_script(session, CS2_DETAILS_ADDMEMBER, role, member)
+    for name in view.applicants:
+        run_client_script(session, CS2_DETAILS_ADDAPPLICANT, _build_member_string(name))
+    run_client_script(session, CS2_DETAILS_FINALIZE, role, 0, _inv_count(party),
+                      party.raid_level, tab, *party.invocations)
+    if_set_events(session, DETAILS_PAUSEBUTTONS, 0, DETAILS_MAX_SUB, IfEvent.PauseButton)
+    if_set_events(session, PRESET_CLICK_COMP, 0, PRESET_SLOTS - 1, IfEvent.Op1 | IfEvent.Op2)
 
-    if_set_events(session, DETAILS_PAUSEBUTTONS, start=0,
-                  end=DETAILS_MAX_SUB, mask=IfEvent.PauseButton)
-    if_set_events(session, PRESET_CLICK_COMP, start=0,
-                  end=PRESET_SLOTS - 1, mask=IfEvent.Op1 | IfEvent.Op2)
+
+def _refresh_details(session, party):
+    if not modal_open(session, (IF_PARTYDETAILS,)) or is_delayed(session):
+        return
+    if not session.ui.has_event(*DETAILS_PAUSEBUTTONS, DETAILS_SUB_REFRESH, IfEvent.PauseButton):
+        return
+    view = session.main_modal_data
+    if isinstance(view, PartyDetails) and view.party is party:
+        open_party_details(session, party)
 
 
 def on_obelisk_click(session):
-    """Grouping Obelisk (loc 46068) op1."""
-    party = get_party(session.username.lower())
-    if party is not None:
-        open_party_details(session, party)
-    else:
+    party = get_party(session.username)
+    if party is None:
         open_party_list(session)
+    else:
+        open_party_details(session, party)
 
 
 def _on_partylist_button(session, child, sub):
-    uname = session.username.lower()
+    listed = session.main_modal_data
+    if not isinstance(listed, tuple):
+        return
     if child == PARTYLIST_CONTENTS[1]:
-        if sub == 0:                        # Refresh
+        if sub == 0:
             open_party_list(session)
-        elif sub == 1:                      # Make Party / My Party
-            party = get_party(uname)
-            if party is None:
-                party = create_party(session)
+        elif sub == 1:
+            party = get_party(session.username) or create_party(session)
             open_party_details(session, party)
-        elif sub == 2:                      # Friends filter — client-
-            pass                            # side concept; no-op here
-    elif child == PARTYLIST_LIST[1]:        # View Party (row click)
-        lines = _list_lines.get(uname, [])
-        if 0 <= sub < len(lines):
-            party = _parties.get(lines[sub])
-            if party is not None:
-                open_party_details(session, party)
-            else:
-                _mes(session, "That party no longer exists.")
-                open_party_list(session)
+    elif child == PARTYLIST_LIST[1] and 0 <= sub < len(listed):
+        party = listed[sub]
+        if _parties.get(party.id) is party:
+            open_party_details(session, party)
+        else:
+            mes(session, "That party no longer exists.")
+            open_party_list(session)
 
 
 def _on_partydetails_button(session, child, sub):
-    from api.player_output.ui_api import close_modals
-    if child != DETAILS_PAUSEBUTTONS[1]:
+    view = session.main_modal_data
+    if child != DETAILS_PAUSEBUTTONS[1] or not isinstance(view, PartyDetails):
         return
-    uname = session.username.lower()
-    viewed = _parties.get(_viewing.get(uname))
-    my = get_party(uname)
-
-    if sub == DETAILS_SUB_BACK:
+    party = view.party
+    if sub == DETAILS_SUB_BACK or _parties.get(party.id) is not party:
         open_party_list(session)
-    elif sub == DETAILS_SUB_REFRESH:        # button OR ~10s autorefresh
-        if viewed is not None:
-            open_party_details(session, viewed)
-        else:
-            open_party_list(session)
-    elif sub == DETAILS_SUB_ACTION:
-        if viewed is None:
-            open_party_list(session)
-        elif my is not None and my.id == viewed.id:
-            if uname == my.leader:          # Disband
-                disband_party(my)
-                close_modals(session)
-            else:                           # Leave
-                leave_party(session)
-                open_party_list(session)
-        elif my is not None:
-            _mes(session, "You are already in a party.")
-        elif uname in viewed.applicants:    # Withdraw
-            viewed.applicants.remove(uname)
-            _mes(session, "You have withdrawn your application.")
-            open_party_details(session, viewed)
-        else:                               # Apply → applicant queue
-            if len(viewed.members) >= MAX_PARTY:
-                _mes(session, "That party is full.")
-            elif viewed.entered:
-                _mes(session, "That party has already begun their raid.")
-            else:
-                viewed.applicants.append(uname)
-                _mes(session, "You have applied to join the party.")
-                leader = _resolve(viewed.leader)
-                if leader is not None:
-                    _mes(leader, f"{_display_name(uname)} has applied "
-                                 f"to join your party.")
-                open_party_details(session, viewed)
-    elif sub == DETAILS_SUB_PRESET_LOAD:
-        if my is not None and uname == my.leader and not my.entered:
-            slot = session.varps.get_varbit(VB_PRESET_SELECTED)
-            if slot < 1 or slot > PRESET_SLOTS:
-                _mes(session, "Select a preset slot first.")
-            else:
-                preset = refs.TOA_INVOCATION_PRESETS[slot - 1]
-                my.invocations = _sanitize_invocations(
-                    [session.varps.get_varp(varp) for varp in preset])
-                _recompute_raid_level(my)
-                open_party_details(session, my)
-    elif sub == DETAILS_SUB_PRESET_SAVE:
-        if my is not None and uname == my.leader:
-            slot = session.varps.get_varbit(VB_PRESET_SELECTED)
-            if slot < 1 or slot > PRESET_SLOTS:
-                _mes(session, "Select a preset slot first.")
-            else:
-                preset = refs.TOA_INVOCATION_PRESETS[slot - 1]
-                for index, varp in enumerate(preset):
-                    session.varps.set_varp(varp, my.invocations[index])
-                _flush_varps(session)
-                _mes(session, f"Invocations saved to preset {slot}.")
-                open_party_details(session, my)
+    elif sub == DETAILS_SUB_REFRESH:
+        open_party_details(session, party)
     elif DETAILS_SUB_TAB_BASE <= sub < DETAILS_KICK_BASE:
-        # Tab click: client waits for a full re-send with the new
-        # tab index in 6729.
-        if viewed is not None:
-            open_party_details(session, viewed,
-                               tab=sub - DETAILS_SUB_TAB_BASE)
+        open_party_details(session, party, tab=sub - DETAILS_SUB_TAB_BASE)
+    elif sub == DETAILS_SUB_ACTION:
+        _party_action(session, view)
     elif sub == DETAILS_SUB_UNBLOCK:
-        _mes(session, "Blocking is not supported on this server.")
+        mes(session, "Blocking is not supported on this server.")
     elif sub == DETAILS_SUB_COMPLETIONS:
-        _mes(session, "Raid completions are not tracked yet.")
-    elif sub == DETAILS_SUB_CLEAR:
-        # Clear All (invocations tab, leader only)
-        if my is not None and uname == my.leader and not my.entered:
-            my.invocations = [0, 0, 0]
-            _recompute_raid_level(my)
-            open_party_details(session, my)
-    elif DETAILS_KICK_BASE <= sub < DETAILS_SORT_UP_BASE:
-        # Kick (row ≥ 1) / Quit Party (own row 0, leader view).
-        if my is None or uname != my.leader:
-            return
-        row = sub - DETAILS_KICK_BASE
-        if row == 0:                        # leader "Quit Party" = disband
-            disband_party(my)
-            close_modals(session)
-        elif row < len(my.members):
-            kick_member(session, my.members[row])
-            open_party_details(session, my)
-    elif DETAILS_SORT_UP_BASE <= sub < DETAILS_ACCEPT_BASE:
-        # Move up (20-27) / Move down (28-35).  Slot 0 is pinned:
-        # members[0]==leader is the invariant behind the frame title,
-        # Quit Party row and the primary varbit flags.
-        if my is None or uname != my.leader:
-            return
-        if sub < DETAILS_SORT_DOWN_BASE:
-            row, dst = sub - DETAILS_SORT_UP_BASE, sub - DETAILS_SORT_UP_BASE - 1
+        mes(session, "Raid completions are not tracked yet.")
+    elif _leader_view(session, view):
+        _leader_action(session, view, sub)
+
+
+def _party_action(session, view):
+    party = view.party
+    name = session.username.lower()
+    if _role(party, name) != view.role:
+        open_party_details(session, party)
+        return
+    current = get_party(name)
+    if current is party:
+        if name == party.leader:
+            disband_party(party)
+            if_close_sub(session, MAINMODAL)
         else:
-            row, dst = sub - DETAILS_SORT_DOWN_BASE, sub - DETAILS_SORT_DOWN_BASE + 1
-        if 1 <= row < len(my.members) and 1 <= dst < len(my.members):
-            m = my.members
-            m[row], m[dst] = m[dst], m[row]
-            open_party_details(session, my)
-    elif DETAILS_ACCEPT_BASE <= sub < DETAILS_INVOC_BASE:
-        # Applicant accept (36-43) / decline (44-51), leader only.
-        if my is None or uname != my.leader:
-            return
-        if sub < DETAILS_DECLINE_BASE:
-            row, accept = sub - DETAILS_ACCEPT_BASE, True
-        else:
-            row, accept = sub - DETAILS_DECLINE_BASE, False
-        if row >= len(my.applicants):
-            return
-        target = my.applicants[row]
-        if accept:
-            target_session = _resolve(target)
-            if target_session is None:
-                my.applicants.remove(target)
-                _mes(session, f"{_display_name(target)} is no longer "
-                              f"online.")
-            elif join_party(target_session, my):
-                _mes(target_session, "Your application was accepted.")
-                open_party_details(target_session, my)
-            else:
-                my.applicants.remove(target)
-        else:
-            my.applicants.remove(target)
-            declined = _resolve(target)
-            if declined is not None:
-                _mes(declined, "Your application to join the party "
-                               "was declined.")
-        open_party_details(session, my)
-    elif DETAILS_INVOC_BASE <= sub <= DETAILS_MAX_SUB:
-        # Invocation toggle (leader only; locked once entered).
-        if my is None or uname != my.leader:
-            return
-        if my.entered:
-            _mes(session, "Invocations cannot be changed once the "
-                          "raid has begun.")
-            return
-        idx = sub - DETAILS_INVOC_BASE
-        if idx < len(INVOCATIONS) and _inv_toggle(my, idx):
-            open_party_details(session, my)
+            leave_party(session)
+            open_party_list(session)
+    elif current is not None:
+        mes(session, "You are already in a party.")
+    elif name in party.applicants:
+        party.applicants.remove(name)
+        mes(session, "You have withdrawn your application.")
+        open_party_details(session, party)
+    elif len(party.members) >= MAX_PARTY:
+        mes(session, "That party is full.")
+    elif party.entered:
+        mes(session, "That party has already begun their raid.")
     else:
-        logger.info(f"[{session.username}] partydetails sub={sub} "
-                    f"unhandled (tab/completions/etc.)")
+        party.applicants.append(name)
+        mes(session, "You have applied to join the party.")
+        leader = _resolve(party.leader)
+        if leader is not None:
+            mes(leader, f"{_display_name(name)} has applied to join your party.")
+        open_party_details(session, party)
+
+
+def _same_row(shown, current, row):
+    return 0 <= row < len(shown) and row < len(current) and shown[row] == current[row]
+
+
+def _leader_action(session, view, sub):
+    party = view.party
+    if sub in (DETAILS_SUB_PRESET_LOAD, DETAILS_SUB_PRESET_SAVE):
+        if party.entered and sub == DETAILS_SUB_PRESET_LOAD:
+            return
+        slot = session.varps.get_varbit(VB_PRESET_SELECTED)
+        if not 1 <= slot <= PRESET_SLOTS:
+            mes(session, "Select a preset slot first.")
+            return
+        preset = refs.TOA_INVOCATION_PRESETS[slot - 1]
+        if sub == DETAILS_SUB_PRESET_LOAD:
+            party.invocations = _sanitize_invocations([session.varps.get_varp(v) for v in preset])
+            _recompute_raid_level(party)
+        else:
+            for varp, value in zip(preset, party.invocations):
+                session.varps.set_varp(varp, value)
+            _flush_varps(session)
+            mes(session, f"Invocations saved to preset {slot}.")
+    elif sub == DETAILS_SUB_CLEAR:
+        if party.entered:
+            return
+        party.invocations = [0, 0, 0]
+        _recompute_raid_level(party)
+    elif DETAILS_KICK_BASE <= sub < DETAILS_ACCEPT_BASE:
+        row = (sub - DETAILS_KICK_BASE) % MAX_PARTY
+        if not _same_row(view.members, party.members, row):
+            return
+        if sub < DETAILS_SORT_UP_BASE:
+            if row == 0:
+                _party_action(session, view)
+                return
+            kick_member(session, view.members[row])
+        else:
+            dst = row - 1 if sub < DETAILS_SORT_DOWN_BASE else row + 1
+            if row == 0 or dst == 0 or not _same_row(view.members, party.members, dst):
+                return
+            party.members[row], party.members[dst] = party.members[dst], party.members[row]
+    elif DETAILS_ACCEPT_BASE <= sub < DETAILS_INVOC_BASE:
+        row = (sub - DETAILS_ACCEPT_BASE) % MAX_PARTY
+        if not _same_row(view.applicants, party.applicants, row):
+            return
+        _answer_application(session, party, view.applicants[row], sub < DETAILS_DECLINE_BASE)
+    elif DETAILS_INVOC_BASE <= sub <= DETAILS_MAX_SUB:
+        if party.entered:
+            mes(session, "Invocations cannot be changed once the raid has begun.")
+            return
+        if not _inv_toggle(party, sub - DETAILS_INVOC_BASE):
+            return
+    else:
+        return
+    open_party_details(session, party)
+
+
+def _answer_application(session, party, name, accept):
+    target = _resolve(name)
+    if not accept or target is None:
+        party.applicants.remove(name)
+        if target is not None:
+            mes(target, "Your application to join the party was declined.")
+        elif accept:
+            mes(session, f"{_display_name(name)} is no longer online.")
+    elif party.entered or len(party.members) >= MAX_PARTY:
+        mes(session, "That party has already begun their raid." if party.entered else "That party is full.")
+        return
+    elif join_party(target, party):
+        mes(target, "Your application was accepted.")
+    else:
+        party.applicants.remove(name)
+    if target is not None:
+        _refresh_details(target, party)
 
 
 def sync_party(party):
@@ -531,7 +453,6 @@ def _clear_membership(session):
     session.varps.set_varp(VARP_MYCONTROLLER, -1)
     session.varps.set_varbit(VB_PARTYSTATUS, 0)
     _flush_varps(session)
-    _viewing.pop(session.username.lower(), None)
 
 
 def _hp_state(player, state):
@@ -624,14 +545,6 @@ def _build_member_string(username):
     ])
 
 
-# ======================================================================
-# Small helpers
-# ======================================================================
-
-# ======================================================================
-# Invocation state (bit layout from procs 6755 / toa_raid_level 6842)
-# ======================================================================
-
 def _inv_field_pos(bit):
     """param_1159 → (bitfield index, bit position)."""
     if bit > 61:
@@ -691,11 +604,8 @@ def _sanitize_invocations(fields):
 
 
 def _on_preset_slot_button(session, op, sub):
-    if is_delayed(session) or not 0 <= sub < PRESET_SLOTS:
-        return False
-    uname = session.username.lower()
-    party = get_party(uname)
-    if party is None or party.leader != uname or _viewing.get(uname) != party.id:
+    view = session.main_modal_data
+    if is_delayed(session) or not _leader_view(session, view):
         return False
     if op == 1:
         session.varps.set_varbit(VB_PRESET_SELECTED, sub + 1)
@@ -703,11 +613,10 @@ def _on_preset_slot_button(session, op, sub):
         for varp in refs.TOA_INVOCATION_PRESETS[sub]:
             session.varps.set_varp(varp, 0)
     _flush_varps(session)
-    open_party_details(session, party)
+    open_party_details(session, view.party)
 
 
 def _resolve(username):
-    """username (any case) → live PlayerSession or None."""
     if _server is None:
         return None
     target = username.lower()
@@ -721,21 +630,12 @@ def _display_name(username):
     return username.capitalize()
 
 
-def _mes(session, text):
-    from api.player_output.ui_api import mes
-    mes(session, text)
-
-
 def _mes_party(party, text):
     for uname in party.members:
         sess = _resolve(uname)
         if sess is not None:
-            _mes(sess, text)
+            mes(sess, text)
 
-
-# ======================================================================
-# Logout / disconnect cleanup
-# ======================================================================
 
 def _on_session_logout(session=None, **_):
     if session is None:
@@ -745,9 +645,6 @@ def _on_session_logout(session=None, **_):
     for p in list(_parties.values()):
         if uname in p.applicants:
             p.applicants.remove(uname)
-    _viewing.pop(uname, None)
-    _list_lines.pop(uname, None)
-    _details_tab.pop(uname, None)
 
 
 def reset_party_entered(owner_username):

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with party panel ownership.**
+**Improve the shared gameplay API and engine first. Start with sailing noticeboard ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,27 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Party panel ownership
+## Active batch · Sailing noticeboard ownership
 
-**First change** · Extend [PartySelectionPackets](tests/test_protocol_interfaces.py).
-Create a party for the player with invocations [1, 0, 0]. Register a
-second party led by someone else and show its details with
-open_party_details. Send RESUME_PAUSEBUTTON 774:1 sub 5 (Clear All).
-This clears the player's own invocations and switches the displayed
-party. A leader viewing another party must not edit either party.
+**First change** · Extend the registered noticeboard test in
+[test_sailing_task_lifecycle.py](tests/test_sailing_task_lifecycle.py).
+Open the board, call delay(session, 2), then publish the registered
+IF_BUTTON Op1 for row 101 at index × TASK_BOARD_WIDGET_STRIDE.
+The task info prompt opens during the delay. Replacing the board with
+main modal 212 also leaves _task_board_dbrows and _task_board_dock set.
 
-1. Trace the pinned ToaPartyListScript.partyDetailsLoop, handleClearInvocations,
-   preset, membership and refresh handlers. Compare
-   [toa_party.py](content/bosses/toa/toa_party.py) with the shared main
-   modal data and cleanup in [ui_api.py](api/player_output/ui_api.py).
-   The 774:98 preset handler checks the viewed party. Several 774:1
-   actions use membership alone.
-2. Bind displayed list rows, party identity and tab to the live panel
-   where appropriate. Review _list_lines, _viewing and _details_tab
-   and all readers before removing duplicate state. Keep membership
-   independent of panel closure. Revalidate the displayed party, role
-   and selected member or applicant before mutation.
-3. Cover 772 and 774 refresh, navigation, application and leader actions,
-   changed rows, disband, replacement, delay, walk and logout. Verify
-   ordinary IF_BUTTON presets separately. Preserve persistent controls
-   and keep raid gameplay separate from the panel lifecycle.
+1. Trace pinned OpenRune modal selection, delay and resume handling.
+   Check for a port task counterpart and follow AGENTS.md for gaps.
+   Compare [sailing_tasks.py](content/skills/sailing/sailing_tasks.py)
+   with on_modal_button, open_input_overlay and main modal cleanup.
+2. Bind dock and displayed rows to the live board. Migrate selection,
+   reply, redraw and cancellation callers together. Remove superseded
+   session fields and close hooks. Check which input owns the popup
+   before changing any shared dispatch rules.
+3. Verify delayed selection and retry, invalid or revoked rows, valid
+   acceptance and decline, replacement including another dock, walking,
+   logout and stale replies. Preserve active task slots and cargo.
+   Check the related task cancellation prompt for the same lifetime gap.
 
 **Port task preference** · Both affirmative noticeboard cancellation
 choices currently cancel the task. Verify the preference source and
