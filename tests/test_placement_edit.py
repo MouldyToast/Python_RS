@@ -4,6 +4,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.player_output import dialogs, ui_api
+from api.player_output.interfaces import InterfaceState
+from engine.game.player_queue import delay, process_queues
 from api.instances.instance_region import InstanceRegion
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingHotspotDefinition
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
@@ -121,22 +124,60 @@ class PlacementEditTests(unittest.TestCase):
         self.queue.assert_not_called()
         self.server.sailing_content.facilities.get_facility_by_dbrow.assert_not_called()
 
+    def modify(self):
+        self.session.ui = InterfaceState()
+        self.session.open_modal_ifaces = []
+        self.session.varps.flush_changed = lambda: ()
+        self.session.packet_writer = Mock()
+        self.session.writer = Mock()
+        shop._handle_facility_op5(self.session, {"id": self.old.loc_id, "x": 6403, "z": 65}, self.server)
+        self.assertTrue(self.session.ui.contains_modal(219))
+
+    def choose(self, pick):
+        dialogs.handle_resume_pausebutton(self.session, (219, 1, pick), {})
+
+    def test_modify_busy_ends_with_its_menu(self):
+        for reason in ("early", "replacement", "delay", "decline", "no"):
+            with self.subTest(reason=reason):
+                self.modify()
+                if reason == "early":
+                    self.choose(3)
+                elif reason == "replacement":
+                    dialogs.mesbox(self.session, "Replacement", None)
+                process_queues(self.session)
+                if reason not in ("early", "replacement"):
+                    self.assertEqual(self.values[shop.VB_BUSY], 1)
+                    if reason == "delay":
+                        delay(self.session, 2)
+                        self.choose(2)
+                        delay(self.session, 0)
+                    elif reason == "no":
+                        self.choose(1)
+                        self.assertEqual(self.values[shop.VB_BUSY], 1)
+                        self.choose(2)
+                    else:
+                        self.choose(3)
+                self.assertFalse(self.session.ui.contains_modal(219))
+                self.assertEqual(self.values.get(shop.VB_BUSY, 0), 0)
+                ui_api.clear_chat_dialog(self.session)
+                self.queue.assert_not_called()
+
     def test_stale_dialog_and_queued_removal_cannot_remove_new_placement(self):
-        with patch("api.player_output.dialogs.choice_dialog") as dialog:
-            shop._handle_facility_op5(self.session, {"id": self.old.loc_id, "x": 6403, "z": 65}, self.server)
-            first_choice = dialog.call_args.args[3]
-            first_choice(1)
-            confirm = dialog.call_args.args[3]
-            self.values[self.key] = 2
-            confirm(1)
-            self.assertEqual(self.queue.call_count, 1)  # only the original busy action
-            self.values[self.key] = 1
-            shop._handle_facility_op5(self.session, {"id": self.old.loc_id, "x": 6403, "z": 65}, self.server)
-            dialog.call_args.args[3](1)
-            dialog.call_args.args[3](1)
-            commit = self.queue.call_args.args[2]
-            self.values[self.key] = 2
-            commit(self.session)
+        self.modify()
+        process_queues(self.session)
+        self.choose(1)
+        self.values[self.key] = 2
+        self.choose(1)
+        self.queue.assert_not_called()
+        self.values[self.key] = 1
+        self.modify()
+        self.choose(1)
+        self.choose(1)
+        self.queue.assert_called_once()
+        self.assertEqual(self.values[shop.VB_BUSY], 1)
+        self.values[self.key] = 2
+        self.queue.call_args.args[2](self.session)
+        self.assertEqual(self.values[shop.VB_BUSY], 0)
         self.assertEqual(self.values[self.key], 2)
         self.cargo.assert_not_called()
         self.collision.assert_not_called()

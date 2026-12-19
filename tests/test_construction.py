@@ -161,6 +161,29 @@ class ConstructionPackets(MapTestCase):
         self.ticks(10)
         self.assertEqual([item.furniture for item in self.room.furniture], ["CRUDE_WOODEN_CHAIR"])
 
+    def test_interrupted_preview_unplaces_once_without_building(self):
+        for reason in ("delay", "replacement", "logout"):
+            with self.subTest(reason=reason):
+                self.click(15305)
+                self.pick(212, 4, 1)
+                preview = self.player.poh_preview
+                with patch.object(self.plugin, "_preview_unplace", wraps=self.plugin._preview_unplace) as undo:
+                    if reason == "delay":
+                        delay(self.player, 2)
+                        self.pick(219, 1, 3)
+                        delay(self.player, 0)
+                    elif reason == "replacement":
+                        dialogs.mesbox(self.player, "Replacement", None)
+                        self.pick(219, 1, 3)
+                        self.assertTrue(self.player.ui.contains_modal(229))
+                        self.pick(229, 4, -1)
+                    else:
+                        PlayerLogoutProcess({1: self.player}, Mock()).queue_logout(self.player)
+                    self.assertIsNone(self.player.poh_preview)
+                    undo.assert_called_once_with(self.player.poh_active, preview, self.player)
+                self.assertEqual(self.player.poh_active.house.rooms, [self.room])
+                self.assertEqual(_get_inv(self.player)[0], (995, 5000))
+
     def test_walk_dismisses_room_preview(self):
         self.click(15305)
         self.pick(212, 4, 1)

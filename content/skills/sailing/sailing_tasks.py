@@ -33,7 +33,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
 from api.inv_plugin.inventory_api import inv_exchange
-from api.player_output.dialogs import npc_dialogue as _show_npc_dialog
+from api.player_output.dialogs import item_statement, npc_dialogue
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN, inv_add_all
 from api.mechanics.task_slots import TaskSlot
@@ -201,7 +201,7 @@ def cancel_courier_action(session):
 
 
 def _close_courier_action(session, **_):
-    if cancel_courier_action(session):
+    if cancel_courier_action(session) and getattr(session, "logged_in", True):
         from api.player_output.output import _flush_varps
 
         _flush_varps(session)
@@ -242,24 +242,9 @@ def _restore_courier_cargo(session, tables, **_):
         _flush_varps(session)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# OBJECTBOX DIALOG
-# ═══════════════════════════════════════════════════════════════════
-
-def _show_objectbox(session, obj_id, text, callback=None):
-    from api.player_output.dialogs import item_statement
-
-    item_statement(session, obj_id, text, callback, announce=False)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# NOTICE BOARD — OPEN
-# ═══════════════════════════════════════════════════════════════════
-
 def open_task_board(session, dock: DockDef, tables: PortTaskTables):
-    """Open the task notice board for a dock."""
     from api.player_output.ui_api import (
-        if_open_main_modal, run_client_script, if_set_events,
+        clear_chat_dialog, if_open_main_modal, run_client_script, if_set_events,
     )
     from api.player_output.interfaces import IfEvent
 
@@ -273,8 +258,7 @@ def open_task_board(session, dock: DockDef, tables: PortTaskTables):
     while len(board_dbrows) < TASK_BOARD_SLOTS:
         board_dbrows.append(0)
 
-    _forget_task_board(session)
-    session._task_cancel_token = None
+    clear_chat_dialog(session)
     session._task_board_dbrows = board_dbrows
     session._task_board_dock = dock
 
@@ -334,10 +318,9 @@ def _on_task_accept_decline(session, count: int, dbrow: int, server):
             return
         task_id = task.task_id
 
-        # ── Already holding this task? → cancel confirmation ──────
         existing_slot = _slot_holding_task(session, task_id)
         if existing_slot is not None:
-            _show_cancel_confirm(session, task_id, task, existing_slot, server)
+            _show_cancel_confirm(session, task, existing_slot, server)
             return
 
         slot_idx = _find_empty_slot(session)
@@ -361,72 +344,33 @@ def _on_task_accept_decline(session, count: int, dbrow: int, server):
         open_task_board(session, dock, tables)
 
 
-def _show_cancel_confirm(session, task_id, task, slot_idx, server):
-    """Close the board and show the cancel confirmation chatmenu.
-
-    Capture-confirmed sequence (tick 204):
-      if_closesub 941:5 (info popup — already done by caller)
-      runclientscript 2379 (chatbox_resetbackground)
-      if_closesub 161:16 (task board)
-      chatbox_multi_init "Cancel port task: {name}?"
-        options: "Yes." / "Yes, and don't ask again." / "No."
-    """
-    from api.player_output.ui_api import _close_sub, run_client_script
+def _show_cancel_confirm(session, task, slot_idx, server):
     from api.player_output.dialogs import choice_dialog
+    from api.player_output.ui_api import MAINMODAL, if_close_sub, mes, run_client_script
 
     if not task.cancellable:
-        from api.player_output.ui_api import mes
-
         mes(session, "You cannot cancel that port task.")
         return
 
-    # Close the task board before opening the chatmenu
-    run_client_script(session, refs.client_scripts.toplevel_chatbox_resetbackground)  # toplevel_chatbox_resetbackground
-    _close_sub(session, 161, 16, "task_board")
-    dock = getattr(session, "_task_board_dock", None)
-    _forget_task_board(session)
-    token = session._task_cancel_token = object()
+    dock = session._task_board_dock
     expected = TaskSlot.read(session.varps, TASK_SLOTS[slot_idx])
+    run_client_script(session, refs.client_scripts.toplevel_chatbox_resetbackground)
+    if_close_sub(session, MAINMODAL)
+    _forget_task_board(session)
 
-    task_name = task.name
-    title = f"Cancel port task: {task_name}?"
-    options = ["Yes.", "Yes, and don't ask again.", "No."]
-
-    def _on_cancel_choice(pick):
-        if getattr(session, "_task_cancel_token", None) is not token:
+    def choose(pick):
+        if session.open_modal_ifaces:
             return
-        session._task_cancel_token = None
-        if getattr(session, "open_modal_ifaces", ()):
+        if pick in (1, 2) and not _cancel_port_task(session, server, task, slot_idx, expected):
             return
-        _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server)
+        if dock is not None:
+            open_task_board(session, dock, server.sailing_content.port_tasks)
 
-    choice_dialog(session, title, options, _on_cancel_choice)
-
-
-def _handle_cancel_choice(session, pick, task, slot_idx, dock, expected, server):
-    """Handle the cancel confirmation choice.
-
-    pick=1: "Yes." — cancel and reopen board
-    pick=2: "Yes, and don't ask again." — cancel + skip future confirms
-    pick=3: "No." — reopen board without cancelling
-    """
-    if pick not in (1, 2, 3):
-        return
-    tables = server.sailing_content.port_tasks
-    if pick in (1, 2):
-        if not _cancel_port_task(session, server, task, slot_idx, expected):
-            return
-
-        # pick=2: "don't ask again" — TODO: needs a varbit to
-        # suppress future cancel confirms. For now, same as pick=1.
-
-    # Reopen the original board (all three choices)
-    if dock is not None:
-        open_task_board(session, dock, tables)
+    choice_dialog(session, f"Cancel port task: {task.name}?",
+                  ("Yes.", "Yes, and don't ask again.", "No."), choose)
 
 
 def _cancel_port_task(session, server, task, slot_idx, expected):
-    """One cancellation owner for the noticeboard and Port master."""
     from api.player_output.ui_api import mes
     from api.player_output.output import _flush_varps
 
@@ -498,12 +442,9 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
         mes(session, "You cannot pick up any cargo as your hands are full.")
         return
 
-    # Tick N+1
     token = session._courier_action = object()
     session.varps.set_varbit(slot_vbs["taken"], state.taken + 1)
     _set_carried_cargo(session, True, slot_idx=slot_idx)
-    # TSPS Ledger.PortTasks.js LAST_SLOT_ATTRIBUTE is session-only pickup
-    # history, independent of the carried marker cleared by putting cargo down.
     session._last_cargo_slot = slot_idx
     session.varps.set_varbit(VB_BUSY, 1)
     _flush_varps(session)
@@ -519,7 +460,6 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
     _synth_sound(session, SYNTH_CARGO_PICKUP,
                  delay=SYNTH_CARGO_PICKUP_DELAY)
 
-    # Tick N+1: objectbox — VB_BUSY cleared on continue (tick N+2)
     def _pickup_tick2(session):
         if getattr(session, "_courier_action", None) is not token:
             return
@@ -532,11 +472,7 @@ def _do_cargo_pickup(session, server, task_id, task, slot_idx):
                 + _more_crates(task.cargo_amount - state.taken - 1, "collect"))
         mes(session, text)
 
-        def _pickup_continue():
-            if getattr(session, "_courier_action", None) is token:
-                _close_courier_action(session)
-
-        _show_objectbox(session, cargo_obj_id, text, callback=_pickup_continue)
+        item_statement(session, cargo_obj_id, text, announce=False, on_close=_close_courier_action)
         if_set_text(session, COMP_COMBAT_TITLE, cargo_name)
         if_set_text(session, COMP_COMBAT_CATEGORY, "Category: Unarmed")
         combat_level = getattr(session.player_info_state,
@@ -722,12 +658,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         s.player_info_state.set_bas_override(None)
         _flush_varps(s)
 
-        def resume():
-            if getattr(s, "_courier_action", None) is not token:
-                return
-            _close_courier_action(s)
-
-        _show_objectbox(s, cargo_obj_id, text, callback=resume)
+        item_statement(s, cargo_obj_id, text, announce=False, on_close=_close_courier_action)
 
     queue_action(session, 1, commit)
 
@@ -763,7 +694,6 @@ class PortTaskRewardPersistence(PersistenceSegment):
 
     def save(self, session):
         state = _sync_completion_day(session)
-        _forget_port_master(session)
         return {
             "unclaimed": list(state.unclaimed),
             "pending_bags": {str(id): list(reward) for id, reward in state.pending_bags.items()},
@@ -867,7 +797,6 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     if (obj_id not in catalog.open_ops or not 0 <= slot < backpack.size
             or getattr(session, "open_modal_ifaces", ())
             or session.varps.get_varbit(VB_BUSY)
-            or getattr(session, "_port_master_action", None) is not None
             or has_chat_dialog(session)):
         return
     entry = backpack[slot]
@@ -875,7 +804,8 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
         return
     bounds = catalog.coin_range(obj_id)
     if bounds is not None and backpack.free_space() == 0:
-        _show_objectbox(session, obj_id, "You need at least two free inventory spaces to open<br>this sack.")
+        item_statement(session, obj_id, "You need at least two free inventory spaces to open<br>this sack.",
+                       announce=False)
         return
     if bounds is None and obj_id not in catalog.loot_by_bag:
         mes(session, "This reward bag has no supported loot table.")
@@ -892,21 +822,11 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     pending.pop(obj_id, None)
 
 
-def _forget_port_master(session, **_):
-    session._port_master_action = None
-
-
 def _master_reply(session, server, npc, callback):
-    """A dialogue continuation is owned by the live clicked NPC and this position."""
-    token = session._port_master_action = object()
     position = _courier_position(session)
 
     def reply(*args):
-        if getattr(session, "_port_master_action", None) is not token:
-            return
-        _forget_port_master(session)
-        if (getattr(session, "logged_in", True) is False or _courier_position(session) != position
-                or server.npc_world.get(npc.index) is not npc or npc.dead):
+        if _courier_position(session) != position or server.npc_world.get(npc.index) is not npc or npc.dead:
             return
         callback(*args)
 
@@ -914,13 +834,12 @@ def _master_reply(session, server, npc, callback):
 
 
 def _master_say(session, npc, text, callback=None):
-    _show_npc_dialog(session, npc.type_id, npc.name, text, callback=callback)
+    npc_dialogue(session, npc.type_id, npc.name, text, callback=callback)
 
 
 def _claim_rewards(session, npc, *, server, **_):
     from engine.game.inv import get_inv, inv_send
 
-    _forget_port_master(session)
     pending = _reward_state(session).unclaimed
     if not pending:
         _master_say(session, npc, "According to my records, you don't have any port task rewards to claim.")
@@ -928,7 +847,6 @@ def _claim_rewards(session, npc, *, server, **_):
     backpack = get_inv(session, INV_INVENTORY)
     kept = []
     for item_id in pending:
-        # TSPS Claim-rewards needs a free slot even for a stackable bag.
         if not backpack.has_free_space() or not inv_add_all(backpack, server, [(item_id, 1)]):
             kept.append(item_id)
     if len(kept) != len(pending):
@@ -994,21 +912,17 @@ def _master_talk(session, npc, *, server, **_):
 
 
 def register_task_rewards(bus, server):
-    """Bind actual packed inventory/NPC ops and the shared account pipeline."""
     from api.script.script_dsl import on_op_held, on_op_npc
 
     catalog = server.sailing_content.port_task_rewards
     for obj_id, op in catalog.open_ops.items():
         on_op_held(bus, op, obj_id, partial(_open_reward_bag, server=server))
-    # TSPS registers by the packed display name. Register only real
-    # definition ops; registering a type does not introduce any NPC spawn.
     handlers = {"Talk-to": _master_talk, "Claim-rewards": _claim_rewards, "Cancel-task": _master_cancel}
     for npc_id, typ in server.npc_world.npc_types.items():
         if typ.name == "Port master":
             for op, action in typ.ops.items():
                 if action in handlers:
                     on_op_npc(bus, op, npc_id, partial(handlers[action], server=server))
-    bus.subscribe_unbound("dialog_close", _forget_port_master)
     server.persistence_registry.register(PortTaskRewardPersistence(catalog))
 
 

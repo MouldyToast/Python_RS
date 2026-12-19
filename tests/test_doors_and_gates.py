@@ -13,6 +13,7 @@ from api.instances import instance_region
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
 from api.parsers.multiloc_builder import build_multiloc_table
+from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
 from api.script import script_dsl
 from api.stats.stats import STAT_CRAFTING, init_stats
@@ -23,14 +24,16 @@ from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, V
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv, inv_count
 from engine.game.loc_world import LocWorld, _zone_queue
-from engine.game.player_queue import process_queues
+from engine.game.player_queue import delay, process_queues
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
+from net import client_encoders, interface_output
 from net.crypto import IsaacRandom
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf, PacketReader
@@ -514,6 +517,49 @@ class DoorAndGateTests(MapTestCase):
         self.assertEqual(dict(self.world.visual_changes()), self.world._changes)
         self.assert_live(*AL_KHARID)
 
+    def toll_player(self):
+        self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
+        self.inputs = PlayerInputProcess({}, self.dispatcher, self.bus, None, Mock(),
+                                         packet_registry=self.server.packet_registry)
+        south = AL_KHARID[0]
+        player = self.player(south.x - 1, south.z)
+        player.ui = InterfaceState(self.bus)
+        player.packet_writer = Mock()
+        player.writer = Mock()
+        player.logged_in = True
+        player.incoming_packets = deque()
+        get_inv(player, INV_INVENTORY)[0] = (995, 14)
+        return player
+
+    def reply(self, player, interface, child, sub):
+        (opcode, _), payload = client_encoders.resume_pause_button(interface << 16 | child, sub)
+        player.incoming_packets.append((opcode, payload))
+        self.inputs.process(player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def test_al_kharid_delayed_replies_cancel_without_payment_or_movement(self):
+        self.place_cached(*AL_KHARID)
+        south = AL_KHARID[0]
+        replies = ((217, 5, -1), (231, 5, -1), (219, 1, 3), (217, 5, -1))
+        for step, reply in enumerate(replies):
+            with self.subTest(step=step):
+                player = self.toll_player()
+                self.click(player, south, visible_id=44052)
+                for earlier in replies[:step]:
+                    self.reply(player, *earlier)
+                self.assertTrue(player.ui.contains_modal(reply[0]))
+                delay(player, 2)
+                self.reply(player, *reply)
+                self.assertFalse(player.ui.modals)
+                self.assertEqual(player._delay_ticks, 2)
+                process_queues(player)
+                process_queues(player)
+                self.reply(player, *reply)
+                self.assertFalse(player.ui.modals)
+                self.assertEqual(inv_count(get_inv(player, INV_INVENTORY), 995), 14)
+                self.assertEqual(player.cur_x, south.x - 1)
+
     def test_al_kharid_requires_toll_and_dialogue_crosses_on_next_tick(self):
         self.place_cached(*AL_KHARID)
         south = AL_KHARID[0]
@@ -522,19 +568,19 @@ class DoorAndGateTests(MapTestCase):
         self.messages.assert_called_with(player, "You don't have enough coins.")
         self.assertEqual(player.cur_x, south.x - 1)
 
+        player = self.toll_player()
         bag = get_inv(player, INV_INVENTORY)
-        bag[0] = (995, 14)
-        with (
-            patch("content.generic.locs.al_kharid_gate.player_dialogue") as own,
-            patch("content.generic.locs.al_kharid_gate.npc_dialogue") as guard,
-            patch("content.generic.locs.al_kharid_gate.choice_dialog") as choice,
-        ):
-            self.click(player, south, visible_id=44052)
-            own.call_args.args[2]()
-            self.assertEqual(guard.call_args.args[1], 4287)
-            guard.call_args.args[4]()
-            choice.call_args.args[3](3)
-            own.call_args.args[2]()
+        self.click(player, south, visible_id=44052)
+        self.reply(player, 217, 5, -1)
+        self.assertTrue(player.ui.contains_modal(231))
+        self.assertIn(interface_output.set_npc_head(231, 2, 4287),
+                      [call.args[:2] for call in player.packet_writer.send_raw.call_args_list])
+        self.reply(player, 231, 5, -1)
+        self.reply(player, 219, 1, 3)
+        self.assertEqual(inv_count(bag, 995), 14)
+        self.reply(player, 217, 5, -1)
+        self.reply(player, 217, 5, -1)
+        self.assertFalse(player.ui.modals)
         self.assertEqual(player.cur_x, south.x - 1)
         self.assertEqual(inv_count(bag, 995), 4)
         process_queues(player)

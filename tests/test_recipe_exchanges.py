@@ -14,7 +14,7 @@ from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.inv import inv_count
-from engine.game.player_queue import process_queues, process_timers
+from engine.game.player_queue import delay, process_queues, process_timers
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
@@ -697,6 +697,17 @@ class RecipeTests(BankTestCase):
         self.assertTrue(self.player.ui.contains_modal(270))
         self.assertEqual(inv_count(self.backpack, 1987), 2)
         self.assertEqual(inv_count(self.backpack, 1995), 0)
+
+    def test_delayed_wine_choice_closes_without_starting_production(self):
+        self.wine_menu()
+        before = self.backpack[:]
+        delay(self.player, 2)
+        self.reply(1)
+        self.assertFalse(self.player.ui.contains_modal(270))
+        self.ticks(2)
+        self.reply(1)
+        self.ticks(22)
+        self.assertEqual(self.backpack[:], before)
 
     def test_closed_wine_menu_cannot_restart_production(self):
         self.wine_menu()

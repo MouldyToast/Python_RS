@@ -443,16 +443,6 @@ def _complete_spyglass(session):
         _finish_spyglass(session, sequence)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# SPYGLASS EXAMINE (held_op3) — description objectbox
-#
-# Capture: looking_glass.txt tick 1596:
-#   if_buttonx inventory:items (149:0) sub=13 obj=31803 op=3
-#   busy=1
-#   objectbox with description text
-#   resume_pausebutton → busy=0
-# ═══════════════════════════════════════════════════════════════════
-
 _SPYGLASS_DESC = (
     "This spyglass can be used to observe specific points of<br>"
     "interest throughout the seas. These observations will<br>"
@@ -461,25 +451,12 @@ _SPYGLASS_DESC = (
 
 
 def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, *, spyglass: int, **_):
-    """held_op3 on spyglass → description objectbox."""
     from api.player_output.dialogs import item_statement
 
-    _set_varbit(session, VB_BUSY, 1)
-    _flush_varps(session)
-
-    def finish():
-        _set_varbit(session, VB_BUSY, 0)
-        _flush_varps(session)
-
-    item_statement(session, spyglass, _SPYGLASS_DESC, finish, announce=False)
+    item_statement(session, spyglass, _SPYGLASS_DESC, announce=False, busy=True)
 
 
 def register_spyglass(bus, server):
-    """Wire spyglass handlers onto the event bus.
-
-    Client op=2 → held_op1 (BUTTON_OP_TO_HELD_OP subtracts 1)
-    Client op=3 → held_op2
-    """
     tables = server.sailing_content.charting
     spyglass, = tables.tools_by_slot[ChartToolSlot.SPYGLASS].items
     # held_op1 = "Look-through" → spyglass cutscene

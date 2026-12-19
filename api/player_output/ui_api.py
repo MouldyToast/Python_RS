@@ -476,6 +476,10 @@ def _clear_chat_input(session):
     for attr in _CHAT_DIALOG_ATTRS:
         if getattr(session, attr, None) is not None:
             setattr(session, attr, None)
+    cleanup = getattr(session, "chat_modal_cleanup", None)
+    if cleanup is not None:
+        session.chat_modal_cleanup = None
+        cleanup(session)
 
 
 def has_chat_dialog(session):

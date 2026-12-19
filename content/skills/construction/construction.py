@@ -13,7 +13,7 @@ from api.instances.instance_region import (
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import (
     if_set_events, mes, if_open_side, if_open_overlay, if_open_main_modal, if_close_sub, if_set_text,
-    close_modals, if_close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
+    clear_chat_dialog, close_modals, if_close_modals, run_client_script, FLOATER, OVERLAY_ATMOSPHERE,
 )
 from api.player_output.output import _synth_sound, _play_player_anim
 from api.player_output.dialogs import (
@@ -381,7 +381,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 
         production_task.register("poh_build_task")
         bus.subscribe_unbound("player_tick", self._house_tick)
-        bus.subscribe_unbound("dialog_close", self._clear_preview)
         bus.subscribe_unbound("map_build_complete", self._on_map_built)
         bus.subscribe_unbound("session_login", self._on_session_login)
 
@@ -524,7 +523,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         telejump(session, *_portal_tile(session.poh_house))
 
     def _release_house(self, session, active, *, saving=False):
-        self._clear_preview(session)
+        if getattr(session, "poh_preview", None) is not None:
+            clear_chat_dialog(session)
         mounted = getattr(session, "open_modal_ifaces", None)
         if not saving and mounted in ([ROOM_LIST[0]], [FURNITURE_CONTENTS[0]]):
             close_modals(session)
@@ -889,7 +889,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         active = self._building_house(session)
         if active is None:
             return
-        self._clear_preview(session)
+        if getattr(session, "poh_preview", None) is not None:
+            clear_chat_dialog(session)
         gx, gz, lx, lz, plane = self._relational_spawn(session, active)
         if lx == 7:
             gx += 1
@@ -943,36 +944,29 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             mes(session, "You can't afford to build that room.")
             return
 
-        session.poh_preview = {"kind": kind, "gx": gx, "gz": gz,
-                               "plane": plane, "rot": 0,
-                               "placed_keys": []}
-        self._creation_dialog(session)
+        preview = {"kind": kind, "gx": gx, "gz": gz, "plane": plane, "rot": 0, "placed_keys": []}
+        self._creation_dialog(session, active, preview)
 
-    def _creation_dialog(self, session):
-        preview = session.poh_preview
-        active = session.poh_active
+    def _creation_dialog(self, session, active, preview):
+        session.poh_preview = preview
         self._preview_place(active, preview, session)
 
+        def remove_preview(player):
+            player.poh_preview = None
+            self._preview_unplace(active, preview, player)
+
         def picked(pick):
-            if getattr(session, "poh_preview", None) is not preview:
-                return
             if self._building_house(session) is not active:
-                self._preview_unplace(active, preview, session)
-                session.poh_preview = None
                 return
             if pick in (1, 2):
-                self._preview_unplace(active, preview, session)
                 preview["rot"] = (preview["rot"] + (1 if pick == 1 else -1)) & 3
-                self._creation_dialog(session)
+                self._creation_dialog(session, active, preview)
             elif pick == 3:
-                self._clear_preview(session)
                 self._commit_room(session, active, preview)
-            else:
-                self._clear_preview(session)
 
         choice_dialog(session, "Select an Option",
                       ["Rotate clockwise", "Rotate anticlockwise",
-                       "Build", "Cancel"], picked)
+                       "Build", "Cancel"], picked, on_close=remove_preview)
 
     def _template_locs(self, house, kind):
         """[(local_x, local_z, loc_id, shape, angle), ...] of the
@@ -1070,15 +1064,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                     mgr._zone_copy.pop(key, None)
                 session.build_center_x = 0
                 session.build_center_z = 0
-
-    def _clear_preview(self, session):
-        st = getattr(session, "poh_preview", None)
-        active = getattr(session, "poh_active", None)
-        if st is None:
-            return
-        if active is not None:
-            self._preview_unplace(active, st, session)
-        session.poh_preview = None
 
     def _commit_room(self, session, active, st):
         house = active.house

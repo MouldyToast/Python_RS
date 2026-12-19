@@ -15,6 +15,7 @@ from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.combat_equipment_ops import handle_inventory_click
+from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
@@ -26,7 +27,11 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, INV_BANK, get_inv, inv_count
 from engine.game.npc_type_decoder import decode_all_npcs
 from engine.game.obj_type_decoder import decode_all_objs
+from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
+from net import client_encoders
 
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
@@ -67,20 +72,26 @@ class PackedTaskRewardTests(unittest.TestCase):
         stack.enter_context(patch("engine.game.inv._STACKABLE", {
             i for i, typ in self.obj_types.items() if typ.stackable or typ.certtemplate > 0
         }))
-        self.box = stack.enter_context(patch.object(tasks, "_show_objectbox"))
-        self.npc_box = stack.enter_context(patch.object(tasks, "_show_npc_dialog"))
-        self.player_box = stack.enter_context(patch("api.player_output.dialogs.player_dialogue"))
-        self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        self.box = stack.enter_context(patch.object(tasks, "item_statement", wraps=tasks.item_statement))
+        self.session.ui = InterfaceState(self.bus)
+        self.session.logged_in = True
+        self.session.packet_writer = Mock()
+        self.session.writer = Mock()
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        self.inputs = PlayerInputProcess({}, Mock(handles=lambda opcode: False), self.bus, None, Mock(),
+                                         packet_registry=self.server.packet_registry)
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "_obj_display_name", side_effect=lambda _, id: self.obj_types[id].name))
-        self.session.player_info_state = Mock()
+        self.session.player_info_state = Mock(combat_level=3)
 
     def click(self, slot, session=None):
         player = session or self.session
         player.combat = CombatState()
-        player.ui = InterfaceState()
+        if getattr(player, "ui", None) is None:
+            player.ui = InterfaceState()
         item = get_inv(player, INV_INVENTORY)[slot]
         handle_inventory_click(SimpleNamespace(server=self.server), player, 2, slot, item[0])
 
@@ -106,7 +117,24 @@ class PackedTaskRewardTests(unittest.TestCase):
         commit = self.queue.call_args.args[2]
         commit(self.session)
         commit(self.session)
-        self.box.call_args.kwargs["callback"]()
+        self.reply(193, 0, 1)
+
+    def test_delayed_courier_feedback_releases_busy_after_pickup_and_delivery(self):
+        task = self.catalog.by_id[8]
+        TaskSlot.reset(self.session.varps, self.fields, task.task_id)
+        tasks._do_cargo_pickup(self.session, self.server, task.task_id, task, 0)
+        for action in ("pickup", "delivery"):
+            with self.subTest(action=action):
+                if action == "delivery":
+                    tasks._do_cargo_delivery(self.session, self.server, task.task_id, task, 0,
+                                             self.docks_by_row[task.ending_port])
+                self.queue.call_args.args[2](self.session)
+                self.assertEqual(self.session.varps.get_varbit(tasks.VB_BUSY), 1)
+                delay(self.session, 2)
+                self.reply(193, 0, 1)
+                delay(self.session, 0)
+                self.assertEqual(self.session.varps.get_varbit(tasks.VB_BUSY), 0)
+                self.assertIsNone(self.session._courier_action)
 
     def test_packed_bag_operations_and_quest_flags(self):
         self.assertEqual(self.rewards.coin_bags, (34377, 34379, 34381, 34383, 34385))
@@ -150,6 +178,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields), TaskSlot(0, 0, 0, 0))
         self.xp.assert_called_once_with(self.session, STAT_SAILING, task.reward_xp)
         self.assertEqual(self.session.varps.get_varp(tasks.VP_TASKS_COMPLETED), 1)
+        npc_box = self.enterContext(patch.object(tasks, "npc_dialogue"))
         restored = self.save_and_load()
         self.assertEqual(restored.varps.get_varp(tasks.VP_TASKS_COMPLETED), 1)
         self.assertEqual(restored.varps.get_varbit(tasks.VB_TASKS_COMPLETED_TODAY), 1)
@@ -167,7 +196,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(inv_count(back, 34377), 1)
         self.assertEqual(inv_count(back, 32090), 1)
         self.assertEqual(tasks._reward_state(restored).unclaimed, [])
-        self.assertIn("don't have any port task rewards", self.npc_box.call_args.args[3])
+        self.assertIn("don't have any port task rewards", npc_box.call_args.args[3])
 
     def test_two_quest_deliveries_never_roll_bags_and_protect_first(self):
         self.backpack[:] = [(4151, 1)] * self.backpack.size
@@ -183,7 +212,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual([c.args[2] for c in self.xp.call_args_list], [100, 150])
         TaskSlot.reset(self.session.varps, self.fields, 599)
         self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)
-        self.choice.assert_not_called()
+        self.assertTrue(self.session.ui.contains_modal(231))
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields).task_id, 599)
 
     def test_coin_bag_full_pack_refusal_and_only_clicked_stack_consumed(self):
@@ -253,29 +282,66 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(self.backpack[0], (unsupported, 1))
         self.message.assert_called_once_with(self.session, "This reward bag has no supported loot table.")
 
+    def reply(self, group, child=5, sub=-1):
+        self.assertTrue(self.session.ui.contains_modal(group))
+        (opcode, _), payload = client_encoders.resume_pause_button(group << 16 | child, sub)
+        self.inputs._handle_client_packet(self.session, opcode, payload)
+
     def test_talk_claim_and_stale_cancel_choice_use_same_handlers(self):
         tasks._reward_state(self.session).unclaimed.append(34377)
         self.bus.publish("npc_op1", self.npc.type_id, session=self.session, npc=self.npc)
-        self.player_box.call_args.kwargs["callback"]()
-        self.npc_box.call_args.kwargs["callback"]()
-        self.choice.call_args.args[3](1)
-        self.player_box.call_args.kwargs["callback"]()
+        self.reply(217)
+        self.reply(231)
+        self.reply(219, 1, 1)
+        self.reply(217)
         self.assertEqual(self.backpack[0], (34377, 1))
         self.assertEqual(tasks._reward_state(self.session).unclaimed, [])
+        self.reply(231)
         TaskSlot.reset(self.session.varps, self.fields, 8)
         self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)
-        stale = self.choice.call_args.args[3]
         TaskSlot.reset(self.session.varps, self.fields, 9)
-        stale(1)
+        self.reply(219, 1, 1)
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields).task_id, 9)
         self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)
-        self.choice.call_args.args[3](1)
+        self.reply(219, 1, 1)
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields), TaskSlot(0, 0, 0, 0))
+
+    def test_interrupted_master_does_not_block_bag_after_chat_closes(self):
+        for reason in ("delay", "replacement"):
+            with self.subTest(reason=reason):
+                self.backpack[0] = (34377, 1)
+                self.bus.publish("npc_op1", self.npc.type_id, session=self.session, npc=self.npc)
+                if reason == "delay":
+                    delay(self.session, 2)
+                    self.reply(217)
+                    delay(self.session, 0)
+                else:
+                    dialogs.mesbox(self.session, "Replacement", None)
+                    self.reply(229, 4)
+                self.assertFalse(self.session.ui.modals)
+                self.click(0)
+                self.assertEqual(inv_count(self.backpack, 34377), 0)
+
+    def test_master_cannot_cancel_after_movement_death_or_npc_replacement(self):
+        TaskSlot.reset(self.session.varps, self.fields, 8)
+        for reason in ("move", "dead", "replacement"):
+            with self.subTest(reason=reason):
+                self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)
+                if reason == "move":
+                    self.session.cur_x += 1
+                elif reason == "dead":
+                    self.npc.dead = True
+                else:
+                    self.npc = SimpleNamespace(**vars(self.npc))
+                self.reply(219, 1, 1)
+                self.npc.dead = False
+                self.assertEqual(TaskSlot.read(self.session.varps, self.fields).task_id, 8)
 
     def test_daily_completion_reset_on_reload_preserves_total(self):
         self.session.varps.set_varp(tasks.VP_TASKS_COMPLETED, 7)
         self.session.varps.set_varbit(tasks.VB_TASKS_COMPLETED_TODAY, 3)
         tasks._reward_state(self.session).completed_day = "2020-01-01"
+        npc_box = self.enterContext(patch.object(tasks, "npc_dialogue"))
         restored = self.save_and_load()
         self.assertEqual(restored.varps.get_varp(tasks.VP_TASKS_COMPLETED), 7)
         self.assertEqual(restored.varps.get_varbit(tasks.VB_TASKS_COMPLETED_TODAY), 0)

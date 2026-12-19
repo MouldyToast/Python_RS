@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with delayed chat continuations.**
+**Improve the shared gameplay API and engine first. Start with delayed main-modal selections.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,32 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Delayed chat continuations
+## Active batch · Delayed main-modal selections
 
-**First change** · Extend [the gate tests](tests/test_doors_and_gates.py)
-with real dialogues, InterfaceState and registered pause-button packets.
-Click the south Al Kharid gate as 44052 from the west before quest stage
-100. With the player's opening line mounted, delay the player two ticks
-and send RESUME_PAUSEBUTTON 217:5 sub -1. The guard's reply (231) opens
-while the delay is still two ticks. The existing toll test calls mocked
-callbacks directly. No delayed reply should advance dialogue or pay a toll.
+**First change** · Extend [ConstructionPackets](tests/test_construction.py).
+Click 15305, delay two ticks and send RESUME_PAUSEBUTTON 212:4 sub 1.
+The menu survives. Clear the delay and replay the same packet to open a
+Parlour preview. Repeat with 4515 and 458:2 sub 1 to start a chair build.
+The current delay test explicitly groups valid delayed replies with
+revoked grants and does not replay them.
 
-1. Trace OpenRune ResumePauseButtonHandler and ProtectedAccess
-   resumePauseButtonWithProtectedAccess through failed resumption and
-   chat close. Compare [_continue_chat](api/player_output/dialogs.py),
-   choice and skill menus. Only the destroy path checks delay in
-   _continue_chat. Distinguish invalid grants from lost protected access.
-2. Verify delayed player and NPC lines, messages, item statements and
-   confirmations. Preserve replacement prompts, release owned busy state
-   on cancellation and verify duplicates, walking and logout. Run the
-   normal toll path through the third choice, payment and next tick.
-3. Check [_master_reply](content/skills/sailing/sailing_tasks.py) and
-   [gate callbacks](content/generic/locs/al_kharid_gate.py) for shared
-   continuation checks. Keep NPC identity, location and toll rules with
-   their actual owners. Keep main-modal and overlay button handling separate.
+1. Trace the pinned ResumePauseButtonHandler, PlayerMainProcess close
+   queue, ProtectedAccess.resumeWithMainModalProtectedAccess and live
+   main-modal selection callers. Check which replies consume the menu.
+   Compare [register_modal_selection and register_modal_pausebutton](api/player_output/dialogs.py).
+2. For one-shot selections, distinguish an invalid grant from a valid
+   response that loses protected access. Verify no preview, build, cost
+   or replay after cancellation. Preserve wrong-row and revoked-grant
+   behaviour, replacement menus, valid selections, walking and logout.
+3. Check [Nexus travel](content/skills/construction/rooms/portal_nexus.py)
+   and [party controls](content/bosses/toa/toa_party.py) before changing
+   shared dispatch. Distinguish persistent controls, Teleother confirmations
+   and ordinary IF_BUTTON actions from one-shot selections. Keep overlays
+   and chat separate. Verify unsuccessful replies cannot close a newer menu.
+
+**Port task preference** · Both affirmative noticeboard cancellation
+choices currently cancel the task. Verify the preference source and
+persistence before implementing “don't ask again”.
 
 **Browser input follow-up** · The gameframe script list includes 109
 (name) but lacks 108 (count) and 110 (string). Check the browser relay

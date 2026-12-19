@@ -792,17 +792,24 @@ def _handle_facility_build_trigger(session, row, server):
         return
 
     _facility_build_close(session)
-    token = session._shipyard_pending_build = object()
+    _queue_facility_edit(session, edit, lambda player: _facility_build_commit(
+        player, edit, option_index, facility, server))
 
-    def commit(s):
-        if getattr(s, "_shipyard_pending_build", None) is not token:
+
+def _queue_facility_edit(session, edit, apply):
+    token = session._shipyard_pending_build = object()
+    _set_varbit(session, VB_BUSY, 1)
+    _flush_varps(session)
+
+    def commit(player):
+        if getattr(player, "_shipyard_pending_build", None) is not token:
             return
-        s._shipyard_pending_build = None
-        if edit.region.contains(s.cur_x, s.cur_z) and _facility_edit_current(s, edit, server):
-            _facility_build_commit(s, edit, option_index, facility, server)
-        else:
-            _set_varbit(s, VB_BUSY, 0)
-            _flush_varps(s)
+        player._shipyard_pending_build = None
+        _set_varbit(player, VB_BUSY, 0)
+        if edit.region.contains(player.cur_x, player.cur_z):
+            apply(player)
+        _flush_varps(player)
+
     queue_action(session, 1, commit)
 
 
@@ -1042,8 +1049,6 @@ def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hots
     if fit_cargo_into(cargo, after):
         return True
     mes(session, "You'll need to empty your cargo hold first.")
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
     return False
 
 
@@ -1053,9 +1058,6 @@ def _refresh_facility_panel(session, boat_type):
 
 
 def _facility_build_commit(session, edit, option_index, facility, server):
-    """T+1: consume materials, set facility state, WE zone update,
-    sidepanel refresh, clear busy.
-    Capture: build_hook_location.txt tick 491."""
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1067,8 +1069,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
     if (edit.original_value == option_index + 1
             or server.sailing_content.facilities.get_facility(boat_type.key, hotspot, option_index) != facility):
-        _set_varbit(session, VB_BUSY, 0)
-        _flush_varps(session)
         return
 
     inv = get_inv(session, INV_INVENTORY)
@@ -1079,8 +1079,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
         refusal = "You need a saw and a hammer in order to build a facility."
     if refusal:
         mes(session, refusal)
-        _set_varbit(session, VB_BUSY, 0)
-        _flush_varps(session)
         return
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
         return
@@ -1107,7 +1105,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     if sp_vb is not None:
         _set_varbit(session, sp_vb, facility_value)
 
-    _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
     new_loc = hotspot_loc(region, boat_type, hs_def, facility, shipyard=True)
@@ -1154,82 +1151,43 @@ def _sidepanel_hotspot_varbit(hotspot):
     return VB_SIDEPANEL_HOTSPOTS_ALL[hotspot] if 0 <= hotspot < len(VB_SIDEPANEL_HOTSPOTS_ALL) else None
 
 
-# ═══════════════════════════════════════════════════════════════════
-# FACILITY OP5 — Modify / Remove / Replace
-# ═══════════════════════════════════════════════════════════════════
-
 def _handle_facility_op5(session, info, server):
-    """OPLOC5 on a built facility loc.  Opens the modify chatmenu:
-    'Completely remove it | Replace it | Do nothing.'
-    Capture: options_replace_it.txt tick 621, options_remove_it.txt tick 691."""
+    from api.player_output.dialogs import choice_dialog
+
     edit = _clicked_hotspot(session, info, server, 5)
     if edit is None:
         return
 
-    from api.player_output.dialogs import choice_dialog
+    def current(player):
+        return _facility_edit_current(player, edit, server)
 
-    def _on_modify_choice(pick):
-        if not _facility_edit_current(session, edit, server):
+    def choose(pick):
+        if not current(session):
             return
         if pick == 1:
-            # "Completely remove it" — confirmation dialog
-            _confirm_remove(session, edit, server)
+            choice_dialog(session, "Really remove it?", ("Yes.", "No."), confirm, busy=True)
         elif pick == 2:
-            # "Replace it" — open IF 939 focused on this hotspot
+            _set_varbit(session, VB_BUSY, 1)
             _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
-        # pick == 3 "Do nothing" — just dismiss
 
-    choice_dialog(session,
-                  "How would you like to modify this facility?",
-                  ["Completely remove it.", "Replace it.", "Do nothing."],
-                  _on_modify_choice)
-
-    def _set_busy(s):
-        if _facility_edit_current(s, edit, server):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-
-def _confirm_remove(session, edit, server):
-    """'Completely remove it' — second confirmation dialog.
-    Capture: options_remove_it.txt tick 695."""
-    from api.player_output.dialogs import choice_dialog
-
-    def _on_confirm(pick):
-        if pick == 1:
-            # "Yes" — perform removal
+    def confirm(pick):
+        if pick == 1 and current(session):
             _do_remove(session, edit, server)
-        # pick == 2 "No" — dismiss
 
-    choice_dialog(session,
-                  "Really remove it?",
-                  ["Yes.", "No."],
-                  _on_confirm)
+    choice_dialog(session, "How would you like to modify this facility?",
+                  ("Completely remove it.", "Replace it.", "Do nothing."),
+                  choose, deferred_busy_if=current)
 
 
 def _do_remove(session, edit, server):
-    """Execute facility removal.  Capture: options_remove_it.txt ticks 698–699.
-    T+0: anim + synth + close chat.  T+1: varbits + zone update."""
     from api.player_output.output import _synth_sound
 
-    if not _facility_edit_current(session, edit, server):
-        return
-
-    # T+0: anim + sound (chatmenu already closed by dialog system's
-    # handle_resume_pausebutton before this callback fires)
     session.player_info_state.set_sequence(SEQ_REMOVE)
     _synth_sound(session, SYNTH_REMOVE)
-
-    # T+1: commit the removal
-    queue_action(session, 1,
-                 lambda s: _facility_remove_commit(
-                     s, edit, server))
+    _queue_facility_edit(session, edit, lambda player: _facility_remove_commit(player, edit, server))
 
 
 def _facility_remove_commit(session, edit, server):
-    """T+1: clear varbit, zone update to restore placeholder, sidepanel
-    refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1260,7 +1218,6 @@ def _facility_remove_commit(session, edit, server):
     if sp_vb is not None:
         _set_varbit(session, sp_vb, 0)
 
-    _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
     # Restore placeholder loc — capture shows TWO loc_adds:

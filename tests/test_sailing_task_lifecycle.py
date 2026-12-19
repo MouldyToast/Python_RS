@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from api.account.loader.account_loader import AccountLoader
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
+from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import close_modals
 from api.sailing.cargo import INV_CARGO_HOLD
@@ -62,12 +63,13 @@ class TaskLifecycleTests(unittest.TestCase):
         stack.enter_context(patch("engine.game.inv._STACKABLE", {995, *self.reward_catalog.coin_bags}))
         stack.enter_context(patch.object(tasks.random, "random", return_value=0.9))
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
+        self.real_choice = dialogs.choice_dialog
         self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "active_cargo_capacity", return_value=20))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
-        stack.enter_context(patch.object(tasks, "_show_objectbox"))
+        stack.enter_context(patch.object(tasks, "item_statement"))
         stack.enter_context(patch.object(tasks, "_DOCK_BY_LEDGER", {99: self.dock}))
 
     def slot(self, index=0):
@@ -159,6 +161,22 @@ class TaskLifecycleTests(unittest.TestCase):
         accept(1)
         self.assertEqual(self.slot(), TaskSlot(10, 0, 0, 0))
         self.assertEqual(self.slot(1).task_id, 0)
+
+    def test_reopening_board_discards_cancel_prompt_and_late_answer(self):
+        self.session.varps.flush_changed = lambda: ()
+        self.session.packet_writer = Mock()
+        self.session.writer = Mock()
+        self.start()
+        self.board()
+        self.choice.side_effect = self.real_choice
+        self.select()(1)
+        self.assertTrue(self.session.ui.contains_modal(219))
+        self.board()
+        self.assertFalse(self.session.ui.contains_modal(219))
+        close_modals(self.session)
+        dialogs.handle_resume_pausebutton(self.session, (219, 1, 1), {})
+        self.assertEqual(self.slot().task_id, 10)
+        self.assertFalse(self.session.open_modal_ifaces)
 
     def test_cancel_cannot_clear_a_reallocated_slot(self):
         self.start()
@@ -315,7 +333,7 @@ class TaskLifecycleTests(unittest.TestCase):
                 self.assertEqual(self.slot(), TaskSlot(10, taken, 0, 0))
                 self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
                 self.queue.call_args.args[2](self.session)
-                tasks._show_objectbox.call_args.kwargs["callback"]()
+                tasks.item_statement.call_args.kwargs["on_close"](self.session)
                 if taken < 3:
                     tasks.deposit_carried_cargo(self.session, self.server)
                     self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 0)
@@ -332,9 +350,9 @@ class TaskLifecycleTests(unittest.TestCase):
                 self.assertFalse(self.bits.get(tasks.VB_TASKS_COMPLETED_TODAY))
                 self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
                 self.assertEqual(self.bits[tasks.VB_CARRYING_CARGO], 0)
-                self.assertIn("more crate", tasks._show_objectbox.call_args.args[2])
+                self.assertIn("more crate", tasks.item_statement.call_args.args[2])
                 self.xp.assert_not_called()
-                tasks._show_objectbox.call_args.kwargs["callback"]()
+                tasks.item_statement.call_args.kwargs["on_close"](self.session)
                 self.queue.reset_mock()
                 ledger(99)
                 self.queue.assert_not_called()
@@ -384,7 +402,7 @@ class TaskLifecycleTests(unittest.TestCase):
 
         def stow():
             self.queue.call_args.args[2](self.session)
-            tasks._show_objectbox.call_args.kwargs["callback"]()
+            tasks.item_statement.call_args.kwargs["on_close"](self.session)
             tasks.deposit_carried_cargo(self.session, self.server)
 
         ledger(2)  # no previous pickup -> regular menu

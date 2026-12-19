@@ -6,7 +6,7 @@ from functools import partial
 from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
-from engine.game.player_queue import is_delayed
+from engine.game.player_queue import is_delayed, queue_action
 from net import interface_output
 from net.interface_codecs import pack_combined
 from net.protocol import register_interface_handler
@@ -80,7 +80,6 @@ def bind_make_quantity(bus, interface_name):
 
 
 def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
-    """Call on_select(player, recipe, quantity) once for a displayed option."""
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
 
     options = tuple(options)[:len(SKILLMULTI_ITEMS)]
@@ -103,18 +102,13 @@ def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
 
 
 def _skill_menu_continue(session, child, sub):
-    from api.player_output.ui_api import _close_sub
-
     menu = getattr(session, "pending_skill_menu", None)
     if menu is None:
         return
     slot = SKILLMULTI_ITEM_INDEX.get(child)
     if slot is None or slot >= len(menu.options) or not 0 <= sub <= 28:
         return
-    if not _chat_enabled(session, SKILLMULTI_ITEMS[slot], sub):
-        return
-    _close_sub(session, *CHAT_MODAL, "skillmulti")
-    if not is_delayed(session):
+    if _resume_chat(session, SKILLMULTI_ITEMS[slot], sub):
         quantity = min(menu.max_quantity, max(1, sub))
         menu.on_select(session, menu.options[slot].recipe, quantity)
 
@@ -139,51 +133,58 @@ def confirm_destroy(session, item, title, note, on_confirm):
     session.pending_chat_continue = (on_confirm,)
 
 
-def _chat_enabled(session, component, sub):
-    return (getattr(session, "logged_in", True)
-            and session.ui.modals.get(pack_combined(*CHAT_MODAL)) == component[0]
-            and session.ui.has_event(*component, sub, EV_PAUSEBUTTON))
+def _resume_chat(session, component, sub):
+    from api.player_output.ui_api import if_close_sub
+
+    if not getattr(session, "logged_in", True):
+        return False
+    if session.ui.modals.get(pack_combined(*CHAT_MODAL)) != component[0]:
+        return False
+    if not session.ui.has_event(*component, sub, EV_PAUSEBUTTON):
+        return False
+    if_close_sub(session, CHAT_MODAL)
+    return not is_delayed(session)
 
 
 def _continue_chat(component, session, child, sub):
-    from api.player_output.ui_api import if_close_sub
-
     pending = getattr(session, "pending_chat_continue", None)
-    if pending is None or child != component[1] or not _chat_enabled(session, component, sub):
+    if pending is None or child != component[1]:
         return
-    if component == CONFIRM_DESTROY and (sub not in (0, 1) or is_delayed(session)):
+    if component == CONFIRM_DESTROY and sub not in (0, 1):
         return
-    if_close_sub(session, CHAT_MODAL)
+    if not _resume_chat(session, component, sub):
+        return
     (callback,) = pending
     if callback is not None and (component != CONFIRM_DESTROY or sub == 1):
         callback()
 
 
-def choice_dialog(session, title, options, callback, *, busy=False):
-    from api.player_output.ui_api import if_set_events, run_client_script
+def choice_dialog(session, title, options, callback, *, busy=False, on_close=None, deferred_busy_if=None):
+    from api.player_output.ui_api import _claim_chat_busy, if_set_events, run_client_script
 
     _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1, busy=busy)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
     if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
-    session.pending_choice_input = (callback, len(options))
+    pending = session.pending_choice_input = (callback, len(options))
+    session.chat_modal_cleanup = on_close
+    if deferred_busy_if is not None:
+        def claim(player):
+            if player.pending_choice_input is pending and deferred_busy_if(player):
+                _claim_chat_busy(player)
+
+        queue_action(session, 1, claim)
 
 
 def _chatmenu_continue(session, child, sub):
-    from api.player_output.ui_api import _close_sub
-
     pending = getattr(session, "pending_choice_input", None)
     if pending is None or child != CHATMENU_OPTIONS[1]:
         return
     callback, count = pending
-    if not 1 <= sub <= count or not _chat_enabled(session, CHATMENU_OPTIONS, sub):
-        return
-    _close_sub(session, *CHAT_MODAL, "chatmenu")
-    if not is_delayed(session):
+    if 1 <= sub <= count and _resume_chat(session, CHATMENU_OPTIONS, sub):
         callback(sub)
 
 
 def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
-    """Show a line with an NPC chathead and a continuation."""
     head = components.chat_left_head
     _head_dialogue(session, interfaces.chat_left, head, components.chat_left_name,
                    components.chat_left_text, components.chat_left_continue,
@@ -191,7 +192,6 @@ def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
 
 
 def player_dialogue(session, text, callback=None, *, expression=567):
-    """Show the player's side of a dialogue."""
     head = components.chat_right_head
     _head_dialogue(session, interfaces.chat_right, head, components.chat_right_name,
                    components.chat_right_text, components.chat_right_continue,
@@ -249,7 +249,7 @@ CS2_OBJBOX_SETBUTTONS = 2868
 ITEM_STATEMENT_ZOOM = 400
 
 
-def item_statement(session, item_id, text, callback=None, *, announce=True, busy=False):
+def item_statement(session, item_id, text, callback=None, *, announce=True, busy=False, on_close=None):
     from api.player_output.ui_api import (
         SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script,
     )
@@ -265,10 +265,10 @@ def item_statement(session, item_id, text, callback=None, *, announce=True, busy
     _send(session, *interface_output.set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
     if_set_text(session, OBJECTBOX_TEXT, text)
     session.pending_chat_continue = (callback,)
+    session.chat_modal_cleanup = on_close
 
 
 def double_item_statement(session, first, second, text, callback=None):
-    """Revision-243 objectbox_double (11), from the shared TSPS dialogue."""
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes
 
     mes(session, text)

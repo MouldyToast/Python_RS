@@ -11,7 +11,7 @@ from api.cache.db_repository import DbColumn, DbRepository, DbRow
 from api.combat.combat_commons.types import CombatState
 from api.config.gameframe_loader import GameframeLoader
 from api.inv_plugin.held_op_script import HeldOpScript
-from api.player_output import ui_api
+from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import IfEvent
 from api.sailing.charting_tables import ChartInteraction, ChartType, load_sailing_charting_tables, load_spyglass_views
 from content.bosses.toa import toa_party
@@ -23,6 +23,7 @@ from content.skills.sailing import sailing_charting as charting
 from content.skills.sailing import sailing_spyglass
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.events.event_bus import EventBus
+from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -52,6 +53,24 @@ class CaptainsLogTests(BankPacketTestCase):
         self.player.hp = 10
         self.player.combat = CombatState()
         self.backpack[0] = (31986, 1)
+
+    def test_read_spyglass_releases_only_its_own_busy_state(self):
+        self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        sailing_spyglass.register_spyglass(self.bus, self.server)
+        self.backpack[0] = (31803, 1)
+        busy = sailing_spyglass.VB_BUSY
+        for initial in (0, 1):
+            with self.subTest(initial=initial):
+                self.player.varps.set_varbit(busy, initial)
+                self.button((149, 0), 3, 0, 31803)
+                self.assertTrue(self.player.ui.contains_modal(193))
+                self.assertEqual(self.player.varps.get_varbit(busy), 1)
+                delay(self.player, 2)
+                self.packet(client_encoders.resume_pause_button(193 << 16, 1))
+                delay(self.player, 0)
+                self.assertFalse(self.player.ui.contains_modal(193))
+                self.assertEqual(self.player.varps.get_varbit(busy), initial)
 
     def test_closed_log_rejects_tab(self):
         self.button((935, 7), 2, 12)

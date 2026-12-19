@@ -99,9 +99,6 @@ class DestroyConfirmationTests(TestCase):
         self.send(client_encoders.resume_pause_button(584 << 16 | 1, 1),
                   client_encoders.resume_pause_button(584 << 16, 2),
                   client_encoders.resume_pause_button(584 << 16, -1))
-        delay(self.player, 1)
-        self.send(self.yes)
-        delay(self.player, 0)
         ui.clear_events(584)
         self.send(self.yes)
         self.assertTrue(ui.contains_modal(584))
@@ -115,6 +112,35 @@ class DestroyConfirmationTests(TestCase):
         self.assertEqual(output.count(ServerProt.UPDATE_INV_FULL), 1)
         self.assertEqual(output.count(ServerProt.IF_CLOSESUB), 1)
         self.assertLess(output.index(ServerProt.IF_CLOSESUB), output.index(ServerProt.UPDATE_INV_FULL))
+
+    def test_delayed_chat_consumes_only_granted_replies_and_releases_busy(self):
+        player = self.player
+        player.varps.get_varbit.return_value = 0
+        callback = Mock()
+        for group, child, sub, show in (
+            (584, 0, 1, lambda: self.send(self.open)),
+            (229, 4, -1, lambda: dialogs.mesbox(player, "Continue", callback)),
+            (193, 0, 1, lambda: dialogs.item_statement(player, 995, "Coins", callback, busy=True)),
+            (11, 4, -1, lambda: dialogs.double_item_statement(player, 995, 385, "Items", callback)),
+            (219, 1, 1, lambda: dialogs.choice_dialog(player, "Choose", ["Yes"], callback, busy=True)),
+        ):
+            with self.subTest(group=group):
+                show()
+                uid = group << 16 | child
+                reply = client_encoders.resume_pause_button(uid, sub)
+                delay(player, 2)
+                self.send(client_encoders.resume_pause_button(uid, 7))
+                self.assertTrue(player.ui.contains_modal(group))
+                if group in (193, 219):
+                    self.assertTrue(player.chat_owns_busy)
+                self.send(reply)
+                self.assertFalse(player.ui.modals)
+                self.assertNotIn(group, player.ui.events)
+                self.assertFalse(getattr(player, "chat_owns_busy", False))
+                delay(player, 0)
+                self.send(reply)
+                callback.assert_not_called()
+                self.assertEqual(self.inv[0], (995, 10))
 
     def test_no_close_walk_and_logout_cancel(self):
         for packet in (client_encoders.resume_pause_button(584 << 16, 0), client_encoders.close_modal(),
