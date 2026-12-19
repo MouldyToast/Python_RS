@@ -2,7 +2,7 @@ from api.config import refs
 from api.bank.bank_storage import MAX_STACK_SIZE
 from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
 from api.player_output.interfaces import IfEvent
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import count_dialog, mes, run_client_script
 from api.script.script_dsl import on_modal_button
 
 
@@ -82,6 +82,11 @@ _OP_EXAMINE_SIDE = 10
 
 CS2_MESLAYER_CLOSE = refs.client_scripts.meslayer_close
 MESLAYER_MODE_OBJSEARCH = 11
+
+
+def close_search(session):
+    if getattr(session, "logged_in", True):
+        run_client_script(session, CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH)
 
 
 def _ops(*nums):

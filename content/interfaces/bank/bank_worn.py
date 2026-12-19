@@ -5,7 +5,7 @@ from api.config import refs
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.ui_api import if_set_events, if_set_text, mes, run_client_script
 from api.script.script_dsl import on_inventory_button, on_modal_button
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv, inv_send
+from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv, inv_refresh, inv_send
 from .bank_controls import BANK_MODAL, _OP_EXAMINE_SIDE, _examine, _ops
 
 logger = logging.getLogger("rsprox.content.bank")
@@ -75,7 +75,7 @@ def on_deposit_worn(session, server, equip_ctx, *, deposit_all):
     worn = get_inv(session, INV_WORN)
     if not deposit_all(session, server, worn):
         return
-    inv_send(session, get_inv(session, INV_BANK))
+    inv_refresh(session, get_inv(session, INV_BANK))
 
     if equip_ctx is None:
         inv_send(session, worn)
@@ -129,7 +129,7 @@ def on_worn_slot_op(session, server, equip_ctx, wearpos, op, *, refresh_side_ops
     if op == 2:
         if not _deposit_one(session, server, worn, wearpos):
             return
-        inv_send(session, get_inv(session, INV_BANK))
+        inv_refresh(session, get_inv(session, INV_BANK))
         inv_send(session, worn)
         if equip_ctx is not None:
             from api.inv_plugin.combat_equipment_ops import (

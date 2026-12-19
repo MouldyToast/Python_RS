@@ -26,6 +26,13 @@ class BankStorageTests(unittest.TestCase):
         store.defs.update(loaded_dumps().varbit_defs)
         self.player = Player(username="Banker", varps=PlayerVarps(store))
         self.bank = get_inv(self.player, INV_BANK)
+        self.player.inv_transmitted = {INV_BANK}
+
+    def track_transfers(self):
+        effects = Mock()
+        self.enterContext(patch("engine.game.inv.inv_send", effects.send))
+        self.enterContext(patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message))
+        return effects
 
     def fill(self, entries, sizes):
         self.bank[:len(entries)] = entries
@@ -137,6 +144,7 @@ class BankStorageTests(unittest.TestCase):
         backpack = _get_inv(self.player)
         backpack[0] = (NOTE, 4)
         with (patch.object(bank_item_ops, "inv_send") as send,
+              patch("engine.game.inv.inv_send", send),
               patch.object(bank_side_ops, "refresh_side_ops") as refresh,
               patch("engine.game.inv._STACKABLE", {COINS, NOTE})):
             bank_item_ops.deposit(self.player, self.server, 0, 4)
@@ -160,9 +168,8 @@ class BankStorageTests(unittest.TestCase):
         self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
         # Bulk locks do not block an explicit clicked-slot deposit.
         self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1 << 5)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh)):
+        effects = self.track_transfers()
+        with patch.object(bank_side_ops, "refresh_side_ops", effects.refresh):
             # Bank-side op3 means Deposit-1; the clicked slot must drain first.
             bank_item_ops.on_side_op(self.player, self.server, None, 3, 5)
             self.assertIsNone(backpack[5])
@@ -187,9 +194,8 @@ class BankStorageTests(unittest.TestCase):
         clicked = item_stack(1323, 1, {"charges": 5})
         later = item_stack(1323, 1, {"charges": 7})
         backpack[0], backpack[4], backpack[7] = first, clicked, later
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh)):
+        effects = self.track_transfers()
+        with patch.object(bank_side_ops, "refresh_side_ops", effects.refresh):
             bank_item_ops.deposit(self.player, self.server, 4, 3)
             self.assert_packed([clicked, first], [2])
             self.assertIs(self.bank[0], clicked)
@@ -214,9 +220,8 @@ class BankStorageTests(unittest.TestCase):
         self.fill([(SHARK, 0x7fffffff)], [1])
         backpack = _get_inv(self.player)
         backpack[0] = (NOTE, 1)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh)):
+        effects = self.track_transfers()
+        with patch.object(bank_side_ops, "refresh_side_ops", effects.refresh):
             bank_item_ops.deposit(self.player, self.server, 0, 1)
             bank_item_ops.deposit(self.player, self.server, -1, 1)
             bank_item_ops.deposit(self.player, self.server, 0, 0)
@@ -241,9 +246,8 @@ class BankStorageTests(unittest.TestCase):
         backpack[2] = (379, 1)
         backpack[3] = (COINS, 5)
         self.player.varps.set_varp(bank_transactions.VARP_BANK_LOCKED_SLOTS, 1)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh)):
+        effects = self.track_transfers()
+        with patch.object(bank_side_ops, "refresh_side_ops", effects.refresh):
             bank_item_ops.on_deposit_inventory(self.player, self.server)
             self.assert_packed([(COINS, 2), (SHARK, 4)], [2])
             self.assertEqual(list(backpack)[:4], [(SHARK, 1), None, (379, 1), (COINS, 5)])
@@ -277,9 +281,8 @@ class BankStorageTests(unittest.TestCase):
         charged = item_stack(1323, 1, {"charges": 17})
         worn[0] = charged
         bag[0] = (NOTE, 3)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message,
+        effects = self.track_transfers()
+        with (patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message,
                              send_bonuses=effects.bonuses),
               patch.object(bank_looting_bag, "inv_send", effects.send)):
             bank_worn.on_worn_slot_op(self.player, self.server, None, 0, 2,
@@ -293,7 +296,7 @@ class BankStorageTests(unittest.TestCase):
         self.assertEqual(effects.mock_calls, [
             call.send(self.player, self.bank), call.send(self.player, worn),
             call.bonuses(self.player, None), call.refresh(self.player, self.server),
-            call.send(self.player, bag),
+            call.send(self.player, bag), call.send(self.player, self.bank),
         ])
 
     def test_partial_withdraw_then_full_inventory_refusal_keeps_tab_and_placeholder_state(self):
@@ -303,9 +306,8 @@ class BankStorageTests(unittest.TestCase):
         backpack = _get_inv(self.player)
         for i in range(backpack.size - 2):
             backpack[i] = (379, 1)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
+        effects = self.track_transfers()
+        with (patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
               patch("engine.game.inv._STACKABLE", {COINS, NOTE})):
             bank_item_ops.on_main_op(self.player, self.server, 7, 0)
             self.assert_packed([(SHARK, 2), (COINS, 10)], [1])
@@ -338,9 +340,8 @@ class BankStorageTests(unittest.TestCase):
         self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 2)
         self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         backpack = _get_inv(self.player)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
+        effects = self.track_transfers()
+        with (patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
               patch("engine.game.inv._STACKABLE", {COINS, NOTE})):
             bank_item_ops.withdraw(self.player, self.server, 0, 20)
         self.assertEqual(backpack[0], first)
@@ -361,10 +362,9 @@ class BankStorageTests(unittest.TestCase):
         charged = item_stack(1323, 1, {"charges": 31})
         worn[0] = charged
         worn[1] = (SHARK, 1)
-        effects = Mock()
+        effects = self.track_transfers()
         equip_ctx = object()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message),
+        with (patch.multiple(bank_worn, inv_send=effects.send, mes=effects.message),
               patch("api.inv_plugin.combat_equipment_ops.after_equipment_change", effects.equipment)):
             bank_worn.on_deposit_worn(self.player, self.server, equip_ctx,
                                       deposit_all=bank_item_ops.deposit_all)
@@ -382,9 +382,8 @@ class BankStorageTests(unittest.TestCase):
         backpack = _get_inv(self.player)
         for i in range(backpack.size - 1):
             backpack[i] = (379, 1)
-        effects = Mock()
-        with (patch.multiple(bank_item_ops, inv_send=effects.send, mes=effects.message),
-              patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
+        effects = self.track_transfers()
+        with (patch.object(bank_side_ops, "refresh_side_ops", effects.refresh),
               patch("engine.game.inv._STACKABLE", {COINS, NOTE})):
             bank_item_ops.withdraw(self.player, self.server, 0, 3)
             self.assertEqual(backpack[backpack.size - 1], (6570, 1))

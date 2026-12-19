@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with bank display cleanup.**
+**Improve the shared gameplay API and engine first. Start with search cleanup on interface close.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,28 +23,37 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Bank display cleanup
+## Active batch · Interface search cleanup
 
-**First change** · Use [BankTestCase](tests/bank_fixture.py) to open 12/15,
-replace it with if_open_main_modal(player, 212) and check inventory 95.
-Repeat with if_close_sub(player, SIDEMODAL). Both leave 95 in
-inv_transmitted after the pair breaks. The close subscriber in
-[bank.py](content/interfaces/bank/bank.py) depends on an if_close event
-that direct subinterface close and replacement without a bus bypass.
+**First change** · Extend FairyRingPackets in
+[test_protocol_interfaces.py](tests/test_protocol_interfaces.py).
+Call configure() through object 29495, clear output and close SIDEMODAL
+directly. The pair becomes [398] and no meslayer_close(28) is sent.
+A normal if_close sends one. [FairyRingScript](content/transports/fairy_ring.py)
+listens for if_close on 398 even though search belongs to the displayed
+dial and travel log together.
 
-1. Trace BankOpenScript.onBankOpen/onBankClose, PlayerInterfaceExtensions,
-   bank search and [bank_tutorial.py](content/interfaces/bank/bank_tutorial.py).
-   Verify the tutorial's close and remount of 12/15, its highlight overlay
-   and the return to normal banking in [test_bank_tutorial.py](tests/test_bank_tutorial.py).
-2. Bind cleanup to the displayed bank pair through the existing modal API.
-   Preserve the view varp flush before opening, grants, side operations and
-   compression before transmitting 95. The temporary inventory option sends
-   before opening. Check ordering before reusing it here.
-3. Verify normal close, replacement, either panel closing, walking, logout
-   and tutorial completion or interruption. Stop the bank display once,
-   cancel search and stale replies, clear tutorial state and restore a full
-   snapshot on reopen. Keep worn and backpack transmission independent.
-   Check bank settings and incinerator child panels for stale grants.
+1. Trace the pinned FairyRingScript, PlayerInterfaceExtensions.closeModal
+   and the revision 243 search scripts. Bind cleanup to the pair. Verify
+   normal close, direct close of either panel, replacement with and without
+   a bus, walking, teleport, reopen and logout. Reject stale rotor, log and
+   favourite clicks. Preserve destination validation and arrival timing.
+2. Compare the remaining interface close subscribers in
+   [settings_plugin.py](content/interfaces/settings_plugin.py) and
+   [worldmap.py](content/interfaces/worldmap.py). Check the main, floating
+   and overlay targets separately. Verify search flags, input restoration,
+   replacement and Escape for settings. Preserve world map marker cleanup
+   and gameframe restoration when closing the floating overlay. Check all
+   subscribers before removing events.
+3. Compare bank object search mode 11 with ring mode 28 and the settings
+   keyboard listener before sharing a close operation. Keep independent
+   search rules and avoid sending cleanup packets after logout.
+
+**Bank client follow-up** · Verify live revision 243 bank tutorial entry,
+Escape and Finish, looting-bag dismissal and the group-storage round trip.
+Check CS2 294, 3406–3413 and the bank grid after stop and full retransmit.
+Keep unsupported container views and individual looting-bag withdrawals
+separate from display ownership.
 
 **Retrieval client follow-up** · Capture live native and browser 243 clicks
 on 602:3, 6 and 10. Check the item ID and slot from CS2 1985/1992, fee

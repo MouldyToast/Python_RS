@@ -163,6 +163,7 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.click(BOX_GRID, 5, 0)
         self.resume(6)
         self.assertEqual(self.bank[0], (995, 6))
+        self.assertNotIn(INV_BANK, self.player.inv_transmitted)
         self.assertEqual(self.player.varps.get_varp(deposit_box.VARP_BOX_REQUESTED), 6)
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 9)
 

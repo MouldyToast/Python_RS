@@ -43,7 +43,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
                                                    obj=clicked_item(self.backpack, slot)))
 
     def transfer_calls(self):
-        return [call.send(self.player, self.backpack), call.send(self.player, self.bank),
+        return [call.send(self.player, self.backpack),
                 call.refresh(self.player, self.server)]
 
     def test_loc_category_gate_and_open_packet_order(self):
@@ -131,7 +131,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertIs(self.bank[0], sword)
         self.assertIsNone(self.worn[3])
         self.assertEqual(self.effects.mock_calls, [
-            call.send(self.player, self.bank), call.send(self.player, self.worn),
+            call.send(self.player, self.worn),
             call.equipment(self.equip_ctx, self.player), call.bonuses(self.player, self.equip_ctx),
             call.refresh(self.player, self.server),
         ])
@@ -140,7 +140,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.assertEqual(self.bank[1], (COINS, 3))
         self.assertIsNone(self.worn[13])
         self.assertEqual(self.effects.mock_calls, [
-            call.send(self.player, self.bank), call.send(self.player, self.worn),
+            call.send(self.player, self.worn),
             call.equipment(self.equip_ctx, self.player), call.bonuses(self.player, self.equip_ctx),
             call.refresh(self.player, self.server),
         ])
@@ -154,7 +154,7 @@ class DepositBoxInterfaceTests(BankEventTestCase):
         self.click(deposit_box.COMP_BOX_DEPOSIT_WORN)
         self.assertTrue(self.worn.is_empty())
         self.assertEqual(self.effects.mock_calls, [
-            call.send(self.player, self.bank), call.equipment(self.equip_ctx, self.player),
+            call.equipment(self.equip_ctx, self.player),
         ])
 
     def test_side_extra_op_and_stale_slot_refresh(self):

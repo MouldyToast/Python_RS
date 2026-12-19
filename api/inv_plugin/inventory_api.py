@@ -25,8 +25,7 @@ def bank_exchange(session, server, costs, outputs):
     bank = inventory.get_inv(session, inventory.INV_BANK)
     if not exchange_banked_items(session, server, bank, costs, outputs):
         return False
-    if bank.inv_id in getattr(session, "inv_transmitted", ()):
-        inventory.inv_send(session, bank)
+    inventory.inv_refresh(session, bank)
     return True
 
 

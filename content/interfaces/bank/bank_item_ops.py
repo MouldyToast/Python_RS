@@ -6,7 +6,7 @@ from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import count_dialog, if_set_events, mes
 from api.script.script_dsl import on_inventory_button, on_modal_button
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_send
+from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_refresh, inv_send
 
 from . import bank_fillers, bank_side_ops, slot_locks
 from .bank_controls import (
@@ -44,7 +44,7 @@ def _send_transfer_feedback(session, server, result, source):
         inv_send(session, source)
     elif result.refresh_both:
         inv_send(session, result.backpack)
-        inv_send(session, result.bank)
+        inv_refresh(session, result.bank)
         bank_side_ops.refresh_side_ops(session, server)
 
 
@@ -65,7 +65,7 @@ def on_deposit_inventory(session, server):
     if not deposit_all(session, server, backpack):
         return
     inv_send(session, backpack)
-    inv_send(session, get_inv(session, INV_BANK))
+    inv_refresh(session, get_inv(session, INV_BANK))
     bank_side_ops.refresh_side_ops(session, server)
 
 

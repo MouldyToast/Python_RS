@@ -267,6 +267,7 @@ class GroupStorageTests(unittest.TestCase):
         with patch.multiple(banking, close_modals=self.effects.close,
                             _flush_varps=self.effects.flush,
                             if_open_main_side_pair=self.effects.open,
+                            display_modal_inventories=self.effects.display,
                             if_set_events=self.effects.grant):
             # Non-group accounts, and non-Op1, do not open storage.
             self.click(bus, banking.IFACE_BANKMAIN, banking.COMP_GIM_STORAGE, op=1)
@@ -278,14 +279,14 @@ class GroupStorageTests(unittest.TestCase):
             call.close(self.player),
             call.flush(self.player),
             call.open(self.player, banking.IFACE_SHARED_BANK, banking.IFACE_SHARED_BANK_SIDE,
-                      colour=-1, transparency=-2),
+                      colour=-1, transparency=-2, on_close=bank_controls.close_search),
             call.grant(self.player, banking.COMP_GROUP_ITEMS, 0, 199, banking._MASK_GROUP_ITEMS),
             call.grant(self.player, banking.COMP_GROUP_SIDE_ITEMS, 0, 27, banking._MASK_GROUP_SIDE_ITEMS),
-            *self.refresh_calls(),
+            call.display(self.player, self.storage, self.staged),
         ])
         self.assertEqual(list(self.staged), list(self.backpack))
 
-    def test_registered_transfer_save_and_close(self):
+    def test_registered_transfer_and_save(self):
         bus = self.start_bus()
         self.backpack[2] = (NOTE, 4)
         self.click(bus, banking.IFACE_SHARED_BANK_SIDE, banking.COMP_GROUP_SIDE_ITEMS[1], op=3, sub=2)
@@ -302,12 +303,6 @@ class GroupStorageTests(unittest.TestCase):
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_SAVE, op=1)
         self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_GROUP_HASEDITED), 0)
         self.assert_refreshed()
-        self.effects.reset_mock()
-        with patch.object(banking, "run_client_script", self.effects.script):
-            self.assertTrue(bus.publish("if_close", banking.IFACE_SHARED_BANK, session=self.player))
-        self.assertEqual(self.effects.mock_calls, [
-            call.script(self.player, bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH),
-        ])
 
     def test_registered_back_to_bank_closes_then_opens_then_flushes(self):
         with (patch.multiple(banking, close_modals=self.effects.close,

@@ -6,16 +6,16 @@ from api.bank import group_storage as transactions
 from api.bank.group_storage import GROUP_STORAGE_SLOTS
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import (close_modals, count_dialog,
+from api.player_output.ui_api import (close_modals, count_dialog, display_modal_inventories,
                                       if_open_main_side_pair, if_set_events,
-                                      mes, run_client_script)
+                                      mes)
 from api.script.script_dsl import (
-    on_if_button_id, on_if_close_id, on_inventory_button, on_inventory_drag, on_modal_button,
+    on_if_button_id, on_inventory_button, on_inventory_drag, on_modal_button,
 )
 from engine.game.inv import (INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv,
                              get_inv, inv_send)
 from .bank_controls import (
-    BANK_MODAL, CS2_MESLAYER_CLOSE, MESLAYER_MODE_OBJSEARCH, VARBIT_INSERT_MODE,
+    BANK_MODAL, close_search, VARBIT_INSERT_MODE,
     _ALL, _DIALOG_TITLE, _WITHDRAW_FIXED, _examine,
     _last_x_qty, _leftclick_qty, _on_note_toggle, register_quantities,
     _on_swap_insert_toggle, _ops,
@@ -77,7 +77,7 @@ _MASK_GROUP_SIDE_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 10)
                           | IfEvent.Depth1 | IfEvent.DragTarget)
 
 
-def _group_send(session, *, resync=False):
+def _group_display(session):
     storage = get_inv(session, INV_GROUP_STORAGE)
     backpack = _get_inv(session)
     staged = get_inv(session, INV_PLAYER_TEMP)
@@ -85,9 +85,13 @@ def _group_send(session, *, resync=False):
         want = backpack[i] if i < backpack.size else None
         if staged[i] != want:
             staged[i] = want
-    inv_send(session, storage, force_full=resync)
-    inv_send(session, staged, force_full=resync)
     session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
+    return storage, staged
+
+
+def _group_send(session, *, resync=False):
+    for inventory in _group_display(session):
+        inv_send(session, inventory, force_full=resync)
 
 
 def _send_group_transfer_feedback(session, result):
@@ -149,16 +153,8 @@ def _on_group_compress(session, server, op):
     _group_send(session)
 
 
-def _on_group_close(session):
-    run_client_script(session, CS2_MESLAYER_CLOSE,
-                      MESLAYER_MODE_OBJSEARCH)
-
-
 def open_group_storage(session, server):
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    backpack = _get_inv(session)
-
-    session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
+    storage, staged = _group_display(session)
     session.varps.set_varp(VARP_GROUP_ACCESS, GROUP_ACCESS_FULL)
     session.varps.set_varp(VARP_GROUP_SLOTS, GROUP_STORAGE_SLOTS)
     session.varps.set_varp(VARP_GROUP_SHOW_BACK, 1)
@@ -167,12 +163,12 @@ def open_group_storage(session, server):
 
     if_open_main_side_pair(session, IFACE_SHARED_BANK,
                            IFACE_SHARED_BANK_SIDE,
-                           colour=-1, transparency=-2)
+                           colour=-1, transparency=-2, on_close=close_search)
     if_set_events(session, COMP_GROUP_ITEMS,
                   0, GROUP_STORAGE_SLOTS - 1, _MASK_GROUP_ITEMS)
     if_set_events(session, COMP_GROUP_SIDE_ITEMS,
-                  0, backpack.size - 1, _MASK_GROUP_SIDE_ITEMS)
-    _group_send(session)
+                  0, staged.size - 1, _MASK_GROUP_SIDE_ITEMS)
+    display_modal_inventories(session, storage, staged)
     logger.info(f"[{session.username}] group storage opened "
                 f"({storage.occupied_space()}/{GROUP_STORAGE_SLOTS} "
                 f"used)")
@@ -228,6 +224,3 @@ def register_handlers(bus, server, open_bank):
                       _reorder_group, insert_varbit=VARBIT_INSERT_MODE, resync=resync)
     on_inventory_drag(bus, COMP_GROUP_SIDE_ITEMS, GROUP_MODAL, _get_inv,
                       _reorder_group, resync=resync)
-
-    on_if_close_id(bus, IFACE_SHARED_BANK,
-                   lambda session, **_: _on_group_close(session))

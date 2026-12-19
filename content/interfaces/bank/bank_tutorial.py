@@ -5,16 +5,15 @@ from api.player_output.dialogs import register_pausebutton_handler
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
-    close_modals, if_close_sub, if_open_main_side_pair, if_open_overlay,
+    close_modals, if_close_sub, if_open_overlay,
     if_set_events, run_client_script,
 )
 from api.script.script_dsl import on_modal_button, on_overlay_button
-from .bank_controls import BANK_MODAL
+from .bank_controls import BANK_MODAL, close_search
 
 logger = logging.getLogger("rsprox.content.bank")
 
 IFACE_BANKMAIN = refs.interfaces.bankmain
-IFACE_BANKSIDE = refs.interfaces.bankside
 
 COMP_BANK_TUT = refs.components.bankmain_bank_tut.child               # bankmain:bank_tut            events=2
 
@@ -154,7 +153,6 @@ _TUTORIAL_PAGES = (
 def _tutorial_show_page(session, index):
     (text, off_x, off_y, off_h, off_w,
      pos_h, pos_v, hide_box) = _TUTORIAL_PAGES[index]
-    session.bank_tutorial_page = index
     session.varps.set_varbit(VARBIT_HINT_STEP, index)
 
     _flush_varps(session)
@@ -168,11 +166,9 @@ def _tutorial_show_page(session, index):
                       1, pack_combined(*COMP_BANK_HIGHLIGHT))
 
 
-def _start_bank_tutorial(session, op):
-    if session.ui.contains_overlay(IFACE_SCREENHIGHLIGHT):
-        return
+def _start_bank_tutorial(session, server, open_bank):
     close_modals(session)
-    if_open_main_side_pair(session, IFACE_BANKMAIN, IFACE_BANKSIDE, colour=-1, transparency=-2)
+    open_bank(session, server, tutorial=True)
     session.varps.set_varbit(VARBIT_HINT_MAX_STEP, len(_TUTORIAL_PAGES))
 
     run_client_script(session, CS2_HIGHLIGHT_NOCLICK,
@@ -191,38 +187,23 @@ def _start_bank_tutorial(session, op):
 
 
 def _on_tutorial_page_button(session, delta):
-    index = getattr(session, "bank_tutorial_page", None)
-    if index is None:
-        return
+    index = session.varps.get_varbit(VARBIT_HINT_STEP)
     target = index + delta
-    if not 0 <= target < len(_TUTORIAL_PAGES):
-        target = index
-    _tutorial_show_page(session, target)
+    _tutorial_show_page(session, target if 0 <= target < len(_TUTORIAL_PAGES) else index)
 
 
-def _end_bank_tutorial(session, server, open_bank):
-    if getattr(session, "bank_tutorial_page", None) is None:
+def close_tutorial(session):
+    if not getattr(session, "logged_in", True):
         return
-    session.bank_tutorial_page = None
-    run_client_script(session, CS2_HIGHLIGHT_HIDE_LAYER,
-                      pack_combined(*COMP_BANK_HIGHLIGHT))
-    run_client_script(session, CS2_HIGHLIGHT_NOCLICK_CLEAR,
-                      pack_combined(*COMP_SIDE_HIGHLIGHT))
-    if_close_sub(session, COMP_BANK_HIGHLIGHT, "bank tutorial")
-    close_modals(session)
-    open_bank(session, server)
-    _flush_varps(session)
+    run_client_script(session, CS2_HIGHLIGHT_HIDE_LAYER, pack_combined(*COMP_BANK_HIGHLIGHT))
+    run_client_script(session, CS2_HIGHLIGHT_NOCLICK_CLEAR, pack_combined(*COMP_SIDE_HIGHLIGHT))
+    if_close_sub(session, COMP_BANK_HIGHLIGHT)
+    close_search(session)
 
 
-def on_bank_closed(session):
-    session.bank_tutorial_page = None
-
-
-def register_open_handler(bus):
-    on_modal_button(bus, (IFACE_BANKMAIN, COMP_BANK_TUT), BANK_MODAL, _start_bank_tutorial)
-
-
-def register_overlay_handlers(bus, server, open_bank):
+def register_handlers(bus, server, open_bank):
+    on_modal_button(bus, (IFACE_BANKMAIN, COMP_BANK_TUT), BANK_MODAL,
+                    lambda session, op: _start_bank_tutorial(session, server, open_bank))
     on_overlay_button(bus, COMP_HIGHLIGHT_NEXT,
                       lambda session, sub: _on_tutorial_page_button(session, 1), dynamic=True)
     on_overlay_button(bus, COMP_HIGHLIGHT_PREV,
@@ -231,6 +212,8 @@ def register_overlay_handlers(bus, server, open_bank):
     def finish(session, child, sub):
         if (child == COMP_HIGHLIGHT_PAUSE[1] and session.ui.contains_overlay(IFACE_SCREENHIGHLIGHT)
                 and session.ui.has_event(*COMP_HIGHLIGHT_PAUSE, sub, IfEvent.PauseButton)):
-            _end_bank_tutorial(session, server, open_bank)
+            close_modals(session)
+            open_bank(session, server)
+            _flush_varps(session)
 
     register_pausebutton_handler(IFACE_SCREENHIGHLIGHT, finish)

@@ -13,13 +13,14 @@ from api.script import script_dsl
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
-from engine.game.inv import inv_count
+from engine.game.inv import INV_BANK, inv_count
 from engine.game.player_queue import delay, process_queues, process_timers
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from net import client_encoders
 from net.player_info import PlayerInfoState
+from net.state_codecs import encode_inv_full, encode_inv_partial
 from tests.bank_fixture import BankTestCase
 
 
@@ -109,12 +110,25 @@ class RecipeTests(BankTestCase):
         self.bank[1] = (self.server.entity_defs.objs_by_sym["placeholder_jug_wine"].id, 0)
         self.backpack[4], self.backpack[0] = self.backpack[0], None
         self.mix()
+        self.assertNotIn(INV_BANK, self.player.inv_transmitted)
         with patch("engine.game.inv.inv_send") as send:
             self.ticks(40)
-            self.assertEqual(send.call_count, 2)
+            send.assert_called_once_with(self.player, self.backpack)
         self.assertEqual(self.bank[:2], [(1991, 1), (1993, 1)])
+        self.output.clear()
+        self.open()
+        self.assertIn(encode_inv_full(INV_BANK, self.bank)[:2], self.output)
         self.assertEqual(bank_storage.tab_size(self.player, 1), 1)
         self.assertEqual(self.player.stats[STAT_COOKING][1], (xp_for_level(35) + 400) * 100)
+
+    def test_fermentation_refreshes_the_open_bank(self):
+        self.mix()
+        self.assertTrue(bank_transactions.deposit(self.player, self.server, 0, 1).refresh_both)
+        self.open()
+        self.output.clear()
+        self.ticks(20)
+        self.assertEqual(self.bank[0], (1993, 1))
+        self.assertIn(encode_inv_partial(INV_BANK, self.bank, [0])[:2], self.output)
 
     def test_bank_overflow_and_full_stack_conversion_survive_save(self):
         self.player.bank_capacity = 2

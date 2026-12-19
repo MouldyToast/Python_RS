@@ -105,7 +105,7 @@ def on_side_extra_op(session, server, equip_ctx, slot):
         return
 
     if obj_id == OBJ_LOOTING_BAG:
-        open_view(session, server, obj_id)
+        open_view(session, obj_id)
         return
 
     if obj_id in _ESSENCE_POUCH_OBJS:

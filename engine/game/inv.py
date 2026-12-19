@@ -41,6 +41,7 @@ __all__ = [
     "inv_remove",
     "inv_send",
     "inv_send_stop",
+    "inv_refresh",
     "verify_inv_sizes",
 ]
 
@@ -453,6 +454,11 @@ def inv_send(session, inv, force_full=False, other=False):
                      f"slots (resync path)")
         _send_inv(session, inv.inv_id, inv, other=other)
     inv.clear_modified()
+
+
+def inv_refresh(session, inv):
+    if inv.inv_id in _transmitted(session):
+        inv_send(session, inv)
 
 
 def inv_send_stop(session, inv, *, notify=True):

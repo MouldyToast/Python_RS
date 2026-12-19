@@ -16,6 +16,7 @@ __all__ = [
     "InputDialog", "cancel_input_dialog", "resume_input",
     "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
+    "display_modal_inventories", "hide_modal_inventory",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
     "if_open_side", "if_open_overlay", "if_open_floating_modal",
     "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
@@ -155,6 +156,9 @@ def clear_main_input(session):
     _release_busy(session, MAINMODAL)
     clear_queue(session, key=MAIN_MODAL_SETUP)
     session.main_modal_data = None
+    session.main_modal_read_only = False
+    for inv_id in tuple(getattr(session, "main_modal_inventories", ())):
+        hide_modal_inventory(session, inv_id)
     cleanup = getattr(session, "main_modal_cleanup", None)
     if cleanup is not None:
         session.main_modal_cleanup = None
@@ -239,6 +243,22 @@ def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, du
         run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
 
 
+def display_modal_inventories(session, *inventories):
+    from engine.game.inv import inv_send
+
+    for inventory in inventories:
+        session.main_modal_inventories[inventory.inv_id] = inventory
+        inv_send(session, inventory, force_full=True)
+
+
+def hide_modal_inventory(session, inv_id):
+    from engine.game.inv import inv_send_stop
+
+    inventory = session.main_modal_inventories.pop(inv_id, None)
+    if inventory is not None:
+        inv_send_stop(session, inventory, notify=getattr(session, "logged_in", True))
+
+
 def _open_modals(session, main, side=None, *, data=None, on_close=None, inventory=None):
     if has_chat_dialog(session):
         clear_chat_dialog(session)
@@ -251,16 +271,9 @@ def _open_modals(session, main, side=None, *, data=None, on_close=None, inventor
     session.open_modal_ifaces = mounted
     session.main_modal_data = inventory if data is None else data
     session.main_modal_cleanup = on_close
+    session.main_modal_inventories = {}
     if inventory is not None:
-        from engine.game.inv import inv_send, inv_send_stop
-
-        def stop_display(player):
-            inv_send_stop(player, inventory, notify=player.logged_in)
-            if on_close is not None:
-                on_close(player)
-
-        session.main_modal_cleanup = stop_display
-        inv_send(session, inventory, force_full=True)
+        display_modal_inventories(session, inventory)
     if main is not None:
         _open_sub(session, main, *MAINMODAL, SUB_MODAL, f"{main}→mainmodal")
     if side is not None:
@@ -268,10 +281,12 @@ def _open_modals(session, main, side=None, *, data=None, on_close=None, inventor
 
 
 def if_open_main_side_pair(session, main_if, side_if,
-                           colour=-1, transparency=-1, *, data=None, on_close=None, inventory=None):
+                           colour=-1, transparency=-1, *, data=None, on_close=None, inventory=None,
+                           read_only=False):
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
     _open_modals(session, main_if, side_if, data=data, on_close=on_close, inventory=inventory)
+    session.main_modal_read_only = read_only
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,

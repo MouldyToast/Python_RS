@@ -143,7 +143,7 @@ class VenatorBowTests(WeaponTestCase):
 
     def test_bank_configuration_uses_banked_essence_and_zero_refunds(self):
         bank = get_inv(self.player, INV_BANK)
-        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        self.player.open_modal_ifaces = list(banking.BANK_MODAL)
         self.player.varps.get_varbit = Mock(return_value=0)
         bank[:2] = [(venator.ESSENCE, 4),
                     item_stack(venator.ECHO_VENATOR_BOW, 1, {venator.CHARGES_KEY: 2, "copy": 3})]
@@ -167,7 +167,7 @@ class VenatorBowTests(WeaponTestCase):
 
     def test_bank_prompt_refuses_stacks_and_stale_bows(self):
         bank = get_inv(self.player, INV_BANK)
-        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        self.player.open_modal_ifaces = list(banking.BANK_MODAL)
         bank[:2] = [(venator.VENATOR_BOW_UNCHARGED, 2), (venator.ESSENCE, 5)]
         module = "content.items.venator_bow."
         with patch(module + "count_dialog") as prompt, patch(module + "mes") as message:
@@ -182,7 +182,7 @@ class VenatorBowTests(WeaponTestCase):
             resume(5)
             self.assertEqual(bank[1], (venator.ESSENCE, 5))
             bank[0] = original
-            self.player.open_modal_ifaces = []
+            self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
             resume(5)
         self.assertEqual(bank[1], (venator.ESSENCE, 5))
         self.assertEqual(venator.charges(bank[0]), 0)
@@ -215,7 +215,7 @@ class VenatorBowTests(WeaponTestCase):
 
     def test_full_bank_refuses_refund_without_dropping_charges(self):
         bank = get_inv(self.player, INV_BANK)
-        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        self.player.open_modal_ifaces = list(banking.BANK_MODAL)
         self.player.bank_capacity = 1
         bow = item_stack(venator.VENATOR_BOW, 1, {venator.CHARGES_KEY: 3})
         bank[0] = bow

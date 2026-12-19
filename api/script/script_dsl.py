@@ -376,6 +376,7 @@ def on_if_button_id(bus, iface, child, handler):
 
 def modal_open(session, modal):
     return (getattr(session, "logged_in", True)
+            and not getattr(session, "main_modal_read_only", False)
             and tuple(getattr(session, "open_modal_ifaces", ()) or ()) == modal)
 
 
