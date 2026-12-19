@@ -406,7 +406,8 @@ def _button_enabled(session, component, op, sub, dynamic):
     return sub >= 0 and session.ui.has_event(*component, sub, IfEvent.Op1 << (op - 1))
 
 
-def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, guard=None, with_data=False):
+def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, guard=None,
+                    with_data=False, itemless=False, item_ids=None):
     def handle(session, op=1, sub=-1):
         if op not in ops or not getattr(session, "logged_in", True):
             return
@@ -428,8 +429,15 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, 
         else:
             _dispatch_modal(session, handler, *args, op)
 
-    if with_data:
-        # Claim item packets before ordinary button dispatch discards the object ID.
+    if item_ids is not None:
+        def select(session, op, sub, obj):
+            if item_ids.get(sub) == obj:
+                handle(session, op, sub)
+            return True
+
+        on_if_buttonx_id(bus, *component, select)
+        return select
+    if with_data or itemless:
         on_if_buttonx_id(bus, *component, lambda session, op, sub, obj: obj != -1)
     on_if_button_id(bus, *component, handle)
     return handle
@@ -490,14 +498,16 @@ def on_main_button(bus, interface, child, action):
 
 
 def on_inventory_button(bus, component, modal, inventory, handler, *,
-                        empty_slot=None, resync=None, slot_offset=0):
+                        empty_slot=None, resync=None, slot_offset=0, ops=None):
     def handle(session, op, sub, obj):
-        if not modal_open(session, modal):
+        if (ops is not None and op not in ops) or not modal_open(session, modal):
             return True
         if not _button_enabled(session, component, op, sub, dynamic=True):
             return True
         sub -= slot_offset
         source = inventory(session)
+        if source is None:
+            return True
         if not source.matches(sub, obj):
             if (empty_slot and obj == BLANK_OBJECT and 0 <= sub < source.size
                     and source[sub] is None and not is_delayed(session)):

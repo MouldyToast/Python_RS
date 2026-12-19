@@ -1,9 +1,3 @@
-"""Grand Exchange escrow, offer cancellation and collection transactions.
-
-No interface writes, matching, or JSON saves occur here. The content plugin
-keeps their existing ordering around these synchronous inventory operations.
-"""
-
 import time
 
 from api.grand_exchange import ge_repository as repository
@@ -14,26 +8,20 @@ from api.grand_exchange.ge_offer import (
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_has, inv_remove
 
 
-def get_noted_id(unnoted_id, obj_types):
-    """Find the noted form of an unnoted item, or -1.
-
-    The cache encodes this as: noted item has certlink = unnoted_id
-    and certtemplate != -1.
-    """
-    if obj_types is None:
+def get_noted_id(obj_id, obj_types):
+    item = obj_types.get(obj_id) if obj_types else None
+    if item is None or item.certtemplate != -1:
         return -1
-    for oid, ot in obj_types.items():
-        if ot.certlink == unnoted_id and ot.certtemplate != -1:
-            return oid
+    note = obj_types.get(item.certlink)
+    if note and note.certtemplate != -1 and note.certlink == obj_id:
+        return item.certlink
     return -1
 
 
-def count_sellable(backpack, obj_id, server):
-    """Count noted and unnoted forms of the selected item."""
+def count_sellable(backpack, obj_id, obj_types):
     total = inv_count(backpack, obj_id)
-    obj_types = getattr(server, "obj_types", None)
     noted_id = get_noted_id(obj_id, obj_types)
-    if noted_id > 0 and noted_id != obj_id:
+    if noted_id > 0:
         total += inv_count(backpack, noted_id)
     return total
 
@@ -44,7 +32,6 @@ def create_offer(session, server, slot, offer_type, obj_id, quantity, price):
     The caller has resolved and checked the zero-based GE slot. Matching,
     interface output and persistence remain subsequent caller-owned steps.
     """
-    # ── validation ────────────────────────────────────────────────
     if obj_id <= 0:
         return None, None, "You haven't selected an item."
     if quantity <= 0:
@@ -57,7 +44,6 @@ def create_offer(session, server, slot, offer_type, obj_id, quantity, price):
     if key in repository.offer_book:
         return None, None, "That slot already has an offer."
 
-    # Check item is tradeable on the GE
     obj_types = getattr(server, "obj_types", None)
     if obj_types and obj_id in obj_types:
         if not obj_types[obj_id].stockmarket:
@@ -66,7 +52,6 @@ def create_offer(session, server, slot, offer_type, obj_id, quantity, price):
     backpack = _get_inv(session)
 
     if offer_type == TYPE_BUY:
-        # Buy: deduct coins
         total_cost = quantity * price
         if total_cost <= 0 or total_cost > 2_147_483_647:
             return None, None, "Total cost exceeds the maximum."
@@ -75,19 +60,12 @@ def create_offer(session, server, slot, offer_type, obj_id, quantity, price):
         inv_remove(backpack, OBJ_COINS, total_cost)
         status = STATUS_BUY_ACTIVE
     elif offer_type == TYPE_SELL:
-        # Sell: deduct items (handle noted + unnoted forms)
-        # Count both forms in the backpack
-        total_available = inv_count(backpack, obj_id)
-        noted_id = get_noted_id(obj_id, obj_types)
-        if noted_id > 0 and noted_id != obj_id:
-            total_available += inv_count(backpack, noted_id)
-
-        if total_available < quantity:
+        if count_sellable(backpack, obj_id, obj_types) < quantity:
             return None, None, "You don't have enough of that item."
 
-        # Remove from noted form first (matches Zenyte), then unnoted
+        noted_id = get_noted_id(obj_id, obj_types)
         remaining = quantity
-        if noted_id > 0 and noted_id != obj_id:
+        if noted_id > 0:
             noted_count = inv_count(backpack, noted_id)
             remove_noted = min(remaining, noted_count)
             if remove_noted > 0:
@@ -99,7 +77,6 @@ def create_offer(session, server, slot, offer_type, obj_id, quantity, price):
     else:
         return None, None, "Invalid offer type."
 
-    # ── create offer ──────────────────────────────────────────────
     offer = GEOffer(
         owner=username,
         slot=slot,
@@ -131,7 +108,6 @@ def cancel_offer(session, slot):
     collection = repository.get_collection_inv(session, slot)
 
     if offer.offer_type == TYPE_BUY:
-        # Refund unspent coins: (quantity - completed) × price
         refund_coins = offer.remaining * offer.price
         if refund_coins > 0:
             existing = collection[COLLECT_SLOT_COINS]
@@ -147,7 +123,6 @@ def cancel_offer(session, slot):
             created_at=offer.created_at,
         )
     else:
-        # Return unsold items
         unsold = offer.remaining
         if unsold > 0:
             existing = collection[COLLECT_SLOT_ITEMS]

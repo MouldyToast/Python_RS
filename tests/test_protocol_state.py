@@ -76,6 +76,17 @@ class StatePackets(unittest.IsolatedAsyncioTestCase):
         _send_inv_stop(self.session, 93)
         _send_inv_stop(self.session, 0x8123)
         _send_inv(self.session, 93, [(1, 2), None])
+        from engine.game.varbits import VarbitStore
+        from tests.fixtures import DUMPS
+
+        store = VarbitStore()
+        store.load_names(DUMPS)
+        self.session.varps = PlayerVarps(store)
+        self.session.varps.set_varp(5753, 0x123456789abcdef0)
+        _flush_varps(self.session)
+        self.assertEqual(self.packets[-1], ((111, 10), "56781234def09abc7916"))
+        self.session.varps.set_varp(5753, -1)
+        _flush_varps(self.session)
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
             *((packet[0], bytes.fromhex(data)) for packet, data in self.packets),
@@ -88,7 +99,9 @@ import assert from "node:assert/strict";
 import {OsrsClient} from "./web/game/OsrsClient.js";
 import {decodeServerPacket} from "./web/network/packet/ServerBinaryDecoder.js";
 import {handleInboundUi} from "./web/network/serverConnection/handlers/inboundUi.js";
-const client = Object.assign(Object.create(OsrsClient.prototype), {
+import {VarManager} from "./web/rs/config/vartype/VarManager.js";
+import {registerLongOps} from "./web/rs/cs2/handlers/LongOps.js";
+const client = Object.assign(new OsrsClient(), {
     widgetInventories: new Map(), widgetInventorySizes: new Map(),
     pendingInventoryMovePredictions: [], widgetTransmitProcessor: {changedInventories: new Set()},
     clientState: {clearItemSelection() { this.selectedItem = undefined; }},
@@ -120,6 +133,24 @@ assert.deepEqual([...client.widgetTransmitProcessor.changedInventories], [93,0x1
 assert.equal(client.widgetInventories.has(0x8123), false);
 await next();
 assert.equal(client.widgetInventories.get(93)[0].itemId, 1);
+const vars = new VarManager();
+const changes = [];
+vars.onVarpChange = id => changes.push(id);
+let price;
+client.cs2Vm = {varManager: vars, pushLong: value => price = value, popLong: () => price};
+const ops = new Map();
+registerLongOps(ops);
+await client.applyServerPacket(packets.shift());
+ops.get(64)(client.cs2Vm, 5753);
+assert.equal(price, 0x123456789abcdef0n);
+await client.applyServerPacket(packets.shift());
+assert.equal(vars.varpLongs.get(5753), -1n);
+assert.deepEqual(changes, [5753, 5753]);
+ops.get(65)(client.cs2Vm, 5753);
+assert.equal(vars.varpLongs.get(5753), price);
+vars.resetVarps();
+assert.equal(vars.varpLongs.size, 0);
+assert.throws(() => decodeServerPacket("varp_long", new Uint8Array(9)), RangeError);
 assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array(1)), RangeError);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],

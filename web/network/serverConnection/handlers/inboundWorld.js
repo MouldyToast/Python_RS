@@ -3,6 +3,10 @@ import { applyNpcSpecificEffect } from "../../../game/sync/NpcSpecificEffects.js
 import { registerWorldSpotAnimation } from "../../../render/render/overlays4.js";
 
 export function handleInboundWorld(client, type, payload, worldView, receivedAt) {
+    if (type === "varp_long") {
+        client.enqueueWidgetWork(() => client.cs2Vm?.varManager.setVarpLong(payload.varpId, payload.value));
+        return true;
+    }
     if (type === "projectile") {
         client.clientState.projectileManager.launch(payload, receivedAt, client.renderer?.resolveProjectileEndpoint);
         client.renderer?.requestProjectileDraw?.();

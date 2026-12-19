@@ -1075,6 +1075,7 @@ class varps:
     ge_last_offer_price = 4727
     ge_last_offer_quantity = 4726
     ge_last_searched = 2674
+    ge_newoffer_price = 5753
     if1 = 261
     if2 = 262
     if3 = 263
@@ -1157,7 +1158,8 @@ class varps:
     toa_temp_transmit_5 = 3592
 
 
-NON_PERSISTENT_VARPS = frozenset((varps.date_minutes, varps.musicplay, varps.music_current_track))
+NON_PERSISTENT_VARPS = frozenset((varps.date_minutes, varps.musicplay, varps.music_current_track,
+                                  varps.ge_newoffer_price))
 
 
 class varbits:

@@ -25,7 +25,7 @@ from api.instances.instance_region import InstanceRegionManager
 from api.npc.npc_info import NpcInfoState
 from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
-from api.player_output.ui_api import translate_target
+from api.player_output.ui_api import SIDEMODAL, if_close_sub, translate_target
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
     STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
@@ -136,6 +136,28 @@ class FoodTests(unittest.TestCase):
         before = self.inv[:]
         self.send_inputs(self.player, client_encoders.if_buttonx(451 << 16 | 2, 1, 13, 12960))
         self.assertEqual(self.inv[:], before)
+
+    def test_sets_require_both_panels_live_grants_and_no_delay(self):
+        self.open_sets()
+        self.inv[:5] = [(1155, 1), (1117, 1), (1075, 1), (1189, 1), (12961, 1)]
+        before = self.inv[:]
+        pack = client_encoders.if_buttonx(451 << 16 | 2, 1, 13, 12960)
+        unpack = client_encoders.if_buttonx(430 << 16, 1, 4, 12961)
+        if_close_sub(self.player, SIDEMODAL)
+        self.send_inputs(self.player, pack, unpack)
+        self.assertEqual(self.inv[:], before)
+        self.server.bus.publish("npc_op5", 2148, session=self.player)
+        delay(self.player, 2)
+        self.send_inputs(self.player, pack, unpack)
+        self.assertEqual(self.inv[:], before)
+        delay(self.player, 0)
+        self.player.ui.clear_events(451)
+        self.player.ui.clear_events(430)
+        self.send_inputs(self.player, pack, unpack)
+        self.assertEqual(self.inv[:], before)
+        self.server.bus.publish("npc_op5", 2148, session=self.player)
+        self.send_inputs(self.player, pack)
+        self.assertEqual(self.inv[0], (12960, 1))
 
     def test_set_pack_examine_contents_and_stale_selection(self):
         self.open_sets()

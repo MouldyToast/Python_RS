@@ -1,6 +1,7 @@
 """Regression tests for the in-game exchange's service and fill ordering."""
 
 import json
+from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -11,9 +12,23 @@ from api.grand_exchange import ge_offer as model
 from api.grand_exchange import ge_price_manager as prices
 from api.grand_exchange import ge_repository as repository
 from api.player.player import Player
+from api.player_output.dialogs_plugin import DialogsPlugin
+from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import SIDEMODAL, if_close_sub, if_open_main_modal
 from content.grand_exchange import grand_exchange as ge
 from content.grand_exchange.ge_initial_stock import INITIAL_STOCK, SYSTEM_OWNER
 from engine.events.event_bus import EventBus
+from engine.game.inv import inv_count
+from engine.game.player_queue import delay, process_queues
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net.client_encoders import if_buttonx
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
+from net.protocol_defs_r243 import ClientProt
+from tests.fixtures import DUMPS
 
 
 class GuidePriceTests(unittest.TestCase):
@@ -262,9 +277,7 @@ class ExchangeRepositoryTests(unittest.TestCase):
         player.varps = Mock()
         server = SimpleNamespace(_players={1: player}, obj_types={}, packet_registry=None)
         bus = EventBus()
-        with (patch.object(ge, "_server_ref", None),
-              patch.object(prices, "load_prices"),
-              patch.object(ge, "register_interface_handler"),
+        with (patch.object(prices, "load_prices"),
               patch.object(ge, "inv_send"),
               patch.object(ge, "_send_stockmarket_slot") as send_slot,
               patch.object(ge, "_flush_varps")):
@@ -274,20 +287,23 @@ class ExchangeRepositoryTests(unittest.TestCase):
             self.assertEqual(sum(o.owner == SYSTEM_OWNER for o in repository.offer_book.values()),
                              len(INITIAL_STOCK))
             self.assertTrue(bus.publish_unbound("player_login", session=player))
-            ge._on_abort(player, server, 0)
+            ge._on_abort(player, 0)
             cancelled = repository.offer_book[("buyer", 0)]
             self.assertEqual(cancelled.status, offer.cancelled_status())
             self.assertEqual(repository.collection_data["buyer"]["0"], [[385, 3], [995, 300], None])
             self.assertEqual(repository.history_data, {})
 
-            # Use the registered collect-all button, with the real bank inventory.
+            player.ui = InterfaceState()
+            player.open_modal_ifaces = [465, 467]
+            player.varps.get_varbit.return_value = 0
+            player.ui.set_events(465, 6, 0, 0, ge.IfEvent.Op2)
             self.assertTrue(bus.publish("if_button", (ge.IFACE_GE_OFFERS << 16) | 6,
-                                        session=player, op=2))
+                                        session=player, op=2, sub=0))
             send_slot.assert_called_with(player, 0)
             player.varps.set_varbit.assert_called_once_with(ge.VARBIT_SELECTED_SLOT, 0)
             bank = ge.get_inv(player, ge.INV_BANK)
-            self.assertEqual(ge.inv_count(bank, 385), 3)
-            self.assertEqual(ge.inv_count(bank, 995), 300)
+            self.assertEqual(inv_count(bank, 385), 3)
+            self.assertEqual(inv_count(bank, 995), 300)
             self.assertNotIn(("buyer", 0), repository.offer_book)
             self.assertNotIn("buyer", repository.collection_data)
             self.assertEqual(repository.history_data["buyer"], [{
@@ -297,6 +313,228 @@ class ExchangeRepositoryTests(unittest.TestCase):
             self.assertEqual(saved["collections"], {})
             self.assertEqual(saved["history"], repository.history_data)
             self.assertTrue(all(o["owner"] == SYSTEM_OWNER for o in saved["offers"]))
+
+
+class ExchangeInputTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.multiple(
+            repository, GE_DATA_DIR=directory, GE_DATA_FILE=Path(directory) / "ge.json",
+            offer_book={}, collection_data={}, history_data={}, sessions_ref={},
+        ))
+        self.enterContext(patch.object(prices, "load_prices"))
+        self.enterContext(patch.object(prices, "_prices", {}))
+        self.enterContext(patch("engine.game.inv._STACKABLE", {386, 995}))
+        for name in ("inv_send", "_send", "_synth_sound", "mes"):
+            self.enterContext(patch.object(ge, name))
+        self.output = self.enterContext(patch("api.player_output.ui_api._send_now"))
+        self.packets = self.enterContext(patch("api.player_output.output._send"))
+        store = VarbitStore()
+        store.load_names(DUMPS)
+        store.defs.update({4396: (563, 0, 30), 4397: (563, 31, 31),
+                           4439: (375, 4, 7), 4398: (5851, 0, 7)})
+        self.player = Player(username="Trader", varps=PlayerVarps(store))
+        self.player.ui = InterfaceState()
+        self.player.logged_in = True
+        self.player.open_modal_ifaces = []
+        self.player.player_info_state = Mock()
+        self.player.incoming_packets = deque()
+        self.pv = self.player.varps
+        self.backpack = ge._get_inv(self.player)
+        self.bus = EventBus()
+        registry = PacketHandlerRegistry()
+        server = SimpleNamespace(packet_registry=registry, _players={1: self.player}, obj_types={
+            385: SimpleNamespace(stockmarket=True, tradeable=True, certlink=386, certtemplate=-1,
+                                 stackable=False, cost=1234, name="Shark"),
+            386: SimpleNamespace(stockmarket=False, certlink=385, certtemplate=799),
+            995: SimpleNamespace(stockmarket=False, certlink=-1, certtemplate=-1, stackable=True),
+        })
+        DialogsPlugin().startup(self.bus, server)
+        ge.GrandExchangePlugin().startup(self.bus, server)
+        repository.offer_book.clear()
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None,
+                                         None, packet_registry=registry)
+
+    def send(self, packet):
+        prot, payload = packet
+        self.player.incoming_packets.append((prot[0], payload))
+        self.inputs.process(self.player)
+
+    def click(self, child, sub=-1, op=1, obj=-1, group=465):
+        self.send(if_buttonx(group << 16 | child, op, sub, obj))
+
+    def open(self, op=1):
+        self.assertTrue(self.bus.publish(f"loc_op{op}", ge.LOC_GE_BOOTH, session=self.player))
+
+    def test_index_requires_live_pair_grant_and_expired_delay(self):
+        delay(self.player, 2)
+        self.click(7, 3)
+        self.assertEqual(self.pv.get_varbit(4439), 0)
+        process_queues(self.player)
+        process_queues(self.player)
+        self.click(7, 3)
+        self.assertEqual(self.pv.get_varbit(4439), 0)
+        self.open()
+        delay(self.player, 2)
+        self.click(7, 3)
+        process_queues(self.player)
+        self.click(7, 3)
+        self.assertEqual(self.pv.get_varbit(4439), 0)
+        process_queues(self.player)
+        self.click(7, 3, op=2)
+        self.click(7)
+        self.click(7, 3, obj=385)
+        self.player.ui.clear_events(465)
+        self.click(7, 3)
+        self.assertEqual(self.pv.get_varbit(4439), 0)
+        self.assertFalse(any(c.args[-1] == "CS2_750" for c in self.output.call_args_list))
+        self.open()
+        self.click(7, 3)
+        self.assertEqual(self.pv.get_varbit(4439), 1)
+        self.assertEqual(self.output.call_args.args[-1], "CS2_750")
+
+
+    def search(self, obj=385):
+        self.send((ClientProt.RESUME_P_OBJDIALOG, obj.to_bytes(2)))
+
+    def count(self, value):
+        self.send((ClientProt.RESUME_P_COUNTDIALOG, value.to_bytes(4)))
+
+    def test_buy_search_price_confirmation_abort_and_collection(self):
+        self.backpack[0] = (995, 5000)
+        self.open()
+        self.search()
+        self.click(26, 0)
+        self.assertIsNone(self.player.pending_input)
+        self.click(14, 3)
+        self.search(65535)
+        self.search()
+        self.assertEqual(self.pv.get_varp(1151), -1)
+        self.click(26, 0)
+        self.count(50)
+        self.search()
+        self.assertEqual(self.pv.get_varp(5753), 1234)
+        self.assertEqual(self.pv.get_varp(5851), 0)
+        self.assertIn(((111, 10), bytes.fromhex("00000000 04d20000 7916")),
+                      [c.args[1:3] for c in self.packets.call_args_list])
+        self.click(26, 7)
+        self.count(3)
+        self.click(26, 12)
+        self.count(800)
+        self.count(400)
+        delay(self.player, 1)
+        self.click(30)
+        self.assertEqual(self.backpack[0], (995, 5000))
+        process_queues(self.player)
+        self.click(30)
+        self.click(30)
+        offer = repository.offer_book["trader", 7]
+        self.assertEqual((offer.quantity, offer.price, self.backpack[0]), (3, 800, (995, 2600)))
+        self.click(14, 2)
+        self.click(26, 12)
+        self.assertIsNone(self.player.pending_input)
+        self.click(23, 0)
+        collection = repository.get_collection_inv(self.player, 7)
+        self.assertEqual(collection[1], (995, 2400))
+        self.click(23, 3, obj=995)
+        self.click(24, 3, obj=385)
+        self.click(24, 3, op=10, obj=995)
+        self.click(12, 4, op=2, obj=995, group=402)
+        self.assertEqual(collection[1], (995, 2400))
+        self.click(24, 3, op=2, obj=995)
+        self.assertEqual(self.backpack[0], (995, 5000))
+        self.assertEqual(repository.offer_book, {})
+
+    def test_sell_validates_live_inventory_and_all_from_one(self):
+        self.open()
+        self.click(8, 4)
+        self.backpack[0] = (386, 4)
+        self.click(0, 0, obj=385, group=467)
+        self.click(0, 0, op=10, obj=386, group=467)
+        self.assertEqual(self.pv.get_varp(1151), -1)
+        self.click(0, 0, obj=386, group=467)
+        self.assertEqual(self.pv.get_varp(1151), 385)
+        self.click(26, 7)
+        self.count(1)
+        self.click(26, 6)
+        self.assertEqual(self.pv.get_varbit(4396), 4)
+        self.backpack[0] = (386, 3)
+        self.click(30)
+        self.assertEqual(repository.offer_book, {})
+        self.click(26, 6)
+        self.click(30)
+        self.assertIsNone(self.backpack[0])
+        self.assertEqual(repository.offer_book["trader", 1].quantity, 3)
+        self.click(8, 2, op=2)
+        self.open(3)
+        self.click(6, 3, obj=386, group=402)
+        self.click(6, 3, op=10, obj=385, group=402)
+        self.assertIn(("trader", 1), repository.offer_book)
+        self.click(6, 3, op=3, obj=385, group=402)
+        self.assertEqual(inv_count(ge.get_inv(self.player, ge.INV_BANK), 385), 3)
+        self.assertEqual(repository.offer_book, {})
+
+    def test_history_and_collection_require_the_displayed_window(self):
+        self.click(2, group=383)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.open()
+        self.click(3)
+        self.assertEqual(self.player.open_modal_ifaces, [383])
+        self.click(2, group=383)
+        self.assertEqual(self.player.open_modal_ifaces, [465, 467])
+        self.backpack[0] = (995, 2000)
+        self.click(7, 3)
+        self.search()
+        self.click(30)
+        self.open(3)
+        self.click(7, 2, op=2)
+        self.assertTrue(repository.offer_book["trader", 0].is_active)
+        self.open()
+        self.click(7, 2, op=2)
+        self.click(3, group=402)
+        self.assertEqual(self.backpack[0], (995, 766))
+        self.open(3)
+        delay(self.player, 1)
+        self.click(3, group=402)
+        self.assertEqual(self.backpack[0], (995, 766))
+        process_queues(self.player)
+        self.click(3, group=402)
+        self.assertEqual(self.backpack[0], (995, 2000))
+
+    def test_replies_expire_on_delay_back_reopen_replacement_walk_side_and_logout(self):
+        for action in ("delay", "back", "reopen", "replace", "walk", "side", "logout"):
+            with self.subTest(action=action):
+                self.open()
+                self.click(7, 3)
+                if action in ("back", "reopen", "side", "logout"):
+                    self.search()
+                    self.click(26, 12)
+                prompt = self.player.pending_input
+                self.assertIsNotNone(prompt)
+                if action == "delay":
+                    delay(self.player, 1)
+                    self.search()
+                    process_queues(self.player)
+                elif action == "back":
+                    self.click(4)
+                elif action == "reopen":
+                    self.open()
+                elif action == "replace":
+                    if_open_main_modal(self.player, 42)
+                elif action == "walk":
+                    self.send(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                elif action == "side":
+                    if_close_sub(self.player, SIDEMODAL)
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+                self.assertIsNone(self.player.pending_input)
+                prompt(385)
+                self.search()
+                self.count(99)
+                self.click(30)
+                self.assertEqual(self.pv.get_varp(1151), -1)
+                self.assertEqual(self.pv.get_varp(5753), 0)
+                self.assertFalse(repository.offer_book)
 
 
 class OfferTransactionTests(unittest.TestCase):
@@ -314,7 +552,6 @@ class OfferTransactionTests(unittest.TestCase):
         for state in (
             patch.multiple(repository, GE_DATA_DIR=directory.name, GE_DATA_FILE=self.path,
                            offer_book={}, collection_data={}, history_data={}, sessions_ref={}),
-            patch.object(ge, "_server_ref", self.server),
             patch("engine.game.inv._STACKABLE", {386, 995}),
         ):
             state.start()
@@ -323,12 +560,13 @@ class OfferTransactionTests(unittest.TestCase):
     def player(self, *, slot=1, offer_type=0, quantity=3, price=120, obj_id=385):
         player = Player(username="Trader")
         player.varps = Mock()
-        player.varps.varps = {ge.VARP_TRADINGPOST_SEARCH: obj_id}
+        player.varps.get_varp.side_effect = {
+            ge.VARP_TRADINGPOST_SEARCH: obj_id, ge.VARP_NEWOFFER_PRICE: price,
+        }.__getitem__
         varbits = {
             ge.VARBIT_SELECTED_SLOT: slot,
             ge.VARBIT_NEWOFFER_TYPE: offer_type,
             ge.VARBIT_NEWOFFER_QUANTITY: quantity,
-            ge.VARBIT_NEWOFFER_PRICE: price,
         }
         player.varps.get_varbit.side_effect = varbits.__getitem__
         return player
@@ -367,10 +605,11 @@ class OfferTransactionTests(unittest.TestCase):
                                  (ge.SOUND_GE_COIN_POUCH, 0), "inventory", "save"])
         self.assertEqual(player.varps.set_varp.call_args_list, [
             call(ge.VARP_GE_LAST_OFFER_ITEM, 385), call(ge.VARP_GE_LAST_OFFER_QUANTITY, 3),
-            call(ge.VARP_GE_LAST_OFFER_PRICE, 120), call(ge.VARP_TRADINGPOST_SEARCH, -1),
+            call(ge.VARP_GE_LAST_OFFER_PRICE, 120), call(ge.VARP_NEWOFFER_PRICE, 0),
+            call(ge.VARP_TRADINGPOST_SEARCH, -1),
         ])
         self.assertEqual(player.varps.set_varbit.call_args_list, [
-            call(ge.VARBIT_NEWOFFER_PRICE, 0), call(ge.VARBIT_NEWOFFER_QUANTITY, 0),
+            call(ge.VARBIT_NEWOFFER_QUANTITY, 0),
             call(ge.VARBIT_SELECTED_SLOT, 0),
         ])
         self.assertEqual(json.loads(self.path.read_text())["offers"][0]["created_at"], 42.0)
@@ -418,7 +657,6 @@ class OfferTransactionTests(unittest.TestCase):
         backpack[0] = (386, 2)
         for i in range(1, 5):
             backpack[i] = (385, 1)
-        self.assertEqual(ge._count_sellable(player, self.server), 6)
         with (patch.object(ge, "_flush_varps"),
               patch.object(ge, "_send_offer"),
               patch.object(ge, "_synth_sound"),
@@ -431,7 +669,7 @@ class OfferTransactionTests(unittest.TestCase):
             offer.completed_gold = 120
             collection = repository.get_collection_inv(player, 0)
             collection[1] = (995, 120)
-            ge._on_abort(player, self.server, 0)
+            ge._on_abort(player, 0)
             cancelled = repository.offer_book[("trader", 0)]
             self.assertEqual((cancelled.status, cancelled.completed_count, cancelled.completed_gold,
                               cancelled.created_at), (13, 1, 120, offer.created_at))
@@ -455,9 +693,9 @@ class OfferTransactionTests(unittest.TestCase):
 
                 def collect(op):
                     if details:
-                        ge._on_collect_slot(player, op=op, sub=2)
+                        ge._collect_payout_slot(player, self.server, op, 0)
                     else:
-                        ge._on_collect_box_slot(player, 0, op=op, sub=3)
+                        ge._collect_payout_slot(player, self.server, op, 0, slot=0)
 
                 with (patch.object(ge, "inv_send") as inv_send,
                       patch.object(ge, "_send_stockmarket_slot"),
@@ -490,7 +728,7 @@ class OfferTransactionTests(unittest.TestCase):
                     self.assertEqual(collection[0], (385, 1))
                     # Bank pickup keeps the original item id and closes the slot.
                     collect(3)
-                    self.assertEqual(ge.inv_count(ge.get_inv(player, ge.INV_BANK), 385), 1)
+                    self.assertEqual(inv_count(ge.get_inv(player, ge.INV_BANK), 385), 1)
                     self.assertIsNone(collection[0])
                     self.assertNotIn(("trader", 0), repository.offer_book)
                     self.assertEqual(repository.history_data["trader"], [
@@ -507,7 +745,7 @@ class OfferTransactionTests(unittest.TestCase):
         with (patch.object(ge, "inv_send"),
               patch.object(ge, "_send_stockmarket_slot"),
               patch.object(ge, "_flush_varps")):
-            ge._on_collect_all(player, op=2)
+            ge._on_collect_all(player, self.server, op=2)
         bank = ge.get_inv(player, ge.INV_BANK)
         self.assertEqual(list(bank)[:3], [(385, 2), (995, 15), (379, 1)])
         self.assertEqual(list(collection), [None, None, None])
@@ -526,12 +764,13 @@ class OfferTransactionTests(unittest.TestCase):
             repository.offer_book[("trader", slot)] = model.GEOffer("trader", slot, 0, 385, 1, 1)
         with (patch.object(prices, "get_guide_price", return_value=123),
               patch.object(ge, "_flush_varps") as flush):
-            ge._on_side_panel_click(player, self.server, sub=0)
+            ge._on_side_panel_click(player, self.server.obj_types, sub=0, op=1)
         self.assertEqual(player.varps.set_varbit.call_args_list, [
-            call(ge.VARBIT_NEWOFFER_QUANTITY, 3), call(ge.VARBIT_NEWOFFER_PRICE, 123),
+            call(ge.VARBIT_NEWOFFER_QUANTITY, 3),
             call(ge.VARBIT_NEWOFFER_TYPE, 1), call(ge.VARBIT_SELECTED_SLOT, 3),
         ])
-        player.varps.set_varp.assert_called_once_with(ge.VARP_TRADINGPOST_SEARCH, 385)
+        self.assertEqual(player.varps.set_varp.call_args_list, [
+            call(ge.VARP_TRADINGPOST_SEARCH, 385), call(ge.VARP_NEWOFFER_PRICE, 123)])
         flush.assert_called_once_with(player)
 
     def test_single_payout_op2_notes_when_possible_and_preserves_unnoted_fallback(self):
@@ -540,9 +779,9 @@ class OfferTransactionTests(unittest.TestCase):
         collection = repository.get_collection_inv(player, 0)
         with patch.object(ge, "inv_send"):
             collection[0] = (385, 1)
-            ge._on_collect_slot(player, op=2, sub=2)
+            ge._collect_payout_slot(player, self.server, 2, 0)
             collection[0] = (379, 1)
-            ge._on_collect_box_slot(player, 0, op=2, sub=3)
+            ge._collect_payout_slot(player, self.server, 2, 0, slot=0)
         self.assertEqual(list(ge._get_inv(player))[:2], [(386, 1), (379, 1)])
         self.assertEqual(list(collection), [None, None, None])
         self.assertIn(("trader", 0), repository.offer_book)

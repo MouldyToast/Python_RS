@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with Grand Exchange offer input.**
+**Improve the shared gameplay API and engine first. Start with Tombs retrieval input.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,27 +23,39 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Grand Exchange offer input
+## Active batch · Tombs retrieval input
 
-**First change** · Extend [test_grand_exchange_services.py](tests/test_grand_exchange_services.py).
-Register GrandExchangePlugin with isolated persistence. With no modal
-open and a two-tick delay, send IF_BUTTONX on 465:7, op 1, sub 3, item -1
-through PlayerInputProcess. The empty slot sets varbit 4439 to 1 and
-opens CS2 750. Test each refusal independently, then open 465/467 at
-the booth and retry after the delay.
+**First change** · Extend the retrieval cases in [test_food.py](tests/test_food.py).
+Put a shark in chest 525, open object 46078 with claim(), then send
+IF_BUTTONX 602:3 op 2 sub 0 with a different item ID through PlayerInputProcess.
+Repeat independently during a two-tick delay and after revoking the grant.
+The raw if_button subscriptions in [ToaRetrieval](content/bosses/toa/instance.py)
+lose the packet item and active_chest only checks the interface ID.
+Verify the backpack and chest remain unchanged until a valid click.
 
-1. Compare OpenRune TackleBoxScript, PlayerInterfaceExtensions and
-   If3ButtonHandler with [grand_exchange.py](content/grand_exchange/grand_exchange.py).
-   Check 465:7–14, the setup controls, CS2 805 and 467:0 against cache
-   2796. The current ordinary side button discards the packet item ID.
-2. Bind offer setup, sell selection, search replies, quantity, price,
-   confirmation and cancellation to the displayed pair. Trace
-   RESUME_P_OBJDIALOG and _ge_server_ref before removing stale state.
-   Verify wrong grants, changed backpack items, delay, side close,
-   walking, replacement, reopening and logout through registered input.
-3. Check offer details, abort and collection controls sharing this pair.
-   Keep persistent offers, matching, payments and offline payouts independent
-   of panel lifetime. Check separate history and collection windows next.
+1. Compare ToaRetrievalScript.openChest, itemOp, unlockOrTakeAll and
+   discardAll with If3ButtonHandler and PlayerInterfaceExtensions. Verify
+   CS2 1985, 1992 and 3478, the native item and slot fields and the browser
+   relay for 602. The retrieval_click test helper currently omits the item.
+2. Bind the item grid and buttons 6 and 10 to the displayed chest using
+   on_inventory_button and on_modal_button where applicable. Preserve
+   Examine, value, partial moves, locked fees and backpack then bank payment.
+   Verify cancelled or stale discard after death, replacement and logout.
+3. Check when transmission of 525 stops on close, replacement, walking,
+   logout and reopening. Keep stored items and lock persistence independent
+   of modal cleanup. Review other temporary inventory displays with the
+   same cleanup boundary before moving on.
+
+**Exchange client follow-up** · Capture native 243 clicks on 465:26,
+465:24, 467:0 and 402:5–12 and compare them with the registered packet
+tests. Check browser market slot updates, CS2 750, 773, 778 and 779,
+object and count replies and BrowserWidgetActions before enabling the
+exchange windows. Verify the price display with varp 5753. Keep high-value
+trading, platinum, mixed-currency display IDs, third-slot payouts, Modify,
+repeat offers and custom percentages separate from modal input. The current
+transaction and stockmarket packet paths use signed 32-bit prices and
+coin totals. A native object reply has no prompt ID to distinguish two
+consecutive searches.
 
 **Shipwright client follow-up** · Capture native and browser 243 list
 selection and redraw on 819:38. Check CS2 7144, 9768, 9771 and 9772

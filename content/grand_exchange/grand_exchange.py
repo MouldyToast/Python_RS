@@ -1,371 +1,162 @@
-"""
-content/grand_exchange/grand_exchange.py — Grand Exchange plugin (GE-1).
-
-Sitting GE-1: interface open, state transmit, collection box open.
-
-Mirrors what rsmod would do in content/interfaces/grandexchange/ if it
-existed (it does not — OpenRune has no GE implementation). Built from
-the rev-239 CS2 scripts and rsprot wire format instead.
-
-TRIGGER
-    GE clerks 2148–2151: op3=Exchange opens 465+467, op4=History opens 383.
-    Bank NPC "Collect" op opens 402 (collection box).
-
-WIRE
-    UPDATE_STOCKMARKET_SLOT (opcode 56, size 20, @Consistent):
-    p1(slot) p1(status) p2(obj) p4(price) p4(count)
-    p4(completedCount) p4(completedGold)
-
-INTERFACE ONLOAD CHAIN
-    465:0 universe carries onload → ge_offers_init (cs2 803):
-      - draws ~steelborder on ge_offers:frame
-      - iterates enum_245 to init 8 index slot boxes
-      - inits setup panel, details panel
-      - binds setonvartransmit on varps magic_carpet_var + armourhitsound
-      - binds setonstocktransmit → switchpanel
-
-    467:0 items carries onload → ge_offer_side_init (cs2 781):
-      - creates inventory slot children
-      - binds setoninvtransmit{inv} + setonvartransmit{bankpin_2, armourhitsound}
-
-    402:0 universe carries onload → ge_collect_init (cs2 788):
-      - iterates enum_1011 to init 8 collect slot boxes
-      - inits "Collect to inventory" + "Collect to bank" buttons
-
-    All interface drawing is CS2-driven from the onload hooks — the
-    server's only job is:
-      1. Open the interface pair
-      2. Transmit 8× UPDATE_STOCKMARKET_SLOT (offer state)
-      3. Transmit 8× collection inv (items waiting for pickup)
-      4. Transmit the backpack (side panel reads it)
-"""
-
 import logging
+from functools import partial
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from engine.game.inv import INV_BANK, get_inv, inv_send, inv_count, _get_inv
+from engine.game.inv import INV_BANK, MAX_STACK_SIZE, get_inv, inv_send, _get_inv
 from api.player_output.output import _send, _flush_varps, _synth_sound
 from api.player_output.ui_api import (if_open_main_side_pair,
                                       if_open_main_modal, if_set_events,
                                       run_client_script, mes, count_dialog)
 from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
-                                   on_if_button_id)
+                                   on_inventory_button, on_modal_button, on_command)
 from net.player_codecs import stockmarket_slot
-from net.protocol import register_interface_handler
-
+from api.player_output.dialogs import object_dialog
+from api.grand_exchange import ge_price_manager as prices
 from api.grand_exchange import ge_repository as repository
 from api.grand_exchange import offer_transactions as transactions
-from api.grand_exchange.ge_offer import (
-    STATUS_EMPTY, TYPE_BUY, OBJ_COINS,
-    COLLECTION_PAYOUT_SLOTS, GE_SLOTS,
-)
+from api.grand_exchange.ge_offer import GE_SLOTS, OBJ_COINS, STATUS_EMPTY, TYPE_BUY, TYPE_SELL
 from api.grand_exchange.offer_matching import match_offer
 
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
     IFACE_GE_OFFERS, IFACE_GE_SIDE, IFACE_GE_COLLECT, IFACE_GE_HISTORY,
     VARBIT_NEWOFFER_QUANTITY, VARBIT_NEWOFFER_TYPE,
-    VARBIT_NEWOFFER_PRICE, VARBIT_SELECTED_SLOT,
+    VARP_NEWOFFER_PRICE, VARBIT_SELECTED_SLOT,
     VARP_TRADINGPOST_SEARCH, VARP_GE_LAST_SEARCHED,
     VARP_GE_LAST_OFFER_ITEM, VARP_GE_LAST_OFFER_QUANTITY,
     VARP_GE_LAST_OFFER_PRICE,
     SOUND_GE_OFFER_PLACED, SOUND_GE_COIN_POUCH,
-    CS2_GE_ITEM_SEARCH,
-    CMP_CONFIRM,
+    CMP_CONFIRM, CMP_HISTORY, CMP_BACK, CMP_SIDE_ITEMS, CMP_COLLECT_BANK, CMP_COLLECT_INV,
     LOC_GE_BOOTH,
 )
 
 logger = logging.getLogger("rsprox.content.ge")
 
-# ── packet builder ────────────────────────────────────────────────
+
+OFFERS = (IFACE_GE_OFFERS, IFACE_GE_SIDE)
+PAYOUT_EVENTS = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op10
+
 
 def _send_stockmarket_slot(session, slot, status=STATUS_EMPTY,
                            obj=0, price=0, count=0,
                            completed_count=0, completed_gold=0):
-    """Send UPDATE_STOCKMARKET_SLOT for one slot.
-
-    Wire (RSProx 243, @Consistent — no alt encodings):
-    p1(slot) p1(status) p2(obj) p4(price) p4(count)
-    p4(completedCount) p4(completedGold)
-
-    When status==0 the client treats the slot as empty/reset.
-    """
     packet = stockmarket_slot(slot, status, obj, price, count,
-                                       completed_count, completed_gold)
+                              completed_count, completed_gold)
     _send(session, *packet,
           f"UPDATE_STOCKMARKET_SLOT(slot={slot}, status={status})")
 
 
 def _send_offer(session, offer):
-    """Send UPDATE_STOCKMARKET_SLOT from a GEOffer dataclass."""
     _send_stockmarket_slot(
         session, offer.slot, offer.status,
         offer.obj_id, offer.price, offer.quantity,
         offer.completed_count, offer.completed_gold)
 
 
-# ── collection inv helpers ────────────────────────────────────────
-
-def _send_all_collection_invs(session):
-    """Transmit all 8 collection inventories."""
-    for slot in range(GE_SLOTS):
-        inv = repository.get_collection_inv(session, slot)
-        inv_send(session, inv, force_full=True)
-
-
-# ── GE state reset (matches Zenyte GrandExchange.reset + resetGEVars) ─
-
-def _reset_ge_state(session):
-    """Reset the GE setup-panel state before opening the interface.
-
-    Matches Zenyte GrandExchange.reset() + resetGEVars() + sendBit(SLOT, 0).
-    Without this, the client reads stale varps from VARP_RESET (all zeros),
-    causing varp 1151 = 0 → obj 0 = Dwarf remains, and ge_newoffer_type
-    may hold a stale value from a previous offer.
-    """
-    pv = session.varps
-
-    # reset() — Zenyte GrandExchange.java line 421-428
-    pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 1)   # quantity = 1 (not 0!)
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, 0)      # price = 0
-    pv.set_varp(VARP_TRADINGPOST_SEARCH, -1)     # item = none (NOT 0!)
-
-    # sendBit(SLOT_VARPBIT, 0) — Zenyte line 398
-    pv.set_varbit(VARBIT_SELECTED_SLOT, 0)
-
-    # resetGEVars() — Zenyte line 404-413; varps 3204-3218 = -1
-    for varp_id in range(3204, 3220, 2):
-        pv.set_varp(varp_id, -1)
-
-    _flush_varps(session)
-
-
-# ── RESUME_P_OBJDIALOG handler ────────────────────────────────────
-
-def _handle_resume_obj_dialog(session, obj_id, players):
-    """Client selected an item from the GE search bar.
-
-    Real game (probe tick 98) sets four values:
-      varp 2674 (ge_last_searched) = obj
-      varbit 4398 (ge_newoffer_price) = guide price
-      varbit 4396 (ge_newoffer_quantity) = 1
-      varp 1151 (tradingpost_search) = obj
-    """
-    if obj_id <= 0:
-        return
-    logger.info("[%s] RESUME_P_OBJDIALOG: GE item search selected obj %s", session.username, obj_id)
-
-    pv = session.varps
-
-    # Look up guide price from obj cost field (fallback to 1)
-    server = getattr(session, '_ge_server_ref', None)
-    from api.grand_exchange.ge_price_manager import get_guide_price
-    obj_types = getattr(server, "obj_types", None) if server else None
-    guide_price = get_guide_price(obj_id, obj_types)
-
-    # Matches real game probe tick 98
-    pv.set_varp(VARP_GE_LAST_SEARCHED, obj_id)         # varp 2674
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, guide_price)  # varbit 4398
-    pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 1)         # varbit 4396
-    pv.set_varp(VARP_TRADINGPOST_SEARCH, obj_id)       # varp 1151
-    _flush_varps(session)
-
-
-# ── index slot click handler ──────────────────────────────────────
-
-def _on_index_slot_click(session, slot, op=1, sub=-1, **_):
-    """IF_BUTTON on an index slot (465:7–14).
-
-    The client sends IF_BUTTONX with sub indicating what was clicked:
-      sub 2 — transparent overlay on an existing offer (view/abort)
-      sub 3 — "Create Buy offer" button
-      sub 4 — "Create Sell offer" button
-
-    Script 805 handles this CLIENT-SIDE (setting ge_selectedslot and
-    ge_newoffer_type), but has an early-return path when the collection
-    inv has uncollected items. The SERVER must also set the varps to
-    match Zenyte's GrandExchange.buy()/sell() methods.
-    """
+def _send_exchange_state(session):
     username = session.username.lower()
-    key = (username, slot)
-    offer = repository.offer_book.get(key)
-    pv = session.varps
-
-    if offer is None or offer.status == STATUS_EMPTY:
-        # ── Empty slot — buy or sell setup ────────────────────────
-        # Determine buy vs sell from the sub-component clicked.
-        # Sub 3 = Buy, Sub 4 = Sell. Fallback: op 1 = buy, op 2 = sell
-        # (for IF_BUTTON which has no sub).
-        if sub == 3 or (sub == -1 and op == 1):
-            _setup_buy(session, slot)
-        elif sub == 4 or (sub == -1 and op == 2):
-            _setup_sell(session, slot)
+    for slot in range(GE_SLOTS):
+        offer = repository.offer_book.get((username, slot))
+        if offer:
+            _send_offer(session, offer)
         else:
-            # Sub 2 on empty slot with no collectables — do nothing
-            pass
-    else:
-        # ── Active/completed/cancelled slot ───────────────────────
-        if sub == 2 and op == 1:
-            # View offer details
-            pv.set_varbit(VARBIT_SELECTED_SLOT, slot + 1)
-            _flush_varps(session)
-            logger.info(f"[{session.username}] GE view offer: slot {slot}")
-        elif sub == 2 and op == 2:
-            # Abort
-            _on_abort(session, getattr(session, '_ge_server_ref', None), slot)
-        elif op == 2:
-            # Legacy fallback abort (no sub)
-            _on_abort(session, getattr(session, '_ge_server_ref', None), slot)
+            _send_stockmarket_slot(session, slot)
+    for slot in range(GE_SLOTS):
+        inv_send(session, repository.get_collection_inv(session, slot), force_full=True)
 
 
-def _setup_buy(session, slot):
-    """Server-side buy setup — matches Zenyte GrandExchange.buy(slot, true).
+def _selected_slot(session):
+    return session.varps.get_varbit(VARBIT_SELECTED_SLOT) - 1
 
-    Sets varps/varbits so the CS2 setup panel renders correctly even if
-    script 805's client-side handler hits its early-return path (which
-    happens when the collection inv has uncollected items).
-    """
+
+def _at_index(session):
+    return _selected_slot(session) == -1
+
+
+def _setting_up(session):
+    slot = _selected_slot(session)
+    return 0 <= slot < GE_SLOTS and (session.username.lower(), slot) not in repository.offer_book
+
+
+def _reset_setup(session, slot=-1, offer_type=TYPE_BUY):
     pv = session.varps
-
-    # reset() — clear previous setup state
     pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 1)
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, 0)
+    pv.set_varp(VARP_NEWOFFER_PRICE, 0)
     pv.set_varp(VARP_TRADINGPOST_SEARCH, -1)
-
-    # viewOffer(slot) — select this slot
     pv.set_varbit(VARBIT_SELECTED_SLOT, slot + 1)
-
-    # ge_newoffer_type = 0 (buy)
-    pv.set_varbit(VARBIT_NEWOFFER_TYPE, 0)
-
-    _flush_varps(session)
-
-    # Open item search bar (RUNCLIENTSCRIPT 750)
-    run_client_script(session, CS2_GE_ITEM_SEARCH,
-                      "What would you like to buy?", 1, -1, 1)
-    logger.info(f"[{session.username}] GE buy setup: slot {slot}")
+    pv.set_varbit(VARBIT_NEWOFFER_TYPE, offer_type)
 
 
-def _setup_sell(session, slot):
-    """Server-side sell setup — matches Zenyte GrandExchange.sell(slot, true).
+def _search(session, obj_types):
+    def select(obj_id):
+        item = obj_types.get(obj_id)
+        if not item or not item.stockmarket or item.certtemplate != -1 or not item.tradeable:
+            return
+        pv = session.varps
+        pv.set_varp(VARP_GE_LAST_SEARCHED, obj_id)
+        pv.set_varp(VARP_NEWOFFER_PRICE, prices.get_guide_price(obj_id, obj_types))
+        pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 1)
+        pv.set_varp(VARP_TRADINGPOST_SEARCH, obj_id)
+        _flush_varps(session)
 
-    Sets varps/varbits so the CS2 setup panel renders in sell mode.
-    The player then clicks an item in the side panel (467:0) to select it.
-    """
-    pv = session.varps
-
-    # reset()
-    pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 1)
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, 0)
-    pv.set_varp(VARP_TRADINGPOST_SEARCH, -1)
-
-    # viewOffer(slot)
-    pv.set_varbit(VARBIT_SELECTED_SLOT, slot + 1)
-
-    # ge_newoffer_type = 1 (sell)
-    pv.set_varbit(VARBIT_NEWOFFER_TYPE, 1)
-
-    _flush_varps(session)
-
-    logger.info(f"[{session.username}] GE sell setup: slot {slot}")
+    object_dialog(session, "What would you like to buy?", select, market_only=True)
 
 
-def _on_side_panel_click(session, server, sub=-1, obj=-1, op=1, **_):
-    """IF_BUTTONX on 467:0 — player clicked an item in the side panel.
-
-    Matches Zenyte GrandExchangeOffersInterface line 155-175 +
-    GrandExchange.sell(Item). Validates the item is GE-tradeable,
-    resolves noted→unnoted, sets the setup varps to populate the
-    sell offer panel.
-    """
-    if op == 10:
-        # Examine — not implemented, skip
+def _on_index_slot_click(session, slot, obj_types, op, sub):
+    offer = repository.offer_book.get((session.username.lower(), slot))
+    if offer is not None:
+        if sub != 2:
+            return
+        if op == 2:
+            _on_abort(session, slot)
+        else:
+            session.varps.set_varbit(VARBIT_SELECTED_SLOT, slot + 1)
         return
+    if sub not in (3, 4) or op != 1:
+        return
+    _reset_setup(session, slot, TYPE_BUY if sub == 3 else TYPE_SELL)
+    _flush_varps(session)
+    if sub == 3:
+        _search(session, obj_types)
+
+
+def _on_side_panel_click(session, obj_types, sub, op):
+    pv = session.varps
+    slot = _selected_slot(session)
+    if _setting_up(session):
+        if pv.get_varbit(VARBIT_NEWOFFER_TYPE) == TYPE_BUY:
+            return False
+    else:
+        slot = repository.find_free_slot(session)
+        if slot is None:
+            mes(session, "All GE slots are in use.")
+            return
 
     backpack = _get_inv(session)
-    if sub < 0 or sub >= backpack.size:
-        return
-    entry = backpack[sub]
-    if entry is None:
-        return
-
-    item_id, item_count = entry
-
-    # Resolve noted→unnoted
-    obj_types = getattr(server, "obj_types", None)
-    sell_id = item_id
-    if obj_types and item_id in obj_types:
-        ot = obj_types[item_id]
-        # If this is a noted item (certtemplate != -1), use the unnoted link
-        if ot.certtemplate != -1 and ot.certlink > 0:
-            sell_id = ot.certlink
-
-    # Validate tradeable on GE
-    if obj_types and sell_id in obj_types:
-        ot = obj_types[sell_id]
-        if not ot.stockmarket:
-            mes(session, "This item can't be traded on the Grand Exchange.")
-            return
-        if not ot.tradeable:
-            mes(session, "This item is untradeable.")
-            return
-    if sell_id == OBJ_COINS:
+    sell_id = backpack[sub][0]
+    item = obj_types.get(sell_id)
+    if item and item.certtemplate != -1:
+        sell_id = item.certlink
+        item = obj_types.get(sell_id)
+    if not item or not item.stockmarket or sell_id == OBJ_COINS:
         mes(session, "This item can't be traded on the Grand Exchange.")
         return
-
-    # Count total of this item in backpack (noted + unnoted).
-    # The cache sets certlink on BOTH forms: unnoted→noted and noted→unnoted.
-    # So ot.certlink on the unnoted sell_id directly gives the noted obj.
-    total_count = inv_count(backpack, sell_id)
-    if obj_types and sell_id in obj_types:
-        ot = obj_types[sell_id]
-        if ot.certlink > 0 and ot.certlink != sell_id:
-            total_count += inv_count(backpack, ot.certlink)
-
-    # Guide price
-    from api.grand_exchange.ge_price_manager import get_guide_price
-    guide_price = get_guide_price(sell_id, obj_types)
-
-    pv = session.varps
-
-    # Set setup state — matches Zenyte sell(Item) lines 183-195
-    pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, total_count)
+    if not item.tradeable:
+        mes(session, "This item is untradeable.")
+        return
+    quantity = transactions.count_sellable(backpack, sell_id, obj_types)
+    pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, min(MAX_STACK_SIZE, quantity))
     pv.set_varp(VARP_TRADINGPOST_SEARCH, sell_id)
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, guide_price)
-    pv.set_varbit(VARBIT_NEWOFFER_TYPE, 1)  # sell
-
-    # If no slot is selected yet, auto-select a free one
-    current_slot = pv.get_varbit(VARBIT_SELECTED_SLOT)
-    if current_slot < 1:
-        free = repository.find_free_slot(session)
-        if free is not None:
-            pv.set_varbit(VARBIT_SELECTED_SLOT, free + 1)
-        else:
-            mes(session, "All GE slots are in use.")
-            _flush_varps(session)
-            return
-
+    pv.set_varp(VARP_NEWOFFER_PRICE, prices.get_guide_price(sell_id, obj_types))
+    pv.set_varbit(VARBIT_NEWOFFER_TYPE, TYPE_SELL)
+    pv.set_varbit(VARBIT_SELECTED_SLOT, slot + 1)
     _flush_varps(session)
 
-    item_name = ""
-    if obj_types and sell_id in obj_types:
-        item_name = obj_types[sell_id].name
-    logger.info(f"[{session.username}] GE sell item selected: "
-                f"obj={sell_id} ({item_name}) qty={total_count} "
-                f"price={guide_price}")
 
-
-# ── collection pickup ─────────────────────────────────────────────
-
-def _on_collect_all(session, op=1, **_):
-    """465:6 — Collect all items from all slots.
-
-    op=1 → collect to inventory, op=2 → collect to bank.
-    Matches Zenyte GrandExchange.collectAll().
-    """
-    to_bank = (op == 2)
+def _on_collect_all(session, server, op, sub=0):
+    to_bank = op == 2
     username = session.username.lower()
     any_collected = False
 
@@ -389,13 +180,12 @@ def _on_collect_all(session, op=1, **_):
             if count <= 0:
                 continue
 
-            added = transactions.collect_payout(collection, i, target, _server_ref, entry)
+            added = transactions.collect_payout(collection, i, target, server, entry)
             if added > 0:
                 any_collected = True
 
         inv_send(session, collection, force_full=True)
 
-        # If the collection is empty and offer is done, clear it
         if transactions.collection_empty(collection) and transactions.offer_finished(offer):
             _clear_finished_offer(session, username, slot, offer)
 
@@ -406,35 +196,15 @@ def _on_collect_all(session, op=1, **_):
         repository.save_ge_data()
 
 
-def _on_collect_slot(session, op=1, sub=-1, **_):
-    """465:23 (details_status) — handles abort, modify, and collect.
-
-    Script819 cc_creates children on details_status:
-      sub 0 = Abort offer
-      sub 1 = Modify offer (not yet implemented)
-      sub 2 = Collect item slot 0
-      sub 3 = Collect coins slot 1
-    """
-    # Sub 0 → abort the viewed offer
-    if sub == 0:
-        server = getattr(session, '_ge_server_ref', None)
-        _on_abort_button(session, server)
-        return
-
-    pv = session.varps
-    ge_slot = pv.get_varbit(VARBIT_SELECTED_SLOT) - 1
-    if ge_slot < 0 or ge_slot >= GE_SLOTS:
-        return
-
-    collect_idx = sub - 2  # sub 2 → idx 0, sub 3 → idx 1
-    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
-        return
-
-    _collect_payout_slot(session, ge_slot, collect_idx, op)
+def _viewed_collection(session):
+    slot = _selected_slot(session)
+    if (session.username.lower(), slot) in repository.offer_book:
+        return repository.get_collection_inv(session, slot)
 
 
-def _collect_payout_slot(session, slot, collect_idx, op):
-    """Shared interface feedback and persistence for both collection views."""
+def _collect_payout_slot(session, server, op, sub, slot=None):
+    if slot is None:
+        slot = _selected_slot(session)
     username = session.username.lower()
     key = (username, slot)
     offer = repository.offer_book.get(key)
@@ -442,14 +212,14 @@ def _collect_payout_slot(session, slot, collect_idx, op):
         return
 
     collection = repository.get_collection_inv(session, slot)
-    entry = collection[collect_idx]
+    entry = collection[sub]
     if entry is None:
         return
     _, count = entry
     if count <= 0:
         return
 
-    to_bank = (op == 3)
+    to_bank = op == 3
     if to_bank:
         target = get_inv(session, INV_BANK)
         full_msg = "Not enough space in your bank."
@@ -457,14 +227,10 @@ def _collect_payout_slot(session, slot, collect_idx, op):
         target = _get_inv(session)
         full_msg = "Not enough space in your inventory."
 
-    # Script818 swaps op1/op2 for stacks larger than one.
-    as_note = False
-    if not to_bank and op in (1, 2):
-        effective = (2 if op == 1 else 1) if count > 1 else op
-        as_note = effective == 2
+    as_note = op == (1 if count > 1 else 2)
 
     added = transactions.collect_payout(
-        collection, collect_idx, target, _server_ref, entry, as_note=as_note,
+        collection, sub, target, server, entry, as_note=as_note,
     )
     if added <= 0:
         mes(session, full_msg)
@@ -476,7 +242,6 @@ def _collect_payout_slot(session, slot, collect_idx, op):
     if not to_bank:
         inv_send(session, target)
 
-    # If the collection is empty and offer is done, clear it
     if transactions.collection_empty(collection) and transactions.offer_finished(offer):
         _clear_finished_offer(session, username, slot, offer)
 
@@ -485,17 +250,10 @@ def _collect_payout_slot(session, slot, collect_idx, op):
 
 
 def _clear_finished_offer(session, username, slot, offer):
-    """Remove a fully-collected finished offer from the book.
-
-    Records the offer in history, sends an empty stockmarket slot
-    so the client re-draws the index as an available slot.
-    """
     key = (username, slot)
     del repository.offer_book[key]
     _send_stockmarket_slot(session, slot)
 
-    # Return to index view — setting ge_selectedslot to 0 triggers
-    # ge_offers_switchpanel via setonvartransmit{armourhitsound}.
     session.varps.set_varbit(VARBIT_SELECTED_SLOT, 0)
     _flush_varps(session)
 
@@ -504,18 +262,12 @@ def _clear_finished_offer(session, username, slot, offer):
     logger.info(f"[{session.username}] GE slot {slot} cleared after collection")
 
 
-# ── matching integration ─────────────────────────────────────────
-# api.grand_exchange.offer_matching runs the existing fill algorithm.
-# Content supplies the collection and notification callbacks.
-
 def _match_offer(session, new_offer):
-    """Execute matching, then refresh the initiating player's interface."""
     any_filled = match_offer(
         new_offer, repository.offer_book,
         deposit_to_collection=repository.deposit_to_collection, notify_owner=_notify_owner,
     )
     if any_filled:
-        # Refresh the aggressor's collection inv + stockmarket slot
         collection = repository.get_collection_inv(session, new_offer.slot)
         inv_send(session, collection, force_full=True)
         _send_offer(session, new_offer)
@@ -523,9 +275,7 @@ def _match_offer(session, new_offer):
 
 
 def _notify_owner(offer):
-    """If the offer owner is online, send updated stockmarket slot +
-    collection inv so their client shows the fill immediately."""
-    for _idx, s in repository.get_all_sessions().items():
+    for s in repository.get_all_sessions().values():
         if getattr(s, 'username', '').lower() == offer.owner:
             _send_offer(s, offer)
             inv = repository.get_collection_inv(s, offer.slot)
@@ -537,33 +287,17 @@ def _notify_owner(offer):
     logger.info(f"ge: {offer.owner} offline — skipped live notification")
 
 
-_server_ref = None    # set during startup — needed for collection item definitions and stackability
-
-
-# ── offer creation ────────────────────────────────────────────────
-
-def _on_confirm(session, server, op=1, sub=-1, **_):
-    """Confirm button (465:30) — create a buy or sell offer.
-
-    Reads varbits written by the CS2 setup panel:
-      ge_selectedslot  (4439) — 1-indexed, 0=none
-      ge_newoffer_type (4397) — 0=buy, 1=sell
-      ge_newoffer_quantity (4396) — item count
-      ge_newoffer_price    (4398) — price per item
-      tradingpost_search (varp 1151) — selected item
-    """
+def _on_confirm(session, server):
     pv = session.varps
-
-    slot_1indexed = pv.get_varbit(VARBIT_SELECTED_SLOT)
-    if slot_1indexed < 1 or slot_1indexed > GE_SLOTS:
+    slot = _selected_slot(session)
+    if not 0 <= slot < GE_SLOTS:
         mes(session, "Invalid slot.")
         return
-    slot = slot_1indexed - 1
 
-    offer_type = pv.get_varbit(VARBIT_NEWOFFER_TYPE)   # 0=buy, 1=sell
-    quantity   = pv.get_varbit(VARBIT_NEWOFFER_QUANTITY)
-    price      = pv.get_varbit(VARBIT_NEWOFFER_PRICE)
-    obj_id     = pv.varps.get(VARP_TRADINGPOST_SEARCH, 0)
+    offer_type = pv.get_varbit(VARBIT_NEWOFFER_TYPE)
+    quantity = pv.get_varbit(VARBIT_NEWOFFER_QUANTITY)
+    price = pv.get_varp(VARP_NEWOFFER_PRICE)
+    obj_id = pv.get_varp(VARP_TRADINGPOST_SEARCH)
 
     offer, backpack, error = transactions.create_offer(
         session, server, slot, offer_type, obj_id, quantity, price,
@@ -572,29 +306,23 @@ def _on_confirm(session, server, op=1, sub=-1, **_):
         mes(session, error)
         return
 
-    # ── Run the matching engine ───────────────────────────────────
     _match_offer(session, offer)
 
-    # Post-confirm: set "last offer" varps (probe tick 103)
     pv.set_varp(VARP_GE_LAST_OFFER_ITEM, obj_id)
     pv.set_varp(VARP_GE_LAST_OFFER_QUANTITY, quantity)
     pv.set_varp(VARP_GE_LAST_OFFER_PRICE, price)
 
-    # Reset setup state (probe tick 103)
-    pv.set_varbit(VARBIT_NEWOFFER_PRICE, 0)
+    pv.set_varp(VARP_NEWOFFER_PRICE, 0)
     pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, 0)
     pv.set_varbit(VARBIT_SELECTED_SLOT, 0)
     pv.set_varp(VARP_TRADINGPOST_SEARCH, -1)
     _flush_varps(session)
 
-    # Send the updated slot — triggers setonstocktransmit CS2 redraw
     _send_offer(session, offer)
 
-    # Play sounds (probe tick 103: 3925 delay=5, 3928 delay=0)
     _synth_sound(session, SOUND_GE_OFFER_PLACED, delay=5)
     _synth_sound(session, SOUND_GE_COIN_POUCH, delay=0)
 
-    # Update the backpack
     inv_send(session, backpack)
 
     repository.save_ge_data()
@@ -604,185 +332,52 @@ def _on_confirm(session, server, op=1, sub=-1, **_):
                 f"obj={obj_id} qty={quantity} price={price}")
 
 
-def _on_abort_button(session, server, **_):
-    """465:22 — Abort the currently viewed offer.
-
-    Reads ge_selectedslot to find which slot, then delegates to _on_abort.
-    Matches Zenyte GrandExchange.abortOffer() (no-arg version).
-    """
+def _on_setup_button(session, obj_types, sub, op):
     pv = session.varps
-    slot = pv.get_varbit(VARBIT_SELECTED_SLOT) - 1
-    if slot < 0 or slot >= GE_SLOTS:
-        return
-    _on_abort(session, server, slot)
-
-
-def _on_back_button(session, **_):
-    """465:4 — Back button, return to index view.
-
-    Resets ge_selectedslot to 0, which triggers the CS2
-    ge_offers_switchpanel via setonvartransmit{armourhitsound}
-    to show the index panel and hide details/setup.
-    """
-    pv = session.varps
-    pv.set_varbit(VARBIT_SELECTED_SLOT, 0)
-    _flush_varps(session)
-
-
-def _on_setup_button(session, server, sub=-1, op=1, **_):
-    """465:24 — Quantity and price buttons in the setup panel.
-
-    Sub mapping (from Zenyte GrandExchangeOffersInterface + CS2 decompile):
-      0:  Search icon (re-open item search)
-      1:  -1 quantity
-      2:  +1 quantity
-      3:  +1 quantity (visual duplicate)
-      4:  +10 quantity
-      5:  +100 quantity
-      6:  +1000 / All quantity
-      7:  Custom quantity (opens input dialog)
-      8:  Price -1
-      9:  Price +1
-      10: Price -5%
-      11: Guide price
-      12: Custom price (opens input dialog)
-      13: Price +5%
-
-    The CS2 handles the client-side visual, but the server must also
-    update its varp copy so _on_confirm reads the right values.
-    """
-    pv = session.varps
-    obj_id = pv.varps.get(VARP_TRADINGPOST_SEARCH, 0)
-    if obj_id <= 0 and sub != 0:
-        return  # no item selected, ignore non-search buttons
-
-    is_sell = pv.get_varbit(VARBIT_NEWOFFER_TYPE) == 1
-    obj_types = getattr(server, "obj_types", None)
-
-    # ── Search icon ───────────────────────────────────────────
+    is_sell = pv.get_varbit(VARBIT_NEWOFFER_TYPE) == TYPE_SELL
     if sub == 0:
-        if is_sell:
-            # Re-open sell: no search needed, do nothing
-            pass
-        else:
-            run_client_script(session, CS2_GE_ITEM_SEARCH,
-                              "What would you like to buy?", 1, -1, 1)
+        if not is_sell:
+            _search(session, obj_types)
         return
-
-    # ── Quantity buttons (subs 1–7) ───────────────────────────
-    if 1 <= sub <= 7:
-        current_qty = pv.get_varbit(VARBIT_NEWOFFER_QUANTITY)
-
-        if sub == 7:
-            # Custom quantity input
-            prompt = "How many do you wish to " + ("sell?" if is_sell else "buy?")
-            def _qty_callback(value, _s=session, _sv=server):
-                q = max(1, value)
-                if pv.get_varbit(VARBIT_NEWOFFER_TYPE) == 1:
-                    q = min(q, _count_sellable(_s, _sv))
-                pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, q)
-                _flush_varps(_s)
-            count_dialog(session, prompt, _qty_callback)
-            return
-
-        # Determine amount delta
-        if sub == 1:
-            delta = -1
-        elif sub in (2, 3):
-            delta = 1
-        elif sub == 4:
-            delta = 10
-        elif sub == 5:
-            delta = 100
-        elif sub == 6:
-            if is_sell:
-                # "All" — set to total sellable count
-                delta = _count_sellable(session, server) - current_qty
-            else:
-                delta = 1000
-        else:
-            return
-
-        # Apply delta with the same logic as Zenyte:
-        # If qty is 1 and pressing a positive button > 1, SET to delta
-        # instead of ADD. Except +1 buttons (sub 2/3) always add.
-        if delta > 0:
-            if delta > 1 and current_qty == 1:
-                new_qty = delta
-            else:
-                new_qty = current_qty + delta
-        elif delta < 0:
-            new_qty = max(1, current_qty + delta)
-        else:
-            new_qty = current_qty
-
-        # Cap sell quantity at available items
-        if is_sell:
-            max_sell = _count_sellable(session, server)
-            if new_qty > max_sell:
-                new_qty = max_sell
-                mes(session, "You haven't got enough of that item.")
-
-        new_qty = max(1, new_qty)
-        pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, new_qty)
-        _flush_varps(session)
-        return
-
-    # ── Price buttons (subs 8–13) ─────────────────────────────
-    if 8 <= sub <= 13:
-        price = pv.get_varbit(VARBIT_NEWOFFER_PRICE)
-
-        if sub == 8:
-            # -1
-            price = max(1, price - 1)
-        elif sub == 9:
-            # +1
-            price = price + 1
-        elif sub == 10:
-            # -5%  (decrease by at least 1, floor at 1)
-            decrease = max(1, price // 20)
-            price = max(1, price - decrease)
-        elif sub == 11:
-            # Guide price
-            from api.grand_exchange.ge_price_manager import get_guide_price
-            price = get_guide_price(obj_id, obj_types)
-        elif sub == 12:
-            # Custom price input
-            def _price_callback(value, _s=session):
-                p = max(1, value)
-                pv.set_varbit(VARBIT_NEWOFFER_PRICE, p)
-                _flush_varps(_s)
-            count_dialog(session, "Set a price for each item:", _price_callback)
-            return
-        elif sub == 13:
-            # +5%  (increase by at least 1)
-            increase = max(1, price // 20)
-            price = price + increase
-
-        # Clamp to valid range
-        price = max(1, min(price, 2_147_483_647))
-        pv.set_varbit(VARBIT_NEWOFFER_PRICE, price)
-        _flush_varps(session)
-        return
-
-
-def _count_sellable(session, server):
-    """Count how many of the currently selected item the player can sell.
-    Checks both noted and unnoted forms in the backpack."""
-    pv = session.varps
-    obj_id = pv.varps.get(VARP_TRADINGPOST_SEARCH, 0)
+    obj_id = pv.get_varp(VARP_TRADINGPOST_SEARCH)
     if obj_id <= 0:
-        return 0
-    backpack = _get_inv(session)
-    return transactions.count_sellable(backpack, obj_id, server)
+        return
+
+    def set_quantity(value):
+        quantity = max(1, min(value, MAX_STACK_SIZE))
+        if is_sell:
+            available = min(MAX_STACK_SIZE, transactions.count_sellable(_get_inv(session), obj_id, obj_types))
+            if sub == 6:
+                quantity = available
+            elif quantity > available:
+                quantity = available
+                if sub != 7:
+                    mes(session, "You haven't got enough of that item.")
+        pv.set_varbit(VARBIT_NEWOFFER_QUANTITY, quantity)
+        _flush_varps(session)
+
+    def set_price(value):
+        pv.set_varp(VARP_NEWOFFER_PRICE, max(1, min(value, MAX_STACK_SIZE)))
+        _flush_varps(session)
+
+    if sub == 7:
+        prompt = "How many do you wish to sell?" if is_sell else "How many do you wish to buy?"
+        count_dialog(session, prompt, set_quantity)
+    elif sub == 12:
+        count_dialog(session, "Set a price for each item:", set_price)
+    elif 1 <= sub <= 6:
+        quantity = pv.get_varbit(VARBIT_NEWOFFER_QUANTITY)
+        delta = (-1, 1, 1, 10, 100, 1000)[sub - 1]
+        set_quantity(delta if quantity == 1 and delta > 1 else quantity + delta)
+    elif sub == 11:
+        set_price(prices.get_guide_price(obj_id, obj_types))
+    elif sub in (8, 9, 10, 13):
+        price = pv.get_varp(VARP_NEWOFFER_PRICE)
+        change = 1 if sub in (8, 9) else max(1, price // 20)
+        set_price(price - change if sub in (8, 10) else price + change)
 
 
-def _on_abort(session, server, slot, **_):
-    """Abort an active offer on the given slot.
-
-    Cancels the offer, refunds remaining items/coins to the collection
-    inv, and sends the updated slot status.
-    """
+def _on_abort(session, slot):
     offer, collection = transactions.cancel_offer(session, slot)
     if offer is None:
         mes(session, "No active offer in that slot.")
@@ -799,26 +394,11 @@ def _on_abort(session, server, slot, **_):
                 f"obj={offer.obj_id} filled={offer.completed_count}/{offer.quantity}")
 
 
-# ── login hook: restore player's GE state ─────────────────────────
-
 def _on_player_login(session=None, send=None, **_):
-    """Restore GE state and send stockmarket slots at login.
-
-    send_login_packets() builds its output into a local bytearray
-    and passes its local _send(prot, payload, ctx) as the `send`
-    kwarg.  Using output._send() here would bypass that buffer and
-    desync the client.  All packet writes go through `send`.
-
-    Collection inv sends are deferred to _on_exchange / _on_collect_box
-    — they're only needed when the interface is visible.
-    """
     username = session.username.lower()
 
     repository.restore_collection_state(session, username)
 
-    # Send stockmarket slots through the login buffer.
-    # The client's engine builtins (stockmarket_isofferempty etc.)
-    # need this data for offer status display and notifications.
     if send is not None:
         for slot in range(GE_SLOTS):
             key = (username, slot)
@@ -831,315 +411,106 @@ def _on_player_login(session=None, send=None, **_):
                      f"UPDATE_STOCKMARKET_SLOT(slot={slot})")
 
 
-# ── interface open handlers ───────────────────────────────────────
-
-def _on_exchange(session, server, **_):
-    """Op3 Exchange on a GE clerk — open the GE interface."""
-    username = session.username.lower()
-
-    # Reset GE setup state BEFORE opening — matches Zenyte's
-    # reset() + resetGEVars() + sendBit(SLOT, 0). Without this,
-    # varp 1151 = 0 → "Dwarf remains" and ge_newoffer_type may be stale.
-    _reset_ge_state(session)
-
-    # transparency -2, NOT -1. See bank.py docstring and the masterplan
-    # §10 pitfall #10: CS2 [proc,toplevel_resize] branches on -2 to size
-    # the modal correctly in resizable mode.
-    if_open_main_side_pair(session, IFACE_GE_OFFERS, IFACE_GE_SIDE,
-                           colour=-1, transparency=-2)
-
-    # Send all 8 stockmarket slots so the client's engine builtins
-    # (stockmarket_isofferempty, stockmarket_getofferitem etc.) have data.
-    for slot in range(GE_SLOTS):
-        key = (username, slot)
-        offer = repository.offer_book.get(key)
-        if offer:
-            _send_offer(session, offer)
-        else:
-            _send_stockmarket_slot(session, slot)
-
-    # Send all 8 collection invs — the collect drawslot CS2 reads these
-    # via inv_getobj on the mapped inv (enum_150).
-    _send_all_collection_invs(session)
-
-    # Send the backpack — the side panel (467) reads inv 93 for the
-    # sell-item grid.
-    inv_send(session, _get_inv(session))
-
-    # Stash server ref so RESUME_P_OBJDIALOG can look up guide prices
-    session._ge_server_ref = server
-
-    # ── IF_SETEVENTS — match Zenyte GrandExchange.java lines 400-410 ──
-    #
-    # Per index slot (465:7–14), two grants:
-    #   sub 2: transparent click overlay (view/abort existing) → Op1+Op2
-    #   subs 3-4: Buy button (sub 3) + Sell button (sub 4) → Op1 only
-    for child in range(7, 15):
-        if_set_events(session, (IFACE_GE_OFFERS, child),
-                      2, 2, IfEvent.Op1 | IfEvent.Op2)
-        if_set_events(session, (IFACE_GE_OFFERS, child),
-                      3, 4, IfEvent.Op1)
-
-    # 465:23 — details_status: abort (sub 0), modify (sub 1),
-    # collect item (sub 2), collect coins (sub 3).
-    # Script819 cc_creates all four as children of details_status.
-    if_set_events(session, (IFACE_GE_OFFERS, 23),
-                  0, 3, IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op10)
-
-    # 465:6 — collect-all row
-    if_set_events(session, (IFACE_GE_OFFERS, 6),
-                  0, 0, IfEvent.Op1 | IfEvent.Op2)
-
-    # 465:24 — details_collect: collection item icons (subs 2-3).
-    # Script818 sets Op1/Op2 (collect to inv), Op3 (bank), Op10 (examine).
-    if_set_events(session, (IFACE_GE_OFFERS, 24),
-                  0, 13, IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op10)
-
-    # 465:26 — setup panel: qty/price buttons are cc_created children
-    # of the setup component (CS2 ge_offers_setup_init creates them on
-    # $component0 = $setup = 465:26). Needs a wide sub range because
-    # the CS2 creates 30+ children dynamically.
-    if_set_events(session, (IFACE_GE_OFFERS, 26),
-                  0, 60, IfEvent.Op1 | IfEvent.Op2)
-
-    # 467:0 — side panel inventory (sell-from-backpack clicks)
-    if_set_events(session, (IFACE_GE_SIDE, 0),
-                  0, 27, IfEvent.Op1 | IfEvent.Op10)
-
-    logger.info(f"[{session.username}] Grand Exchange opened")
+def _on_exchange(session, op=1, **_):
+    _reset_setup(session)
+    for varp_id in range(3204, 3220, 2):
+        session.varps.set_varp(varp_id, -1)
+    _flush_varps(session)
+    if_open_main_side_pair(session, *OFFERS, transparency=-2, on_close=_reset_setup)
+    _send_exchange_state(session)
+    backpack = _get_inv(session)
+    inv_send(session, backpack)
+    for child in range(7, 7 + GE_SLOTS):
+        if_set_events(session, (IFACE_GE_OFFERS, child), 2, 2, IfEvent.Op1 | IfEvent.Op2)
+        if_set_events(session, (IFACE_GE_OFFERS, child), 3, 4, IfEvent.Op1)
+    if_set_events(session, (IFACE_GE_OFFERS, 6), 0, 0, IfEvent.Op1 | IfEvent.Op2)
+    if_set_events(session, (IFACE_GE_OFFERS, 23), 0, 0, IfEvent.Op1)
+    if_set_events(session, (IFACE_GE_OFFERS, 24), 2, 3, PAYOUT_EVENTS)
+    if_set_events(session, (IFACE_GE_OFFERS, 26), 0, 13, IfEvent.Op1)
+    if_set_events(session, CMP_SIDE_ITEMS, 0, backpack.size - 1, IfEvent.Op1 | IfEvent.Op10)
 
 
-def _on_history(session, **_):
-    """Op4 History on a GE clerk — open the history interface.
-
-    Sends CS2 1644 (init), 1645 per entry (addline), 1646 (finish).
-    Matches Zenyte GrandExchangeHistoryInterface.open().
-
-    CS2 1645 args: (index, obj_id, type, quantity, price)
-      type: 0 = bought, 1 = sold
-    """
+def _on_history(session, op=1, **_):
     if_open_main_modal(session, IFACE_GE_HISTORY)
 
     username = session.username.lower()
     history = repository.history_data.get(username, [])
 
-    # CS2 1644 — init (clears the list)
     run_client_script(session, refs.client_scripts.ge_history_init)
 
-    # CS2 1645 — add each entry (newest first, matching Zenyte's
-    # descendingIterator)
     for i, entry in enumerate(reversed(history)):
         run_client_script(session, refs.client_scripts.ge_history_addline,
                           i,
                           entry["obj_id"],
-                          entry.get("type", 0),  # 0=bought, 1=sold
+                          entry.get("type", 0),
                           entry.get("quantity", 0),
                           entry.get("price", 0))
 
-    # CS2 1646 — finish (builds scrollbar)
     run_client_script(session, refs.client_scripts.ge_history_finish)
 
-    # Grant events on the history list for re-offer clicks
     if history:
-        if_set_events(session, (IFACE_GE_HISTORY, 3),
-                      0, len(history) * 6,
-                      IfEvent.Op1 | IfEvent.Op10)
-
-    # Grant events on the "Exchange" button (383:2) — returns to GE offers
-    if_set_events(session, (IFACE_GE_HISTORY, 2),
-                  0, 0, IfEvent.Op1)
-
-    logger.info(f"[{session.username}] GE history opened ({len(history)} entries)")
+        if_set_events(session, (IFACE_GE_HISTORY, 3), 0, len(history) * 6, IfEvent.Op1 | IfEvent.Op10)
 
 
-def _on_collect_box(session, server, **_):
-    """Open the collection box (402) — standalone modal.
-
-    Triggered from bank NPC "Collect" op. Sends all 8 collection invs
-    so the CS2 onload (ge_collect_init) can draw each slot.
-    """
+def _on_collect_box(session, **_):
     _flush_varps(session)
     if_open_main_modal(session, IFACE_GE_COLLECT)
-
-    # Send all 8 stockmarket slots — the collect drawslot CS2 calls
-    # stockmarket_isofferempty / stockmarket_getofferitem to decide
-    # what to show.
-    username = session.username.lower()
+    _send_exchange_state(session)
     for slot in range(GE_SLOTS):
-        key = (username, slot)
-        offer = repository.offer_book.get(key)
-        if offer:
-            _send_offer(session, offer)
-        else:
-            _send_stockmarket_slot(session, slot)
+        if_set_events(session, (IFACE_GE_COLLECT, 5 + slot), 3, 4, PAYOUT_EVENTS)
 
-    _send_all_collection_invs(session)
-
-    # Grant IF_SETEVENTS on collection box slots (402:5–12 → slots 0–7)
-    # Sub range 0-4 with Op1+Op2+Op3+Op10 (matches Zenyte)
-    for i in range(8):
-        if_set_events(session, (IFACE_GE_COLLECT, 5 + i),
-                      0, 4, IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op10)
-
-    # Grant on collect-all buttons (402:3 and 402:4)
-    if_set_events(session, (IFACE_GE_COLLECT, 3),
-                  0, 0, IfEvent.Op1)
-    if_set_events(session, (IFACE_GE_COLLECT, 4),
-                  0, 0, IfEvent.Op1)
-
-    logger.info(f"[{session.username}] GE collection box opened")
-
-
-def _on_collect_box_slot(session, slot, sub=-1, op=1, **_):
-    """402:5–12 — Click on a collection box slot.
-
-    Matches Zenyte GrandExchangeCollectionBox: slotId - 3 → collect index.
-    Sub 3 = items (collect index 0), sub 4 = coins (collect index 1).
-    """
-    collect_idx = sub - 3
-    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
-        return
-
-    _collect_payout_slot(session, slot, collect_idx, op)
-
-
-def _on_collect_box_all(session, to_bank=False, **_):
-    """402:3 / 402:4 — Collect all from collection box.
-
-    402:3 = collect to inventory, 402:4 = collect to bank.
-    """
-    _on_collect_all(session, op=2 if to_bank else 1)
-
-
-# ── plugin registration ──────────────────────────────────────────
 
 class GrandExchangePlugin(PluginScript):
     def startup(self, bus, server):
-        # Load global GE state from JSON
         repository.load_ge_data()
 
-        # Rolling price tracker
-        from api.grand_exchange.ge_price_manager import load_prices
-        load_prices()
+        prices.load_prices()
 
-        # Seed system sell offers for runes/arrows/bolts/tools
         from content.grand_exchange.ge_initial_stock import seed_initial_stock
-        obj_types = getattr(server, "obj_types", None)
+        obj_types = server.obj_types
         seed_initial_stock(repository.offer_book, obj_types)
         repository.save_ge_data()
 
-        # Stash reference to the global players dict for cross-player
-        # matching engine notifications
-        global _server_ref
-        repository.sessions_ref = getattr(server, '_players', None)
-        _server_ref = server
-        if repository.sessions_ref is None:
-            # Fallback: check if it's passed differently
-            logger.warning("ge: could not find server._players for "
-                           "cross-player notifications")
-
-        # Register Exchange (op3) and History (op4) on all 4 GE clerks
+        repository.sessions_ref = server._players
         for npc_id in GE_CLERKS:
-            on_op_npc(bus, OP_EXCHANGE, npc_id,
-                      lambda session, _s=server, **kw:
-                          _on_exchange(session, _s, **kw))
-            on_op_npc(bus, OP_HISTORY, npc_id,
-                      lambda session, **kw:
-                          _on_history(session, **kw))
+            on_op_npc(bus, OP_EXCHANGE, npc_id, _on_exchange)
+            on_op_npc(bus, OP_HISTORY, npc_id, _on_history)
+        on_op_loc(bus, 1, LOC_GE_BOOTH, _on_exchange)
+        on_op_loc(bus, 3, LOC_GE_BOOTH, _on_collect_box)
 
-        # GE booth loc (10061 exchange_bank_wall_exchange):
-        #   op1 = Exchange  → open GE
-        #   op3 = Collect   → open collection box
-        # The clerks stand BEHIND the booth counter — the player
-        # clicks the booth, not the NPC.
-        on_op_loc(bus, 1, LOC_GE_BOOTH,
-                  lambda session, _s=server, **kw:
-                      _on_exchange(session, _s, **kw))
-        on_op_loc(bus, 3, LOC_GE_BOOTH,
-                  lambda session, _s=server, **kw:
-                      _on_collect_box(session, _s, **kw))
+        button = partial(on_modal_button, bus, itemless=True)
+        collect = partial(_collect_payout_slot, server=server)
+        collect_all = partial(_on_collect_all, server=server)
+        box = (IFACE_GE_COLLECT,)
+        for slot in range(GE_SLOTS):
+            button((IFACE_GE_OFFERS, 7 + slot), OFFERS,
+                   partial(_on_index_slot_click, slot=slot, obj_types=obj_types),
+                   dynamic=True, ops=(1, 2), guard=_at_index)
+            on_inventory_button(bus, (IFACE_GE_COLLECT, 5 + slot), box,
+                                partial(repository.get_collection_inv, slot=slot),
+                                partial(collect, slot=slot), slot_offset=3, ops=(1, 2, 3))
 
-        # Index slot clicks (465:7–14 → slots 0–7)
-        for child in range(7, 15):
-            _slot = child - 7
-            on_if_button_id(bus, IFACE_GE_OFFERS, child,
-                            lambda session, _sl=_slot, **kw:
-                                _on_index_slot_click(session, _sl, **kw))
+        button(CMP_HISTORY, OFFERS, _on_history)
+        button((IFACE_GE_HISTORY, 2), (IFACE_GE_HISTORY,), _on_exchange)
+        button(CMP_BACK, OFFERS, lambda session, op: _reset_setup(session))
+        button((IFACE_GE_OFFERS, 26), OFFERS, partial(_on_setup_button, obj_types=obj_types),
+               dynamic=True, guard=_setting_up)
+        button(CMP_CONFIRM, OFFERS, lambda session, op: _on_confirm(session, server), guard=_setting_up)
+        on_inventory_button(bus, CMP_SIDE_ITEMS, OFFERS, _get_inv,
+                            partial(_on_side_panel_click, obj_types=obj_types), ops=(1,))
 
-        # Confirm button (465:30, events=2 baked, op1="Confirm")
-        on_if_button_id(bus, CMP_CONFIRM[0], CMP_CONFIRM[1],
-                        lambda session, _s=server, **kw:
-                            _on_confirm(session, _s, **kw))
+        button((IFACE_GE_OFFERS, 23), OFFERS,
+               lambda session, op, sub: _on_abort(session, _selected_slot(session)),
+               dynamic=True, guard=_viewed_collection)
+        on_inventory_button(bus, (IFACE_GE_OFFERS, 24), OFFERS, _viewed_collection,
+                            collect, slot_offset=2, ops=(1, 2, 3))
+        button((IFACE_GE_OFFERS, 6), OFFERS, collect_all, dynamic=True, ops=(1, 2), guard=_at_index)
+        button(CMP_COLLECT_INV, box, lambda session, op: collect_all(session, op=1))
+        button(CMP_COLLECT_BANK, box, lambda session, op: collect_all(session, op=2))
 
-        # Side panel inventory clicks (467:0) — sell item from backpack
-        on_if_button_id(bus, IFACE_GE_SIDE, 0,
-                        lambda session, _s=server, **kw:
-                            _on_side_panel_click(session, _s, **kw))
-
-        # Collect-all (465:6) — op1 = to inventory, op2 = to bank
-        on_if_button_id(bus, IFACE_GE_OFFERS, 6,
-                        lambda session, _s=server, **kw:
-                            _on_collect_all(session, **kw))
-
-        # Per-slot collect (465:23) — within viewed offer
-        on_if_button_id(bus, IFACE_GE_OFFERS, 23,
-                        lambda session, _s=server, **kw:
-                            _on_collect_slot(session, **kw))
-
-        # Back button (465:4) — return to index view
-        on_if_button_id(bus, IFACE_GE_OFFERS, 4,
-                        lambda session, **kw:
-                            _on_back_button(session, **kw))
-
-        # 465:24 — details_collect: collection item icons (subs 2-3).
-        # Script816 creates item icons at subs 2-3, same sub mapping
-        # as 465:23 (sub - 2 = collect index).
-        on_if_button_id(bus, IFACE_GE_OFFERS, 24,
-                        lambda session, **kw:
-                            _on_collect_slot(session, **kw))
-
-        # 465:26 — setup panel: qty/price buttons are cc_created children
-        # of the setup component (CS2 ge_offers_setup_init creates them on
-        # $component0 = $setup = 465:26).
-        on_if_button_id(bus, IFACE_GE_OFFERS, 26,
-                        lambda session, _s=server, **kw:
-                            _on_setup_button(session, _s, **kw))
-
-        # Collection box slots (402:5–12 → GE slots 0–7)
-        for child in range(5, 13):
-            _box_slot = child - 5
-            on_if_button_id(bus, IFACE_GE_COLLECT, child,
-                            lambda session, _sl=_box_slot, **kw:
-                                _on_collect_box_slot(session, _sl, **kw))
-
-        # Collection box collect-all buttons
-        on_if_button_id(bus, IFACE_GE_COLLECT, 3,
-                        lambda session, **kw:
-                            _on_collect_box_all(session, to_bank=False, **kw))
-        on_if_button_id(bus, IFACE_GE_COLLECT, 4,
-                        lambda session, **kw:
-                            _on_collect_box_all(session, to_bank=True, **kw))
-
-        # History button (465:3) — open history from within GE
-        on_if_button_id(bus, IFACE_GE_OFFERS, 3,
-                        lambda session, **kw:
-                            _on_history(session, **kw))
-
-        # Exchange button (383:2) — return from history to GE offers
-        on_if_button_id(bus, IFACE_GE_HISTORY, 2,
-                        lambda session, _s=server, **kw:
-                            _on_exchange(session, _s, **kw))
-
-        # RESUME_P_OBJDIALOG — item search result from GE search bar
-        reg = server.packet_registry
-        register_interface_handler(reg, "RESUME_P_OBJDIALOG", _handle_resume_obj_dialog)
-
-        # Login hook: send GE state to returning players
         on_player_login(bus, _on_player_login)
 
-        # ::ge_abort <slot> command for testing abort (GE-2)
-        from api.script.script_dsl import on_command
-        def _cmd_abort(session, args=None, _s=server, **_kw):
+        def _cmd_abort(session, args=None, **_kw):
             if not args:
                 mes(session, "Usage: ::ge_abort <slot 0-7>")
                 return
@@ -1151,16 +522,6 @@ class GrandExchangePlugin(PluginScript):
             if slot < 0 or slot >= GE_SLOTS:
                 mes(session, "Slot must be 0-7.")
                 return
-            _on_abort(session, _s, slot)
+            _on_abort(session, slot)
 
-        try:
-            on_command(bus, "ge_abort", _cmd_abort)
-        except Exception:
-            pass  # on_command may not be wired yet
-
-        logger.info(
-            f"Grand Exchange: op{OP_EXCHANGE} Exchange + "
-            f"op{OP_HISTORY} History on npcs {GE_CLERKS}; "
-            f"{len(repository.offer_book)} offers loaded; "
-            f"login hook registered"
-        )
+        on_command(bus, "ge_abort", _cmd_abort)

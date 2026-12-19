@@ -96,6 +96,8 @@ export const Opcodes = Object.freeze({
     SWITCH: 60,
     LCONST: 61,
     POP_LONG: 62,
+    PUSH_VAR_LONG: 64,
+    POP_VAR_LONG: 65,
     PUSH_NULL: 63,
     LLOAD: 66,
     LSTORE: 67,

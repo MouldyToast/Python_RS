@@ -149,6 +149,13 @@ function decodeWidgetOrVarp(type, bytes) {
                 varpId: (bytes[4] << 8) | unadd(bytes[5]),
                 value: (bytes[1] << 24) | (bytes[0] << 16) | (bytes[3] << 8) | bytes[2],
             }};
+        case "varp_long": {
+            requireLength(bytes, 10);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const word = i => (view.getUint16(i + 2) << 16) | view.getUint16(i);
+            const value = (BigInt(word(0)) << 32n) | BigInt(word(4) >>> 0);
+            return {type, payload: {varpId: view.getUint16(8, true), value}};
+        }
         case "varp_reset":
             requireLength(bytes, 0);
             return {type, payload: {}};

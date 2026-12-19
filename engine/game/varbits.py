@@ -22,6 +22,7 @@ class VarbitStore:
     def __init__(self, cache=None):
         # {varbit_id: (varp_id, start_bit, end_bit)}
         self.defs = {}
+        self.long_varps = set()
 
         if cache is not None:
             self._load(cache)
@@ -84,7 +85,7 @@ class VarbitStore:
 
 
     def load_names(self, dumps_path):
-        """Load human-readable names from osrs-dumps sym files."""
+        self.long_varps.clear()
         self.varp_names = {}    # {varp_id: name}
         self.varbit_names = {}  # {varbit_id: name}
         dumps_path = Path(dumps_path)
@@ -99,6 +100,8 @@ class VarbitStore:
                     parts = line.rstrip("\n").split("\t")
                     if len(parts) >= 2:
                         target[int(parts[0])] = parts[1]
+                        if filename == "varp.sym" and len(parts) > 2 and parts[2] == "long":
+                            self.long_varps.add(int(parts[0]))
             logger.info(f"VarbitStore: loaded {len(target)} names from {filename}")
 
 
@@ -119,6 +122,7 @@ def _to_i32(v):
 class PlayerVarps:
     def __init__(self, varbit_store: VarbitStore):
         self.store = varbit_store
+        self.long_varps = getattr(varbit_store, "long_varps", ())
         self.varps: dict[int, int] = {}
         self.dirty: dict[int, None] = {}
 
@@ -126,7 +130,8 @@ class PlayerVarps:
         return self.varps.get(varp_id, 0)
 
     def set_varp(self, varp_id: int, value: int, *, force=False):
-        value = _to_i32(value)
+        if varp_id not in self.long_varps:
+            value = _to_i32(value)
         old = self.varps.get(varp_id, 0)
         if force or old != value:
             self.varps[varp_id] = value
@@ -174,7 +179,8 @@ class PlayerVarps:
         from net.protocol import encode_varp
 
         packets = [
-            encode_varp(key, self.varps.get(key, 0), self._varp_name(key))
+            encode_varp(key, self.varps.get(key, 0), self._varp_name(key),
+                        is_long=key in self.long_varps)
             for key in list(self.dirty)
         ]
         self.dirty.clear()

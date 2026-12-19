@@ -699,6 +699,7 @@ _UI_PACKET_TYPES = {
     ServerProt.RUNCLIENTSCRIPT[0]: "run_client_script",
     ServerProt.VARP_SMALL[0]: "varp_small",
     ServerProt.VARP_LARGE[0]: "varp_large",
+    ServerProt.VARP_LONG[0]: "varp_long",
     ServerProt.VARP_RESET[0]: "varp_reset",
     ServerProt.UPDATE_INV_STOPTRANSMIT[0]: "update_inv_stoptransmit",
     ServerProt.UPDATE_INV_FULL[0]: "update_inv_full",

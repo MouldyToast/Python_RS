@@ -7,7 +7,14 @@ def encode_varp_reset():
     return ServerProt.VARP_RESET, b"", "VARP_RESET"
 
 
-def encode_varp(varp_id, value, name):
+def encode_varp(varp_id, value, name, *, is_long=False):
+    if is_long:
+        buf = JagBuf(capacity=10)
+        buf.p4_alt2(value >> 32)
+        buf.p4_alt2(value)
+        buf.p2_alt1(varp_id)
+        return ServerProt.VARP_LONG, buf.to_bytes(), f"VARP_LONG({varp_id}={value} {name})"
+
     if -128 <= value <= 127:
         buf = JagBuf(capacity=3)
         buf.p1_alt1(value)

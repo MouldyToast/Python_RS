@@ -281,6 +281,14 @@ def double_item_statement(session, first, second, text, callback=None):
     session.pending_chat_continue = (callback,)
 
 
+def object_dialog(session, title, callback, *, market_only=False):
+    from api.player_output.ui_api import InputDialog, clear_chat_dialog, run_client_script
+
+    clear_chat_dialog(session)
+    session.pending_input = InputDialog(session, "object", callback)
+    run_client_script(session, client_scripts.meslayer_mode14, title, int(market_only), -1, 1)
+
+
 def string_dialog(session, title, callback):
     from api.player_output.ui_api import InputDialog, clear_chat_dialog, run_client_script
 
@@ -395,10 +403,15 @@ def handle_resume_namedialog(session, text, players):
     resume_input(session, "name", text)
 
 
+def handle_resume_objdialog(session, obj_id, players):
+    from api.player_output.ui_api import resume_input
+
+    resume_input(session, "object", obj_id)
+
+
 def register_dialog_packets(server):
     reg = server.packet_registry
     register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
     register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
     register_interface_handler(reg, "RESUME_P_NAMEDIALOG", handle_resume_namedialog)
-    logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "
-                "RESUME_P_STRINGDIALOG)")
+    register_interface_handler(reg, "RESUME_P_OBJDIALOG", handle_resume_objdialog)
