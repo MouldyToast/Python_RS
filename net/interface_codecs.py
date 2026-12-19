@@ -161,7 +161,7 @@ def decode_if_buttont(data: bytes) -> dict:
 def decode_pause_button(payload):
     buf = JagBuf(payload)
     combined = buf.g4_alt1()
-    return (combined >> 16) & 0xffff, combined & 0xffff, buf.g2_alt3()
+    return (combined >> 16) & 0xffff, combined & 0xffff, _g2_unsigned_or_minus1(buf.g2_alt3())
 
 
 def decode_string_dialog(payload):

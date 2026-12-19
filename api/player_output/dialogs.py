@@ -345,6 +345,35 @@ def register_modal_selection(component, handler):
     register_modal_pausebutton(component[0], select)
 
 
+def register_modal_confirmation(bus, accept, decline, on_accept):
+    from api.player_output.ui_api import MAINMODAL, if_close_sub
+    from api.script.script_dsl import modal_open, on_modal_button
+
+    modal = (accept[0],)
+
+    def answer(session, op, *, accepted):
+        if not modal_open(session, modal) or is_delayed(session):
+            return False
+        offer = session.main_modal_data
+        if offer is None:
+            return False
+        if_close_sub(session, MAINMODAL)
+        if accepted:
+            on_accept(session, offer)
+
+    buttons = {
+        component[1]: on_modal_button(bus, component, modal, partial(answer, accepted=accepted))
+        for component, accepted in ((accept, True), (decline, False))
+    }
+
+    def resume(session, child, sub):
+        button = buttons.get(child)
+        if button is not None:
+            button(session, sub=sub)
+
+    register_pausebutton_handler(accept[0], resume)
+
+
 def handle_resume_pausebutton(session, message, players):
     iface, component, sub = message
     handler = PAUSEBUTTON_HANDLERS.get(iface)

@@ -33,7 +33,7 @@ from api.cheat.commands import COMMANDS
 from api.instances import instance_region
 from api.mechanics.toxins.npc_poison import NPC_GREEN_HITMARK, NpcToxins
 from api.mechanics.toxins.player_poison import POISON_VARP, process_poison
-from api.player_output import dialogs
+from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from api.spells_autocast.autocast_weapons import init_autocast_weapons
 from api.spells_runes.magic_rune_repos import init_rune_repositories
@@ -1050,12 +1050,84 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertIsNone(player.interaction)
                 self.assertEqual(player.cur_x, start - 1 if reason in ("walk", "follow") else start)
                 self.assertEqual(player.target_x, start - 3 if reason == "follow" else -1)
-                self.assertIsNone(getattr(target, "pending_teleother", None))
+                self.assertFalse(getattr(target, "open_modal_ifaces", None))
                 target.packet_writer.send_raw.assert_not_called()
                 if reason == "reuse":
                     replacement.packet_writer.send_raw.assert_not_called()
 
+    def test_teleother_replaced_offer_cannot_close_another_panel_or_block_recast(self):
+        for packet in (client_encoders.resume_pause_button(326 << 16 | 97, -1),
+                       client_encoders.if_buttonx(326 << 16 | 97, 1)):
+            with self.subTest(opcode=packet[0]):
+                player, target, loader = self.teleother_players(distance=8)
+                start = target.cur_x, target.cur_z
+                self.cast(player, 67, target)
+                self.approach_tick(player, loader)
+                self.assertEqual(target.open_modal_ifaces, [326])
+                ui_api.if_open_main_modal(target, 212, data="room site")
+                target.packet_writer.reset_mock()
+                self.send_input(target, *packet)
+                self.assertEqual(target.open_modal_ifaces, [212])
+                self.assertEqual(target.main_modal_data, "room site")
+                target.packet_writer.send_raw.assert_not_called()
+                for _ in range(4):
+                    self.tick(target)
+                self.assertEqual((target.cur_x, target.cur_z), start)
+                self.send_input(target, *client_encoders.close_modal())
+                self.cast(player, 73, target)
+                self.approach_tick(player, loader)
+                self.assertEqual(target.open_modal_ifaces, [326])
+                self.send_input(target, *client_encoders.if_buttonx(326 << 16 | 97, 1))
+                for _ in range(4):
+                    self.tick(target)
+                self.assertEqual((target.cur_x, target.cur_z), (2964, 3378))
+
+    def test_paid_teleother_offer_expires_on_recipient_walk_or_logout(self):
+        for reason in ("walk", "logout"):
+            with self.subTest(reason=reason):
+                player, target, loader = self.teleother_players(distance=8)
+                self.cast(player, 67, target)
+                self.approach_tick(player, loader)
+                self.assertEqual(target.main_modal_data.place, "Lumbridge")
+                if reason == "walk":
+                    self.send_input(target, *encode_game_click(MoveGameClick(target.cur_x - 1, target.cur_z, 0)))
+                    self.assertFalse(target.open_modal_ifaces)
+                    self.send_input(target, *client_encoders.resume_pause_button(326 << 16 | 97, -1))
+                else:
+                    logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
+                    logout.queue_logout(target)
+                    logout.process()
+                self.assertIsNone(target.main_modal_data)
+                self.assertEqual(target.combat.action_delay, 0)
+                self.assertEqual(_get_inv(player)[0], (563, 1))
+                self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
+
+    def test_teleother_only_static_replies_can_consume_the_offer(self):
+        player, target, loader = self.teleother_players(distance=8)
+        self.cast(player, 67, target)
+        self.approach_tick(player, loader)
+        accept = 326 << 16 | 97
+        decline = 326 << 16 | 99
+        for child in (accept, decline):
+            for packet in (client_encoders.if_buttonx(child, 2),
+                           client_encoders.if_buttonx(child, 1, 0),
+                           client_encoders.resume_pause_button(child, 0)):
+                self.send_input(target, *packet)
+                self.assertEqual(target.open_modal_ifaces, [326])
+        delay(target, 1)
+        self.send_input(target, *client_encoders.resume_pause_button(accept, -1))
+        self.send_input(target, *client_encoders.if_buttonx(decline, 1))
+        self.assertEqual(target.open_modal_ifaces, [326])
+        delay(target, 0)
+        self.send_input(target, *client_encoders.if_buttonx(decline, 1))
+        self.assertFalse(target.open_modal_ifaces)
+        self.send_input(target, *client_encoders.resume_pause_button(accept, -1))
+        self.assertEqual(target.combat.action_delay, 0)
+        self.assertIsNone(target.main_modal_data)
+
     def test_teleother_rechecks_aid_busy_and_cast_requirements_on_arrival(self):
+        from content.skills.magic.standard_defs import TELEOTHER
+
         for reason in ("aid", "busy", "runes", "cooldown", "sight"):
             with self.subTest(reason=reason):
                 player, target, loader = self.teleother_players()
@@ -1065,7 +1137,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 if reason == "aid":
                     target.varps.set_varbit(4180, 0)
                 elif reason == "busy":
-                    target.pending_teleother = (1, 2, 0, "Existing")
+                    ui_api.if_open_main(target, 326, data=TELEOTHER[1])
+                    target.packet_writer.reset_mock()
                 elif reason == "runes":
                     _get_inv(player)[2] = None
                 elif reason == "cooldown":
@@ -1081,7 +1154,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.target_x, -1)
                 target.packet_writer.send_raw.assert_not_called()
                 if reason == "busy":
-                    self.assertEqual(target.pending_teleother, (1, 2, 0, "Existing"))
+                    self.assertIs(target.main_modal_data, TELEOTHER[1])
                 if reason in ("aid", "busy"):
                     message = "The other player isn't accepting aid." if reason == "aid" else "The other player is busy."
                     packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
@@ -1107,7 +1180,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.target_x, -1)
                 self.assertIsNone(player.interaction)
                 self.assertEqual(player.combat.action_delay, self.server.tick + 2)
-                self.assertEqual(target.pending_teleother, (x, z, 0, place))
+                self.assertEqual(target.open_modal_ifaces, [326])
                 self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
                     encode_if_open_sub(326, 161, 16, 0),
                     interface_output.set_text(326, 89, player.username),
@@ -1124,7 +1197,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 else:
                     button = 97 if answer == "accept" else 99
                     self.send_input(target, *client_encoders.resume_pause_button(326 << 16 | button, -1))
-                self.assertIsNone(target.pending_teleother)
+                self.assertIsNone(target.main_modal_data)
                 packets = [c.args for c in target.packet_writer.send_raw.call_args_list]
                 self.assertIn(interface_output.close_sub(161, 16), packets)
                 target.packet_writer.reset_mock()
@@ -1154,7 +1227,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.approach_tick(player, loader)
         self.assertEqual(player.cur_x, start)
         first.packet_writer.send_raw.assert_not_called()
-        self.assertEqual(second.pending_teleother, (2964, 3378, 0, "Falador"))
+        self.assertEqual(second.main_modal_data.place, "Falador")
         logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
         logout.queue_logout(player)
         logout.process()
@@ -1216,12 +1289,12 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 player, target, loader = self.teleother_players(distance=8)
                 self.cast(player, 67, target)
                 self.approach_tick(player, loader)
-                self.assertIsNotNone(target.pending_teleother)
+                self.assertIsNotNone(target.main_modal_data)
                 start = target.cur_x, target.cur_z
                 if when == "before_reply":
                     apply_typeless_hit(target, target.hp)
                 self.send_input(target, *client_encoders.resume_pause_button(326 << 16 | 97, -1))
-                self.assertIsNone(target.pending_teleother)
+                self.assertIsNone(target.main_modal_data)
                 if when == "before_landing":
                     self.assertEqual(target.player_info_state.pending_seq, (714, 0))
                     apply_typeless_hit(target, target.hp)

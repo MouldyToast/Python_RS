@@ -264,8 +264,7 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
                        defer_background=False, *, data=None, configure=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
-    if_open_main(session, interface_id)
-    session.main_modal_data = data
+    if_open_main(session, interface_id, data=data)
     if configure is None:
         return
 
@@ -278,8 +277,9 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
     queue_action(session, 2, setup, key=MAIN_MODAL_SETUP)
 
 
-def if_open_main(session, interface_id):
+def if_open_main(session, interface_id, *, data=None):
     _open_modals(session, interface_id)
+    session.main_modal_data = data
 
 
 def if_close_floater(session, *, modal_only=False):
@@ -432,8 +432,6 @@ _PENDING_DIALOG_ATTRS = (
     "pending_destroy",
     # alchemy cast-in-progress
     "alchemy_pending",
-    # teleother accept/decline
-    "pending_teleother",
 )
 
 

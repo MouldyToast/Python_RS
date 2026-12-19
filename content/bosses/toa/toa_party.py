@@ -1,12 +1,14 @@
 import logging
 
 from api.config import refs
+from api.config.refs import components, interfaces
 from api.player_output.dialogs import register_modal_pausebutton
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_overlay, if_open_overlay, run_client_script
+from api.script.script_dsl import on_modal_button
 from content.bosses.toa.toa_mechanics import is_raid_member
-from api.config.refs import components, interfaces
+from engine.game.player_queue import is_delayed
 
 logger = logging.getLogger("rsprox.toa_party")
 
@@ -57,9 +59,6 @@ CS2_SPEEDRUN_TIMER      = refs.client_scripts.toa_speedrun_time_update      # (e
 PRESET_SLOTS        = len(refs.TOA_INVOCATION_PRESETS)
 VB_PRESET_SELECTED  = refs.varbits.toa_preset_selected
 PRESET_CLICK_COMP   = components.toa_partydetails_presets_button_click
-                                    # 774:98 — IF_BUTTONX,
-                                    # op1=Select op2=Clear, sub=slot
-EV_OP1_OP2 = (1 << 32) | (1 << 33)  # IfEvent.Op1 | IfEvent.Op2
 
 # ── varps / varbits (verified vs dump.varbit) ──────────────────────
 VARP_MYCONTROLLER = refs.varps.toa_mycontroller            # -1 = no party, else party id
@@ -138,10 +137,8 @@ def init(bus, server):
     _server = server
     register_modal_pausebutton(IF_PARTYLIST, _on_partylist_button)
     register_modal_pausebutton(IF_PARTYDETAILS, _on_partydetails_button)
-    bus.subscribe_if_absent(
-        "if_button",
-        (PRESET_CLICK_COMP[0] << 16) | PRESET_CLICK_COMP[1],
-        _on_preset_slot_button)
+    on_modal_button(bus, PRESET_CLICK_COMP, (IF_PARTYDETAILS,), _on_preset_slot_button,
+                    ops=(1, 2), dynamic=True)
     bus.subscribe_unbound("session_logout", _on_session_logout)
     logger.info("toa_party initialized (772/774 + preset buttons + "
                 "logout cleanup)")
@@ -333,7 +330,7 @@ def open_party_details(session, party, role=None, tab=None):
     if_set_events(session, DETAILS_PAUSEBUTTONS, start=0,
                   end=DETAILS_MAX_SUB, mask=IfEvent.PauseButton)
     if_set_events(session, PRESET_CLICK_COMP, start=0,
-                  end=PRESET_SLOTS - 1, mask=EV_OP1_OP2)
+                  end=PRESET_SLOTS - 1, mask=IfEvent.Op1 | IfEvent.Op2)
 
 
 def on_obelisk_click(session):
@@ -693,30 +690,21 @@ def _sanitize_invocations(fields):
     return [fields[i] & masks[i] for i in range(3)]
 
 
-def _on_preset_slot_button(session=None, op=1, sub=-1, **_):
-    """IF_BUTTONX on 774:98 — op1 = Select slot, op2 = Clear slot.
-    Varp changes auto-flush after the if_button bus dispatch."""
-    if session is None or not (0 <= sub < PRESET_SLOTS):
-        return
+def _on_preset_slot_button(session, op, sub):
+    if is_delayed(session) or not 0 <= sub < PRESET_SLOTS:
+        return False
     uname = session.username.lower()
-    my = get_party(uname)
-    if my is None or uname != my.leader:
-        return
-    if op == 1:                             # Select (highlight slot)
+    party = get_party(uname)
+    if party is None or party.leader != uname or _viewing.get(uname) != party.id:
+        return False
+    if op == 1:
         session.varps.set_varbit(VB_PRESET_SELECTED, sub + 1)
-    elif op == 2:                           # Clear slot
-        preset = refs.TOA_INVOCATION_PRESETS[sub]
-        for varp in preset:
-            session.varps.set_varp(varp, 0)
     else:
-        return
+        for varp in refs.TOA_INVOCATION_PRESETS[sub]:
+            session.varps.set_varp(varp, 0)
     _flush_varps(session)
-    open_party_details(session, my)         # redraw 6839 with new state
+    open_party_details(session, party)
 
-
-# ======================================================================
-# Small helpers
-# ======================================================================
 
 def _resolve(username):
     """username (any case) → live PlayerSession or None."""

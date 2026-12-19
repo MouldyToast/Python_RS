@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with Teleother offer ownership.**
+**Improve the shared gameplay API and engine first. Start with sailing boat selection ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Teleother offer ownership
+## Active batch · Sailing boat selection ownership
 
-**First change** · Extend [the magic packet tests](tests/test_magic_content_discovery.py).
-Use teleother_players(distance=8), cast child 67 and advance one approach
-tick. Replace the recipient's 326 with if_open_main_modal(target, 212).
-The offer survives replacement and a late RESUME_PAUSEBUTTON 326:97
-sub -1 closes 212. Verify the replacement stays open, no travel starts
-and a new offer can be received once the player is available.
+**First change** · Extend [the boarding tests](tests/test_sailing_boarding.py)
+through PlayerInputProcess. Open 934 at a dock, clear its events and send
+RESUME_PAUSEBUTTON and IF_BUTTONX op 1 to 934:5 slot 1 separately.
+[boat_lifecycle.py](api/sailing/boat_lifecycle.py) grants both events on
+slots 1–5 but the handlers check the mounted ID and slot without checking
+the live grants. Neither packet should consume the choice, tear down the
+panel or call a purpose callback after revocation.
 
-1. Trace [MagicPlugin's offer and reply](content/skills/magic/magic.py)
-   through both packet registrations and the recipient's close path.
-   Check 326:97 and 326:99 in teleport_other.if. These legacy type 6
-   buttons use static input. Compare OpenRune ResumePauseButtonHandler,
-   If3ButtonHandler and PlayerInterfaceExtensions. Keep static replies
-   distinct from server-granted dynamic rows.
-2. Tie the offer to the main interface lifetime. Preserve the existing
-   opening packets, Accept Aid, busy refusal, approach, payment, XP and
-   recipient teleport checks. Check wrong op and sub, delay, decline,
-   duplicate answers, walk, replacement, death and either player logging
-   out. Remove obsolete pending state and cleanup after migrating callers.
-3. Check other standalone main panels with manual pending state. Review
-   ToA party preset Select and Clear separately. The raw IF_BUTTONX
-   handler for 774:98 checks leadership and slot but lacks a modal check.
-   Confirm the component and op grants before migrating it.
+1. Trace sailing_gangplank.py and sailing_shipyard.py through boarding,
+   Board Friend (934:8) and shipyard selection. Compare OpenRune modal
+   input and close handling, cache 2796 script 8621 and browser input.
+   Verify the friend button's static slot and conditional grant separately.
+2. Consolidate _boat_selection and the two input routes with existing
+   main modal data and checked actions. Verify wrong op, child, slot,
+   delay, duplicate reply, walk, replacement, reopen and logout. Check
+   bank and cargo transmits, selection variables, minimap and chat input
+   cleanup exactly once before a valid callback and on cancellation.
+3. Review chat confirmation separately next. Trace pending_destroy and
+   the per-prompt pause handler in api/inv_plugin/combat_equipment_ops.py
+   through 584:0, inventory revalidation and chat replacement. Verify
+   stale replies cannot close another dialogue or destroy a changed item.
 
 **POH client follow-up** · Check native room and furniture selection with
 mouse and number shortcuts. BrowserWidgetActions currently restricts

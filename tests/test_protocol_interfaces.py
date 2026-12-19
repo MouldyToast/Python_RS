@@ -12,12 +12,14 @@ from api.account.character.character_applier import CharacterApplier
 from api.account.character.character_repository import CharacterRepository
 from api.account.saver.account_saving_service import AccountSavingService
 from api.combat.combat_commons.types import CombatState
+from api.config import refs
 from api.config.gameframe_loader import GameframeLoader
 from api.music.music_defs import MusicDefs
 from api.music.music_system import MusicSystem
 from api.inv_plugin.held_op_script import INVENTORY_EVENTS, HeldOpScript
 from api.player_output import ui_api
 from api.stats.stats import init_stats
+from content.bosses.toa import toa_party
 from content.interfaces.logout_tab import LogoutTabPlugin
 from content.interfaces.music_plugin import MusicPlugin
 from content.interfaces.combat_tab import CombatTabPlugin
@@ -58,9 +60,9 @@ FLAGS = bytes.fromhex("56 78 12 34 01 03 89 01 45 23 56 04 ef cd ab 89")
 
 
 class PartySelectionPackets(BankPacketTestCase):
-    def test_party_actions_require_the_current_granted_modal(self):
+    def setUp(self):
+        super().setUp()
         from api.player_output.dialogs import register_dialog_packets
-        from content.bosses.toa import toa_party
         from engine.packet_handler_registry import PacketHandlerRegistry
 
         self.enterContext(patch.multiple(toa_party, _server=None, _parties={}, _player_party={},
@@ -70,6 +72,53 @@ class PartySelectionPackets(BankPacketTestCase):
         register_dialog_packets(self.server)
         toa_party.init(self.bus, self.server)
         self.player.logged_in = True
+
+    def test_presets_require_live_grants_and_the_leaders_own_party(self):
+        preset = refs.TOA_INVOCATION_PRESETS[4]
+        click = (774, 98)
+        for reason in ("closed", "revoked", "delayed", "other_party", "member", "replaced"):
+            with self.subTest(reason=reason):
+                self.player, self.output = self.new_player(reason)
+                self.player.logged_in = True
+                party = toa_party.create_party(self.player)
+                for varp in preset:
+                    self.player.varps.set_varp(varp, 1)
+                viewed = toa_party.ToaParty(100, "other") if reason == "other_party" else party
+                toa_party.open_party_details(self.player, viewed)
+                if reason == "closed":
+                    self.packet(client_encoders.close_modal())
+                elif reason == "revoked":
+                    self.player.ui.clear_events(774)
+                elif reason == "delayed":
+                    delay(self.player, 1)
+                elif reason == "member":
+                    party.leader = "other"
+                elif reason == "replaced":
+                    ui_api.if_open_main_modal(self.player, 212)
+                before = list(self.player.open_modal_ifaces)
+                self.button(click, 1, 0)
+                self.button(click, 2, 4)
+                self.assertEqual(self.player.open_modal_ifaces, before)
+                self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 0)
+                self.assertEqual([self.player.varps.get_varp(v) for v in preset], [1, 1, 1])
+
+    def test_preset_select_and_clear_use_the_five_granted_rows(self):
+        party = toa_party.create_party(self.player)
+        preset = refs.TOA_INVOCATION_PRESETS[4]
+        for varp in preset:
+            self.player.varps.set_varp(varp, 1)
+        click = (774, 98)
+        toa_party.open_party_details(self.player, party)
+        for op, slot in ((3, 0), (1, -1), (1, 5)):
+            self.button(click, op, slot)
+        self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 0)
+        self.button(click, 1, 0)
+        self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 1)
+        self.button(click, 2, 4)
+        self.assertEqual([self.player.varps.get_varp(v) for v in preset], [0, 0, 0])
+        self.assertEqual(self.player.open_modal_ifaces, [774])
+
+    def test_party_actions_require_the_current_granted_modal(self):
         name = self.player.username.lower()
         create = client_encoders.resume_pause_button(772 << 16 | 1, 1)
         disband = client_encoders.resume_pause_button(774 << 16 | 1, 4)
@@ -1221,6 +1270,13 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client_encoders.resume_pause_button(boat, 4),
                          (ClientProt.RESUME_PAUSEBUTTON, bytes.fromhex("0500a6038400")))
         self.assertEqual(interface_codecs.decode_pause_button(bytes.fromhex("0500a6038400")), (934, 5, 4))
+
+    def test_pause_button_static_slot_sentinel(self):
+        for sub, payload in ((-1, "610046017fff"), (65534, "610046017eff")):
+            with self.subTest(sub=sub):
+                raw = bytes.fromhex(payload)
+                self.assertEqual(client_encoders.resume_pause_button(326 << 16 | 97, sub)[1], raw)
+                self.assertEqual(interface_codecs.decode_pause_button(raw), (326, 97, sub))
 
     async def test_browser_settings_grants_and_native_only_layout(self):
         game = SimpleNamespace(bus=EventBus(), dumps_loader=loaded_dumps())

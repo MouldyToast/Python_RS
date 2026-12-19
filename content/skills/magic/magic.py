@@ -16,16 +16,16 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
-from api.player_output.dialogs import register_pausebutton_handler, SkillOption, skill_menu
+from api.player_output.dialogs import register_modal_confirmation, SkillOption, skill_menu
 from api.player_output.output import (
     _play_player_anim, _send_inv, _send_map_anim, _send_player_spotanim,
     _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import (
-    MAINMODAL, if_close_sub, if_open_main, if_set_text,
+    if_open_main, if_set_text,
     mes, run_client_script, start_buff_timers,
 )
-from api.script.script_dsl import on_op_held_named
+from api.script.script_dsl import modal_open, on_op_held_named
 from api.spells_autocast.autocast_weapons import set_spellbook
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -856,16 +856,8 @@ class MagicPlugin(PluginScript):
             teleother_n += 1
 
         self._teleother_text = (comp_ids[sd.TELEOTHER_NAME_COMPONENT], comp_ids[sd.TELEOTHER_PLACE_COMPONENT])
-        accept = comp_ids[sd.TELEOTHER_ACCEPT_COMPONENT][1]
-        decline = comp_ids[sd.TELEOTHER_DECLINE_COMPONENT][1]
-
-        def respond(session, child, sub=-1, op=1):
-            if op == 1 and child in (accept, decline):
-                self._answer_teleother(session, child == accept)
-
-        register_pausebutton_handler(sd.TELEOTHER_IFACE, respond)
-        for child in (accept, decline):
-            self._bind(bus, sd.TELEOTHER_IFACE << 16 | child, partial(respond, child=child), "Teleother")
+        register_modal_confirmation(bus, comp_ids[sd.TELEOTHER_ACCEPT_COMPONENT],
+                                    comp_ids[sd.TELEOTHER_DECLINE_COMPONENT], self._accept_teleother)
 
         orbs_n = 0
         stafforb = by_sym.get(sd.ORB_UNPOWERED_SYM)
@@ -948,7 +940,7 @@ class MagicPlugin(PluginScript):
         if target.varps.get_varbit(sd.ACCEPT_AID_VARBIT) != 1:
             mes(session, sd.TELEOTHER_NO_AID_MSG)
             return
-        if getattr(target, "pending_teleother", None) is not None:
+        if modal_open(target, (sd.TELEOTHER_IFACE,)):
             mes(session, sd.TELEOTHER_BUSY_MSG)
             return
         if self.runes.attempt_cast(session, spell).is_failure:
@@ -960,22 +952,14 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, sd.TELEOTHER_GFX)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
 
-        target.pending_teleother = (tele.x, tele.z, tele.level, tele.place)
-        if_open_main(target, sd.TELEOTHER_IFACE)
+        if_open_main(target, sd.TELEOTHER_IFACE, data=tele)
         name_comp, place_comp = self._teleother_text
         if_set_text(target, name_comp, session.username)
         if_set_text(target, place_comp, tele.place)
 
-    def _answer_teleother(self, session, accepted):
-        pending = getattr(session, "pending_teleother", None)
-        if pending is None:
-            return
-        session.pending_teleother = None
-        if_close_sub(session, MAINMODAL)
-        if not accepted or not self._can_cast(session) or not can_teleport(session):
-            return
-        x, z, level, _ = pending
-        self._launch_teleport(session, (x, z, level), standard_defs.FX)
+    def _accept_teleother(self, session, tele):
+        if self._can_cast(session) and can_teleport(session):
+            self._launch_teleport(session, (tele.x, tele.z, tele.level), standard_defs.FX)
 
     def _op_obelisk(self, session, info, spell, orb, product_id):
         """loc_u on an obelisk — fires ON ARRIVAL via the OPLOCT

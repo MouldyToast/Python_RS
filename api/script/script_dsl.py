@@ -420,6 +420,7 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, 
             _dispatch_modal(session, handler, op)
 
     on_if_button_id(bus, *component, handle)
+    return handle
 
 
 def on_overlay_button(bus, component, handler, *, dynamic=False, with_data=False):
