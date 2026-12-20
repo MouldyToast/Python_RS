@@ -471,7 +471,7 @@ class ToaInstanceScript(InstanceScript):
     def configure(self, bus, server):
         self.retrieval = ToaRetrieval(bus, server)
         self.travel = RaidTravel(bus, self.manager, self._go_to_room, self.default_leave_flow,
-                                 self._start_challenge, self._enter_zebak)
+                                 self._start_challenge)
         register_teleport_validator(toa_mechanics.teleport_refusal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
@@ -718,15 +718,7 @@ class ToaInstanceScript(InstanceScript):
             "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)
-        npc = self.manager.npcs.spawn(
-            session, PALM_STAGES[0], *PALM_SPAWN)
-        if npc is not None:
-            npc.movement_locked = True
-            rs["palm"] = npc.life_id
-            self._mark_npc_collision(npc)
-            logger.info(f"toa: crondis palm spawned, npc_index={npc.index}")
-        else:
-            logger.warning("toa: failed to spawn crondis palm tree")
+        self._ensure_palm(session, rs)
 
         # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
         # one-shot packet with no rebuild/zone-entry resend, and the
@@ -735,15 +727,40 @@ class ToaInstanceScript(InstanceScript):
         self.manager.schedule(
             2, lambda: self._spawn_crondis_containers(session, rs))
 
-    def _start_challenge(self, instance, room):
+    def _ensure_palm(self, session, state):
+        if self.manager.npcs.find(session.id, state["palm"]) is not None:
+            return True
+        palm = self.manager.npcs.spawn(session, PALM_STAGES[state["stage"]], *PALM_SPAWN)
+        if palm is None:
+            return False
+        palm.movement_locked = True
+        state["palm"] = palm.life_id
+        self._mark_npc_collision(palm)
+        return True
+
+    def _start_challenge(self, instance, room, enter):
         raid = instance.toa_raid
-        if not toa_mechanics.start_room(room, raid, self._tick()):
+        if not toa_mechanics.can_start_room(room, raid):
             return False
         if room.room_key == "crondis":
             state = raid.game_state["crondis"]
+            if not self._ensure_palm(instance, state):
+                return False
+        elif room.room_key == "zebak":
+            actors = self.manager.npcs.spawn_group(instance, (
+                (ZEBAK_NORMAL, *ZEBAK_SPAWN), (ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN),
+            ))
+            if actors is None:
+                return False
+
+        toa_mechanics.start_room(room, raid, self._tick())
+        self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+        enter()
+        if room.room_key == "crondis":
             attempt = raid.team_deaths
             self.manager.schedule(1, lambda: self._crondis_tick(instance, state, attempt, 0))
-        self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+        elif room.room_key == "zebak":
+            self._enter_zebak(instance, *actors)
         return True
 
     def _remove_containers(self, instance, state, *, notify):
@@ -856,8 +873,6 @@ class ToaInstanceScript(InstanceScript):
                 f"({rs['water']}/{rs['water_needed']})")
 
     def _sync_palm_stage(self, inst_session, rs):
-        """Transmog the palm to the stage matching water progress
-        (stage = floor(progress * 4), stage 4 = fully watered)."""
         target = min(len(PALM_STAGES) - 1,
                      rs["water"] * (len(PALM_STAGES) - 1)
                      // max(1, rs["water_needed"]))
@@ -866,16 +881,8 @@ class ToaInstanceScript(InstanceScript):
         npc = self.manager.npcs.find(inst_session.id, rs["palm"])
         if npc is None:
             return
-        palm_x, palm_z = npc.cur_x, npc.cur_z
-        self._clear_npc_collision(npc)
-        self.manager.npcs.remove(inst_session, npc)
-        next_npc = self.manager.npcs.spawn_at(
-            inst_session, PALM_STAGES[target], palm_x, palm_z)
-        rs["stage"] = target
-        if next_npc is not None:
-            next_npc.movement_locked = True
-            rs["palm"] = next_npc.life_id
-            self._mark_npc_collision(next_npc)
+        if self.server.npc_world.change_type(npc, PALM_STAGES[target]):
+            rs["stage"] = target
 
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
@@ -901,28 +908,11 @@ class ToaInstanceScript(InstanceScript):
         finally:
             self.manager.schedule(1, lambda: self._crondis_tick(session, rs, attempt, tick_no + 1))
 
-    def _enter_zebak(self, session):
-        """Spawn Zebak + tail at arena center.  Initialize fight state
-        and start the per-tick controller loop."""
-        region = self.manager.regions.get(session.id)
-        if region is None:
-            logger.warning("toa: no region for zebak spawn")
-            return
-
-        npc = self.manager.npcs.spawn(
-            session, ZEBAK_NORMAL, *ZEBAK_SPAWN)
-        if npc is None:
-            logger.warning("toa: failed to spawn zebak")
-            return
-        npc.movement_locked = True
+    def _enter_zebak(self, session, npc, tail):
+        for actor in (npc, tail):
+            actor.movement_locked = True
+            actor.last_direction = 4
         npc.no_face_target = True
-        npc.last_direction = 4
-
-        tail = self.manager.npcs.spawn(
-            session, ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN)
-        if tail is not None:
-            tail.movement_locked = True
-            tail.last_direction = 4
 
         raid = session.toa_raid
         path_level = raid.boss_levels[toa_scaling.TOAPath.CRONDIS]
@@ -930,7 +920,7 @@ class ToaInstanceScript(InstanceScript):
         rs = raid.game_state["zebak"] = {
             "zebak": npc.life_id,
             "damage_factor": damage_factor,
-            "tail": tail.life_id if tail else None,
+            "tail": tail.life_id,
             "last_anim": None,
             # Special-attack tracking
             "threshold_idx": 0,
@@ -955,7 +945,7 @@ class ToaInstanceScript(InstanceScript):
             self.server.combat_system.engage_npc(npc, player)
 
         logger.info(f"toa: zebak spawned idx={npc.index}, "
-                     f"tail idx={tail.index if tail else None}")
+                     f"tail idx={tail.index}")
         self.manager.schedule(
             2, lambda: self._zebak_tick(session, rs, 0))
 

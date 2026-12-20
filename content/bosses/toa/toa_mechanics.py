@@ -181,15 +181,18 @@ class RaidState:
 # (messages, teleports, music, animations).  The controller reads
 # the return values and state to decide what effects to perform.
 
+def can_start_room(room, raid):
+    return (room.stage == EncounterStage.NOT_STARTED and raid.room_states.get(raid.current_room) is room
+            and (room.room_key in PUZZLE_ROOMS or room.room_key in _BOSS_CHALLENGE_NAMES))
+
+
 def start_room(room, raid, current_tick):
-    if room.stage != EncounterStage.NOT_STARTED or raid.room_states.get(raid.current_room) is not room:
+    if not can_start_room(room, raid):
         return False
     if room.room_key in PUZZLE_ROOMS:
         room.name = f"Path of {PATH_NAMES[ROOM_TO_PATH[room.room_key]]}"
-    elif room.room_key in _BOSS_CHALLENGE_NAMES:
-        room.name = _BOSS_CHALLENGE_NAMES[room.room_key]
     else:
-        return False
+        room.name = _BOSS_CHALLENGE_NAMES[room.room_key]
     room.challenge_start_tick = current_tick
     room.stage = EncounterStage.STARTED
     room.team_size = len(raid.original_players)

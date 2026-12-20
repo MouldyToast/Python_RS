@@ -98,8 +98,8 @@ class ZulrahFight:
 
     def resurface(self, next_phase):
         npc = self.npc
-        npc.type_id = FORMS[next_phase.form]
-        npc.defn = self.server.entity_defs.npcs.get(npc.type_id)
+        if not self.server.npc_world.change_type(npc, FORMS[next_phase.form]):
+            return
         tile = self.region.to_instance(*POSITIONS[next_phase.place])
         self.server.npc_world.telejump(npc, *tile)
         npc.anim_id = 5073

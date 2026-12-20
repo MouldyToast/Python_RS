@@ -28,19 +28,24 @@ class InstanceNpcs:
 
     def spawn_configured(self, session, tick, *, replace=False):
         previous = self.members(session.id) if replace else ()
+        if self.spawn_group(session, session.spec.npc_spawns, tick=tick) is None:
+            return False
+        for npc in previous:
+            self.remove(session, npc)
+        return True
+
+    def spawn_group(self, session, spawns, *, tick=None):
         created = []
         previous_timer = session.boss_fight_start_tick
-        for type_id, x, z in session.spec.npc_spawns:
+        for type_id, x, z in spawns:
             npc = self.spawn(session, type_id, x, z, tick=tick)
             if npc is None:
                 for spawned in created:
                     self.remove(session, spawned)
                 session.boss_fight_start_tick = previous_timer
-                return False
+                return None
             created.append(npc)
-        for npc in previous:
-            self.remove(session, npc)
-        return True
+        return tuple(created)
 
     def spawn(self, session, type_id, static_x, static_z, *, tick=None):
         x, z = session.region.to_instance(static_x, static_z)

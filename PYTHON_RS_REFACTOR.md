@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, make required encounter NPCs safe to start and retry.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind Nexus scenery to the party’s path progress.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,30 +69,25 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter NPC allocation and retry
+## Active batch · Nexus scenery and instance lifetime
 
-Start with registered 45506 in [FoodTests](tests/test_food.py). Exhaust
-NPC slots for Zebak and then for its tail. [RaidTravel](content/bosses/toa/toa_travel.py)
-still teleports and starts the room before _enter_zebak can fail. Compare
-ZebakEncounter.onBuilt, onFightStart and onReset with ToaBossEncounter.
-Reuse the rollback in InstanceNpcs.spawn_configured. Require one body and
-tail before committing the challenge, starting timers or moving a player.
-Test refusal, successful retry, duplicate entry, wipe and cleanup.
+Start with [FoodTests](tests/test_food.py) after a registered Zebak kill
+and Osmumten return. Cache 2796 places open paths 46155, 46158, 46161 and
+46164 and closed Wardens 46167 in Nexus 14160. Check MainHallEncounter.onBuilt,
+spawnDoor and WARDENS_DOOR_DELAY. Verify path doors close, 46168 opens
+only after four paths and the visible loc is clickable through the
+dispatcher. Compare LocWorld.swap_loc, live_loc_is and clear_rect with
+instance swap and teardown. Check stale delayed work, allocation failure,
+slot reuse and isolation between parties. Preserve shared party movement.
 
-Check the Crondis palm on entry and stage changes against spawnPalm and
-setPalmStage. Check Osmumten after completion and in the tomb. A full
-pool must not leave a permanent dead end or award credit twice. Compare
-Zulrah resurface and observer identity before replacing any live actor.
-Keep the 27-tick crocodile cadence separate from OpenRune's variable
-wave size and countdown. Check the randomized sides and walls from
-CrondisCoords before adopting those mechanics.
+Then compare WardensEncounter.beginChallenge and 11690 with the actual
+room setup and actor ownership. Keep crystal arrival separate from starting
+a fight. Compare barrier crossing with forcedWalk and Python force_walk
+before changing movement timing.
 
-**Tombs follow-up** · Compare MainHallEncounter with cache 2796 Nexus
-14160. Closed Wardens 46167 lacks operations, open 46168 has both. Check
-the actual scenery replacement and completed path doors before enabling
-more paths. WardensEncounter.beginChallenge needs its own initiator
-(11690), separate from crystal arrival. Compare barrier crossing with
-forcedWalk and Python force_walk before changing movement timing.
+**Crondis follow-up** · Check randomized crocodile sides, side walls,
+wave sizes and cooldowns from CrondisCoords and CrondisCrocodiles before
+changing the 27-tick cadence.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

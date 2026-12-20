@@ -2216,6 +2216,52 @@ class FoodTests(unittest.TestCase):
             self.server.bus.publish_unbound("player_tick", session=self.player, tick=self.server.tick)
             CombatSystem.process_tick(combat, self.player, self.server.tick)
 
+    def test_zebak_requires_both_slots_before_starting_or_moving(self):
+        instance = self.enter_toa()
+        self.toa._go_to_room(instance, "zebak")
+        self.player.npc_info_state = NpcInfoState()
+        raid = instance.toa_raid
+        room = raid.room_states["zebak"]
+        entrance = self.player.cur_x, self.player.cur_z, self.player.cur_level
+        for capacity in (0, 1):
+            with self.subTest(capacity=capacity), patch("engine.game.npc_world.MAX_NPC_INDEX", capacity):
+                self.raid_door(45506, 2)
+                self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+                self.assertEqual(room.challenge_start_tick, 0)
+                self.assertNotIn("zebak", raid.game_state)
+                self.assertEqual(self.manager.npcs.members(instance.id), ())
+                self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), entrance)
+                self.assertIsNone(instance.boss_fight_start_tick)
+                self.server.combat_system.engage_npc.assert_not_called()
+        self.raid_door(45506, 2)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        body, tail = self.toa._zebak_npc(instance, raid.game_state["zebak"])
+        self.assertIsNotNone(body)
+        self.assertIsNotNone(tail)
+        self.raid_door(45506, 2)
+        self.assertEqual(self.manager.npcs.members(instance.id), (body, tail))
+        self.server.combat_system.engage_npc.assert_called_once_with(body, self.player)
+
+    def test_palm_allocation_retries_before_start_and_changes_form_in_place(self):
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", 0):
+            instance, state = self.enter_crondis()
+            room = instance.toa_raid.room_states["crondis"]
+            self.pass_crondis_barrier(instance)
+            self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+            self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3951, 5280))
+        self.pass_crondis_barrier(instance)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        palm = self.manager.npcs.find(instance.id, state["palm"])
+        self.assertIsNotNone(palm)
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        with patch.object(self.server.npc_world, "spawn", return_value=None) as spawn:
+            self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
+            spawn.assert_not_called()
+        self.assertIs(self.manager.npcs.find(instance.id, state["palm"]), palm)
+        self.assertEqual(palm.type_id, 11702)
+        self.assertEqual(palm.hitsplats[-1], (11, 100, 0))
+
     def start_zebak(self):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member)
@@ -2302,6 +2348,35 @@ class FoodTests(unittest.TestCase):
         self.click_osmumten(self.manager.npcs.spawn(instance, 11689, 3928, 5408))
         self.assertEqual(raid.current_room, "nexus")
         self.assertFalse(raid.paths_cleared)
+
+    def test_osmumten_retries_without_repeating_boss_rewards(self):
+        instance, hazards, _ = self.start_zebak()
+        body, _ = self.toa._zebak_npc(instance, hazards)
+        raid = instance.toa_raid
+        with patch.object(self.server.npc_world, "spawn", return_value=None):
+            self.server.bus.publish_unbound("npc_death", npc=body)
+            self.advance_death(2)
+        self.assertEqual(raid.room_states["zebak"].stage, toa_scaling.EncounterStage.COMPLETED)
+        self.advance_death(4)
+        exits = [npc for npc in self.manager.npcs.members(instance.id) if npc.type_id == 11689]
+        self.assertEqual(len(exits), 1)
+        self.assertEqual(len(raid.challenge_results), 1)
+        self.click_osmumten(exits[0])
+        self.assertEqual(raid.current_room, "nexus")
+
+    def test_tomb_spawn_retry_stops_on_room_replacement_and_logout(self):
+        instance = self.enter_toa()
+        with patch.object(self.server.npc_world, "spawn", return_value=None):
+            self.toa._go_to_room(instance, "tomb")
+        self.toa._go_to_room(instance, "nexus")
+        self.advance_death(3)
+        self.assertFalse(self.manager.npcs.members(instance.id))
+        with patch.object(self.server.npc_world, "spawn", return_value=None):
+            self.toa._go_to_room(instance, "tomb")
+        self.manager.handle_logout(self.player, self.server.tick)
+        with patch.object(self.manager.npcs, "spawn") as spawn:
+            self.advance_death(3)
+            spawn.assert_not_called()
 
     def test_reward_osmumten_only_exits_the_speaker(self):
         instance, _, member = self.start_het()

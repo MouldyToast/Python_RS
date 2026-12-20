@@ -367,6 +367,13 @@ class NpcWorld:
     def get(self, index):
         return self.npcs.get(index)
 
+    def change_type(self, npc, type_id):
+        if self.get(npc.index) is not npc:
+            return False
+        npc.type_id = type_id
+        npc.defn = self.entity_defs.npcs.get(type_id) if self.entity_defs else None
+        return True
+
     def _unregister(self, npc):
         if self.get(npc.index) is not npc:
             return False

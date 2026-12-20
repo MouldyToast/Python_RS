@@ -1,5 +1,8 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from api.npc.npc_info import NpcInfoState
 
 from engine.game.npc_world import NpcWorld
 from engine.interact.interaction_state import NpcTarget
@@ -11,6 +14,25 @@ class NpcLifetimeTests(unittest.TestCase):
 
     def spawn(self, x):
         return self.world.spawn(2790, x, 3200, 0, stationary=True)
+
+    def test_form_change_preserves_life_and_invalidates_old_targets_and_views(self):
+        npc = self.spawn(3200)
+        definition = SimpleNamespace(name="New form", size=1)
+        self.world.entity_defs = SimpleNamespace(npcs={11702: definition})
+        life = npc.life_id
+        target = NpcTarget(npc)
+        observer = NpcInfoState()
+        observer.browser_replacements = {}
+        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(), browser_tick=1)
+        self.assertTrue(observer.tracks(npc))
+        self.assertTrue(self.world.change_type(npc, 11702))
+        self.assertIs(npc.defn, definition)
+        self.assertEqual(npc.life_id, life)
+        self.assertIsNone(target.resolve(self.world))
+        self.assertFalse(observer.tracks(npc))
+        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(), browser_tick=2)
+        self.assertEqual(observer.browser_replacements, {2: [npc.index]})
+        self.assertTrue(observer.tracks(npc))
 
     def test_wrap_excludes_terminator_live_and_queued_slots(self):
         world = self.world
@@ -38,6 +60,8 @@ class NpcLifetimeTests(unittest.TestCase):
             fresh = self.spawn(3300)
             self.assertEqual(old.index, fresh.index)
             world.delete(old)
+            self.assertFalse(world.change_type(old, 11702))
+            self.assertEqual(fresh.type_id, 2790)
             world.step_npc(old, 1, 0)
             world.telejump(old, 3400, 3200)
             world.pre_tick(1)

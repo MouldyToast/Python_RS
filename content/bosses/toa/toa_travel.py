@@ -46,12 +46,11 @@ NEXUS_DOORS = {
 
 
 class RaidTravel:
-    def __init__(self, bus, manager, advance, leave, start_challenge, enter_zebak):
+    def __init__(self, bus, manager, advance, leave, start_challenge):
         self.manager = manager
         self.advance = advance
         self.leave = leave
         self.start_challenge = start_challenge
-        self.enter_zebak = enter_zebak
         for loc in ALL_EXIT_LOCS:
             bus.subscribe_if_absent("loc_op1", loc, self.abandon)
         for op in (1, 2):
@@ -162,15 +161,30 @@ class RaidTravel:
             self.confirm(session, instance, interaction, "Are you ready to proceed?", proceed)
 
     def spawn_osmumten(self, instance):
-        key = instance.toa_raid.current_room
-        x, z = OSMUMTEN_LOCATIONS[key]
-        npc = self.manager.npcs.spawn(instance, OSMUMTEN_NPC_ID, x, z)
-        if npc is not None:
+        region = instance.region
+        raid = instance.toa_raid
+        key = raid.current_room
+        room = raid.room_states[key]
+
+        def spawn():
+            if (self.manager.session_for_id(instance.id) is not instance or instance.region is not region
+                    or instance.toa_raid is not raid or raid.room_states.get(raid.current_room) is not room
+                    or not instance.occupants):
+                return
+            if key != "tomb" and room.stage != EncounterStage.COMPLETED:
+                return
+            x, z = OSMUMTEN_LOCATIONS[key]
+            npc = self.manager.npcs.spawn(instance, OSMUMTEN_NPC_ID, x, z)
+            if npc is None:
+                self.manager.schedule(2, spawn)
+                return
             npc.movement_locked = True
             if key == "tomb":
                 npc.last_direction = NORTH
             else:
                 npc.last_direction = EAST if CHALLENGE_SPAWNS[key][0] > x else WEST
+
+        spawn()
 
     def osmumten(self, session, npc, **_):
         instance = self.instance_for(session)
@@ -192,8 +206,8 @@ class RaidTravel:
             return
 
         def begin():
-            if self.start_challenge(instance, room):
-                enter()
+            if not self.start_challenge(instance, room, enter):
+                self.manager._mes(player, "The challenge is unavailable. Please try again shortly.")
 
         if quick:
             begin()
@@ -204,15 +218,8 @@ class RaidTravel:
         instance = self.instance_for(session)
         if instance is None or instance.toa_raid.current_room != boss:
             return
-        raid = instance.toa_raid
-
-        def enter():
-            x, z, level = CHALLENGE_SPAWNS[boss]
-            self.manager._telejump(session, *instance.region.to_instance(x, z), level)
-            if (boss == "zebak" and raid.room_states[boss].stage == EncounterStage.STARTED
-                    and boss not in raid.game_state):
-                self.enter_zebak(instance)
-
+        x, z, level = CHALLENGE_SPAWNS[boss]
+        enter = partial(self.manager._telejump, session, *instance.region.to_instance(x, z), level)
         self.enter_challenge(session, instance, interaction, quick, enter)
 
     def barrier(self, session, info, *, quick, interaction=None, **_):
