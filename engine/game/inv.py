@@ -28,6 +28,7 @@ __all__ = [
     "INV_STACK",
     "INV_WORN",
     "Inv",
+    "InventorySelection",
     "_get_inv",
     "_stackable_ids",
     "get_inv",
@@ -46,6 +47,7 @@ __all__ = [
 ]
 
 import logging
+from copy import deepcopy
 from pathlib import Path
 
 from api.sailing.cargo import INV_CARGO_HOLD
@@ -252,6 +254,33 @@ class Inv:
 
     def clear_modified(self):
         self.modified.clear()
+
+
+class InventorySelection:
+    def __init__(self, inventory, item, slot=None):
+        self.inventory = inventory
+        self.item = item
+        self.slot = slot
+        self.metadata = deepcopy(item_meta(item))
+
+    def current_slot(self, session, *, allow_count_change=False):
+        inv = self.inventory
+        if not inv.is_current(session):
+            return None
+        slot = inv.slot_of(self.item) if self.slot is None else self.slot
+        if slot is None or not 0 <= slot < len(inv):
+            return None
+        current = inv[slot]
+        if current is None or item_meta(current) != self.metadata:
+            return None
+        if current is self.item:
+            return slot
+        if not allow_count_change or self.metadata is not None:
+            return None
+        obj, count = self.item
+        if current[0] == obj and current[1] != count and count > 0 and current[1] > 0:
+            return slot
+        return None
 
 
 def get_inv(session, inv_id):

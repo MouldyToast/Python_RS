@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with inventory grid quantity replies.**
+**Improve the shared gameplay API and engine first. Start with metadata preservation during storage compaction.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,27 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Inventory grid quantity replies
+## Active batch · Preserve item metadata during storage compaction
 
-**First change** · Extend [the bank item tests](tests/test_bank_item_ops.py)
-beside test_pending_prompt_rejects_slot_changes_and_close. Put item_stack(4151,
-1, {"serial": 1}) in backpack slot 0, open the bank, click SIDE (15:3) op 7,
-replace it with 4151 carrying serial 2 and resume with 1. This deposits
-serial 2 and sets REQUESTED to 1. Existing tests replace the object ID.
+**First change** · Extend [the storage packet tests](tests/test_storage_input.py).
+Use open_grid((724, 10)) and put None followed by two item_stack(4151, 1,
+{"serial": n}) entries with serials 1 and 2 in group storage slots 0–2.
+Send button((724, 14), 1). Compress produces serials 1 and 1, losing
+the second item’s state. Inspect item_meta explicitly because tuple
+equality checks only ID and count.
 
-1. Trace [on_inventory_button and _dispatch_modal](api/script/script_dsl.py)
-and [InputDialog](api/player_output/ui_api.py). The prompt stores the inventory,
-slot and object ID. Inv.matches accepts a different copy of the same type.
-Compare the pinned OpenRune bank transfer and protected count-dialogue
-paths. Check the existing held_item_reply validation before sharing any
-logic. Preserve click validation, slot offsets and redraw handling.
-2. Verify Deposit-X and Withdraw-X through registered packets, then check
-deposit boxes, group storage, bank bow configuration and other grid
-callers that open quantity prompts. Distinguish a selected copy from a
-quantity of stackable goods. Check legitimate stack count changes against
-the reference and existing callers before tightening those rules.
-3. A stale reply must consume the prompt without transferring items,
-changing remembered quantities or touching a detached inventory. Cover
-same-ID replacement, in-place metadata changes, movement, delay, closing,
-logout and duplicate replies. Preserve valid transfers and refresh order.
+1. Trace _on_group_compress through [compress](api/bank/group_storage.py).
+The comparison before assignment skips a replacement with the same ID
+and count. Compare Inv.__setitem__, Inv.reorder and bank trim_tab with
+the pinned BankInvScript.compressBank and inventory movement operations.
+Keep metadata-aware writes with the existing inventory owner.
+2. Check [the group backpack mirror](content/interfaces/bank/group_storage.py)
+for the same comparison and trace other live storage packing and reorder
+callers. Preserve slot order, tab sizes, dirty slots and refresh order.
+3. Verify gaps, adjacent copies with distinct charges, a second Compress,
+withdrawal of each copy, the displayed backpack after a swap, and close
+and reopen. Check valid quantity prompts and cancellation on reorder.
+Keep group membership, unlocks and shared-account persistence separate.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

@@ -14,6 +14,7 @@ from content.skills.sailing.sailing_defs import RAFT_TYPE
 from api.player_output.interfaces import IfEvent, InterfaceState, pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.item import item_meta, item_stack
 from engine.game.obj_type_decoder import ObjTypeData
 
 
@@ -111,6 +112,25 @@ class SailingCargoTests(unittest.TestCase):
                         self.session.sailing_boat = object()
                     self.session.pending_input(1)
                     self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
+
+    def test_cargo_x_rechecks_metadata_in_both_directions(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        backpack = get_inv(self.session, INV_INVENTORY)
+        with patch("api.player_output.ui_api._runclientscript"), patch.object(hold, "inv_send") as send:
+            for component, source, target in ((hold.COMP_ITEMS, self.hold, backpack),
+                                              (hold.COMP_SIDE_ITEMS, backpack, self.hold)):
+                with self.subTest(component=component):
+                    target.clear()
+                    source[0] = item = item_stack(377, 1, {"serial": 1})
+                    bus.publish_claimable("if_buttonx", pack_combined(*component),
+                                          session=self.session, op=5, sub=0, obj=377)
+                    item_meta(item)["serial"] = 2
+                    self.session.pending_input(1)
+                    self.assertIsNone(self.session.pending_input)
+                    self.assertIs(source[0], item)
+                    self.assertTrue(target.is_empty())
+                    send.assert_not_called()
 
     def test_withdraw_x_reply_after_boat_switch_does_not_touch_either_hold(self):
         self.hold[0] = (995, 8)

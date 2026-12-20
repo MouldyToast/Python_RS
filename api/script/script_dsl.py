@@ -40,7 +40,7 @@ Handler signatures:
 import logging
 
 from engine.events.event_bus import EventBus
-from engine.game.inv import BLANK_OBJECT
+from engine.game.inv import BLANK_OBJECT, InventorySelection
 from engine.game.player_queue import is_delayed
 
 logger = logging.getLogger("rsprox.dsl")
@@ -394,7 +394,7 @@ def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
         if prompt is previous:
             cancel_input_dialog(session)
         elif selection is not None:
-            prompt.source = selection
+            prompt.selection = selection
 
 
 def _button_enabled(session, component, op, sub, dynamic):
@@ -517,7 +517,8 @@ def on_inventory_button(bus, component, modal, inventory, handler, *,
             if resync:
                 resync(session, source, op, sub)
             return True
-        _dispatch_modal(session, handler, op=op, sub=sub, selection=(source, sub, obj))
+        selection = InventorySelection(source, source[sub], sub)
+        _dispatch_modal(session, handler, op=op, sub=sub, selection=selection)
         return True
 
     on_if_buttonx_id(bus, *component, handle)

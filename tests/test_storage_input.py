@@ -1,5 +1,5 @@
 from collections import deque
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from api.bank import bank_storage
 from api.player_output import ui_api
@@ -7,7 +7,8 @@ from api.player_output.interfaces import IfEvent
 
 from content.interfaces.bank import bank, bank_controls, bank_item_ops, deposit_box, group_storage
 from content.skills.farming import leprechaun as tools
-from engine.game.inv import INV_GROUP_STORAGE, INV_PLAYER_TEMP, get_inv
+from engine.game.inv import INV_BANK, INV_GROUP_STORAGE, INV_INVENTORY, INV_PLAYER_TEMP, get_inv
+from engine.game.item import item_meta, item_stack
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output, script_codecs
 from net.protocol import encode_if_open_sub, encode_if_set_events
@@ -212,6 +213,83 @@ class StorageInputTests(BankPacketTestCase):
         self.reply(1)
         self.assertTrue(self.bank.is_empty())
         self.assertEqual(self.backpack[0], (1323, 1))
+
+    def open_grid(self, component):
+        self.player, self.output = self.new_player("GridTester")
+        if component == (192, 24):
+            self.box()
+        else:
+            self.open()
+            if component[0] in (724, 725):
+                self.player.varps.set_varbit(group_storage.VARBIT_IRONMAN, 4)
+                self.button((12, group_storage.COMP_GIM_STORAGE), 1)
+        storage = INV_GROUP_STORAGE if component[0] in (724, 725) else INV_BANK
+        backpack = get_inv(self.player, INV_INVENTORY)
+        container = get_inv(self.player, storage)
+        return (container, backpack) if component[0] in (12, 724) else (backpack, container)
+
+    def test_quantity_replies_require_the_selected_copy_and_metadata(self):
+        for component, op in (((15, 3), 7), ((12, 12), 6), ((192, 24), 5), ((725, 0), 6), ((724, 10), 6)):
+            for change in ("metadata", "replace", "move", "inventory", "delay"):
+                with self.subTest(component=component, change=change):
+                    source, target = self.open_grid(component)
+                    source[0] = item = item_stack(4151, 1, {"state": {"charges": 3}})
+                    self.button(component, op, 0, 4151)
+                    self.assertIsNotNone(self.player.pending_input)
+                    if change == "metadata":
+                        item_meta(item)["state"]["charges"] = 1
+                    elif change == "replace":
+                        source[0] = None
+                        source[0] = item_stack(4151, 1, {"state": {"charges": 3}})
+                    elif change == "move":
+                        source[1], source[0] = item, None
+                    elif change == "inventory":
+                        self.player.invs[source.inv_id] = source.copy()
+                    else:
+                        self.player._delay_ticks = 1
+                    selected = source[0]
+                    self.reply(1)
+                    self.player._delay_ticks = 0
+                    self.reply(2)
+                    self.assertIsNone(self.player.pending_input)
+                    self.assertIs(source[0], selected)
+                    self.assertIs(self.player.invs[source.inv_id][0], selected)
+                    self.assertTrue(target.is_empty())
+                    self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY), 0)
+                    self.assertEqual(self.player.varps.get_varp(deposit_box.VARP_BOX_REQUESTED), 0)
+
+    def test_bank_tick_rejects_a_new_stack_with_metadata_before_remembering_x(self):
+        self.backpack[0] = (995, 10)
+        self.player.varps.set_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY, 8)
+        self.open()
+        self.player.logged_in = True
+        prot, payload = client_encoders.if_buttonx(15 << 16 | 3, 7, 0, 995)
+        self.player.incoming_packets = deque([(prot[0], payload)])
+        self.inputs.process(self.player)
+        self.assertIsNotNone(self.player.pending_input)
+        self.backpack[0] = replacement = item_stack(995, 6, {"preset": True})
+        self.player.incoming_packets.append((ClientProt.RESUME_P_COUNTDIALOG[0], (4).to_bytes(4)))
+        self.inputs.process(self.player)
+        self.assertIsNone(self.player.pending_input)
+        self.assertIs(self.backpack[0], replacement)
+        self.assertTrue(self.bank.is_empty())
+        self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY), 8)
+
+    def test_bank_x_uses_live_plain_stack_quantities_once(self):
+        self.enterContext(patch("engine.game.inv._stackable_ids", return_value={995}))
+        for component, op in (((15, 3), 7), ((12, 12), 6)):
+            for before, after in ((1, 12), (12, 1)):
+                with self.subTest(component=component, after=after):
+                    source, target = self.open_grid(component)
+                    source[0] = (995, before)
+                    self.button(component, op, 0, 995)
+                    self.assertIsNotNone(self.player.pending_input)
+                    source[0] = (995, after)
+                    self.reply(5)
+                    self.reply(3)
+                    self.assertEqual(target[0], (995, min(after, 5)))
+                    self.assertEqual(source[0], (995, 7) if after == 12 else None)
+                    self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_REQUESTED_QUANTITY), 5)
 
     def test_box_reply_cannot_deposit_replacement_or_change_quantity(self):
         self.box()

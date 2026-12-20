@@ -134,6 +134,20 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.click((12, 23))
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_INSERT_MODE), 1)
 
+    def test_deposit_x_rejects_a_different_copy_with_the_same_id(self):
+        self.backpack[0] = item_stack(4151, 1, {"serial": 1})
+        self.open()
+        self.click(SIDE, 7, 0)
+        self.assertIsNotNone(self.player.pending_input)
+        self.backpack[0] = replacement = item_stack(4151, 1, {"serial": 2})
+        self.output.clear()
+        self.resume(1)
+        self.assertIsNone(self.player.pending_input)
+        self.assertIs(self.backpack[0], replacement)
+        self.assertTrue(self.bank.is_empty())
+        self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
+        self.assertEqual(self.output, [])
+
     def test_pending_prompt_rejects_slot_changes_and_close(self):
         self.backpack[0] = COINS
         self.open()
@@ -204,6 +218,27 @@ class BankItemOpsTests(BankEquipmentFixture):
         self.assertEqual(item_meta(charged)["copy"], 3)
         self.assertTrue(self.backpack.is_empty())
         self.assertEqual(self.bank.occupied_space(), 1)
+
+    def test_venator_configuration_rejects_changed_charges_and_new_stacks(self):
+        self.server.weapon_repo = Mock()
+        venator_bow.VenatorBowPlugin().startup(self.bus, self.server)
+        self.open()
+        for change in ("metadata", "stack"):
+            with self.subTest(change=change):
+                bow = (venator_bow.VENATOR_BOW_UNCHARGED, 1) if change == "stack" else item_stack(
+                    venator_bow.VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 2})
+                self.bank[:2] = [bow, (venator_bow.ESSENCE, 4)]
+                self.click(GRID, 9, 0)
+                self.assertIsNotNone(self.player.pending_input)
+                if change == "stack":
+                    self.bank[0] = (bow[0], 2)
+                else:
+                    item_meta(bow)[venator_bow.CHARGES_KEY] = 1
+                selected = self.bank[0]
+                self.resume(4)
+                self.assertIsNone(self.player.pending_input)
+                self.assertIs(self.bank[0], selected)
+                self.assertEqual(self.bank[1], (venator_bow.ESSENCE, 4))
 
     def test_bulk_deposit_respects_locks_and_preserves_feedback(self):
         self.backpack[:3] = [SHARK, NOTE, COINS]

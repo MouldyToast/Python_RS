@@ -229,13 +229,13 @@ class VenatorBowPlugin(PluginScript):
             return
         most = min(MAX_CHARGES, charges(item) + inv_count(bank, ESSENCE))
         count_dialog(session, f"How many charges do you want your venator bow to have? (0 - {most:,})",
-                     lambda wanted: self.configure_charges(session, bank, item, wanted))
+                     lambda wanted: self.configure_charges(session, bank, slot, item, wanted))
 
-    def configure_charges(self, session, bank, bow, wanted):
+    def configure_charges(self, session, bank, slot, bow, wanted):
         from api.bank.bank_storage import add_banked_item, remove_banked_item
         from content.interfaces.bank.bank import is_bank_open
 
-        if not is_bank_open(session) or not any(item is bow for item in bank):
+        if not is_bank_open(session) or bank[slot] is not bow:
             return
         current = charges(bow)
         target = min(wanted, MAX_CHARGES, current + inv_count(bank, ESSENCE))
@@ -247,8 +247,7 @@ class VenatorBowPlugin(PluginScript):
             mes(session, "You don't have enough space in your bank account.")
             return
 
-        # Essence may empty a numbered tab or add a new slot ahead of the bow.
-        slot = next(index for index, item in enumerate(bank) if item is bow)
+        slot = bank.slot_of(bow)
         bank[slot] = with_charges(bow, target)
         inv_send(session, bank)
         mes(session, charge_message(target))

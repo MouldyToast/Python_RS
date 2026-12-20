@@ -1,7 +1,6 @@
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
-from copy import deepcopy
 from functools import partial
 
 from engine.game.player_queue import clear_queue, is_delayed, queue_action
@@ -422,7 +421,7 @@ class InputDialog:
         self.cancel_on_action = cancel_on_action
         self.modal = getattr(session, "open_modal_ifaces", None)
         self.callback = callback
-        self.source = None
+        self.selection = None
 
     def finish(self, *, cancelled):
         session = self.session
@@ -444,9 +443,8 @@ class InputDialog:
         session = self.session
         if is_delayed(session) or self.modal is not getattr(session, "open_modal_ifaces", None):
             return
-        if self.source is not None:
-            inventory, slot, obj = self.source
-            if not inventory.is_current(session) or not inventory.matches(slot, obj):
+        if self.selection is not None:
+            if self.selection.current_slot(session, allow_count_change=self.kind == "count") is None:
                 return
         if self.callback is not None:
             self.callback(value)
@@ -477,24 +475,16 @@ def count_dialog(session, title, callback, *, busy=False):
 
 
 def held_item_reply(session, item, callback, *, slot=None):
-    from engine.game.inv import _get_inv
-    from engine.game.item import item_meta
+    from engine.game.inv import InventorySelection, _get_inv
 
-    inv = _get_inv(session)
-    if slot is None:
-        if inv.slot_of(item) is None:
-            return
-    elif item is None or not 0 <= slot < len(inv) or inv[slot] is not item:
+    selection = InventorySelection(_get_inv(session), item, slot)
+    if selection.current_slot(session) is None:
         return
-    metadata = deepcopy(item_meta(item))
 
     def submit(*args):
-        if not inv.is_current(session):
-            return
-        current = inv.slot_of(item) if slot is None else slot
-        if current is None or inv[current] is not item or item_meta(item) != metadata:
-            return
-        callback(current, *args)
+        current = selection.current_slot(session)
+        if current is not None:
+            callback(current, *args)
 
     return submit
 
