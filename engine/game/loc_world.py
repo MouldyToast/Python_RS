@@ -387,22 +387,10 @@ class LocWorld:
         _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
 
     def clear_rect(self, x0, z0, x1, z1):
-        """Remove all dynamic loc changes inside tile rect [x0,x1)×[z0,z1)
-        across every level.  Used by instance teardown to sweep stale
-        _changes / loc_angles / static_locs entries before the
-        InstanceRegionManager.free() pass clears collision zones."""
-        to_del = [k for k in self._changes
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self._changes[k]
-        to_del = [k for k in self.loc_angles
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self.loc_angles[k]
-        to_del = [k for k in self.static_locs
-                  if x0 <= k[0] < x1 and z0 <= k[1] < z1]
-        for k in to_del:
-            del self.static_locs[k]
+        for index in (self._changes, self._visual_changes):
+            for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:
+                del index[key]
+        _zone_queue.clear_rect(x0, z0, x1, z1)
 
     def swap_loc(self, x, z, level, from_id, from_shape, from_angle,
                  to_id, to_x=None, to_z=None, to_shape=None,

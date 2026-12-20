@@ -515,12 +515,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
         session.varps.set_varbit(VARBIT_BUILDING_MODE, 0)
         region = active.region
-        loc_world = getattr(self.server, "loc_world", None)
-        if loc_world is not None:
-            loc_world.clear_rect(
-                region.base_x, region.base_z,
-                region.base_x + region.width_tiles,
-                region.base_z + region.length_tiles)
         mgr = get_region_manager()
         if mgr is not None and mgr.is_active(region):
             mgr.free(region)

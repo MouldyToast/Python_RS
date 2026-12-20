@@ -449,6 +449,7 @@ class ConstructionPackets(MapTestCase):
         self.server.loc_world = self.dispatcher.loc_world = self.world
         self.server.map_loader = self.map_loader
         regions = instance_region.InstanceRegionManager(self.map_loader)
+        regions.loc_world = self.world
         self.enterContext(patch.object(instance_region, "_manager", regions))
         self.player.poh_active = None
         return regions

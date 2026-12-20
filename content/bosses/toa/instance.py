@@ -25,6 +25,7 @@ from api.player_output.ui_api import (
 )
 from content.bosses.toa import crondis_crocodiles, toa_mechanics, toa_party, toa_scaling
 from content.bosses.toa.crondis_spears import CrondisSpears
+from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
 from content.consumables.consumable_defs import POTIONS
 from engine.game.inv import (
@@ -695,7 +696,9 @@ class ToaInstanceScript(InstanceScript):
             self._clear_locust_drops(state)
         raid.current_room = room_key
         raid.get_or_create_room(room_key)
-        if room_key == "crondis":
+        if room_key == "nexus":
+            build_nexus(session, self.manager, self.server.loc_world)
+        elif room_key == "crondis":
             self._enter_crondis(session)
         elif room_key == "tomb":
             self.travel.spawn_osmumten(session)
@@ -1715,15 +1718,13 @@ class ToaInstanceScript(InstanceScript):
             self.manager._mes(other, f"<col=ff0000>{player.username}</col> has died. {total}")
 
         if room.stage == toa_scaling.EncounterStage.STARTED:
-            region = session.region
             started = room.challenge_start_tick
 
             def check_wipe():
-                if (self.manager.session_for_id(session.id) is session and session.region is region
-                        and room.challenge_start_tick == started):
+                if room.challenge_start_tick == started:
                     self._check_wipe(session, raid, room)
 
-            self.manager.schedule(WIPE_CHECK_DELAY, check_wipe)
+            self.manager.schedule_in_region(session, WIPE_CHECK_DELAY, check_wipe)
 
     def _check_wipe(self, session, raid, room):
         if room.stage != toa_scaling.EncounterStage.STARTED:
@@ -1759,12 +1760,10 @@ class ToaInstanceScript(InstanceScript):
                 for npc in self._zebak_npc(session, hazards):
                     if npc is not None:
                         self.manager.npcs.remove(session, npc)
-        region = session.region
         started = room.challenge_start_tick
 
         def finish_wipe():
-            if (self.manager.session_for_id(session.id) is not session or session.region is not region
-                    or session.toa_raid is not raid or room.challenge_start_tick != started
+            if (session.toa_raid is not raid or room.challenge_start_tick != started
                     or room.stage != toa_scaling.EncounterStage.NOT_STARTED):
                 return
             for player, state in players:
@@ -1780,7 +1779,7 @@ class ToaInstanceScript(InstanceScript):
             else:
                 toa_party.sync_raid_hud(session, self.manager)
 
-        self.manager.schedule(WIPE_RESTORE_DELAY, finish_wipe)
+        self.manager.schedule_in_region(session, WIPE_RESTORE_DELAY, finish_wipe)
 
     def _give_locusts(self, player, state, room_key):
         count = toa_scaling.honey_locusts(room_key)

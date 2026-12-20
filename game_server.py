@@ -203,6 +203,7 @@ class GameServer:
         # Share the static loc index from map_loader with loc_world
         self.loc_world.static_locs = self.map_loader.static_locs
         self.loc_world.loc_angles = self.map_loader.loc_angles
+        self.instance_regions.loc_world = self.loc_world
         # Attach loc_world to the dispatcher so handlers can access it
         self.interactions.loc_world = self.loc_world
         # Zone processor — per-player zone delivery (transient flush,

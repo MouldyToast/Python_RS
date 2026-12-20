@@ -73,7 +73,13 @@ from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.messages import MoveGameClick
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
-from tests.fixtures import item_definitions, loaded_dumps
+from api.cache.cache_store import CacheStore
+from engine.game.loc_world import LocWorld, _zone_queue
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
+from engine.map.map_loader import GameMapLoader
+from tests.fixtures import entity_definitions, item_definitions, loaded_dumps, packed_scenery
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 
 class FoodTests(unittest.TestCase):
@@ -1360,7 +1366,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.inv[3], (27341, 2))
         self.assertEqual(getattr(self.player, "adrenaline_until", 0), 0)
 
-    def enter_toa(self, *invocations, member=None):
+    def enter_toa(self, *invocations, member=None, cached=False):
         self.store.defs.update({
             4112: (83, 8, 8), 1777: (499, 3, 5), 10670: (1021, 28, 28),
             275: (108, 0, 0), 276: (108, 1, 31), 2668: (439, 8, 8),
@@ -1370,8 +1376,23 @@ class FoodTests(unittest.TestCase):
             start = 2 + 5 * slot if slot < 6 else 5 * (slot - 6)
             self.store.defs[14346 + slot] = (3588 if slot < 6 else 3589, start, start + 4)
             self.store.defs[14362 + slot] = (3590, slot + 2, slot + 2)
-        regions = InstanceRegionManager(Mock(static_locs={}, loc_angles={}))
-        regions._copy_square = Mock()
+        self.addCleanup(_zone_queue.clear_pending)
+        if cached:
+            cache = CacheStore(TEST_CACHE)
+            self.addCleanup(cache.close)
+            loader = GameMapLoader(cache)
+            loader._loc_types, selectors = packed_scenery(cache.cache_dir)
+            loader._scenery_selectors = tuple(map(set, selectors))
+            self.server.loc_world = LocWorld(loader.collision, loader._loc_types)
+            regions = InstanceRegionManager(loader)
+        else:
+            loader = Mock(static_locs={}, loc_angles={})
+            self.server.loc_world = LocWorld(loader.collision, {})
+            regions = InstanceRegionManager(loader)
+            regions._copy_square = Mock()
+        self.server.loc_world.loc_angles = loader.loc_angles
+        self.server.loc_world.static_locs = loader.static_locs
+        regions.loc_world = self.server.loc_world
         ghost = NpcTypeData(11695, ready_anim=5538, walk_anim=5539)
         self.server.ground_objs = GroundObjRegistry()
         self.server.npc_world = NpcWorld(npc_types={ghost.id: ghost})
@@ -2089,6 +2110,22 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(raid.current_room, "zebak")
         self.assertIsNone(self.manager.npcs.instance_id(palm))
 
+    def test_nexus_pending_door_cannot_open_on_reused_slot(self):
+        instance = self.enter_toa()
+        regions = self.manager._regions_backend
+        world = self.server.loc_world
+        instance.toa_raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
+        self.toa._go_to_room(instance, "nexus")
+        tile = instance.region.to_instance(3548, 5134)
+        self.manager.destroy(instance)
+        replacement = regions.allocate([14160])
+        self.assertEqual(replacement.to_instance(3548, 5134), tile)
+        world.loc_angles[*tile, 0, 46167] = (10, 2)
+        self.server.tick += 3
+        self.manager.tick_reclaim(self.server.tick)
+        self.assertEqual(world.live_loc_is(*tile, 0, 46167), (10, 2))
+        regions.free(replacement)
+
     def test_nexus_copy_failure_keeps_timer_stopped_and_releases_slot(self):
         instance = self.enter_toa()
         regions = self.manager._regions_backend
@@ -2138,6 +2175,13 @@ class FoodTests(unittest.TestCase):
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "nexus")
         raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
+        self.toa._go_to_room(instance, "nexus")
+        tile = instance.region.to_instance(3548, 5134)
+        self.server.loc_world.loc_angles[*tile, 0, 46167] = (10, 2)
+        self.raid_door(46168, 2, member)
+        self.assertEqual(raid.current_room, "nexus")
+        self.server.tick += 3
+        self.manager.tick_reclaim(self.server.tick)
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "wardens1")
 
@@ -2262,9 +2306,9 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(palm.type_id, 11702)
         self.assertEqual(palm.hitsplats[-1], (11, 100, 0))
 
-    def start_zebak(self):
+    def start_zebak(self, *, cached=False):
         member = self.new_player("Member", 2)
-        instance = self.enter_toa(member=member)
+        instance = self.enter_toa(member=member, cached=cached)
         self.toa._go_to_room(instance, "zebak")
         raid = instance.toa_raid
         for player in (self.player, member):
@@ -2328,6 +2372,48 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(raid.current_room, "nexus")
         self.assertEqual(instance.region.to_source(member.cur_x, member.cur_z), (3552, 5152))
         self.assertIsNone(self.manager.npcs.instance_id(npc))
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_nexus_doors_follow_registered_kill_and_release_with_region(self):
+        instance, hazards, member = self.start_zebak(cached=True)
+        boss = self.manager.npcs.find(instance.id, hazards["zebak"])
+        self.server.bus.publish_unbound("npc_death", npc=boss)
+        self.click_osmumten(self.osmumten(instance))
+        region = instance.region
+        world = self.server.loc_world
+        tile = region.to_instance(3541, 5155)
+        self.assertEqual(world.live_loc_is(*tile, 0, 46163), (10, 3))
+        self.assertEqual(world.live_loc_is(*tile, 0, 46161), (None, None))
+        other = self.manager._regions_backend.allocate([14160])
+        self.assertEqual(world.live_loc_is(*other.to_instance(3541, 5155), 0, 46161), (10, 3))
+        instance.toa_raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
+        self.assertTrue(self.toa._go_to_room(instance, "nexus"))
+        self.assertEqual(world.live_loc_is(*tile, 0, 46163), (None, None))
+        region = instance.region
+        for x, z, closed, angle in ((3559, 5155, 46157, 0), (3562, 5146, 46160, 1),
+                                    (3541, 5155, 46163, 3), (3539, 5146, 46166, 3)):
+            with self.subTest(door=closed):
+                self.assertEqual(world.live_loc_is(*region.to_instance(x, z), 0, closed), (10, angle))
+        x, z = region.to_instance(3548, 5134)
+        self.server.tick += 2
+        self.manager.tick_reclaim(self.server.tick)
+        self.assertEqual(world.live_loc_is(x, z, 0, 46167), (10, 2))
+        self.server.tick += 1
+        self.manager.tick_reclaim(self.server.tick)
+        self.assertEqual(world.live_loc_is(x, z, 0, 46168), (10, 2))
+        dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
+        dispatcher.bus = self.server.bus
+        dispatcher.loc_world = world
+        self.player.cur_x, self.player.cur_z = x + 3, z + 3
+        self.player._collision_ref = world.collision
+        packet, payload = client_encoders.oploc(2, 46168, x, z)
+        dispatcher.handle(self.player, packet[0], payload)
+        self.player.prev_x, self.player.prev_z = self.player.cur_x, self.player.cur_z
+        process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
+        self.assertEqual(instance.toa_raid.current_room, "wardens1")
+        self.assertEqual(member.cur_x, self.player.cur_x)
+        self.assertEqual(world.live_loc_is(x, z, 0, 46168), (None, None))
+        self.manager._regions_backend.free(other)
 
     def test_osmumten_requires_live_owner_and_completed_path_boss(self):
         instance, _, _ = self.start_zebak()

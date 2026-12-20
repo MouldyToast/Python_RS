@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind Nexus scenery to the party’s path progress.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, preserve playable upper floors during room changes.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,21 +69,23 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Nexus scenery and instance lifetime
+## Active batch · Upper-floor rooms and Wardens startup
 
-Start with [FoodTests](tests/test_food.py) after a registered Zebak kill
-and Osmumten return. Cache 2796 places open paths 46155, 46158, 46161 and
-46164 and closed Wardens 46167 in Nexus 14160. Check MainHallEncounter.onBuilt,
-spawnDoor and WARDENS_DOOR_DELAY. Verify path doors close, 46168 opens
-only after four paths and the visible loc is clickable through the
-dispatcher. Compare LocWorld.swap_loc, live_loc_is and clear_rect with
-instance swap and teardown. Check stale delayed work, allocation failure,
-slot reuse and isolation between parties. Preserve shared party movement.
+Extend the cached Nexus door test in [FoodTests](tests/test_food.py).
+After Quick-Enter on 46168, check the party arrives in the level 1 lobby
+near (3807, 5176) and can operate crystal 45579 at (3808, 5172, 1).
+Compare ToaRoomsTable, ToaRaid.instanceSpec and ToaRaidScript.teleportCrystal
+with InstanceRoom, InstanceManager._enter_coord and _copy_square. The
+zone map includes both floors but collision and loc indexes only copy
+level 0. Preserve bridge resolution, cleanup and shared party movement.
+Check Akkha and Wardens second room as other upper-floor consumers.
 
-Then compare WardensEncounter.beginChallenge and 11690 with the actual
-room setup and actor ownership. Keep crystal arrival separate from starting
-a fight. Compare barrier crossing with forcedWalk and Python force_walk
-before changing movement timing.
+Then compare WardensScript and WardensEncounter.spawnRoom, beginChallenge
+and onFightStart with InstanceNpcs. Crystal arrival must leave the fight
+idle. Verify 11690 actions 1 and 3, level, party and challenge bounds,
+complete actor groups, retry, duplicate input, wipe and teardown. Keep
+later combat phases and completion separate. Compare barrier crossing
+with forcedWalk and Python force_walk before changing movement timing.
 
 **Crondis follow-up** · Check randomized crocodile sides, side walls,
 wave sizes and cooldowns from CrondisCoords and CrondisCrocodiles before
@@ -97,6 +99,13 @@ a verified completion route to the tomb. Keep the individual reward exit
 separate from granting access or loot.
 
 ## Outstanding client and interface checks
+
+**Browser verification environment** · In Work Mode with local Chromium
+152 and SwiftShader, test_web_welcome_login timed out at the first
+session visibility check. Both 5fd4a695 and the Nexus changes reached
+state 25 with root 161 and DAT2 range ERR_EMPTY_RESPONSE in isolation.
+Check cache request latency and server responsiveness on a machine with
+working Chromium before drawing conclusions about later welcome steps.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.
@@ -219,6 +228,12 @@ the browser item ID and slot path separately before adding support.
 
 These are open questions for later work. Recheck them against the branch
 before acting on them.
+
+**Delayed scenery cleanup** · Trace LocWorld.schedule_revert through
+firemaking and campfire expiry, gathering, thieving and door state. Region
+release clears current scenery but pending reverts have heterogeneous
+keys. Test extinguishing a fire after slot reuse without deleting new
+scenery or dropping ashes in a different party’s room.
 
 **Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,

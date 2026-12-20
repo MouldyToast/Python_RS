@@ -684,6 +684,15 @@ class InstanceManager:
             session.damage_contributions.record_player(
                 player.username, damage)
 
+    def schedule_in_region(self, session, delay_ticks, fn):
+        region = session.region
+
+        def run():
+            if self.sessions.get(session.id) is session and session.region is region:
+                fn()
+
+        self.schedule(delay_ticks, run)
+
     def schedule(self, delay_ticks, fn):
         """One-shot tick-delayed action, drained in tick_reclaim.
         Stand-in for rsmod's coroutine delay() - used by the fade

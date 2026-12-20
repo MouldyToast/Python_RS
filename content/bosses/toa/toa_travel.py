@@ -1,7 +1,7 @@
 from functools import partial
 
 from api.player_output.dialogs import Dialogue
-from content.bosses.toa import toa_mechanics
+from content.bosses.toa import nexus, toa_mechanics
 from content.bosses.toa.toa_scaling import (
     CHALLENGE_SPAWNS, EncounterStage, PATH_NAMES, PATH_TO_BOSS, PUZZLE_ROOMS, ROOM_TO_PATH,
 )
@@ -36,14 +36,6 @@ ALL_EXIT_LOCS = {
     45129,  # toa_door_exit_wardens
 }
 
-NEXUS_DOORS = {
-    "scabaras": (46155, 46156),
-    "apmeken": (46158, 46159),
-    "crondis": (46161, 46162),
-    "het": (46164, 46165),
-    "wardens1": (46168,),
-}
-
 
 class RaidTravel:
     def __init__(self, bus, manager, advance, leave, start_challenge):
@@ -55,8 +47,9 @@ class RaidTravel:
             bus.subscribe_if_absent("loc_op1", loc, self.abandon)
         for op in (1, 2):
             event = f"loc_op{op}"
-            for room, doors in NEXUS_DOORS.items():
-                for door in doors:
+            bus.subscribe_if_absent(event, nexus.WARDENS_OPEN, partial(self.nexus, room="wardens1", quick=op == 2))
+            for room, path in nexus.PATH_DOORS.items():
+                for door in (path.opened, path.unselected):
                     bus.subscribe_if_absent(event, door, partial(self.nexus, room=room, quick=op == 2))
             bus.subscribe_if_absent(event, BARRIER, partial(self.barrier, quick=op == 2))
             for loc, boss in BOSS_CRYSTALS.items():
@@ -123,6 +116,11 @@ class RaidTravel:
             if not raid.all_paths_cleared():
                 self.manager._mes(session, "You must complete all four paths before entering the Wardens' chamber.")
                 return
+            tile = instance.region.to_instance(*nexus.WARDENS_TILE)
+            if interaction and (interaction.target_x, interaction.target_z) != tile:
+                return
+            if self.manager._server.loc_world.live_loc_is(*tile, 0, nexus.WARDENS_OPEN)[0] is None:
+                return
             question = "Do you wish to proceed to the lower level?"
         else:
             path = ROOM_TO_PATH[room]
@@ -161,14 +159,12 @@ class RaidTravel:
             self.confirm(session, instance, interaction, "Are you ready to proceed?", proceed)
 
     def spawn_osmumten(self, instance):
-        region = instance.region
         raid = instance.toa_raid
         key = raid.current_room
         room = raid.room_states[key]
 
         def spawn():
-            if (self.manager.session_for_id(instance.id) is not instance or instance.region is not region
-                    or instance.toa_raid is not raid or raid.room_states.get(raid.current_room) is not room
+            if (instance.toa_raid is not raid or raid.room_states.get(raid.current_room) is not room
                     or not instance.occupants):
                 return
             if key != "tomb" and room.stage != EncounterStage.COMPLETED:
@@ -176,7 +172,7 @@ class RaidTravel:
             x, z = OSMUMTEN_LOCATIONS[key]
             npc = self.manager.npcs.spawn(instance, OSMUMTEN_NPC_ID, x, z)
             if npc is None:
-                self.manager.schedule(2, spawn)
+                self.manager.schedule_in_region(instance, 2, spawn)
                 return
             npc.movement_locked = True
             if key == "tomb":

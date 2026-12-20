@@ -64,6 +64,10 @@ class ZoneUpdateQueue:
             'shape': shape, 'angle': angle, 'seq_id': seq_id,
         }))
 
+    def clear_rect(self, x0, z0, x1, z1):
+        self.pending = [event for event in self.pending
+                        if not (x0 <= event[2]["x"] < x1 and z0 <= event[2]["z"] < z1)]
+
     def clear_pending(self):
         """Called once per tick after ALL players have been flushed."""
         self.pending = []

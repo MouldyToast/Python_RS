@@ -104,6 +104,7 @@ class InstanceRegionManager:
     global zone-copy map read by the REBUILD_REGION_V2 encoder."""
 
     def __init__(self, map_loader):
+        self.loc_world = None
         self._map_loader = map_loader
         self._collision = map_loader.collision
         # (dest_zx, dest_zz, dest_level) -> (src_zx, src_zz, src_level, rot)
@@ -254,6 +255,8 @@ class InstanceRegionManager:
                 for level in levels:
                     self._collision.clear_zone(x, z, level)
 
+        if self.loc_world is not None:
+            self.loc_world.clear_rect(x0, z0, x1, z1)
         loader = self._map_loader
         for index in (loader.static_locs, loader.loc_angles):
             for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:

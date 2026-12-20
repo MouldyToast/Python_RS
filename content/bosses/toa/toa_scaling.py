@@ -196,15 +196,6 @@ PATH_NAMES = {
     TOAPath.CRONDIS:  "Crondis",
 }
 
-# Nexus door entrances — where each path door stands in the nexus.
-# Source: TOAPathType.entranceLocation.
-PATH_ENTRANCES = {
-    TOAPath.APMEKEN:  (3562, 5146),
-    TOAPath.SCABARAS: (3559, 5155),
-    TOAPath.HET:      (3539, 5146),
-    TOAPath.CRONDIS:  (3541, 5155),
-}
-
 # Nexus return spawns — where you land in the nexus after completing
 # a path (facing the next door).
 # Source: TOAPathType(spawnTile, xRand, yRand, faceDirection).

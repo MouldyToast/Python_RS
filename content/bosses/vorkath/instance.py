@@ -192,7 +192,6 @@ class VorkathInstanceScript(InstanceScript):
         x, z = region.base_x, region.base_z
         east = x + region.width_tiles
         north = z + region.length_tiles
-        self.server.loc_world.clear_rect(x, z, east, north)
         self.server.ground_objs.clear_area(x, z, east - 1, north - 1)
 
 

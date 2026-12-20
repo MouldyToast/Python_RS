@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from api.instances.instance_region import InstanceRegionManager, START_COORD_X, START_COORD_Z
+from engine.game.loc_world import LocWorld, _zone_queue
 from engine.routefinder.collision_map import CollisionFlagMap
 
 
@@ -10,6 +11,23 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
+    def test_free_discards_only_local_scenery_and_pending_events(self):
+        self.addCleanup(_zone_queue.clear_pending)
+        loader = new_loader()
+        manager = InstanceRegionManager(loader)
+        world = manager.loc_world = LocWorld(loader.collision, {})
+        first, second = (manager.allocate([257]) for _ in range(2))
+        for region in (first, second):
+            x, z = region.base_x, region.base_z
+            world.place_loc(x, z, 0, 46163, 10, 3)
+            world.begin_loc_overlay([], [(46168, x, z, 1, 10, 2)])
+        manager.free(first)
+        self.assertEqual({key[:2] for key, _ in world.visual_changes()}, {(second.base_x, second.base_z)})
+        self.assertEqual([(data["x"], data["z"]) for _, _, data in _zone_queue.pending],
+                         [(second.base_x, second.base_z)] * 2)
+        manager.free(second)
+        self.assertFalse(_zone_queue.pending)
+
     def test_source_load_failure_returns_the_slot(self):
         for name, allocate in (
             ("square", lambda manager: manager.allocate([257])),

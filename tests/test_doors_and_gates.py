@@ -257,6 +257,7 @@ class DoorAndGateTests(MapTestCase):
     def test_yanille_house_portal_uses_visible_variant_and_exits_the_composed_garden(self):
         self.start_skills()
         regions = instance_region.InstanceRegionManager(self.map_loader)
+        regions.loc_world = self.world
         self.enterContext(patch.object(instance_region, "_manager", regions))
         portal = Loc(15482, 2542, 3097, 0, 10, 2)
         self.place_cached(portal)

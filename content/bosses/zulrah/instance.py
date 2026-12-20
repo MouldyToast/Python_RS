@@ -113,11 +113,7 @@ class ZulrahInstanceScript(InstanceScript):
         fight = self.fights.pop(instance_id, None)
         if fight is not None:
             fight.close()
-        tile = self.exit_scrolls.pop(instance_id, None)
-        if tile is not None:
-            x, z, level = tile
-            self.server.loc_world.remove_loc(x, z, level, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
-            self.server.loc_world.clear_rect(x, z, x + 1, z + 1)
+        self.exit_scrolls.pop(instance_id, None)
 
     def _death(self, npc=None, killer_session=None, **_):
         if npc is None:
