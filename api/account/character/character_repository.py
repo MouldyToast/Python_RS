@@ -1,38 +1,10 @@
-"""api/account/character/character_repository.py — storage boundary.
-
-rsmod equivalent: CharacterAccountRepository.kt — minus everything the
-offline single-player case doesn't have (accounts table, password
-hashes, realms, connection pooling). Backend DECIDED (persistence arc,
-2026-07-17): one JSON file per player. Rationale recorded in the arc
-session: single reader/writer, no cross-character queries, the
-segment-shaped Player.to_save_dict() serializes directly, saves stay
-hand-inspectable, and even rsmod's SQLite stores the irregular part
-(varps) as JSON TEXT. Swapping to a sqlite3 mirror later is a
-contained rewrite of THIS file only — nothing above the repository
-knows the backend.
-
-Layout: <save_dir>/<sanitized_username>.json
-  - username is the save key (settled contract); sanitized to a safe
-    filename (lowercased, spaces → _, [a-z0-9_-] kept). OSRS-legal
-    names collide only if they differ by case/spacing — same account
-    in practice.
-  - writes are atomic: dump to <name>.json.tmp then os.replace(), so
-    a crash mid-save leaves the previous save intact, never a torn
-    file.
-
-JSON key coercion (the repository owns it — settled in player.py's
-contract notes): JSON stringifies int dict keys, so load() coerces
-varps back to {int: int}. The other maps are immune: stats/worn are
-row LISTS, obj_charges and saved_autocast keys are already strings.
-"""
-
 import json
 import os
 
 _SAFE_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
-def _sanitize(username):
+def account_key(username):
     """Username → filesystem-safe save key (lowercase, spaces → _)."""
     key = "".join(c if c in _SAFE_CHARS else "_"
                   for c in username.lower().replace(" ", "_"))
@@ -48,7 +20,7 @@ class CharacterRepository:
         self.save_dir = save_dir
 
     def _path(self, username):
-        return os.path.join(self.save_dir, _sanitize(username) + ".json")
+        return os.path.join(self.save_dir, account_key(username) + ".json")
 
     def exists(self, username):
         return os.path.exists(self._path(username))

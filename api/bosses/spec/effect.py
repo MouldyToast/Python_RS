@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from api.bosses.spec.selector import Selector
     from api.combat.combat_commons.types import IncomingHit
     from engine.game.npc_world import Npc
-    from game_server import PlayerSession
+    from net.player_session import PlayerSession
 
 
 class HitType(enum.Enum):

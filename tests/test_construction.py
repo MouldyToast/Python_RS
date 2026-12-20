@@ -24,7 +24,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState

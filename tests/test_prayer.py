@@ -24,7 +24,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_login_process import send_login_packets
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net.browser_server import _UI_PACKET_TYPES
 from net.browser_widget_actions import BrowserWidgetActions

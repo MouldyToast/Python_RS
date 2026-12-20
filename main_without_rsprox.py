@@ -273,9 +273,7 @@ async def start_offline_services(cache_dir: str, revision: int = CURRENT_REVISIO
     fallback_port = 43701
     if fallback_port != game_port:
         try:
-            fallback_server = await asyncio.start_server(
-                game_server._on_connect, "0.0.0.0", fallback_port,
-            )
+            await game_server.listen_fallback(fallback_port)
             logger.info(f"  Fallback listener on 0.0.0.0:{fallback_port} (catches old patched clients)")
         except OSError as e:
             logger.warning(f"  Could not bind fallback port {fallback_port}: {e}")
@@ -369,12 +367,8 @@ def run_offline(cache_dir: str, revision: int = CURRENT_REVISION):
     except KeyboardInterrupt:
         logger.info("Shutting down...")
     finally:
-        if game_server is not None:
-            svc = getattr(game_server, "account_saving_service", None)
-            if svc is not None:
-                for session in list(game_server._players.values()):
-                    if getattr(session, "fully_ready", False):
-                        svc.save(session)
+        if game_server:
+            loop.run_until_complete(game_server.stop())
         loop.close()
 
 # ---------------------------------------------------------------------------

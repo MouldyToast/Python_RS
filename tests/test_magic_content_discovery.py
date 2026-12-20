@@ -77,7 +77,7 @@ from engine.process.player_login_process import send_login_packets
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, script_codecs, social_codecs, zone_codecs
 from net.browser_server import relay_input
 from net.browser_widget_actions import BrowserWidgetActions

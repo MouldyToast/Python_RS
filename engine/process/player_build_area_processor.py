@@ -1,8 +1,7 @@
-"""Rebuild the player build area during post-tick protocol preparation."""
 from net.session_output import send as send_packet
 import logging
 
-from net.rebuild import rebuild_normal, rebuild_region
+from net.rebuild import rebuild_login, rebuild_normal, rebuild_region
 from api.instances.instance_region import in_instance_area, get_region_manager
 
 logger = logging.getLogger("rsprox.buildarea")
@@ -19,6 +18,19 @@ def root_position(session):
 class PlayerBuildAreaProcessor:
     def __init__(self, map_loader):
         self.map_loader = map_loader
+
+    async def initialize(self, session, x, z, level, registry):
+        packet = rebuild_login(player_index=session.player_index, coord_x=x,
+                               coord_z=z, level=level, world_area=0, registry=registry)
+        send_packet(session, *packet, "REBUILD_LOGIN")
+        await session.writer.drain()
+        session.rebuild_sent = True
+        session.spawn_x = session.cur_x = session.build_center_x = x
+        session.spawn_z = session.cur_z = session.build_center_z = z
+        session.cur_level = level
+        session._collision_ref = self.map_loader.collision
+        session._loc_types_ref = self.map_loader._ensure_loc_types()
+        self.map_loader.load_area(x, z, radius=80)
 
     def process(self, session):
         # --- World entity ride: root build area is frozen ---

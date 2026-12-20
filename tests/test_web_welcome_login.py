@@ -395,8 +395,13 @@ class WelcomeLoginTests(unittest.TestCase):
                     ((629, 2), 712), ((712, 3, 4), 259), ((629, 10), 399),
                 ):
                     await page.mouse.click(*await self.widget_point(page, *control))
-                    await page.wait_for_function("""group => window.testWidgetsOverlay().client.widgetManager
-                        .interfaceParents.get((629 << 16) | 43)?.group === group""", arg=group, timeout=10000)
+                    await page.wait_for_function("""group => {
+                        const manager = window.testWidgetsOverlay().client.widgetManager;
+                        if (manager.interfaceParents.get((629 << 16) | 43)?.group !== group) return false;
+                        if (group !== 712) return true;
+                        const rows = manager.getWidgetByUid((712 << 16) | 3)?.children;
+                        return [3, 4].every(slot => rows?.[slot] && (manager.getWidgetOpMask(rows[slot]) & 1));
+                    }""", arg=group, timeout=10000)
                     self.assertEqual(session.ui.get_overlay_target(group), 629 << 16 | 43)
         await page.mouse.click(*points[-1])
         await assert_selected(13)

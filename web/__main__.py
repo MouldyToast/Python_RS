@@ -42,15 +42,9 @@ async def run(cache, port, scene_dir, asset_workers=2):
             await browser.wait_closed()
     finally:
         try:
-            session_saver = server.game.account_saving_service
-            for session in list(server.game._players.values()):
-                if session.fully_ready:
-                    session_saver.save(session)
+            await server.stop()
         finally:
-            try:
-                await server.stop()
-            finally:
-                gc.set_threshold(*gc_thresholds)
+            gc.set_threshold(*gc_thresholds)
 
 
 def main():

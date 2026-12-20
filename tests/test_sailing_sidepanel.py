@@ -282,7 +282,7 @@ class SailingPanelPackets(BankPacketTestCase):
 
     def test_guest_save_after_logout_does_not_remount_combat(self):
         from unittest.mock import Mock
-        from game_server import PlayerSession
+        from net.player_session import PlayerSession
 
         guest = PlayerSession("Passenger", 1, None, None, None, self.player.writer,
                               packet_writer=self.player.packet_writer, player_info_state=Mock(), ui=self.player.ui)

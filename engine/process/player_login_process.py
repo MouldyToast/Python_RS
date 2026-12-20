@@ -1,3 +1,4 @@
+from api.account.character.character_repository import account_key
 from net.session_output import send as send_packet
 from net import interface_output
 from net import script_codecs as script_packets
@@ -10,6 +11,7 @@ from net.social_codecs import filters
 from net.protocol import encode_varp_reset
 from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
+from net.player_registry import PROTOCOL_CAPACITY
 from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
 from api.config.refs import varbits, varps as _v
@@ -255,56 +257,58 @@ def send_login_packets(session, bus=None, *, write=None):
     return bytes(packets)
 
 
-
 class PlayerLoginProcess:
-    """Owns player admission. Constructed with the collaborators
-    add_player touches; the two callables keep their original names so
-    the moved body is byte-identical (see module docstring)."""
-
     def __init__(self, players, player_registry, bus, combat_system,
-                 gameframe, varbit_store, zone_processor, logout_process,
-                 send_rebuild_login, read_client_packets,
-                 account_loader=None):
-        self._players = players           # live dict, owned by GameServer
+                 gameframe, varbit_store, build_area, logout_process,
+                 read_client_packets, account_loader=None):
+        self._players = players
         self.player_registry = player_registry
-        self.account_loader = account_loader  # AccountLoader | None
-                                              # (persistence arc, S-C)
+        self.account_loader = account_loader
         self.bus = bus
         self.combat_system = combat_system
         self.gameframe = gameframe
         self.varbit_store = varbit_store
-        self.zone_processor = zone_processor
+        self.build_area = build_area
         self.logout_process = logout_process
-        self._send_rebuild_login = send_rebuild_login
         self._read_client_packets = read_client_packets
         self._next_index = 1
         self._pending_logins = deque()
 
-    def allocate_player_index(self) -> int:
-        idx = self._next_index
-        self._next_index += 1
-        if self._next_index > 2047:
-            self._next_index = 1
-        return idx
+    def find_player(self, username):
+        key = account_key(username)
+        for player in reversed(self._players.values()):
+            if (player.logged_in or player.fully_ready) and account_key(player.username) == key:
+                return player
+        return None
 
-    async def add_player(self, session):  # session: game_server.PlayerSession
-        for existing in self._players.values():
-            if existing.username == session.username and existing.player_index != session.player_index:
-                self.logout_process.save_before_relogin(existing)
+    def allocate_player_index(self) -> int | None:
+        for _ in range(PROTOCOL_CAPACITY - 1):
+            index = self._next_index
+            self._next_index = index % (PROTOCOL_CAPACITY - 1) + 1
+            if index not in self._players and self.player_registry.get_info(index) is None:
+                return index
+        return None
+
+    async def add_player(self, session):
+        existing = self.find_player(session.username)
+        if existing is not None:
+            self.logout_process.save_before_relogin(existing)
 
         self._players[session.player_index] = session
+        try:
+            await self._prepare(session)
+        except (Exception, asyncio.CancelledError):
+            self.logout_process.queue_logout(session, reason="login_setup_failed")
+            raise
+        self._pending_logins.append(session)
+
+    async def _prepare(self, session):
         logger.info(
             f"Player '{session.username}' added at index {session.player_index} "
             f"(visible to tick loop, but gated: rebuild_sent={session.rebuild_sent} "
             f"fully_ready={session.fully_ready})"
         )
 
-        # Persistence (arc S-C fix): load BEFORE the rebuild — the
-        # rebuild embeds the player's absolute position in the GPI
-        # init block and sets cur/spawn/build_center, so a restored
-        # position must be known HERE. Entity segments still apply at
-        # hook 1 (after init_session builds the default containers);
-        # this early read only decides the map center + login coords.
         loaded_save = None
         if self.account_loader is not None:
             loaded_save = self.account_loader.load(session.username)
@@ -314,13 +318,8 @@ class PlayerLoginProcess:
             login_z = loaded_save.get("cur_z", 3218)
             login_level = loaded_save.get("cur_level", 0)
         else:
-            login_x, login_z, login_level = 3222, 3218, 0  # Lumbridge spawn
+            login_x, login_z, login_level = 3222, 3218, 0
 
-        # Instance-space coords (x >= 6400) must never survive into a
-        # login — handle_logout rewrites them to the exit tile, but a
-        # crash or async edge case can leak them into the save.  Redirect
-        # to spawn coords; also patch the dict so the entity applier
-        # (hook 1) doesn't re-apply the stale instance coords.
         from api.instances.instance_region import INSTANCE_AREA_MIN_X
         if login_x >= INSTANCE_AREA_MIN_X:
             logger.warning(
@@ -334,20 +333,9 @@ class PlayerLoginProcess:
                 loaded_save["cur_z"] = login_z
                 loaded_save["cur_level"] = login_level
 
-        # Send REBUILD_LOGIN — this tells the client to load a map
-        # region centered on the login position.
-        await self._send_rebuild_login(session, login_x, login_z,
-                                       level=login_level)
+        await self.build_area.initialize(session, login_x, login_z, login_level,
+                                         self.player_registry)
 
-        # Persistent loc state (opened doors, etc.) reaches this session
-        # via the zone processor's FIRST process() pass after
-        # fully_ready: empty tracking → full 7x7 reset + persistent
-        # replay. The direct send_persistent_zone_state call that used
-        # to sit here was redundant with that pass (documented since
-        # Phase 2/3) — dropped by micro-patch 1.
-
-        # Send IF_OPENTOP — opens the toplevel game interface
-        # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
         top_packet, if_payload = interface_output.open_top(interface_id)
         send_packet(session, top_packet, if_payload, "IF_OPENTOP")
@@ -357,7 +345,6 @@ class PlayerLoginProcess:
             f"(packet_count_so_far={session.packet_writer.packet_count})"
         )
 
-        # Attach gameframe to session for login packet builder
         session._gameframe = self.gameframe
         session.ui = InterfaceState(self.bus)
         session.ui.set_top_level(interface_id)
@@ -365,98 +352,44 @@ class PlayerLoginProcess:
         session.varps = PlayerVarps(self.varbit_store)
         session.npc_info_state = NpcInfoState()
 
-        # Combat/session state (stats, worn, hp) — MUST precede
-        # send_login_packets, whose stat loop reads session.stats.
         self.combat_system.init_session(session)
 
-        # Persistence hook 1 (arc S-C): load-or-create + entity
-        # segments. Sits AFTER init_session (the default containers
-        # exist to be overwritten — and the applier recomputes
-        # player_info_state.combat_level from restored stats) and
-        # BEFORE send_login_packets (its builders read stats/worn/
-        # coords/music_mode). Varps deliberately NOT applied here:
-        # send_login_packets opens with pv.reset() + the login varp
-        # template and would wipe them — see hook 2 below.
         if loaded_save is not None:
             self.account_loader.apply_entity(session, loaded_save)
 
-        # Send full login packet sequence (interfaces, stats, energy, ops)
         send_login_packets(session, bus=self.bus, write=session.writer.write)
         await session.writer.drain()
 
-        # Sync varp 173 (walk mode) at login — AFTER login packets
-        # (varp 173 must come after VARP_RESET or it gets cleared)
         sync_run_varp_login(session)
 
-        # Varp diff-save baseline (persistence arc): snapshot of the
-        # login template state — everything send_login_packets, the
-        # player_login plugins, and the run sync just laid down. The
-        # saver keeps only varps that DIFFER from this at logout, so
-        # template improvements always flow to every account (a stale
-        # full-map save would shadow them), while in-play changes
-        # (settings toggles, gameplay varps) persist per character.
-        # Taken BEFORE hook 2 so loaded values count as diffs and
-        # keep persisting across sessions.
         session._login_varp_baseline = dict(session.varps.varps)
 
-        # Persistence hook 2 (arc S-C): loaded varps go AFTER the
-        # login sequence — send_login_packets wiped the map with
-        # pv.reset() and laid down the login template; loaded values
-        # now overwrite it in the live PlayerVarps, and set_varp
-        # change-detection dirties only the player's diffs, flushed
-        # here as a normal varp batch. Run mode first: the sync above
-        # force-reset running=False + sent 173=0, and varp 173 never
-        # enters the pv map (raw-packet sync path), so restore rides
-        # the saved core field + _sync_run_varp — which also lets
-        # set_move_speed below pick the restored speed.
         if loaded_save is not None:
-            session.running = bool(loaded_save.get("running", False))
-            _sync_run_varp(session)
-            self.account_loader.apply_varps(session, loaded_save)
-            for prot, payload, desc in session.varps.flush_changed():
-                send_packet(session, prot, payload, desc)
-            await session.writer.drain()
+            await self._restore_settings(session, loaded_save)
 
-            # Re-send CS2_876 now that the saved varps are live.
-            # The first send (inside send_login_packets) ran against
-            # the login template — script4618 synced gameoptions
-            # (roofs, audio, draw distance, timestamps) from default
-            # varbits.  This second send re-syncs them from the
-            # restored values.  All script876 calls are idempotent.
-            send_packet(session,
-                *script_packets.run_client_script(
-                    876, 0, 0, session.username or "", "REGULAR"),
-                "CS2_876_SETTINGS_RESYNC")
-            await session.writer.drain()
-
-            # Restored-equipment presentation (arc S-C fix): the login
-            # sequence never sends inv 93/94 or rebuilds appearance —
-            # restored worn was server-side only. Run the SAME
-            # side-effect bundle every equip runs: both invs,
-            # appearance from session.worn, combat tab, restored
-            # saved_autocast applied to the worn weapon, varp flush.
-            from api.inv_plugin.combat_equipment_ops import (
-                after_equipment_change)
-            after_equipment_change(self.combat_system.equip_ctx, session)
-            await session.writer.drain()
-
-        # Tell PLAYER_INFO to include MOVE_SPEED in the first tick's
-        # extended info block.  This goes out alongside APPEARANCE on
-        # the very first encode_tick(), so the client knows from the
-        # start what interpolation speed to use.
         session.player_info_state.set_move_speed(2 if session.running else 1)
+        await self._send_initial_tick(session)
 
-        # Send initial tick immediately — the client expects the first
-        # tick data as part of the login sequence, not after a 600ms delay.
-        # In a real server, REBUILD_LOGIN + IF_OPENTOP + first tick are
-        # all sent in the same server cycle.
-        # Root-relative presence (sailing login-aboard restore): a
-        # player_login handler may have set the ride flag and
-        # telejumped into the entity instance — cur_* are then
-        # entity-world coords, and the root section must anchor at the
-        # boat root instead (same override player_post_tick_process
-        # applies every tick; capture: login Tick 0 root SAW level 0,
-        # origin at the boat root).
+    async def _restore_settings(self, session, loaded_save):
+        session.running = bool(loaded_save.get("running", False))
+        _sync_run_varp(session)
+        self.account_loader.apply_varps(session, loaded_save)
+        for prot, payload, desc in session.varps.flush_changed():
+            send_packet(session, prot, payload, desc)
+        await session.writer.drain()
+
+        send_packet(session,
+            *script_packets.run_client_script(
+                876, 0, 0, session.username or "", "REGULAR"),
+            "CS2_876_SETTINGS_RESYNC")
+        await session.writer.drain()
+
+        from api.inv_plugin.combat_equipment_ops import (
+            after_equipment_change)
+        after_equipment_change(self.combat_system.equip_ctx, session)
+        await session.writer.drain()
+
+    async def _send_initial_tick(self, session):
         root_x, root_z, root_level = root_position(session)
         pending = []
         tick_data = build_tick_packets(
@@ -472,18 +405,6 @@ class PlayerLoginProcess:
         session.writer.write(tick_data)
         for commit in pending:
             commit()
-        # One-shot GPI state (teleport/appearance/move-speed) was just
-        # encoded into the INITIAL_TICK — clear it NOW, mirroring the
-        # cycle's clean_up_pending_updates. The INITIAL_TICK runs
-        # OUTSIDE the game cycle (fully_ready is still False), so
-        # nothing else clears it before the first loop tick re-encodes
-        # the SAME pending blocks (wire log: tick #20 PLAYER_INFO
-        # byte-identical to the INITIAL_TICK's). Harmless for normal
-        # logins (duplicate appearance) but fatal for login-aboard:
-        # the far-teleport delta (dx=3385, dz=-3157, dlevel=1) applied
-        # twice puts the client's local player at (9820,13263,2) —
-        # thousands of tiles off-scene, wrong level → client-side
-        # index corruption → GAMERECONNECT 2-3 ticks after login.
         session.player_info_state.clear_pending()
         await session.writer.drain()
         session.ticks_sent += 1
@@ -493,12 +414,9 @@ class PlayerLoginProcess:
             f"(packet_count_so_far={session.packet_writer.packet_count})"
         )
 
-        self._pending_logins.append(session)
-
     def process(self):
         """Publish prepared sessions after logout, before post-tick output."""
         admitted = []
-        # OpenRune AccountRegistry handles up to 100 admissions per cycle.
         for _ in range(min(len(self._pending_logins), 100)):
             session = self._pending_logins.popleft()
             if not session.logged_in:
@@ -514,6 +432,7 @@ class PlayerLoginProcess:
                 self.bus.publish_unbound("session_engine_login",
                                          session=session, players=self._players)
             except Exception:
+                session.fully_ready = False
                 logger.exception("Engine login failed for %s", session.username)
                 self.logout_process.queue_logout(session, reason="engine_login_error")
 

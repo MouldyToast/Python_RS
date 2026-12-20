@@ -64,7 +64,7 @@ from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
 from net.browser_server import _UI_PACKET_TYPES, browser_player_position, relay_input, visible_ground_items
 from net.browser_widget_actions import BrowserWidgetActions
@@ -816,7 +816,7 @@ class FoodTests(unittest.TestCase):
                 player.combat.poison_next_tick = 130
                 process_poison(player, player.combat, 130)
                 self.assertEqual(player.hp, 0)
-                self.assertEqual(player.player.to_save_dict()["varps"].get(102, 0), 0)
+                self.assertEqual(player.to_save_dict()["varps"].get(102, 0), 0)
                 self.assertEqual(player.combat.poison_next_tick, 0)
 
     def test_json_reload_rearms_active_poison_without_restoring_immunity(self):
@@ -1174,7 +1174,7 @@ class FoodTests(unittest.TestCase):
     def test_energy_command_and_drink_share_state_and_suppress_full_restores(self):
         self.player.incoming_packets.append((ClientProt.CLIENT_CHEAT[0], b"energy 96\0\0"))
         self.inputs.process(self.player)
-        self.assertEqual(self.player.player.run_energy, 96)
+        self.assertEqual(self.player.run_energy, 96)
         self.assertEqual(self.player.packet_writer.send_raw.call_args_list[0].args,
                          player_codecs.run_energy(9600))
         self.inv[3] = (3012, 1)
@@ -1185,7 +1185,7 @@ class FoodTests(unittest.TestCase):
         packets = self.click((3, 3014))
         self.assertEqual(self.inv[3], (229, 1))
         self.assertNotIn(player_codecs.run_energy(10000), packets)
-        self.assertNotIn("run_energy", self.player.player.to_save_dict())
+        self.assertNotIn("run_energy", self.player.to_save_dict())
 
     def test_agility_cape_and_pool_keep_their_own_effects_at_full_energy(self):
         self.inv[2] = (9771, 1)

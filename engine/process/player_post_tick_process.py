@@ -118,7 +118,7 @@ class PlayerPostTickProcess:
                 logger.exception("Tick output failed for %s", session.username)
                 self.logout_process.queue_logout(session, reason="tick_output_error")
 
-    async def _encode_player(self, session, tick: int, npc_updates):  # session: game_server.PlayerSession
+    async def _encode_player(self, session, tick: int, npc_updates):
         """Phase 2: encode and send packets (reads shared world state).
 
         Runs for ALL players after all game logic is done, so every

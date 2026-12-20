@@ -3,64 +3,48 @@ from dataclasses import dataclass, field
 from api.config.refs import NON_PERSISTENT_VARPS
 
 
-@dataclass
+@dataclass(eq=False, kw_only=True)
 class Player:
-    username: str = ""            # account identity; also the save-file key
-    player_index: int = -1        # slot; rsmod Player.slotId (-1 = unallocated;
-                                  # assigned by allocate_player_index at login)
+    username: str = ""
+    player_index: int = -1
     spawn_x: int = 3222
     spawn_z: int = 3218
     spawn_level: int = 0
-    cur_level: int = 0        # current floor plane (updated on telejump)
-    cur_x: int = 3222         # current position (updated on walk)
+    cur_level: int = 0
+    cur_x: int = 3222
     cur_z: int = 3218
-    prev_x: int = -1          # previousCoords (OpenRune PathingEntity) —
-    prev_z: int = -1          # snapshot of cur_x/cur_z taken at the start
-                              # of each tick BEFORE game logic moves the
-                              # player. -1 until the first tick runs.
-    target_x: int = -1        # click destination (-1 = none)
+    prev_x: int = -1
+    prev_z: int = -1
+    target_x: int = -1
     target_z: int = -1
     running: bool = False
     run_energy: float = 100.0
-    ctrl_run: object = None   # one-shot ctrl-click override (True/False/None)
-    build_center_x: int = 3222  # last REBUILD center (rsmod Player.buildArea)
+    ctrl_run: object = None
+    build_center_x: int = 3222
     build_center_z: int = 3218
-    # Zone visibility tracking (PlayerZoneUpdateProcessor, Phase 2).
-    # Cleared on any mid-session rebuild.
     visible_zone_keys: set = field(default_factory=set)
-    last_processed_zone: object = None  # (zx, zz, level) or None
-    varps: object = None        # PlayerVarps — set in add_player
-    music_mode: int = 2          # 0=Area, 1=Shuffle, 2=Single
-    music_track: object = None   # current MusicTrack or None
-    music_ticks: int = 0         # ticks since current track started
-    music_region: int = -1       # current region ID for area music
-    # Every inventory this player owns, keyed by inv id.
-    # [rsmod Player.invMap]  worn and debug_inv below are cached
-    # references into this map, not separate storage
-    # [rsmod Player.inv / Player.worn + InvMapInit.cacheCommons].
-    invs: dict = field(default_factory=dict)   # {inv_id: Inv}
-    # Combat (combat.py) — all set by CombatSystem.init_session()
-    worn: object = None          # inv 94 Inv — cached ref into invs
-    stats: object = None         # {stat_id: [level, centi_xp]}
-    hp: int = 10                 # current hitpoints (≠ the stat level)
-    max_hp: int = 10             # base hitpoints level (kept as a field —
-                                 # manifest max_hp note, decided P6)
-    combat: object = None        # combat.CombatState
-    _autocast_defensive: object = None  # varbit-backed autocast mode (combat_tab)
-    _path: object = None             # movement route (BFS output)
-    _route: object = None            # deque of waypoints (movement.py)
-    alchemy_pending: object = None   # alchemy.py cast-in-progress
+    last_processed_zone: object = None
+    varps: object = None
+    music_mode: int = 2
+    music_track: object = None
+    music_ticks: int = 0
+    music_region: int = -1
+    invs: dict = field(default_factory=dict)
+    worn: object = None
+    stats: object = None
+    hp: int = 10
+    max_hp: int = 10
+    combat: object = None
+    _autocast_defensive: object = None
+    _path: object = None
+    _route: object = None
+    alchemy_pending: object = None
     pending_input: object = None
     regen_clock: int | None = None
-    interaction: object = None       # InteractionState or None — unified
-                                     # interaction intent (engine/interact/
-                                     # interaction_processor.py); per-tick
-                                     # runtime, never saved
-    obj_charges: object = None       # {varobj name: charges} — persists
-    debug_inv: object = None         # inv 93 backpack: [(obj_id, count)|None]*28
-                                     # (lazily created by inv._get_inv; name is
-                                     # legacy — persistence arc contract change)
-    saved_autocast: object = None    # {StaffVarBits.key: (autocast_id, defensive)}
+    interaction: object = None
+    obj_charges: object = None
+    debug_inv: object = None
+    saved_autocast: object = None
 
     def to_save_dict(self):
         from engine.game.item import save_item
@@ -72,9 +56,6 @@ class Player:
                  "fine_xp": centi}
                 for sid, (lvl, centi) in sorted(self.stats.items())
             ]
-        # [rsmod CharacterInventoryPipeline:90] — every container in the
-        # map whose scope is "perm". Sorted by inv id so save files diff
-        # cleanly. A new container needs no change here.
         inv_rows = None
         if self.invs:
             inv_rows = [

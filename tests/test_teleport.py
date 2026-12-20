@@ -41,7 +41,7 @@ from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders, effect_codecs, player_codecs, social_codecs
 from net import zone_codecs as zones
 from net.packet_framing import JagBuf
@@ -551,7 +551,7 @@ class TeleportTests(unittest.TestCase):
                 select(7, 6)
                 self.assertEqual(player.varps.get_varbit(varbits.spellbook), 1)
                 restored = self.player()
-                CharacterApplier().apply_varps(restored, player.player.to_save_dict())
+                CharacterApplier().apply_varps(restored, player.to_save_dict())
                 self.assertEqual(restored.varps.get_varbit(varbits.spellbook), 1)
                 player.run_energy = 12
                 select(8, 4)

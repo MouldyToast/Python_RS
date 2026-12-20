@@ -46,7 +46,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         stages = []
         server = SimpleNamespace(
             port=43594, rsa_key=object(), stop=AsyncMock(),
-            game=SimpleNamespace(_players={}, account_saving_service=Mock()),
+            game=Mock(),
         )
 
         def prepare(cache):

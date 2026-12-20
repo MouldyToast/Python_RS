@@ -1,33 +1,19 @@
-"""
-cache-oldschool-live-en-b243-2026-11-25-15-23-27-openrs2#2777
-"""
-from net.session_output import send as send_packet
 import asyncio
-import struct
-import random
-import time
 import os
 import socket
 import logging
-import random
 from pathlib import Path
 from typing import Optional
-from dataclasses import dataclass, field
 
-from net.crypto import (
-    load_or_generate_rsa_key, rsa_decrypt_raw,
-    IsaacRandom, StreamCipherPair,
-    xtea_decrypt, get_modulus_hex,
-)
-from net.protocol import game_streams
-from net.rebuild import rebuild_login
+from net.crypto import load_or_generate_rsa_key, get_modulus_hex
+from net.game_login import handle_game_login
+from net.js5 import handle_js5
 from net.player_info import PlayerInfoState
-from api.cache.cache_store import CacheStore, container_size
+from api.cache.cache_store import CacheStore
 from engine.map.map_loader import GameMapLoader
-from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
 from engine.game_cycle import GameCycle
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
-from engine.process.player_login_process import PlayerLoginProcess, send_login_packets
+from engine.process.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_input_process import PlayerInputProcess, send_message_game
 from engine.process.player_main_process import PlayerMainProcess
@@ -36,460 +22,24 @@ from engine.process.player_post_tick_process import PlayerPostTickProcess
 from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
-from api.player.player import Player
+from net import player_session
 from engine.game.npc_world import NpcWorld
 from engine.game.npc_type_decoder import decode_all_npcs
 from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
-from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus, PluginScan
 from api.parsers.sym_resolve import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs, load_music_regions
-from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
 from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
-from engine.game.varbits import VarbitStore, PlayerVarps, _to_i32
+from engine.game.varbits import VarbitStore
 from api.parsers.component_names import ComponentNames
 from api.config import refs
 
 logger = logging.getLogger("rsprox.gameserver")
 
-# JS5 gets its own child logger so cache traffic can be turned up without
-# the per-tick packet noise the parent emits at INFO. A child's own level
-# is what gates its records; ancestors only contribute handlers, and
-# basicConfig puts an unfiltered one on root. So setting this to DEBUG in
-# setup_logging() shows JS5 detail while rsprox.gameserver stays at INFO.
-js5_logger = logging.getLogger("rsprox.gameserver.js5")
-
-
-# ---------------------------------------------------------------------------
-# Login packet sequence + STAT_*/NUM_STATS/MUSICMULTI_VARPS moved to
-# engine/process/player_login_process.py (rsmod LoginScript.kt).
-# send_login_packets is re-imported above for any legacy references;
-# content code takes STAT_* from api.stats.stats as before.
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# JS5 response encoding
-# ---------------------------------------------------------------------------
-
-def encode_js5_response(archive: int, group: int, data: bytes, revision: int = CURRENT_REVISION) -> bytes:
-    """Frame a JS5 container with block separators and a three-byte group ID."""
-    require_current_revision(revision)
-    if len(data) < 5:
-        return b""
-
-    # Disk groups can carry a version trailer beyond the declared container.
-    # The client reads only the container and treats any extra bytes as the next frame.
-    data = memoryview(data)[:container_size(data)]
-    prefix = bytes((archive,)) + group.to_bytes(3, "big")
-    first_block_size = 512 - len(prefix)
-    response = bytearray(prefix)
-    response.extend(data[:first_block_size])
-    for offset in range(first_block_size, len(data), 511):
-        response.append(0xFF)
-        response.extend(data[offset:offset + 511])
-    return bytes(response)
-
-
-# ---------------------------------------------------------------------------
-# JS5 connection handler
-# ---------------------------------------------------------------------------
-
-async def handle_js5(
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    cache: CacheStore,
-    revision: int,
-):
-    """Handle a JS5 cache connection."""
-    require_current_revision(revision)
-    # Client already sent opcode 15
-    # Init packet: [15][revision:i4][key0:i4][key1:i4][key2:i4][key3:i4]
-    # We already consumed opcode 15 in _on_connect, now read the rest
-    rev_data = await reader.readexactly(4)
-    client_rev = struct.unpack(">i", rev_data)[0]
-    js5_logger.debug(f"JS5 connection: client revision {client_rev}, server revision {revision}")
-
-    if client_rev != revision:
-        # Send OUT_OF_DATE response
-        writer.write(bytes([6]))
-        await writer.drain()
-        writer.close()
-        return
-
-    # Read four int32 initialization fields (16 bytes) in the revision-243 JS5 handshake.
-    # Response XOR is negotiated separately by the JS5 control packet.
-    key_data = await reader.readexactly(16)
-    js5_keys = struct.unpack(">iiii", key_data)
-    js5_logger.debug(f"JS5: encryption keys = {js5_keys}")
-
-    # Send success
-    writer.write(bytes([0]))
-    await writer.drain()
-
-    xor_key = 0
-    request_count = 0
-    try:
-        while True:
-            priority = (await reader.readexactly(1))[0]
-            if priority in (6, 7):
-                # Session controls still have a three-byte body.
-                await reader.readexactly(3)
-                continue
-
-            body = await reader.readexactly(4)
-            if priority >= 2:
-                if priority == 4:
-                    xor_key = body[0]
-                js5_logger.debug(f"JS5: control message type={priority}")
-                continue
-
-            archive = body[0]
-            group = int.from_bytes(body[1:], "big")
-
-            # Master index (255, 255) is built, not read from cache
-            if archive == 255 and group == 255:
-                data = cache.build_master_index()
-                js5_logger.info(f"JS5: serving master index ({len(data)}B)")
-            else:
-                data = cache.read_group(archive, group)
-            if data is None:
-                js5_logger.warning(f"JS5: archive={archive} group={group} NOT FOUND — client may hang!")
-                continue
-
-            response = encode_js5_response(archive, group, data, revision)
-            if xor_key:
-                response = bytes(byte ^ xor_key for byte in response)
-            writer.write(response)
-            await writer.drain()
-            request_count += 1
-            js5_logger.debug(f"JS5: served archive={archive} group={group} ({len(response)}B) [#{request_count}]")
-
-    except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError, ConnectionAbortedError, OSError) as e:
-        js5_logger.debug(f"JS5: connection closed — served {request_count} requests ({type(e).__name__})")
-    except Exception as e:
-        js5_logger.error(f"JS5: ERROR after {request_count} requests: {e}")
-        import traceback
-        traceback.print_exc()
-    finally:
-        try:
-            if not writer.is_closing():
-                writer.close()
-                await writer.wait_closed()
-        except Exception:
-            pass
-
-
-# ---------------------------------------------------------------------------
-# Login handler — accept logins directly (no forwarding)
-# ---------------------------------------------------------------------------
-
-@dataclass
-class PlayerSession:
-    username: str
-    player_index: int
-    encode_cipher: IsaacRandom
-    decode_cipher: IsaacRandom
-    reader: asyncio.StreamReader
-    writer: asyncio.StreamWriter
-    logged_in: bool = True
-    last_tick: float = 0.0
-    packet_writer: object = None
-    packet_reader: object = None
-    player_info_state: object = None
-    rebuild_sent: bool = False
-    fully_ready: bool = False   # Set by the cycle after initial login packets drain.
-    ticks_sent: int = 0
-    ui: object = None           # InterfaceState — set in add_player
-    npc_info_state: object = None  # NpcInfoState — set in add_player
-
-    ENTITY_ATTRS = frozenset((
-        # persistent
-        "username", "spawn_x", "spawn_z", "spawn_level",
-        "cur_x", "cur_z", "cur_level", "running", "varps", "music_mode",
-        "worn", "stats", "hp", "max_hp", "debug_inv", "invs",
-        "_autocast_defensive", "obj_charges", "saved_autocast",
-        # transient
-        "player_index", "prev_x", "prev_z", "target_x", "target_z", "run_energy",
-        "ctrl_run", "build_center_x", "build_center_z",
-        "visible_zone_keys", "last_processed_zone",
-        "music_track", "music_ticks", "music_region", "combat",
-        "_path", "_route", "alchemy_pending", "pending_input",
-        "regen_clock", "interaction",
-    ))
-
-    def _ensure_player(self):
-        p = self.__dict__.get("player")
-        if p is None:
-            p = Player()
-            object.__setattr__(self, "player", p)
-        return p
-
-    def __setattr__(self, name, value):
-        if name in self.ENTITY_ATTRS:
-            setattr(self._ensure_player(), name, value)
-        else:
-            object.__setattr__(self, name, value)
-
-    def __getattr__(self, name):
-        # Only reached when normal lookup fails: entity attrs never land
-        # in the instance __dict__, so all their reads arrive here.
-        if name == "player":
-            return self._ensure_player()
-        if name in self.ENTITY_ATTRS:
-            return getattr(self._ensure_player(), name)
-        raise AttributeError(
-            f"{type(self).__name__} object has no attribute {name!r}")
-
-    def __hash__(self):
-        return id(self)
-
-    def __eq__(self, other):
-        return self is other
-
-
-async def handle_game_login(
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    rsa_key,
-    revision: int,
-    game_server: "GameServer",
-):
-    """
-    Handle a game connection: accept login, create player session.
-    """
-    require_current_revision(revision)
-    # Client already sent opcode 14
-    # Step 1: Send success (0) for the init
-    writer.write(bytes([0]))
-    await writer.drain()
-
-    # Step 2: Send session ID (random i64)
-    session_id = random.getrandbits(63)
-    writer.write(struct.pack(">q", session_id))
-    await writer.drain()
-
-    # Step 3: Read login packet from client
-    # [opcode:u1][size:u2][payload...]
-    login_header = await reader.readexactly(3)
-    login_opcode = login_header[0]
-    login_size = struct.unpack(">H", login_header[1:3])[0]
-
-    if login_opcode not in (16, 18):  # GAMELOGIN or GAMERECONNECT
-        logger.warning(f"Expected login opcode 16/18, got {login_opcode}")
-        writer.close()
-        return
-
-    login_type = "GAMELOGIN" if login_opcode == 16 else "GAMERECONNECT"
-    logger.info(f"Login type: {login_type} (opcode={login_opcode})")
-
-    # Reject GAMERECONNECT — we don't maintain session state.
-    # The client expects RECONNECT_OK (status 15, VAR_SHORT) for opcode 18,
-    # which requires the previous session's player info block.
-    # BAD_SESSION_ID (10) forces the client back to the login screen;
-    # the next login will be a clean GAMELOGIN (opcode 16).
-    if login_opcode == 18:
-        logger.info("Rejecting GAMERECONNECT with BAD_SESSION_ID(10)")
-        await reader.readexactly(login_size)  # consume the payload
-        writer.write(bytes([10]))
-        await writer.drain()
-        writer.close()
-        return
-
-    login_payload = await reader.readexactly(login_size)
-
-    # Step 4: Decrypt the login packet
-    pos = 0
-    client_revision = struct.unpack_from(">i", login_payload, pos)[0]; pos += 4
-    if client_revision != revision:
-        logger.info("Rejected game login for client revision %s", client_revision)
-        writer.write(bytes([6]))  # OUT_OF_DATE
-        await writer.drain()
-        writer.close()
-        return
-    sub_revision = struct.unpack_from(">i", login_payload, pos)[0]; pos += 4
-    pos += 4  # extra field
-    client_type = login_payload[pos]; pos += 1
-    platform_type = login_payload[pos]; pos += 1
-    pos += 1  # pad
-
-    # RSA block
-    rsa_size = struct.unpack_from(">H", login_payload, pos)[0]; pos += 2
-    rsa_ciphertext = login_payload[pos:pos + rsa_size]; pos += rsa_size
-
-    # XTEA block (rest of payload)
-    xtea_ciphertext = login_payload[pos:]
-
-    # Decrypt RSA
-    rsa_plaintext = rsa_decrypt_raw(rsa_ciphertext, rsa_key)
-
-    rsa_idx = 0
-    magic = rsa_plaintext[rsa_idx]; rsa_idx += 1
-    if magic != 1:
-        logger.error(f"RSA magic byte: {magic} (expected 1)")
-        writer.close()
-        return
-
-    # Extract XTEA seeds — mask to unsigned 32-bit immediately.
-    # struct.unpack(">i") returns signed Python ints; negative values
-    # break ISAAC (Python arbitrary-precision ints don't wrap like
-    # Java's 32-bit ints). All downstream consumers need unsigned.
-    encode_seed = []
-    for _ in range(4):
-        val = struct.unpack_from(">i", rsa_plaintext, rsa_idx)[0]
-        rsa_idx += 4
-        encode_seed.append(val & 0xFFFFFFFF)
-
-    decode_seed = [(s + 50) & 0xFFFFFFFF for s in encode_seed]
-    xtea_key = list(encode_seed)  # already unsigned after masking above
-
-    # Decrypt XTEA block to get username
-    xtea_plaintext = xtea_decrypt(xtea_ciphertext, xtea_key)
-    username_end = xtea_plaintext.index(0)
-    username = xtea_plaintext[:username_end].decode("latin-1")
-
-    logger.info(f"Login accepted: '{username}' rev={client_revision}.{sub_revision}")
-
-    # Reject duplicate login — response code 5 (DUPLICATE) shows
-    # "Your account is already logged in." on the client.
-    for existing in game_server._players.values():
-        if existing.username == username and existing.logged_in:
-            logger.info(f"Rejected duplicate login: '{username}'")
-            writer.write(bytes([5]))
-            await writer.drain()
-            writer.close()
-            return
-
-    # --- Password authentication -------------------------------------
-    # rsprot osrs-239 LoginBlockDecoder: after magic(1) + 4 XTEA seeds
-    # the RSA plaintext continues with sessionId(g8), the OTP block
-    # (g1 type + 4 bytes), the auth type (g1), then the password (gjstr,
-    # null-terminated). rsa_idx is at 17 (past magic + seeds); advance
-    # over the fixed fields and read the null-terminated password.
-    password = ""
-    try:
-        pw_idx = rsa_idx + 8 + 5          # skip sessionId(8) + OTP(1+4)
-        auth_type = rsa_plaintext[pw_idx]; pw_idx += 1
-        if auth_type == 0:                # 0 = PASSWORD_AUTHENTICATION
-            pw_end = rsa_plaintext.index(0, pw_idx)
-            password = rsa_plaintext[pw_idx:pw_end].decode("latin-1")
-    except (IndexError, ValueError):
-        password = ""
-
-    from api.account.character.password_hashing import (
-        hash_password, verify_password)
-    loop = asyncio.get_running_loop()
-    stored_hash = game_server.character_repository.load_password_hash(username)
-    if stored_hash:
-        # Existing account: verify. Hashing is CPU-bound (~hundreds of ms)
-        # and would stall the single event loop / tick, so run it off-loop.
-        ok = await loop.run_in_executor(None, verify_password,
-                                        stored_hash, password)
-        if not ok:
-            logger.info(f"Rejected login (bad password): '{username}'")
-            writer.write(bytes([3]))      # 3 = INVALID_USERNAME_OR_PASSWORD
-            await writer.drain()
-            writer.close()
-            return
-        password_hash_to_store = stored_hash
-    else:
-        # First login for this name (or a save predating password auth):
-        # register — this password becomes the account's password.
-        if not password:
-            logger.info(f"Rejected login (empty password, new account): "
-                        f"'{username}'")
-            writer.write(bytes([3]))
-            await writer.drain()
-            writer.close()
-            return
-        password_hash_to_store = await loop.run_in_executor(
-            None, hash_password, password)
-        logger.info(f"Registered password for new account '{username}'")
-
-    # Step 5: Send LOGIN_OK response
-    # Response code 2 = success
-    player_index = game_server.allocate_player_index()
-
-    # Build login data block first, then prepend its length
-    login_data = bytearray()
-    login_data.append(0)                                    # authenticator flag (0 = none)
-    login_data.extend(struct.pack(">i", 0))                 # encrypted auth code
-    # staff mod level. rsmod constants.mod_clientcode_jmod = 2 — the
-    # client unlocks its J-Mod features at this value, which is what
-    # makes the world map's ctrl+shift+click send the TELEPORT packet
-    # (opcode 50) that content/interfaces/worldmap.py handles. Also enables
-    # ctrl+shift+scroll plane change and ctrl+shift+minimap-click.
-    # Set back to 0 to disable all of them at the source.
-    # 0 = normal, 1 = player mod (silver crown), 2 = jmod (gold crown).
-    login_data.append(2)                                    # staff mod level (2 = jmod)
-    login_data.append(0)                                    # player mod (false)
-    login_data.extend(struct.pack(">H", player_index))      # local player index
-    login_data.append(1)                                    # members (true) 0 = false, 1 = true
-    login_data.extend(struct.pack(">q", hash(username) & 0x7FFFFFFFFFFFFFFF))       # account hash
-    login_data.extend(struct.pack(">q", abs(hash(username + "uid")) & 0x7FFFFFFFFFFFFFFF))   # user ID
-    login_data.extend(struct.pack(">q", abs(hash(username + "hash")) & 0x7FFFFFFFFFFFFFFF))  # user hash
-
-    response = bytearray()
-    response.append(2)                  # LOGIN_OK
-    response.append(37)                 # hardcoded 37 — a vestigial constant the
-                                         # client does NOT use to bound how many
-                                         # payload bytes to read (confirmed via
-                                         # RSProt's OkLoginResponseEncoder.kt +
-                                         # its GameLoginResponseHandler.kt comment).
-                                         # The real LoginResponse.Ok payload is
-                                         # exactly 34 bytes — no padding follows it.
-    response.extend(login_data)         # 34 bytes of actual data — this is the
-                                         # entire packet; do not pad to 37.
-
-    writer.write(bytes(response))
-    await writer.drain()
-    logger.info(f"Sent LOGIN_OK: player_index={player_index} data_len={len(login_data)}")
-    logger.info(f"  LOGIN_OK hex ({len(response)}B): {bytes(response).hex()}")
-
-    # Step 6: Build ISAAC cipher pair
-    # The seed names are from the CLIENT's perspective:
-    #   encode_seed = what the client uses to encode (client→server)
-    #   decode_seed = encode_seed + 50 = what the client uses to decode (server→client)
-    # The SERVER must mirror:
-    #   Server encoder (server→client) = decode_seed (seeds+50) → matches client decoder
-    #   Server decoder (client→server) = encode_seed (raw seeds) → matches client encoder
-    encode_cipher = IsaacRandom(list(decode_seed), label=f"{username}:encode")    # seeds+50 for server→client
-    decode_cipher = IsaacRandom(list(encode_seed), label=f"{username}:decode")    # raw seeds for client→server
-    logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
-
-    # Create protocol handlers with the ISAAC ciphers
-    pkt_reader, pkt_writer = game_streams(decode_cipher, encode_cipher)
-    pi_state = PlayerInfoState(player_index, username=username,
-                                 registry=game_server.player_registry)
-
-    # Create player session
-    session = PlayerSession(
-        username=username,
-        player_index=player_index,
-        encode_cipher=encode_cipher,
-        decode_cipher=decode_cipher,
-        reader=reader,
-        writer=writer,
-        packet_writer=pkt_writer,
-        packet_reader=pkt_reader,
-        player_info_state=pi_state,
-    )
-
-    # Persist the verified/registered password hash for this account.
-    # Stored on the session (net role), read back by AccountSavingService
-    # at save time — kept out of Player.to_save_dict() (game state).
-    session.password_hash = password_hash_to_store
-
-    # Hand off to the game server
-    await game_server.add_player(session)
-
-
-# ---------------------------------------------------------------------------
-# Game server — manages connected players and runs the game tick
-# ---------------------------------------------------------------------------
 
 class GameServer:
     """
@@ -512,14 +62,13 @@ class GameServer:
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
-        self._players: dict[int, PlayerSession] = {}
+        self._players: dict[int, player_session.PlayerSession] = {}
         # World-visible FX (projectiles/spotanims): output.py filters
         # broadcast recipients from the live session dict. Module
         # global set once at boot — same pattern as
         # PlayerInfoState.huffman.
         from api.player_output import output as _fx_out
         _fx_out._SESSIONS = self._players
-        # _next_index moved to PlayerLoginProcess (Phase 3)
         # Multi-player: shared registry for PLAYER_INFO encoding
         from net.player_registry import PlayerRegistry
         self.player_registry = PlayerRegistry()
@@ -738,9 +287,8 @@ class GameServer:
             packet_registry=self.packet_registry,
             game=self,
         )
-        # Persistence (arc S-C): loader over the S-B repository —
-        # add_player's two hooks restore the entity + varps.
         from api.account.loader.account_loader import AccountLoader
+        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
         self.login_process = PlayerLoginProcess(
             players=self._players,
             player_registry=self.player_registry,
@@ -748,9 +296,8 @@ class GameServer:
             combat_system=self.combat_system,
             gameframe=self.gameframe,
             varbit_store=self.varbit_store,
-            zone_processor=self.zone_processor,
+            build_area=self.build_area_processor,
             logout_process=self.logout_process,
-            send_rebuild_login=self._send_rebuild_login,
             read_client_packets=self.input_process._read_client_packets,
             account_loader=AccountLoader(
                 self.character_repository,
@@ -918,7 +465,6 @@ class GameServer:
         refs.verify(self.dumps_loader)
 
         # Per-player tick processors (Phase 4)
-        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
         self.main_process = PlayerMainProcess(
             bus=self.bus,
             combat_system=self.combat_system,
@@ -932,60 +478,6 @@ class GameServer:
             build_area=self.build_area_processor,
             bus=self.bus,
         )
-
-    def allocate_player_index(self) -> int:
-        return self.login_process.allocate_player_index()
-
-    async def add_player(self, session: PlayerSession):
-        """Delegates to PlayerLoginProcess (Phase 3)."""
-        try:
-            await self.login_process.add_player(session)
-        except (Exception, asyncio.CancelledError):
-            self.logout_process.queue_logout(session, reason="login_setup_failed")
-            raise
-
-    async def _send_rebuild_login(self, session: PlayerSession, x: int, y: int,
-                                  level: int = 0):
-        """
-        Send REBUILD_LOGIN via REBUILD_NORMAL_V3.
-        Contains GPI init block + world area + zone coords. `level`
-        defaults to 0 so existing call sites are unchanged (shim rule);
-        the persistence path passes the restored plane.
-        """
-        prot, payload = rebuild_login(
-            player_index=session.player_index,
-            coord_x=x,
-            coord_z=y,
-            level=level,
-            world_area=0,
-            registry=self.player_registry,
-        )
-        packet = send_packet(session, prot, payload, "REBUILD_LOGIN")
-        await session.writer.drain()
-        session.rebuild_sent = True
-        logger.info(
-            f"[{session.username}] rebuild_sent=True set "
-            f"(packet_count_so_far={session.packet_writer.packet_count})"
-        )
-        session.spawn_x = x
-        session.spawn_z = y
-        session.cur_x = x
-        session.cur_z = y
-        session.cur_level = level
-        session._collision_ref = self.map_loader.collision
-        session._loc_types_ref = self.map_loader._ensure_loc_types()
-        session.build_center_x = x
-        session.build_center_z = y
-        # Load collision for the login area — server startup only
-        # preloads Lumbridge; returning players at other coords need
-        # their mapsquares loaded before step_validator runs or every
-        # tile reads as fully blocked (DEFAULT_COLLISION_FLAG = -1).
-        self.map_loader.load_area(x, y, radius=80)
-        logger.info(
-            f"Sent REBUILD_LOGIN to '{session.username}': "
-            f"pos=({x},{y}) payload={len(payload)}B packet={len(packet)}B"
-        )
-        logger.info(f"  REBUILD first 16 bytes: {packet[:16].hex()}")
 
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""
@@ -1019,17 +511,6 @@ class GameServer:
         """Current mapClock — R3 combat vars. Owned by GameCycle."""
         return self.game_cycle.tick if self.game_cycle else 0
 
-    # _process_tick_logic moved to engine/process/player_main_process.py
-    # Build-area transitions run in PlayerPostTickProcess.
-
-    # _process_tick_encode moved to engine/process/
-    # player_post_tick_process.py as PlayerPostTickProcess.process;
-    # the postTick sub-phase ordering lives there too. (Phase 5)
-
-
-# ---------------------------------------------------------------------------
-# Main server — listens and dispatches JS5 vs game connections
-# ---------------------------------------------------------------------------
 
 class OsrsServer:
     """
@@ -1052,6 +533,9 @@ class OsrsServer:
         self.cache = CacheStore(cache_dir)
         self.game = GameServer(self.cache, revision)
         self._server: Optional[asyncio.AbstractServer] = None
+        self._fallback = None
+        self._handlers = set()
+        self._stopping = False
 
         # Load RSA key
         if rsa_key_path is None:
@@ -1070,63 +554,73 @@ class OsrsServer:
         logger.info(f"  Revision: {self.revision}")
         logger.info(f"  Cache: {self.cache.cache_dir}")
 
-    async def stop(self):
-        await self.game.stop_tick_loop()
-        if self._server:
-            self._server.close()
-            await self._server.wait_closed()
-        self.cache.close()
+    async def listen_fallback(self, port):
+        self._fallback = await asyncio.start_server(self._on_connect, self.host, port)
 
-    async def _on_connect(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ):
-        """Dispatch based on first byte: 14=game, 15=JS5."""
+    async def stop(self):
+        if self._stopping:
+            return
+        self._stopping = True
+        listeners = [server for server in (self._server, self._fallback) if server]
+        for server in listeners:
+            server.close()
+        await self.game.stop_tick_loop()
+        handlers = list(self._handlers)
+        for task in handlers:
+            task.cancel()
+        await asyncio.gather(*handlers, return_exceptions=True)
+        try:
+            self.game.logout_process.shutdown()
+            for server in listeners:
+                await server.wait_closed()
+        finally:
+            self.cache.close()
+
+    async def _on_connect(self, reader, writer):
+        if self._stopping:
+            writer.close()
+            return
+        task = asyncio.current_task()
+        self._handlers.add(task)
+        try:
+            await self._dispatch(reader, writer)
+        except asyncio.CancelledError:
+            writer.close()
+            raise
+        except (asyncio.IncompleteReadError, OSError):
+            writer.close()
+        except Exception:
+            logger.exception("Connection failed")
+            writer.close()
+        finally:
+            self._handlers.discard(task)
+
+    async def _dispatch(self, reader, writer):
         peer = writer.get_extra_info("peername")
         sock = writer.get_extra_info("sockname")
-        # Disable Nagle's algorithm — every write() sends immediately.
-        # Required for inter-tick packets (e.g. call_later DELs) to
-        # reach the client before the next tick's bulk data.
         raw_sock = writer.get_extra_info("socket")
         if raw_sock is not None:
             raw_sock.setsockopt(
                 socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        try:
-            first_byte = await asyncio.wait_for(reader.readexactly(1), timeout=30)
-            opcode = first_byte[0]
-            opcode_name = {14: "GAME_LOGIN", 15: "JS5"}.get(opcode, f"UNKNOWN({opcode})")
-            log_fn = logger.debug if opcode == 15 else logger.info
-            log_fn(
-                f"Connection: {peer[0]}:{peer[1]} → :{sock[1]}  opcode={opcode} ({opcode_name})"
+        first_byte = await asyncio.wait_for(reader.readexactly(1), timeout=30)
+        opcode = first_byte[0]
+        opcode_name = {14: "GAME_LOGIN", 15: "JS5"}.get(opcode, f"UNKNOWN({opcode})")
+        log_fn = logger.debug if opcode == 15 else logger.info
+        log_fn(
+            f"Connection: {peer[0]}:{peer[1]} → :{sock[1]}  opcode={opcode} ({opcode_name})"
+        )
+
+        if opcode == 15:
+            await handle_js5(reader, writer, self.cache, self.revision)
+        elif opcode == 14:
+            await handle_game_login(
+                reader, writer, self.rsa_key, self.revision,
+                self.game.login_process, self.game.character_repository,
             )
-
-            if opcode == 15:
-                await handle_js5(reader, writer, self.cache, self.revision)
-            elif opcode == 14:
-                await handle_game_login(
-                    reader, writer, self.rsa_key, self.revision, self.game,
-                )
-            else:
-                logger.warning(f"Unknown connection opcode: {opcode}")
-                writer.close()
-
-        except asyncio.TimeoutError:
-            logger.debug(f"Connection from {peer} timed out (no opcode in 30s)")
+        else:
+            logger.warning(f"Unknown connection opcode: {opcode}")
             writer.close()
-        except Exception as e:
-            logger.error(f"Connection error from {peer}: {e}")
-            import traceback
-            traceback.print_exc()
-            try:
-                writer.close()
-            except Exception:
-                pass
 
-
-# ---------------------------------------------------------------------------
-# Standalone entry point
-# ---------------------------------------------------------------------------
 
 async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_REVISION):
     """Run the server standalone."""

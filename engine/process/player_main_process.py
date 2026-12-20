@@ -16,7 +16,7 @@ class PlayerMainProcess:
         self.map_loader = map_loader
         self.music = music
 
-    async def process(self, session, tick: int):  # session: game_server.PlayerSession
+    async def process(self, session, tick: int):
         """Phase 1: game logic that modifies shared world state (NPCs).
 
         Runs for ALL players before any encoding begins, so every

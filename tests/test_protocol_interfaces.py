@@ -792,7 +792,7 @@ class MusicPackets(BankPacketTestCase):
         self.assertEqual((player.music_mode, player.varps.get_varp(18)), (1, 1))
         self.button((239, 11), 1, 810)
         repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
-        self.assertTrue(AccountSavingService(repository).save(SimpleNamespace(player=player)))
+        self.assertTrue(AccountSavingService(repository).save(player))
         saved = repository.load(player.username)
         self.assertEqual(saved["music_mode"], 1)
         self.assertNotIn(3883, saved["varps"])
@@ -983,10 +983,10 @@ class SettingsSidePackets(BankPacketTestCase):
         player = self.player
         repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
         player.varps.set_varp(3796, 100)
-        session = SimpleNamespace(player=player, _login_varp_baseline=dict(player.varps.varps))
+        player._login_varp_baseline = dict(player.varps.varps)
         self.packet(client_encoders.if_script_trigger(116 << 16 | 95, -1, 3081216314, [63]))
         self.button((116, 96), 1)
-        self.assertTrue(AccountSavingService(repository).save(session))
+        self.assertTrue(AccountSavingService(repository).save(player))
         player.varps.reset()
         player.varps.set_varp(3796, 100)
         CharacterApplier().apply_varps(player, repository.load(player.username))
@@ -1163,11 +1163,11 @@ class OrbPackets(BankPacketTestCase):
         player.ui.open_overlay(160, 161, 33)
         player.varps.set_varbit(4702, 1)
         baseline = dict(player.varps.varps)
-        session = SimpleNamespace(player=player, _login_varp_baseline=baseline)
+        player._login_varp_baseline = baseline
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
                 self.button((160, 6), 1)
-                self.assertTrue(saver.save(session))
+                self.assertTrue(saver.save(player))
                 saved = repository.load(player.username)
                 self.assertEqual(1055 in saved["varps"], not enabled)
                 restored, _ = self.new_player(player.username)

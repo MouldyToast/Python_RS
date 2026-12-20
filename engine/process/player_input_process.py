@@ -59,7 +59,7 @@ class PlayerInputProcess:
                 self.logout_process.queue_logout(session, reason="input_error")
                 break
 
-    async def _read_client_packets(self, session):  # session: game_server.PlayerSession
+    async def _read_client_packets(self, session):
         """Read and decode client→server packets using ClientProt table."""
         pending = session.incoming_packets = deque()
         disconnect_reason = "clean_close"

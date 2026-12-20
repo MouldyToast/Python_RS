@@ -740,7 +740,7 @@ class NoticeboardPackets(BankPacketTestCase):
         self.answer(2)
         self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
         repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
-        self.assertTrue(AccountSavingService(repository).save(SimpleNamespace(player=self.player)))
+        self.assertTrue(AccountSavingService(repository).save(self.player))
         self.player, self.output = self.new_player(self.player.username)
         self.player.logged_in = True
         self.player.varps = PlayerVarps(self.bits)

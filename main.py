@@ -139,12 +139,8 @@ def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path
     except KeyboardInterrupt:
         logger.info("Shutting down...")
     finally:
-        if game_server is not None:
-            svc = getattr(game_server, "account_saving_service", None)
-            if svc is not None:
-                for session in list(game_server._players.values()):
-                    if getattr(session, "fully_ready", False):
-                        svc.save(session)
+        if game_server:
+            loop.run_until_complete(game_server.stop())
         if http:
             loop.run_until_complete(http.stop())
         loop.close()

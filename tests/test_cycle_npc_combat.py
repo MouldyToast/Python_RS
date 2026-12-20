@@ -26,7 +26,7 @@ from engine.game.proj_types import PROJ_ARROW, PROJ_MAGIC_SPELL, proj_end_time, 
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game_cycle import GameCycle
 from engine.process.player_main_process import PlayerMainProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 
 
 class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):

@@ -34,7 +34,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import player_codecs as player_packets
 from net.browser_widget_actions import BrowserWidgetActions
 from net.messages import MoveGameClick

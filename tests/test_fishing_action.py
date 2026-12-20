@@ -18,7 +18,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 

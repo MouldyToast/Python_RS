@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate player state from connection state in game_server.py.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give boarding and login one owner for deck entry and rollback.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,38 +69,7 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Player and connection ownership
-
-**First change** · Extend [CycleLoginTest](tests/test_cycle_login.py) with
-real [PlayerSession](game_server.py) objects for the reconnect and failed
-rebuild path. Verify that the departing player saves once before reload,
-that replacement sessions share no mutable gameplay state and that a
-partially admitted connection cannot overwrite the character.
-
-1. Trace OpenRune Player, Client, PlayerLoginProcess, PlayerRegistry and
-   SessionStateEvent through admission and removal. Compare Python_RS
-   [login](engine/process/player_login_process.py), [logout](engine/process/player_logout_process.py),
-   [Player](api/player/player.py) and [saving](api/account/saver/account_saving_service.py).
-   PlayerSession currently mirrors Player fields in ENTITY_ATTRS and
-   lazily redirects reads and writes. Check every forwarded field and
-   dynamic attribute against real content, persistence and packet callers.
-2. Evaluate a focused session module within net and a single source of
-   gameplay state. Keep streams, ciphers, admission flags and packet
-   state with the connection. Preserve simple content access, identity,
-   hash behaviour, JSON format and login order. Migrate imports and
-   remove redundant forwarding where the evidence supports it.
-3. Check movement, inventory and combat through save and reconnect.
-   Exercise simultaneous disconnects, rebuild failure, first output,
-   observer registration and cleanup. Run full verification including
-   [live browser login](tests/test_web_welcome_login.py) and native packets.
-
-Continue the server review through login ownership, protocol handlers and
-definition loading. Keep service construction, startup and shutdown in
-the server. Review NPC slot reuse separately against OpenRune NpcList
-before changing the monotonic allocator. Check stale targets, delayed
-hits, observer removal and queued respawns before reassigning a slot.
-
-## Queued · Shared deck allocation and entry
+## Active batch · Shared deck allocation and entry
 
 **First change** · Extend test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark
 in [SailingBoardingTests](tests/test_sailing_boarding.py). Fail scene resolution
@@ -137,6 +106,22 @@ entity packets, so finish with full discovery including live login.
 python -m tools.verify tests.test_sailing_boarding tests.test_sailing_persistence tests.test_world_entity_scene tests.test_sailing_static_ships
 python -m tools.verify --full
 ```
+
+## Queued · Definition loading and server ownership
+
+Start with [StartupDefinitionTests](tests/test_rev243_startup_definitions.py).
+Trace a special attack from its registered weapon through the decoded item,
+symbol and energy cost. Compare OpenRune’s object type loading and scripts
+with [GameServer](game_server.py), [EntityDefs](api/parsers/entity_defs.py)
+and [obj_type_decoder](engine/game/obj_type_decoder.py). The server currently
+joins binary item types to dump symbols itself. Evaluate a focused loader,
+preserve raw decoder coverage and check absent symbols, variants and enum
+906 against cache 2796. Keep service construction, startup and shutdown in
+the server. Review NPC spawn sources and dump path selection separately.
+
+Check NPC slot reuse against OpenRune NpcList before changing the monotonic
+allocator. Verify stale targets, delayed hits, observer removal and queued
+respawns before reassigning a slot.
 
 ## Outstanding client and interface checks
 

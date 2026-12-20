@@ -29,7 +29,7 @@ from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 
@@ -207,7 +207,7 @@ class PlayerStatsTests(unittest.TestCase):
         expected = combat_level(stats)
         stats[STAT_ATTACK][0] = 115
         stats[STAT_PRAYER][0] = 0
-        saved = json.loads(json.dumps(self.player.player.to_save_dict()))
+        saved = json.loads(json.dumps(self.player.to_save_dict()))
         self.player.stats = init_stats()
         CharacterApplier().apply(self.player, saved)
         self.assertEqual(self.player.stats, stats)

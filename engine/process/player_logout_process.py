@@ -68,13 +68,20 @@ class PlayerLogoutProcess:
         if self.saving_service is not None and session.fully_ready:
             session._logout_saved = self.saving_service.save(session)
 
+    def shutdown(self):
+        for session in list(self._players.values()):
+            self.queue_logout(session, reason="shutdown")
+        self.process()
+
     def process(self):
         for session in self._queue:
             self._save(session)
             if self.bus is not None:
-                self.bus.publish_unbound("session_logout",
-                                         session=session,
-                                         players=self._players)
+                try:
+                    self.bus.publish_unbound("session_logout", session=session,
+                                             players=self._players)
+                except Exception:
+                    logger.exception("Logout handler failed for %s", session.username)
             current = self._players.get(session.player_index)
             if current is session:
                 self._players.pop(session.player_index, None)

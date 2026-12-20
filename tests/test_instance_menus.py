@@ -21,7 +21,7 @@ from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from game_server import PlayerSession
+from net.player_session import PlayerSession
 from net import client_encoders
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
