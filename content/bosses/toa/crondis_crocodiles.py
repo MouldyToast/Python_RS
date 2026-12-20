@@ -1,4 +1,7 @@
+from dataclasses import dataclass, field
 from random import choice, randint
+
+from api.npc.approach import NpcApproach
 
 CROCODILE = 11705
 WALL = 45434
@@ -11,33 +14,42 @@ SIDES = (
 MAX_ALIVE = 8
 WAKE_TICKS = 4
 RESET_SOONER = 10
-EAT_INTERVAL = 3
-EAT_AMOUNT = 8
-WATER_LOSS = 15
+ATTACK_RATE = 7
+ATTACK_ANIM = 9804
+ATTACK_SOUND = 386
+
+
+@dataclass
+class Crocodile:
+    wake_at: int
+    ready_at: int = 0
+    approach: NpcApproach = field(default_factory=NpcApproach)
 
 
 class CrondisCrocodiles:
-    def __init__(self, instance, npcs, locs):
+    def __init__(self, instance, manager, locs):
         self.instance = instance
-        self.npcs = npcs
+        self.manager = manager
+        self.npcs = manager.npcs
+        self.locs = locs
         self.room = instance.toa_raid.room_states["crondis"]
         self.spawns, walls = choice(SIDES)
         for x, z, angle in walls:
             locs.place_loc(*instance.region.to_instance(x, z), 0, WALL, 10, angle)
         self.next_wave = randint(46, 50)
-        self.wake_at = {}
+        self.actors = {}
 
     def clear(self):
-        for croc in self.npcs.members(self.instance.id, lives=self.wake_at):
+        for croc in self.npcs.members(self.instance.id, lives=self.actors):
             self.npcs.remove(self.instance, croc)
-        self.wake_at.clear()
+        self.actors.clear()
 
     def reset(self):
         self.clear()
         self.next_wave = randint(46, 50) - RESET_SOONER
 
     def forget(self, npc):
-        self.wake_at.pop(npc.life_id, None)
+        self.actors.pop(npc.life_id, None)
 
     def _spawn_wave(self, elapsed, palm):
         size = self.room.team_size
@@ -48,30 +60,26 @@ class CrondisCrocodiles:
             croc.hp = croc.max_hp
             if palm is not None:
                 croc.face_tile(palm.cur_x + palm.size // 2, palm.cur_z + palm.size // 2)
-            self.wake_at[croc.life_id] = elapsed + WAKE_TICKS
+            self.actors[croc.life_id] = Crocodile(elapsed + WAKE_TICKS)
 
-    def tick(self, world, state, elapsed, sync_palm):
-        palm = self.npcs.find(self.instance.id, state["palm"])
-        members = self.npcs.members(self.instance.id, lives=self.wake_at)
-        self.wake_at = {npc.life_id: self.wake_at[npc.life_id] for npc in members}
+    def tick(self, palm, elapsed):
+        members = self.npcs.members(self.instance.id, lives=self.actors)
+        self.actors = {npc.life_id: self.actors[npc.life_id] for npc in members}
         if elapsed >= self.next_wave:
             self.next_wave = elapsed + randint(46, 50)
             if len(members) < MAX_ALIVE:
-                self._spawn_wave(elapsed, palm)
+                self._spawn_wave(elapsed, palm.npc)
 
         for croc in members:
-            if croc.dead or croc.hp <= 0 or elapsed < self.wake_at[croc.life_id]:
+            actor = self.actors[croc.life_id]
+            if croc.dead or croc.hp <= 0 or elapsed < actor.wake_at:
                 continue
-            if palm is None:
-                return
-            x, z = palm.cur_x, palm.cur_z
-            if x - 2 <= croc.cur_x <= x + 5 and z - 2 <= croc.cur_z <= z + 5:
-                if elapsed % EAT_INTERVAL == 0 and state["water"]:
-                    bite = min(EAT_AMOUNT, state["water"])
-                    state["water"] -= bite
-                    palm.hitsplats.append((WATER_LOSS, bite, 0))
-                    sync_palm(self.instance, state)
-            elif croc.target_index is None:
-                dx = (x + 2 > croc.cur_x) - (x + 2 < croc.cur_x)
-                dz = (z + 2 > croc.cur_z) - (z + 2 < croc.cur_z)
-                world.step_npc(croc, dx, dz)
+            if not actor.approach.crawl_to(croc, palm.npc if palm.water else None):
+                continue
+            if elapsed < actor.ready_at:
+                continue
+            actor.ready_at = elapsed + ATTACK_RATE
+            croc.anim_id = ATTACK_ANIM
+            self.locs.play_loc_sound(croc.cur_x, croc.cur_z, croc.level, ATTACK_SOUND,
+                                     self.manager._players_in(self.instance), radius=4)
+            palm.drain(randint(2, 5))

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route Crondis crocodiles to a watered palm.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis one owner for held water and hazard spills.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,14 +69,14 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Crondis palm targeting
+## Active batch · Crondis containers and hazards
 
-Start with the barrier and first wave in tests/test_food.py. Compare
-CrondisCrocodiles.ai, palmApproach, isBesidePalm and approachPalm with
-the direct step and rectangle in crondis_crocodiles.py. Use existing
-NPC routing and melee reach for actual footprints. Verify a dry palm,
-blocked or frozen movement, corner contact, independent seven-tick bites,
-clamped water loss, stage shrink, target changes and reset.
+Start at the registered waterfall, held operations, palm and spear impact
+in tests/test_food.py. Compare CrondisSupport, CrondisPuzzleScript,
+CrondisPuzzleEncounter.hazardHit and spillWater. Consolidate held water
+checks, loss and cleanup outside instance.py. Verify removal before use,
+empty and refill, overlapping spear impacts, cooldown expiry, ghost,
+death, wipe and departure. Keep floor item lifetime separate.
 
 Next trace player targeting and hazard history through CrondisPuzzleScript,
 CrondisCrocodileCombat and onHazardHit. Check retaliation and impact

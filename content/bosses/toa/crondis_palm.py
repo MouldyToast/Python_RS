@@ -1,0 +1,71 @@
+from content.bosses.toa.toa_scaling import EncounterStage
+
+
+STAGES = (11700, 11701, 11702, 11703, 11704)
+SPAWN = (3934, 5278)
+WATERED = 11
+DRAINED = 15
+HEADBAR_SEGMENTS = 120
+
+
+class CrondisPalm:
+    def __init__(self, instance, npcs, world):
+        self.instance = instance
+        self.room = instance.toa_raid.room_states["crondis"]
+        self.npcs = npcs
+        self.world = world
+        self.life_id = None
+        self.water = 0
+
+    @property
+    def npc(self):
+        return self.npcs.find(self.instance.id, self.life_id)
+
+    @property
+    def goal(self):
+        return 175 + 125 * (max(1, self.room.team_size) - 1)
+
+    def ensure(self, mark_collision):
+        if self.npc is not None:
+            return True
+        npc = self.npcs.spawn(self.instance, STAGES[0], *SPAWN)
+        if npc is None:
+            return False
+        npc.movement_locked = True
+        self.life_id = npc.life_id
+        mark_collision(npc)
+        return True
+
+    def reset(self):
+        self.water = 0
+        npc = self.npc
+        if npc is not None:
+            self._sync_stage(npc)
+
+    def absorb(self, npc, amount):
+        if npc is None or npc is not self.npc or self.room.stage != EncounterStage.STARTED:
+            return False
+        absorbed = min(amount, self.goal - self.water)
+        if absorbed <= 0:
+            return False
+        self.water += absorbed
+        npc.hitsplats.append((WATERED, absorbed, 0))
+        self._sync_stage(npc)
+        return True
+
+    def drain(self, amount):
+        npc = self.npc
+        if npc is None or self.room.stage != EncounterStage.STARTED:
+            return
+        drained = min(amount, self.water)
+        if drained <= 0:
+            return
+        self.water -= drained
+        npc.hitsplats.append((DRAINED, drained, 0))
+        self._sync_stage(npc)
+
+    def _sync_stage(self, npc):
+        fill = 1 + self.water * (HEADBAR_SEGMENTS - 1) // self.goal if self.water else 0
+        stage = fill * (len(STAGES) - 1) // HEADBAR_SEGMENTS
+        if npc.type_id != STAGES[stage]:
+            self.world.change_type(npc, STAGES[stage])

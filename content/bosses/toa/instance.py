@@ -25,6 +25,7 @@ from api.player_output.ui_api import (
 )
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling, wardens
 from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
+from content.bosses.toa.crondis_palm import CrondisPalm, STAGES as PALM_STAGES
 from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
@@ -73,33 +74,10 @@ NEXUS_ENTER = (3552, 5152)          # Nexus center tile
 LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
 
 
-# ======================================================================
-# Crondis puzzle constants (CrondisPuzzleDetector.java + dump.npc)
-# ======================================================================
-
-# Palm tree NPC IDs — 5 visual stages of the same tree.
-# 11700-11703 have op1=Water.  11704 has no ops (fully watered).
-PALM_STAGES = [11700, 11701, 11702, 11703, 11704]
-PALM_WATERED = 11704                # final stage = puzzle complete
-PALM_WATERABLE = set(PALM_STAGES[:4])
-
-# Spawn coord: size-5 NPC at region-local (30, 30).
-# Region 15698 base = (3904, 5248) → static (3934, 5278).
-PALM_SPAWN = (3934, 5278)
-
-# --- Water loop (CrondisPuzzleDetector.java + dump.obj/dump.loc) ---
-CRONDIS_CONTAINER = 27295           # toa_crondis_water_container
-                                    # (op3=Take, iop1=Check, iop2=Empty)
-CRONDIS_WATERFALLS = (45398, 45399) # toa_crondis_water_source (+dry),
-                                    # both op1=Fill
-CRONDIS_FILL_AMOUNT = 100           # one container holds 100 units
-CRONDIS_WATER_BASE = 175            # tree needs 175 + 125/extra player
-CRONDIS_WATER_PER_EXTRA = 125
-ANIM_WATER_PALM = 827               # player watering animation
-HITMARK_WATER_UP = 11               # water absorbed (green splat)
-
-# Container ground spawns — live positions (verified in-game):
-# one north and one south of the palm.
+CRONDIS_CONTAINER = 27295
+CRONDIS_WATERFALLS = (45398, 45399)
+CRONDIS_FILL_AMOUNT = 100
+ANIM_WATER_PALM = 827
 CRONDIS_CONTAINER_SPAWNS = [
     (3938, 5287), (3934, 5273),
 ]
@@ -482,7 +460,7 @@ class ToaInstanceScript(InstanceScript):
                                 self._on_obelisk_click)
 
         # --- NPC interactions ---
-        for npc_id in PALM_WATERABLE:
+        for npc_id in PALM_STAGES[:-1]:
             bus.subscribe_if_absent("npc_op1", npc_id,
                                     self._on_water_palm)
 
@@ -713,19 +691,14 @@ class ToaInstanceScript(InstanceScript):
     # ------------------------------------------------------------------
     def _enter_crondis(self, session):
         raid = session.toa_raid
-        occupants = max(1, len(session.occupants))
         rs = raid.game_state["crondis"] = {
-            "stage": 0,
-            "palm": None,
-            "water": 0,
-            "water_needed": (CRONDIS_WATER_BASE
-                             + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
-            "fills": {},                # username -> container fill 0-100
-            "crocs": CrondisCrocodiles(session, self.manager.npcs, self.server.loc_world),
+            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world),
+            "fills": {},
+            "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world),
             "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)
-        self._ensure_palm(session, rs)
+        rs["palm"].ensure(self._mark_npc_collision)
 
         # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
         # one-shot packet with no rebuild/zone-entry resend, and the
@@ -734,24 +707,13 @@ class ToaInstanceScript(InstanceScript):
         self.manager.schedule(
             2, lambda: self._spawn_crondis_containers(session, rs))
 
-    def _ensure_palm(self, session, state):
-        if self.manager.npcs.find(session.id, state["palm"]) is not None:
-            return True
-        palm = self.manager.npcs.spawn(session, PALM_STAGES[state["stage"]], *PALM_SPAWN)
-        if palm is None:
-            return False
-        palm.movement_locked = True
-        state["palm"] = palm.life_id
-        self._mark_npc_collision(palm)
-        return True
-
     def _start_challenge(self, instance, room, enter=None):
         raid = instance.toa_raid
         if not toa_mechanics.can_start_room(room, raid):
             return False
         if room.room_key == "crondis":
             state = raid.game_state["crondis"]
-            if not self._ensure_palm(instance, state):
+            if not state["palm"].ensure(self._mark_npc_collision):
                 return False
         elif room.room_key == "zebak":
             actors = self.manager.npcs.spawn_group(instance, (
@@ -855,7 +817,7 @@ class ToaInstanceScript(InstanceScript):
             return
         raid = inst_session.toa_raid
         rs = raid.game_state.get("crondis")
-        if rs is None or npc.life_id != rs["palm"]:
+        if rs is None or npc is not rs["palm"].npc:
             return
         if raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED:
             return
@@ -867,32 +829,15 @@ class ToaInstanceScript(InstanceScript):
                          "the waterfalls.")
             return
 
-        amount = min(fill, rs["water_needed"] - rs["water"])
+        palm = rs["palm"]
+        if not palm.absorb(npc, fill):
+            return
         rs["fills"][uname] = 0
-        rs["water"] += amount
         session.player_info_state.set_sequence(ANIM_WATER_PALM)
-        npc.hitsplats.append((HITMARK_WATER_UP, amount, 0))
-        self._sync_palm_stage(inst_session, rs)
-
-        if rs["water"] >= rs["water_needed"]:
+        if palm.water == palm.goal:
             self._complete_crondis(inst_session, rs)
         else:
-            self.manager._mes(
-                session,
-                f"The palm absorbs the water. "
-                f"({rs['water']}/{rs['water_needed']})")
-
-    def _sync_palm_stage(self, inst_session, rs):
-        target = min(len(PALM_STAGES) - 1,
-                     rs["water"] * (len(PALM_STAGES) - 1)
-                     // max(1, rs["water_needed"]))
-        if target == rs["stage"]:
-            return
-        npc = self.manager.npcs.find(inst_session.id, rs["palm"])
-        if npc is None:
-            return
-        if self.server.npc_world.change_type(npc, PALM_STAGES[target]):
-            rs["stage"] = target
+            self.manager._mes(session, f"The palm absorbs the water. ({palm.water}/{palm.goal})")
 
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
@@ -913,7 +858,7 @@ class ToaInstanceScript(InstanceScript):
             return
         try:
             rs["spears"].tick(tick_no)
-            rs["crocs"].tick(self.server.npc_world, rs, tick_no + 1, self._sync_palm_stage)
+            rs["crocs"].tick(rs["palm"], tick_no + 1)
         finally:
             self.manager.schedule(1, lambda: self._crondis_tick(session, rs, attempt, tick_no + 1))
 
@@ -1754,8 +1699,7 @@ class ToaInstanceScript(InstanceScript):
             state = raid.game_state["crondis"]
             state["crocs"].reset()
             state["fills"].clear()
-            state["water"] = 0
-            self._sync_palm_stage(session, state)
+            state["palm"].reset()
             for player, _ in players:
                 self._remove_held_containers(player)
         elif room.room_key == "wardens1" and not raid.tombs_failure:
