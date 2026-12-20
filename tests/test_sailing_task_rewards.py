@@ -2,21 +2,24 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
-import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.character_repository import CharacterRepository
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
 from api.combat.combat_commons.types import CombatState
+from api.combat.death.player_death import player_death
 from api.inv_plugin.combat_equipment_ops import handle_inventory_click
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
+from api.player_output.ui_api import has_chat_dialog
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
 from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
@@ -31,7 +34,8 @@ from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
-from net import client_encoders
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net import client_encoders, interface_output
 
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
@@ -96,7 +100,10 @@ class PackedTaskRewardTests(unittest.TestCase):
         handle_inventory_click(SimpleNamespace(server=self.server), player, 2, slot, item[0])
 
     def save_and_load(self):
-        snapshot = json.loads(json.dumps({**self.session.to_save_dict(), **self.registry.save_all(self.session)}))
+        with TemporaryDirectory() as directory:
+            repository = CharacterRepository(directory)
+            repository.save(self.session.username, {**self.session.to_save_dict(), **self.registry.save_all(self.session)})
+            snapshot = repository.load(self.session.username)
         target = Player(username="Courier", varps=PlayerVarps(self.store))
         loader = AccountLoader(None, persistence_registry=self.registry)
         loader.apply_entity(target, snapshot)
@@ -178,8 +185,10 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields), TaskSlot(0, 0, 0, 0))
         self.xp.assert_called_once_with(self.session, STAT_SAILING, task.reward_xp)
         self.assertEqual(self.session.varps.get_varp(tasks.VP_TASKS_COMPLETED), 1)
-        npc_box = self.enterContext(patch.object(tasks, "npc_dialogue"))
         restored = self.save_and_load()
+        restored.ui = InterfaceState(self.bus)
+        restored.writer = Mock()
+        restored.packet_writer = Mock()
         self.assertEqual(restored.varps.get_varp(tasks.VP_TASKS_COMPLETED), 1)
         self.assertEqual(restored.varps.get_varbit(tasks.VB_TASKS_COMPLETED_TODAY), 1)
         back = get_inv(restored, INV_INVENTORY)
@@ -196,7 +205,9 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(inv_count(back, 34377), 1)
         self.assertEqual(inv_count(back, 32090), 1)
         self.assertEqual(tasks._reward_state(restored).unclaimed, [])
-        self.assertIn("don't have any port task rewards", npc_box.call_args.args[3])
+        text = "According to my records, you don't have any port task rewards to claim."
+        self.assertIn(interface_output.set_text(231, 6, text),
+                      [call.args[:2] for call in restored.packet_writer.send_raw.call_args_list])
 
     def test_two_quest_deliveries_never_roll_bags_and_protect_first(self):
         self.backpack[:] = [(4151, 1)] * self.backpack.size
@@ -306,6 +317,69 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.reply(219, 1, 1)
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields), TaskSlot(0, 0, 0, 0))
 
+    def test_talk_cancel_pages_and_decline(self):
+        for index, fields in tasks.TASK_SLOTS.items():
+            TaskSlot.reset(self.session.varps, fields, 8 + index)
+        for pick in (3, 2):
+            self.bus.publish("npc_op1", self.npc.type_id, session=self.session, npc=self.npc)
+            self.reply(217)
+            self.reply(231)
+            self.reply(219, 1, pick)
+            self.reply(217)
+            if pick == 3:
+                self.assertFalse(has_chat_dialog(self.session))
+        self.reply(219, 1, 5)
+        self.reply(219, 1, 2)
+        self.assertFalse(has_chat_dialog(self.session))
+        self.assertEqual(TaskSlot.read(self.session.varps, tasks.TASK_SLOTS[4]).task_id, 12)
+        self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)
+        self.reply(219, 1, 5)
+        self.reply(219, 1, 1)
+        self.reply(231)
+        self.assertEqual(TaskSlot.read(self.session.varps, tasks.TASK_SLOTS[4]).task_id, 0)
+        self.assertEqual(TaskSlot.read(self.session.varps, self.fields).task_id, 8)
+
+    def test_talk_claim_rechecks_player_and_master_before_reward(self):
+        pending = tasks._reward_state(self.session).unclaimed
+        for reason in ("ride", "dead", "replacement", "dying", "logout"):
+            with self.subTest(reason=reason):
+                pending[:] = [34377]
+                self.backpack[0] = None
+                self.bus.publish("npc_op1", self.npc.type_id, session=self.session, npc=self.npc)
+                self.reply(217)
+                self.reply(231)
+                self.reply(219, 1, 1)
+                if reason == "ride":
+                    self.session.worldentity_ride = (123, 3200, 3200)
+                elif reason == "dead":
+                    self.npc.dead = True
+                elif reason == "replacement":
+                    self.npc = SimpleNamespace(**vars(self.npc))
+                elif reason == "dying":
+                    self.session.combat = CombatState()
+                    player_death(self.session, self.session.combat)
+                    self.assertFalse(has_chat_dialog(self.session))
+                else:
+                    PlayerLogoutProcess({}, Mock()).queue_logout(self.session)
+                (opcode, _), payload = client_encoders.resume_pause_button(217 << 16 | 5, -1)
+                self.inputs._handle_client_packet(self.session, opcode, payload)
+                self.npc.dead = False
+                self.session.combat = None
+                self.assertEqual(pending, [34377])
+                self.assertIsNone(self.backpack[0])
+                self.assertFalse(has_chat_dialog(self.session))
+                self.assertFalse(self.session.ui.modals)
+
+    def test_direct_claim_refuses_dying_player(self):
+        pending = tasks._reward_state(self.session).unclaimed
+        pending.append(34377)
+        self.session.combat = CombatState()
+        player_death(self.session, self.session.combat)
+        self.bus.publish("npc_op3", self.npc.type_id, session=self.session, npc=self.npc)
+        self.assertEqual(pending, [34377])
+        self.assertIsNone(self.backpack[0])
+        self.assertFalse(has_chat_dialog(self.session))
+
     def test_interrupted_master_does_not_block_bag_after_chat_closes(self):
         for reason in ("delay", "replacement"):
             with self.subTest(reason=reason):
@@ -341,7 +415,6 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.session.varps.set_varp(tasks.VP_TASKS_COMPLETED, 7)
         self.session.varps.set_varbit(tasks.VB_TASKS_COMPLETED_TODAY, 3)
         tasks._reward_state(self.session).completed_day = "2020-01-01"
-        npc_box = self.enterContext(patch.object(tasks, "npc_dialogue"))
         restored = self.save_and_load()
         self.assertEqual(restored.varps.get_varp(tasks.VP_TASKS_COMPLETED), 7)
         self.assertEqual(restored.varps.get_varbit(tasks.VB_TASKS_COMPLETED_TODAY), 0)

@@ -2582,7 +2582,7 @@ class FoodTests(unittest.TestCase):
                 self.claim()
                 self.retrieval_click(10)
                 self.assertTrue(self.player.toa_retrieval_locked)
-                self.assertIsNotNone(self.player.pending_choice_input)
+                self.assertTrue(self.player.ui.contains_modal(219))
                 if reason == "metadata":
                     item_meta(chest[0])["charges"] = 1
                 elif reason == "equal":
@@ -2607,7 +2607,7 @@ class FoodTests(unittest.TestCase):
                 before = list(current)
                 if reason != "logout":
                     self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
-                self.assertIsNone(self.player.pending_choice_input)
+                self.assertFalse(self.player.ui.contains_modal(219))
                 self.assertEqual(list(current), before)
                 if reason == "metadata":
                     self.assertEqual(item_meta(current[0]), {"charges": 1})
@@ -2627,7 +2627,7 @@ class FoodTests(unittest.TestCase):
         self.retrieval_click(10, slot=0)
         self.retrieval_click(10, obj=995)
         self.retrieval_click(10, op=2)
-        self.assertIsNone(getattr(self.player, "pending_choice_input", None))
+        self.assertFalse(self.player.ui.contains_modal(219))
         self.retrieval_click(10)
         self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 2))
         self.assertEqual(chest[0], (995, 5))

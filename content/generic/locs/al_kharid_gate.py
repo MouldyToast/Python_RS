@@ -1,4 +1,4 @@
-from api.player_output.dialogs import choice_dialog, npc_dialogue, player_dialogue
+from api.player_output.dialogs import Dialogue, player_dialogue
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_loc
 from engine.events.event_bus import PluginScript
@@ -42,7 +42,8 @@ class AlKharidGate(PluginScript):
         if session.varps.get_varp(PRINCE_QUEST) >= FREE_PASS_STAGE:
             self._cross(session, loc, from_click=True)
         else:
-            self._dialogue(session, loc)
+            guard_id = BORDER_GUARDS[0 if session.cur_x < loc.x else 1]
+            Dialogue(session, guard_id, "Border Guard").start(self._ask_toll, loc)
 
     def pay_toll(self, session, info, **_):
         loc = next((leaf for leaf in CLOSED if leaf[:3] == (
@@ -61,30 +62,21 @@ class AlKharidGate(PluginScript):
         return all(self.world.live_loc_is(leaf.x, leaf.z, leaf.level, leaf.id) == (leaf.shape, leaf.angle)
                    for leaf in CLOSED)
 
-    def _dialogue(self, session, loc):
-        guard_id = BORDER_GUARDS[0 if session.cur_x < loc.x else 1]
-
-        def guard(text, callback=None):
-            npc_dialogue(session, guard_id, "Border Guard", text, callback)
-
-        def answer(pick):
-            if pick == 1:
-                player_dialogue(session, "No, thank you. I'll walk around.",
-                                lambda: guard("Ok suit yourself."))
-            elif pick == 2:
-                player_dialogue(session, "Who does my money go to?",
-                                lambda: guard("The money goes to the city of Al-Kharid."))
-            elif pick == 3:
-                player_dialogue(session, "Yes, ok.",
-                                lambda: self._pay_and_cross(session, loc, from_click=False))
-
-        def choices():
-            choice_dialog(session, "Select an Option", (
-                "No thank you, I'll walk around.", "Who does my money go to?", "Yes, ok.",
-            ), answer)
-
-        player_dialogue(session, "Can I come through this gate?",
-                        lambda: guard("You must pay a toll of 10 gold coins to pass.", choices))
+    def _ask_toll(self, chat, loc):
+        yield chat.player("Can I come through this gate?")
+        yield chat.npc("You must pay a toll of 10 gold coins to pass.")
+        pick = yield chat.choice("Select an Option", (
+            "No thank you, I'll walk around.", "Who does my money go to?", "Yes, ok.",
+        ))
+        if pick == 1:
+            yield chat.player("No, thank you. I'll walk around.")
+            yield chat.npc("Ok suit yourself.")
+        elif pick == 2:
+            yield chat.player("Who does my money go to?")
+            yield chat.npc("The money goes to the city of Al-Kharid.")
+        else:
+            yield chat.player("Yes, ok.")
+            self._pay_and_cross(chat.session, loc, from_click=False)
 
     def _pay_and_cross(self, session, loc, *, from_click):
         if not self._can_cross(session, loc):

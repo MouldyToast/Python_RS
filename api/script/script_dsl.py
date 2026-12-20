@@ -48,7 +48,7 @@ logger = logging.getLogger("rsprox.dsl")
 __all__ = [
     "init_resolver",
     # NPC ops
-    "on_op_npc", "on_op_npc_named", "on_op_npc_generic",
+    "on_op_npc", "on_npc_dialogue", "on_op_npc_named", "on_op_npc_generic",
     "on_op_npc_t", "on_op_npc_t_specific",
     # Loc ops
     "on_op_loc", "on_op_loc_named", "on_op_loc_generic",
@@ -243,14 +243,25 @@ def _check_resolver():
             "call it during server boot before registering handlers")
 
 
-# ───────────────────────────────────────────────────────────────
-# NPC ops (NpcScriptEventExtensions.kt)
-# ───────────────────────────────────────────────────────────────
-
 def on_op_npc(bus, op, npc_id, handler):
-    """Register handler for OPNPC{op} on a specific NPC type ID.
-    OpenRune: onOpNpc1(type: NpcServerType, action)"""
     bus.subscribe(f"npc_op{op}", npc_id, handler)
+
+
+def on_npc_dialogue(bus, op, npc_id, npc_world, script, *args):
+    from api.player.actions import action_position
+    from api.player_output.dialogs import Dialogue
+
+    def speak(session, npc, **_):
+        origin = action_position(session)
+        index = npc.index
+
+        def valid():
+            return (npc_world.get(index) is npc and npc.type_id == npc_id and not npc.dead
+                    and npc.level == session.cur_level and action_position(session) == origin)
+
+        Dialogue(session, npc_id, npc.name, valid=valid).start(script, *args)
+
+    on_op_npc(bus, op, npc_id, speak)
 
 
 def on_op_npc_named(bus, op, npc_sym, handler):

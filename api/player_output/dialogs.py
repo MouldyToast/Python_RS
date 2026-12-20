@@ -124,16 +124,31 @@ def _open_chat_menu(session, interface, *, unclamp, busy=False):
     run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
 
 
+@dataclass(slots=True)
+class _ChatPrompt:
+    component: tuple
+    callback: Callable | None
+    choices: int = 0
+    on_close: Callable | None = None
+    on_cancel: Callable | None = None
+
+    def close(self, session):
+        if self.on_cancel is not None:
+            self.on_cancel()
+        if self.on_close is not None:
+            self.on_close(session)
+
+
 def confirm_destroy(session, item, title, note, on_confirm):
     from api.player_output.ui_api import if_set_events, run_client_script
 
     _open_chat_menu(session, CONFIRM_DESTROY[0], unclamp=0)
     run_client_script(session, CS2_CONFIRM_DESTROY_INIT, *item, title, note)
     if_set_events(session, CONFIRM_DESTROY, 0, 1, EV_PAUSEBUTTON)
-    session.pending_chat_continue = (on_confirm,)
+    session.pending_chat = _ChatPrompt(CONFIRM_DESTROY, on_confirm)
 
 
-def _resume_chat(session, component, sub):
+def _resume_chat(session, component, sub, prompt=None):
     from api.player_output.ui_api import if_close_sub
 
     if not getattr(session, "logged_in", True):
@@ -142,21 +157,27 @@ def _resume_chat(session, component, sub):
         return False
     if not session.ui.has_event(*component, sub, EV_PAUSEBUTTON):
         return False
+    delayed = is_delayed(session)
+    if prompt is not None and not delayed:
+        prompt.on_cancel = None
     if_close_sub(session, CHAT_MODAL)
-    return not is_delayed(session)
+    return not delayed
 
 
-def _continue_chat(component, session, child, sub):
-    pending = getattr(session, "pending_chat_continue", None)
-    if pending is None or child != component[1]:
+def _continue_chat(interface, session, child, sub):
+    prompt = getattr(session, "pending_chat", None)
+    if prompt is None or prompt.component != (interface, child):
         return
-    if component == CONFIRM_DESTROY and sub not in (0, 1):
+    if prompt.component == CHATMENU_OPTIONS and not 1 <= sub <= prompt.choices:
         return
-    if not _resume_chat(session, component, sub):
+    if prompt.component == CONFIRM_DESTROY and sub not in (0, 1):
         return
-    (callback,) = pending
-    if callback is not None and (component != CONFIRM_DESTROY or sub == 1):
-        callback()
+    if not _resume_chat(session, prompt.component, sub, prompt):
+        return
+    if prompt.component == CHATMENU_OPTIONS:
+        prompt.callback(sub)
+    elif prompt.callback is not None and (prompt.component != CONFIRM_DESTROY or sub == 1):
+        prompt.callback()
 
 
 def choice_dialog(session, title, options, callback, *, busy=False, on_close=None, deferred_busy_if=None):
@@ -165,11 +186,10 @@ def choice_dialog(session, title, options, callback, *, busy=False, on_close=Non
     _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1, busy=busy)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
     if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
-    pending = session.pending_choice_input = (callback, len(options))
-    session.chat_modal_cleanup = on_close
+    pending = session.pending_chat = _ChatPrompt(CHATMENU_OPTIONS, callback, len(options), on_close)
     if deferred_busy_if is not None:
         _defer_busy(session, CHAT_MODAL,
-                    lambda player: player.pending_choice_input is pending and deferred_busy_if(player))
+                    lambda player: player.pending_chat is pending and deferred_busy_if(player))
 
 
 def held_choice_dialog(session, item, title, options, callback, *, slot=None, busy=False):
@@ -180,13 +200,40 @@ def held_choice_dialog(session, item, title, options, callback, *, slot=None, bu
         choice_dialog(session, title, options, submit, busy=busy)
 
 
-def _chatmenu_continue(session, child, sub):
-    pending = getattr(session, "pending_choice_input", None)
-    if pending is None or child != CHATMENU_OPTIONS[1]:
-        return
-    callback, count = pending
-    if 1 <= sub <= count and _resume_chat(session, CHATMENU_OPTIONS, sub):
-        callback(sub)
+@dataclass(slots=True)
+class Dialogue:
+    """Yield player lines, NPC lines and one-based choices from a conversation."""
+
+    session: object
+    npc_id: int
+    name: str
+    valid: Callable[[], bool] | None = None
+
+    def player(self, text, *, expression=567):
+        return partial(player_dialogue, self.session, text, expression=expression)
+
+    def npc(self, text, *, expression=567):
+        return partial(npc_dialogue, self.session, self.npc_id, self.name, text, expression=expression)
+
+    def choice(self, title, options):
+        return partial(choice_dialog, self.session, title, options)
+
+    def start(self, script, *args):
+        self._advance(script(self, *args))
+
+    def _advance(self, conversation, pick=None):
+        combat = getattr(self.session, "combat", None)
+        if (not getattr(self.session, "logged_in", True) or is_delayed(self.session)
+                or getattr(combat, "dying_ticks", -1) >= 0
+                or (self.valid is not None and not self.valid())):
+            conversation.close()
+            return
+        try:
+            prompt = conversation.send(pick)
+        except StopIteration:
+            return
+        prompt(partial(self._advance, conversation))
+        self.session.pending_chat.on_cancel = conversation.close
 
 
 def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
@@ -219,7 +266,7 @@ def _head_dialogue(session, iface, head, name_component, text_component, continu
                       1, 1, 16, (text_component[0] << 16) | text_component[1])
     if_set_events(session, continue_component, -1, -1, EV_PAUSEBUTTON)
     if_set_text(session, continue_component, "Click here to continue")
-    session.pending_chat_continue = (callback,)
+    session.pending_chat = _ChatPrompt(continue_component, callback)
 
 
 MESSAGEBOX_INTERFACE = 229
@@ -243,7 +290,7 @@ def mesbox(session, text, callback):
                   start=-1, end=-1, mask=EV_PAUSEBUTTON)
     if_set_text(session, MESSAGEBOX_CONTINUE, "Click here to continue")
     run_client_script(session, 1508, "0")
-    session.pending_chat_continue = (callback,)
+    session.pending_chat = _ChatPrompt(MESSAGEBOX_CONTINUE, callback)
 
 
 OBJECTBOX_INTERFACE = 193
@@ -269,8 +316,7 @@ def item_statement(session, item_id, text, callback=None, *, announce=True, busy
     if_set_events(session, OBJECTBOX_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
     _send(session, *interface_output.set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
     if_set_text(session, OBJECTBOX_TEXT, text)
-    session.pending_chat_continue = (callback,)
-    session.chat_modal_cleanup = on_close
+    session.pending_chat = _ChatPrompt(OBJECTBOX_UNIVERSE, callback, on_close=on_close)
 
 
 def double_item_statement(session, first, second, text, callback=None):
@@ -286,7 +332,7 @@ def double_item_statement(session, first, second, text, callback=None):
     _send(session, *interface_output.set_object(11, 1, first, ITEM_STATEMENT_ZOOM), "objectbox first")
     _send(session, *interface_output.set_object(11, 3, second, ITEM_STATEMENT_ZOOM), "objectbox second")
     if_set_text(session, (11, 2), text)
-    session.pending_chat_continue = (callback,)
+    session.pending_chat = _ChatPrompt((11, 4), callback)
 
 
 def object_dialog(session, title, callback, *, market_only=False):
@@ -315,13 +361,10 @@ def name_dialog(session, title, callback):
 
 PAUSEBUTTON_HANDLERS = {
     interfaces.skillmulti: _skill_menu_continue,
-    CHATMENU_INTERFACE: _chatmenu_continue,
-    MESSAGEBOX_INTERFACE: partial(_continue_chat, MESSAGEBOX_CONTINUE),
-    OBJECTBOX_INTERFACE: partial(_continue_chat, OBJECTBOX_UNIVERSE),
-    11: partial(_continue_chat, (11, 4)),
-    interfaces.chat_left: partial(_continue_chat, components.chat_left_continue),
-    interfaces.chat_right: partial(_continue_chat, components.chat_right_continue),
-    CONFIRM_DESTROY[0]: partial(_continue_chat, CONFIRM_DESTROY),
+    **{interface: partial(_continue_chat, interface) for interface in (
+        CHATMENU_INTERFACE, MESSAGEBOX_INTERFACE, OBJECTBOX_INTERFACE, 11,
+        interfaces.chat_left, interfaces.chat_right, CONFIRM_DESTROY[0],
+    )},
 }
 
 

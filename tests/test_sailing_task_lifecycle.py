@@ -732,7 +732,7 @@ class NoticeboardPackets(BankPacketTestCase):
         self.cancel_prompt()
         PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
         self.answer(1)
-        self.assertIsNone(self.player.pending_choice_input)
+        self.assertFalse(self.player.ui.contains_modal(219))
         self.assertEqual(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id, self.task.task_id)
 
     def test_cancel_preference_survives_json_and_skips_only_the_confirmation(self):

@@ -124,7 +124,7 @@ class CaveWarningTests(unittest.TestCase):
         store.defs = {4331: (622, 29, 29), 10670: (1021, 28, 28)}
         self.player = SimpleNamespace(
             username="player", ui=InterfaceState(), logged_in=True, incoming_packets=deque(),
-            cur_x=3749, cur_z=2973, cur_level=0, pending_choice_input=None,
+            cur_x=3749, cur_z=2973, cur_level=0,
             player_info_state=Mock(active_face_entity=None), varps=PlayerVarps(store), running=False,
             target_x=-1, target_z=-1, interaction=None, writer=Mock(), packet_writer=Mock(),
         )
@@ -139,7 +139,7 @@ class CaveWarningTests(unittest.TestCase):
         self.send(client_encoders.oploc(2, 3650, 3748, 2973))
         process_interaction(self.player, None, self.bus, 1)
         self.assertIsNone(self.player.interaction)
-        self.assertIsNotNone(self.player.pending_choice_input)
+        self.assertTrue(self.player.ui.contains_modal(219))
 
     def reply(self, slot, component=1):
         return client_encoders.resume_pause_button(219 << 16 | component, slot)
@@ -150,7 +150,7 @@ class CaveWarningTests(unittest.TestCase):
         for slot, expected in ((2, 7), (1, 7 | 1 << 29), (1, 7)):
             self.open_warning()
             self.send(self.reply(slot), self.reply(1))
-            self.assertIsNone(self.player.pending_choice_input)
+            self.assertFalse(self.player.ui.contains_modal(219))
             self.assertEqual(self.player.varps.get_varp(622), expected)
             self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), (3749, 2973, 0))
 
@@ -165,7 +165,7 @@ class CaveWarningTests(unittest.TestCase):
         for packet in ((ClientProt.CLOSE_MODAL, b""), encode_game_click(MoveGameClick(3750, 2973, 0))):
             self.open_warning()
             self.send(packet, self.reply(1))
-            self.assertIsNone(self.player.pending_choice_input)
+            self.assertFalse(self.player.ui.contains_modal(219))
             self.assertEqual(self.player.varps.get_varbit(4331), 0)
 
     def test_replaced_modal_cancels_choice(self):

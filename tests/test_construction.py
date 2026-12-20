@@ -113,7 +113,7 @@ class ConstructionPackets(MapTestCase):
         self.room.kind = "SKILL_HALL"
         self.click(15380)
         self.pick(458, 2, 1)
-        self.assertIsNotNone(self.player.pending_choice_input)
+        self.assertTrue(self.player.ui.contains_modal(219))
         self.player.poh_active.house.rooms[:] = [Room("SKILL_HALL", 1, 1, 1, 0)]
         self.pick(219, 1, 1)
         self.assertIsNone(getattr(self.player, "poh_build_task", None))
@@ -146,7 +146,7 @@ class ConstructionPackets(MapTestCase):
             self.assertEqual(self.player.open_modal_ifaces, [212])
         self.pick(212, 4, 1)
         self.assertEqual(self.player.poh_preview["kind"], "PARLOUR")
-        self.assertIsNotNone(self.player.pending_choice_input)
+        self.assertTrue(self.player.ui.contains_modal(219))
         self.pick(219, 1, 4)
         self.assertIsNone(getattr(self.player, "poh_preview", None))
 

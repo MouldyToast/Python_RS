@@ -531,13 +531,6 @@ def if_set_events(session, comp, start, end, mask, *, send=None):
     send(*encode_if_set_events(*comp, start, end, mask), f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
-_CHAT_DIALOG_ATTRS = (
-    "pending_chat_continue",
-    "pending_skill_menu",
-    "pending_choice_input",
-)
-
-
 def clear_chat_dialog(session):
     ui = getattr(session, "ui", None)
     target = components.chatbox_chatmodal
@@ -552,18 +545,17 @@ def _clear_chat_input(session):
         cancel_input_dialog(session)
     else:
         _release_busy(session)
-    for attr in _CHAT_DIALOG_ATTRS:
-        if getattr(session, attr, None) is not None:
-            setattr(session, attr, None)
-    cleanup = getattr(session, "chat_modal_cleanup", None)
-    if cleanup is not None:
-        session.chat_modal_cleanup = None
-        cleanup(session)
+    session.pending_skill_menu = None
+    prompt = getattr(session, "pending_chat", None)
+    if prompt is not None:
+        session.pending_chat = None
+        prompt.close(session)
 
 
 def has_chat_dialog(session):
     return (getattr(session, "pending_input", None) is not None
-            or any(getattr(session, attr, None) is not None for attr in _CHAT_DIALOG_ATTRS))
+            or getattr(session, "pending_chat", None) is not None
+            or getattr(session, "pending_skill_menu", None) is not None)
 
 
 def has_modal(session):

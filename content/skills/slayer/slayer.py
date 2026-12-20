@@ -3,9 +3,8 @@
 import random
 
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_op_npc, on_op_held, on_player_login
+from api.script.script_dsl import on_npc_dialogue, on_op_npc, on_op_held, on_player_login
 from api.player_output.ui_api import mes
-from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps
 from api.skills.skill_xp import stat_advance
 from api.combat.combat_formulas.combat_formulas import combat_level
@@ -125,27 +124,13 @@ class SlayerScript(PluginScript):
             if not m["active"]:
                 continue
             for npc_id in m["npc_ids"]:
-                on_op_npc(bus, 1, npc_id, self._make_talk(mkey))
-                on_op_npc(bus, 3, npc_id, self._make_assignment(mkey))
+                on_npc_dialogue(bus, 1, npc_id, server.npc_world, self._talk, mkey)
+                on_npc_dialogue(bus, 3, npc_id, server.npc_world, self._assignment, mkey)
                 on_op_npc(bus, 4, npc_id, self._make_trade(mkey))
                 on_op_npc(bus, 5, npc_id, self._make_rewards(mkey))
 
         on_op_held(bus, 2, GEM_OBJ, self._gem_check)   # iop2=Check
         on_op_held(bus, 4, GEM_OBJ, self._gem_check)   # iop4=Log
-
-    # ── closure factories (avoid late-binding on mkey) ─────────
-
-    def _make_talk(self, mkey):
-        def handler(session=None, **_):
-            if session is not None:
-                self._talk(session, mkey)
-        return handler
-
-    def _make_assignment(self, mkey):
-        def handler(session=None, **_):
-            if session is not None:
-                self._assignment(session, mkey)
-        return handler
 
     def _make_trade(self, mkey):
         def handler(session=None, **_):
@@ -281,29 +266,25 @@ class SlayerScript(PluginScript):
             mes(session, "You need something new to hunt.")
         mes(session, "You have %d Slayer reward points." % st.points)
 
-    # ── master dialogue ────────────────────────────────────────
-
-    def _talk(self, session, mkey):
-        st = _state(session)
+    def _talk(self, chat, mkey):
+        st = _state(chat.session)
         display = MASTERS[mkey]["display"]
         options = ["I need another assignment.",
                    "How am I doing so far?",
-                   "Let's talk about the difficulty of my assignments.",
-                   "Er... nothing."]
-        if st.blocked:
-            options.insert(3, "I'd like to unblock a task.")
-
-        def picked(choice):
-            if choice == 1:
-                self._assignment(session, mkey)
-            elif choice == 2:
-                self._status(session)
-            elif choice == 3:
-                self._difficulty(session, display)
-            elif choice == 4 and st.blocked:
-                self._unblock(session)
-
-        choice_dialog(session, display, options, picked)
+                   "Let's talk about the difficulty of my assignments."]
+        can_unblock = bool(st.blocked)
+        if can_unblock:
+            options.append("I'd like to unblock a task.")
+        options.append("Er... nothing.")
+        choice = yield chat.choice(display, options)
+        if choice == 1:
+            yield from self._assignment(chat, mkey)
+        elif choice == 2:
+            self._status(chat.session)
+        elif choice == 3:
+            yield from self._difficulty(chat, display)
+        elif choice == 4 and can_unblock:
+            yield from self._unblock(chat)
 
     def _status(self, session):
         st = _state(session)
@@ -314,64 +295,48 @@ class SlayerScript(PluginScript):
             mes(session, "You're currently assigned to kill %s; %d "
                 "more to go." % (TASKS[st.task]["name"], st.remaining))
 
-    def _difficulty(self, session, display):
+    def _difficulty(self, chat, display):
+        session = chat.session
         st = _state(session)
-        if st.check_combat:
-            mes(session, "%s: I'm currently assigning you tasks "
-                "suited to your combat level." % display)
-            options = ["That's fine - keep them appropriate.",
-                       "Stop checking my combat level - I can take "
-                       "anything!"]
-
-            def picked(choice):
-                if choice == 2:
-                    st.check_combat = False
-                    mes(session, "From now on your assignments will "
-                        "ignore your combat level.")
+        check_combat = st.check_combat
+        if check_combat:
+            mes(session, f"{display}: I'm currently assigning you tasks suited to your combat level.")
+            options = ("That's fine - keep them appropriate.",
+                       "Stop checking my combat level - I can take anything!")
         else:
-            mes(session, "%s: I'm currently ignoring your combat "
-                "level when assigning tasks." % display)
-            options = ["That's fine - I can handle any task.",
-                       "In future, please don't give anything too "
-                       "tough."]
+            mes(session, f"{display}: I'm currently ignoring your combat level when assigning tasks.")
+            options = ("That's fine - I can handle any task.",
+                       "In future, please don't give anything too tough.")
+        choice = yield chat.choice(display, options)
+        if choice == 2:
+            st.check_combat = not check_combat
+            if st.check_combat:
+                mes(session, "From now on your assignments will match your combat level.")
+            else:
+                mes(session, "From now on your assignments will ignore your combat level.")
 
-            def picked(choice):
-                if choice == 2:
-                    st.check_combat = True
-                    mes(session, "From now on your assignments will "
-                        "match your combat level.")
-
-        choice_dialog(session, display, options, picked)
-
-    def _unblock(self, session):
-        st = _state(session)
+    def _unblock(self, chat):
+        st = _state(chat.session)
         blocked = list(st.blocked)
         if not blocked:
             return
-        names = [TASKS[k]["name"] for k in blocked]
+        choice = yield chat.choice("Unblock which task?", [TASKS[key]["name"] for key in blocked])
+        key = blocked[choice - 1]
+        if key in st.blocked:
+            st.blocked.remove(key)
+            mes(chat.session, f"{TASKS[key]['name']} tasks can now be assigned to you again.")
 
-        def picked(choice):
-            if 1 <= choice <= len(blocked):
-                key = blocked[choice - 1]
-                if key in st.blocked:
-                    st.blocked.remove(key)
-                    mes(session, "%s tasks can now be assigned to you "
-                        "again." % TASKS[key]["name"])
-
-        choice_dialog(session, "Unblock which task?", names, picked)
-
-    # ── assignment flow ────────────────────────────────────────
-
-    def _assignment(self, session, mkey):
+    def _assignment(self, chat, mkey):
+        session = chat.session
         st = _state(session)
         m = MASTERS[mkey]
         display = m["display"]
 
         if st.task is not None:
             if mkey == "turael":
-                self._turael_current_task(session, st)
+                yield from self._turael_current_task(chat, st)
             else:
-                self._current_task_menu(session, st, display)
+                yield from self._current_task_menu(chat, st, display)
             return
 
         if base_level(session.stats, STAT_SLAYER) < m["slayer_req"]:
@@ -385,23 +350,25 @@ class SlayerScript(PluginScript):
                 "seek out an easier master." % (display, m["combat_req"]))
             return
 
-        self._generate(session, st, mkey)
+        yield from self._new_assignment(chat, st, mkey)
 
-    def _current_task_menu(self, session, st, display):
-        task = TASKS[st.task]
+    def _current_task_menu(self, chat, st, display):
+        session = chat.session
+        assigned = st.task
+        task = TASKS[assigned]
         mes(session, "%s: You're still hunting %s; you have %d to go."
             % (display, task["name"], st.remaining))
         options = ["I'll keep my current task.",
                    "Cancel my task (%d points)." % CANCEL_COST,
                    "Block my task (%d points)." % BLOCK_COST]
 
-        def picked(choice):
-            if choice == 2:
-                self._cancel_task(session, st)
-            elif choice == 3:
-                self._block_task(session, st)
-
-        choice_dialog(session, display, options, picked)
+        choice = yield chat.choice(display, options)
+        if st.task != assigned:
+            return
+        if choice == 2:
+            self._cancel_task(session, st)
+        elif choice == 3:
+            self._block_task(session, st)
 
     def _cancel_task(self, session, st):
         if st.task is None:
@@ -441,9 +408,10 @@ class SlayerScript(PluginScript):
         mes(session, "You will no longer be assigned %s; return to a "
             "Slayer master for a new task." % blocked_name)
 
-    # Turael with a task: replace harder tasks, remind about his own.
-    def _turael_current_task(self, session, st):
-        task = TASKS[st.task]
+    def _turael_current_task(self, chat, st):
+        session = chat.session
+        assigned = st.task
+        task = TASKS[assigned]
         turael_set = task["masters"].get("turael")
         replaceable = (st.master == "krystilia"
                        or turael_set is None
@@ -459,17 +427,26 @@ class SlayerScript(PluginScript):
         options = ["Yes please - give me an easier task.",
                    "No thanks, I'll keep my current task."]
 
-        def picked(choice):
-            if choice != 1:
-                return
-            st.streak = 0
-            st.task = None
-            st.remaining = 0
-            st.initial = 0
-            st.last_task = None
-            self._generate(session, _state(session), "turael")
+        choice = yield chat.choice("Turael", options)
+        if choice != 1 or st.task != assigned:
+            return
+        st.streak = 0
+        st.task = None
+        st.remaining = 0
+        st.initial = 0
+        st.last_task = None
+        yield from self._new_assignment(chat, st, "turael")
 
-        choice_dialog(session, "Turael", options, picked)
+    def _new_assignment(self, chat, st, mkey):
+        self._generate(chat.session, st, mkey)
+        if st.task is None:
+            return
+        tip = TASKS[st.task].get("tip")
+        if tip:
+            display = MASTERS[mkey]["display"]
+            choice = yield chat.choice(display, ("Got any tips for me?", "Okay, great!"))
+            if choice == 1:
+                mes(chat.session, f"{display}: {tip}")
 
     def _generate(self, session, st, mkey):
         slayer = base_level(session.stats, STAT_SLAYER)
@@ -544,13 +521,3 @@ class SlayerScript(PluginScript):
 
         mes(session, "%s: Your new task is to kill %d %s."
             % (MASTERS[mkey]["display"], amount, task["name"]))
-        tip = task.get("tip")
-        if not tip:
-            return
-        options = ["Got any tips for me?", "Okay, great!"]
-
-        def picked(choice):
-            if choice == 1:
-                mes(session, "%s: %s" % (MASTERS[mkey]["display"], tip))
-
-        choice_dialog(session, MASTERS[mkey]["display"], options, picked)

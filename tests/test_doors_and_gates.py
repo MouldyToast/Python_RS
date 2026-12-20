@@ -13,7 +13,8 @@ from api.instances import instance_region
 from api.locs.door_catalog import DoorCatalog
 from api.locs.door_state import Loc
 from api.parsers.multiloc_builder import build_multiloc_table
-from api.player_output.dialogs import register_dialog_packets
+from api.player_output.dialogs import mesbox, register_dialog_packets
+from api.player_output.ui_api import has_chat_dialog
 from api.player_output.interfaces import InterfaceState
 from api.script import script_dsl
 from api.stats.stats import STAT_CRAFTING, init_stats
@@ -35,6 +36,8 @@ from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.reach_strategy import reached
 from net import client_encoders, interface_output
 from net.crypto import IsaacRandom
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf, PacketReader
 from net.protocol_defs_r243 import ClientProt
@@ -559,6 +562,88 @@ class DoorAndGateTests(MapTestCase):
                 self.assertFalse(player.ui.modals)
                 self.assertEqual(inv_count(get_inv(player, INV_INVENTORY), 995), 14)
                 self.assertEqual(player.cur_x, south.x - 1)
+
+    def test_al_kharid_decline_and_information_finish_without_crossing(self):
+        self.place_cached(*AL_KHARID)
+        south = AL_KHARID[0]
+        for pick, answer, response in (
+            (1, "No, thank you. I'll walk around.", "Ok suit yourself."),
+            (2, "Who does my money go to?", "The money goes to the city of Al-Kharid."),
+        ):
+            with self.subTest(pick=pick):
+                player = self.toll_player()
+                self.click(player, south, visible_id=44052)
+                for reply in ((217, 5, -1), (231, 5, -1), (219, 1, pick), (217, 5, -1), (231, 5, -1)):
+                    self.assertTrue(player.ui.contains_modal(reply[0]))
+                    self.reply(player, *reply)
+                packets = [call.args[:2] for call in player.packet_writer.send_raw.call_args_list]
+                self.assertIn(interface_output.set_text(217, 6, answer), packets)
+                self.assertIn(interface_output.set_text(231, 6, response), packets)
+                self.assertFalse(has_chat_dialog(player))
+                self.assertFalse(player.ui.modals)
+                process_queues(player)
+                process_interaction(player, self.map_loader, self.bus, 10)
+                self.assertEqual(inv_count(get_inv(player, INV_INVENTORY), 995), 14)
+                self.assertEqual((player.cur_x, player.cur_z), (south.x - 1, south.z))
+                self.assert_live(*AL_KHARID)
+
+    def test_al_kharid_late_payment_cannot_replace_walk_or_new_dialogue(self):
+        self.place_cached(*AL_KHARID)
+        south = AL_KHARID[0]
+        for action in ("walk", "replace"):
+            with self.subTest(action=action):
+                player = self.toll_player()
+                self.click(player, south, visible_id=44052)
+                for reply in ((217, 5, -1), (231, 5, -1), (219, 1, 3)):
+                    self.reply(player, *reply)
+                self.assertTrue(player.ui.contains_modal(217))
+                if action == "walk":
+                    destination = (south.x - 3, south.z)
+                    (opcode, _), payload = encode_game_click(MoveGameClick(*destination, 0))
+                    player.incoming_packets.append((opcode, payload))
+                else:
+                    mesbox(player, "Replacement", None)
+                self.reply(player, 217, 5, -1)
+                process_queues(player)
+                if action == "walk":
+                    self.assertEqual((player.target_x, player.target_z), destination)
+                    self.assertTrue(player.client_route_requested)
+                else:
+                    self.assertTrue(player.ui.contains_modal(229))
+                    self.reply(player, 229, 4, -1)
+                self.assertFalse(has_chat_dialog(player))
+                self.assertFalse(player.ui.modals)
+                self.assertEqual(inv_count(get_inv(player, INV_INVENTORY), 995), 14)
+                self.assert_live(*AL_KHARID)
+
+    def test_al_kharid_east_guard_rechecks_coins_and_location_on_final_continue(self):
+        self.place_cached(*AL_KHARID)
+        south = AL_KHARID[0]
+        for reason in ("coins", "position"):
+            with self.subTest(reason=reason):
+                player = self.toll_player()
+                player.cur_x = south.x
+                self.click(player, south, visible_id=44052)
+                self.reply(player, 217, 5, -1)
+                self.assertIn(interface_output.set_npc_head(231, 2, 4288),
+                              [call.args[:2] for call in player.packet_writer.send_raw.call_args_list])
+                self.reply(player, 231, 5, -1)
+                for child, row in ((5, 1), (1, 0), (1, 4)):
+                    self.reply(player, 219, child, row)
+                    self.assertTrue(player.ui.contains_modal(219))
+                self.reply(player, 219, 1, 3)
+                bag = get_inv(player, INV_INVENTORY)
+                if reason == "coins":
+                    bag[0] = (995, 9)
+                else:
+                    player.cur_x += 2
+                self.reply(player, 217, 5, -1)
+                if reason == "coins":
+                    self.assertTrue(player.ui.contains_modal(217))
+                    self.reply(player, 217, 5, -1)
+                self.assertFalse(has_chat_dialog(player))
+                self.assertEqual(inv_count(bag, 995), 9 if reason == "coins" else 14)
+                self.assert_live(*AL_KHARID)
 
     def test_al_kharid_requires_toll_and_dialogue_crosses_on_next_tick(self):
         self.place_cached(*AL_KHARID)

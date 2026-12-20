@@ -1,5 +1,6 @@
 import json
 from random import Random
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,17 +13,24 @@ from api.combat.death.player_death import process_dying
 from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.mechanics.toxins.player_poison import HITMARK_POISON, try_poison
+from api.player_output.dialogs import register_dialog_packets
+from api.player_output.interfaces import InterfaceState
 from api.skills.skill_xp import stat_advance
 from api.stats.player_regen import regenerate_hitpoints
 from api.stats.stats import (
     STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_SLAYER, base_level, init_stats,
     send_stat, set_current_level, xp_for_level,
 )
-from content.skills.slayer.slayer import SlayerScript
+from content.skills.slayer.slayer import SlayerScript, SlayerState
+from content.skills.slayer.slayer_defs import BLOCK_COST, CANCEL_COST, MASTERS
 from engine.events.event_bus import EventBus, PluginScan
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
 from game_server import PlayerSession
-from net import player_codecs, social_codecs
+from net import client_encoders, player_codecs, social_codecs
 from net.player_info import PlayerInfoState
 
 
@@ -287,25 +295,106 @@ class PlayerStatsTests(unittest.TestCase):
         self.assertEqual(self.player.varps.get_varbit(4103), 0)
         self.assertFalse(state.incoming_hits)
 
-    def test_slayer_master_uses_earned_slayer_and_combat_levels(self):
-        script = SlayerScript()
-        script.rng = Random(1)
+    def start_slayer(self, master="duradel"):
+        self.bus = EventBus()
+        self.player.ui = InterfaceState(self.bus)
         self.player.varps = Mock(flush_changed=lambda: ())
+        self.player.combat = CombatState()
+        self.player.slayer = SlayerState()
+        profile = MASTERS[master]
+        self.master = SimpleNamespace(
+            type_id=profile["npc_ids"][0], name=profile["display"], index=1, size=1, dead=False,
+            level=self.player.cur_level, cur_x=self.player.cur_x + 1, cur_z=self.player.cur_z,
+            defn=SimpleNamespace(ops={1: "Talk-to", 3: "Assignment"}),
+        )
+        self.world = {1: self.master}
+        server = SimpleNamespace(npc_world=self.world, persistence_registry=Mock(),
+                                 packet_registry=PacketHandlerRegistry())
+        script = SlayerScript()
+        script.startup(self.bus, server)
+        script.rng = Random(1)
+        register_dialog_packets(server)
+        dispatcher = InteractionDispatcher(None, self.world)
+        dispatcher.bus = self.bus
+        self.inputs = PlayerInputProcess({}, dispatcher, self.bus, None, Mock(),
+                                         packet_registry=server.packet_registry)
+        return self.player.slayer
+
+    def click_master(self, op):
+        (opcode, _), payload = client_encoders.opnpc(op, 1)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+        process_interaction(self.player, None, self.bus, 1)
+
+    def choose(self, option):
+        self.assertTrue(self.player.ui.contains_modal(219))
+        (opcode, _), payload = client_encoders.resume_pause_button(219 << 16 | 1, option)
+        self.inputs._handle_client_packet(self.player, opcode, payload)
+
+    def test_slayer_master_rechecks_npc_and_task_before_charging_points(self):
+        state = self.start_slayer()
+        state.points = BLOCK_COST + CANCEL_COST
+        state.task = "bats"
+        state.remaining = 10
+        self.click_master(1)
+        self.choose(1)
+        self.world[1] = SimpleNamespace(**vars(self.master))
+        self.choose(2)
+        self.assertEqual(state.task, "bats")
+        self.click_master(3)
+        state.task = "birds"
+        self.choose(3)
+        self.assertEqual(state.points, BLOCK_COST + CANCEL_COST)
+        self.assertEqual(state.task, "birds")
+        self.click_master(3)
+        self.choose(3)
+        self.assertEqual(state.blocked, ["birds"])
+        self.assertEqual(state.points, CANCEL_COST)
+        self.click_master(1)
+        self.choose(4)
+        self.choose(1)
+        self.assertFalse(state.blocked)
+        state.task = "bats"
+        self.click_master(3)
+        self.choose(2)
+        self.assertIsNone(state.task)
+        self.assertEqual(state.points, 0)
+
+    def test_slayer_difficulty_and_turael_replacement(self):
+        state = self.start_slayer("turael")
+        self.click_master(1)
+        self.choose(3)
+        self.choose(2)
+        self.assertFalse(state.check_combat)
+        state.task, state.remaining, state.streak = "bats", 90, 5
+        self.click_master(3)
+        self.choose(2)
+        self.assertEqual((state.task, state.remaining, state.streak), ("bats", 90, 5))
+        self.click_master(1)
+        self.choose(1)
+        self.choose(1)
+        self.assertEqual(state.streak, 0)
+        self.assertEqual(state.master, "turael")
+        self.assertTrue(state.task)
+        self.choose(1)
+        self.assertFalse(self.player.ui.modals)
+
+    def test_slayer_master_uses_earned_slayer_and_combat_levels(self):
+        self.start_slayer()
         stats = self.player.stats
         threshold = xp_for_level(50) * 100
         stats[STAT_SLAYER] = [99, threshold - 1]
-        script._assignment(self.player, "duradel")
+        self.click_master(3)
         self.assertIsNone(self.player.slayer.task)
         self.assertIn(b"Slayer level", self.player.packet_writer.send_raw.call_args.args[1])
         for stat in stats:
             stats[stat] = [99, 0]
         stats[STAT_SLAYER] = [1, threshold]
-        script._assignment(self.player, "duradel")
+        self.click_master(3)
         self.assertIsNone(self.player.slayer.task)
         self.assertIn(b"combat level", self.player.packet_writer.send_raw.call_args.args[1])
         for stat in stats:
             if stat != STAT_SLAYER:
                 stats[stat] = [1, xp_for_level(99) * 100]
-        script._assignment(self.player, "duradel")
+        self.click_master(3)
         self.assertIsNotNone(self.player.slayer.task)
         self.assertEqual(self.player.slayer.master, "duradel")

@@ -107,9 +107,9 @@ class TeleportTests(unittest.TestCase):
         process_interaction(player, Mock(), self.bus, 100)
 
     def choose(self, player, option):
-        self.assertIsNotNone(player.pending_choice_input)
+        self.assertTrue(player.ui.contains_modal(219))
         self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, option))
-        self.assertIsNone(player.pending_choice_input)
+        self.assertFalse(player.ui.contains_modal(219))
 
     def test_ring_loc_to_log_confirmation_and_arrival(self):
         player = self.player()
@@ -173,11 +173,11 @@ class TeleportTests(unittest.TestCase):
         delay(player, 1)
         player.packet_writer.reset_mock()
         self.send(player, client_encoders.if_buttonx(149 << 16, 10, 2, 9774))
-        self.assertIsNotNone(player.pending_choice_input)
+        self.assertTrue(player.ui.contains_modal(219))
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list],
                          [social_codecs.game_message(EquipmentDefs(self.defs).examine(9774))])
         self.send(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9774))
-        self.assertIsNone(player.pending_choice_input)
+        self.assertFalse(player.ui.contains_modal(219))
         self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
         callback.assert_not_called()
         self.assertIs(player.interaction, action)
@@ -259,7 +259,7 @@ class TeleportTests(unittest.TestCase):
                     container[slot] = (cape, 1)
                     self.send(player, click)
                     self.assertEqual(player.combat.action_delay, 105)
-                    self.assertIsNone(getattr(player, "pending_choice_input", None))
+                    self.assertFalse(player.ui.contains_modal(219))
                     for _ in range(2):
                         process_queues(player)
                         self.assertIsNone(player.player_info_state.pending_teleport)
@@ -432,7 +432,7 @@ class TeleportTests(unittest.TestCase):
                 _get_inv(player)[2] = (9949, 1)
                 self.send(player, client_encoders.if_subop(149 << 16, button, 2, 9949, row))
                 self.assertEqual(player.combat.action_delay, 0)
-                self.assertIsNone(getattr(player, "pending_choice_input", None))
+                self.assertFalse(player.ui.contains_modal(219))
 
     def test_max_cape_held_and_worn_teleport_rows(self):
         for held_row, op, worn_row, x, z in (

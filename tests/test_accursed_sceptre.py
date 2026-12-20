@@ -215,7 +215,7 @@ class AccursedSceptreTests(WeaponTestCase):
         interface, child = dialogs.CHATMENU_OPTIONS
         packet = client_encoders.resume_pause_button(interface << 16 | child, option)
         self.send(packet, packet)
-        self.assertIsNone(self.player.pending_choice_input)
+        self.assertFalse(self.player.ui.contains_modal(219))
         self.assertFalse(self.player.ui.contains_modal(interface))
 
     def test_eye_choices_recheck_the_original_item_and_inventory(self):
@@ -229,7 +229,7 @@ class AccursedSceptreTests(WeaponTestCase):
                     meta = {key: 3, eye.MATERIAL_KEY: "runes"} if obj == eye.CHARGED else {"serial": 1}
                     inv[0] = item = item_stack(obj, 1, meta)
                     self.send(client_encoders.if_buttonx(149 << 16, 6, 0, obj))
-                    self.assertIsNotNone(player.pending_choice_input)
+                    self.assertTrue(player.ui.contains_modal(219))
                     if change == "metadata":
                         item_meta(item)[key] = 1
                     elif change == "replace":
@@ -306,7 +306,7 @@ class AccursedSceptreTests(WeaponTestCase):
                     inv = self.setup_charging(11230, SCALES)
                     inv[0] = item = BlowpipeState(10, 11230, 3).write((12924, 1))
                     self.send(client_encoders.if_buttonx(149 << 16, button, 0, item[0]))
-                    self.assertIsNotNone(self.player.pending_choice_input)
+                    self.assertTrue(self.player.ui.contains_modal(219))
                     if change == "move":
                         inv[2], inv[0] = item, None
                     elif change == "metadata":
@@ -468,7 +468,7 @@ class AccursedSceptreTests(WeaponTestCase):
                     inv = self.setup_charging(ralos.SPLINTERS)
                     inv[0] = item = item_stack(obj, 1, {key: 2})
                     self.send(client_encoders.if_buttonx(149 << 16, 7, 0, obj))
-                    self.assertIsNotNone(self.player.pending_choice_input)
+                    self.assertTrue(self.player.ui.contains_modal(219))
                     self.assertEqual(self.bits.get(varbits.busy, 0), int(obj == warped.CHARGED))
                     if change == "metadata":
                         item_meta(item)[key] = 1

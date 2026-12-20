@@ -12,6 +12,7 @@ from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
 from api.config.refs import varbits
 from api.instances.instance_manager import get_instance_manager
 from api.player_output.output import _msg, _play_player_anim, _send
+from api.player_output.ui_api import clear_chat_dialog
 from api.stats.stats import send_stat
 
 JINGLE_DEATH_2 = 90
@@ -23,6 +24,7 @@ def player_death(session, st):
     if st.dying_ticks >= 0:
         return
     st.dying_ticks = 0
+    clear_chat_dialog(session)
     manager = get_instance_manager()
     instance = manager.session_for_player(session) if manager else None
     if instance and instance.death_override:

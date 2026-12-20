@@ -10,7 +10,8 @@ from typing import Dict
 from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
 from api.inv_plugin.inventory_api import inv_exchange
-from api.player_output.dialogs import item_statement, npc_dialogue
+from api.player.actions import action_position
+from api.player_output.dialogs import item_statement
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN, inv_add_all
 from api.mechanics.task_slots import TaskSlot
@@ -148,11 +149,6 @@ def _more_crates(left, verb):
         return f" There is one more crate of this type to {verb}."
     count = _CRATE_NUMBERS[left] if left < len(_CRATE_NUMBERS) else left
     return f" There are {count} more crates of this type to {verb}."
-
-
-def _courier_position(session):
-    return tuple(getattr(session, field, None)
-                 for field in ("cur_x", "cur_z", "cur_level", "worldentity_ride"))
 
 
 def cancel_courier_action(session):
@@ -550,7 +546,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         return
 
     token = session._courier_action = object()
-    position = _courier_position(session)
+    position = action_position(session)
     carried_slot = session.varps.get_varbit(VB_LAST_CARGO_TAKEN)
     session.varps.set_varbit(VB_BUSY, 1)
     _flush_varps(session)
@@ -563,7 +559,7 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
         worn = get_inv(s, INV_WORN)
         vp = s.varps
         if (getattr(s, "logged_in", True) is False
-                or _courier_position(s) != position
+                or action_position(s) != position
                 or TaskSlot.read(vp, slot_vbs) != state
                 or worn[CARGO_WORN_SLOT] != (cargo_obj_id, 1)
                 or vp.get_varbit(VB_CARRYING_CARGO) != 1
@@ -764,27 +760,13 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     pending.pop(obj_id, None)
 
 
-def _master_reply(session, server, npc, callback):
-    position = _courier_position(session)
-
-    def reply(*args):
-        if _courier_position(session) != position or server.npc_world.get(npc.index) is not npc or npc.dead:
-            return
-        callback(*args)
-
-    return reply
-
-
-def _master_say(session, npc, text, callback=None):
-    npc_dialogue(session, npc.type_id, npc.name, text, callback=callback)
-
-
-def _claim_rewards(session, npc, *, server, **_):
+def _claim_rewards(chat, server):
     from engine.game.inv import get_inv, inv_send
 
+    session = chat.session
     pending = _reward_state(session).unclaimed
     if not pending:
-        _master_say(session, npc, "According to my records, you don't have any port task rewards to claim.")
+        yield chat.npc("According to my records, you don't have any port task rewards to claim.")
         return
     backpack = get_inv(session, INV_INVENTORY)
     kept = []
@@ -794,10 +776,11 @@ def _claim_rewards(session, npc, *, server, **_):
     if len(kept) != len(pending):
         pending[:] = kept
         inv_send(session, backpack)
-    _master_say(session, npc, MSG_TASK_MASTER_THANKS)
+    yield chat.npc(MSG_TASK_MASTER_THANKS)
 
 
-def _master_cancel(session, npc, *, server, **_):
+def _master_cancel(chat, server):
+    session = chat.session
     tables = server.sailing_content.port_tasks
     held = []
     for index, fields in TASK_SLOTS.items():
@@ -806,65 +789,45 @@ def _master_cancel(session, npc, *, server, **_):
         if task is not None and task.cancellable:
             held.append((index, state, task))
     if not held:
-        _master_say(session, npc, "I'm afraid you don't have any assigned tasks for me to cancel.")
+        yield chat.npc("I'm afraid you don't have any assigned tasks for me to cancel.")
         return
-    _master_cancel_page(session, npc, server, held, 0)
-
-
-def _master_cancel_page(session, npc, server, held, start):
-    from api.player_output.dialogs import choice_dialog
-
-    page = held[start:start + 4]
-    more = start + len(page) < len(held)
-    labels = [task.name for _, _, task in page] + ["More..." if more else "Never mind"]
-
-    def choose(pick):
-        if 1 <= pick <= len(page):
+    for start in range(0, len(held), 4):
+        page = held[start:start + 4]
+        more = start + len(page) < len(held)
+        labels = [task.name for _, _, task in page] + ["More..." if more else "Never mind"]
+        pick = yield chat.choice("Select a port task to cancel.", labels)
+        if pick <= len(page):
             index, state, task = page[pick - 1]
             if _cancel_port_task(session, server, task, index, state):
-                _master_say(session, npc, "There you go. That's all sorted for you.")
-        elif pick == len(page) + 1 and more:
-            _master_cancel_page(session, npc, server, held, start + len(page))
-
-    choice_dialog(session, "Select a port task to cancel.", labels,
-                  _master_reply(session, server, npc, choose))
+                yield chat.npc("There you go. That's all sorted for you.")
+            return
 
 
-def _master_talk(session, npc, *, server, **_):
-    from api.player_output.dialogs import choice_dialog, player_dialogue
-
-    labels = ["I'd like to claim my port task rewards.", "I'd like to cancel a port task.", "I'm good, thanks."]
-
-    def choose(pick):
-        if pick in (1, 2):
-            handler = _claim_rewards if pick == 1 else _master_cancel
-            player_dialogue(session, labels[pick - 1], callback=_master_reply(
-                session, server, npc, lambda: handler(session, npc, server=server)))
-        elif pick == 3:
-            player_dialogue(session, labels[2])
-
-    def menu():
-        choice_dialog(session, "Select an option", labels, _master_reply(session, server, npc, choose))
-
-    def greet():
-        _master_say(session, npc, "Hi, sailor. How can I help you?",
-                    callback=_master_reply(session, server, npc, menu))
-
-    player_dialogue(session, "Hello.", callback=_master_reply(session, server, npc, greet))
+def _master_talk(chat, server):
+    labels = ("I'd like to claim my port task rewards.", "I'd like to cancel a port task.", "I'm good, thanks.")
+    yield chat.player("Hello.")
+    yield chat.npc("Hi, sailor. How can I help you?")
+    pick = yield chat.choice("Select an option", labels)
+    yield chat.player(labels[pick - 1])
+    if pick == 1:
+        yield from _claim_rewards(chat, server)
+    elif pick == 2:
+        yield from _master_cancel(chat, server)
 
 
 def register_task_rewards(bus, server):
-    from api.script.script_dsl import on_op_held, on_op_npc
+    from api.script.script_dsl import on_npc_dialogue, on_op_held
 
     catalog = server.sailing_content.port_task_rewards
     for obj_id, op in catalog.open_ops.items():
         on_op_held(bus, op, obj_id, partial(_open_reward_bag, server=server))
+
     handlers = {"Talk-to": _master_talk, "Claim-rewards": _claim_rewards, "Cancel-task": _master_cancel}
     for npc_id, typ in server.npc_world.npc_types.items():
         if typ.name == "Port master":
             for op, action in typ.ops.items():
                 if action in handlers:
-                    on_op_npc(bus, op, npc_id, partial(handlers[action], server=server))
+                    on_npc_dialogue(bus, op, npc_id, server.npc_world, handlers[action], server)
     server.persistence_registry.register(PortTaskRewardPersistence(catalog))
 
 
@@ -937,10 +900,10 @@ def _choose_courier_cargo(session, server, dock, options, *, present):
         name = _obj_display_name(server, task.cargo_item_id)
         port = server.sailing_content.docks[task.ending_port]
         labels.append(f"{name[:1].upper()}{name[1:]} ({port.name}).")
-    position = _courier_position(session)
+    position = action_position(session)
 
     def choose(pick):
-        if (not 1 <= pick <= len(options) or _courier_position(session) != position
+        if (not 1 <= pick <= len(options) or action_position(session) != position
                 or (present is not None and not present())):
             return
         selected = options[pick - 1]
