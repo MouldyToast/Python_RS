@@ -1,9 +1,10 @@
 from functools import partial
 
 from api.config import refs
+from api.player.actions import stop_action
 from api.player_output.interfaces import pack_combined
 from api.player_output.output import _synth_sound
-from api.player_output.ui_api import if_open_main_side_pair, if_set_text, mes, meslayer_close, run_client_script, stop_action
+from api.player_output.ui_api import if_open_main_side_pair, if_set_text, mes, meslayer_close, run_client_script
 from api.script.script_dsl import on_modal_button, on_op_loc
 from engine.events.event_bus import PluginScript
 from engine.game.player_queue import is_delayed

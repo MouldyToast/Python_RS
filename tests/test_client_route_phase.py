@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.player_output.interfaces import InterfaceState
 from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
 from engine.game_cycle import GameCycle
@@ -15,6 +16,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         calls = []
         player = SimpleNamespace(logged_in=True, fully_ready=True,
                                  cur_x=3200, cur_z=3200, cur_level=0,
+                                 ui=InterfaceState(), packet_writer=Mock(), writer=Mock(),
                                  player_info_state=SimpleNamespace(),
                                  running=False, username="test")
         opcode = ClientProt.MOVE_GAMECLICK[0]
@@ -53,12 +55,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             post_tick_process=Mock(process=AsyncMock()),
             players={1: player},
         )
-        with (
-            patch("engine.game.player_queue.is_delayed", return_value=False),
-            patch("api.player_output.ui_api.clear_pending_action"),
-            patch("api.combat.combat_commons.cancel"),
-        ):
-            await cycle.run_cycle()
+        await cycle.run_cycle()
         logout.queue_logout.assert_not_called()
         self.assertEqual(calls, ["input", ("route", 3203, 3200), "npc", "player"])
 

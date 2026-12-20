@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
+from api.player_output.interfaces import InterfaceState
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -17,16 +18,14 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.dispatcher.bus = Mock()
         self.session = SimpleNamespace(
             username="observer", cur_x=3200, cur_z=3200, cur_level=0,
-            prev_x=3200, prev_z=3200, player_info_state=Mock(_known_face_entity=None),
+            ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+            prev_x=3200, prev_z=3200, player_info_state=Mock(active_face_entity=None),
             varps=Mock(),
         )
 
     def queue_loc(self, loc_id):
         info = {"id": loc_id, "x": self.x, "z": self.z, "subop": 0}
-        with (
-            patch.object(self.dispatcher, "_walk_to_loc"),
-            patch("api.player_output.ui_api.clear_pending_action"),
-        ):
+        with patch.object(self.dispatcher, "_walk_to_loc"):
             self.dispatcher._handle_locobj(self.session, "loc", 1, info)
         self.assertIsNotNone(self.session.interaction)
 
@@ -51,10 +50,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.session.invs = {93: [(946, 1), None]}
         info = {"id": 42, "x": self.x, "z": self.z, "subop": 0,
                 "component": 149 << 16, "sub": 0, "obj": 946}
-        with (
-            patch.object(self.dispatcher, "_walk_to_loc"),
-            patch("api.player_output.ui_api.clear_pending_action"),
-        ):
+        with patch.object(self.dispatcher, "_walk_to_loc"):
             self.dispatcher._handle_locobj(self.session, "loc", "t", info)
         self.assertIsNotNone(self.session.interaction)
         self.session.invs[93][:] = [None, (946, 1)]

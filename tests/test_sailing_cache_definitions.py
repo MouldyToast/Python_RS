@@ -654,7 +654,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             _shipyard_boat_slot=slot, _shipyard_region=region,
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__),
-            player_info_state=Mock(_known_face_entity=None),
+            ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+            player_info_state=Mock(active_face_entity=None),
         )
         x, z = instance_coord(SLOOP_TYPE, region, second.x, second.z)
         session.cur_x = session.prev_x = x + 1
@@ -674,7 +675,6 @@ class SailingPackedCacheTests(unittest.TestCase):
 
         with (
             patch.object(dispatcher, "_walk_to_loc"),
-            patch("api.player_output.ui_api.clear_pending_action"),
             patch("engine.interact.interaction_processor.process_movement"),
             patch.object(shipyard, "_open_customisation") as open_modal,
             patch.object(shipyard, "queue_action") as queue,

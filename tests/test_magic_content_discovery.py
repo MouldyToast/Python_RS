@@ -215,6 +215,19 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:4] = [(9075, 4), (564, 4), (563, 4), (557, 20)]
         return player
 
+    def test_spellbook_choice_cancels_target_without_stopping_follow(self):
+        player = self.cure_player(severity=0)
+        player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
+        player.interaction = object()
+        player.combat.target_index = 7
+        follow = player.follow_target = object()
+        player.target_x = 3210
+        self.cast(player, 149)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.combat.target_index)
+        self.assertIs(player.follow_target, follow)
+        self.assertEqual(player.target_x, 3210)
+
     def test_spellbook_swap_expires_and_clears_the_wielded_staff_only(self):
         player = self.cure_player(severity=0)
         player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]

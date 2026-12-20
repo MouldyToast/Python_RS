@@ -1,60 +1,8 @@
-"""
-content/skills/magic/alchemy.py — Low/High Level Alchemy (Phase 5c of magic port).
-
-Mirrors OpenRune content/skills/magic/alchemy/AlchemyScript.kt: one
-IF_BUTTONT handler per alch spell keyed on
-composeLongKey(spell.component, inventory:items), a full-revalidation
-cast pipeline (slot -> alchable -> coin-fit dry run -> rune access ->
-target-survives -> attemptCast -> coin-replace commit -> delay/fx/xp),
-and the queued-cast mechanic that makes alch spam-clickable at the
-correct rate (a click while action-delayed queues one cast that fires
-when the delay expires).
-
-Grounded ids (osrs-dumps unless noted):
-  obj.sym    21_low_alchemy=3284, 55_high_alchemy=3303, coins=995
-  component  magic_spellbook:low_alchemy=218:24, :high_alchemy=218:47
-             (resolved at startup from spell.component / component.sym)
-  seq.sym    712 human_castlowlvlalchemy, 713 human_casthighlvlalchemy
-  graphic    112/113 (magicoff,47/48) — AlchemySpell enum values
-  synth      98 (low) / 97 (high) — AlchemySpell enum values
-  param      295 no_alchemy (OpenRune .data/gamevals/param.rscm)
-  cs2        915 toplevel_sidebutton_switch, arg 6 = spellbook side tab
-Coin values: highAlch = cost*60/100, lowAlch = cost*40/100 (OpenRune
-ItemServerType.kt) — integer division on dump.obj `cost`.
-
-Adaptation notes (engine differences, per module convention):
-  - No ProtectedAccess coroutines: the isDelayed / isAccessProtected
-    gates have no rsprox counterpart and are omitted. The
-    actionDelay > mapClock gate IS ported (CombatState.action_delay vs
-    server.tick) — it is the rate limiter that matters.
-  - clearPendingAction(eventBus) + resetFaceEntity() ->
-    session.interaction = None + combat_core.cancel(session)
-    (cancel drops the combat target, clears cast_spell, and resets
-    face entity — casting alch interrupts attacking, as on the real
-    game where combat is itself the pending interaction).
-  - onPlayerQueueWithArgs(AlchemyQueue): rsprox has no player queue
-    engine. The plugin keeps ONE pending cast per session
-    (session.alchemy_pending) drained from the "player_tick" unbound
-    event, which game_server publishes at the queue slot of the tick
-    (before movement — rsmod PlayerMainProcess ordering:
-    processQueues() runs before processInteractions()).
-    clearQueue + queue == replace the pending entry; the drained cast
-    re-enters cast_alchemy, which revalidates everything and may
-    re-queue, exactly like OpenRune's processQueuedAlchemy ->
-    castAlchemy loop.
-  - resendSlot(inv, 0) -> full UPDATE_INV_FULL resync via
-    commands._send_inv (no per-slot inv packet helper yet).
-  - invTransaction(autoCommit=false/true) -> _replace_with_coins(
-    commit=False/True). Both calls recompute from the live inventory,
-    matching OpenRune running the transaction twice (the rune
-    consumption between dry run and commit changes the inventory).
-"""
-
 __all__ = ["AlchemyPlugin"]
 
 import logging
 
-from api.combat.combat_commons import cancel
+from api.player.actions import cancel_target
 from api.player_output.output import (
     _play_player_anim, _send_player_spotanim, _synth_sound,
 )
@@ -167,17 +115,12 @@ class AlchemyPlugin(PluginScript):
             bus.subscribe_unbound("player_tick", self._process_queue)
         logger.info(f"alchemy: {len(self.resolved)} spell(s) registered")
 
-    # ── click entry (AlchemyScript.opAlchemy + Player.opAlchemy) ────
-
     def _op_alchemy(self, session, spell, alch, tgt_sub=-1, tgt_obj=-1,
                     **_):
         if tgt_obj is None or tgt_obj < 0 or tgt_sub is None or tgt_sub < 0:
-            # opAlchemy: targetObj ?: return resendSlot(player.inv, 0)
             self._resend_inv(session)
             return
-        # clearPendingAction(eventBus) + resetFaceEntity()
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         self._cast_alchemy(session, spell, alch, tgt_sub, tgt_obj)
 
     # ── cast pipeline (ProtectedAccess.castAlchemy, 1:1 order) ──────

@@ -41,6 +41,7 @@ from api.player_output.output import _flush_varps, _msg, _send
 from engine.game.inv import INV_INVENTORY, inv_send
 from engine.game.item import item_meta
 from engine.game.player_queue import is_delayed
+from engine.interact.interaction_state import clear_interaction
 from net import interface_output
 
 logger = logging.getLogger("rsprox.combat")
@@ -62,7 +63,7 @@ def inventory_blocked(session):
 
 
 def _dispatch_item_action(bus, session, container, slot, op, subop, *, from_overlay=True):
-    from api.player_output.ui_api import clear_interaction, has_modal, if_close
+    from api.player_output.ui_api import has_modal, if_close
 
     item = container[slot]
     if subop is None:
@@ -88,7 +89,7 @@ def _dispatch_item_action(bus, session, container, slot, op, subop, *, from_over
 
 
 def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
-    from api.player_output.ui_api import clear_interaction, if_close
+    from api.player_output.ui_api import if_close
 
     inv = _inv(session)
     held_op = BUTTON_OP_TO_HELD_OP.get(op)

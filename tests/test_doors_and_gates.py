@@ -90,7 +90,6 @@ class DoorAndGateTests(MapTestCase):
         _zone_queue.clear_pending()
         self.addCleanup(_zone_queue.clear_pending)
         for target in (
-            "api.player_output.ui_api.clear_pending_action",
             "content.generic.locs.door_mechanics._send_synth_sound",
             "content.generic.locs.al_kharid_gate._send_synth_sound",
             "content.generic.locs.locked_doors._send_synth_sound",
@@ -128,7 +127,8 @@ class DoorAndGateTests(MapTestCase):
         varps.get_varp.return_value = stage
         varps.flush_changed.return_value = ()
         return SimpleNamespace(username="tester", cur_x=x, cur_z=z, prev_x=x, prev_z=z, cur_level=0,
-                               varps=varps, invs={}, player_info_state=Mock(_known_face_entity=None),
+                               ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+                               varps=varps, invs={}, player_info_state=Mock(active_face_entity=None),
                                running=False, target_x=-1, target_z=-1, interaction=None,
                                _collision_ref=self.world.collision)
 

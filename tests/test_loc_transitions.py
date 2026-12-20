@@ -125,7 +125,7 @@ class CaveWarningTests(unittest.TestCase):
         self.player = SimpleNamespace(
             username="player", ui=InterfaceState(), logged_in=True, incoming_packets=deque(),
             cur_x=3749, cur_z=2973, cur_level=0, pending_choice_input=None,
-            player_info_state=Mock(_known_face_entity=None), varps=PlayerVarps(store), running=False,
+            player_info_state=Mock(active_face_entity=None), varps=PlayerVarps(store), running=False,
             target_x=-1, target_z=-1, interaction=None, writer=Mock(), packet_writer=Mock(),
         )
 

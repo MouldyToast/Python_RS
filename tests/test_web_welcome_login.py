@@ -778,6 +778,9 @@ class WelcomeLoginTests(unittest.TestCase):
             arg=[region.base_x + 6, region.base_z + 3], timeout=40000)
         for loc_id, local_x, local_z in ((1187, 3, 1), (24970, 13, 2)):
             x, z = region.base_x + local_x, region.base_z + local_z
+            async with asyncio.timeout(10):
+                while session.interaction is not None or session.target_x >= 0:
+                    await asyncio.sleep(0.05)
             await page.mouse.click(*points["946"], button="right")
             await page.mouse.click(*use)
             await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
@@ -806,6 +809,7 @@ class WelcomeLoginTests(unittest.TestCase):
             const loc = window.testCurrentScene()?.testLocAnimation(24970, x, z);
             return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;
         }""", arg=[x, z], timeout=35000)
+        tablet_click = {"uid": 149 << 16, "op": 2, "slot": 5, "itemId": 8008, "type": "widget_action"}
         await page.mouse.click(*points["8008"])
         async with asyncio.timeout(10):
             while not session.varps.get_varbit(12393):
@@ -814,9 +818,8 @@ class WelcomeLoginTests(unittest.TestCase):
             while session.debug_inv[5] == (8008, 3):
                 await asyncio.sleep(0.05)
             await page.mouse.click(*points["8008"])
-            while session.varps.get_varbit(12393):
+            while session.varps.get_varbit(12393) or trace["widgetPackets"].count(tablet_click) < 3:
                 await asyncio.sleep(0.05)
-        tablet_click = {"uid": 149 << 16, "op": 2, "slot": 5, "itemId": 8008, "type": "widget_action"}
         self.assertEqual(trace["widgetPackets"].count(tablet_click), 3)
         self.assertEqual(session.debug_inv[5], (8008, 2))
         self.assertLessEqual(max(abs(session.cur_x - 3221), abs(session.cur_z - 3218)), 1)
@@ -976,7 +979,7 @@ class WelcomeLoginTests(unittest.TestCase):
                         groundY - mean(verticesY) / 128,
                         (entityZ + mean(verticesZ)) / 128 - baseZ - 32, width, height);
                     if (!point) continue;
-                    const x = point[0] + left, y = point[1] + top;
+                    const x = Math.round(point[0] + left), y = Math.round(point[1] + top);
                     if (document.elementFromPoint(x, y) !== canvas) continue;
                     const [hit] = await this.testLocsAt(x, y);
                     if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];

@@ -5,10 +5,11 @@ from api.config.refs import components, interfaces
 from api.inv_plugin.combat_equipment_ops import equipment_bonus_texts, handle_equip_side_click, inventory_blocked
 from api.inv_plugin.held_op_script import move_inventory_item
 from api.inv_plugin.worn_op_script import register_worn_slots
+from api.player.actions import stop_action
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import (
     if_close, if_open_main_modal, if_open_main_side_pair,
-    if_set_events, if_set_text, interface_inv_init, mes, stop_action,
+    if_set_events, if_set_text, interface_inv_init, mes,
 )
 from api.script.script_dsl import (
     modal_open, on_inventory_button, on_modal_drag, on_overlay_button, on_wearpos_change,

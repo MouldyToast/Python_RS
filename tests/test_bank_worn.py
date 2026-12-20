@@ -13,7 +13,7 @@ from content.pets.pet import PetScript
 from engine.game.item import item_stack
 from engine.game.player_queue import delay
 from engine.process.player_logout_process import PlayerLogoutProcess
-from net import client_encoders, effect_codecs
+from net import client_encoders, effect_codecs, player_codecs
 from net.interface_output import move_sub, set_text
 from net.player_info import PlayerInfoState
 from net.social_codecs import game_message
@@ -73,14 +73,19 @@ class EquipmentTests(BankEquipmentFixture, BankPacketTestCase):
 
     def test_panels_replace_each_other_and_interrupt_only_on_valid_open(self):
         action = self.player.interaction = object()
+        follow = self.player.follow_target = object()
         self.player.target_x = 3224
         self.player.client_route_requested = True
         self.player.combat.target_index = 5
         self.button((387, 1), 2)
         self.assertIs(self.player.interaction, action)
+        self.assertIs(self.player.follow_target, follow)
+        self.assertNotIn(player_codecs.reset_map_flag(), self.output)
         self.assertTrue(self.player.client_route_requested)
         self.button((387, 1), 1)
         self.assertIsNone(self.player.interaction)
+        self.assertIsNone(self.player.follow_target)
+        self.assertEqual(self.output.count(player_codecs.reset_map_flag()), 1)
         self.assertFalse(self.player.client_route_requested)
         self.assertEqual(self.player.target_x, -1)
         self.assertIsNone(self.player.combat.target_index)

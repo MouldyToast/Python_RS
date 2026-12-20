@@ -4,6 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock, patch
 
+from api.player_output.interfaces import InterfaceState
+from engine.events.event_bus import EventBus
 from engine.game.movement import set_route
 from engine.process.player_input_process import PlayerInputProcess
 from net.native_client_r243 import NativeClientR243
@@ -20,13 +22,16 @@ class MovementInput(unittest.TestCase):
     def setUp(self):
         self.interactions = Mock()
         self.interactions.handles.return_value = False
-        self.process = PlayerInputProcess(None, self.interactions, None, None, Mock())
+        bus = EventBus()
+        self.closed = Mock()
+        bus.subscribe_unbound("dialog_close", self.closed)
+        self.process = PlayerInputProcess(None, self.interactions, bus, None, Mock())
         self.player = SimpleNamespace(
+            ui=InterfaceState(), packet_writer=Mock(), writer=Mock(),
             username="test", cur_x=1, cur_z=2, running=False, ctrl_run=True,
             target_x=4, target_z=5, _route=[1], route_loc_shape=9,
             combat=SimpleNamespace(target_index=7, player_retaliate_queue=[7]),
             player_info_state=Mock(pending_face_entity=7))
-        self.clear = self.enterContext(patch("api.player_output.ui_api.clear_pending_action"))
         self.flag = self.enterContext(patch("api.player_output.output.clear_map_flag"))
 
     def click(self, opcode, payload):
@@ -39,12 +44,12 @@ class MovementInput(unittest.TestCase):
                 p.running = running
                 for key in (1, 0, 2, 255):
                     for tail in (b"", b"x", TAIL, bytes(13)):
-                        self.clear.reset_mock()
+                        self.closed.reset_mock()
                         with self.assertLogs("rsprox.input", "DEBUG") as log:
                             self.click(op, CLICK[:4] + bytes([(128 + key) % 256]) + tail)
                         self.assertIn(name, log.output[-1])
                         self.assertIn(f"key={key} ", log.output[-1])
-                        self.clear.assert_called_once()
+                        self.closed.assert_called_once()
                         self.assertEqual((p.target_x, p.target_z), (0x12ab, 0x2305))
                         self.assertIs(p.ctrl_run, (not running) if key == 1 else None)
                         self.assertIs(p.running, running)
@@ -61,7 +66,7 @@ class MovementInput(unittest.TestCase):
                         self.flag.reset_mock()
                         self.click(op, CLICK[:size])
                         self.assertEqual(self.flag.call_count, int(delay or helm))
-                        self.clear.assert_not_called()
+                        self.closed.assert_not_called()
                         self.assertEqual((p.target_x, p.target_z, p._route), (4, 5, [1]))
                         self.assertEqual(p.combat.player_retaliate_queue, [7])
                         self.assertEqual(p.player_info_state.pending_face_entity, 7)
@@ -69,7 +74,7 @@ class MovementInput(unittest.TestCase):
     def test_reset_order_and_second_click(self):
         p = self.player
         events = []
-        self.clear.side_effect = lambda *_: events.append("clear")
+        self.closed.side_effect = lambda **_: events.append("clear")
         p.player_info_state.set_face_entity.side_effect = lambda _: events.append("cancel")
 
         def route(session, x, z, *, client_request):
@@ -81,7 +86,7 @@ class MovementInput(unittest.TestCase):
             set_route(session, x, z, client_request=client_request)
 
         p.ctrl_run = None
-        with patch("engine.game.movement.set_route", route):
+        with patch("engine.process.player_input_process.set_route", route):
             self.click(47, CLICK)
             self.assertTrue(p.ctrl_run)
             self.assertIsNone(p._route)
@@ -99,10 +104,10 @@ class MovementInput(unittest.TestCase):
             packets = reader.decode_all(data[:split]) + reader.decode_all(data[split:])
             self.assertEqual(packets, [(47, CLICK), (100, CLICK + TAIL)])
             self.assertEqual(cipher.next_int.call_count, 2)
-            self.clear.reset_mock()
+            self.closed.reset_mock()
             for packet in packets:
                 self.click(*packet)
-            self.assertEqual(self.clear.call_count, 2)
+            self.assertEqual(self.closed.call_count, 2)
 
     def test_browser_writer(self):
         cipher = Mock(call_count=None)
@@ -134,4 +139,4 @@ class MovementInput(unittest.TestCase):
         self.interactions.handles.return_value = True
         self.click(77, b"other")
         self.interactions.handle.assert_called_once_with(self.player, 77, b"other")
-        self.clear.assert_not_called()
+        self.closed.assert_not_called()

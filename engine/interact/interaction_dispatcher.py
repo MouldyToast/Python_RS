@@ -2,6 +2,7 @@
 
 import logging
 
+from api.player.actions import clear_pending_action, replace_action
 from engine.game.inv import INV_INVENTORY
 from net.protocol import interaction_binding
 
@@ -149,10 +150,7 @@ class InteractionDispatcher:
         if self.bus is not None and self.bus.publish("player_op", op, session=session, target=target, info=info):
             return
         if op == 3:  # Follow
-            from api.player_output.ui_api import clear_pending_action
-            from api.combat.combat_commons import cancel
-            clear_pending_action(session, self.bus)
-            cancel(session)
+            replace_action(session, self.bus)
             session.follow_target = target
             self._walk_adjacent(session, target.cur_x, target.cur_z)
         elif op == 4:
@@ -177,10 +175,7 @@ class InteractionDispatcher:
             + (f" subop={info['subop']}" if info["subop"] else "")
         )
 
-        from api.player_output.ui_api import clear_pending_action
-        clear_pending_action(session, self.bus)
-        from api.combat.combat_commons import cancel
-        cancel(session)
+        replace_action(session, self.bus)
 
         info["npc"] = npc
 
@@ -260,8 +255,6 @@ class InteractionDispatcher:
         return is_present
 
     def _handle_locobj(self, session, kind, op, info):
-        from api.combat.combat_commons import cancel
-        from api.player_output.ui_api import clear_pending_action
         from engine.game.movement import clear_route, set_route
 
         targeted_obj = kind == "obj" and op == "t"
@@ -387,15 +380,10 @@ class InteractionDispatcher:
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
 
-        clear_pending_action(session, self.bus)
-        cancel(session)
-        combat = getattr(session, "combat", None)
-        if combat is not None:
-            combat.player_retaliate_queue = []
-        # Clearing an absent entity face would consume the slot needed for tile facing.
+        replace_action(session, self.bus, discard_retaliation=True)
         player_info = session.player_info_state
-        if player_info._known_face_entity not in (None, -1):
-            player_info.pending_face_entity = -1
+        if player_info.active_face_entity is not None:
+            player_info.set_face_entity(-1)
         info["defn"] = target_definition
         info["loc_shape"] = loc_shape
         info["loc_angle"] = loc_angle

@@ -53,6 +53,11 @@ class InteractionState:
         self.persist = True
 
 
+def clear_interaction(session):
+    session.interaction = None
+    session.follow_target = None
+
+
 def cancel_interaction_action(session):
     """Discard the queued interaction if its interruptible action has begun."""
     interaction = getattr(session, "interaction", None)

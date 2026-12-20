@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with player action interruption.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with player queues and timers.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,19 +71,11 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Player actions | EquipmentStats, MoveGameClickHandler, ProtectedAccess.stopAction, Player.clearPendingAction, PathingEntity.clearInteraction | **Extract** player action orchestration from ui_api. Movement and world interactions separately cancel combat. Preserve differences between replacing an action and stopping movement. |
 | Queues and timers | WineEvents, PlayerQueueProcessor, PlayerTimerProcessor, PlayerQueueList, PlayerTimerMap | **Refactor** player_queue. A key currently controls replacement and moves execution from before player_tick to after it. Wine fermentation and delayed modal setup both use keys. Verify their different cancellation rules before changing scheduling. |
 | Dialogue and suspension | AlKharidTollGate.askToll, Dialogue, ProtectedAccessLauncher, GameCoroutine, resume handlers | **Refactor** the nested gate conversation and trace pending input across dialogs, ui_api and player_input_process. Evaluate sequential dialogue against existing continuations. Require evidence from multiple scripts before proposing a general coroutine subsystem. |
 | Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
 | Inventory transactions | ToaRetrievalScript.unlock, Player.invDel, engine/objtx Transaction | **Refactor** exact bank debits. Compare inv_plan_exchange and bank_storage with the fee and bow callers below. Keep tab repair in the bank API. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. Consider extracting symbol resolution from script_dsl independently of button validation and registration. Verify startup and named bindings before moving code. |
-
-For the next scheduling comparison, start with WineEvents’ two soft timers.
-Trace wine_creation._schedule_fermentation and ui_api.MAIN_MODAL_SETUP
-through PlayerMainProcess. Check [recipe tests](tests/test_recipe_exchanges.py)
-and [catalogue tests](tests/test_item_catalogues.py) for first decrement,
-same-key restart, independent keys, modal replacement, walking and logout.
-Keep NPC and world scheduling separate unless a shared caller requires it.
 
 Review remaining shared interactions, dialogues and interfaces through live
 content. Extend the comparison to skill production and gathering, animation and
@@ -92,34 +84,31 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Player action interruption
+## Active batch · Player queues and timers
 
-**First change** · Extend the equipment panel packet test in
-[tests/test_bank_worn.py](tests/test_bank_worn.py) to check follow state
-before and after a valid 387:1 click and a rejected operation. Pair it with
-[ground item interactions](tests/test_ground_obj_interaction.py). A missing
-targeted ground item currently clears the pending interaction and route
-without cancelling combat. A valid pickup replaces combat and clears
-retaliation. Test these boundaries before moving the handlers.
+**First change** · Extend [the catalogue tests](tests/test_item_catalogues.py)
+beside test_replacement_and_same_picker_reopen_discard_prior_setup.
+Open supplies, advance one tick, then close or replace the picker during
+player_tick on its second tick. Check that the old setup cannot run and
+the replacement gets its own full delay. Include a normal queued callback
+on the same tick to prove which operations run before and after player_tick.
 
-1. Trace EquipmentStats and ItemsKeptOnDeathScript through stopAction.
-   Compare MoveGameClickHandler, OpLocHandler, OpNpcHandler, OpObjTHandler
-   and HeldUOpScript. Distinguish closing interfaces, clearing an interaction,
-   replacing an action and fully stopping movement.
-2. Inspect [ui_api](api/player_output/ui_api.py), interaction_state,
-   interaction_ops, interaction_dispatcher and player_input_process.
-   Keep modal teardown with the UI and interaction state with the engine.
-   Evaluate a named player action owner under api/player for the repeated
-   coordination of UI closure, combat cancellation, facing and route cleanup.
-   Preserve the new route when a click has already installed it.
-3. Migrate equipment panels, fairy rings, held and worn operations,
-   movement, follow and NPC, player, scenery and ground item handlers.
-   Check direct state writes in magic for equivalent semantics before
-   treating them as callers. Keep narrower spell-specific resets separate.
-4. Verify delayed and invalid clicks, stale targets, follow replacement,
-   item use, queued hits, retaliation, animation reset, map flags, prompt
-   cancellation, travel and close callbacks. Exercise real cleanup in tests
-   that currently mock clear_pending_action. Remove obsolete UI exports.
+1. Trace WineEvents and its two soft timers through PlayerTimerMap,
+   PlayerTimerProcessor and PlayerQueueProcessor. Compare the order with
+   [PlayerMainProcess](engine/process/player_main_process.py) and
+   [player_queue](engine/game/player_queue.py). A key currently selects
+   both replacement and execution phase. Check callbacks scheduled before
+   input processing, during player_tick and during timer dispatch.
+2. Separate timing from replacement in the existing player scheduler.
+   Trace all keyed callers, including wine_creation._schedule_fermentation
+   on squeezing and pickup, and ui_api.if_open_main_modal with
+   MAIN_MODAL_SETUP. Keep modal identity and close handling in the UI.
+   Check logout cleanup and cancellation on the expiry tick.
+3. Preserve [wine tests](tests/test_recipe_exchanges.py) for first decrement,
+   independent recipes, same-key restart on expiry and fermentation after
+   walking. Verify modal dismissal, replacement, reopening and logout through
+   real commands and input. Keep NPC and world scheduling separate unless
+   a shared caller requires a change.
 
 ## Outstanding shared work
 

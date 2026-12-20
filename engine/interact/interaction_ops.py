@@ -1,11 +1,9 @@
+from api.player.actions import replace_action
 from engine.game.movement import set_route
 from engine.interact.interaction_state import InteractionState
 
 
 def start_player_approach(session, target, info, players, bus):
-    from api.combat.combat_commons import cancel
-    from api.player_output.ui_api import clear_pending_action
-
     index = info["index"]
     level = session.cur_level
 
@@ -17,8 +15,7 @@ def start_player_approach(session, target, info, players, bus):
         return (players.get(index) is target and index in session.player_info_state._high_res_set
                 and players.get(session.player_index) is session and active(session) and active(target))
 
-    clear_pending_action(session, bus)
-    cancel(session)
+    replace_action(session, bus)
     session.interaction = InteractionState(
         kind="player", op="t", bus_event="player_ap_t", bus_key=info["component"],
         bus_kwargs={"target": target, "info": info},

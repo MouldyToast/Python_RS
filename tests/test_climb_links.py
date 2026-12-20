@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT, update_multiway_indicator
 from config import DATA_DIR
 from api.locs.climb_links import DECLARED_LINKS, UP
+from api.player_output.interfaces import InterfaceState
 from content.generic.locs.ladders import LadderScript
 from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
@@ -38,13 +39,7 @@ class PackedClimbTests(MapTestCase):
         self.script.startup(self.bus, SimpleNamespace(loc_world=self.world, map_loader=self.map_loader))
         _zone_queue.clear_pending()
         self.addCleanup(_zone_queue.clear_pending)
-        for target, replacement in (
-            ("api.player_output.ui_api.clear_pending_action", Mock()),
-            ("engine.game.multiway_areas._index", self.multiway),
-        ):
-            patcher = patch(target, replacement)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(patch("engine.game.multiway_areas._index", self.multiway))
 
     def _session(self, x, z, plane):
         self.map_loader.load_area(x, z, 6)
@@ -52,7 +47,8 @@ class PackedClimbTests(MapTestCase):
         varps.flush_changed.return_value = ()
         return SimpleNamespace(username="tester", cur_x=x, cur_z=z, cur_level=plane,
                                prev_x=x, prev_z=z, varps=varps, target_x=-1, target_z=-1,
-                               player_info_state=Mock(_known_face_entity=None),
+                               ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+                               player_info_state=Mock(active_face_entity=None),
                                _collision_ref=self.world.collision, running=False,
                                interaction=None, logged_in=True)
 

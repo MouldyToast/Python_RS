@@ -16,6 +16,7 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
+from api.player.actions import cancel_target
 from api.player_output.dialogs import register_modal_confirmation, SkillOption, skill_menu
 from api.player_output.output import (
     _play_player_anim, _send_inv, _send_map_anim, _send_player_spotanim,
@@ -596,8 +597,7 @@ class MagicPlugin(PluginScript):
                 f"shapes in the Mage Training Arena.")
             return
 
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
 
         if self.runes.attempt_cast(session, spell).is_failure:
             return
@@ -642,8 +642,7 @@ class MagicPlugin(PluginScript):
             return
         target_id = inv[slot][0]
 
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
 
         # Zenyte order: rune/level validation FIRST (no consumption),
         # then target checks — a wrong target splashes without eating
@@ -741,8 +740,7 @@ class MagicPlugin(PluginScript):
             mes(session, standard_defs.BONES_NONE_MSG)
             return
 
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
 
         if self.runes.attempt_cast(session, spell).is_failure:
             return
@@ -767,8 +765,7 @@ class MagicPlugin(PluginScript):
         if not available:
             mes(session, standard_defs.BOLT_NO_BOLTS_MSG)
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         skill_menu(
             session,
             title=standard_defs.BOLT_MENU_TITLE,
@@ -1111,8 +1108,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You have no items capable of being "
                          "filled in your inventory.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         for i, slot in enumerate(inv):
@@ -1148,8 +1144,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You have no dragonstone items capable "
                          "of being charged.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         for i, slot in enumerate(inv):
@@ -1185,8 +1180,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You do not have any leather that could "
                          "be tanned.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         tanned = 0
@@ -1221,8 +1215,7 @@ class MagicPlugin(PluginScript):
         if not inv_has(inv, ld.SPIN_FLAX_FLAX):
             mes(session, "You have no flax to turn to bow strings.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         spun = 0
@@ -1264,8 +1257,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You need either some soda ash or seaweed "
                          "to cast this spell.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         import random
@@ -1316,8 +1308,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You can only carry one Hunter Kit "
                          "at a time.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         inv_add(inv, self.server, ld.HUNTER_KIT_ID, 1)
@@ -1340,8 +1331,7 @@ class MagicPlugin(PluginScript):
         if st.action_delay > tick:
             return
         ld = lunar_defs
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.GEOMANCY_ANIM, prio=0)
@@ -1362,8 +1352,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You have no need to cast this spell "
                          "since your hitpoints are already full.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
@@ -1394,8 +1383,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You have no pies for which you have a "
                          "level to cook.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
 
         def step(s, _spell=spell):
             return self._bake_pie_step(s, _spell)
@@ -1454,8 +1442,7 @@ class MagicPlugin(PluginScript):
             mes(session, "You have no unstrung amulets left "
                          "to string.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
 
         def step(s, _spell=spell):
             return self._string_jewel_step(s, _spell)
@@ -1515,8 +1502,7 @@ class MagicPlugin(PluginScript):
             mes(session, f"You need at least {cost} coins to "
                          f"convert that.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         inv[slot] = (plank_id, 1)
@@ -1538,8 +1524,7 @@ class MagicPlugin(PluginScript):
         tick = self.server.tick
         if st.action_delay > tick:
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, lunar_defs.FX.anim, prio=0)
@@ -1858,8 +1843,7 @@ class MagicPlugin(PluginScript):
         if special_energy(session) < MAX_ENERGY:
             mes(session, "You need 100% special energy to cast this spell.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         take_special_energy(session, MAX_ENERGY)
@@ -1886,8 +1870,7 @@ class MagicPlugin(PluginScript):
         if not self._check_lunar_def(session):
             return
         ld = lunar_defs
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.NPC_CONTACT_ANIM, prio=0)
@@ -1910,8 +1893,7 @@ class MagicPlugin(PluginScript):
         if not self._check_lunar_def(session):
             return
         ld = lunar_defs
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.MONSTER_EXAMINE_ANIM,
@@ -1936,8 +1918,7 @@ class MagicPlugin(PluginScript):
         if st.action_delay > tick:
             return
         ld = lunar_defs
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.STAT_SPY_ANIM, prio=0)
@@ -1970,8 +1951,7 @@ class MagicPlugin(PluginScript):
             return
         ld = lunar_defs
         if op == 1:
-            session.interaction = None
-            cancel(session)
+            cancel_target(session)
             mes(session, "Select a spellbook: op2=Standard, "
                          "op3=Ancient, op4=Arceuus")
             return
@@ -1979,8 +1959,7 @@ class MagicPlugin(PluginScript):
         book_id = book_map.get(op)
         if book_id is None:
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.SPELLBOOK_SWAP_ANIM,
@@ -2012,8 +1991,7 @@ class MagicPlugin(PluginScript):
         # Potion share is complex (needs the consumable system).
         # Stub with fx + message until consumable potion effects are
         # refactored to support sharing.
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.BOOST_SHARE_ANIM, prio=0)
@@ -2040,8 +2018,7 @@ class MagicPlugin(PluginScript):
         inv = _get_inv(session)
         if not (0 <= sub < len(inv)) or inv[sub] is None:
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _play_player_anim(session, st, ld.RESTORE_SHARE_ANIM, prio=0)
@@ -2208,8 +2185,7 @@ class MagicPlugin(PluginScript):
         if prayer <= 0:
             mes(session, "You don't have enough prayer points to cast that spell.")
             return
-        session.interaction = None
-        cancel(session)
+        cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         spent = min(prayer, math.ceil(100 - session.run_energy))

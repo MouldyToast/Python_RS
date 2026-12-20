@@ -12,6 +12,7 @@ from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
 from api.config import refs
 from api.parsers.multiloc_builder import build_multiloc_table
+from api.player_output.interfaces import InterfaceState
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.cargo import load_cargo_hold_loc_ids
 from api.sailing.facility_definitions import load_sailing_facility_definitions
@@ -72,7 +73,8 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher._multiloc_table = self.transforms
         region = InstanceRegion(1, 0, 6432, 32, 0, 0, 0, 8, 16)
         session = SimpleNamespace(
-            username="Fixture", player_info_state=Mock(_known_face_entity=None),
+            ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+            username="Fixture", player_info_state=Mock(active_face_entity=None),
             sailing_boat=object(), sailing_region=region, sailing_data_slot=2, varps=Mock(),
         )
         seen = set()
@@ -102,8 +104,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
 
                                 def queue(op, clicked=click):
                                     info = {"id": clicked, "x": x, "z": z, "subop": 0}
-                                    with (patch.object(dispatcher, "_walk_to_loc"),
-                                          patch("api.player_output.ui_api.clear_pending_action")):
+                                    with patch.object(dispatcher, "_walk_to_loc"):
                                         dispatcher._handle_locobj(session, "loc", op, info)
                                     self.assertEqual(info["id"], visible if clicked == click else clicked)
                                     self.assertEqual(info["base_id"], parent)
@@ -167,7 +168,8 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         x, z = 3201, 3200
         session = SimpleNamespace(username="Fixture", cur_x=3200, cur_z=3200,
                                   cur_level=0, prev_x=3200, prev_z=3200,
-                                  player_info_state=Mock(_known_face_entity=None),
+                                  ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+                                  player_info_state=Mock(active_face_entity=None),
                                   varps=Mock(), invs={})
         worn = get_inv(session, tasks.INV_WORN)
         for dock in docks:
@@ -187,8 +189,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                     for click in (parent, visible):
                         with self.subTest(dock=dock.name, state=state, clicked=click, op=op):
                             info = {"id": click, "x": x, "z": z, "subop": 0}
-                            with (patch.object(dispatcher, "_walk_to_loc"),
-                                  patch("api.player_output.ui_api.clear_pending_action")):
+                            with patch.object(dispatcher, "_walk_to_loc"):
                                 dispatcher._handle_locobj(session, "loc", op, info)
                             self.assertEqual(info["base_id"], parent)
                             self.assertEqual(info["id"], visible)
@@ -238,14 +239,14 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher._multiloc_table = self.transforms
         session = SimpleNamespace(username="Fixture", cur_x=3200, cur_z=3200, cur_level=0,
                                   prev_x=3200, prev_z=3200, interaction=None, invs={},
-                                  player_info_state=Mock(_known_face_entity=None), varps=Mock())
+                                  ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
+                                  player_info_state=Mock(active_face_entity=None), varps=Mock())
         x, z = 3201, 3200
         state = 0
         session.varps.get_varbit.side_effect = lambda key: state if key == refs.varbits.sailing_carrying_cargo else 0
 
         def click(loc):
-            with (patch.object(dispatcher, "_walk_to_loc"),
-                  patch("api.player_output.ui_api.clear_pending_action")):
+            with patch.object(dispatcher, "_walk_to_loc"):
                 dispatcher._handle_locobj(session, "loc", 2, {"id": loc, "x": x, "z": z, "subop": 0})
 
         with (patch("engine.interact.interaction_processor.process_movement"),

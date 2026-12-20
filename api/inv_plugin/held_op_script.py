@@ -1,10 +1,11 @@
 from api.config.refs import components
 from api.inv_plugin.combat_equipment_ops import inventory_blocked
 from api.player_output.interfaces import IfEvent
-from api.player_output.ui_api import clear_interaction, if_close, if_set_events, mes
+from api.player_output.ui_api import if_close, if_set_events, mes
 from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id, on_if_open_id
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import _get_inv, inv_send
+from engine.interact.interaction_state import clear_interaction
 
 
 INVENTORY_EVENTS = (

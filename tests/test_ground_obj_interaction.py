@@ -2,12 +2,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.combat.combat_commons import CombatState
 from api.obj_plugin.obj_take import ObjTakePlugin
+from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import _get_inv
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from net import client_encoders
+from net.player_info import PlayerInfoState
 
 
 class GroundObjInteractionTest(unittest.TestCase):
@@ -21,8 +25,9 @@ class GroundObjInteractionTest(unittest.TestCase):
             self.dispatcher.bus, SimpleNamespace(ground_objs=self.registry),
         )
         self.session = SimpleNamespace(
-            invs={}, username="observer", cur_x=3200, cur_z=3200, cur_level=0,
-            prev_x=3200, prev_z=3200, player_info_state=Mock(_known_face_entity=None), writer=Mock(),
+            invs={}, ui=InterfaceState(), packet_writer=Mock(), writer=Mock(),
+            username="observer", cur_x=3200, cur_z=3200, cur_level=0,
+            prev_x=3200, prev_z=3200, player_info_state=PlayerInfoState(1),
         )
 
         self.inv = _get_inv(self.session)
@@ -31,13 +36,11 @@ class GroundObjInteractionTest(unittest.TestCase):
     def drop(self, receiver=""):
         return self.registry.add(42, 1, 3201, 3200, receiver=receiver)
 
+    def click(self, packet, payload):
+        self.assertTrue(self.dispatcher.handle(self.session, packet[0], payload))
+
     def queue_take(self):
-        info = {"id": 42, "x": 3201, "z": 3200, "subop": 0}
-        with (
-            patch.object(self.dispatcher, "_walk_to_loc"),
-            patch("api.player_output.ui_api.clear_pending_action"),
-        ):
-            self.dispatcher._handle_locobj(self.session, "obj", 3, info)
+        self.click(*client_encoders.opobj(3, 42, 3201, 3200))
         return self.session.interaction.bus_kwargs["info"]["ground_obj"]
 
     def process(self, movement=None):
@@ -50,6 +53,65 @@ class GroundObjInteractionTest(unittest.TestCase):
         ):
             process_interaction(self.session, None, self.dispatcher.bus, 1)
         self.assertIsNone(self.session.interaction)
+
+    def test_missing_target_then_pickup_interrupt_different_actions(self):
+        player = self.session
+        combat = player.combat = CombatState()
+        combat.target_index = 7
+        combat.player_retaliate_queue = [[7, 1]]
+        hit = object()
+        combat.pending_hits.append(hit)
+        player.interaction = player.follow_target = object()
+        player.target_x = 3210
+        component = 218 << 16
+        self.dispatcher.bus.subscribe("obj_t", component, Mock())
+        self.click(*client_encoders.opobjt(component, -1, -1, 42, 3201, 3200))
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.follow_target)
+        self.assertEqual(player.target_x, -1)
+        self.assertEqual(combat.target_index, 7)
+        self.assertEqual(combat.player_retaliate_queue, [[7, 1]])
+
+        player.cur_x = 3195
+        player.follow_target = object()
+        self.assertIs(self.drop(), self.queue_take())
+        self.assertIsNone(player.follow_target)
+        self.assertIsNone(combat.target_index)
+        self.assertEqual(combat.player_retaliate_queue, [])
+        self.assertEqual(combat.pending_hits, [hit])
+        self.assertTrue(player.client_route_requested)
+        self.assertEqual((player.target_x, player.target_z), (3201, 3200))
+
+    def test_pickup_replaces_follow_and_npc_facing_in_one_input_phase(self):
+        player = self.session
+        target = SimpleNamespace(username="other", logged_in=True, fully_ready=True,
+                                 cur_x=3205, cur_z=3200, cur_level=0)
+        player.interaction = None
+        player.player_info_state._high_res_set.add(2)
+        self.dispatcher.players = {2: target}
+        self.click(*client_encoders.opplayer(3, 2))
+        self.assertIs(player.follow_target, target)
+        self.assertEqual(player.target_x, 3205)
+
+        npc = SimpleNamespace(index=7, type_id=10, name="guide", size=1,
+                              defn=None, cur_x=3204, cur_z=3200)
+        self.dispatcher.npc_world = {7: npc}
+        self.dispatcher.bus.subscribe("npc_op1", 10, Mock())
+        self.click(*client_encoders.opnpc(1, 7))
+        self.assertIsNone(player.follow_target)
+        self.assertIs(player.interaction.pathing_target, npc)
+        self.assertEqual(player.player_info_state.pending_face_entity, 7)
+
+        self.assertIs(self.drop(), self.queue_take())
+        self.assertEqual(player.player_info_state.pending_face_entity, -1)
+        info = player.player_info_state
+        self.assertEqual(info.pending_face_square[:2], (3201, 3200))
+        info._cur_x, info._cur_z = player.cur_x, player.cur_z
+        info.prepare_tick()
+        self.assertIsNone(info.active_face_entity)
+        info.clear_pending()
+        info.prepare_tick()
+        self.assertEqual(info.active_face_angle, info._movement_angle(2, 0))
 
     def test_public_pickup_does_not_switch_to_private_stack_added_during_walk(self):
         public = self.drop()

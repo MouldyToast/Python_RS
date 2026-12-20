@@ -8,8 +8,10 @@ from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
 from api.config.gameframe_loader import TAB_OVERLAYS
+from api.player.actions import replace_action
 from api.player_output.output import _flush_varps
 from engine.events.event_bus import EventBus
+from engine.game.movement import set_route
 logger = logging.getLogger("rsprox.input")
 
 TAB_GROUPS = frozenset(group for group, _, _ in TAB_OVERLAYS)
@@ -222,34 +224,9 @@ class PlayerInputProcess:
     def _apply_move_click(self, session, message: MoveGameClick | MoveMinimapClick, packet_name):
         dest_x, dest_z = message.x, message.z
         key_combo = message.key_combination
-        # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
-        # Close modals, cancel dialogs, clear interaction.
-        from api.player_output.ui_api import clear_pending_action
-        clear_pending_action(session, self.bus)
-        # Combat-specific cleanup (queued hits still land).
-        from api.combat.combat_commons import cancel
-        cancel(session)
-        # Clear retaliate queue + face-lock. cancel() only
-        # resets face_entity when target_index is set, but
-        # start_npc_attack (auto-retaliate) sets face_entity
-        # before the interaction processor assigns target_index.
-        st = getattr(session, "combat", None)
-        if st is not None:
-            st.player_retaliate_queue = []
+        replace_action(session, self.bus, discard_retaliation=True)
         session.player_info_state.pending_face_entity = -1
-        # set_route with plain-walk defaults — folds the
-        # walk_click_stale_route_patch_v1 inline resets into
-        # the route-write API (audit v4 move #24): the walk
-        # click was the one producer that leaked stale
-        # strategy fields; the API sets all fields atomically
-        # and nulls _path/_route for the recompute.
-        from engine.game.movement import set_route
         set_route(session, dest_x, dest_z, client_request=True)
-        # ctrl-click (key_combo=1) temporarily inverts run mode
-        # for this movement only. session.running is the
-        # persistent orb toggle — don't overwrite it. Must come
-        # AFTER set_route, which consumes ctrl_run to None (the
-        # no-ctrl case needs no else branch for that reason).
         if key_combo == 1:
             session.ctrl_run = not session.running
         logger.debug(
