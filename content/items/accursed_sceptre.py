@@ -6,7 +6,7 @@ from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import after_equipment_change, confirm_item_action
 from api.player_output.dialogs import item_statement
 from api.player_output.output import _synth_sound
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import PRESET_TEXT, PoweredStaff, restricted
@@ -163,16 +163,14 @@ class AccursedSceptre(PoweredStaff):
             mes(session, "Your sceptre cannot hold any more ether.")
             return
 
-        def submit(amount):
-            if _get_inv(session) is inv:
-                self.add_ether(session, inv, item, amount)
+        def submit(slot, amount):
+            self._add_ether(session, inv, slot, amount)
 
-        count_dialog(session, f"How many ether would you like to add? (0 - {most:,})", submit, busy=True)
+        held_count_dialog(session, item,
+                          f"How many ether would you like to add? (0 - {most:,})", submit, busy=True)
 
-    def add_ether(self, session, inv, item, amount):
-        slot = inv.slot_of(item)
-        if slot is None:
-            return
+    def _add_ether(self, session, inv, slot, amount):
+        item = inv[slot]
         activated = item[0] in UNCHARGED_BY_CHARGED
         deposit = 0 if activated else ACTIVATION_ETHER
         ether = inv_count(inv, ETHER)

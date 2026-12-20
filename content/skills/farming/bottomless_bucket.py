@@ -4,7 +4,7 @@ import logging
 
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_held, on_op_held_u
-from api.player_output.ui_api import FLOATER, confirm_overlay, count_dialog, mes
+from api.player_output.ui_api import FLOATER, confirm_overlay, held_count_dialog, held_item_reply, mes
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 
 logger = logging.getLogger("rsprox.skills")
@@ -102,14 +102,15 @@ class BottomlessBucketPlugin(PluginScript):
         else:
             self._write(session, 0, 0)
 
-    def _op_fill(self, session, **_):
-        self._begin_fill(session, None)
+    def _op_fill(self, session, slot, **_):
+        self._begin_fill(session, slot, None)
 
-    def _op_fill_u(self, session, second_slot=-1, **_):
+    def _op_fill_u(self, session, first_slot, second_slot, **_):
         inv = _get_inv(session)
         bucket = inv[second_slot] if 0 <= second_slot < len(inv) else None
         tier = TIER_FOR_BUCKET.get(bucket[0]) if bucket else None
-        self._begin_fill(session, tier)
+        if tier is not None:
+            self._begin_fill(session, first_slot, tier)
 
     def _op_check(self, session, **_):
         tier = self.get_tier(session)
@@ -129,11 +130,11 @@ class BottomlessBucketPlugin(PluginScript):
         packed = self._read(session)
         uses = packed & 0xFFFF
 
-        def empty():
-            if _get_inv(session) is not inv or inv[slot] is not item or self._read(session) != packed:
+        def empty(selected):
+            if self._read(session) != packed:
                 return
             self._write(session, 0, 0)
-            inv[slot] = (EMPTY_ID, item[1])
+            inv[selected] = (EMPTY_ID, item[1])
             inv_send(session, inv)
             mes(session, "You empty the compost out of your bottomless bucket.")
 
@@ -145,14 +146,16 @@ class BottomlessBucketPlugin(PluginScript):
             f"be recovered.<br><br>Are you sure?",
             "<col=ff0000>No, keep it.</col>",
             "<col=0dc10d>Yes, empty it.</col>",
-            empty)
+            held_item_reply(session, item, empty, slot=slot))
 
-    def _begin_fill(self, session, tier):
+    def _begin_fill(self, session, slot, tier):
         packed = self._read(session)
         cur_uses = packed & 0xFFFF
         cur_tier = (packed >> 16) & 0xFFFF
         inv = _get_inv(session)
 
+        if not inv.matches(slot, FILLED_ID if cur_uses else EMPTY_ID):
+            return
         if tier is None:
             tier = cur_tier if cur_uses > 0 else self._first_compost(inv)
         if tier is None:
@@ -191,32 +194,21 @@ class BottomlessBucketPlugin(PluginScript):
         question = (f"How many {TIER_NAME[tier]} would you like to fill "
                     f"with? (1 - {max_buckets})")
 
-        def on_count(count, _tier=tier):
-            self._apply_fill(session, _tier, count)
+        def fill(selected, count):
+            amount = min(count, max_buckets)
+            if amount <= 0 or self._read(session) != packed or inv_count(inv, BUCKET_FOR_TIER[tier]) < amount:
+                return
+            self._apply_fill(session, inv, selected, tier, cur_uses, amount)
 
-        count_dialog(session, question, on_count)
+        held_count_dialog(session, inv[slot], question, fill, slot=slot)
 
-    def _apply_fill(self, session, tier, count):
-        packed = self._read(session)
-        cur_uses = packed & 0xFFFF
-        cur_tier = (packed >> 16) & 0xFFFF
-        if cur_uses > 0 and cur_tier != tier:
-            return
-        inv = _get_inv(session)
-        have = inv_count(inv, BUCKET_FOR_TIER[tier])
-        room = (MAX_USES - cur_uses) // USES_PER_BUCKET
-        n = min(count, have, room)
-        if n <= 0:
-            return
-
-        removed = inv_remove(inv, BUCKET_FOR_TIER[tier], n)
-        if removed <= 0:
-            return
+    def _apply_fill(self, session, inv, slot, tier, cur_uses, removed):
+        inv_remove(inv, BUCKET_FOR_TIER[tier], removed)
         inv_add(inv, self.server, EMPTY_BUCKET, removed)
         new_uses = cur_uses + removed * USES_PER_BUCKET
         self._write(session, tier, new_uses)
         if cur_uses == 0:
-            self._swap_slot(inv, EMPTY_ID, FILLED_ID)
+            inv[slot] = (FILLED_ID, inv[slot][1])
         inv_send(session, inv)
 
         if removed == 1:

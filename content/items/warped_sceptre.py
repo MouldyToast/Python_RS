@@ -4,7 +4,7 @@ from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.dialogs import choice_dialog, item_statement
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
@@ -100,10 +100,7 @@ class WarpedSceptre(PoweredStaff):
                              "You need 2 chaos runes and 5 earth runes per charge.")
             return
 
-        def submit(amount):
-            owned_slot = inv.slot_of(staff) if _get_inv(session) is inv else None
-            if owned_slot is None:
-                return
+        def submit(owned_slot, amount):
             current = self.charges_of(staff)
             added = min(amount, self.affordable_charges(inv, staff))
             if added <= 0:
@@ -120,7 +117,8 @@ class WarpedSceptre(PoweredStaff):
                         f"It now has {current + added:,} charges in total.")
             item_statement(session, updated[0], text, announce=False, busy=True)
 
-        count_dialog(session, f"How many charges do you want to add? (0 - {most:,})", submit, busy=True)
+        held_count_dialog(session, staff,
+                          f"How many charges do you want to add? (0 - {most:,})", submit, busy=True)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)

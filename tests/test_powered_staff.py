@@ -298,7 +298,7 @@ class PoweredStaffTests(WeaponTestCase):
         inv = _get_inv(player)
         inv[:4] = [(eye.UNCHARGED, 1), (eye.DEMON_TEAR, 5), (560, 10), (562, 5)]
         module = "content.items.eye_of_ayak."
-        with (patch(module + "count_dialog") as prompt,
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
               patch(module + "choice_dialog") as choice,
               patch(module + "mes") as message,
               patch(module + "inv_send"),
@@ -339,7 +339,7 @@ class PoweredStaffTests(WeaponTestCase):
         staff = (22481, 1)
         inv[:2] = [staff, (565, 8)]
         module = "content.items.sanguinesti_staff."
-        with (patch(module + "count_dialog") as prompt,
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
               patch(module + "inv_send"), patch(module + "mes")):
             self.assertTrue(self.bus.publish("held_op3", 22481, session=player, slot=0))
             apply_charges = prompt.call_args.args[2]

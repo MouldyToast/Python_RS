@@ -185,17 +185,9 @@ class ObjChargeManager:
         self._store(session)[name] = total
 
         if curr == 0:
-            # OpenRune throws here when the obj is not a registered
-            # uncharged variant, to force spawn-permission users to
-            # spawn the uncharged form. On rsprox ::item-spawning the
-            # CHARGED variant is the normal dev path (no persistence),
-            # so an already-charged obj at 0 stored charges skips the
-            # transform and just gains charges (AddSameObj). A truly
-            # unregistered obj still raises.
             charged = self._charged.get(obj[0])
             if charged is not None:
                 inv[slot] = (charged, obj[1])
-                self._send_inv(session, inv)
                 return Charge.Success.AddChangeObj(added, total, charged)
             if obj[0] not in self._uncharged:
                 raise RuntimeError(

@@ -242,6 +242,52 @@ class AccursedSceptreTests(WeaponTestCase):
         self.assertEqual(packets[0].args, interface_output.close_sub(*dialogs.CHAT_MODAL))
         self.assertEqual(packets[1].kwargs["context"], "CS2_108")
 
+    def test_shadow_charge_rechecks_selected_staff_and_both_runes(self):
+        from api.obj_charges.obj_charges import ObjChargeManager
+        from content.items import tumekens_shadow as shadow
+
+        self.server.obj_charges = ObjChargeManager()
+        shadow.TumekensShadowChargingPlugin().startup(self.bus, self.server)
+        for change in ("replace", "move", "runes", "metadata", "valid"):
+            with self.subTest(change=change):
+                inv = self.setup_charging()
+                staff = item_stack(27277, 1, {"serial": 1})
+                inv[:3] = [staff, (562, 10), (566, 4)]
+                packet, payload = client_encoders.if_buttont(149 << 16, 1, 0, 562, 27277)
+                self.player.incoming_packets.append((packet[0], payload))
+                self.inputs.process(self.player)
+                self.assertIsNotNone(self.player.pending_input)
+                if change == "replace":
+                    inv[0] = None
+                    inv[0] = item_stack(27277, 1, {"serial": 1})
+                elif change == "move":
+                    inv[3], inv[0] = staff, None
+                elif change == "runes":
+                    inv[2] = (566, 2)
+                elif change == "metadata":
+                    item_meta(staff)["serial"] = 2
+                before = list(inv)
+                self.resume(2)
+                self.resume(2)
+                self.assertIsNone(self.player.pending_input)
+                self.assertEqual(self.player.obj_charges.get(shadow.VAROBJ, 0), 2 if change == "valid" else 0)
+                if change == "valid":
+                    self.assertEqual(inv[:3], [(shadow.TUMEKENS_SHADOW, 1), None, None])
+                    updates = [call for call in self.player.packet_writer.send_raw.call_args_list
+                               if call.args[0] == ServerProt.UPDATE_INV_FULL]
+                    self.assertEqual(len(updates), 1)
+                else:
+                    self.assertEqual(list(inv), before)
+
+    def test_ether_follows_only_the_original_sceptre(self):
+        inv = self.start_activation()
+        inv[2], inv[0] = inv[0], item_stack(sceptre.ACCURSED_U, 1, {"serial": 2})
+        self.resume(0)
+        self.assertEqual(item_meta(inv[0]), {"serial": 2})
+        self.assertIsNone(inv[1])
+        self.assertEqual(inv[2][0], sceptre.CHARGED_BY_UNCHARGED[sceptre.ACCURSED_U])
+        self.assertEqual(self.bits[varbits.busy], 0)
+
     def test_charge_interruption(self):
         for reason in ("main", "walk", "logout", "item", "inventory", "delay"):
             with self.subTest(reason=reason):

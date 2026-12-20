@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with held-item quantity replies.**
+**Improve the shared gameplay API and engine first. Start with held-item choice replies.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,29 +23,27 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Held-item quantity replies
+## Active batch · Held-item choice replies
 
-**First change** · Extend CaptainsLogTests in
-[test_sailing_charting_tables.py](tests/test_sailing_charting_tables.py).
-Register BottomlessBucketPlugin, put 22994 in slot 1 and 6032 in slot 2,
-then click 149:0 op2 on slot 1. Remove the empty bucket before reply(1).
-The server consumes the compost, returns 1925 and writes 65538 to
-bottomless_charges with no bottomless bucket present. The Fill handlers
-discard the clicked slot and _apply_fill searches for the first bucket.
+**First change** · Extend [the charging tests](tests/test_accursed_sceptre.py)
+using setup_charging and EyeOfAyakPlugin. Open Uncharge on 31113 through
+held_op4 with three rune charges. Change the same item's charge metadata
+to one before replying Yes through CHATMENU_OPTIONS. The handler refunds
+six death and three chaos runes and replaces the item with 31115. It
+checks identity but retains the old refund amount.
 
-1. Compare the pinned BottomlessMilkBucket.fill slot and resource checks
-   after countDialog with [the compost bucket](content/skills/farming/bottomless_bucket.py).
-   Trace handle_inventory_click, HeldOpScript.use_item and InputDialog.source.
-   Reuse the shared input validation for held quantities where appropriate.
-   Preserve the packed charges, two uses per compost and the current UI.
-2. Verify Fill on 22994 and 22997, both item-use orientations, two matching
-   buckets, moved or replaced items, changed supplies, zero, duplicate replies,
-   walking, delay and logout. Commit only to the selected bucket. A stale
-   answer must leave all resources and charges intact.
-3. Compare live charging callers including Tumeken's shadow, Accursed sceptre
-   and Warped sceptre. Distinguish exact-slot actions from ones which follow
-   the original item when moved. Keep costs, tiers and limits in content.
-   Check bank and sailing replies before changing shared input validation.
+1. Compare choice_dialog, _chatmenu_continue and [Eye of Ayak](content/items/eye_of_ayak.py)
+with the pinned ProtectedAccess choice lifecycle and TSPS EyeOfAyak.plugin.js.
+Use the existing held_item_reply guard where appropriate. Verify the actual
+149:0 action and resume packet. A stale choice must close without changing
+the item, paying a refund or writing to a detached inventory.
+2. Check Eye dismantle, Warped sceptre, Tonalztics, scythe well choices
+and other live held-item choices for the same repeated validation. Preserve
+exact-slot versus moved-item rules, capacity checks, busy ownership and
+multi-step dialogue order. Keep recipes and refund rules in content.
+3. Cover changed metadata, replacements, movement, inventory replacement,
+No, duplicate replies, walking, delay and logout. Check the displayed
+charge state again after any intervening item statement.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

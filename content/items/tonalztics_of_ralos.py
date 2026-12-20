@@ -3,7 +3,7 @@
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _msg
-from api.player_output.ui_api import count_dialog
+from api.player_output.ui_api import held_count_dialog
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_remove, inv_send
@@ -93,9 +93,7 @@ class TonalzticsOfRalosPlugin(PluginScript):
             _msg(session, "You don't appear to have any Sunfire splinter which you can use to charge your Tonalztics of Ralos.")
             return
 
-        def submit(amount):
-            if inv[slot] is not item or amount <= 0:
-                return
+        def submit(slot, amount):
             applied = min(amount, room, inv_count(inv, SPLINTERS))
             if applied <= 0:
                 return
@@ -105,7 +103,8 @@ class TonalzticsOfRalosPlugin(PluginScript):
             suffix = "" if applied == 1 else "s"
             _msg(session, f"You apply {applied:,} charge{suffix} to your Tonalztics of Ralos.")
 
-        count_dialog(session, f"How many charges do you want to apply? (Up to {min(room, available)})", submit)
+        held_count_dialog(session, item,
+                          f"How many charges do you want to apply? (Up to {min(room, available)})", submit, slot=slot)
 
     def _uncharge(self, session, slot, **_):
         inv = _get_inv(session)

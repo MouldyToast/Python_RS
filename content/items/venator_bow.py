@@ -13,7 +13,7 @@ from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.dialogs import choice_dialog, item_statement, mesbox
 from api.player_output.output import _broadcast_proj_anim, _synth_sound
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import count_dialog, held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
@@ -191,22 +191,21 @@ class VenatorBowPlugin(PluginScript):
             mes(session, "Your venator bow is already fully charged.")
             return
 
-        def submit(amount):
-            if inv[first_slot] is not bow:
-                return
+        def submit(slot, amount):
             used = min(amount, room, inv_count(inv, ESSENCE))
             if used <= 0:
                 return
             inv_remove(inv, ESSENCE, used)
             current = charges(bow) + used
-            inv[first_slot] = with_charges(bow, current)
+            inv[slot] = with_charges(bow, current)
             inv_send(session, inv)
-            item_statement(session, inv[first_slot][0],
+            item_statement(session, inv[slot][0],
                            f"You use {used:,} ancient essence to charge your venator bow. "
                            f"It now has <col=ff0000>{current:,}</col> charges.")
 
         most = min(room, inv_count(inv, ESSENCE))
-        count_dialog(session, f"How many charges do you wish to add to your venator bow? (0 - {most:,})", submit)
+        held_count_dialog(session, bow,
+                          f"How many charges do you wish to add to your venator bow? (0 - {most:,})", submit, slot=first_slot)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)

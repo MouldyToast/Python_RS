@@ -24,6 +24,7 @@ from content.skills.sailing import sailing_spyglass
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.events.event_bus import EventBus
 from engine.game.player_queue import delay
+from net.player_info import PlayerInfoState
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -128,6 +129,61 @@ class CaptainsLogTests(BankPacketTestCase):
         self.assertEqual(amounts, [3])
         self.assertEqual(self.player.varps.get_varbit(18572), 1)
         self.assertEqual(self.player.open_modal_ifaces, [100])
+
+    def test_fill_commits_to_selected_bucket_in_both_item_use_orders(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        self.player.player_info_state = PlayerInfoState(1)
+        for action in ("empty", "filled", "bucket_first", "compost_first"):
+            with self.subTest(action=action):
+                filled = action == "filled"
+                bucket._write(self.player, 1 if filled else 0, 6 if filled else 0)
+                obj = 22997 if filled else 22994
+                self.backpack[:4] = [(22994, 1), (obj, 1), (6032, 1), (6032, 1)]
+                if action in ("empty", "filled"):
+                    self.button((149, 0), 4 if filled else 2, 1, obj)
+                else:
+                    a, b = (1, 2) if action == "bucket_first" else (2, 1)
+                    self.packet(client_encoders.if_buttont(149 << 16, a, b, self.backpack[a][0], self.backpack[b][0]))
+                self.assertIsNotNone(self.player.pending_input)
+                self.reply(1)
+                self.reply(1)
+                self.assertEqual(self.backpack[:4], [(22994, 1), (22997, 1), (1925, 1), (6032, 1)])
+                self.assertEqual(bucket._read(self.player), (1 << 16) | (8 if filled else 2))
+
+    def test_stale_fill_cannot_consume_compost(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        self.player.player_info_state = PlayerInfoState(1)
+        for action in ("remove", "move", "replace", "supplies", "charges", "zero", "walk", "delay", "logout"):
+            with self.subTest(action=action):
+                delay(self.player, 0)
+                bucket._write(self.player, 0, 0)
+                self.backpack[:4] = [None, (22994, 1), (6032, 1), (6032, 1)]
+                self.button((149, 0), 2, 1, 22994)
+                self.assertIsNotNone(self.player.pending_input)
+                if action in ("remove", "move", "replace"):
+                    item = self.backpack[1]
+                    self.backpack[1] = None
+                    if action == "move":
+                        self.backpack[0] = item
+                    if action == "replace":
+                        self.backpack[1] = tuple(list(item))
+                elif action == "supplies":
+                    self.backpack[3] = None
+                elif action == "charges":
+                    bucket._write(self.player, 1, 8)
+                elif action == "walk":
+                    self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                elif action == "delay":
+                    delay(self.player, 1)
+                elif action == "logout":
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+                before = list(self.backpack), bucket._read(self.player)
+                self.reply(0 if action == "zero" else 2)
+                self.reply(1)
+                self.assertEqual((list(self.backpack), bucket._read(self.player)), before)
+                self.assertIsNone(self.player.pending_input)
 
     def test_empty_requires_exact_confirmation_and_uses_clicked_bucket(self):
         bucket = BottomlessBucketPlugin()

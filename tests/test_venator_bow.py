@@ -127,7 +127,7 @@ class VenatorBowTests(WeaponTestCase):
         inv[:2] = [(venator.ECHO_VENATOR_BOW_UNCHARGED, 1), (venator.ESSENCE, 6)]
         key = EventBus.compose_key(venator.ECHO_VENATOR_BOW_UNCHARGED, venator.ESSENCE)
         module = "content.items.venator_bow."
-        with (patch(module + "count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send"),
+        with (patch("api.player_output.ui_api.count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send"),
               patch(module + "item_statement") as dialog,
               patch("engine.game.inv._stackable_ids", return_value={venator.ESSENCE})):
             self.assertTrue(self.bus.publish("held_u", key, session=self.player, first_slot=0))

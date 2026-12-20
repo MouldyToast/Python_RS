@@ -17,7 +17,6 @@ __all__ = [
 
 import logging
 from collections import namedtuple
-from copy import deepcopy
 
 from api.combat.combat_commons import (
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
@@ -285,24 +284,14 @@ def drop_from_inv(ctx, session, inv_slot):
 
 def confirm_item_action(session, item, title, note, on_confirm, *, slot=None):
     from api.player_output.dialogs import confirm_destroy
+    from api.player_output.ui_api import held_item_reply
 
-    inv = _inv(session)
-    if slot is None:
-        if inv.slot_of(item) is None:
-            return
-    elif not 0 <= slot < len(inv) or inv[slot] is not item:
-        return
-    metadata = deepcopy(item_meta(item))
+    def accept(current):
+        on_confirm(session, _inv(session), current, item)
 
-    def accept():
-        if _inv(session) is not inv:
-            return
-        current = slot if slot is not None else inv.slot_of(item)
-        if current is None or inv[current] is not item or item_meta(item) != metadata:
-            return
-        on_confirm(session, inv, current, item)
-
-    confirm_destroy(session, item, title, note, accept)
+    reply = held_item_reply(session, item, accept, slot=slot)
+    if reply is not None:
+        confirm_destroy(session, item, title, note, reply)
 
 
 def _destroy_item(session, inv, slot, item):

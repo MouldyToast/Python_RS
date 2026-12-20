@@ -30,7 +30,7 @@ class CrystalWeaponTests(TestCase):
         bow = BOW.with_charges(item_stack(BOW.charged, 1, {"tag": True}), 19_950, 24)
         inv[:2] = [bow, (CRYSTAL_SHARD, 2)]
         with (
-            patch("content.items.crystal_shards.count_dialog") as prompt,
+            patch("api.player_output.ui_api.count_dialog") as prompt,
             patch("content.items.crystal_weapon.inv_send"),
         ):
             BOW.add_shards(session, first_slot=0)
@@ -53,7 +53,7 @@ class CrystalWeaponTests(TestCase):
         inv = _get_inv(session)
         inv[:2] = [BOW.with_charges((BOW.inactive, 1), 0, 2000), (CRYSTAL_SHARD, 1)]
         with (
-            patch("content.items.crystal_shards.count_dialog") as prompt,
+            patch("api.player_output.ui_api.count_dialog") as prompt,
             patch("content.items.crystal_weapon.inv_send"),
         ):
             BOW.add_shards(session, first_slot=0)

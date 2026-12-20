@@ -6,7 +6,7 @@ from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _observers_of
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
@@ -142,10 +142,7 @@ class EyeOfAyak(PoweredStaff):
                              "in order to charge the Eye of Ayak.")
             return
 
-        def submit(amount):
-            owned_slot = inv.slot_of(item)
-            if owned_slot is None:
-                return
+        def submit(owned_slot, amount):
             added = min(amount, room, self.affordable(inv, material))
             if added <= 0:
                 return
@@ -159,7 +156,7 @@ class EyeOfAyak(PoweredStaff):
             inv_send(session, inv)
             self.charge_message(session, material, count)
 
-        count_dialog(session, f"How many charges do you wish to add? (0 - {most:,})", submit)
+        held_count_dialog(session, item, f"How many charges do you wish to add? (0 - {most:,})", submit)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)

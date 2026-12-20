@@ -1,6 +1,7 @@
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
+from copy import deepcopy
 from functools import partial
 
 from engine.game.player_queue import clear_queue, is_delayed, queue_action
@@ -14,7 +15,7 @@ logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
     "InputDialog", "cancel_input_dialog", "resume_input",
-    "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
+    "clear_main_input", "count_dialog", "held_item_reply", "held_count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "meslayer_close", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "display_modal_inventories", "hide_modal_inventory",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
@@ -473,6 +474,35 @@ def count_dialog(session, title, callback, *, busy=False):
     if busy:
         _claim_busy(session)
     _runclientscript(session, 108, title)
+
+
+def held_item_reply(session, item, callback, *, slot=None):
+    from engine.game.inv import _get_inv
+    from engine.game.item import item_meta
+
+    inv = _get_inv(session)
+    if slot is None:
+        if inv.slot_of(item) is None:
+            return
+    elif item is None or not 0 <= slot < len(inv) or inv[slot] is not item:
+        return
+    metadata = deepcopy(item_meta(item))
+
+    def submit(*args):
+        if session.invs.get(inv.inv_id) is not inv:
+            return
+        current = inv.slot_of(item) if slot is None else slot
+        if current is None or inv[current] is not item or item_meta(item) != metadata:
+            return
+        callback(current, *args)
+
+    return submit
+
+
+def held_count_dialog(session, item, title, callback, *, slot=None, busy=False):
+    submit = held_item_reply(session, item, callback, slot=slot)
+    if submit is not None:
+        count_dialog(session, title, submit, busy=busy)
 
 
 POPUPOVERLAY = 289

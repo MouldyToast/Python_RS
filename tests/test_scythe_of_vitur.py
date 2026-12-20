@@ -104,6 +104,7 @@ class ScytheOfViturTests(WeaponTestCase):
         inv[:4] = [(22486, 1), (565, 600), (22446, 1), (22447, 2)]
         module = "content.items.scythe_of_vitur."
         with (patch(module + "mesbox") as box, patch(module + "count_dialog") as prompt,
+              patch("api.player_output.ui_api.count_dialog") as charge,
               patch(module + "item_statement") as item_box, patch(module + "choice_dialog") as choices,
               patch(module + "inv_send"), patch(module + "_flush_varps"),
               patch("engine.game.inv._stackable_ids", return_value={565, 22447})):
@@ -115,7 +116,7 @@ class ScytheOfViturTests(WeaponTestCase):
 
             self.assertTrue(self.bus.publish("loc_u", 32654, session=self.player, info={"sub": 0, "obj": 22486}))
             item_box.call_args.args[3]()
-            prompt.call_args.args[2](2)
+            charge.call_args.args[2](2)
             self.assertEqual(inv[0][0], 22325)
             self.assertEqual(scythe.charges(inv[0]), 200)
             self.assertEqual(scythe.well_sets(self.player), 1)

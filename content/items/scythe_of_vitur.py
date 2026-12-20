@@ -14,7 +14,7 @@ from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.dialogs import choice_dialog, item_statement, mesbox
 from api.player_output.output import _flush_varps, _play_npc_anim, _play_player_anim, _synth_sound
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import count_dialog, held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_loc, on_op_loc_u, on_op_worn
 from api.stats.stats import add_combat_xp
 from content.items.powered_staff import PRESET_TEXT, plain_amount, take_plain
@@ -335,20 +335,19 @@ class ScytheOfViturPlugin(PluginScript):
             return
 
         def prompt():
-            if not any(entry is item for entry in _get_inv(session)):
-                return
             most = min(well_sets(session), scythe_room(item))
             if most:
-                count_dialog(session, f"How many sets of 100 charges do you wish to apply? (Up to {most:,})",
-                             lambda amount: self.apply_sets(session, item, amount))
+                held_count_dialog(session, item,
+                                  f"How many sets of 100 charges do you wish to apply? (Up to {most:,})",
+                                  lambda slot, amount: self.apply_sets(session, slot, amount))
 
         item_statement(session, item[0], "You lower your scythe into the well...", prompt)
 
-    def apply_sets(self, session, item, requested):
+    def apply_sets(self, session, slot, requested):
         inv = _get_inv(session)
-        slot = inv.slot_of(item)
+        item = inv[slot]
         sets = min(requested, well_sets(session), scythe_room(item))
-        if slot is None or sets < 1:
+        if sets < 1:
             return
         added = sets * CHARGES_PER_VIAL
         inv[slot] = updated = with_charges(item, charges(item) + added)

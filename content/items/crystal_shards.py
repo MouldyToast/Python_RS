@@ -1,6 +1,4 @@
-"""Shard charging shared by crystal equipment, from TSPS CrystalShards.js."""
-
-from api.player_output.ui_api import count_dialog
+from api.player_output.ui_api import held_count_dialog
 from engine.game.inv import _get_inv, inv_count, inv_remove
 
 CRYSTAL_SHARD = 23962
@@ -13,13 +11,13 @@ def shard_room(charges):
 
 
 def prompt_shards(session, item, charges_of, apply):
-    def submit(wanted):
+    def submit(slot, wanted):
         inv = _get_inv(session)
-        slot = inv.slot_of(item)
         count = min(wanted, shard_room(charges_of(item)), inv_count(inv, CRYSTAL_SHARD))
-        if slot is None or count < 1:
+        if count < 1:
             return
         inv_remove(inv, CRYSTAL_SHARD, count)
         apply(inv, slot, min(MAX_CHARGES, charges_of(item) + count * CHARGES_PER_SHARD))
 
-    count_dialog(session, f"How many shards do you wish to add? (0 - {shard_room(charges_of(item))})", submit)
+    held_count_dialog(session, item,
+                      f"How many shards do you wish to add? (0 - {shard_room(charges_of(item))})", submit)

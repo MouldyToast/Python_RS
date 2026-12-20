@@ -8,19 +8,20 @@ from api.combat.attack_registry import MagicWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
 from api.combat.combat_position import edge_distance
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
+from api.obj_charges.obj_charges import Charge
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
 from engine.game.loc_world import _send_sound_area_to
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile, tile_distance
 
-from engine.game.inv import INV_INVENTORY, _get_inv, inv_add_all
+from engine.game.inv import INV_INVENTORY, _get_inv, inv_add_all, inv_count, inv_remove
 from api.player_output.output import (
     _broadcast_proj_anim, _observers_of, _play_player_anim, _send_inv,
     _send_npc_spotanim, _send_player_spotanim, _synth_sound,
 )
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -61,27 +62,6 @@ _MSG_NO_SPACE = ("You don't have enough inventory space for the runes "
                  "gained from uncharging Tumeken's Shadow.")
 
 
-def _inv_total(inv, obj_id):
-    return sum(c for o, c in filter(None, inv) if o == obj_id)
-
-
-def _inv_del(inv, obj_id, count):
-    """Strict aggregate delete across stacks (invDel). Caller verifies
-    totals first; returns False (mutating nothing) when short."""
-    if _inv_total(inv, obj_id) < count:
-        return False
-    remaining = count
-    for i, slot in enumerate(inv):
-        if remaining == 0:
-            break
-        if slot is None or slot[0] != obj_id:
-            continue
-        take = min(slot[1], remaining)
-        inv[i] = (obj_id, slot[1] - take) if slot[1] > take else None
-        remaining -= take
-    return True
-
-
 class TumekensShadowChargingPlugin(PluginScript):
     def __init__(self):
         self.charges = None
@@ -110,7 +90,6 @@ class TumekensShadowChargingPlugin(PluginScript):
 
         logger.info("tumekens_charging: held/worn/held-u ops registered")
 
-    # ── op entries ───────────────────────────────────────────────────
 
     def _wield_uncharged(self, session, **_):
         mes(session, _MSG_NO_CHARGES)
@@ -119,7 +98,6 @@ class TumekensShadowChargingPlugin(PluginScript):
         self._charge(session, slot)
 
     def _op_charge_u(self, session, first_slot=-1, **_):
-        # onOpHeldU(staff, rune): first = the staff.
         self._charge(session, first_slot)
 
     def _op_check_held(self, session, slot=-1, **_):
@@ -131,22 +109,18 @@ class TumekensShadowChargingPlugin(PluginScript):
         from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
         self._check_charges(session, session.worn[WEARPOS_RIGHTHAND])
 
-    # ── charge (TumekensShadowCharging.charge) ───────────────────────
 
     def _charge(self, session, slot):
         inv = _get_inv(session)
         if not (0 <= slot < len(inv)) or inv[slot] is None:
             return
-        if _inv_total(inv, SOULRUNE) == 0:
+        if inv_count(inv, SOULRUNE) == 0:
             mes(session, _MSG_NO_SOUL)
             return
-        if _inv_total(inv, CHAOSRUNE) == 0:
+        if inv_count(inv, CHAOSRUNE) == 0:
             mes(session, _MSG_NO_CHAOS)
             return
 
-        # Official behavior: the count dialog shows as long as the
-        # player has at least one of each rune, even if the total is
-        # not enough to apply a single charge.
         curr = self.charges.get_charges(session, inv[slot], VAROBJ)
         if curr >= MAX_CHARGES:
             mes(session, _MSG_FULL)
@@ -155,56 +129,38 @@ class TumekensShadowChargingPlugin(PluginScript):
         max_apply = min(MAX_CHARGES - curr, self._max_rune_charges(inv))
         question = (f"How many charges do you want to apply? "
                     f"(Up to {max_apply})")
-        obj_id = inv[slot][0]
 
-        def on_count(count, _slot=slot, _obj=obj_id):
-            self._apply_charges(session, _slot, _obj, count)
+        def apply(selected, count):
+            requested = min(count, max_apply)
+            if requested <= 0 or self._max_rune_charges(inv) < requested:
+                return
+            if self.charges.get_charges(session, inv[selected], VAROBJ) != curr:
+                return
+            self._apply_charges(session, inv, selected, requested)
 
-        count_dialog(session, question, on_count)
+        held_count_dialog(session, inv[slot], question, apply, slot=slot)
 
-    def _apply_charges(self, session, slot, expect_obj, count):
-        """Revalidate the staff and runes when the count dialog resumes."""
-        inv = _get_inv(session)
-        cur_obj = inv[slot] if 0 <= slot < len(inv) else None
-        if cur_obj is None or cur_obj[0] != expect_obj:
-            return
-        curr = self.charges.get_charges(session, cur_obj, VAROBJ)
-        max_apply = min(MAX_CHARGES - curr, self._max_rune_charges(inv))
-        requested = min(count, max_apply)
-        if requested <= 0:
-            return
-
-        # invDel(chaos, soul) — strict, all-or-nothing.
-        if _inv_total(inv, CHAOSRUNE) < requested * CHAOS_PER_CHARGE:
-            return
-        if _inv_total(inv, SOULRUNE) < requested * SOUL_PER_CHARGE:
-            return
-        _inv_del(inv, CHAOSRUNE, requested * CHAOS_PER_CHARGE)
-        _inv_del(inv, SOULRUNE, requested * SOUL_PER_CHARGE)
-
-        result = self.charges.add_charges(session, inv, slot, requested,
-                                          VAROBJ, MAX_CHARGES)
-        _send_inv(session, INV_INVENTORY, inv)
-        from api.obj_charges.obj_charges import Charge
+    def _apply_charges(self, session, inv, slot, requested):
+        result = self.charges.add_charges(session, inv, slot, requested, VAROBJ, MAX_CHARGES)
         if isinstance(result, Charge.Failure):
             return
-        # Official message: uses "charges" even for a single charge.
+        inv_remove(inv, CHAOSRUNE, requested * CHAOS_PER_CHARGE)
+        inv_remove(inv, SOULRUNE, requested * SOUL_PER_CHARGE)
+        _send_inv(session, INV_INVENTORY, inv)
         mes(session, f"You apply {requested} charges to your "
                      f"Tumeken's shadow.")
 
     @staticmethod
     def _max_rune_charges(inv):
-        chaos = _inv_total(inv, CHAOSRUNE) // CHAOS_PER_CHARGE
-        soul = _inv_total(inv, SOULRUNE) // SOUL_PER_CHARGE
+        chaos = inv_count(inv, CHAOSRUNE) // CHAOS_PER_CHARGE
+        soul = inv_count(inv, SOULRUNE) // SOUL_PER_CHARGE
         return min(chaos, soul)
 
-    # ── check (TumekensShadowCharging.checkCharges) ───────────────────
 
     def _check_charges(self, session, obj):
         n = self.charges.get_charges(session, obj, VAROBJ)
         mes(session, f"Tumeken's shadow has {n} charges remaining.")
 
-    # ── uncharge (TumekensShadowCharging.uncharge) ─────────────────────
 
     def _op_uncharge(self, session, slot=-1, **_):
         inv = _get_inv(session)

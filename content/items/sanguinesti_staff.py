@@ -2,7 +2,7 @@
 
 from random import random
 
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
@@ -82,9 +82,7 @@ class SanguinestiStaff(PoweredStaff):
             mes(session, "You need two blood runes for each charge.")
             return
 
-        def apply_charges(amount):
-            if inv[slot] is not staff:
-                return
+        def apply_charges(slot, amount):
             added = min(amount, room, plain_amount(inv, BLOOD_RUNE) // RUNES_PER_CHARGE)
             if added <= 0:
                 return
@@ -94,7 +92,8 @@ class SanguinestiStaff(PoweredStaff):
             suffix = "" if added == 1 else "s"
             mes(session, f"You apply {added:,} charge{suffix} to your Sanguinesti staff.")
 
-        count_dialog(session, f"How many charges do you want to apply? (Up to {affordable:,})", apply_charges)
+        held_count_dialog(session, staff,
+                          f"How many charges do you want to apply? (Up to {affordable:,})", apply_charges, slot=slot)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
