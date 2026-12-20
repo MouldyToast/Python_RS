@@ -61,8 +61,9 @@ def _select(session, child, sub):
     selection = session.main_modal_data
     if child != _SLOTS.child or not 1 <= sub <= BOAT_SLOT_COUNT or not isinstance(selection, _Selection):
         return False
+    minimap = session.varps.get_varbit(varbits.minimap_state)
     if_close_sub(session, MAINMODAL)
-    selection.on_select(session, selection.dock, sub, selection.server)
+    selection.on_select(session, selection.dock, sub, selection.server, restore_minimap=minimap)
 
 
 def _board_friend(session, op):

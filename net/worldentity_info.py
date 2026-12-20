@@ -50,10 +50,6 @@ class WorldEntityTracker:
 # ═══════════════════════════════════════════════════════════════════
 
 def seed_tracker(session, index, fine_x, fine_z, level, angle):
-    """Seed the per-observer tracker with EXACTLY the entity the
-    embark tick's _we_pending ADD declares, so the first per-tick
-    op-2 diffs against what the client actually knows. Called from
-    _prepare_worldentity_embark (both entry paths)."""
     tracker = getattr(session, "we_tracker", None)
     if tracker is None:
         tracker = WorldEntityTracker()

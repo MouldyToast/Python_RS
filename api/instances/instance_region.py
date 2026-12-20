@@ -1,50 +1,5 @@
-"""
-api/instances/instance_region.py — Wave 1: region instancing foundation.
-
-Ports the region-copy half of rsmod's RegionRegistry.kt + OpenRune's
-instances/region/ package (InstanceCoords.kt, InstanceRegionTemplate.kt)
-into rsprox-py, using the snapshot-copy approach: the source mapsquares
-are loaded into the static collision map first, then their final merged
-collision flags (terrain + locs) are copied tile-for-tile to the
-instance destination.  This is provably identical to the static map —
-no re-derivation of terrain/loc rules at the destination.
-
-Client rendering does NOT come from this module.  The client is told
-which static zones to render via REBUILD_REGION_V2 (see
-encode_rebuild_region_v2 in net/rebuild_r243.py).  This module only maintains:
-
-  1. Server-side collision at the instance coordinates
-  2. The loc lookup indexes (static_locs / loc_angles) so clicks on
-     locs inside the instance resolve shape/angle correctly
-  3. The global zone-copy map that the REBUILD_REGION_V2 zone provider
-     reads from:  (dest_zone_x, dest_zone_z, dest_level) →
-                  (src_zone_x, src_zone_z, src_level, rotation)
-
-Working area (mirrors rsmod RegionRegistry companion object):
-  PADDING_SQUARES = 32 tiles
-  START_COORD_X   = 6400 + 32 = 6432   (instances live at x >= 6400)
-  START_COORD_Z   = 0 + 32    = 32
-  Slot            = 128x128 tiles (2x2 mapsquares — SMALL_REGION size)
-
-We lay slots on a 256-tile pitch (128 used + 128 gap) so a 104-tile
-build area centred anywhere inside one slot can never render a
-neighbouring instance's zones.  Coordinates stay under 16384 (the
-14-bit GPI coord limit): 38 columns x 63 rows = 2394 slots, reused via
-a free list.
-
-Design notes / deliberate limits:
-  - allocate() (whole mapsquares) never rotates.  allocate_zoned()
-    composes individual 8x8 zones with rotation — rsmod
-    RegionRegistry.registerZone() semantics (POH/Construction).
-  - Multiple source levels can be copied (e.g. [0, 1] for rooms with a
-    decoration layer).  Each src level N maps to dest level N in the
-    zone-copy map.  Collision and loc indexes always use level 0.
-  - Dynamic loc state (opened doors) in the source at copy time WILL be
-    snapshotted.  Copy from pristine areas or accept the snapshot.
-  - NPC spawning is Wave 2+ — use to_instance() to translate spawn
-    coords when the manager lands.
-"""
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
@@ -140,6 +95,10 @@ class InstanceRegion:
                 self.base_z <= z < self.base_z + self.length_tiles)
 
 
+class InstanceSpaceExhausted(RuntimeError):
+    pass
+
+
 class InstanceRegionManager:
     """Allocates instance slots, copies regions into them, and owns the
     global zone-copy map read by the REBUILD_REGION_V2 encoder."""
@@ -170,13 +129,28 @@ class InstanceRegionManager:
         return bool(self._free_slots) or self._next_slot < SLOTS_PER_ROW * MAX_ROWS
 
     def is_active(self, region):
-        """True while the region copy is live (not freed).  Used by the
-        InstanceManager to validate sessions on join."""
-        return region.uid in self._regions
+        return self._regions.get(region.uid) is region
 
-    # ------------------------------------------------------------------
-    # Allocation
-    # ------------------------------------------------------------------
+    @contextmanager
+    def _reserve_region(self, width_tiles, length_tiles, *, src_base_x=0, src_base_z=0,
+                        src_level=0, region_ids=None):
+        slot = self._take_slot()
+        region = InstanceRegion(
+            uid=self._next_uid, slot=slot,
+            base_x=START_COORD_X + (slot % SLOTS_PER_ROW) * SLOT_PITCH,
+            base_z=START_COORD_Z + (slot // SLOTS_PER_ROW) * SLOT_PITCH,
+            src_base_x=src_base_x, src_base_z=src_base_z, src_level=src_level,
+            width_tiles=width_tiles, length_tiles=length_tiles,
+            region_ids=region_ids or [], zoned=region_ids is None,
+        )
+        self._next_uid += 1
+        try:
+            yield region
+        except BaseException:
+            self._release(region)
+            raise
+        self._regions[region.uid] = region
+
     def allocate(self, region_ids, src_level=0, src_levels=None):
         """Copy the given cache regions into a fresh instance slot.
 
@@ -202,86 +176,42 @@ class InstanceRegionManager:
         if width_tiles > SLOT_TILES or length_tiles > SLOT_TILES:
             raise ValueError(
                 f"Region block {width_tiles}x{length_tiles} exceeds slot "
-                f"size {SLOT_TILES}x{SLOT_TILES} (large regions are not "
-                f"supported in Wave 1)"
+                f"size {SLOT_TILES}x{SLOT_TILES}"
             )
 
-        slot = self._take_slot()
-        base_x = START_COORD_X + (slot % SLOTS_PER_ROW) * SLOT_PITCH
-        base_z = START_COORD_Z + (slot // SLOTS_PER_ROW) * SLOT_PITCH
-
-        uid = self._next_uid
-        self._next_uid += 1
-        region = InstanceRegion(
-            uid=uid, slot=slot, base_x=base_x, base_z=base_z,
+        with self._reserve_region(
+            width_tiles, length_tiles,
             src_base_x=min_msx * MAP_SQUARE_TILES,
             src_base_z=min_msz * MAP_SQUARE_TILES,
-            src_level=src_levels[0],
-            width_tiles=width_tiles, length_tiles=length_tiles,
-            region_ids=list(region_ids),
-        )
-
-        for rid in region_ids:
-            msx, msz = region_msx(rid), region_msz(rid)
-            # Ensure the source is in the static collision map first.
-            self._map_loader.load_square(msx, msz)
-            dest_x = base_x + (msx - min_msx) * MAP_SQUARE_TILES
-            dest_z = base_z + (msz - min_msz) * MAP_SQUARE_TILES
-            self._copy_square(msx, msz, src_levels, dest_x, dest_z, region)
-
-        self._regions[uid] = region
-        logger.info(
-            f"Instance region allocated: uid={uid} slot={slot} "
-            f"base=({base_x},{base_z}) regions={region_ids} "
-            f"src_levels={src_levels} zones={len(region.zone_keys)}"
-        )
+            src_level=src_levels[0], region_ids=list(region_ids),
+        ) as region:
+            for rid in region.region_ids:
+                msx, msz = region_msx(rid), region_msz(rid)
+                self._map_loader.load_square(msx, msz)
+                dest_x = region.base_x + (msx - min_msx) * MAP_SQUARE_TILES
+                dest_z = region.base_z + (msz - min_msz) * MAP_SQUARE_TILES
+                self._copy_square(msx, msz, src_levels, dest_x, dest_z, region)
         return region
 
     def allocate_zoned(self, placements, width_zones, length_zones):
-        """Compose a fresh instance slot out of individual 8x8 zones.
-
-        placements: iterable of
-            (dest_zone_dx, dest_zone_dz, dest_level,
-             src_zone_x, src_zone_z, src_level, rot)
-        where dest_zone_dx/dz are zone offsets from the slot's SW corner
-        and src_zone_x/z are ABSOLUTE static-map zone coords.  Multiple
-        dest levels are supported (POH: 0 = dungeon, 1 = ground,
-        2 = upstairs, 3 = roofs).
-
-        rsmod RegionRegistry.registerZone() semantics per zone:
-        collision terrain flags translated tile-for-tile, loc collision
-        re-derived from rotated coords + angles, loc lookup indexes
-        registered at the destination, zone-copy entry registered for
-        REBUILD_REGION_V2.  Zones NOT covered by a placement stay
-        unallocated — i.e. fully blocked and rendered black, which is
-        exactly the POH void.
-
-        Returns an InstanceRegion handle (free with free()).
-        """
+        """Copy (dest_dx, dest_dz, level, src_zx, src_zz, src_level, rotation) zones."""
         placements = list(placements)
         if not placements:
             raise ValueError("placements must not be empty")
+        if any(not (0 <= x < width_zones and 0 <= z < length_zones and 0 <= level < 4)
+               for x, z, level, *_ in placements):
+            raise ValueError("Placement outside the instance")
         if (width_zones << 3) > SLOT_TILES or (length_zones << 3) > SLOT_TILES:
             raise ValueError(
                 f"Zoned area {width_zones}x{length_zones} zones exceeds "
                 f"slot size {SLOT_TILES >> 3}x{SLOT_TILES >> 3} zones"
             )
 
-        slot = self._take_slot()
-        base_x = START_COORD_X + (slot % SLOTS_PER_ROW) * SLOT_PITCH
-        base_z = START_COORD_Z + (slot // SLOTS_PER_ROW) * SLOT_PITCH
+        with self._reserve_region(width_zones << 3, length_zones << 3) as region:
+            self._copy_zones(region, placements)
+        return region
 
-        uid = self._next_uid
-        self._next_uid += 1
-        region = InstanceRegion(
-            uid=uid, slot=slot, base_x=base_x, base_z=base_z,
-            src_base_x=0, src_base_z=0, src_level=0,
-            width_tiles=width_zones << 3, length_tiles=length_zones << 3,
-            region_ids=[], zoned=True,
-        )
-
-        # Residency + one-pass spatial index over the source loc entries
-        # (avoids rescanning the whole loc_angles dict per zone).
+    def _copy_zones(self, region, placements):
         loader = self._map_loader
         needed = set()
         for _, _, _, szx, szz, slvl, _ in placements:
@@ -294,77 +224,49 @@ class InstanceRegionManager:
                 src_locs.setdefault(key, []).append(
                     (x, z, loc_id, shape, angle))
 
-        placed = 0
         for ddx, ddz, dlvl, szx, szz, slvl, rot in placements:
-            placed += self._compose_zone(
+            self._compose_zone(
                 szx, szz, slvl,
-                (base_x >> 3) + ddx, (base_z >> 3) + ddz, dlvl,
+                (region.base_x >> 3) + ddx, (region.base_z >> 3) + ddz, dlvl,
                 rot & 3, region,
                 src_locs.get((szx, szz, slvl), ()),
             )
 
-        self._regions[uid] = region
-        logger.info(
-            f"Zoned instance region allocated: uid={uid} slot={slot} "
-            f"base=({base_x},{base_z}) zones={len(placements)} "
-            f"locs={placed}"
-        )
-        return region
-
     def free(self, region):
-        """Destroy a copied region: clear collision, loc indexes, and
-        zone-copy entries, then return the slot to the free list."""
-        if region.uid not in self._regions:
-            logger.warning(f"free(): unknown instance region uid={region.uid}")
+        if not self.is_active(region):
+            logger.warning("Ignoring inactive instance region uid=%s", region.uid)
             return
         del self._regions[region.uid]
+        self._release(region)
 
-        # Zone-copy entries + collision zones
-        collision = self._collision
+    def _release(self, region):
         for key in region.zone_keys:
             self._zone_copy.pop(key, None)
-            zx, zz, level = key
-            collision.clear_zone(zx << 3, zz << 3, level)
+            if not region.zoned and key[2]:
+                self._collision.clear_zone(key[0] << 3, key[1] << 3, key[2])
         region.zone_keys.clear()
 
-        # Zone-composed regions: clear collision for the whole rect at
-        # all 4 levels (rsmod RegionRegistry.removeCollision).  Rotated
-        # multi-tile locs can bleed one tile across a zone edge, so
-        # per-registered-zone clearing alone is not sufficient.
-        if region.zoned:
-            for zx in range(region.base_x >> 3,
-                            (region.base_x + region.width_tiles) >> 3):
-                for zz in range(region.base_z >> 3,
-                                (region.base_z + region.length_tiles) >> 3):
-                    for level in range(4):
-                        collision.clear_zone(zx << 3, zz << 3, level)
-
-        # Loc lookup indexes inside the destination rect — all levels.
-        # Whole-square copies only ever write level 0; zone-composed
-        # regions write at their destination levels.
-        loader = self._map_loader
         x0, z0 = region.base_x, region.base_z
         x1, z1 = x0 + region.width_tiles, z0 + region.length_tiles
+        levels = range(4) if region.zoned else (0,)
+        for x in range(x0, x1, 8):
+            for z in range(z0, z1, 8):
+                for level in levels:
+                    self._collision.clear_zone(x, z, level)
 
-        def _in_rect(k):
-            return x0 <= k[0] < x1 and z0 <= k[1] < z1
-
-        for k in [k for k in loader.static_locs if _in_rect(k)]:
-            del loader.static_locs[k]
-        for k in [k for k in loader.loc_angles if _in_rect(k)]:
-            del loader.loc_angles[k]
+        loader = self._map_loader
+        for index in (loader.static_locs, loader.loc_angles):
+            for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:
+                del index[key]
 
         self._free_slots.append(region.slot)
-        logger.info(f"Instance region freed: uid={region.uid} slot={region.slot}")
+        logger.info("Instance region freed: uid=%s slot=%s", region.uid, region.slot)
 
-    # ------------------------------------------------------------------
-    # Internals
-    # ------------------------------------------------------------------
     def _take_slot(self):
         if self._free_slots:
             return self._free_slots.pop()
         if not self.has_free_slot:
-            raise RuntimeError("Instance working area exhausted")
+            raise InstanceSpaceExhausted("Instance working area exhausted")
         slot = self._next_slot
         self._next_slot += 1
         return slot
@@ -473,7 +375,7 @@ class InstanceRegionManager:
             collision.set(dx0, dz0, dest_level, 0)
 
         if not collision.is_zone_allocated(sx0, sz0, src_level):
-            return 0
+            return
 
         # 3. Terrain flags, rotated tile-for-tile.
         for tx in range(8):
@@ -486,7 +388,6 @@ class InstanceRegionManager:
 
         # 4 + 5. Locs: rotate SW coord with angle-adjusted dims, rotate
         # the angle, re-apply collision, register indexes.
-        placed = 0
         for x, z, loc_id, shape, angle in src_locs:
             loc_type = loader._get_loc_type(loc_id)
             width, length = loc_type["width"], loc_type["length"]
@@ -509,8 +410,6 @@ class InstanceRegionManager:
                 loader.static_locs[(nx, nz, dest_level, loc_id)] = {
                     "id": loc_id, "shape": shape, "angle": n_angle,
                 }
-            placed += 1
-        return placed
 
 
 # ----------------------------------------------------------------------

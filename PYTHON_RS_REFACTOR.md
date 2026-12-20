@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give boarding and login one owner for deck entry and rollback.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, distinguish NPC lives in observer updates before recycling world slots.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,59 +69,43 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Shared deck allocation and entry
+## Active batch · NPC identity and slot lifetime
 
-**First change** · Extend test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark
-in [SailingBoardingTests](tests/test_sailing_boarding.py). Fail scene resolution
-after a fresh region allocation and before live registration. Require one
-release, no partial ride, staged packets or tracker entry and a usable shore
-UI. Check that neither a reused moored deck nor a replacement allocation is
-freed by a failed attempt.
+**First change** · Extend [ObserverTests](tests/test_protocol_observers.py)
+beside test_npc_failed_add_can_retry. Give two observers NPC 2790 in slot
+42 at (3200, 3200, 0). Replace it with a different NPC in the same slot
+and tile before the next snapshot. [NpcInfoState](api/npc/npc_info.py)
+currently sends 0100 even when the new type is 3105. That is the same
+payload as an unchanged NPC. Cover same-type replacement and a new life
+of the same NPC. Require removal and a fresh add with the new initial
+state. Commit each observer’s baseline only after delivery. Check failed
+writes, retry, reset, and retained NPCs with unchanged packet vectors.
 
-1. Compare BlackKnightsScene and InstanceManager.create, finalizeEntry,
-   cancelPendingEntry and leave at the pin. Trace placement through the
-   region repository and compare it to [boat_scene](api/sailing/boat_scene.py),
-   [boarding](api/sailing/boarding.py) and [boat_manager](api/sailing/boat_manager.py).
-   Check which resources belong to a pending entry and when they become live.
-2. **Extract** the shared preparation and commit path from _board_owner and
-   _restore_deck in [sailing_gangplank](content/skills/sailing/sailing_gangplank.py).
-   Both assign sailing_region and worldentity_ride before
-   prepare_worldentity_embark resolves the scene. _logout_free_region
-   requires a live record. Login also consumes the saved pose before
-   registration. Give allocation, staging and rollback one owner. Keep
-   slot choice, eligibility, messages and dock fallback in content.
-3. Exercise registered boarding and both login loader stages. Verify
-   the buffered first frame, ownership checks at ticks three and four,
-   arrival and reveal, exhaustion, logout and interruption. Check the
-   saved at-sea pose, world entity packet order, rider and observer state,
-   and later retry. Follow up with preview hull replacement and static
-   ships where they share the same allocation lifecycle.
+1. Trace OpenRune NpcRepository and NpcRegistry.add, del, despawn and
+   respawn through NpcList and EntityList.nextFreeSlot. Separate identity
+   from visibility. Compare [NpcWorld and NpcUpdateSnapshot](engine/game/npc_world.py)
+   with [NpcTarget](engine/interact/interaction_state.py), which already
+   checks object identity and spawn_generation. Keep snapshots immutable.
+   Verify the native producer and browser decoder before changing packets.
+2. Keep monotonic allocation until it is safe to reuse slots. Despawn
+   removes the NPC from the live map while _process_respawns writes back
+   to its original index. Reserve queued slots through return or delete.
+   Test [instance teardown](tests/test_instance_menus.py), stale deletes,
+   zone membership, full capacity, wrap and the 0xffff wire terminator.
+   Distinguish the existing test’s forced end of sequence from a full world.
+3. Follow [NPC combat](tests/test_cycle_npc_combat.py) through targeting,
+   engaged_npcs, delayed impact, retaliation, death and respawn. Check
+   attacks and rewards cannot cross lives or replacement players. Review
+   instance and boss callers separately from startup spawns.
 
-**Verification order** · Start with the boarding regression, then group
-the owner, login and observer tests during development. Extend the group
-as the caller map grows. Deck entry crosses persistence, login and world
-entity packets, so finish with full discovery including live login.
+**Verification order** · Start with the observer regression and group
+delivery, combat, interaction and instance callers. Changes to NPC
+snapshots or allocation require full suites and live login.
 
 ```sh
-python -m tools.verify tests.test_sailing_boarding tests.test_sailing_persistence tests.test_world_entity_scene tests.test_sailing_static_ships
+python -m tools.verify tests.test_protocol_observers tests.test_cycle_npc_combat tests.test_instance_menus
 python -m tools.verify --full
 ```
-
-## Queued · Definition loading and server ownership
-
-Start with [StartupDefinitionTests](tests/test_rev243_startup_definitions.py).
-Trace a special attack from its registered weapon through the decoded item,
-symbol and energy cost. Compare OpenRune’s object type loading and scripts
-with [GameServer](game_server.py), [EntityDefs](api/parsers/entity_defs.py)
-and [obj_type_decoder](engine/game/obj_type_decoder.py). The server currently
-joins binary item types to dump symbols itself. Evaluate a focused loader,
-preserve raw decoder coverage and check absent symbols, variants and enum
-906 against cache 2796. Keep service construction, startup and shutdown in
-the server. Review NPC spawn sources and dump path selection separately.
-
-Check NPC slot reuse against OpenRune NpcList before changing the monotonic
-allocator. Verify stale targets, delayed hits, observer removal and queued
-respawns before reassigning a slot.
 
 ## Outstanding client and interface checks
 

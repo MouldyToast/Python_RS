@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from api.cache.world_entity_repository import WorldEntityType
 from api.instances.world_entity_scene import WorldEntityScene
-from api.sailing import boat_scene, static_ships
+from api.sailing import boat_scene, static_ships, deck_entry
 from api.sailing.boat_manager import BoatRecord
 from api.sailing.boat_collision import BoatHull
 from content.skills.sailing import sailing_shipyard
@@ -49,15 +49,18 @@ class WorldEntitySceneTests(unittest.TestCase):
 
     def test_live_embark_and_restored_pose_use_same_config_definition(self):
         dock = SimpleNamespace(level=0)
-        with (patch.object(boat_scene, "_place_deck_locs", return_value=()),
+        with (patch.object(boat_scene, "place_deck_locs", return_value=()),
+              patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
+              patch.object(boat_scene, "next_we_index", return_value=50),
               patch.object(boat_scene, "build_deck_loc_packets", return_value=[]),
-              patch.object(boat_scene, "register_live_boat") as register,
+              patch.object(deck_entry, "register_live_boat") as register,
               patch.object(boat_scene, "dock_pose", return_value=(10240, 10300, 600))):
             for pose in (None, (10304, 10400, 777)):
                 with self.subTest(pose=pose):
-                    boat_scene.prepare_worldentity_embark(self.session, self.region, self.boat_type,
-                                                          dock, object(), acceleration=1, base_speed=2,
-                                                          pose=pose, world_entity_types=self.repository)
+                    deck_entry.enter_owner_deck(
+                        self.session, self.boat_type, dock, object(), slot=1, acceleration=1, base_speed=2,
+                        pose=pose, restoring=pose is not None, world_entity_types=self.repository,
+                    )
                     record = register.call_args.args[0]
                     self.assertIs(record.scene.definition, self.definition)
                     self.assertEqual(record.state.hull, BoatHull(700, 900, 64, -128))
@@ -66,6 +69,11 @@ class WorldEntitySceneTests(unittest.TestCase):
                     self.assertEqual(record.rebuild_payload, pending[1])
                     self.assertEqual((record.state.fine_x, record.state.fine_z, record.state.angle),
                                      pose or (10240, 10300, 600))
+
+    def test_index_wrap_skips_live_allocations(self):
+        with (patch.object(boat_scene, "_we_index_next", 65535),
+              patch("api.sailing.boat_manager._live_boats", {65535: object(), 1024: object()})):
+            self.assertEqual(boat_scene.next_we_index(), 1025)
 
     def test_preview_and_fixed_scene_retain_metadata_without_movement_state(self):
         with (patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
@@ -79,7 +87,7 @@ class WorldEntitySceneTests(unittest.TestCase):
                          {50: (123, 2, 3)})
         self.assertFalse(hasattr(self.session, "sailing_boat"))
         spec = static_ships.StaticShipSpec(123, (100, 200), (2, 3), (0, 0, 0))
-        with (patch.object(static_ships, "alloc_boat_instance", return_value=self.region),
+        with (patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
               patch.object(static_ships, "next_we_index", return_value=50),
               patch.object(static_ships, "get_live_boat", return_value=None),
               patch.object(static_ships, "register_live_boat"),
@@ -87,6 +95,28 @@ class WorldEntitySceneTests(unittest.TestCase):
             ship = static_ships.spawn(spec, 1000, 2000, world_entity_types=self.repository)
         self.assertEqual(ship.boat.scene, scene)
         self.assertFalse(hasattr(ship.boat.state, "hull"))
+
+    def test_failed_preview_and_fixed_rebuild_release_only_pending_deck(self):
+        spec = static_ships.StaticShipSpec(123, (100, 200), (2, 3), (0, 0, 0))
+        self.session.worldentity_ride = None
+        with (patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
+              patch.object(boat_scene, "get_region_manager") as manager,
+              patch.object(WorldEntityScene, "rebuild", side_effect=ValueError("layout")),
+              patch.object(static_ships, "_ships", {}),
+              patch.object(boat_scene, "_we_index_next", 50)):
+            for spawn in (
+                lambda: sailing_shipyard._prepare_shipyard_entity(
+                    self.session, self.boat_type, object(), world_entity_types=self.repository),
+                lambda: static_ships.spawn(spec, 1000, 2000, world_entity_types=self.repository),
+            ):
+                with self.subTest(spawn=spawn):
+                    manager.reset_mock()
+                    with self.assertRaisesRegex(ValueError, "layout"):
+                        spawn()
+                    manager.return_value.free.assert_called_once_with(self.region)
+                    self.assertFalse(static_ships._ships)
+                    self.assertIsNone(self.session.worldentity_ride)
+                    self.assertIsNone(getattr(self.session, "_shipyard_region", None))
 
     def test_wire_ranges_do_not_silently_truncate(self):
         for size in ((0, 1), (1, 0), (-1, 2), (16, 2), (2, 16)):
@@ -152,11 +182,13 @@ class WorldEntitySceneTests(unittest.TestCase):
         self.session.player_info_state.tick_count = 0
         self.session.player_info_state.stage_tick = lambda: (b"actors", lambda: None)
         deck = [(*full_header(6400, 64, 6400, 64, 0), "fixture deck")]
-        with (patch.object(boat_scene, "_place_deck_locs", return_value=()),
+        with (patch.object(boat_scene, "place_deck_locs", return_value=()),
+              patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
+              patch.object(boat_scene, "next_we_index", return_value=50),
               patch.object(boat_scene, "build_deck_loc_packets", return_value=deck),
-              patch.object(boat_scene, "register_live_boat")):
-            boat_scene.prepare_worldentity_embark(self.session, self.region, self.boat_type,
-                SimpleNamespace(level=0), object(), acceleration=1, base_speed=2,
+              patch.object(deck_entry, "register_live_boat")):
+            deck_entry.enter_owner_deck(self.session, self.boat_type,
+                SimpleNamespace(level=0), object(), slot=1, acceleration=1, base_speed=2,
                 pose=(10240, 10300, 600), world_entity_types=self.repository)
         pending = self.session.player_info_state._we_pending
         packets = []

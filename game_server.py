@@ -1,5 +1,4 @@
 import asyncio
-import os
 import socket
 import logging
 from pathlib import Path
@@ -23,16 +22,17 @@ from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
 from net import player_session
+from engine.game.npc_spawns import load_npc_spawns
 from engine.game.npc_world import NpcWorld
 from engine.game.npc_type_decoder import decode_all_npcs
-from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
+from engine.game.obj_type_decoder import decode_all_objs
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus, PluginScan
 from api.parsers.sym_resolve import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs, load_music_regions
 
-from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
+from config import CURRENT_REVISION, data_file_candidates, require_current_revision, resolve_dumps_path
 
 from engine.game.varbits import VarbitStore
 from api.parsers.component_names import ComponentNames
@@ -121,24 +121,7 @@ class GameServer:
         sym_path = Path(__file__).parent / "component.sym"
         self.comp_names = ComponentNames(sym_path if sym_path.exists() else None)
 
-        # Auto-generated button handlers — traces every interface the
-        # gameframe opens through osrs-dumps CS2 analysis and builds
-        # varp toggle/set handlers (registered on the bus after plugins
-        # via if_absent, so manual plugin handlers win).
-        # osrs-dumps location: first existing candidate wins. Override
-        # with the OSRS_DUMPS_PATH environment variable if it moves.
-        import os
-        from config import DATA_DIR
-        _dump_candidates = [
-            os.environ.get("OSRS_DUMPS_PATH"),
-            DATA_DIR / "osrs-dumps",
-            Path(__file__).parent / "osrs-dumps",
-            RUNELITE_HOME / "osrs-dumps",
-        ]
-        dumps_path = next(
-            (Path(p) for p in _dump_candidates if p and Path(p).exists()),
-            Path(__file__).parent / "osrs-dumps",   # fallback (warns later)
-        )
+        dumps_path = resolve_dumps_path()
         logger.info(f"osrs-dumps path: {dumps_path}")
         self.varbit_store.load_names(dumps_path)
         from api.parsers.dumps_loader import DumpsLoader
@@ -162,35 +145,8 @@ class GameServer:
                                   collision=self.map_loader.collision,
                                   npc_types=npc_types)
 
-        # OBJ type decoder — binary cache data for all items.
-        # Marry sym names from entity_defs, then load special attack
-        # energy costs from enum 906.
         self.obj_types = decode_all_objs(self.cache)
-        for obj_id, obj_type in self.obj_types.items():
-            entity = self.entity_defs.objs.get(obj_id)
-            if entity is not None and entity.sym_name:
-                obj_type.sym_name = entity.sym_name
-        self.spec_energy = load_spec_energy(self.cache)
-        logger.info(f"Special attacks: {len(self.spec_energy)} weapons")
-        # Spawns come from rsmod's content configs (extracted to JSON) —
-        # the Jagex cache has no NPC spawn data. Override with the
-        # NPC_SPAWNS_PATH environment variable if the file moves.
-        import os as _os
-        from config import DATA_DIR
-        _spawn_candidates = [
-            _os.environ.get("NPC_SPAWNS_PATH"),
-            DATA_DIR / "npc_spawns.json",
-            Path(__file__).parent / "npc_spawns.json",
-            RUNELITE_HOME / "data" / "npc_spawns.json",
-        ]
-        _spawn_json = next((Path(p) for p in _spawn_candidates
-                            if p and Path(p).exists()), None)
-        if _spawn_json is not None:
-            self.npc_world.load_spawn_json(_spawn_json)
-        else:
-            logger.warning(
-                "npc_spawns.json not found — no NPCs will spawn. "
-                "Generate it with extract_rsmod_spawns.py.")
+        load_npc_spawns(self.npc_world)
 
         from api.instances.instance_manager import init_instance_manager
         self.instance_manager = init_instance_manager(self.instance_regions, self)
@@ -452,11 +408,7 @@ class GameServer:
         # Pass EventBus to interaction dispatcher so it can publish events
         self.interactions.bus = self.bus
 
-        region_tracks = load_music_regions((
-            DATA_DIR / "music_regions.json",
-            Path(__file__).parent / "music_regions.json",
-            RUNELITE_HOME / "data" / "music_regions.json",
-        ))
+        region_tracks = load_music_regions(data_file_candidates("music_regions.json"))
         self.music = MusicSystem(MusicDefs(dumps_path).load(), region_tracks)
 
         plugins.start(self.bus, self)

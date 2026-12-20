@@ -352,9 +352,6 @@ class GameMapLoader:
         # transition handlers (staircases) that need the placed rotation.
         self.loc_angles = {}
         self._loc_keys_by_square = {}
-        # NPC spawns decoded from mapsquare FILE 2, consumed by
-        # NpcWorld.sync_spawns(): [(square_key, npc_id, x, z, level)]
-        self.npc_spawns = []
         logger.info(
             f"Maps index: {len(self._maps_index.group_file_ids)} groups, "
             f"has_names={'yes' if self._maps_index.name_to_group else 'no'}"

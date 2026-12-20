@@ -1,6 +1,7 @@
 import logging
 from functools import partial
 
+from api.cache.enum_type import load_enum
 from api.config import refs
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.inv_plugin.item_catalogue import ItemCatalogue, examine_item
@@ -9,7 +10,6 @@ from api.player_output.ui_api import if_set_events, if_set_text, mes, run_client
 from api.script.script_dsl import on_configured_button
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_SIZES, INV_WORN, _get_inv, get_inv, inv_send
-from engine.game.obj_type_decoder import decode_enum
 from content.interfaces.tournament_supplies.tournament_loadout_defs import (
     CS2_LOADOUT_CATALOGUE, INV_PREVIEW, INV_SIZE, LOADOUTS, WORN_SIZE,
 )
@@ -43,7 +43,7 @@ WORN_SLOT_COMPS = {
 
 def _walk(server, enum_id, out):
     """Append the same contiguous entries the client creates."""
-    entries = decode_enum(server.cache, enum_id)
+    entries = load_enum(server.cache, enum_id)
     key = 0
     while (obj_id := entries.get(key, -1)) >= 0:
         out.append(obj_id)

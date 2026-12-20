@@ -18,9 +18,6 @@ PICKER = ItemCatalogue(component=CANVAS, quantities={1: 1, 2: 5, 3: 10, 5: 100})
 
 
 def _search(server, query):
-    """Objs whose name contains `query`: exact, then prefix, then
-    substring, with id breaking ties.  Placeholders and unnamed entries
-    are left out so every slot is something spawnable."""
     q = query.lower().strip()
     hits = []
     defs = server.entity_defs.objs
@@ -35,12 +32,11 @@ def _search(server, query):
 
         name = raw.get("name")
         if not name:
-            # Cache-backed notes inherit their display name from the base item.
-            if obj_type and obj_type.certlink >= 0:
+            if obj_type and obj_type.certtemplate >= 0:
                 base_type = obj_types.get(obj_type.certlink)
                 if base_type:
                     name = base_type.name
-            if not name and raw.get("certlink"):
+            if not name and "certtemplate" in raw and raw.get("certlink"):
                 base = server.entity_defs.objs_by_sym.get(raw["certlink"])
                 if base:
                     name = base.raw.get("name")

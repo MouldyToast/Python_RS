@@ -91,7 +91,7 @@ class SailingPersistenceTests(unittest.TestCase):
         self.assertTrue(is_delayed(player))
         self.loader.apply_varps(player, data)
         with (patch.object(flow, "_recover_login_boat") as recover,
-              patch.object(flow, "_alloc_boat_instance") as allocate, patch.object(flow, "mes")):
+              patch("api.sailing.boat_scene.alloc_boat_instance") as allocate, patch.object(flow, "mes")):
             for _ in range(flow.LOGIN_EMBARK_DELAY_TICKS):
                 process_queues(player)
             recover.assert_not_called()
@@ -119,7 +119,7 @@ class SailingPersistenceTests(unittest.TestCase):
         self.load(self.modern(), self.saved_varps)
         self.session.varps.set_varbit(self.owners[1], 0)
         with (patch.object(flow, "_recover_login_boat") as recover,
-              patch.object(flow, "_alloc_boat_instance") as allocate,
+              patch("api.sailing.boat_scene.alloc_boat_instance") as allocate,
               patch.object(flow, "mes")):
             flow._restore_deck(self.session, Mock())
         recover.assert_called_once_with(self.session, self.dock)

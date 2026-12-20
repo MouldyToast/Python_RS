@@ -224,7 +224,7 @@ def _handle_shipwright_customise(session, info, server, npc=None):
     open_boat_selection(session, dock, server, _shipyard_boat_selected, purpose="shipyard")
 
 
-def _shipyard_boat_selected(session, dock, data_slot, server):
+def _shipyard_boat_selected(session, dock, data_slot, server, *, restore_minimap=None):
     def eligible():
         boat = get_sailing_state(session).boats.get(data_slot)
         return (not getattr(session, "_shipyard_active", False)
@@ -233,7 +233,7 @@ def _shipyard_boat_selected(session, dock, data_slot, server):
                 and (boat is None or boat.location.docked_at(dock)))
 
     def visit(player):
-        with travel_fade(player, busy=True):
+        with travel_fade(player, busy=True, restore_minimap=restore_minimap):
             yield 1
             if not eligible():
                 mes(player, "You can't choose that boat at the moment.")
@@ -364,72 +364,30 @@ def _shipyard_teleport(session, server):
                 f"WE prepared")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# WORLD ENTITY — static display boat at shipyard
-# ═══════════════════════════════════════════════════════════════════
-
 def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_entity_types=None):
-    """Prepare the world entity for the shipyard display.
-    Same template zone as boarding but NO BoatState / kinematics."""
-    from api.sailing.boat_scene import (
-        next_we_index as _next_we_index,
-        alloc_boat_instance as _alloc_boat_instance,
-    )
-    from api.sailing.boat_scene import make_zone_lookup
+    from api.sailing.boat_scene import make_zone_lookup, next_we_index, pending_deck
     from api.instances.world_entity_scene import WorldEntityScene
     from net.npc_codecs import encode_npc_info_we_add
 
     scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
-    region = _alloc_boat_instance(boat_type)
-    session._shipyard_region = region
-    session._shipyard_scene = scene
-    we_index = _next_we_index()
-    session._shipyard_we_index = we_index
-
-    # Per-boat-type fine position: the boat faces East (angle 1536)
-    # so its length axis runs along Z; bigger boats take a southward
-    # offset so the bow doesn't clip dock structures (handoff 2d).
     dx, dz = boat_type.shipyard_fine_offset
     fine_x = SHIPYARD_BOAT_FINE_X + dx
     fine_z = SHIPYARD_BOAT_FINE_Z + dz
+    slot = getattr(session, "_shipyard_boat_slot", 1)
+    with pending_deck(boat_type) as region:
+        index = next_we_index()
+        info = scene.local_add(index, fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
+                               session.build_center_x, session.build_center_z)
+        rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
+        hp_x, hp_z, _ = boat_type.hp_npc_pos
+        npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
+        zones = _build_shipyard_deck_locs(region, boat_type, session, slot, facility_definitions)
+        session.player_info_state._we_pending = info, rebuild, index, npc, zones
 
-    # Set worldentity_ride so the tick builder emits the entity
-    session.worldentity_ride = (we_index,
-                                fine_x >> 7,
-                                fine_z >> 7,
-                                SHIPYARD_BOAT_LEVEL)
-
-    # WE INFO ADD payload
-    we_info = scene.local_add(
-        we_index,
-        fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
-        session.build_center_x, session.build_center_z)
-
-    # REBUILD_WORLDENTITY payload
-    we_rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
-
-    # Boat HP NPC
-    hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
-    we_npc = encode_npc_info_we_add(boat_type.hp_npc_index,
-                                    boat_type.hp_npc_id, hp_x, hp_z)
-
-    # Deck locs with SHIPYARD opflags + sound replacements
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    we_zone_packets = _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions)
-
-    # Store on player_info_state for the tick builder
-    session.player_info_state._we_pending = (we_info, we_rebuild,
-                                             we_index, we_npc,
-                                             we_zone_packets)
-
-    # Fire-and-forget WE (capture-proven, boat_customise_teleport.txt):
-    # the one-shot _we_pending places the entity and the client keeps
-    # it alive with no per-tick WE INFO. No seed_tracker / BoatState /
-    # register_live_boat — the shipyard display never enters the live
-    # sailing lifecycle.
-
-    logger.info(f"[{session.username}] SHIPYARD: WE index={we_index}, "
-                f"region base=({region.base_x},{region.base_z})")
+    session._shipyard_region = region
+    session._shipyard_scene = scene
+    session._shipyard_we_index = index
+    session.worldentity_ride = index, fine_x >> 7, fine_z >> 7, SHIPYARD_BOAT_LEVEL
 
 
 def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
@@ -762,20 +720,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
             run_client_script(session, CS2_CUSTOMISATION_INIT)
             return
 
-    for obj_id, count in requirements.material_totals():
-        if obj_id not in option.kept_materials:
-            inv_remove(backpack, obj_id, count)
-    _set_varbit(session, tier_varbit, tier)
-    if part == "hull" and parts.unpainted_trim_count:
-        trim_varbit = part_varbit(boat_slot, "trim")
-        if session.varps.get_varbit(trim_varbit) < parts.unpainted_trim_count:
-            _set_varbit(session, trim_varbit, tier)
-    session._shipyard_boat_type = fitted
-    inv_send(session, backpack)
-    if option.construction_xp:
-        stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
-    close_modals(session)
-
     def swap(rider):
         with travel_fade(rider):
             preview = _replace_hull_preview(rider, region, hull_preview) if hull_preview else region
@@ -794,12 +738,28 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
         if rider._shipyard_region is preview and rider._shipyard_boat_type is fitted:
             mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
 
-    run_movement(session, 4, swap, protected=False)
+    try:
+        for obj_id, count in requirements.material_totals():
+            if obj_id not in option.kept_materials:
+                inv_remove(backpack, obj_id, count)
+        _set_varbit(session, tier_varbit, tier)
+        if part == "hull" and parts.unpainted_trim_count:
+            trim_varbit = part_varbit(boat_slot, "trim")
+            if session.varps.get_varbit(trim_varbit) < parts.unpainted_trim_count:
+                _set_varbit(session, trim_varbit, tier)
+        session._shipyard_boat_type = fitted
+        inv_send(session, backpack)
+        if option.construction_xp:
+            stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
+        close_modals(session)
+        run_movement(session, 4, swap, protected=False)
+    finally:
+        if hull_preview and session._shipyard_region is not hull_preview[0]:
+            get_region_manager().free(hull_preview[0])
 
 
 def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
-    from api.instances.instance_region import get_region_manager
-    from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup
+    from api.sailing.boat_scene import DeckSpaceExhausted, make_zone_lookup, pending_deck
     from net.npc_codecs import encode_npc_info_we_add
     from net.rebuild import rebuild_world_entity_scene
 
@@ -816,27 +776,19 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
         return None
 
     try:
-        region = alloc_boat_instance(boat_type)
-    except RuntimeError as error:
-        if str(error) != "Instance working area exhausted":
-            raise
+        with pending_deck(boat_type) as region:
+            rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
+            hp_x, hp_z, _ = boat_type.hp_npc_pos
+            npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
+            packets = rebuild_world_entity_scene(rebuild, npc)
+            packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
+            return region, packets
+    except DeckSpaceExhausted:
         mes(session, "There isn't room to rebuild your boat right now.")
         return None
 
-    try:
-        rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
-        hp_x, hp_z, _ = boat_type.hp_npc_pos
-        npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
-        packets = rebuild_world_entity_scene(rebuild, npc)
-        packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
-        return region, packets
-    except Exception:
-        get_region_manager().free(region)
-        raise
-
 
 def _replace_hull_preview(session, previous, preview):
-    from api.instances.instance_region import get_region_manager
     from api.sailing.boat_scene import send_we_zone_block
 
     region, packets = preview

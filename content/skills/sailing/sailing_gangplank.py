@@ -13,14 +13,14 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import run_movement, telejump
 from api.sailing.boat_lifecycle import open_boat_selection
-from api.sailing.boat_manager import dispose_boat, get_live_boat, local_position
+from api.sailing.boat_manager import RideContext, dispose_boat, get_live_boat, local_position
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.dock_definitions import DOCK_BY_GANGPLANK_ID, DOCK_BY_NAME, DOCK_LIST
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
-    moor_boat, pose_at_dock, reattach_moored_boat, unmet_dock_level,
+    moor_boat, pose_at_dock, unmet_dock_level,
 )
 from api.sailing.sailing_state import (
     BOAT_SLOT_COUNT, BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
@@ -32,14 +32,13 @@ from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps,
     _play_music, supplemental_defence_varps,
 )
+from api.sailing.deck_entry import enter_owner_deck
 from api.sailing.boat_scene import (
-    next_we_index as _next_we_index,
-    alloc_boat_instance as _alloc_boat_instance,
+    DeckSpaceExhausted,
     instance_coord as _instance_coord,
     dock_pose as _dock_pose,
     send_we_zone_block as _send_we_zone_block,
     play_sail_anims as _play_sail_anims,
-    prepare_worldentity_embark as _prepare_worldentity_embark,
 )
 
 from content.skills.sailing.sailing_defs import (
@@ -380,7 +379,7 @@ def _board_previous(session, info, server):
     _resolve_and_start_board(session, dock, slot, server)
 
 
-def _resolve_and_start_board(session, dock, data_slot, server):
+def _resolve_and_start_board(session, dock, data_slot, server, *, restore_minimap=None):
     """Resolve the boat type for a data slot and begin the fade+board
     sequence. Used by both the single-boat fast path and the selection
     interface callback."""
@@ -411,7 +410,7 @@ def _resolve_and_start_board(session, dock, data_slot, server):
         return
 
     def board(player):
-        with travel_fade(player) as claim_busy:
+        with travel_fade(player, restore_minimap=restore_minimap) as claim_busy:
             yield 1
             if message := refusal(player):
                 mesbox(player, message, None)
@@ -419,8 +418,6 @@ def _resolve_and_start_board(session, dock, data_slot, server):
             player.sailing_dock = dock
             player.sailing_boat_type = boat_type_for_slot(player, data_slot, dock)
             player.sailing_data_slot = data_slot
-            if getattr(player, "sailing_moored_slot", None) != data_slot:
-                despawn_moored_boat(player)
             claim_busy()
             stats = _board_owner(player, server)
             if stats is None:
@@ -434,71 +431,67 @@ def _resolve_and_start_board(session, dock, data_slot, server):
 
 
 def _board_owner(session, server):
-    """Tick 1: the main boarding tick. Teleport, spawn, locs, UI."""
-    boat_type = session.sailing_boat_type
     dock = session.sailing_dock
-
-    data_slot = getattr(session, "sailing_data_slot", 1)
-    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    fitted_parts = parts.fitted(session.varps, data_slot)
-    part_stats = fitted_parts.stats()
-    boat_type = parts.spec_for(boat_type, fitted_parts)
-    session.sailing_boat_type = boat_type
-    saved = get_sailing_state(session).boats.get(data_slot)
+    slot = session.sailing_data_slot
+    saved = get_sailing_state(session).boats.get(slot)
     pose = None
     if saved is not None and saved.location.docked_at(dock):
-        saved_pose = saved.location.pose
-        if saved_pose is not None and pose_at_dock(dock, saved_pose[0], saved_pose[1], dock.level):
-            pose = saved_pose
+        candidate = saved.location.pose
+        if candidate and pose_at_dock(dock, candidate[0], candidate[1], dock.level):
+            pose = candidate
+    return _enter_boat(session, server, session.sailing_boat_type, dock, slot, pose)
 
-    # 3. Instance + world entity. Same-slot moored boat → reuse (the
-    #    skiff capture's board tick has NO WE packets: the client
-    #    already tracks the moored boat with a built scene). Anything
-    #    else → allocate + spawn fresh. A moored record that cannot
-    #    be reattached (client no longer tracks it) is despawned and
-    #    the fresh spawn takes over (boat-switch wire shape).
-    reused = reattach_moored_boat(session, dock)
-    if reused is not None:
-        region = reused.region
-    else:
-        despawn_moored_boat(session)
-        try:
-            region = _alloc_boat_instance(boat_type)
-        except RuntimeError as error:
-            if str(error) != "Instance working area exhausted":
-                raise
+
+def _enter_boat(session, server, boat_type, dock, slot, pose, *, restoring=False):
+    content = server.sailing_content
+    type_id = BOAT_TYPE_IDS[boat_type.key]
+    parts = content.boat_parts[type_id]
+    fitted = parts.fitted(session.varps, slot)
+    stats = fitted.stats()
+    boat_type = parts.spec_for(boat_type, fitted)
+    state = get_sailing_state(session)
+    try:
+        record = enter_owner_deck(
+            session, boat_type, dock, content.facilities, slot=slot,
+            acceleration=stats.acceleration, base_speed=stats.base_speed,
+            world_entity_types=server.world_entity_types, pose=pose,
+            restoring=restoring, starter=not owns_slot(session, slot),
+        )
+    except (DeckSpaceExhausted, ValueError) as error:
+        if isinstance(error, DeckSpaceExhausted):
+            message = "There's no room at sea right now."
+            if restoring:
+                state.record(slot, boat_type.key, BoatLocation("docked", dock.name))
+        else:
+            logger.warning("Cannot prepare %s deck for %s: %s", boat_type.key, session.username, error)
+            message = "Your boat is unavailable right now."
+        if restoring:
+            _recover_login_boat(session, dock)
+            mes(session, message)
+        else:
             from api.player_output.dialogs import mesbox
-            mesbox(session, "There's no room at sea right now.", None)
-            return
-        session.sailing_region = region
-        pose_fx, pose_fz, _pa = pose or _dock_pose(dock, boat_type)
-        session.worldentity_ride = (_next_we_index(),
-                                    pose_fx >> 7,
-                                    pose_fz >> 7,
-                                    dock.level)
-        session.build_center_x = pose_fx >> 7
-        session.build_center_z = pose_fz >> 7
-        session.pending_root_rebuild = (pose_fx >> 7, pose_fz >> 7)
+            mesbox(session, message, None)
+        return None
+
+    session.sailing_boat_type = boat_type
+    session.sailing_dock = dock
+    session.sailing_data_slot = slot
     mes(session, "You board your boat.")
+    if restoring:
+        _set_varbit(session, VB_BUSY, 1)
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
-                        pose=pose, data_slot=data_slot,
-                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
-                        name_word_limits=server.sailing_content.appearance.name_word_limits,
-                        facility_definitions=server.sailing_content.facilities,
-                        fitted_parts=fitted_parts)
-    sync_cosmetic_sidepanel(session.varps, fitted_parts)
-    if reused is None:
-        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
-                                    acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=pose,
-                                    world_entity_types=server.world_entity_types)
-    else:
-        reused.state.acceleration = part_stats.acceleration
-        reused.state.max_speed = part_stats.base_speed
+                        pose=pose, data_slot=slot, boat_definition=content.boats[type_id],
+                        name_word_limits=content.appearance.name_word_limits,
+                        facility_definitions=content.facilities, fitted_parts=fitted)
+    sync_cosmetic_sidepanel(session.varps, fitted)
     _flush_varps(session)
-    _remember_dock(session, dock)
-    session.sailing_return_coords = dock.return_coords
-    _arrive_on_deck(session, boat_type, region)
-    return part_stats
+    if restoring:
+        state.record(slot, boat_type.key, BoatLocation("docked", dock.name))
+    else:
+        _remember_dock(session, dock)
+    session.sailing_return_coords = state.return_point or dock.return_coords
+    _arrive_on_deck(session, boat_type, record.region)
+    return stats
 
 
 def _arrive_on_deck(session, boat_type, region):
@@ -548,7 +541,14 @@ def _board_stats_block(session, part_stats):
         _play_sail_anims(session, region, session.sailing_boat_type)
 
 
-def _reveal_login_boat(session, part_stats):
+def _reveal_login_boat(session, ride, part_stats):
+    if not ride.matches(session):
+        if session.worldentity_ride is None:
+            _set_varbit(session, VB_BUSY, 0)
+            _set_varbit(session, VB_MINIMAP_STATE, 0)
+            _flush_varps(session)
+            _fade_from_black(session)
+        return
     _set_varbit(session, VB_BUSY, 0)
     _set_varbit(session, VB_MINIMAP_STATE, 0)
     _board_stats_block(session, part_stats)
@@ -857,55 +857,11 @@ def _restore_deck(session, server):
     if saved is None:
         return
 
-    boat_type = resolve_boat_type(saved.type)
-    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    fitted_parts = parts.fitted(session.varps, saved.slot)
-    part_stats = fitted_parts.stats()
-    boat_type = parts.spec_for(boat_type, fitted_parts)
-    dock = DOCK_BY_NAME[saved.location.dock]
-    pose_fx, pose_fz, pose_ang = saved.location.pose
-
-    try:
-        region = _alloc_boat_instance(boat_type)
-    except RuntimeError as error:
-        if str(error) != "Instance working area exhausted":
-            raise
-        get_sailing_state(session).record(saved.slot, saved.type, BoatLocation("docked", dock.name))
-        _recover_login_boat(session, dock)
-        mes(session, "There's no room at sea right now.")
-        return
-
-    mes(session, "You board your boat.")
-    session.sailing_boat_type = boat_type
-    session.sailing_dock = dock
-    session.sailing_data_slot = saved.slot
-
-    world = getattr(server, "world_id", 387)
-    _set_varbit(session, VB_BUSY, 1)
-    _set_aboard_varbits(session, world, boat_type, dock,
-                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
-                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
-                        name_word_limits=server.sailing_content.appearance.name_word_limits,
-                        facility_definitions=server.sailing_content.facilities,
-                        fitted_parts=fitted_parts)
-    sync_cosmetic_sidepanel(session.varps, fitted_parts)
-    _flush_varps(session)
-
-    session.sailing_region = region
-    state = get_sailing_state(session)
-    session.sailing_return_coords = state.return_point or dock.return_coords
-    # A successful restore consumes the saved at-sea placement. Keep the
-    # last mooring as the fallback until another disembark or logout.
-    state.record(saved.slot, saved.type, BoatLocation("docked", dock.name))
-    session.worldentity_ride = (_next_we_index(),
-                                pose_fx >> 7,
-                                pose_fz >> 7,
-                                dock.level)
-    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
-                                acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=(pose_fx, pose_fz, pose_ang),
-                                world_entity_types=server.world_entity_types)
-    _arrive_on_deck(session, boat_type, region)
-    queue_action(session, 1, lambda s: _reveal_login_boat(s, part_stats))
+    stats = _enter_boat(session, server, resolve_boat_type(saved.type), DOCK_BY_NAME[saved.location.dock],
+                        saved.slot, saved.location.pose, restoring=True)
+    if stats is not None:
+        ride = RideContext.capture(session)
+        queue_action(session, 1, lambda s: _reveal_login_boat(s, ride, stats))
 
 
 def _forced_disembark(session, dest_x, dest_z):
@@ -963,10 +919,6 @@ class SailingGangplankScript(PluginScript):
         self.server = server
         from content.skills.sailing.sailing_static_ship_hooks import register
         register(bus, server)
-
-        # SL6a: the vestigial startup raft is retired — the boat
-        # exists only while ridden (the locked model). Live boats
-        # register via _prepare_worldentity_embark.
 
         on_op_loc_generic(bus, 1, "Board",
             lambda session, dispatcher, info, **_:

@@ -7,7 +7,7 @@ from api.sailing.boarding import attach_deck, detach_deck
 from api.sailing.boat_manager import (
     BoatRecord, can_see_boat, dispose_boat, get_live_boat, register_live_boat,
 )
-from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup, next_we_index
+from api.sailing.boat_scene import DeckSpaceExhausted, make_zone_lookup, next_we_index, pending_deck
 from engine.game.movement import telejump
 from api.instances.world_entity_scene import WorldEntityScene
 from net.worldentity_info import adopt_tracked_boat, release_tracked_boat
@@ -42,19 +42,18 @@ _ships = {}
 
 def spawn(spec, fine_x, fine_z, level=0, angle=0, *, owner=None, world_entity_types=None):
     scene = WorldEntityScene.resolve(spec.config_id, spec.subscene_size, world_entity_types)
-    region = alloc_boat_instance(spec)
-    if region is None:
+    try:
+        with pending_deck(spec) as region:
+            index = next_we_index()
+            rebuild = scene.rebuild(region, make_zone_lookup(spec, region))
+            state = SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=level, angle=angle)
+            record = BoatRecord(index, state, None, region, scene.type_id, scene.size_x, scene.size_z,
+                                rebuild, None, lambda _: (), visibility_owner=owner, scene=scene)
+            ship = StaticShip(spec, record)
+            register_live_boat(record)
+    except DeckSpaceExhausted:
         return None
-    index = next_we_index()
-    while get_live_boat(index) is not None:
-        index = next_we_index()
-    rebuild = scene.rebuild(region, make_zone_lookup(spec, region))
-    state = SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=level, angle=angle)
-    record = BoatRecord(index, state, None, region, scene.type_id, scene.size_x, scene.size_z,
-                        rebuild, None, lambda _: (), visibility_owner=owner, scene=scene)
-    ship = StaticShip(spec, record)
     _ships[index] = ship
-    register_live_boat(record)
     return ship
 
 

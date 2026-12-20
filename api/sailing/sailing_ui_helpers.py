@@ -123,11 +123,12 @@ def work_fade(player, cycles):
 
 
 @contextmanager
-def travel_fade(player, *, busy=False):
+def travel_fade(player, *, busy=False, restore_minimap=None):
     """Restore the previous minimap and busy state on return or interruption."""
     from content.skills.sailing.sailing_defs import VB_MINIMAP_STATE
 
-    minimap = player.varps.get_varbit(VB_MINIMAP_STATE)
+    if restore_minimap is None:
+        restore_minimap = player.varps.get_varbit(VB_MINIMAP_STATE)
     token = object()
 
     claim_busy = partial(_claim_busy, player, token, flush=False)
@@ -139,7 +140,7 @@ def travel_fade(player, *, busy=False):
     finally:
         _release_busy(player, token, flush=False)
         if player.varps.get_varbit(VB_MINIMAP_STATE) == 2:
-            _set_varbit(player, VB_MINIMAP_STATE, minimap)
+            _set_varbit(player, VB_MINIMAP_STATE, restore_minimap)
         if getattr(player, "logged_in", True):
             _flush_varps(player)
             _fade_from_black(player)

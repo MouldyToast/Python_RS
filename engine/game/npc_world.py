@@ -1,38 +1,6 @@
-"""
-npc_world.py - world NPC registry: spawn loading, wander movement,
-per-tick state used by npc_info.py and interaction_dispatcher.py.
-
-Spawn source: cache maps archive (5), mapsquare group (mx<<8)|mz, FILE 2.
-Binary format (verified against rsmod MapNpcListDecoder.kt +
-MapNpcDefinition.kt):
-
-    g2(count)                - number of spawns in the square
-    count × g4(packed)       - big-endian packed int32 per spawn
-
-    packed bits  0-15 : npc type id      (dump.npc id)
-                16-21 : local Z (0-63)
-                22-27 : local X (0-63)
-                28-29 : level (0-3)
-
-World slot indices: every live NPC occupies a slot 1..65534. NPC_INFO and
-the OPNPC packets reference this slot index, NOT the type id. 0xFFFF is
-the protocol terminator so it's never assigned.
-
-Movement (rsmod NpcMovementProcessor / wander mode, simplified): each
-tick, an idle NPC has a small chance to take one walk step to a random
-adjacent tile, constrained to its spawn wander radius and validated
-against the shared CollisionFlagMap via step_validator.can_travel - the
-same collision the player pathfinder uses. The step is recorded as
-(moved_dir, WALK) for npc_info to encode that tick.
-
-Direction encoding (verified against rsprot NpcCellOpcodes.kt):
-    NW=0  N=1  NE=2  W=3  E=4  SW=5  S=6  SE=7
-"""
-
 import math
 import logging
 import random
-import struct
 from time import monotonic
 from dataclasses import dataclass, field
 
@@ -63,31 +31,6 @@ MOVE_NONE = 0
 MOVE_WALK = 1
 
 NPC_REGEN_RATE = 100
-
-
-def decode_npc_spawn_file(data, mx, mz):
-    """Decode mapsquare FILE 2 → [(npc_type_id, world_x, world_z, level)].
-
-    Format per rsmod MapNpcListDecoder: g2 count + count × g4 packed.
-    """
-    if not data or len(data) < 2:
-        return []
-    (count,) = struct.unpack_from(">H", data, 0)
-    spawns = []
-    off = 2
-    for _ in range(count):
-        if off + 4 > len(data):
-            logger.warning(
-                f"npc spawn file truncated in square ({mx},{mz})")
-            break
-        (packed,) = struct.unpack_from(">i", data, off)
-        off += 4
-        npc_id = packed & 0xFFFF
-        local_z = (packed >> 16) & 0x3F
-        local_x = (packed >> 22) & 0x3F
-        level = (packed >> 28) & 0x3
-        spawns.append((npc_id, mx * 64 + local_x, mz * 64 + local_z, level))
-    return spawns
 
 
 @dataclass
@@ -383,35 +326,10 @@ class NpcWorld:
         self.collision = collision          # CollisionFlagMap (shared)
         self.npcs = {}                      # {index: Npc}
         self._next_index = 1
-        self._spawned_squares = set()       # dedupe map squares
         self._zone_index = {}               # {(zx, zz, level): set(index)}
         self.tick = 0                       # map clock for the current cycle
         self._respawn_queue = []            # [(npc, due_tick), ...]
 
-    # ------------------------------------------------------------------
-    # Spawning
-    # ------------------------------------------------------------------
-    def sync_spawns(self, map_loader):
-        """Consume newly decoded spawns from map_loader.npc_spawns.
-
-        map_loader (patched) appends [(square_key, npc_id, x, z, level)]
-        as squares load; this is idempotent per square.
-        """
-        pending = getattr(map_loader, "npc_spawns", None)
-        if not pending:
-            return 0
-        added = 0
-        for square_key, npc_id, x, z, level in pending:
-            if square_key in self._spawned_squares:
-                continue
-            added += self.spawn(npc_id, x, z, level) is not None
-        for square_key, *_ in pending:
-            self._spawned_squares.add(square_key)
-        pending.clear()
-        if added:
-            logger.info(f"NpcWorld: spawned {added} NPCs "
-                        f"({len(self.npcs)} total)")
-        return added
 
     def spawn(self, npc_id, x, z, level, *,
               stationary=None, face_direction=None) -> Npc | None:
@@ -434,32 +352,6 @@ class NpcWorld:
         self._zone_add(npc)
         return npc
 
-    def load_spawn_json(self, path):
-        """Load spawns from extract_rsmod_spawns.py output.
-
-        Format: [{"npc_id": int, "x": int, "z": int, "level": int,
-                  "name": str (optional, informational)}, ...]
-        """
-        import json
-        from pathlib import Path as _Path
-        p = _Path(path)
-        if not p.exists():
-            logger.warning(f"spawn file not found: {p}")
-            return 0
-        entries = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        added = 0
-        for e in entries:
-            npc = self.spawn(e["npc_id"], e["x"], e["z"], e.get("level", 0),
-                             stationary=e.get("stationary"),
-                             face_direction=e.get("face_direction"))
-            added += npc is not None
-        logger.info(f"NpcWorld: loaded {added} spawns from {p.name} "
-                    f"({len(self.npcs)} total)")
-        return added
-
-    # ------------------------------------------------------------------
-    # Zone index for range queries
-    # ------------------------------------------------------------------
     @staticmethod
     def _zone_key(x, z, level):
         return (x >> 3, z >> 3, level)
@@ -664,22 +556,6 @@ class NpcWorld:
 
 
 if __name__ == "__main__":
-    # Spawn-decode round trip using rsmod's exact packing
-    def pack(npc_id, lx, lz, level):
-        return ((npc_id & 0xFFFF)
-                | ((lz & 0x3F) << 16)
-                | ((lx & 0x3F) << 22)
-                | ((level & 0x3) << 28))
-
-    payload = struct.pack(">H", 3)
-    payload += struct.pack(">i", pack(3105, 20, 30, 0))    # Hans
-    payload += struct.pack(">i", pack(0, 63, 63, 3))
-    payload += struct.pack(">i", pack(16291, 0, 0, 1))
-    spawns = decode_npc_spawn_file(payload, mx=50, mz=50)
-    assert spawns == [(3105, 3220, 3230, 0), (0, 3263, 3263, 3),
-                      (16291, 3200, 3200, 1)], spawns
-    print("spawn decode round-trip OK:", spawns)
-
     # Wander stays in radius + directions encode correctly
     w = NpcWorld()
     w.spawn(3105, 3222, 3218, 0)

@@ -15,6 +15,7 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read
 from api.cache.db_repository import DbColumn, load_db_row, load_db_table
 from api.config import refs
 from api.player_output.interfaces import InterfaceState
+from api.instances.instance_region import InstanceSpaceExhausted
 from api.instances.world_entity_scene import WorldEntityScene
 from api.parsers.sym_resolve import load_sym_names
 from api.sailing.boat_definitions import BOAT_TYPE_IDS, load_sailing_boat_definitions
@@ -92,6 +93,94 @@ class SailingPackedCacheTests(unittest.TestCase):
         cls.addClassCleanup(cls.cache.close)
         cls.db = packed_database(cls.cache.cache_dir)
         cls.varbits = VarbitStore(cls.cache)
+
+    def test_login_deck_failure_retry_reveal_and_logout(self):
+        from api.account.character.persistence_registry import PersistenceRegistry
+        from api.cache.world_entity_repository import WorldEntityRepository
+        from api.instances.instance_region import InstanceRegionManager
+        from engine.routefinder.collision_map import CollisionFlagMap
+        from net.player_info import PlayerInfoState
+        from net.player_session import PlayerSession
+
+        boats = load_sailing_boat_definitions(self.db)
+        content = SimpleNamespace(boats=boats, boat_parts=load_sailing_boat_parts(self.db, boats),
+                                  facilities=load_sailing_facility_definitions(self.db, boats),
+                                  appearance=load_sailing_appearance_tables(self.db))
+        server = SimpleNamespace(sailing_content=content, world_entity_types={})
+        manager = InstanceRegionManager(Mock(collision=CollisionFlagMap(), loc_angles={}, static_locs={}))
+        live = {}
+        self.enterContext(patch("api.instances.instance_region._manager", manager))
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+        self.enterContext(patch("api.sailing.boat_scene._we_index_next", 1024))
+        registry = PersistenceRegistry()
+        segment = gangplank.SailingPersistence()
+        registry.register(segment)
+        loader = AccountLoader(None, persistence_registry=registry)
+        dock = DOCK_BY_NAME["Port Sarim"]
+        pose = (390848, 408768, 1024)
+        varps = PlayerVarps(self.varbits)
+        varps.set_varbit(boat_slot_varbit(1, _SLOT_OWNED), 1)
+        saved = {"varps": varps.varps.copy(), "sailing": {
+            "active_boat_slot": 1, "return_point": list(dock.return_coords),
+            "boats": {"1": {"slot": 1, "type": "raft", "location": {
+                "kind": "at_sea", "dock": dock.name, "pose": list(pose)}}}}}
+
+        def login():
+            player = PlayerSession("Sailor", 1, None, None, None, Mock(), fully_ready=True,
+                                   packet_writer=Mock(), player_info_state=PlayerInfoState(1))
+            player.ui = InterfaceState()
+            player.varps = PlayerVarps(self.varbits)
+            player.cur_x = player.build_center_x = dock.ret[0]
+            player.cur_z = player.build_center_z = dock.ret[1]
+            player.cur_level = 0
+            loader.apply_entity(player, saved)
+            send = Mock()
+            gangplank._login_restore(player, send, server)
+            self.assertEqual(send.call_count, 6)
+            player.varps.reset()
+            loader.apply_varps(player, saved)
+            for _ in range(3):
+                process_queues(player)
+            self.assertFalse(live)
+            self.assertEqual(manager.region_count, 0)
+            self.assertEqual(gangplank._saved_sea_boat(player).location.pose, pose)
+            process_queues(player)
+            return player
+
+        with patch.object(manager, "_take_slot", side_effect=InstanceSpaceExhausted()):
+            exhausted = login()
+            self.assertTrue(get_sailing_state(exhausted).active_boat.location.docked_at(dock))
+            self.assertIsNone(exhausted.worldentity_ride)
+            self.assertEqual(exhausted.varps.get_varbit(VB_BUSY), 0)
+        failed = login()
+        self.assertIsNone(failed.worldentity_ride)
+        self.assertEqual((failed.cur_x, failed.cur_z, failed.cur_level), dock.return_coords)
+        self.assertEqual(failed.varps.get_varbit(VB_BUSY), 0)
+        self.assertEqual(failed.varps.get_varbit(VB_MINIMAP_STATE), 0)
+        saved["sailing"] = segment.save(failed)
+        server.world_entity_types = WorldEntityRepository(self.cache)
+        for interrupt in (False, True):
+            with self.subTest(interrupt=interrupt):
+                player = login()
+                record = live[player.worldentity_ride[0]]
+                self.assertIs(record.rider_session, player)
+                self.assertEqual(player.pending_root_rebuild, (pose[0] >> 7, pose[1] >> 7))
+                self.assertEqual(record.region.slot, 0)
+                self.assertTrue(record.region.contains(player.cur_x, player.cur_z))
+                self.assertIsNone(gangplank._saved_sea_boat(player))
+                self.assertEqual(player.player_info_state._we_pending[2], record.we_index)
+                self.assertEqual(player.we_tracker.seed, (record.we_index, (*pose[:2], 0, pose[2])))
+                self.assertEqual(player.varps.get_varbit(VB_BUSY), 1)
+                if interrupt:
+                    gangplank.telejump(player, *dock.return_coords)
+                with patch.object(gangplank, "_board_stats_block", wraps=gangplank._board_stats_block) as stats:
+                    process_queues(player)
+                    self.assertEqual(stats.call_count, int(not interrupt))
+                self.assertEqual(player.varps.get_varbit(VB_BUSY), 0)
+                self.assertEqual(player.varps.get_varbit(VB_MINIMAP_STATE), 0)
+                gangplank._logout_free_region(player)
+                self.assertFalse(live)
+                self.assertEqual(manager.region_count, 0)
 
     def test_saved_slot_varbits_match_the_packed_revision_243_symbols(self):
         varbits = self.varbits
@@ -387,7 +476,7 @@ class SailingPackedCacheTests(unittest.TestCase):
     def test_hotspot_collision_and_operation_flags_match_packed_locs(self):
         from api.instances.instance_region import InstanceRegionManager
         from api.sailing.boat_scene import (
-            _place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
+            place_deck_locs, alloc_boat_instance, instance_coord, toggle_facility_collision,
         )
         from engine.map.map_loader import GameMapLoader
         from engine.routefinder.collision_flags import LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
@@ -434,7 +523,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     with self.subTest(boat=boat.key, hotspot=hs.index, value=value):
                         values[hotspot_varbit(slot, hs.index)] = value
                         picked = definitions.get_facility(boat.key, hs.index, value - 1)
-                        live = _place_deck_locs(session, region, boat, slot, definitions)
+                        live = place_deck_locs(session, region, boat, slot, definitions)
                         at = [loc for loc in live if (loc.x, loc.z, loc.level, loc.shape) ==
                               (*coords, 10)]
                         if picked is not None:
@@ -1042,7 +1131,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
 
     def test_starter_cargo_uses_saved_facility_once_and_stays_removed_on_restore(self):
-        from api.sailing.boat_scene import _place_deck_locs
+        from api.sailing.boat_scene import place_deck_locs
         from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
 
         db = self.db
@@ -1077,7 +1166,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertTrue(cargo_capacity_of(definitions, owner.varps, boat_type.key, slot))
 
                 with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
-                    live = _place_deck_locs(owner, region, boat_type, slot, definitions)
+                    live = place_deck_locs(owner, region, boat_type, slot, definitions)
                     preview = shipyard._build_shipyard_deck_locs(region, boat_type, owner, slot, definitions)
                     self.assertEqual(sum(loc.loc_id == facility.loc_id for loc in live), 1)
                     prefix = f"WE_LOC_ADD({facility.loc_id}@"
@@ -1091,7 +1180,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertEqual(values[VB_SIDEPANEL_HOTSPOTS_ALL[index]], 0)
                 self.assertEqual(cargo_capacity_of(definitions, owner.varps, boat_type.key, slot), 0)
                 with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
-                    live = _place_deck_locs(owner, region, boat_type, slot, definitions)
+                    live = place_deck_locs(owner, region, boat_type, slot, definitions)
                     preview = shipyard._build_shipyard_deck_locs(region, boat_type, owner, slot, definitions)
                     self.assertFalse(any(loc.loc_id == facility.loc_id for loc in live))
                     self.assertFalse(any(ctx.startswith(prefix) for _, _, ctx in preview))
@@ -1301,7 +1390,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch("api.skills.skill_xp.stat_advance") as xp,
             patch("api.sailing.boat_scene.alloc_boat_instance") as allocate,
             patch("api.sailing.boat_scene.send_we_zone_block") as zone,
-            patch("api.instances.instance_region.get_region_manager") as manager,
+            patch.object(shipyard, "get_region_manager") as manager,
         ):
             for part, offset, tier in (
                 ("hull", _SLOT_HULL, 1), ("hull", _SLOT_HULL, 2), ("keel", _SLOT_KEEL, 1),
@@ -1316,13 +1405,21 @@ class SailingPackedCacheTests(unittest.TestCase):
                 zone.reset_mock()
 
                 if part == "hull" and tier == 1:
-                    allocate.side_effect = RuntimeError("Instance working area exhausted")
+                    allocate.side_effect = InstanceSpaceExhausted()
                     shipyard._handle_facility_build_trigger(session, option.row_id, server)
                     self.assertEqual(backpack[0], option.materials[0])
                     self.assertNotIn(boat_slot_varbit(2, offset), values)
                     self.assertIs(session._shipyard_region, old)
                     xp.assert_not_called()
                     allocate.side_effect = None
+                    with (patch.object(shipyard, "inv_remove", side_effect=ValueError("interrupted")),
+                          self.assertRaisesRegex(ValueError, "interrupted")):
+                        shipyard._handle_facility_build_trigger(session, option.row_id, server)
+                    manager.return_value.free.assert_called_once_with(rebuilt)
+                    manager.reset_mock()
+                    self.assertIs(session._shipyard_region, old)
+                    self.assertEqual(backpack[0], option.materials[0])
+                    xp.assert_not_called()
                 shipyard._handle_facility_build_trigger(session, option.row_id, server)
                 self.assertTrue(backpack.is_empty())
                 self.assertEqual(values[boat_slot_varbit(2, offset)], tier)

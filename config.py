@@ -31,6 +31,22 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
 
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
+
+def resolve_dumps_path():
+    fallback = Path(__file__).parent / "osrs-dumps"
+    override = os.environ.get("OSRS_DUMPS_PATH")
+    candidates = (override, DATA_DIR / "osrs-dumps", fallback, RUNELITE_HOME / "osrs-dumps")
+    return next((Path(path) for path in candidates if path and Path(path).is_dir()), fallback)
+
+
+def data_file_candidates(filename, *, override=None):
+    if override:
+        yield Path(override)
+    yield DATA_DIR / filename
+    yield Path(__file__).parent / filename
+    yield RUNELITE_HOME / "data" / filename
+
+
 with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="utf-8") as cache_config:
     GAME_CACHE = json.load(cache_config)
 

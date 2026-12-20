@@ -1,41 +1,12 @@
-"""
-api/sailing/boat_scene.py — boat instance + entity-world scene plumbing.
-
-Single home for everything that builds or addresses a boat's world:
-  - the global WE index allocator          (next_we_index)
-  - instance allocation from a template    (alloc_boat_instance)
-  - template→instance coord translation    (instance_coord)
-  - dock pose resolution                   (dock_pose)
-  - deck-loc packet building               (build_deck_loc_packets)
-  - entity-context zone sends + fan-out    (send_we_zone_block,
-                                            sail_block, play_sail_anims)
-  - full embark prep for the tick builder  (prepare_worldentity_embark)
-
-Previously these lived in sailing_gangplank, with copies of the last
-four duplicated in sailing_helm ("self-contained: no module-level
-imports from sailing_gangplank — avoids the circular import"). The api
-home removes both the duplication and the cycle. sailing_helm
-re-exports the scene helpers under their old underscore names, so
-sailing_trim (CRLF — deliberately untouched) and sailing_spyglass keep
-importing them from helm.
-
-Layering debt (same class as boat_lifecycle's sailing_defs imports):
-some pieces still live contentside and are lazy-imported here —
-sailing_defs (BOAT_WE_INDEX). Content imports in this module are lazy.
-"""
-
 from dataclasses import replace
-from functools import partial
+from contextlib import contextmanager
 import logging
 
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
-from api.instances.instance_region import get_region_manager
-from api.instances.world_entity_scene import WorldEntityScene
+from api.instances.instance_region import InstanceSpaceExhausted, get_region_manager
 from api.instances.zone_snapshot import encode_zone_snapshot
-from api.sailing.boat import BoatState
-from api.sailing.boat_collision import BoatHull
-from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
+from api.sailing.boat_manager import get_live_boat
 
 logger = logging.getLogger("rsprox.sailing.scene")
 
@@ -65,32 +36,38 @@ def toggle_facility_collision(session, loc, add=True):
                add=add)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# WE INDEX — global allocator
-# ═══════════════════════════════════════════════════════════════════
+_we_index_next = None
 
-_we_index_next = None  # lazily seeded from sailing_defs.BOAT_WE_INDEX
+
+class DeckSpaceExhausted(RuntimeError):
+    pass
 
 
 def next_we_index():
-    """Fresh entity index per boarding (capture: 1710 / 1723 / 1769 — a
-    new index every board). Reusing an index would (a) leave helm/sail
-    anims targeting the dead first entity and (b) make the
-    entity-section NPC origin resolve against the OLD world's
-    post-REBUILD base instead of a fresh world's (0,0). Wraps back to
-    the seed long before colliding with root world index 0."""
     global _we_index_next
     from content.skills.sailing.sailing_defs import BOAT_WE_INDEX
-    if _we_index_next is None:
-        _we_index_next = BOAT_WE_INDEX
-    idx = _we_index_next
-    _we_index_next = BOAT_WE_INDEX if idx >= 0xFFFF else idx + 1
-    return idx
+
+    for _ in range(0x10000 - BOAT_WE_INDEX):
+        index = _we_index_next or BOAT_WE_INDEX
+        _we_index_next = BOAT_WE_INDEX if index == 0xffff else index + 1
+        if get_live_boat(index) is None:
+            return index
+    raise DeckSpaceExhausted("No world entity indices available")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# INSTANCE — per-player boat instance (one zone, all 4 levels)
-# ═══════════════════════════════════════════════════════════════════
+@contextmanager
+def pending_deck(boat_type):
+    manager = get_region_manager()
+    try:
+        region = alloc_boat_instance(boat_type)
+    except InstanceSpaceExhausted as error:
+        raise DeckSpaceExhausted(str(error)) from error
+    try:
+        yield region
+    except BaseException:
+        manager.free(region)
+        raise
+
 
 def alloc_boat_instance(boat_type):
     """Allocate an instance copying the boat type's template zone(s).
@@ -200,12 +177,17 @@ def hotspot_loc(region, boat_type, hotspot, facility, *, shipyard=False):
                    FACILITY_OPS_SHIPYARD if shipyard else FACILITY_OPS_AT_SEA)
 
 
-def place_hotspot_locs(session, region, boat_type, boat_slot, definitions, *, shipyard=False):
+def place_hotspot_locs(session, region, boat_type, boat_slot, definitions, *, shipyard=False, starter=False):
     """Project saved options and stamp the corresponding packed loc collision."""
+    from api.sailing.boat_definitions import BOAT_TYPE_IDS
+    from api.sailing.facility_definitions import starter_facility
     from api.sailing.sailing_state import hotspot_varbit
 
     for hotspot in definitions.hotspots_for(boat_type.key):
-        value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
+        if starter:
+            value = starter_facility(BOAT_TYPE_IDS[boat_type.key], hotspot.index)
+        else:
+            value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
         facility = definitions.get_facility(boat_type.key, hotspot.index, value - 1) if value > 0 else None
         loc = hotspot_loc(region, boat_type, hotspot, facility, shipyard=shipyard)
         if loc is not None:
@@ -213,14 +195,14 @@ def place_hotspot_locs(session, region, boat_type, boat_slot, definitions, *, sh
             yield loc
 
 
-def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions):
+def place_deck_locs(session, region, boat_type, boat_slot, facility_definitions, *, starter=False):
     """Build the instance's loc list and stamp facility collision once at embark."""
     locs = {}
     for loc in boat_type.deck_locs:
         x, z = instance_coord(boat_type, region, loc.x, loc.z)
         locs[x, z, loc.level, loc.shape] = replace(loc, x=x, z=z)
 
-    for loc in place_hotspot_locs(session, region, boat_type, boat_slot, facility_definitions):
+    for loc in place_hotspot_locs(session, region, boat_type, boat_slot, facility_definitions, starter=starter):
         locs[loc.x, loc.z, loc.level, loc.shape] = loc
     return tuple(locs.values())
 
@@ -340,80 +322,3 @@ def play_sail_anims(session, region, boat_type=None):
 # ═══════════════════════════════════════════════════════════════════
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
-
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, world_entity_types, pose=None):
-    """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
-
-    Does NOT send packets directly — stores them on session so
-    build_tick_packets inserts them at the correct positions:
-      INFO before PLAYER_INFO, REBUILD after PLAYER_INFO.
-
-    Called BEFORE the teleport (build center still at the root
-    anchor: the dock for a fresh board; for the login-aboard restore,
-    the saved boat tile — the SL5 save-transform wrote it to cur and
-    REBUILD_LOGIN centred there).
-
-    pose: optional (fine_x, fine_z, angle) — the boat's root-world
-    pose, seeded everywhere the dock defaults used to go: the WE
-    ADD, the per-observer tracker, and BoatState (all three MUST
-    agree — the first op-2 diffs against the ADD). None = the dock
-    pose (fresh board). SL5: the login-aboard restore passes the
-    saved live pose.
-    """
-    from net.npc_codecs import encode_npc_info_we_add
-    we_index = session.worldentity_ride[0]
-    if pose is None:
-        pose = dock_pose(dock, boat_type)
-    pose_fx, pose_fz, pose_ang = pose
-    scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
-    hull = BoatHull.from_world_entity(scene.definition)
-    # WorldEntityInfo ADD payload
-    we_info = scene.local_add(
-        we_index,
-        pose_fx, pose_fz, dock.level, pose_ang,
-        session.build_center_x, session.build_center_z)
-
-    # REBUILD_WORLDENTITY payload (template zone into instance)
-    we_rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
-
-    # Boat HP NPC — client-only add in the entity NPC_INFO_LARGE slot
-    hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
-    we_npc = encode_npc_info_we_add(boat_type.hp_npc_index,
-                                    boat_type.hp_npc_id, hp_x, hp_z)
-
-    # Deck locs ride the same tick's ENTITY context section
-    boat_slot = getattr(session, "sailing_data_slot", 1)
-    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions)
-    deck_snapshot = partial(build_deck_loc_packets, region, boat_type.sail, deck_locs)
-    we_zone_packets = deck_snapshot(None)
-
-    # Store on player_info_state — build_tick_packets reads it
-    session.player_info_state._we_pending = (we_info, we_rebuild,
-                                             we_index, we_npc,
-                                             we_zone_packets)
-
-    # SL1 movement: seed the per-observer tracker and create the
-    # live kinematic boat the game cycle integrates.
-    from net.worldentity_info import seed_tracker
-    seed_tracker(session, we_index, pose_fx, pose_fz,
-                 dock.level, pose_ang)
-    session.sailing_boat = BoatState(
-        we_index=we_index,
-        fine_x=pose_fx, fine_z=pose_fz,
-        level=dock.level, angle=pose_ang,
-        max_speed=base_speed,
-        acceleration=acceleration,
-        hull=hull,
-    )
-
-    # SL6a: publish the live boat to the observer registry.
-    register_live_boat(BoatRecord(
-        we_index, session.sailing_boat, session, region,
-        scene.type_id, scene.size_x, scene.size_z,
-        rebuild_payload=we_rebuild,
-        npc_payload=we_npc,
-        encode_deck_locs=deck_snapshot, scene=scene,
-    ))
-
-    logger.info(f"[{session.username}] WorldEntity: prepared embark "
-                f"index={we_index} for tick builder")
