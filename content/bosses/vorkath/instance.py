@@ -8,7 +8,7 @@ from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from .mechanics import ZOMBIFIED_SPAWN
 from engine.game.movement import exact_move
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.player_queue import delay, queue_action
 
 
 RISING_VORKATH = 8058
@@ -62,8 +62,6 @@ class VorkathInstanceScript(InstanceScript):
         bus.subscribe_unbound("instance_ended", self._on_ended)
 
     def on_enter_object(self, player):
-        if is_delayed(player):
-            return
         manager = self.manager
         instance = manager.session_for_player(player)
         if instance is not None:

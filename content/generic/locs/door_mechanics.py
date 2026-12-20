@@ -3,7 +3,6 @@ import re
 from api.locs.door_state import DoorState, Loc
 from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, telejump
-from engine.game.player_queue import is_delayed
 from engine.game.step_validator import can_travel
 
 from .door_data import DOOR_DATA, DOOR_NAMES
@@ -158,7 +157,7 @@ class DoorMechanics(DoorState):
         return True
 
     def _cross_varrock(self, session, clicked, active):
-        if is_delayed(session) or getattr(session, "force_walk_only", False):
+        if getattr(session, "force_walk_only", False):
             return True
         if active is None:
             if any(self._live_loc(loc.id, loc.x, loc.z, loc.level) != loc for loc in VARROCK_CLOSED):

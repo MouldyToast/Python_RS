@@ -265,25 +265,18 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
 
 
 def clear_route(session):
-    """THE route clear (audit v4 move #24) — arrival, aborts, death,
-    freeze, in-range stops. Resets target + strategy fields to
-    plain-walk defaults and clears the client's minimap flag."""
     session.client_route_requested = False
     session.target_x = -1
     session.target_z = -1
     session._route = None
     session._path = None
-    # Reset reach params to defaults (plain coordinate destination)
     session.route_dest_width = 1
     session.route_dest_length = 1
     session.route_loc_shape = -1
     session.route_loc_angle = 0
     session.route_block_access = 0
     session.force_walk_only = False
-    # Clear the client's minimap destination flag (OpenRune
-    # clearMapFlag).  Guard: clear_route can be called before
-    # the session has a packet writer (e.g. during init/login).
-    if getattr(session, 'packet_writer', None) is not None:
+    if getattr(session, "logged_in", True) and getattr(session, "packet_writer", None) is not None:
         from api.player_output.output import clear_map_flag
         clear_map_flag(session)
 

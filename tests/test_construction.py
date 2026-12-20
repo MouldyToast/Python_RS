@@ -1,3 +1,4 @@
+import asyncio
 from collections import deque
 from types import SimpleNamespace
 from unittest import skipUnless
@@ -21,6 +22,8 @@ from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
+from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from game_server import PlayerSession
 from net import client_encoders
 from net.messages import MoveGameClick
@@ -122,11 +125,14 @@ class ConstructionPackets(MapTestCase):
         self.pick(219, 1, 1)
         self.assertIsNone(getattr(self.player, "poh_build_task", None))
 
-    def open_stairs(self, loc=13497, op=1):
+    def prepare_stairs(self):
         self.room.kind = "SKILL_HALL"
         self.room.rot = 2
         self.player.stats[STAT_CONSTRUCTION][0] = 70
         _get_inv(self.player)[0] = (995, 50000)
+
+    def open_stairs(self, loc=13497, op=1):
+        self.prepare_stairs()
         self.click(loc, op)
         self.assertTrue(self.player.ui.contains_modal(229))
         self.pick(229, 4, -1)
@@ -243,6 +249,86 @@ class ConstructionPackets(MapTestCase):
                 self.assertIsNone(self.player.pending_chat)
                 self.assertEqual(_get_inv(self.player)[0], (995, 50000))
                 self.assertEqual(self.player.poh_active.house.rooms, [self.room])
+
+    def approach_stairs(self, distance=2):
+        self.prepare_stairs()
+        self.dispatcher.loc_world = self.world
+        player = self.player
+        player.cur_x, player.cur_z = 3212, 3212 - distance
+        player._collision_ref = self.map_loader.collision
+        for z in range(3210, 3214):
+            player._collision_ref.set(3212, z, 1, 0)
+        self.world.loc_add(3212, 3212, 1, 13497, 10, 0)
+        self.send(client_encoders.oploc(1, 13497, 3212, 3212))
+
+    def main_tick(self, tick):
+        PlayerRouteRequestProcess(self.map_loader, self.inputs.logout_process).process([self.player])
+        main = PlayerMainProcess(self.bus, Mock(), self.map_loader, Mock())
+        asyncio.run(main.process(self.player, tick))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_delayed_stair_arrival_waits_for_access_before_prompt_and_payment(self):
+        self.approach_stairs()
+        player = self.player
+        self.assertIsNotNone(player.interaction)
+        delay(player, 3)
+        self.main_tick(100)
+        self.assertEqual((player.cur_x, player.cur_z), (3212, 3211))
+        self.assertFalse(player.ui.contains_modal(229))
+        self.main_tick(101)
+        self.assertFalse(player.ui.contains_modal(229))
+        self.assertIsNotNone(player.interaction)
+        self.main_tick(102)
+        self.assertTrue(player.ui.contains_modal(229))
+        self.assertIsNone(player.interaction)
+        self.pick(229, 4, -1)
+        self.main_tick(103)
+        self.assertTrue(player.ui.contains_modal(219))
+        with patch.object(self.plugin, "enter_house") as enter:
+            self.pick(219, 1, 1)
+            self.pick(219, 1, 1)
+        enter.assert_called_once()
+        self.assertEqual(_get_inv(player)[0], (995, 35000))
+        self.assertEqual(player.poh_active.house.room_at(1, 1, 2).kind, "SKILL_HALL")
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_stair_replacement_during_delay_rejects_late_replies(self):
+        self.approach_stairs()
+        delay(self.player, 3)
+        self.main_tick(100)
+        self.world.loc_add(3212, 3212, 1, 13497, 10, 1)
+        self.main_tick(101)
+        self.assertIsNotNone(self.player.interaction)
+        self.main_tick(102)
+        self.assertIsNone(self.player.interaction)
+        self.assertFalse(self.player.ui.contains_modal(229))
+        self.pick(229, 4, -1)
+        self.pick(219, 1, 1)
+        self.assertEqual(_get_inv(self.player)[0], (995, 50000))
+        self.assertEqual(self.player.poh_active.house.rooms, [self.room])
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_logout_discards_delayed_stair_request_and_route(self):
+        self.approach_stairs()
+        self.assertIsNotNone(self.player.interaction)
+        delay(self.player, 3)
+        PlayerLogoutProcess({1: self.player}, Mock()).queue_logout(self.player)
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.player.target_x, -1)
+        self.assertFalse(self.player.client_route_requested)
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_adjacent_stair_click_during_delay_requires_a_new_click(self):
+        delay(self.player, 1)
+        self.approach_stairs(distance=1)
+        self.assertIsNone(self.player.interaction)
+        self.main_tick(100)
+        self.assertFalse(self.player.ui.contains_modal(229))
+        self.send(client_encoders.oploc(1, 13497, 3212, 3212))
+        self.main_tick(101)
+        self.assertTrue(self.player.ui.contains_modal(229))
 
     def test_stairs_charge_once_preserve_rotation_and_connect_the_destination_hall(self):
         house = self.player.poh_active.house

@@ -628,6 +628,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
         server = SimpleNamespace(
+            npc_world={},
             sailing_content=SimpleNamespace(facilities=definitions, boats=boats, schematics=load_sailing_schematics(db)),
             packet_registry=Mock(),
         )
@@ -976,7 +977,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         backpack[0] = (995, 20000)
         with (
             patch("api.player_output.dialogs.choice_dialog") as choice,
-            patch("api.player_output.ui_api.mes"),
+            patch.object(shipyard, "mes"),
             patch("api.player_output.ui_api._open_sub"),
             patch("api.player_output.output._synth_sound"),
             patch.object(shipyard, "inv_send"),
@@ -986,7 +987,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "run_client_script"),
             patch.object(shipyard, "queue_action"),
         ):
-            shipyard._handle_manager_repair(session, {}, server)
+            from api.player_output.dialogs import Dialogue
+            Dialogue(session).start(shipyard._repair, server)
             confirm = choice.call_args.args[3]
             confirm(1)
             confirm(1)

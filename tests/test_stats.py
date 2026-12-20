@@ -337,6 +337,11 @@ class PlayerStatsTests(unittest.TestCase):
         state.remaining = 10
         self.click_master(1)
         self.choose(1)
+        self.master.spawn_generation += 1
+        self.choose(2)
+        self.assertEqual(state.task, "bats")
+        self.click_master(1)
+        self.choose(1)
         self.world[1] = SimpleNamespace(**vars(self.master))
         self.choose(2)
         self.assertEqual(state.task, "bats")

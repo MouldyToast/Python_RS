@@ -38,19 +38,25 @@ def on_op_npc(bus, op, npc_id, handler):
     bus.subscribe(f"npc_op{op}", sym_resolve.resolve_sym("npc", npc_id), handler)
 
 
-def on_npc_dialogue(bus, op, npc_id, npc_world, script, *args):
+def on_npc_dialogue(bus, op, npc_id, npc_world, script, *args, max_distance=None):
     from api.player.actions import action_position
     from api.player_output.dialogs import Dialogue
+    from engine.interact.interaction_state import NpcTarget
 
     npc_id = sym_resolve.resolve_sym("npc", npc_id)
 
     def speak(session, npc, **_):
+        if npc.type_id != npc_id:
+            return
+        target = NpcTarget(npc)
         origin = action_position(session)
-        index = npc.index
 
         def valid():
-            return (npc_world.get(index) is npc and npc.type_id == npc_id and not npc.dead
-                    and npc.level == session.cur_level and action_position(session) == origin)
+            if not target.is_present(npc_world, session.cur_level):
+                return False
+            if max_distance is None:
+                return action_position(session) == origin
+            return max(abs(npc.cur_x - session.cur_x), abs(npc.cur_z - session.cur_z)) <= max_distance
 
         Dialogue(session, npc_id, npc.name, valid=valid).start(script, *args)
 

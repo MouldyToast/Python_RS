@@ -7,7 +7,7 @@ from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     modal_open, on_if_script_trigger, on_inventory_button, on_modal_button,
-    on_op_held, on_op_loc, on_op_npc, on_player_logout,
+    on_npc_dialogue, on_op_held, on_op_loc, on_op_npc, on_player_logout,
 )
 from api.player_output.ui_api import (
     has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
@@ -1377,19 +1377,9 @@ def _repair_selection_current(session, region, boat_type, boat_slot):
             and owns_slot(session, boat_slot))
 
 
-def _repair_npc_current(session, npc, server):
-    # NPC interaction processing already validates reach on the first click.
-    # Confirm the same live target remains nearby when the quote commits.
-    return (npc is None or
-            (server.npc_world.get(npc.index) is npc and not npc.dead
-             and npc.level == session.cur_level
-             and max(abs(npc.cur_x - session.cur_x), abs(npc.cur_z - session.cur_z)) <= 5))
-
-
-def _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+def _repair_eligible(session, region, boat_type, boat_slot):
     if (not _repair_selection_current(session, region, boat_type, boat_slot)
-            or session.varps.get_varbit(VB_BUSY)
-            or not _repair_npc_current(session, npc, server)):
+            or session.varps.get_varbit(VB_BUSY)):
         return False
     boat = get_sailing_state(session).boats.get(boat_slot)
     dock = getattr(session, "_shipyard_dock", None)
@@ -1398,13 +1388,13 @@ def _repair_eligible(session, region, boat_type, boat_slot, npc, server):
     return boat is None or (dock is not None and boat.location.docked_at(dock))
 
 
-def _handle_manager_repair(session, info, server, npc=None):
+def _repair(chat, server):
     """Quote a repair for the selected owned boat's actual missing HP."""
-    session._repair_quote = None
+    session = chat.session
     boat_type = getattr(session, "_shipyard_boat_type", None)
     boat_slot = getattr(session, "_shipyard_boat_slot", None)
     region = getattr(session, "_shipyard_region", None)
-    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+    if not _repair_eligible(session, region, boat_type, boat_slot):
         return
 
     parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
@@ -1417,41 +1407,20 @@ def _handle_manager_repair(session, info, server, npc=None):
         mes(session, "This boat must be recovered before it can be repaired.")
         return
     fee = (max_hp - current_hp) * REPAIR_COST_PER_HP
-    quote = object()
-    session._repair_quote = quote
+    choice = 1
+    if not session.varps.get_varbit(VB_REPAIR_WARNING_DISMISSED):
+        choice = yield chat.choice(f"Repair your boat for {fee:,} coins?",
+                                   ["Yes.", "Yes, and don't ask again.", "No."])
+        if choice not in (1, 2) or not _repair_eligible(session, region, boat_type, boat_slot):
+            return
+        fitted_max = parts.fitted(session.varps, boat_slot).stats().hitpoints
+        if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
+            mes(session, "Your repair quote has changed. Ask for a new quote.")
+            return
 
-    def confirm(choice):
-        _repair_callback(session, choice, region, boat_type, boat_slot, server,
-                         npc, quote, current_hp, max_hp, fee)
-
-    if session.varps.get_varbit(VB_REPAIR_WARNING_DISMISSED):
-        confirm(1)
-        return
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, f"Repair your boat for {fee:,} coins?",
-                  ["Yes.", "Yes, and don't ask again.", "No."], confirm)
-
-
-def _repair_callback(session, choice, region, boat_type, boat_slot, server,
-                     npc, quote, current_hp, max_hp, fee):
-    """Consume the quote once, revalidate HP and charge inventory first."""
-    if getattr(session, "_repair_quote", None) is not quote:
-        return
-    session._repair_quote = None
-    if choice not in (1, 2):
-        return
-
-    from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
+    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
     from engine.game.inv import INV_BANK
-
-    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
-        return
-    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    fitted_max = parts.fitted(session.varps, boat_slot).stats().hitpoints
-    if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
-        mes(session, "Your repair quote has changed. Ask for a new quote.")
-        return
 
     funds = pay_service_fee(session, fee)
     if funds is None:
@@ -1957,10 +1926,7 @@ class SailingShipyardScript(PluginScript):
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         _register_supply_shop(bus, server)
         for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
-            on_op_npc(bus, 4, npc_id,
-                lambda session, dispatcher=None, info=None,
-                       npc=None, _s=server, **kw:
-                    _handle_manager_repair(session, info or kw, _s, npc=npc))
+            on_npc_dialogue(bus, 4, npc_id, server.npc_world, _repair, server, max_distance=5)
 
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:
             on_op_npc(bus, 3, npc_id, partial(_open_boat_shop, content=server.sailing_content))

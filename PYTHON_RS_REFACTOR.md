@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with delayed interactions around movement.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with exact approach tiles for Agility obstacles.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Compare protected execution around movement before changing dispatch or prompt timing. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Compare exact approach routing with content arrival checks. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,34 +81,31 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Delayed interactions around movement
+## Active batch · Exact approach tiles for Agility
 
-**First change** · Extend [ConstructionPackets](tests/test_construction.py)
-beside test_empty_stairs_interruptions_and_late_replies. Use the setup
-from open_stairs, send op1 for 13497 from one step outside reach and start
-a delay after the request is accepted but before arrival. Drive the player
-tick through arrival and the first eligible stationary tick. Record when
-229 opens, continue into 219 and verify one selection and one payment.
-Compare with an adjacent click and a click received while already delayed.
+**First change** · Add a cache-backed Climb op1 test for Troll rock 16464
+at (2843, 3693). Verify its placement and collision, then approach from
+outside reach on a side other than east. Trace the requested destination
+and interaction through arrival at (2844, 3693) and the first stationary
+tick. Check that changing the target or walking away before arrival cannot
+start an obstacle, even if the player later visits the tile.
 
-1. Trace PlayerInteractionProcessor.process, preMovementInteraction,
-   postMovementInteraction and PlayerMovementProcessor against
-   [PlayerMainProcess](engine/process/player_main_process.py),
-   [the dispatcher](engine/interact/interaction_dispatcher.py) and
-   [process_interaction](engine/interact/interaction_processor.py).
-   OpenRune checks access protection in both phases. Python checks delay
-   on packet receipt and advances queues before interactions. Establish
-   which pending actions should pause, cancel or keep moving. Distinguish
-   player delay from combat action delay and forced movement.
-2. Verify changed placements during delay, walk and interaction replacement,
-   logout, and a handler starting a new delay or interaction. Keep target
-   checks before dispatch and preserve the replacement route. Cover NPC
-   approach and repeat actions as well as static locations. Keep permission
-   and payment checks with ConstructionPlugin._stair_gate and _stair_room.
-3. Compare [Dialogue.for_loc](api/player_output/dialogs.py) with one-step
-   shipyard and house prompts. Review NPC dialogue and repair quote replies
-   separately for reuse of the same NPC object after respawn. Avoid changing
-   launched hits or introducing another action queue.
+1. Compare OpenRune LumbridgeSteppingStone and ChampionsGuildSteppingStone,
+   onApLoc1 and isWithinApRange with [AgilityPlugin](content/skills/agility/agility.py),
+   [route goals](engine/interact/loc_route_goals.py) and
+   [the dispatcher](engine/interact/interaction_dispatcher.py). Distinguish
+   an approach radius from an exact position. Preserve obstacle rules.
+2. _register_hooks skips obstacles whose only route is in place. Dispatch
+   recomputes the tile and _walk_then can poll for 20 ticks outside the
+   interaction. Check Gnome rocks 16534/16535 against wall collision,
+   refusal at 16545, side-dependent starts and ordinary adjacent climbs.
+   Verify level checks, delays, replacement, logout and one finish reward.
+   Remove polling once the interaction owns each valid approach.
+3. Compare the global goal registry with the loc_route event used by
+   doors and transitions. Check the other registry callers in
+   [Sailing](content/skills/sailing/sailing_gangplank.py) for raft helm
+   59554–59574 and sloop helm 59598–59618. Preserve their different
+   offsets and check independent server startups before consolidating.
 
 ## Outstanding client and interface checks
 

@@ -5,12 +5,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import SIDEMODAL, close_modals, if_close_sub, if_open_main_modal
 from engine.game.player_queue import delay, process_queues
+from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
-from net.client_encoders import if_buttonx
+from net.client_encoders import if_buttonx, resume_pause_button
 from net.messages import MoveGameClick
 from net.protocol import encode_game_click
 from net.script_codecs import run_client_script
@@ -49,7 +51,7 @@ class ShipyardServiceTests(unittest.TestCase):
         self.region = object()
         self.session = SimpleNamespace(
             username="Fixture", invs={}, ui=InterfaceState(), logged_in=True, running=False,
-            player_info_state=Mock(), cur_x=3222, cur_z=3218, _shipyard_active=True,
+            player_info_state=Mock(), cur_x=3222, cur_z=3218, cur_level=0, _shipyard_active=True,
             _shipyard_boat_type=self.model, _shipyard_boat_slot=2,
             _shipyard_region=self.region, open_modal_ifaces=[],
             stats={shop.STAT_SAILING: (15, xp_for_level(15) * 100)},
@@ -64,7 +66,10 @@ class ShipyardServiceTests(unittest.TestCase):
         parts = Mock()
         self.fitted = parts.fitted
         self.fitted.return_value.stats.return_value = self.part_stats
+        self.manager = SimpleNamespace(index=25, type_id=shop.NPC_SHIPYARD_MANAGER, name="Manager",
+                                       spawn_generation=0, dead=False, level=0, cur_x=3222, cur_z=3219)
         self.server = SimpleNamespace(
+            npc_world={25: self.manager},
             sailing_content=SimpleNamespace(
                 boat_parts={0: parts},
                 shops=SimpleNamespace(boat_stock=(
@@ -79,7 +84,9 @@ class ShipyardServiceTests(unittest.TestCase):
                      "inv_send", "mes"):
             stack.enter_context(patch.object(shop, name))
         self.queue = stack.enter_context(patch.object(shop, "queue_action"))
-        self.dialog = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        self.dialog = stack.enter_context(patch.object(dialogs, "choice_dialog", wraps=dialogs.choice_dialog))
+        stack.enter_context(patch.object(dialogs, "_flush_varps"))
+        stack.enter_context(patch.object(dialogs, "_send"))
         stack.enter_context(patch("api.player_output.ui_api.mes"))
         self.output = stack.enter_context(patch("api.player_output.ui_api._send_now"))
         stack.enter_context(patch("api.player_output.output._synth_sound"))
@@ -88,7 +95,10 @@ class ShipyardServiceTests(unittest.TestCase):
         self.server.sailing_content.schematics = SimpleNamespace(by_item={})
         self.bus = EventBus()
         shop.SailingShipyardScript().startup(self.bus, self.server)
-        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None)
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.server)
+        self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda _: False), self.bus, None, None,
+                                         packet_registry=self.server.packet_registry)
 
     def open_shop(self, name="Port Sarim"):
         npc_id = DOCK_BY_NAME[name].shipwright_npc_id
@@ -192,8 +202,12 @@ class ShipyardServiceTests(unittest.TestCase):
                 self.click(38, 2, 0)
                 self.assertEqual(self.inventory[0], (995, 1000))
 
+    def ask_repair(self):
+        self.assertTrue(self.bus.publish("npc_op4", self.manager.type_id, session=self.session,
+                                         npc=self.manager, info={}))
+
     def confirm(self):
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.dialog.assert_called_once()
         return self.dialog.call_args.args[3]
 
@@ -496,7 +510,7 @@ class ShipyardServiceTests(unittest.TestCase):
         # Saved "don't ask again" skips only the quote, not the fee/checks.
         self.bits[self.hp] = 29
         self.dialog.reset_mock()
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.dialog.assert_not_called()
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
 
@@ -521,10 +535,10 @@ class ShipyardServiceTests(unittest.TestCase):
 
     def test_repair_refuses_untouched_and_zero_hp_boats_and_uses_latest_quote(self):
         self.bits[self.hp] = 0  # legacy uninitialized, not a damaged boat
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.dialog.assert_not_called()
         store_boat_hp(self.session.varps, 2, 0, 25)
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.dialog.assert_not_called()
         store_boat_hp(self.session.varps, 2, 24, 25)
         stale = self.confirm()
@@ -535,18 +549,29 @@ class ShipyardServiceTests(unittest.TestCase):
         current(1)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 950))
 
+    def test_repair_reply_after_respawn_requires_fresh_quote(self):
+        self.ask_repair()
+        self.manager.spawn_generation += 1
+        (opcode, _), payload = resume_pause_button(219 << 16 | 1, 1)
+        self.inputs._handle_client_packet(self.session, opcode, payload)
+        self.assertIsNone(self.session.pending_chat)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
+        self.assertEqual(self.bits[self.hp], 10)
+        self.ask_repair()
+        self.inputs._handle_client_packet(self.session, opcode, payload)
+        self.inputs._handle_client_packet(self.session, opcode, payload)
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 250))
+        self.assertEqual(self.bits[self.hp], 25)
+        self.queue.assert_called_once()
+
     def test_repair_rechecks_live_npc_and_changed_health(self):
-        npc = SimpleNamespace(index=25, dead=False, level=0, cur_x=10, cur_z=20)
-        self.server.npc_world = SimpleNamespace(get=lambda index: npc if index == 25 else None)
-        self.session.cur_x, self.session.cur_z, self.session.cur_level = (10, 20, 0)
-        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
-        confirm = self.dialog.call_args.args[3]
-        self.session.cur_x = 16
+        confirm = self.confirm()
+        self.manager.cur_x += 6
         confirm(1)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
-        self.session.cur_x = 10
-        shop._handle_manager_repair(self.session, {}, self.server, npc=npc)
-        confirm = self.dialog.call_args.args[3]
+        self.manager.cur_x -= 6
+        self.dialog.reset_mock()
+        confirm = self.confirm()
         self.bits[self.hp] = 11
         confirm(1)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
@@ -564,10 +589,10 @@ class ShipyardServiceTests(unittest.TestCase):
 
     def test_repair_requires_active_owned_selection_before_dialog(self):
         self.bits[self.owned] = 0
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.bits[self.owned] = 1
         self.session._shipyard_active = False
-        shop._handle_manager_repair(self.session, {}, self.server)
+        self.ask_repair()
         self.dialog.assert_not_called()
         self.fitted.assert_not_called()
 

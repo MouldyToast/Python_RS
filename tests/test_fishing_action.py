@@ -11,6 +11,7 @@ from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _Spo
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv, inv_count
 from engine.game.movement import force_walk
+from engine.game.player_queue import delay
 from engine.game.teleport import standard_teleport
 from engine.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -155,6 +156,54 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inv_count(self.inv, 3), 9)
         self.assertEqual(inv_count(self.inv, 4), 0)
         self.assertEqual(inv_count(self.inv, 5), 1)
+
+    async def test_delay_holds_due_roll_without_restarting_or_catching_up(self):
+        self.click_spot(3)
+        await self.advance(5)
+        casting = self.player.interaction
+        delay(self.player, 8)
+        await self.advance(12)
+        self.assertIs(self.player.interaction, casting)
+        self.assertEqual(self.rolls, [])
+        self.assertEqual(inv_count(self.inv, 3), 10)
+        self.assertEqual(self.animations, [(0, 622), (4, 622)])
+        await self.advance(18)
+        self.assertEqual(self.rolls, [12, 17])
+        self.assertEqual(inv_count(self.inv, 3), 8)
+        self.assertEqual(self.messages.count("Cast line."), 1)
+
+    async def test_approach_starting_delay_cannot_dispatch_again_after_movement(self):
+        self.spot.cur_x = 3203
+        self.spot.defn.ops[1] = "Attack"
+        calls = []
+
+        def approach(session, interaction, tick, **_):
+            calls.append(tick)
+            if len(calls) == 1:
+                interaction.set_ap_range(4)
+                delay(session, 2)
+
+        self.bus.subscribe("npc_op1", self.spot.type_id, approach)
+        self.click_spot()
+        await self.advance(2)
+        self.assertEqual(calls, [0])
+        await self.advance(3)
+        self.assertEqual(calls, [0, 2])
+        self.assertIsNone(self.player.interaction)
+
+    async def test_handler_replacement_keeps_its_route_until_next_tick(self):
+        def replace(session, **_):
+            self.click_spot(3)
+            self.cycle.input_process.process(session)
+
+        self.bus.subscribe("npc_op1", self.spot.type_id, replace)
+        self.click_spot()
+        await self.advance(1)
+        self.assertEqual(self.player.interaction.op, 3)
+        self.assertEqual(self.player.target_x, self.spot.cur_x)
+        self.assertEqual(self.animations, [])
+        await self.advance(2)
+        self.assertEqual(self.animations, [(1, 622)])
 
     async def test_walk_packet_cancels_before_due_roll(self):
         self.click_spot(3)

@@ -190,11 +190,6 @@ class AgilityPlugin(SkillPlugin):
     def dispatch(self, session=None, type_id=None, node=None, **kw):
         ob = node
         info = kw.get("info") or {}
-        if is_delayed(session):
-            # Belt + braces — the input gate should have dropped the
-            # click before it ever became an interaction.
-            return
-        # Refusal rules (Zenyte preconditions) — before any walk.
         lx, lz = info.get("x", session.cur_x), info.get("z", session.cur_z)
         for rule in ob.deny:
             kind, arg, msg = rule

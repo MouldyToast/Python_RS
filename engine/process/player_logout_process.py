@@ -1,6 +1,8 @@
 import logging
 
+from engine.game.movement import clear_route
 from engine.game.player_queue import clear_timers
+from engine.interact.interaction_state import clear_interaction
 from net.session_codecs import logout
 from net.session_output import send
 
@@ -36,6 +38,8 @@ class PlayerLogoutProcess:
             return
         session._logout_reason = reason
         session.logged_in = False
+        clear_interaction(session)
+        clear_route(session)
         clear_floater(session)
         clear_main_input(session)
         session.open_modal_ifaces = []

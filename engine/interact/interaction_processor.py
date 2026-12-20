@@ -1,6 +1,7 @@
 """Process movement and queued interactions during the player tick."""
 
 from engine.game.movement import clear_route, process_movement, set_route
+from engine.game.player_queue import is_delayed
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide
@@ -9,7 +10,7 @@ from engine.routefinder.reach_strategy import bounds_collide
 def process_interaction(session, map_loader, bus, tick):
     interaction = session.interaction
 
-    if interaction is None:
+    if interaction is None or is_delayed(session):
         process_movement(session, map_loader)
         return
 
@@ -45,7 +46,7 @@ def process_interaction(session, map_loader, bus, tick):
 
     process_movement(session, map_loader)
 
-    if session.interaction is not interaction:
+    if session.interaction is not interaction or is_delayed(session):
         return
 
     if not interaction.interacted:
@@ -63,8 +64,7 @@ def process_interaction(session, map_loader, bus, tick):
             _abort(session, interaction)
             return
 
-    current_interaction = session.interaction
-    if current_interaction is not None and current_interaction.completed:
+    if session.interaction is interaction and interaction.completed:
         _clear(session)
 
 

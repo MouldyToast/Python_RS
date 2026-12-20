@@ -56,7 +56,7 @@ class PackedTaskRewardTests(unittest.TestCase):
     def setUp(self):
         self.registry = PersistenceRegistry()
         self.bus = EventBus()
-        self.npc = SimpleNamespace(index=50, type_id=15459, name="Port master", dead=False, level=0)
+        self.npc = SimpleNamespace(index=50, spawn_generation=0, type_id=15459, name="Port master", dead=False, level=0)
         self.server = SimpleNamespace(bus=self.bus, obj_types=self.obj_types,
             npc_world=SimpleNamespace(npc_types=self.npc_types,
                                       get=lambda i: self.npc if i == self.npc.index else None),
@@ -341,7 +341,7 @@ class PackedTaskRewardTests(unittest.TestCase):
 
     def test_talk_claim_rechecks_player_and_master_before_reward(self):
         pending = tasks._reward_state(self.session).unclaimed
-        for reason in ("ride", "dead", "replacement", "dying", "logout"):
+        for reason in ("ride", "dead", "respawn", "replacement", "dying", "logout"):
             with self.subTest(reason=reason):
                 pending[:] = [34377]
                 self.backpack[0] = None
@@ -353,6 +353,8 @@ class PackedTaskRewardTests(unittest.TestCase):
                     self.session.worldentity_ride = (123, 3200, 3200)
                 elif reason == "dead":
                     self.npc.dead = True
+                elif reason == "respawn":
+                    self.npc.spawn_generation += 1
                 elif reason == "replacement":
                     self.npc = SimpleNamespace(**vars(self.npc))
                 elif reason == "dying":

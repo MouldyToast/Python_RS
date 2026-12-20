@@ -71,7 +71,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         s.packet_writer = Mock()
         s.writer = Mock()
         s.varps.set_varbit(boat_slot_varbit(2, _SLOT_OWNED), 1)
-        self.server = SimpleNamespace(sailing_content=SimpleNamespace(
+        self.server = SimpleNamespace(npc_world={}, sailing_content=SimpleNamespace(
             facilities=self.facilities, boat_parts=self.parts, schematics=self.schematics,
             workbench=self.workbench, boats=self.boats))
         self.pack = get_inv(s, INV_INVENTORY)
