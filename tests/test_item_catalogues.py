@@ -1,11 +1,13 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from content.interfaces import item_picker
 from content.interfaces.tournament_supplies import tournament_supplies as supplies
 from engine.game.inv import inv_count
-from engine.game.player_queue import process_queues, process_timers
+from engine.game.player_queue import process_queues, process_timers, queue_action
 from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
 from net import client_encoders, interface_output
 from tests.bank_fixture import BankPacketTestCase
 
@@ -97,6 +99,37 @@ class ItemCatalogueTests(BankPacketTestCase):
         self.ticks(1)
         self.button(item_picker.CANVAS, 1, 0, 385)
         self.assertTrue(self.backpack.is_empty())
+        self.button(item_picker.CANVAS, 5, 1, 995)
+        self.assertEqual(inv_count(self.backpack, 995), 100)
+
+    def test_player_tick_can_replace_supplies_on_setup_tick(self):
+        from api.cheat.commands import dispatch
+
+        self.player.rebuild_sent = self.player.fully_ready = self.player.logged_in = True
+        self.player.ticks_sent = 0
+        main = PlayerMainProcess(self.bus, Mock(), Mock(), Mock())
+        order = []
+
+        def replace(session, tick, **_):
+            order.append("tick")
+            if tick == 2:
+                dispatch(session, self.server, "pick Coins")
+
+        async def run():
+            dispatch(self.player, self.server, "supplies")
+            queue_action(self.player, 2, lambda _: order.append("queue"))
+            self.bus.subscribe_unbound("player_tick", replace)
+            await main.process(self.player, 1)
+            await main.process(self.player, 2)
+            self.assertEqual(order, ["tick", "queue", "tick"])
+            self.assertIsNone(self.player.main_modal_data)
+            await main.process(self.player, 3)
+            self.assertIsNone(self.player.main_modal_data)
+            await main.process(self.player, 4)
+
+        with patch.object(supplies, "_configure", wraps=supplies._configure) as old:
+            asyncio.run(run())
+            old.assert_not_called()
         self.button(item_picker.CANVAS, 5, 1, 995)
         self.assertEqual(inv_count(self.backpack, 995), 100)
 

@@ -15,7 +15,7 @@ from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_count, inv_has
-from engine.game.player_queue import clear_queue, queue_action
+from engine.game.player_queue import set_timer
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -88,7 +88,6 @@ class WineCreationPlugin(PluginScript):
                 on_op_obj(bus, op, wine.unfermented_id,
                           lambda session, info, wine=wine, **_: self._on_take(session, info, wine))
         production_task.bind(bus, "wine_task")
-        bus.subscribe_unbound("session_logout", self._logout)
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
 
     def _obj_name(self, server, sym):
@@ -130,10 +129,6 @@ class WineCreationPlugin(PluginScript):
             count=count, first_cycle=2, cycle=1, anim=ANIM_MAKE_WINE, gfx=GFX_MAKE_WINE,
             guard=can_squeeze, step=lambda player: self._squeeze(player, wine))
 
-    def _logout(self, session, **_):
-        for recipe in WINES:
-            clear_queue(session, key=recipe)
-
     def _squeeze(self, session, wine):
         if session.stats[self.STAT][0] < wine.recipe.level:
             mes(session, LEVEL_MSG.format(level=wine.recipe.level))
@@ -150,8 +145,7 @@ class WineCreationPlugin(PluginScript):
             self._schedule_fermentation(session, wine)
 
     def _schedule_fermentation(self, session, wine):
-        queue_action(session, FERMENT_TICKS, lambda player: self._ferment(player, wine),
-                     key=wine.recipe)
+        set_timer(session, wine.recipe, FERMENT_TICKS, lambda player: self._ferment(player, wine))
 
     def _ferment(self, session, wine):
         level = session.stats[self.STAT][0]

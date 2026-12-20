@@ -1,5 +1,6 @@
 import logging
 
+from engine.game.player_queue import clear_timers
 from net.session_codecs import logout
 from net.session_output import send
 
@@ -42,6 +43,7 @@ class PlayerLogoutProcess:
         if getattr(session, "ui", None) is not None:
             session.ui.clear()
         cancel_tasks(session)
+        clear_timers(session)
         pending = getattr(session, "incoming_packets", None)
         if pending is not None:
             pending.clear()

@@ -13,8 +13,11 @@ from api.script import script_dsl
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
+from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_BANK, inv_count
 from engine.game.player_queue import delay, process_queues, process_timers
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
@@ -75,6 +78,49 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 1995), 2)
         self.ticks(1)
         self.assertEqual(inv_count(self.backpack, 1993), 2)
+
+    def test_ground_pickup_restarts_fermentation_after_a_successful_take(self):
+        self.mix()
+        self.ticks(19)
+        registry = self.server.ground_objs = GroundObjRegistry()
+        x, z = self.player.cur_x, self.player.cur_z
+        self.player.prev_x, self.player.prev_z = x, z
+        registry.add(1995, 1, x, z)
+        dispatcher = InteractionDispatcher(self.server.entity_defs, None, ground_objs=registry)
+        dispatcher.bus = self.bus
+        (opcode, _), payload = client_encoders.opobj(3, 1995, x, z)
+        self.assertTrue(dispatcher.handle(self.player, opcode, payload))
+        process_interaction(self.player, None, self.bus, 21)
+        self.assertEqual(inv_count(self.backpack, 1995), 2)
+        self.ticks(19)
+        self.assertEqual(inv_count(self.backpack, 1995), 2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 1993), 2)
+
+    def test_walk_cancels_supplies_setup_but_keeps_wine_due_same_tick(self):
+        from content.interfaces.tournament_supplies import tournament_supplies as supplies
+        from net.protocol_defs_r243 import ClientProt
+
+        self.mix()
+        self.ticks(18)
+        self.server._tournament_supplies_items = [385]
+        supplies.open_supplies(self.player, self.server)
+        self.ticks(1)
+        self.inputs._handle_client_packet(self.player, ClientProt.MOVE_GAMECLICK[0],
+                                          bytes.fromhex("0c 84 00 0c 80"))
+        self.ticks(1)
+        self.assertEqual(self.player.target_x, 3204)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertIsNone(self.player.main_modal_data)
+        self.assertEqual(self.backpack[0], (1993, 1))
+
+    def test_logout_on_expiry_cancels_wine_before_save_and_event_dispatch(self):
+        self.mix()
+        self.ticks(19)
+        process_queues(self.player)
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
+        process_timers(self.player)
+        self.assertEqual(self.backpack[0], (1995, 1))
 
     def test_missing_water_during_delay_and_logout(self):
         self.use(1987, 1937)

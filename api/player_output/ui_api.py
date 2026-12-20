@@ -3,7 +3,7 @@ from net import script_codecs as script_packets
 import logging
 from functools import partial
 
-from engine.game.player_queue import clear_queue, is_delayed, queue_action
+from engine.game.player_queue import clear_timer, is_delayed, queue_action, set_timer
 
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
@@ -154,7 +154,7 @@ def clear_main_input(session):
             ui.close_children(interface)
             ui.clear_events(interface)
     _release_busy(session, MAINMODAL)
-    clear_queue(session, key=MAIN_MODAL_SETUP)
+    clear_timer(session, MAIN_MODAL_SETUP)
     session.main_modal_data = None
     session.main_modal_read_only = False
     for inv_id in tuple(getattr(session, "main_modal_inventories", ())):
@@ -305,7 +305,7 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
         if player.open_modal_ifaces is opened and getattr(player, "logged_in", True):
             player.main_modal_data = configure(player)
 
-    queue_action(session, 2, setup, key=MAIN_MODAL_SETUP)
+    set_timer(session, MAIN_MODAL_SETUP, 2, setup)
 
 
 def if_open_main(session, interface_id, *, data=None, on_close=None):

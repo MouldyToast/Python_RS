@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with player queues and timers.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with dialogue and suspension.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,6 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Queues and timers | WineEvents, PlayerQueueProcessor, PlayerTimerProcessor, PlayerQueueList, PlayerTimerMap | **Refactor** player_queue. A key currently controls replacement and moves execution from before player_tick to after it. Wine fermentation and delayed modal setup both use keys. Verify their different cancellation rules before changing scheduling. |
 | Dialogue and suspension | AlKharidTollGate.askToll, Dialogue, ProtectedAccessLauncher, GameCoroutine, resume handlers | **Refactor** the nested gate conversation and trace pending input across dialogs, ui_api and player_input_process. Evaluate sequential dialogue against existing continuations. Require evidence from multiple scripts before proposing a general coroutine subsystem. |
 | Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
 | Inventory transactions | ToaRetrievalScript.unlock, Player.invDel, engine/objtx Transaction | **Refactor** exact bank debits. Compare inv_plan_exchange and bank_storage with the fee and bow callers below. Keep tab repair in the bank API. |
@@ -84,33 +83,41 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Player queues and timers
+## Active batch · Dialogue and suspension
 
-**First change** · Extend [the catalogue tests](tests/test_item_catalogues.py)
-beside test_replacement_and_same_picker_reopen_discard_prior_setup.
-Open supplies, advance one tick, then close or replace the picker during
-player_tick on its second tick. Check that the old setup cannot run and
-the replacement gets its own full delay. Include a normal queued callback
-on the same tick to prove which operations run before and after player_tick.
+**First change** · Extend [the gate packet tests](tests/test_doors_and_gates.py)
+beside test_al_kharid_delayed_replies_cancel_without_payment_or_movement.
+Drive the decline and information branches through 217:5, 231:5, 219:1
+and the final chatheads. Verify neither charges nor moves the player.
+Choose payment, then walk or replace the dialogue before the last Continue.
+A late reply must not take coins, reopen chat or replace the new route.
 
-1. Trace WineEvents and its two soft timers through PlayerTimerMap,
-   PlayerTimerProcessor and PlayerQueueProcessor. Compare the order with
-   [PlayerMainProcess](engine/process/player_main_process.py) and
-   [player_queue](engine/game/player_queue.py). A key currently selects
-   both replacement and execution phase. Check callbacks scheduled before
-   input processing, during player_tick and during timer dispatch.
-2. Separate timing from replacement in the existing player scheduler.
-   Trace all keyed callers, including wine_creation._schedule_fermentation
-   on squeezing and pickup, and ui_api.if_open_main_modal with
-   MAIN_MODAL_SETUP. Keep modal identity and close handling in the UI.
-   Check logout cleanup and cancellation on the expiry tick.
-3. Preserve [wine tests](tests/test_recipe_exchanges.py) for first decrement,
-   independent recipes, same-key restart on expiry and fermentation after
-   walking. Verify modal dismissal, replacement, reopening and logout through
-   real commands and input. Keep NPC and world scheduling separate unless
-   a shared caller requires a change.
+1. Compare AlKharidTollGate.askToll, Dialogue, ProtectedAccessLauncher,
+   GameCoroutine and the resume handlers with [AlKharidGate._dialogue](content/generic/locs/al_kharid_gate.py).
+   Preserve Python's existing choice order (payment is row 3). Keep guard
+   selection, final eligibility, payment and crossing with the gate.
+2. Trace the second nested conversation in [sailing_tasks](content/skills/sailing/sailing_tasks.py)
+   through _master_talk, _master_reply and its reward and cancellation branches.
+   Verify position, NPC identity, death and replacement against
+   [port task tests](tests/test_sailing_task_rewards.py).
+3. Follow pending_chat_continue and pending_choice_input through
+   [dialogs](api/player_output/dialogs.py), ui_api, player input and logout.
+   Compare a sequential Python dialogue API with the existing continuations.
+   Keep validation, single consumption, delay, replacement and cleanup shared.
+   Migrate all matching scripts together. Preserve simple one-step prompts
+   and avoid introducing a general coroutine subsystem.
 
 ## Outstanding shared work
+
+### Compare recurring player timers
+
+Trace WorldMapScript's POSITION_TIMER and onIfClose against
+[WorldMapPlugin](content/interfaces/worldmap.py). Python checks the marker
+on every player_tick while the overlay is open. The pin uses a repeating
+three-cycle soft timer. Verify the intended update cadence and overlay
+replacement, fullscreen, movement and logout before changing it. Compare
+other periodic consumers separately from one-shot expiry and combat
+deadlines. Keep the existing scheduler as the starting point.
 
 ### Consolidate exact bank debits
 
