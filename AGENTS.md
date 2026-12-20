@@ -3,7 +3,9 @@
 ## Working on rev243_refactor
 
 Read this file and [PYTHON_RS_REFACTOR.md](PYTHON_RS_REFACTOR.md) in full
-before starting or resuming work. That plan is the sole refactor handover.
+before starting or resuming work. This file sets permanent development
+rules. The plan alone owns the OpenRune pin, priorities, active batch,
+outstanding work and session handover.
 Check the branch, working tree, remote head and changes since the plan was
 last updated. Verify the next task against the live code. Preserve other work.
 
@@ -13,47 +15,71 @@ Its restoration plan and full parity requirements do not apply here.
 
 ## Python-first API and engine work
 
-Follow OpenRune’s approach to shared gameplay APIs. Start with what a
-content author needs to express. Compare how scripts use the pinned API
-and how the engine implements it. Adapt that division of work in place
-using ordinary Python functions, classes and data structures.
+Use the OpenRune revision 243 commit pinned in the plan as the reference
+for gameplay scripting, API design and engine behaviour. Verify the pin
+before comparing implementations. Prioritise shared operations that make
+content easier to write and maintain over isolated cleanup or feature parity.
 
-- Content chooses the gameplay rules, rewards and feedback. Authors should
-  be able to write a script without knowing engine phases, internal state
-  layouts, packet encoding or how shared resources are cleaned up.
-- The API exposes operations that scripts can reuse. When scripts repeat
-  mechanics or reach into engine internals, improve the existing operation
-  and migrate its callers. Avoid a separate helper for each activity.
-- The engine enforces shared invariants and owns execution order,
-  cancellation and cleanup. Verify those guarantees through real callers.
-- Prioritise shared API and engine work. Fix confirmed bugs within that
-  work and record unrelated gameplay gaps in the handover for later.
-- Keep Python_RS standalone. Retain its readers and data formats. Do not
-  introduce `or-cache`, YAML, Kotlin module layouts or build frameworks.
-- Trace an existing content action from discovery through real input, the
-  tick, output and cleanup. Identify the pain for its author and the old
-  code that the change will remove. Check indirect callers and tests.
-- Prefer an existing module when it owns the responsibility. Avoid file
-  count targets. When a distinct responsibility has live callers and no
-  suitable owner, create a clearly named module in the existing package
-  and explain its purpose. Keep gameplay and API implementations out of
-  `__init__.py`. Leave package initialisers empty unless package setup
-  is required. Obtain explicit user approval before introducing a new
-  top-level package or subsystem.
-- Keep automatic discovery and narrow dependencies. Avoid speculative
-  infrastructure, pass-through wrappers, new global state, manual registration
-  and broad server access. Give each responsibility one production owner.
-- By default, batch related changes in the active area that share callers,
-  lifecycle or regression coverage. Start with the handover's first task.
-  Keep unrelated responsibilities and architectural changes separate.
-- Complete each behaviour before starting the next. Migrate all callers,
-  remove superseded code and compatibility paths, and verify the live path.
-  Resolve only prerequisites needed for that behaviour. After a small fix,
-  continue with the other callers of the same shared responsibility.
-- Preserve gameplay, data, revision 243, cache 2796, existing readers, JSON
-  saves, configuration, launch and shutdown commands, both transports and
-  lightweight dependencies. Keep client rendering and gameplay data changes
-  separate from server refactoring.
+- Content expresses gameplay rules, choices, rewards and feedback.
+- The API exposes reusable operations with clear names and inputs.
+- The engine owns shared state, validation, tick order, scheduling,
+  suspension, cancellation and cleanup. Keep packet formats, internal
+  state layouts and execution phases out of content scripts.
+
+### Compare each responsibility in both directions
+
+1. Start with a working OpenRune script. Trace the API call into the
+   engine through completion, replacement, interruption and disconnect.
+   Find the equivalent behaviour in Python_RS, including functionality
+   embedded in larger modules or split across handlers.
+2. Trace a production Python_RS action from discovery and input through
+   event dispatch, tick processing, output and cleanup. Find repeated
+   checks, callback chains, direct state changes and manual cleanup.
+   Check how OpenRune handles that work and identify what authors could
+   stop managing themselves.
+3. Classify the responsibility using evidence from both paths. Explain
+   the decision and any intentional differences in the change report.
+
+| Decision | When to use it |
+| --- | --- |
+| **Retain** | Python_RS already has a clear owner and suitable behaviour. |
+| **Refactor** | Improve an existing operation in place and consolidate duplicates. |
+| **Extract** | Move a distinct responsibility out of a mixed module to its natural owner. |
+| **Implement** | A missing shared capability has live callers and a verified need. |
+| **Exclude** | The capability or dependency is unnecessary for standalone operation. |
+
+### Implement one responsibility at a time
+
+Start with the active task in the plan. Batch related changes that share
+callers, lifecycle or regression coverage. Resolve only necessary
+prerequisites. Fix confirmed bugs within scope and defer unrelated gaps.
+
+Reuse existing owners. When a distinct responsibility has live callers
+and no suitable owner, create a clearly named module in an existing
+package and explain its purpose. File and line counts are reporting
+metrics. Keep one authoritative implementation per responsibility.
+Leave `__init__.py` empty unless genuine package initialisation is required.
+Obtain explicit user approval before adding a subsystem or top-level package.
+
+Update **all affected production content and other callers in the same
+batch**, including indirect users. Remove superseded implementations and
+compatibility paths. Verify normal gameplay and interruption through real
+callers. Show how the resulting script is simpler and which details the
+engine now manages before moving to another responsibility.
+
+### Preserve standalone operation
+
+Adapt useful behaviour with idiomatic Python and existing facilities.
+Keep automatic discovery and narrow dependencies. Avoid speculative
+abstractions, pass-through wrappers, new global state, manual registration
+and broad server access. Exclude OpenRune’s dependency injection, Kotlin
+module hierarchy, Gradle, code generation, database services, `or-cache`
+and YAML. Do not introduce additional build systems or frameworks.
+
+Preserve gameplay, data, revision 243, cache 2796, readers, JSON saves,
+configuration, the tick loop, launch and shutdown commands, native and
+browser compatibility and lightweight dependencies. Keep rendering and
+gameplay data changes separate from server refactoring.
 
 ## When behaviour is missing
 
@@ -142,7 +168,11 @@ through its normal entry point when the change crosses modules.
 
 ## Verification and delivery
 
-Run focused behavioural tests immediately after each change. Cover the
+For documentation-only requests, keep edits within the requested documents.
+Verify links, consistency with the plan and the final diff. Leave the active
+implementation batch unchanged unless the user asks to revise it.
+
+For implementation work, run focused behavioural tests after each change. Cover the
 normal path and relevant failure or interruption cases. Check packet
 decoding, movement and actor state where affected. Fix failures before
 moving on. For visual changes, verify the affected scene in game or with
@@ -168,8 +198,10 @@ for it or when the change needs a repeatable CI capture or benchmark that local
 verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
-Update the handover once per batch with the next concrete starting point
-and any unfinished work. Fetch before publishing. Commit and push the
+Update the handover once per implementation batch with the next concrete
+starting point and any unfinished work.
+
+Fetch before publishing. Commit and push the
 verified batch together to `rev243_refactor` only. Never force-push,
 overwrite concurrent changes or merge into another branch. Fetch again and
 verify the remote commit and files. Use the plan's reporting checklist for
