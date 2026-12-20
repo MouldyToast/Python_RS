@@ -390,11 +390,12 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-def _claim_busy(session, target=components.chatbox_chatmodal):
+def _claim_busy(session, target=components.chatbox_chatmodal, *, flush=True):
     if not session.varps.get_varbit(varbits.busy):
         session.busy_modal = target
         session.varps.set_varbit(varbits.busy, 1)
-        _flush_varps(session)
+        if flush:
+            _flush_varps(session)
 
 
 def _defer_busy(session, target, eligible):
@@ -405,11 +406,11 @@ def _defer_busy(session, target, eligible):
     queue_action(session, 1, claim)
 
 
-def _release_busy(session, target=components.chatbox_chatmodal):
+def _release_busy(session, target=components.chatbox_chatmodal, *, flush=True):
     if getattr(session, "busy_modal", None) == target:
         session.busy_modal = None
         session.varps.set_varbit(varbits.busy, 0)
-        if getattr(session, "logged_in", True):
+        if flush and getattr(session, "logged_in", True):
             _flush_varps(session)
 
 

@@ -11,11 +11,11 @@ from api.script.script_dsl import (
 )
 from api.player_output.ui_api import (
     has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
-    if_open_main_side_pair, if_open_overlay, if_set_events, if_set_hide, mes,
+    if_open_main_side_pair, if_open_overlay, if_set_events, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import clear_timer, delay, is_delayed, queue_action, set_timer
-from engine.game.movement import telejump
+from engine.game.player_queue import clear_timer, is_delayed, queue_action, set_timer
+from engine.game.movement import run_movement, telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
@@ -39,9 +39,7 @@ from content.skills.sailing.sailing_sidepanel import open_sidepanel, set_sidepan
 from content.skills.sailing.sailing_defs import (
     BoatTypeDef, resolve_boat_type,
     # Interfaces / components (shared with gangplank)
-    IF_FADE_OVERLAY,
-    COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-    SLOT_SIDE0, SLOT_OVERLAY_ATMO,
+    SLOT_SIDE0,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
     VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -63,7 +61,7 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_HEAVY_RANGE, VP_SIDEPANEL_STD_RANGE,
     VP_SIDEPANEL_LIGHT_RANGE,
     # Clientscripts
-    CS2_FADE_OVERLAY, CS2_CC_DELETEALL, CS2_SCRIPT8776,
+    CS2_SCRIPT8776,
     CS2_SIDEBUTTON_SWITCH, CS2_PVP_COMBAT_RANGE,
     CS2_MUSIC_TAB_INIT, CS2_CAMERA_ZOOM,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
@@ -80,8 +78,8 @@ from api.sailing.boat_part_definitions import (
 )
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _if_settext,
-    _minimap_toggle, _play_music, supplemental_defence_varps,
+    _pkt, _set_varbit, _set_varp, work_fade,
+    _play_music, supplemental_defence_varps, travel_fade,
 )
 
 logger = logging.getLogger("rsprox.sailing.shipyard")
@@ -227,42 +225,37 @@ def _handle_shipwright_customise(session, info, server, npc=None):
 
 
 def _shipyard_boat_selected(session, dock, data_slot, server):
-    boat = get_sailing_state(session).boats.get(data_slot)
-    if (getattr(session, "worldentity_ride", None) is not None
-            or not owns_slot(session, data_slot)
-            or (boat is not None and not boat.location.docked_at(dock))):
+    def eligible():
+        boat = get_sailing_state(session).boats.get(data_slot)
+        return (not getattr(session, "_shipyard_active", False)
+                and getattr(session, "worldentity_ride", None) is None
+                and owns_slot(session, data_slot)
+                and (boat is None or boat.location.docked_at(dock)))
+
+    def visit(player):
+        with travel_fade(player, busy=True):
+            yield 1
+            if not eligible():
+                mes(player, "You can't choose that boat at the moment.")
+                return
+            player._shipyard_boat_type = boat_type_for_slot(player, data_slot, dock)
+            player._shipyard_boat_slot = data_slot
+            player._shipyard_dock = dock
+            player._shipyard_return_coords = player.cur_x, player.cur_z, player.cur_level
+            try:
+                _shipyard_teleport(player, server)
+                yield 1
+            finally:
+                if not getattr(player, "_shipyard_active", False):
+                    _forget_shipyard_visit(player)
+        _play_music(player, MIDI_SHIPYARD)
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
+
+    if eligible():
+        run_movement(session, 3, visit)
+    else:
         mes(session, "You can't choose that boat at the moment.")
-        return
 
-    logger.info(f"[{session.username}] SHIPYARD: boat {data_slot} "
-                f"selected")
-
-    session._shipyard_dock = dock
-    # TSPS 62775a1694d0 Shipyard.Sailing.js enterShipyard/beginVisit stores
-    # the player's standing tile for the lifetime of the visit.
-    session._shipyard_return_coords = (session.cur_x, session.cur_z, session.cur_level)
-    session._shipyard_boat_slot = data_slot
-    session._shipyard_boat_type = boat_type_for_slot(session, data_slot, dock)
-
-    # Fade to black — shared sailing UI helper (api layer)
-    from api.sailing.sailing_ui_helpers import _fade_to_black
-    _fade_to_black(session)
-
-    # Busy
-    _set_varbit(session, VB_BUSY, 1)
-    _flush_varps(session)
-
-    # Block input and schedule teleport
-    delay(session, 3)
-
-    def _do_teleport(s):
-        _shipyard_teleport(s, server)
-    queue_action(session, 1, _do_teleport)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 3: SHIPYARD TELEPORT — the main tick
-# ═══════════════════════════════════════════════════════════════════
 
 def _shipyard_teleport(session, server):
     """Main shipyard tick: set varbits, teleport, spawn WE, open UI."""
@@ -343,17 +336,9 @@ def _shipyard_teleport(session, server):
     if _ml is not None:
         _ml.load_area(SHIPYARD_PLAYER_X, SHIPYARD_PLAYER_Z, radius=80)
 
-    # ── C. Schedule arrival FIRST — must fire even if WE prep fails
     session._shipyard_active = True
-    queue_action(session, 1, _shipyard_arrive)
+    session.we_exit_cleanup = _leave_preview
 
-    # ── D1. Despawn moored boat + reset tracker ──
-    # The moored boat from a previous sailing session must be fully
-    # cleaned up: unregistered from the live-boat registry AND removed
-    # from the player's we_tracker. Without the tracker reset, the
-    # stale index stays in tracker.order; next tick's select_boats
-    # queues a pending_removal whose count-trim kills the shipyard
-    # entity along with the stale entry.
     from api.sailing.boarding import despawn_moored_boat
     despawn_moored_boat(session)
     from net.worldentity_info import reset_tracker
@@ -364,7 +349,11 @@ def _shipyard_teleport(session, server):
         _prepare_shipyard_entity(session, boat_type, server.sailing_content.facilities,
                                  world_entity_types=getattr(server, "world_entity_types", None))
     except Exception:
-        logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
+        _release_shipyard_region(session)
+        session.worldentity_ride = None
+        session._shipyard_we_index = None
+        session._shipyard_scene = None
+        logger.exception("Shipyard preview failed for %s", session.username)
 
     # ── E. Script8776 + sidepanel ────────────────────────────────
     combat_level = getattr(session, "combat_level", 3)
@@ -466,27 +455,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
     locations.extend(place_hotspot_locs(session, region, boat_type, boat_slot,
                                         facility_definitions, shipyard=True))
     return encode_zone_snapshot(region, locations, include_level_in_context=False)
-
-
-def _shipyard_arrive(session):
-    """Tick after teleport: minimap restore, busy clear, fade from
-    black, shipyard music."""
-    # Minimap + busy
-    _set_varbit(session, VB_MINIMAP_STATE, 0)
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
-
-    # Fade from black — shared sailing UI helper (api layer)
-    from api.sailing.sailing_ui_helpers import _fade_from_black
-    _fade_from_black(session)
-
-    # Shipyard music
-    _play_music(session, MIDI_SHIPYARD)
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
-
-    _minimap_toggle(session, 0)
-
-    logger.info(f"[{session.username}] SHIPYARD: arrived, fade cleared")
 
 
 @dataclass(frozen=True)
@@ -764,7 +732,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     from api.player_output.dialogs import mesbox
     from api.player_output.output import _synth_sound
     from api.player_output.ui_api import close_modals
-    from api.sailing.sailing_ui_helpers import _fade_from_black, _fade_to_black
     from api.skills.skill_xp import stat_advance
     from api.stats.stats import STAT_CONSTRUCTION
 
@@ -808,31 +775,26 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     if option.construction_xp:
         stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
     close_modals(session)
-    _fade_to_black(session)
-    if hull_preview is not None:
-        region = _replace_hull_preview(session, region, hull_preview)
 
-    def update_preview(rider):
-        if (getattr(rider, "_shipyard_region", None) is not region
-                or getattr(rider, "_shipyard_boat_type", None) is not fitted):
-            return
-        if part in ("sails", "sail_pattern"):
-            _refresh_mast_preview(rider, region, fitted, fitted_parts)
-        else:
-            if part != "hull":
-                _send_fitted_deck_changes(rider, region, boat_type, fitted)
-            _refresh_hull_keel_steering(rider, boat_slot, parts.fitted(rider.varps, boat_slot))
-        _synth_sound(rider, SYNTH_PART_SWAP)
-        _synth_sound(rider, SYNTH_PART_SWAP_AFTER, delay=SYNTH_PART_SWAP_AFTER_DELAY)
+    def swap(rider):
+        with travel_fade(rider):
+            preview = _replace_hull_preview(rider, region, hull_preview) if hull_preview else region
+            yield 1
+            if (rider._shipyard_region is not preview or rider._shipyard_boat_type is not fitted):
+                return
+            if part in ("sails", "sail_pattern"):
+                _refresh_mast_preview(rider, preview, fitted, fitted_parts)
+            else:
+                if part != "hull":
+                    _send_fitted_deck_changes(rider, preview, boat_type, fitted)
+                _refresh_hull_keel_steering(rider, boat_slot, parts.fitted(rider.varps, boat_slot))
+            _synth_sound(rider, SYNTH_PART_SWAP)
+            _synth_sound(rider, SYNTH_PART_SWAP_AFTER, delay=SYNTH_PART_SWAP_AFTER_DELAY)
+            yield 3
+        if rider._shipyard_region is preview and rider._shipyard_boat_type is fitted:
+            mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
 
-    def reveal(rider):
-        if getattr(rider, "_shipyard_region", None) is not region:
-            return
-        _fade_from_black(rider)
-        mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
-
-    queue_action(session, 1, update_preview)
-    queue_action(session, 4, reveal)
+    run_movement(session, 4, swap, protected=False)
 
 
 def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
@@ -1418,7 +1380,6 @@ def _repair(chat, server):
             mes(session, "Your repair quote has changed. Ask for a new quote.")
             return
 
-    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
     from engine.game.inv import INV_BANK
 
@@ -1441,58 +1402,31 @@ def _repair(chat, server):
         mes(session, "Payment taken from your bank.")
     _flush_varps(session)
 
-    # Message + fade to black
-    mes(session, "Some workers make repairs to your boat.")
-    _if_settext(session, *COMP_FADE_MESSAGE, "")
-    _open_sub(session, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
-              SUB_OVERLAY, "fade_overlay")
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 15)
-    if_set_hide(session, COMP_HPBAR_HP, True)
-    run_client_script(session, CS2_CC_DELETEALL,
-                      (COMP_HPBAR_CONTAINER[0] << 16)
-                      | COMP_HPBAR_CONTAINER[1])
+    message = "Some workers make repairs to your boat."
+    mes(session, message)
 
-    # Repair sounds
-    _synth_sound(session, SYNTH_REPAIR_1)
-    _synth_sound(session, SYNTH_REPAIR_2, delay=SYNTH_REPAIR_2_DELAY)
+    def repair(player):
+        with work_fade(player, 15):
+            _synth_sound(player, SYNTH_REPAIR_1)
+            _synth_sound(player, SYNTH_REPAIR_2, delay=SYNTH_REPAIR_2_DELAY)
+            yield 3
+        if _repair_selection_current(player, region, boat_type, boat_slot):
+            mes(player, message)
 
-    # Fade back + second message after 3 ticks
-    def _repair_reveal(s):
-        if not _repair_selection_current(s, region, boat_type, boat_slot):
-            return
-        from api.player_output.ui_api import mes as _mes, _open_sub as _os
-        _if_settext(s, *COMP_FADE_MESSAGE, "")
-        _os(s, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
-            SUB_OVERLAY, "fade_overlay")
-        run_client_script(s, CS2_FADE_OVERLAY, 0, 0, 0, 255, 15)
-        if_set_hide(s, COMP_HPBAR_HP, True)
-        run_client_script(s, CS2_CC_DELETEALL,
-                          (COMP_HPBAR_CONTAINER[0] << 16)
-                          | COMP_HPBAR_CONTAINER[1])
-        _mes(s, "Some workers make repairs to your boat.")
-
-    queue_action(session, 3, _repair_reveal)
-
-    logger.info(f"[{session.username}] SHIPYARD: boat repaired, "
-                f"HP→{max_hp}, cost {fee}gp")
+    run_movement(session, 3, repair, protected=False)
 
 
+def _queue_preview_update(session, update):
+    # Walking within the yard must not interrupt sidepanel updates.
+    region = session._shipyard_region
 
-# ═══════════════════════════════════════════════════════════════════
-# GANGPLANK — OPLOC1 on sailing_gangplank_shipyard (59719)
-#
-# Bidirectional (captures: board_boat_for_customising.txt tick 162,
-# leave_boat.txt ticks 590-592). The SAME loc boards and disembarks;
-# direction = the boarded_boat varbit.
-#
-# Board (dock -> deck): boarding varbits + teleport into the Phase-1
-#   instance + wide sidepanel events + sailing camera. NO new WE, no
-#   REBUILD, no entity section, no fade — the WE placed at shipyard
-#   entry already carries the built scene.
-# Disembark (deck -> dock): instant teleport back (no fade), varbit
-#   teardown next tick with the helm inactive anim in a one-shot
-#   entity context, sidepanel narrowed to preview mode, camera reset.
-# ═══════════════════════════════════════════════════════════════════
+    def apply(player):
+        if (region is not None and player._shipyard_region is region
+                and player._shipyard_active and getattr(player, "logged_in", True)):
+            update(player)
+
+    queue_action(session, 1, apply)
+
 
 def _handle_shipyard_gangplank(session, info, server):
     """OPLOC1 on the shipyard gangplank — board or disembark the
@@ -1500,12 +1434,12 @@ def _handle_shipyard_gangplank(session, info, server):
     if not getattr(session, "_shipyard_active", False):
         return
     if session.varps.get_varbit(VB_BOARDED_BOAT):
-        _shipyard_disembark_tick0(session, info)
+        _disembark_preview(session, info)
     else:
-        _shipyard_board_tick0(session, server)
+        _board_preview(session, server)
 
 
-def _shipyard_board_tick0(session, server):
+def _board_preview(session, server):
     """Board tick — capture tick 162: varbits, teleport, CS2, wide
     events, camera. Everything on ONE tick."""
     boat_type = getattr(session, "_shipyard_boat_type", None)
@@ -1556,20 +1490,20 @@ def _shipyard_board_tick0(session, server):
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_SAILING)
 
     # 5. Next tick: needs-update flags -> 0 (capture tick 163)
-    queue_action(session, 1, _shipyard_board_tick1)
+    _queue_preview_update(session, _clear_board_updates)
 
     logger.info(f"[{session.username}] SHIPYARD GANGPLANK: boarded "
                 f"-> instance ({ix},{iz},{dest_level})")
 
 
-def _shipyard_board_tick1(session):
+def _clear_board_updates(session):
     """Capture tick 163: ammo/stats needs-update flags clear."""
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 0)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
     _flush_varps(session)
 
 
-def _shipyard_disembark_tick0(session, info):
+def _disembark_preview(session, info):
     """Disembark tick — capture tick 590: instant teleport back to
     the dock (no fade), face the gangplank."""
     telejump(session, SHIPYARD_DISEMBARK_X, SHIPYARD_DISEMBARK_Z,
@@ -1577,12 +1511,12 @@ def _shipyard_disembark_tick0(session, info):
     # Face the clicked gangplank (capture: facing (2087,2723))
     session.player_info_state.set_face_square(
         info.get("x", 2087), info.get("z", 2723), 1, 1)
-    queue_action(session, 1, _shipyard_disembark_tick1)
+    _queue_preview_update(session, _restore_preview_panel)
     logger.info(f"[{session.username}] SHIPYARD GANGPLANK: disembark "
                 f"-> dock ({SHIPYARD_DISEMBARK_X},{SHIPYARD_DISEMBARK_Z})")
 
 
-def _shipyard_disembark_tick1(session):
+def _restore_preview_panel(session):
     """Capture tick 591: boarding varbits cleared, sequence -1, helm
     inactive anim in a one-shot entity context, sidepanel narrowed
     back to preview mode, camera reset, hint reset."""
@@ -1636,11 +1570,12 @@ def _shipyard_disembark_tick1(session):
     _hint_arrow_reset(session)
 
     # 6. Next tick: players_total -> 0 (capture tick 592)
-    queue_action(session, 1, _shipyard_disembark_tick2)
+    _queue_preview_update(session, _clear_preview_count)
 
 
-def _shipyard_disembark_tick2(session):
-    """Capture tick 592: players-on-board counter clears."""
+def _clear_preview_count(session):
+    if session.varps.get_varbit(VB_BOARDED_BOAT):
+        return
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
     _flush_varps(session)
 
@@ -1667,18 +1602,17 @@ def _handle_exit_portal(session, info, server):
     if modal_open(session, (IF_CUSTOMISATION,)):
         if_close_sub(session, MAINMODAL)
     _cancel_pending_facility_build(session)
-    _set_varbit(session, VB_BUSY, 1)
-    from api.sailing.sailing_ui_helpers import _fade_to_black
-    _fade_to_black(session)
-    _flush_varps(session)
 
-    delay(session, 3)
+    def leave(player):
+        with travel_fade(player, busy=True):
+            yield 1
+            if not getattr(player, "_shipyard_active", False):
+                return
+            _leave_shipyard(player, server)
+            yield 1
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    def _do_exit(s):
-        _exit_shipyard_tick1(s, server)
-    queue_action(session, 1, _do_exit)
-
-    logger.info(f"[{session.username}] SHIPYARD EXIT: fade started")
+    run_movement(session, 3, leave)
 
 
 def _clear_shipyard_projection(session):
@@ -1719,7 +1653,9 @@ def _clear_shipyard_projection(session):
         _set_varbit(session, VB_BOARDED_BOAT_TYPE, 0)
         _set_varbit(session, VB_BOARDED_BOAT_WORLD, 0)
         _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 0)
-        _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
+    _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
+    _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 0)
+
 
 def _release_shipyard_region(session):
     region = getattr(session, "_shipyard_region", None)
@@ -1731,6 +1667,8 @@ def _release_shipyard_region(session):
 
 
 def _forget_shipyard_visit(session):
+    if getattr(session, "we_exit_cleanup", None) is _leave_preview:
+        session.we_exit_cleanup = None
     session._shipyard_pending_build = None
     session._shipyard_active = False
     session._shipyard_dock = None
@@ -1751,10 +1689,7 @@ def normalize_shipyard_save(session):
         # A separate teleport may have already taken the player elsewhere.
         # Like TSPS inShipyard, identify the root map square or preview deck;
         # never replace a later, unrelated saved position with the visit origin.
-        region = getattr(session, "_shipyard_region", None)
-        x, z = session.cur_x, session.cur_z
-        in_yard = (x >> 6, z >> 6) == (SHIPYARD_PLAYER_X >> 6, SHIPYARD_PLAYER_Z >> 6)
-        if not in_yard and not (region is not None and region.contains(x, z)):
+        if not _in_shipyard(session, session.cur_x, session.cur_z):
             return
         _clear_shipyard_projection(session)
         session.cur_x, session.cur_z, session.cur_level = origin
@@ -1797,26 +1732,14 @@ def _shipyard_exit_tile(server, origin):
     return origin
 
 
-def _exit_shipyard_tick1(session, server):
+def _leave_shipyard(session, server):
     """Tick 1: clear all shipyard state, teleport to entry point, restore
     combat tab. Wire shape per capture tick 662."""
     origin = getattr(session, "_shipyard_return_coords", None)
     if not getattr(session, "_shipyard_active", False) or origin is None:
         return
 
-    _clear_shipyard_projection(session)
-    _flush_varps(session)
-
-    # Delete the preview entity before releasing its instance.
-    we_idx = getattr(session, "_shipyard_we_index", None)
-    if we_idx is not None:
-        from net.worldentity_codecs import remove_shipyard_boat
-        we_del = remove_shipyard_boat()
-        session.player_info_state._we_pending = (
-            we_del, None, None, None, [])
-    _release_shipyard_region(session)
-    session.worldentity_ride = None
-
+    _close_preview(session)
     destination = _shipyard_exit_tile(server, origin)
     telejump(session, *destination)
 
@@ -1830,36 +1753,36 @@ def _exit_shipyard_tick1(session, server):
                       session.username or "", 1, "", 1)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
 
-    # ── G. Clean up session attrs ──
-    _forget_shipyard_visit(session)
 
-    # ── H. Schedule arrival tick ──
-    queue_action(session, 1, _exit_shipyard_tick2)
-
-    logger.info(f"[{session.username}] SHIPYARD EXIT: teleported to {destination}")
+def _in_shipyard(session, x, z):
+    region = getattr(session, "_shipyard_region", None)
+    return ((x >> 6, z >> 6) == (SHIPYARD_PLAYER_X >> 6, SHIPYARD_PLAYER_Z >> 6)
+            or (region is not None and region.contains(x, z)))
 
 
-def _exit_shipyard_tick2(session):
-    """Tick 2: fade back, minimap restore, busy clear, music.
-    Wire shape per capture tick 663."""
-    _set_varbit(session, VB_MINIMAP_STATE, 0)
-    _set_varbit(session, VB_BUSY, 0)
+def _leave_preview(session, x, z):
+    if not _in_shipyard(session, x, z):
+        _close_preview(session)
+        if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+
+
+def _close_preview(session):
+    _cancel_pending_facility_build(session)
+    _clear_shipyard_projection(session)
     _flush_varps(session)
 
-    from api.sailing.sailing_ui_helpers import _fade_from_black
-    _fade_from_black(session)
+    # Delete the preview entity before releasing its instance.
+    we_idx = getattr(session, "_shipyard_we_index", None)
+    if we_idx is not None:
+        from net.worldentity_codecs import remove_shipyard_boat
+        we_del = remove_shipyard_boat()
+        session.player_info_state._we_pending = (
+            we_del, None, None, None, [])
+    _release_shipyard_region(session)
+    session.worldentity_ride = None
 
-    # Area music (capture: midi 35 = sea_shanty2, Port Sarim)
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
+    _forget_shipyard_visit(session)
 
-    _minimap_toggle(session, 0)
-
-    logger.info(f"[{session.username}] SHIPYARD EXIT: complete")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PLUGIN — auto-discovered by load_plugins
-# ═══════════════════════════════════════════════════════════════════
 
 class SailingShipyardScript(PluginScript):
     """Shipwright OPNPC4 → boat selection → shipyard teleport."""

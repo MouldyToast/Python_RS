@@ -1,22 +1,19 @@
 from content.skills.sailing.sailing_sidepanel import open_sidepanel, register_sailing_panel
-from net import interface_output
-from net import script_codecs as script_packets
 import logging
 
-from net.protocol import encode_if_open_sub
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc_generic, on_player_login, on_player_logout,
 )
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
-    mes, run_client_script, if_open_overlay, SUB_OVERLAY,
+    mes, run_client_script, if_open_overlay,
 )
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
-from engine.game.movement import telejump
+from engine.game.movement import run_movement, telejump
 from api.sailing.boat_lifecycle import open_boat_selection
-from api.sailing.boat_manager import dispose_boat, get_live_boat
+from api.sailing.boat_manager import dispose_boat, get_live_boat, local_position
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
@@ -29,6 +26,11 @@ from api.sailing.sailing_state import (
     BOAT_SLOT_COUNT, BoatLocation, SailingState, boat_type_for_slot, current_boat_hp, get_sailing_state, owns_slot,
     previous_boat_slot, saved_boat_name, set_saved_boat_name, sync_boarded_boat_name, sync_boat_hp,
     boat_slot_varbit, _SLOT_OWNED, _SLOT_BOTTLE_PREV_PORT,
+)
+from api.sailing.sailing_ui_helpers import (
+    login_fade, _fade_from_black, travel_fade,
+    _pkt, _set_varbit, _set_varp, _flush_varps,
+    _play_music, supplemental_defence_varps,
 )
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
@@ -44,9 +46,7 @@ from content.skills.sailing.sailing_defs import (
     # Struct lookups
     resolve_boat_type,
     # Interfaces / components
-    IF_FADE_OVERLAY,
-    COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-    SLOT_SIDE0, SLOT_OVERLAY_ATMO,
+    SLOT_SIDE0,
     # Varbits
     VB_BOARDED_BOAT, VB_BOARDED_BOAT_WORLD,
     VB_PLAYER_IS_ON_PLAYER_BOAT, VB_PRELOADED_ANIMS,
@@ -73,7 +73,6 @@ from content.skills.sailing.sailing_defs import (
     # Sounds / music
     MIDI_SAILING,
     # Clientscripts
-    CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
     CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
     CS2_PRELOAD_ANIM, CS2_MUSIC_TAB_INIT,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
@@ -101,11 +100,6 @@ def _synth_sound(session, synth_id):
 
 def _hint_arrow_reset(session):
     _pkt(session, *player_packets.reset_hint_arrow(), "HINT_ARROW(reset)")
-from api.sailing.sailing_ui_helpers import (
-    _fade_to_black, _fade_from_black,
-    _pkt, _set_varbit, _set_varp, _flush_varps,
-    _play_music, supplemental_defence_varps,
-)
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
@@ -114,7 +108,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
-    here: _board_tick1 flushes explicitly; the login restore rides the
+    here: _board_owner flushes explicitly; the login restore rides the
     player_login post-handler flush.
 
     data_slot: 1–5, the per-player boat storage slot. Controls which
@@ -174,7 +168,6 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
     _set_varbit(session, VB_PRELOADED_ANIMS, 1)
     _set_varp(session, VP_MUSIC_CURRENT_TRACK, MUSIC_DBROW_SAILING)
-    _set_varbit(session, VB_BUSY, 1)
     if guest_count is not None:
         return
     # Boat ownership/spawn family — slot-aware
@@ -240,26 +233,28 @@ def _board_boat_of(session, dock, server, name):
     if owner is None or owner is session or not is_visible_to(owner, session):
         mes(session, "That player is offline, or has privacy mode enabled.")
         return
-    reason, _ = guest_refusal(session, owner, dock, server.sailing_content.boats)
+    reason, selected = guest_refusal(session, owner, dock, server.sailing_content.boats)
     if reason:
         mesbox(session, _GUEST_REFUSALS[reason], None)
         return
 
     def board(guest):
-        reason, record = guest_refusal(guest, owner, dock, server.sailing_content.boats)
-        if not getattr(owner, "logged_in", False):
-            reason = "not-aboard"
-        if not _near_dock(guest, dock):
-            reason = "not-here"
-        if reason:
-            _fade_from_black(guest)
-            mesbox(guest, _GUEST_REFUSALS[reason], None)
-            return
-        _enter_guest_deck(guest, owner, record, dock, server)
+        with travel_fade(guest):
+            yield 1
+            reason, record = guest_refusal(guest, owner, dock, server.sailing_content.boats)
+            if not owner.logged_in or not is_visible_to(owner, guest):
+                reason = "not-aboard"
+            elif not _near_dock(guest, dock) or (record is not None and record is not selected):
+                reason = "not-here"
+            if reason:
+                mesbox(guest, _GUEST_REFUSALS[reason], None)
+                return
+            _enter_guest_deck(guest, owner, record, dock)
+            yield 1
+            if getattr(guest, "sailing_guest_boat", None) is record:
+                _show_guest_deck(guest, owner, record, dock, server)
 
-    _fade_to_black(session)
-    delay(session, 3)
-    queue_action(session, 1, board)
+    run_movement(session, 3, board, position_of=local_position)
 
 
 def _sync_guest_count(record):
@@ -270,7 +265,7 @@ def _sync_guest_count(record):
             _flush_varps(rider)
 
 
-def _enter_guest_deck(session, owner, record, dock, server):
+def _enter_guest_deck(session, owner, record, dock):
     boat_type = owner.sailing_boat_type
     attach_deck(session, record, guest=True)
     session.sailing_dock = dock
@@ -281,29 +276,25 @@ def _enter_guest_deck(session, owner, record, dock, server):
     telejump(session, x, z, level)
     _synth_sound(session, boat_type.synth_board)
 
-    def reveal(guest):
-        if getattr(guest, "sailing_guest_boat", None) is not record:
-            return
-        slot = getattr(owner, "sailing_data_slot", 1)
-        parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-        fitted_parts = parts.fitted(owner.varps, slot)
-        part_stats = fitted_parts.stats()
-        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
-                            data_slot=slot, source_varps=owner.varps,
-                            boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
-                            name_word_limits=server.sailing_content.appearance.name_word_limits,
-                            facility_definitions=server.sailing_content.facilities,
-                            fitted_parts=fitted_parts, guest_count=1 + len(record.guests))
-        sync_cosmetic_sidepanel(guest.varps, fitted_parts)
-        _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
-        _set_boat_speed_stats(guest, part_stats)
-        _set_varbit(guest, VB_BUSY, 0)
-        _flush_varps(guest)
-        open_sidepanel(guest, owner)
-        _sync_guest_count(record)
-        _fade_from_black(guest)
 
-    queue_action(session, 1, reveal)
+def _show_guest_deck(guest, owner, record, dock, server):
+    boat_type = owner.sailing_boat_type
+    slot = getattr(owner, "sailing_data_slot", 1)
+    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    fitted_parts = parts.fitted(owner.varps, slot)
+    part_stats = fitted_parts.stats()
+    _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
+                        data_slot=slot, source_varps=owner.varps,
+                        boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
+                        name_word_limits=server.sailing_content.appearance.name_word_limits,
+                        facility_definitions=server.sailing_content.facilities,
+                        fitted_parts=fitted_parts, guest_count=1 + len(record.guests))
+    sync_cosmetic_sidepanel(guest.varps, fitted_parts)
+    _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, part_stats.armour)
+    _set_boat_speed_stats(guest, part_stats)
+    _flush_varps(guest)
+    open_sidepanel(guest, owner)
+    _sync_guest_count(record)
 
 
 def _leave_guest(session):
@@ -341,24 +332,23 @@ def _disembark_guest(session, record, dock, server):
         return
 
     def leave(guest):
-        if getattr(guest, "sailing_guest_boat", None) is not record:
-            return
-        if message := refusal(guest):
-            _set_varbit(guest, VB_MINIMAP_STATE, 0)
-            _flush_varps(guest)
-            mes(guest, message)
-        else:
-            _leave_guest(guest)
-            telejump(guest, *dock.return_coords)
-            _synth_sound(guest, 10754)
-            mes(guest, f"You disembark at {dock.name}.")
-        queue_action(guest, 1, _fade_from_black)
+        with travel_fade(guest):
+            yield 1
+            if getattr(guest, "sailing_guest_boat", None) is not record:
+                return
+            if message := refusal(guest):
+                mes(guest, message)
+            else:
+                _leave_guest(guest)
+                telejump(guest, *dock.return_coords)
+                _synth_sound(guest, 10754)
+                mes(guest, f"You disembark at {dock.name}.")
+            yield 1
 
-    _fade_to_black(session)
-    queue_action(session, 1, leave)
+    run_movement(session, 2, leave, protected=False, position_of=local_position)
 
 
-def _board_tick0(session, info, server):
+def _select_boat(session, info, server):
     dock = _clicked_dock(info)
     if dock is None:
         return
@@ -396,6 +386,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     interface callback."""
     from api.player_output.dialogs import mesbox
 
+    first_boat = data_slot == 1 and not owns_slot(session, data_slot)
+
     def refusal(s):
         if getattr(s, "worldentity_ride", None) is not None:
             return "You're already on a boat."
@@ -409,7 +401,7 @@ def _resolve_and_start_board(session, dock, data_slot, server):
             if location.dock != dock.name:
                 return f"You cannot board your boat as it is currently docked at {location.dock}."
         if not owns_slot(s, data_slot):
-            if data_slot != 1 or any(owns_slot(s, slot) for slot in range(1, 6)):
+            if not first_boat or any(owns_slot(s, slot) for slot in range(1, 6)):
                 return "You can't choose that boat at the moment."
         return None
 
@@ -418,31 +410,33 @@ def _resolve_and_start_board(session, dock, data_slot, server):
         mesbox(session, message, None)
         return
 
-    def board(s):
-        message = refusal(s)
-        if message:
-            _set_varbit(s, VB_MINIMAP_STATE, 0)
-            _flush_varps(s)
-            _fade_from_black(s)
-            mesbox(s, message, None)
-            return
-        s.sailing_dock = dock
-        s.sailing_boat_type = boat_type_for_slot(s, data_slot, dock)
-        s.sailing_data_slot = data_slot
-        if getattr(s, "sailing_moored_slot", None) != data_slot:
-            despawn_moored_boat(s)
-        _board_tick1(s, server)
+    def board(player):
+        with travel_fade(player) as claim_busy:
+            yield 1
+            if message := refusal(player):
+                mesbox(player, message, None)
+                return
+            player.sailing_dock = dock
+            player.sailing_boat_type = boat_type_for_slot(player, data_slot, dock)
+            player.sailing_data_slot = data_slot
+            if getattr(player, "sailing_moored_slot", None) != data_slot:
+                despawn_moored_boat(player)
+            claim_busy()
+            stats = _board_owner(player, server)
+            if stats is None:
+                return
+            yield 1
+            _board_stats_block(player, stats)
+        _play_music(player, MIDI_SAILING)
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    _fade_to_black(session)
-    delay(session, 3)
-    queue_action(session, 1, board)
+    run_movement(session, 3, board, position_of=local_position)
 
 
-def _board_tick1(session, server):
+def _board_owner(session, server):
     """Tick 1: the main boarding tick. Teleport, spawn, locs, UI."""
     boat_type = session.sailing_boat_type
     dock = session.sailing_dock
-    dest_x, dest_z, dest_level = boat_type.board_dest
 
     data_slot = getattr(session, "sailing_data_slot", 1)
     parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
@@ -474,7 +468,6 @@ def _board_tick1(session, server):
             if str(error) != "Instance working area exhausted":
                 raise
             from api.player_output.dialogs import mesbox
-            _fade_from_black(session)
             mesbox(session, "There's no room at sea right now.", None)
             return
         session.sailing_region = region
@@ -504,48 +497,24 @@ def _board_tick1(session, server):
     _flush_varps(session)
     _remember_dock(session, dock)
     session.sailing_return_coords = dock.return_coords
-    helm_x, helm_z = _instance_coord(boat_type, region, dest_x, dest_z)
-    telejump(session, helm_x, helm_z, dest_level)
-    # Teleport-off guard — registered AFTER the jump in (the callback
-    # no-ops for in-instance destinations, but the ordering keeps even
-    # the theoretical case out of the entry write path).
+    _arrive_on_deck(session, boat_type, region)
+    return part_stats
+
+
+def _arrive_on_deck(session, boat_type, region):
+    # Login uses the same boarding tile even when the saved hull is at sea.
+    x, z, level = boat_type.board_dest
+    x, z = _instance_coord(boat_type, region, x, z)
+    telejump(session, x, z, level)
     session.we_exit_cleanup = _forced_disembark
-
-    # 4. Deck locs are placed on tick 2 — AFTER the rebuild.
-    #    Placing them here would fail: zone headers overflow (build center
-    #    still at dock) and the rebuild wipes all zone modifications.
-
-    # 5. Boat HP NPC — client-only add riding the embark tick's entity
-    #    NPC_INFO_LARGE slot (prepared in _prepare_worldentity_embark).
-
-    # 6. Board sound
     _synth_sound(session, boat_type.synth_board)
-
-    # 7-8. Initialise and mount the sailing sidepanel.
     open_sidepanel(session)
-
-    # 9. PvP icons + combat text
-    combat_level = getattr(session, "combat_level", 3)
-    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-
-    # 10. Music
+    run_client_script(session, CS2_PVP_COMBAT_RANGE, getattr(session, "combat_level", 3))
     _play_music(session, MIDI_SAILING)
     run_client_script(session, CS2_MUSIC_TAB_INIT)
-
-    # 11. Camera zoom for sailing
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_SAILING)
-
-    # 12. Preload sea creature animations
     for seq_id in boat_type.preload_anims:
         run_client_script(session, CS2_PRELOAD_ANIM, seq_id)
-
-    # Schedule post-board for next tick
-    queue_action(session, 1, lambda s: _board_tick2(s, part_stats))
-
-    logger.info(f"[{session.username}] BOARD: instance base=("
-                f"{region.base_x},{region.base_z}), teleported to "
-                f"({helm_x},{helm_z},{dest_level}), "
-                f"sidepanel opened, deck locs deferred to tick 2")
 
 
 def _set_boat_speed_stats(session, part_stats):
@@ -556,16 +525,8 @@ def _set_boat_speed_stats(session, part_stats):
 
 
 def _board_stats_block(session, part_stats):
-    """Boat stat varps + busy-close + sail-down anims — the
-    tick-after-entry work shared by _board_tick2 and the login-aboard
-    restore's tick+1 (capture: boarding tick 19 == login-aboard
-    Tick 1; busy 1→0 on the tick after entry). No fade, no minimap —
-    those belong to the boarding path."""
-    # Clear update flags
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 0)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
-    # busy bracket closes
-    _set_varbit(session, VB_BUSY, 0)
 
     # Boat defence stats
     stats = session.sailing_boat_type.stats
@@ -587,30 +548,14 @@ def _board_stats_block(session, part_stats):
         _play_sail_anims(session, region, session.sailing_boat_type)
 
 
-def _board_tick2(session, part_stats):
-    """Tick 2: post-board cleanup. Restore minimap, set boat stats,
-    play sail-down anims, fade back from black."""
-    # 1. Restore minimap
+def _reveal_login_boat(session, part_stats):
+    _set_varbit(session, VB_BUSY, 0)
     _set_varbit(session, VB_MINIMAP_STATE, 0)
-
-    # 2. Stats + busy-close + sail anims (shared with login restore;
-    #    minimap varbit rides the same flush)
     _board_stats_block(session, part_stats)
-
-    # 3. Fade back from black
     _fade_from_black(session)
-
-    # 4. Music (sent again after fade)
     _play_music(session, MIDI_SAILING)
     run_client_script(session, CS2_MUSIC_TAB_INIT)
 
-    logger.info(f"[{session.username}] BOARD: post-board complete, "
-                f"fade reversed")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# DISEMBARK — reverse the boarding
-# ═══════════════════════════════════════════════════════════════════
 
 def _disembark(session, info, server):
     """Disembark tick 0: start fade, schedule the actual disembark."""
@@ -645,27 +590,20 @@ def _disembark(session, info, server):
         mesbox(session, message, None)
         return
 
-    # busy opens the transition bracket (capture tick 32: 0→1 on the
-    # fade tick; cleared with the fade-back on tick+2). Rides the
-    # fade's own varp flush.
-    _set_varbit(session, VB_BUSY, 1)
-    _fade_to_black(session)
-    delay(session, 3)
+    def leave(player):
+        with travel_fade(player, busy=True):
+            yield 1
+            if message := refusal(player):
+                mesbox(player, message, None)
+                return
+            player.sailing_dock = clicked_dock
+            _remember_dock(player, clicked_dock)
+            _leave_owner_deck(player)
+            yield 1
+            _set_varbit(player, VB_SIDEPANEL_STATS_UPDATE, 1)
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    def _do_disembark(s):
-        if message := refusal(s):
-            _set_varbit(s, VB_BUSY, 0)
-            _set_varbit(s, VB_MINIMAP_STATE, 0)
-            _flush_varps(s)
-            _fade_from_black(s)
-            mesbox(s, message, None)
-            return
-        s.sailing_dock = clicked_dock
-        _remember_dock(s, clicked_dock)
-        _disembark_tick1(s)
-    queue_action(session, 1, _do_disembark)
-
-    logger.info(f"[{session.username}] DISEMBARK: fade started")
+    run_movement(session, 3, leave, position_of=local_position)
 
 
 def _clear_boat_state(session):
@@ -758,7 +696,7 @@ def _restore_shore_ui(session):
     _flush_varps(session)
 
 
-def _disembark_tick1(session):
+def _leave_owner_deck(session):
     """Disembark tick 1: helm anim, clear state, teleport back,
     restore UI. Wire shape per disembark.txt tick 33."""
     boat_type = getattr(session, "sailing_boat_type", None)
@@ -799,35 +737,6 @@ def _disembark_tick1(session):
     # 5. Combat tab / camera / hint / UI cleanup
     _restore_shore_ui(session)
 
-    # Schedule post-disembark for next tick
-    queue_action(session, 1, _disembark_tick2)
-
-    logger.info(f"[{session.username}] DISEMBARK: teleported to dock, "
-                f"combat tab restored")
-
-
-def _disembark_tick2(session):
-    """Disembark tick 2: fade back, minimap, busy-close.
-    Capture tick 34: busy 1→0, boat_stats_needs_update 0→1
-    (re-fires for the next board). Dock area music is the music
-    plugin's job — it fires when the player lands at the return
-    tile (no dock-specific hardcoding here)."""
-    _set_varbit(session, VB_MINIMAP_STATE, 0)
-    _set_varbit(session, VB_BUSY, 0)
-    _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
-    _flush_varps(session)
-
-    _fade_from_black(session)
-
-    # Music plugin handles area music at the return tile.
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
-
-    logger.info(f"[{session.username}] DISEMBARK: complete")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PERSISTENCE + LOGIN-ABOARD RESTORE + EXIT GUARD (S2)
-# ═══════════════════════════════════════════════════════════════════
 
 class SailingPersistence(PersistenceSegment):
     """Save owned boat locations and capture the live hull pose on logout."""
@@ -902,7 +811,6 @@ def _saved_sea_boat(session):
 
 def _recover_login_boat(session, dock):
     """Return to the known shore anchor instead of restoring an invalid ride."""
-    session._login_fade_active = False
     session._login_recovery_dock = None
     telejump(session, *dock.return_coords)
     _clear_boat_state(session)
@@ -930,36 +838,21 @@ def _validated_login_boat(session):
 LOGIN_EMBARK_DELAY_TICKS = 3   # client is loaded and rendering by then
 
 
-def _login_embark_tick0(session, server):
-    """Deferred-embark tick 0 — mirror of _board_tick0 minus the
-    gangplank click: fade + input delay, then the board tick.
-
-    When _login_fade_active is set (the login buffer already emitted
-    an instant-black overlay), skip _fade_to_black and delay — the
-    screen is already black and the delay was set in _login_restore.
-    Re-running _fade_to_black (from_alpha=0 gradual) over the existing
-    instant-black overlay would flash the dock."""
-    if _validated_login_boat(session) is None:
+def _login_restore(session, send, server):
+    if _saved_sea_boat(session) is None:
         return
+    login_fade(session, send)
+    delay(session, LOGIN_EMBARK_DELAY_TICKS + 4)
 
-    login_fade = getattr(session, "_login_fade_active", False)
-    if login_fade:
-        # Login buffer already has the black overlay + delay.
-        session._login_fade_active = False
-    else:
-        # Normal path (not reached from login-aboard; kept for safety).
-        _fade_to_black(session)
-        delay(session, 3)
+    def ready(player):
+        # Saved ownership varps are loaded after the initial packet sequence.
+        if _validated_login_boat(player) is not None:
+            queue_action(player, 1, lambda rider: _restore_deck(rider, server))
 
-    def _do_board(s):
-        _login_embark_tick1(s, server)
-    queue_action(session, 1, _do_board)
-    logger.info(f"[{session.username}] LOGIN-ABOARD v3: "
-                f"{'overlay active, fade skipped' if login_fade else 'fade started'}")
+    queue_action(session, LOGIN_EMBARK_DELAY_TICKS, ready)
 
 
-def _login_embark_tick1(session, server):
-    """Restore the saved hull pose using the normal boarding deck tile."""
+def _restore_deck(session, server):
     saved = _validated_login_boat(session)
     if saved is None:
         return
@@ -970,7 +863,6 @@ def _login_embark_tick1(session, server):
     part_stats = fitted_parts.stats()
     boat_type = parts.spec_for(boat_type, fitted_parts)
     dock = DOCK_BY_NAME[saved.location.dock]
-    dest_x, dest_z, dest_level = boat_type.board_dest
     pose_fx, pose_fz, pose_ang = saved.location.pose
 
     try:
@@ -989,6 +881,7 @@ def _login_embark_tick1(session, server):
     session.sailing_data_slot = saved.slot
 
     world = getattr(server, "world_id", 387)
+    _set_varbit(session, VB_BUSY, 1)
     _set_aboard_varbits(session, world, boat_type, dock,
                         pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot,
                         boat_definition=server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]],
@@ -1011,100 +904,8 @@ def _login_embark_tick1(session, server):
     _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_content.facilities,
                                 acceleration=part_stats.acceleration, base_speed=part_stats.base_speed, pose=(pose_fx, pose_fz, pose_ang),
                                 world_entity_types=server.world_entity_types)
-    # Real game always restores to board_dest, not the saved deck
-    # position — same tile as a fresh gangplank board.
-    bx, bz = _instance_coord(boat_type, region, dest_x, dest_z)
-    telejump(session, bx, bz, dest_level)
-    session.we_exit_cleanup = _forced_disembark
-
-    _synth_sound(session, boat_type.synth_board)
-    open_sidepanel(session)
-    combat_level = getattr(session, "combat_level", 3)
-    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    _play_music(session, MIDI_SAILING)
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
-    run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_SAILING)
-    for seq_id in boat_type.preload_anims:
-        run_client_script(session, CS2_PRELOAD_ANIM, seq_id)
-
-    queue_action(session, 1, lambda s: _board_tick2(s, part_stats))
-    logger.info(f"[{session.username}] LOGIN-ABOARD v3: boarded at "
-                f"({bx},{bz},{dest_level}), instance base=("
-                f"{region.base_x},{region.base_z})")
-
-
-def _login_restore(session, send, server):
-    """Login-aboard v3 + fade masking.
-
-    The v3 deferred-embark flow (normal dock login, then the proven
-    board sequence via queue_action after LOGIN_EMBARK_DELAY_TICKS) is
-    unchanged.  The addition: an instant-black fade overlay emitted via
-    the `send` callback into the login buffer, so the first rendered
-    frame is fully black — the player never sees the dock.
-
-    _fade_to_black cannot be called directly here (it flushes
-    immediately, desyncing ISAAC inside the login sequence), so this
-    mirrors its payloads via the login buffer's `send` sink.
-
-    VB_MINIMAP_STATE is set on session.varps and rides the post-handler
-    varp flush (player_login_process).  delay() locks input for the full
-    sequence.  _login_embark_tick0 skips its own _fade_to_black (the
-    screen is already black).  _board_tick2's _fade_from_black reveals."""
-    if _saved_sea_boat(session) is None:
-        return
-
-    # ── Fade masking: instant-black overlay via the login buffer ──
-    # Mirror _fade_to_black's payloads through `send` (ISAAC-safe).
-    # Key difference: from_alpha=255 (instant full black, no gradual
-    # fade) so the very first rendered frame is opaque.
-    from api.player_output.ui_api import translate_target
-
-    # 1. IF_SETTEXT — clear the fade overlay message label
-    send(*interface_output.set_text(*COMP_FADE_MESSAGE, ""),
-         "IF_SETTEXT(fade_msg)")
-
-    # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
-    atmo_if, atmo_child = translate_target(session, *SLOT_OVERLAY_ATMO)
-    send(*encode_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child, SUB_OVERLAY),
-         f"IF_OPENSUB(fade_overlay -> {atmo_if}:{atmo_child})")
-
-    # 3. RUNCLIENTSCRIPT — fade_overlay with from_alpha=255 (instant
-    #    black; the normal boarding fade uses 0->255 over 15 ticks)
-    send(*script_packets.run_client_script(CS2_FADE_OVERLAY, 255, 255, 0, 0, 0),
-         "CS2_948_FADE_OVERLAY(instant_black)")
-
-    # 4. IF_SETHIDE — hide the HP bar
-    send(*interface_output.set_hide(*COMP_HPBAR_HP, True),
-         "IF_SETHIDE(hpbar)")
-
-    # 5. RUNCLIENTSCRIPT — clear hpbar container children
-    send(*script_packets.run_client_script(CS2_CC_DELETEALL,
-                                (COMP_HPBAR_CONTAINER[0] << 16)
-                                | COMP_HPBAR_CONTAINER[1]),
-         "CS2_2249_CC_DELETEALL(hpbar)")
-
-    # 6. MINIMAP_TOGGLE — disable minimap (matches _fade_to_black)
-    send(*player_packets.minimap(2), "MINIMAP(2)")
-
-    # 7. VB_MINIMAP_STATE — rides the post-handler varp flush
-    _set_varbit(session, VB_MINIMAP_STATE, 2)
-
-    # ── Input lock for the full deferred-embark + reveal window ──
-    delay(session, LOGIN_EMBARK_DELAY_TICKS + 4)
-
-    # ── Flag: _login_embark_tick0 skips its own _fade_to_black ──
-    session._login_fade_active = True
-
-    # ── Deferred embark (unchanged v3 schedule) ──
-    _srv = server
-
-    def _kickoff(s):
-        _login_embark_tick0(s, _srv)
-
-    queue_action(session, LOGIN_EMBARK_DELAY_TICKS, _kickoff)
-    logger.info(f"[{session.username}] LOGIN-ABOARD v3+fade: instant "
-                f"black overlay in login buffer; embark queued in "
-                f"{LOGIN_EMBARK_DELAY_TICKS} ticks")
+    _arrive_on_deck(session, boat_type, region)
+    queue_action(session, 1, lambda s: _reveal_login_boat(s, part_stats))
 
 
 def _forced_disembark(session, dest_x, dest_z):
@@ -1169,7 +970,7 @@ class SailingGangplankScript(PluginScript):
 
         on_op_loc_generic(bus, 1, "Board",
             lambda session, dispatcher, info, **_:
-                _board_tick0(session, info, self.server))
+                _select_boat(session, info, self.server))
         def board_friend(session, dispatcher, info, **_):
             if dock := _clicked_dock(info):
                 _ask_whose_boat(session, dock, self.server)

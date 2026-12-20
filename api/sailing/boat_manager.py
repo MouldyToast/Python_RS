@@ -134,6 +134,14 @@ class RideContext:
         return record is not None and record.allocation is self.allocation
 
 
+def local_position(session):
+    from engine.game.movement import action_position
+    x, z, level, ride = action_position(session)
+    if ride is not None:
+        ride = RideContext.capture(session) or ride
+    return x, z, level, ride
+
+
 def can_see_boat(session, record):
     owner = getattr(record, "visibility_owner", None)
     return owner is None or owner is session

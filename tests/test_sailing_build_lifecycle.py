@@ -17,6 +17,7 @@ from api.instances.instance_region import InstanceRegion
 from api.player.player import Player
 from api.player_output import dialogs, ui_api
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.game.movement import clear_route, telejump
 from engine.game.player_queue import delay, process_queues, queue_action
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -249,6 +250,96 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.assertEqual(self.session.varps.get_varbit(yard.VB_BUSY), 0)
         self.assertIsNone(self.session.main_modal_data)
 
+    def test_preview_panel_updates_follow_visit_across_walk_but_stop_on_exit(self):
+        s = self.session
+        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 16)
+        s._shipyard_boat_type = self.parts[2].spec_for(SLOOP_TYPE, self.parts[2].fitted(s.varps, 2))
+        s.we_exit_cleanup = yard._leave_preview
+        s.worldentity_ride = (100, 200, 300, 0)
+        self.queue.side_effect = queue_action
+        with (patch.object(yard, "get_region_manager"),
+              patch("content.skills.sailing.sailing_gangplank._hint_arrow_reset")):
+            self.bus.publish("loc_op1", yard.LOC_GANGPLANK_SHIPYARD_BOARD, session=s)
+            self.assertEqual(s.varps.get_varbit(yard.VB_BOARDED_BOAT), 1)
+            process_queues(s)
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_STATS_UPDATE), 0)
+            self.bus.publish("loc_op1", yard.LOC_GANGPLANK_SHIPYARD_DISEMBARK, session=s)
+            clear_route(s)
+            s.cur_x += 1
+            process_queues(s)
+            self.assertEqual(s.varps.get_varbit(yard.VB_BOARDED_BOAT), 0)
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_PLAYERS_TOTAL), 1)
+            process_queues(s)
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_PLAYERS_TOTAL), 0)
+
+            self.bus.publish("loc_op1", yard.LOC_GANGPLANK_SHIPYARD_BOARD, session=s)
+            self.bus.publish("loc_op1", yard.LOC_GANGPLANK_SHIPYARD_DISEMBARK, session=s)
+            telejump(s, 3200, 3200)
+            self.zones.reset_mock()
+            with self.assertNoLogs("rsprox.player_queue", level="ERROR"):
+                process_queues(s)
+                process_queues(s)
+            self.zones.assert_not_called()
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_STATS_UPDATE), 1)
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_PLAYERS_TOTAL), 0)
+            self.assertEqual(s.varps.get_varbit(yard.VB_SIDEPANEL_AMMO_UPDATE), 0)
+
+    def test_telejump_out_of_preview_revokes_pending_build_before_save(self):
+        s = self.session
+        s._shipyard_return_coords = (3000, 3100, 0)
+        s.we_exit_cleanup = yard._leave_preview
+        s.worldentity_ride = (100, 200, 300, 0)
+        region = s._shipyard_region
+        _, cannon = self.select(8427)
+        self.fill(cannon)
+        self.build(8427)
+        commit = self.queue.call_args.args[2]
+        with patch.object(yard, "get_region_manager") as manager:
+            telejump(s, 3200, 3200, 0)
+            commit(s)
+            yard.normalize_shipyard_save(s)
+            manager.return_value.free.assert_called_once_with(region)
+        self.assertEqual((s.cur_x, s.cur_z), (3200, 3200))
+        self.assertIsNone(s._shipyard_return_coords)
+        self.assertIsNone(s.worldentity_ride)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+        self.assertEqual(self.pack[0], cannon.materials[0])
+        self.xp.assert_not_called()
+
+    def test_failed_preview_releases_partial_allocation_and_allows_later_exit(self):
+        from api.sailing.appearance_tables import load_sailing_appearance_tables
+        from api.sailing.dock_definitions import DOCK_BY_NAME
+
+        s = self.session
+        s._shipyard_active = False
+        region, s._shipyard_region = s._shipyard_region, None
+        self.server.sailing_content.appearance = load_sailing_appearance_tables(self.db)
+        dock = DOCK_BY_NAME["Port Sarim"]
+        s.cur_x, s.cur_z, s.cur_level = dock.return_coords
+
+        def fail(player, *args, **kwargs):
+            player._shipyard_region = region
+            player.worldentity_ride = (100, 200, 300, 0)
+            raise RuntimeError("scene unavailable")
+
+        with (patch.object(yard, "_prepare_shipyard_entity", side_effect=fail),
+              patch.object(yard, "open_sidepanel"), patch.object(yard, "_play_music"),
+              patch.object(yard, "get_region_manager") as manager,
+              patch.object(yard, "if_open_overlay") as restore):
+            yard._shipyard_boat_selected(s, dock, 2, self.server)
+            with self.assertLogs(yard.logger, level="ERROR"):
+                process_queues(s)
+            self.assertIsNone(s.worldentity_ride)
+            self.assertIsNone(s._shipyard_region)
+            process_queues(s)
+            self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
+            telejump(s, 3200, 3200)
+            yard.normalize_shipyard_save(s)
+            self.assertFalse(s._shipyard_active)
+            self.assertEqual((s.cur_x, s.cur_z), (3200, 3200))
+            restore.assert_called_once_with(s, yard.IF_COMBAT_INTERFACE, yard.SLOT_SIDE0)
+            manager.return_value.free.assert_called_once_with(region)
+
     def test_exit_revokes_pending_build_before_fade(self):
         s = self.session
         s._shipyard_return_coords = (3000, 3100, 0)
@@ -260,6 +351,8 @@ class PackedBuildLifecycle(unittest.TestCase):
             self.bus.publish("loc_op1", yard.LOC_SHIPYARD_PORTAL_EXIT, session=s)
         commit(s)
         self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
+        clear_route(s)
+        self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
         self.assertEqual(self.pack[0], cannon.materials[0])
         self.zones.assert_not_called()
         self.xp.assert_not_called()

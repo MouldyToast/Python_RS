@@ -13,7 +13,7 @@ position and sets the appropriate walk/run encoding on PlayerInfoState.
 """
 import logging
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from engine.game.player_queue import queue_action
 from engine.game.step_factory import validated_step
@@ -38,15 +38,13 @@ class ForcedWalk:
     minimum_ticks: int = 0
     pause_ticks: int = 0
     on_end: Callable | None = None
+    protected: bool = False
 
-    def protect(self, minimum_ticks, on_end):
+    def protect(self, minimum_ticks, on_end, protected):
         """Hold input until arrival and the minimum duration, or until cancelled."""
         self.minimum_ticks = minimum_ticks
         self.on_end = on_end
-
-    @property
-    def protected(self):
-        return self.on_end is not None
+        self.protected = protected
 
     def after(self, session, ticks, callback):
         def run(player):
@@ -59,41 +57,73 @@ class ForcedWalk:
 @dataclass(slots=True)
 class _MovementScript:
     duration: int
-    on_end: Callable
+    on_end: Callable | None
     protected: bool
+    position_of: Callable
+    steps: Generator | None = None
     position: tuple | None = None
-    elapsed: int = 0
     running: bool = False
-    pending: int = 0
 
     def valid(self, player):
-        return (self.position == action_position(player)
+        return (self.position == self.position_of(player)
                 and getattr(player, "logged_in", True)
                 and getattr(getattr(player, "combat", None), "dying_ticks", -1) < 0)
 
-    def run(self, player, callback):
+    def resume(self, player):
+        if player._movement_script is not self:
+            return
+        if not self.valid(player):
+            self.end(player, False)
+            return
+        self.run(player)
+
+    def run(self, player, start=None):
         self.running = True
         try:
-            walk = callback(player)
+            result = start(player) if start is not None else None
+            if isinstance(result, Generator):
+                self.steps = result
+            if self.steps is not None:
+                try:
+                    ticks = next(self.steps)
+                except StopIteration as done:
+                    self.steps = None
+                    result = done.value
+                else:
+                    if not isinstance(ticks, int) or ticks < 1:
+                        raise ValueError("Movement must yield a positive tick count")
+                    self.wait(player, ticks)
+                    return
+            if player._movement_script is not self:
+                return
+            if isinstance(result, ForcedWalk):
+                player._movement_script = None
+                # A walk started from the queue steps in this same tick.
+                result.protect(self.duration + (1 if start is None else 0), self.on_end, self.protected)
+            elif self.duration > 0:
+                self.wait(player, self.duration)
+            else:
+                self.end(player, True)
         except Exception:
             self.end(player, False)
             raise
         finally:
             self.running = False
-        if player._movement_script is not self:
-            return
-        if isinstance(walk, ForcedWalk):
-            player._movement_script = None
-            # Queued steps run before movement, so a late walk steps this tick.
-            remaining = self.duration - self.elapsed + 1 if self.elapsed else self.duration
-            walk.protect(remaining, self.on_end)
-        else:
-            self.position = action_position(player)
+
+    def wait(self, player, ticks):
+        self.position = self.position_of(player)
+        self.duration -= ticks
+        queue_action(player, ticks, self.resume)
 
     def end(self, player, arrived):
         if player._movement_script is self:
             player._movement_script = None
-            self.on_end(player, arrived)
+            try:
+                if self.steps is not None:
+                    self.steps.close()
+            finally:
+                if self.on_end is not None:
+                    self.on_end(player, arrived)
 
 
 def action_position(session):
@@ -107,40 +137,17 @@ def _interrupt_movement(player):
         script.end(player, False)
 
 
-def run_movement(player, duration, start, on_end, *, protected=True):
-    """Run scripted steps until interrupted, finished or handed to a forced walk."""
+def run_movement(player, duration, start, on_end=None, *, protected=True, position_of=action_position):
+    """Hold movement for at least duration ticks. A script can yield tick counts
+    and return its final forced walk. Interruption closes the suspended script.
+    """
     if previous := getattr(player, "_movement_script", None):
         previous.end(player, False)
-    script = player._movement_script = _MovementScript(duration, on_end, protected)
+    script = player._movement_script = _MovementScript(duration, on_end, protected, position_of)
     try:
         script.run(player, start)
     except Exception:
         logger.exception("Movement script failed for %s", getattr(player, "username", None))
-        return
-    if player._movement_script is script:
-        queue_movement(player, duration, None)
-
-
-def queue_movement(player, ticks, callback):
-    """Schedule a step relative to the current step of the same movement."""
-    script = player._movement_script
-    elapsed = script.elapsed + max(1, ticks)
-    script.pending += 1
-
-    def resume(session):
-        if session._movement_script is not script:
-            return
-        if not script.valid(session):
-            script.end(session, False)
-            return
-        script.elapsed = elapsed
-        if callback is not None:
-            script.run(session, callback)
-        script.pending -= 1
-        if not script.pending:
-            script.end(session, True)
-
-    queue_action(player, ticks, resume)
 
 
 def _end_walk(session, arrived=False):
@@ -447,17 +454,9 @@ def telejump(session, x, z, level=None):
     # rsprot PlayerTemporaryMoveSpeedEncoder.kt (p1 encoding).
     session.player_info_state.set_temp_move_speed(127)
 
-    # World-entity exit guard (debug/dev teleports off a ridden boat —
-    # the real game has no such path): content registers
-    # session.we_exit_cleanup at entry; invoked on every jump while
-    # riding, and the CALLBACK decides in-instance vs exit (checks its
-    # own region) — the engine stays free of sailing knowledge.
-    # Ordinary disembark clears the ride flag before its telejump, so
-    # this never fires on the normal path.
-    _cleanup = getattr(session, "we_exit_cleanup", None)
-    if _cleanup is not None and \
-            getattr(session, "worldentity_ride", None) is not None:
-        _cleanup(session, x, z)
+    # A visit can own a temporary area even when its deck failed to load.
+    if cleanup := getattr(session, "we_exit_cleanup", None):
+        cleanup(session, x, z)
 
 
 def exact_move(session, start_x, start_z, end_x, end_z,

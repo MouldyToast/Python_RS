@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import SIDEMODAL, close_modals, if_close_sub, if_open_main_modal
+from engine.game.movement import clear_route
 from engine.game.player_queue import delay, process_queues
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
@@ -80,10 +81,10 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inventory = get_inv(self.session, INV_INVENTORY)
         self.inventory[0] = (shop.OBJ_COINS, 1000)
         stack = self.enterContext(ExitStack())
-        for name in ("_flush_varps", "_if_settext", "if_set_hide",
-                     "inv_send", "mes"):
+        for name in ("_flush_varps", "inv_send", "mes"):
             stack.enter_context(patch.object(shop, name))
-        self.queue = stack.enter_context(patch.object(shop, "queue_action"))
+        self.fade = stack.enter_context(patch("api.sailing.sailing_ui_helpers._send_now"))
+        self.addCleanup(clear_route, self.session)
         self.dialog = stack.enter_context(patch.object(dialogs, "choice_dialog", wraps=dialogs.choice_dialog))
         stack.enter_context(patch.object(dialogs, "_flush_varps"))
         stack.enter_context(patch.object(dialogs, "_send"))
@@ -333,16 +334,22 @@ class ShipyardServiceTests(unittest.TestCase):
         state.record(2, "raft", BoatLocation("docked", dock.name))
         with (
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),
-            patch.object(shop, "delay"),
+            patch("api.sailing.sailing_ui_helpers._fade_from_black"),
+            patch("api.sailing.sailing_ui_helpers._flush_varps"),
+            patch.object(shop, "_shipyard_teleport"),
             patch.object(shop, "telejump") as move,
             patch.object(shop, "if_open_overlay") as restore,
             patch.object(shop, "get_region_manager") as manager,
         ):
             shop._shipyard_boat_selected(self.session, dock, 2, self.server)
+            process_queues(self.session)
             self.assertEqual(self.session._shipyard_return_coords, origin)
             self.session._shipyard_active = True
             self.session.cur_x, self.session.cur_z = 100, 200
-            shop._exit_shipyard_tick1(self.session, self.server)
+            self.bus.publish("loc_op1", shop.LOC_SHIPYARD_PORTAL_EXIT, session=self.session)
+            process_queues(self.session)
+            process_queues(self.session)
+            process_queues(self.session)
             restore.assert_called_once_with(self.session, 593, (161, 76))
             move.assert_called_once_with(self.session, *origin)
             manager.return_value.free.assert_called_once_with(self.region)
@@ -469,7 +476,7 @@ class ShipyardServiceTests(unittest.TestCase):
         confirm(2)
         self.assertEqual(self.bits[self.hp], 10)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
-        self.queue.assert_not_called()
+        self.fade.assert_not_called()
 
     def test_repair_requotes_changed_damage_and_prices_per_missing_hp(self):
         confirm = self.confirm()
@@ -497,16 +504,16 @@ class ShipyardServiceTests(unittest.TestCase):
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 1000))
         self.assertEqual(self.varps[shop.VP_TRACKING_COINS_LOST], 1000)
         self.assertEqual(self.bits[shop.VB_REPAIR_WARNING_DISMISSED], 1)
-        self.queue.assert_called_once()
-        reveal = self.queue.call_args.args[2]
-        self.output.reset_mock()
+        self.fade.reset_mock()
         self.session._shipyard_region = object()
-        reveal(self.session)
-        self.output.assert_not_called()
+        shop.mes.reset_mock()
+        process_queues(self.session)
+        process_queues(self.session)
+        self.fade.assert_not_called()
+        process_queues(self.session)
+        self.fade.assert_any_call(self.session, *run_client_script(948, 0, 0, 0, 255, 15), "CS2_948_FADE_OVERLAY")
+        shop.mes.assert_not_called()
         self.session._shipyard_region = self.region
-        reveal(self.session)
-        opened = [call for call in self.output.call_args_list if call.args[-1].startswith("IF_OPENSUB")]
-        self.assertEqual(len(opened), 1)
         # Saved "don't ask again" skips only the quote, not the fee/checks.
         self.bits[self.hp] = 29
         self.dialog.reset_mock()
@@ -562,7 +569,12 @@ class ShipyardServiceTests(unittest.TestCase):
         self.inputs._handle_client_packet(self.session, opcode, payload)
         self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 250))
         self.assertEqual(self.bits[self.hp], 25)
-        self.queue.assert_called_once()
+        self.fade.reset_mock()
+        clear_route(self.session)
+        for _ in range(3):
+            process_queues(self.session)
+        self.fade.assert_any_call(self.session, *run_client_script(948, 0, 0, 0, 255, 15), "CS2_948_FADE_OVERLAY")
+        self.assertEqual(self.inventory[0], (shop.OBJ_COINS, 250))
 
     def test_repair_rechecks_live_npc_and_changed_health(self):
         confirm = self.confirm()

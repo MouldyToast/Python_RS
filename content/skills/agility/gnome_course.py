@@ -15,7 +15,7 @@ from content.skills.agility.agility_defs import (
     DIR_N,
 )
 from content.skills.agility.agility_helpers import _anim, _climb_to
-from engine.game.movement import exact_move, force_walk, queue_movement, telejump
+from engine.game.movement import exact_move, force_walk, telejump
 
 # ════════════════════════════════════════════════════════════════════
 # Gnome Stronghold course — Zenyte gnomecourse/, 7 obstacles.
@@ -121,13 +121,12 @@ def _s_gnome_wall_net(session, ob, info):
     # keeps the player's x (they stand at the clicked net's tile).
     x = session.cur_x
     _anim(session, ANIM_CLIMB)
-    queue_movement(session, 1,
-                   lambda s: telejump(s, x, GNOME_WALL_NET_Z,
-                                      GNOME_WALL_NET_LEVEL))
+    yield 1
+    telejump(session, x, GNOME_WALL_NET_Z, GNOME_WALL_NET_LEVEL)
 
 
 def _s_gnome_tree_branch_up(session, ob, info):
-    _climb_to(session, *GNOME_BRANCH_UP_DEST)
+    return _climb_to(session, *GNOME_BRANCH_UP_DEST)
 
 
 def _s_gnome_balancing_rope(session, ob, info):
@@ -135,14 +134,14 @@ def _s_gnome_balancing_rope(session, ob, info):
 
 
 def _s_gnome_tree_branch_down(session, ob, info):
-    _climb_to(session, *GNOME_BRANCH_DOWN_DEST)
+    return _climb_to(session, *GNOME_BRANCH_DOWN_DEST)
 
 
 def _s_gnome_standing_net(session, ob, info):
     x = session.cur_x
     _anim(session, ANIM_CLIMB)
-    queue_movement(session, 1,
-                   lambda s: telejump(s, x, GNOME_STANDING_NET_Z, 0))
+    yield 1
+    telejump(session, x, GNOME_STANDING_NET_Z, 0)
 
 
 def _s_gnome_pipe(session, ob, info):
@@ -154,26 +153,17 @@ def _s_gnome_pipe(session, ob, info):
     A1 patch)."""
     ox, oz = session.cur_x, session.cur_z
     _anim(session, ANIM_PIPE_SQUEEZE)
-
-    def _hop1(s):
-        dx, dz, cc = GNOME_PIPE_HOP1
-        exact_move(s, s.cur_x, s.cur_z, ox + dx, oz + dz, 0, cc, DIR_N)
-
-    def _hop2(s):
-        dx, dz, cc = GNOME_PIPE_HOP2
-        exact_move(s, s.cur_x, s.cur_z, ox + dx, oz + dz, 0, cc, DIR_N)
-
-    def _exit_anim(s):
-        _anim(s, ANIM_PIPE_SQUEEZE)
-
-    def _exit_pop(s):
-        dx, dz = GNOME_PIPE_EXIT
-        telejump(s, ox + dx, oz + dz)
-
-    queue_movement(session, 1, _hop1)
-    queue_movement(session, 5, _hop2)
-    queue_movement(session, 8, _exit_anim)
-    queue_movement(session, 10, _exit_pop)
+    yield 1
+    dx, dz, cc = GNOME_PIPE_HOP1
+    exact_move(session, session.cur_x, session.cur_z, ox + dx, oz + dz, 0, cc, DIR_N)
+    yield 4
+    dx, dz, cc = GNOME_PIPE_HOP2
+    exact_move(session, session.cur_x, session.cur_z, ox + dx, oz + dz, 0, cc, DIR_N)
+    yield 3
+    _anim(session, ANIM_PIPE_SQUEEZE)
+    yield 2
+    dx, dz = GNOME_PIPE_EXIT
+    telejump(session, ox + dx, oz + dz)
 
 
 SCRIPTS = {

@@ -17,7 +17,7 @@ from content.skills.agility.agility_defs import (
     DIR_E, DIR_N,
 )
 from content.skills.agility.agility_helpers import _anim
-from engine.game.movement import exact_move, force_walk, queue_movement, telejump
+from engine.game.movement import exact_move, force_walk, telejump
 
 # ════════════════════════════════════════════════════════════════════
 # Al Kharid rooftop course — Zenyte alkharidrooftop/, 8 obstacles.
@@ -127,26 +127,18 @@ def _s_cable(session, ob, info):
     anim (1995) + short FM east → ropeswing anim (751) + tele + long FM.
     p-dict: runup_dx, mid, end."""
     p = ob.p
-
-    def _runup(s):
-        _anim(s, ANIM_RUNNING)
-        sx2, sz2 = s.cur_x, s.cur_z
-        exact_move(s, sx2, sz2, sx2 + p["runup_dx"], sz2, 0, 30, DIR_E)
-
-    def _swing(s):
-        mid = p["mid"]
-        end = p["end"]
-        _anim(s, ANIM_ROPESWING)
-        telejump(s, mid[0], mid[1])
-        exact_move(s, mid[0], mid[1], end[0], end[1], 0, 60, DIR_E)
-
-    def _land(s):
-        end = p["end"]
-        telejump(s, end[0], end[1])
-
-    queue_movement(session, 2, _runup)
-    queue_movement(session, 3, _swing)
-    queue_movement(session, 4, _land)
+    yield 2
+    _anim(session, ANIM_RUNNING)
+    x, z = session.cur_x, session.cur_z
+    exact_move(session, x, z, x + p["runup_dx"], z, 0, 30, DIR_E)
+    yield 1
+    mid = p["mid"]
+    end = p["end"]
+    _anim(session, ANIM_ROPESWING)
+    telejump(session, mid[0], mid[1])
+    exact_move(session, mid[0], mid[1], end[0], end[1], 0, 60, DIR_E)
+    yield 1
+    telejump(session, end[0], end[1])
 
 
 def _s_zipline(session, ob, info):
@@ -160,26 +152,17 @@ def _s_zipline(session, ob, info):
     walk = p["walk_end"]
 
     _anim(session, ANIM_JUMP_DOWN)
-
-    def _grip(s):
-        telejump(s, start[0], start[1], start[2] if len(start) > 2 else None)
-        _anim(s, ANIM_ZIPLINE_BITE)
-
-    def _slide(s):
-        _anim(s, ANIM_ZIPLINE_SLIDE)
-        exact_move(s, start[0], start[1], end[0], end[1], 0, 300, DIR_E)
-
-    def _stop(s):
-        _anim(s, -1)
-        telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
-
-    def _walk_off(s):
-        return force_walk(s, *walk)
-
-    queue_movement(session, 1, _grip)
-    queue_movement(session, 2, _slide)
-    queue_movement(session, 12, _stop)
-    queue_movement(session, 13, _walk_off)
+    yield 1
+    telejump(session, *start)
+    _anim(session, ANIM_ZIPLINE_BITE)
+    yield 1
+    _anim(session, ANIM_ZIPLINE_SLIDE)
+    exact_move(session, start[0], start[1], end[0], end[1], 0, 300, DIR_E)
+    yield 10
+    _anim(session, -1)
+    telejump(session, *end)
+    yield 1
+    return force_walk(session, *walk)
 
 
 def _s_tropical_tree(session, ob, info):
@@ -201,25 +184,15 @@ def _s_tropical_tree(session, ob, info):
     # Phase 1 (t+0): jump north from start to midpoint
     _anim(session, ANIM_JUMP_UP)
     exact_move(session, sx, sz, mid_x, mid_z, 35, 49, DIR_N)
-
-    # Phase 2 (t+2): pull-up from midpoint onto tree
-    def _hang(s):
-        _anim(s, ANIM_HANDHOLDS_MID_REV)
-        exact_move(s, mid_x, mid_z, tree[0], tree[1], 34, 42, DIR_E)
-
-    # Phase 3 (t+4): swing from tree to end
-    def _swing(s):
-        _anim(s, ANIM_HANDHOLDS_LAST_REV)
-        exact_move(s, tree[0], tree[1], end[0], end[1], 34, 52, DIR_N)
-
-    # Phase 4 (t+6): drop to level 2
-    def _land(s):
-        _anim(s, ANIM_LAND)
-        telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
-
-    queue_movement(session, 2, _hang)
-    queue_movement(session, 4, _swing)
-    queue_movement(session, 6, _land)
+    yield 2
+    _anim(session, ANIM_HANDHOLDS_MID_REV)
+    exact_move(session, mid_x, mid_z, tree[0], tree[1], 34, 42, DIR_E)
+    yield 2
+    _anim(session, ANIM_HANDHOLDS_LAST_REV)
+    exact_move(session, tree[0], tree[1], end[0], end[1], 34, 52, DIR_N)
+    yield 2
+    _anim(session, ANIM_LAND)
+    telejump(session, *end)
 
 
 SCRIPTS = {

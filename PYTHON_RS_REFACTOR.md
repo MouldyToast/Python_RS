@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with cancellation during the shipyard entry fade.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with shared deck allocation and entry for boarding and login.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Keep forced walks bound to their routes. Keep scripted movement bound to its steps. Check transitions that also own fades and temporary regions. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Keep forced walks bound to their routes. Keep scripted movement bound to its steps. Keep interrupted movement cleanup separate from arrival rewards. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,35 +81,33 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Cancelling travel during a fade
+## Active batch · Shared deck allocation and entry
 
-**First change** · Extend test_shipyard_uses_recorded_hull_for_boat_moored_here
-in [SailingBoardingTests](tests/test_sailing_boarding.py). Use the real
-player queue. Select the owned slot 2 skiff at Port Sarim (3050, 3193, 0),
-telejump to (3200, 3200, 0) before the next tick and call process_queues.
-Reproduced with a spy on _shipyard_teleport. It still runs once with the
-old return tile and two ticks of delay left. Require no transfer, new
-preview or stale visit state. Release the fade, busy flag and input hold
-only if still owned by that visit.
+**First change** · Extend test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark
+in [SailingBoardingTests](tests/test_sailing_boarding.py). Fail scene resolution
+after a fresh region allocation and before live registration. Require one
+release, no partial ride, staged packets or tracker entry and a usable shore
+UI. Check that neither a reused moored deck nor a replacement allocation is
+freed by a failed attempt.
 
-1. Trace the registered boat selection through _shipyard_boat_selected,
-   _shipyard_teleport, _shipyard_arrive and the exit portal in
-   [sailing_shipyard](content/skills/sailing/sailing_shipyard.py).
-   Compare protected suspension and cancellation in OpenRune with
-   [run_movement](engine/game/movement.py). Separate travel from cleanup
-   that must still happen after an interrupted transfer. Trace
-   normalize_shipyard_save and _logout_shipyard before changing ownership.
-2. Cover death, logout, replacement, lost boat ownership and a second
-   selection during the fade. Keep the normal teleport on tick one,
-   reveal on tick two and three-tick input hold. Check failed preview
-   preparation, region release, restoration of the minimap and combat
-   tab, and an unrelated later teleport before saving.
-3. Compare owner and guest fades in
-   [sailing_gangplank](content/skills/sailing/sailing_gangplank.py),
-   including disembarkation, login recovery, capacity and dock checks.
-   A live vessel can change root coordinates without the rider walking.
-   Check RideContext against the shipyard preview, which has no live
-   boat record. Keep inventory, music and vessel access rules in content.
+1. Compare BlackKnightsScene and InstanceManager.create, finalizeEntry,
+   cancelPendingEntry and leave at the pin. Trace placement through the
+   region repository and compare it to [boat_scene](api/sailing/boat_scene.py),
+   [boarding](api/sailing/boarding.py) and [boat_manager](api/sailing/boat_manager.py).
+   Check which resources belong to a pending entry and when they become live.
+2. **Extract** the shared preparation and commit path from _board_owner and
+   _restore_deck in [sailing_gangplank](content/skills/sailing/sailing_gangplank.py).
+   Both assign sailing_region and worldentity_ride before
+   prepare_worldentity_embark resolves the scene. _logout_free_region
+   requires a live record. Login also consumes the saved pose before
+   registration. Give allocation, staging and rollback one owner. Keep
+   slot choice, eligibility, messages and dock fallback in content.
+3. Exercise registered boarding and both login loader stages. Verify
+   the buffered first frame, ownership checks at ticks three and four,
+   arrival and reveal, exhaustion, logout and interruption. Check the
+   saved at-sea pose, world entity packet order, rider and observer state,
+   and later retry. Follow up with preview hull replacement and static
+   ships where they share the same allocation lifecycle.
 
 ## Outstanding client and interface checks
 

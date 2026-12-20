@@ -1,41 +1,16 @@
-"""Shared sailing UI helpers — fade transitions.
+"""Sailing UI and revision 243 fade sequences (boarding.txt ticks 32 and 34)."""
 
-Pure UI packet sequences with no gangplank or shipyard state, used by
-both the dock boarding flow (sailing_gangplank) and the shipyard
-(sailing_shipyard).
+from contextlib import contextmanager
+from functools import partial
 
-Lives in api/sailing (next to boat_scene) — shared sailing code stays
-OUT of content/ so load_plugins never walks it as a plugin candidate
-and it never participates in plugin import order. Same convention as
-boat_scene.py: content imports (sailing_defs) are function-local.
-
-Wire shapes are capture-proven (boarding.txt ticks 32/34):
-fade_overlay(948) via CS2_FADE_OVERLAY, hpbar hide + cc_deleteall,
-minimap disable/restore.
-
-NOTE: not usable inside the login sequence — _flush_varps and _send_now
-flush immediately, which desyncs ISAAC there (see the gangplank’s
-login-embark mirror, which rebuilds the same payloads through the
-login buffer instead).
-"""
-
-from net import interface_output
-import logging
-
-from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
-    if_set_hide, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
+    _claim_busy, _release_busy, _send_now, if_open_overlay, overlay_at,
 )
+from net import interface_output, player_codecs as player_packets, script_codecs
 from net.effect_codecs import midi_song
-from net import player_codecs as player_packets
 
-logger = logging.getLogger("rsprox.sailing.ui")
-
-
-# ── Tiny senders (same shapes as the gangplank locals) ──
 
 def _pkt(session, prot, payload, ctx):
-    """Send a single packet to session."""
     _send_now(session, prot, payload, ctx)
 
 
@@ -71,11 +46,6 @@ def _flush_varps(session):
         _send_now(session, prot, payload, desc)
 
 
-def _if_settext(session, iface, child, text):
-    _pkt(session, *interface_output.set_text(iface, child, text),
-         f"IF_SETTEXT({iface}:{child})")
-
-
 def _minimap_toggle(session, state):
     _pkt(session, *player_packets.minimap(state),
          f"MINIMAP({state})")
@@ -92,51 +62,84 @@ def _play_music(session, midi_id):
          f"MIDI({midi_id})")
 
 
-def _if_setevents(session, iface, child, start, end, *ops):
-    mask = 0
-    for op in ops:
-        mask |= op
-    _pkt(session, *encode_if_set_events(iface, child, start, end, mask),
-         f"IF_SETEVENTS({iface}:{child})")
+def login_fade(session, send):
+    """Buffer an opaque first frame. Flushing before login completes desynchronises ISAAC."""
+    from content.skills.sailing.sailing_defs import VB_MINIMAP_STATE
+    _set_varbit(session, VB_MINIMAP_STATE, 2)
+    _fade_overlay(session, (255, 255, 0, 0, 0), send=send)
+    send(*player_packets.minimap(2), "MINIMAP(2)")
+
 
 def _fade_to_black(session):
-    """Tick 32: disable minimap, open fade overlay, fade to black."""
-    from content.skills.sailing.sailing_defs import (
-        VB_MINIMAP_STATE,
-        IF_FADE_OVERLAY, COMP_FADE_MESSAGE,
-        COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-        SLOT_OVERLAY_ATMO,
-        CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
-    )
+    from content.skills.sailing.sailing_defs import VB_MINIMAP_STATE
     _set_varbit(session, VB_MINIMAP_STATE, 2)
     _flush_varps(session)
-    _if_settext(session, *COMP_FADE_MESSAGE, "")
-    _open_sub(session, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO, SUB_OVERLAY,
-              "fade_overlay")
-    # fade_overlay(948): from_alpha=0, to_alpha=255, r=0, g=0, ticks=15
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 1)
-    if_set_hide(session, COMP_HPBAR_HP, True)
-    # Clear hpbar container children
-    run_client_script(session, CS2_CC_DELETEALL,
-                      (COMP_HPBAR_CONTAINER[0] << 16) | COMP_HPBAR_CONTAINER[1])
+    fade_out(session, 1)
     _minimap_toggle(session, 2)
 
 
 def _fade_from_black(session):
-    """Tick 34: fade back from black, restore minimap."""
+    from content.skills.sailing.sailing_defs import IF_FADE_OVERLAY, SLOT_OVERLAY_ATMO, VB_MINIMAP_STATE
+    if overlay_at(session, SLOT_OVERLAY_ATMO) == IF_FADE_OVERLAY:
+        fade_in(session, 1)
+    _minimap_toggle(session, session.varps.get_varbit(VB_MINIMAP_STATE))
+
+
+def fade_out(session, cycles):
+    _fade_overlay(session, (0, 255, 0, 0, cycles))
+
+
+def fade_in(session, cycles, *, hide_hp=True):
+    _fade_overlay(session, (0, 0, 0, 255, cycles), hide_hp=hide_hp)
+
+
+def _fade_overlay(session, args, *, send=None, hide_hp=True):
     from content.skills.sailing.sailing_defs import (
-        VB_MINIMAP_STATE,
         IF_FADE_OVERLAY, COMP_FADE_MESSAGE,
-        COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-        SLOT_OVERLAY_ATMO,
+        COMP_HPBAR_HP, COMP_HPBAR_CONTAINER, SLOT_OVERLAY_ATMO,
         CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
     )
-    _if_settext(session, *COMP_FADE_MESSAGE, "")
-    _open_sub(session, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO, SUB_OVERLAY,
-              "fade_overlay")
-    # fade_overlay(948): from_alpha=0, to_alpha=0, r=0, g=255?,ticks=15
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 0, 0, 255, 1)
-    if_set_hide(session, COMP_HPBAR_HP, True)
-    run_client_script(session, CS2_CC_DELETEALL,
-                      (COMP_HPBAR_CONTAINER[0] << 16) | COMP_HPBAR_CONTAINER[1])
-    _minimap_toggle(session, 0)
+    emit = send or partial(_send_now, session)
+    emit(*interface_output.set_text(*COMP_FADE_MESSAGE, ""), "IF_SETTEXT(fade_msg)")
+    if_open_overlay(session, IF_FADE_OVERLAY, SLOT_OVERLAY_ATMO, send=send)
+    emit(*script_codecs.run_client_script(CS2_FADE_OVERLAY, *args), "CS2_948_FADE_OVERLAY")
+    if not hide_hp:
+        return
+    emit(*interface_output.set_hide(*COMP_HPBAR_HP, True), "IF_SETHIDE(hpbar)")
+    hpbar = (COMP_HPBAR_CONTAINER[0] << 16) | COMP_HPBAR_CONTAINER[1]
+    emit(*script_codecs.run_client_script(CS2_CC_DELETEALL, hpbar), "CS2_2249_CC_DELETEALL(hpbar)")
+
+
+@contextmanager
+def work_fade(player, cycles):
+    """Fade over a shipyard service while leaving the minimap alone."""
+    from content.skills.sailing.sailing_defs import IF_FADE_OVERLAY, SLOT_OVERLAY_ATMO
+    fade_out(player, cycles)
+    try:
+        yield
+    finally:
+        if getattr(player, "logged_in", True) and overlay_at(player, SLOT_OVERLAY_ATMO) == IF_FADE_OVERLAY:
+            fade_in(player, cycles)
+
+
+@contextmanager
+def travel_fade(player, *, busy=False):
+    """Restore the previous minimap and busy state on return or interruption."""
+    from content.skills.sailing.sailing_defs import VB_MINIMAP_STATE
+
+    minimap = player.varps.get_varbit(VB_MINIMAP_STATE)
+    token = object()
+
+    claim_busy = partial(_claim_busy, player, token, flush=False)
+    if busy:
+        claim_busy()
+    try:
+        _fade_to_black(player)
+        yield claim_busy
+    finally:
+        _release_busy(player, token, flush=False)
+        if player.varps.get_varbit(VB_MINIMAP_STATE) == 2:
+            _set_varbit(player, VB_MINIMAP_STATE, minimap)
+        if getattr(player, "logged_in", True):
+            _flush_varps(player)
+            _fade_from_black(player)

@@ -42,7 +42,7 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
         self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
-        for name in ("_pkt", "if_open_overlay", "_flush_varps", "_synth_sound", "if_set_hide",
+        for name in ("_pkt", "if_open_overlay", "_flush_varps", "_synth_sound", "fade_out", "fade_in",
                      "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
                      "_cam_shake_reset", "_cam_reset", "_cam_unlock",
                      "_close_cutscene_tabs", "_minimap_toggle", "mes"):
@@ -148,6 +148,8 @@ class ChartingLifecycleTests(unittest.TestCase):
             ticks.append(self.spy_queue.call_args.args[1])
             self.advance()
         self.assertEqual(ticks, [1, 1, 2, 2, 2, 5, 4, 9, 3, 2])
+        spy.fade_out.assert_called_once_with(self.session, 50)
+        spy.fade_in.assert_called_once_with(self.session, 50, hide_hp=False)
         self.assertEqual([c.args[1:] for c in spy._cam_moveto_v3.call_args_list],
                          [(1, 2, 3, 232, 100), (10, 11, 12, 50, 30)])
         self.assertEqual([c.args[1:] for c in spy._cam_lookat_v3.call_args_list],

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from engine.game.movement import queue_movement, run_movement
+from engine.game.movement import force_walk, run_movement
 from engine.game.player_queue import (
     advance_recurring_timers, clear_timer, delay, is_delayed, process_queues,
     process_timers, queue_action, set_timer,
@@ -24,12 +24,23 @@ class PlayerQueueTests(TestCase):
         self.events.append("player_tick")
         process_timers(self.player)
 
+    def test_walk_protection_does_not_require_a_finish_callback(self):
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = 1, 2, 0
+        run_movement(self.player, 3, lambda player: force_walk(player, 2, 2))
+        self.assertTrue(is_delayed(self.player))
+        self.assertEqual(self.player._forced_walk.minimum_ticks, 3)
+
     def test_nested_movement_on_final_tick_runs_before_finish(self):
         self.player.cur_x, self.player.cur_z, self.player.cur_level = 1, 2, 0
 
+        def landing():
+            yield 1
+            self.events.append("turn")
+            self.events.append("land")
+
         def start(player):
-            queue_movement(player, 1, lambda p: queue_movement(p, 1, self.record("land")))
-            queue_movement(player, 2, self.record("turn"))
+            yield 1
+            yield from landing()
 
         run_movement(self.player, 2, start, lambda p, arrived: self.events.append(arrived))
         self.tick()
@@ -42,23 +53,31 @@ class PlayerQueueTests(TestCase):
             run_movement(player, 1, self.record("replacement"),
                          lambda p, arrived: self.events.append(("new", arrived)))
 
+        def original(player):
+            try:
+                yield 1
+                self.events.append("stale")
+            finally:
+                self.events.append("cleanup")
+
         queue_action(self.player, 1, replace)
-        run_movement(self.player, 1, lambda p: queue_movement(p, 1, self.record("stale")),
+        run_movement(self.player, 1, original,
                      lambda p, arrived: self.events.append(("old", arrived)))
         queue_action(self.player, 1, self.record("other"))
         self.tick()
         self.assertTrue(is_delayed(self.player))
         self.tick()
-        self.assertEqual(self.events, [("old", False), "replacement", "other", "player_tick",
+        self.assertEqual(self.events, ["cleanup", ("old", False), "replacement", "other", "player_tick",
                                        ("new", True), "player_tick"])
         self.assertFalse(is_delayed(self.player))
 
     def test_failed_step_releases_protection_and_skips_finish_reward(self):
         def fail(player):
+            yield 1
             raise ValueError("invalid landing")
 
         finish = Mock()
-        run_movement(self.player, 2, lambda p: queue_movement(p, 1, fail), finish)
+        run_movement(self.player, 2, fail, finish)
         with self.assertLogs("rsprox.player_queue", level="ERROR"):
             self.tick()
         self.assertFalse(is_delayed(self.player))

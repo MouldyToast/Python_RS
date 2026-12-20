@@ -11,7 +11,7 @@ This module imports ONLY from engine/api — never from any agility module.
 import math
 
 from api.player_output.output import _play_player_anim
-from engine.game.movement import queue_movement, telejump
+from engine.game.movement import telejump
 
 # ── exact-move facing (0..2047) — duplicated from agility_defs to
 #    avoid importing from any agility module.  Kept in sync by the
@@ -28,7 +28,8 @@ def _climb_to(session, x, z, level=None, anim=828):
     """Zenyte useStairs: anim now, reposition after 1 tick.
     Default anim 828 = ANIM_CLIMB (human_reachforladder)."""
     _anim(session, anim)
-    queue_movement(session, 1, lambda s: telejump(s, x, z, level))
+    yield 1
+    telejump(session, x, z, level)
 
 
 def _face_dir(dx, dz):

@@ -10,18 +10,18 @@ from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot, SpyglassView
 from api.stats.stats import STAT_SAILING
 from api.player_output.ui_api import (
-    if_close_sub, if_open_overlay, if_set_events, if_set_hide, run_client_script, mes, overlay_at,
+    if_close_sub, if_open_overlay, if_set_events, run_client_script, mes, overlay_at,
 )
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _synth_sound
 from content.interfaces.xp_orb import sync_xp_drops
 from .sailing_sidepanel import deck_owner, open_sidepanel
 from .sailing_defs import IF_COMBAT_INTERFACE, SLOT_SIDE0, SLOT_STONE0, VB_SIDEPANEL_VISIBLE
-from net import effect_codecs as effects, interface_output
+from net import effect_codecs as effects
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _minimap_toggle,
+    _pkt, _set_varbit, _set_varp, _minimap_toggle, fade_in, fade_out,
 )
 
 logger = logging.getLogger("rsprox.sailing.spyglass")
@@ -33,9 +33,7 @@ SEQ_CHARTING_WRITE    = 13302   # human_sailing_charting_writing01
 
 # Fade overlay
 IF_FADE_OVERLAY       = refs.interfaces.fade_overlay
-COMP_FADE_MSG         = refs.components.fade_overlay_message
 COMP_OVERLAY_ATMO     = refs.components.toplevel_osrs_stretch_overlay_atmosphere    # toplevel_osrs_stretch:overlay_atmosphere
-CS2_FADE_OVERLAY      = refs.client_scripts.fade_overlay
 
 # Spyglass telescope border overlay
 IF_SPYGLASS_BORDER    = refs.interfaces.sailing_spyglass
@@ -64,11 +62,7 @@ CS2_HIDE_POPUP        = refs.client_scripts.sailing_log_hide_popup
 CS2_SETTINGS_DRAW_DIST = refs.client_scripts.settings_set_draw_distance
 CS2_HIGHLIGHTING_OFF   = refs.client_scripts.highlighting_off
 CS2_HIGHLIGHTING_ON    = refs.client_scripts.highlighting_on
-CS2_CC_DELETEALL       = refs.client_scripts.cc_deleteall
 
-# HP bar HUD
-COMP_HPBAR_HP         = refs.components.hpbar_hud_hp    # hpbar_hud:hp
-COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:container
 
 CUTSCENE_TABS = (0, 1, 2, 3, 4, 5, 6, 11, 12)
 RESTRICTED_TABS = {
@@ -336,23 +330,7 @@ def _spyglass_tick1(session):
 def _spyglass_tick2(session):
     """Tick 2: Fade to black."""
     session._spyglass_sequence.faded = True
-    # Clear fade text
-    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
-         "FADE_TEXT_CLEAR")
-
-    # Open fade overlay on atmosphere slot
-    if_open_overlay(session, IF_FADE_OVERLAY, COMP_OVERLAY_ATMO)
-
-    # Fade: transparent → opaque (alpha 255→0 in OSRS convention)
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 50)
-
-    # Hide HP bar
-    if_set_hide(session, COMP_HPBAR_HP, True)
-    # CC_DELETEALL on hpbar container
-    run_client_script(session, CS2_CC_DELETEALL,
-                      (COMP_HPBAR_CONTAINER[0] << 16 |
-                       COMP_HPBAR_CONTAINER[1]))
-
+    fade_out(session, 50)
     _queue_spyglass(session, 2, _spyglass_tick4)
 
 
@@ -421,12 +399,7 @@ def _queue_next_view_event(session):
 
 def _restore_spyglass(session):
     _leave_cutscene(session, session._spyglass_sequence)
-    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
-         "FADE_TEXT_CLEAR_EXIT")
-    if_open_overlay(session, IF_FADE_OVERLAY, COMP_OVERLAY_ATMO)
-    # Fade: opaque → transparent
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 0, 0, 255, 50)
-
+    fade_in(session, 50, hide_hp=False)
     _queue_spyglass(session, 2, _complete_spyglass)
 
 
