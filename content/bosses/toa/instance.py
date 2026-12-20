@@ -72,68 +72,6 @@ LOC_LOBBY_ENTRY = 46089             # toa_lobby_raid_entry
 # Grouping Obelisk — opens the party finder (46069 is the no-op variant)
 LOC_GROUPING_OBELISK = 46068        # toa_grouping_board
 
-# Nexus path doors — each path has 3 variants (open / unselected / closed)
-LOC_SCABARAS_DOOR       = 46155     # toa_nexus_scabaras_door
-LOC_SCABARAS_UNSELECTED = 46156     # toa_nexus_scabaras_door_unselected
-LOC_APMEKEN_DOOR        = 46158     # toa_nexus_apmeken_door
-LOC_APMEKEN_UNSELECTED  = 46159     # toa_nexus_apmeken_door_unselected
-LOC_CRONDIS_DOOR        = 46161     # toa_nexus_crondis_door
-LOC_CRONDIS_UNSELECTED  = 46162     # toa_nexus_crondis_door_unselected
-LOC_HET_DOOR            = 46164     # toa_nexus_het_door
-LOC_HET_UNSELECTED      = 46165     # toa_nexus_het_door_unselected
-LOC_WARDENS_DOOR        = 46167     # toa_nexus_wardens_door
-LOC_WARDENS_OPEN        = 46168     # toa_nexus_wardens_door_open
-
-# Door loc → path key
-DOOR_TO_PATH = {
-    LOC_CRONDIS_DOOR: "crondis",
-    LOC_CRONDIS_UNSELECTED: "crondis",
-    LOC_SCABARAS_DOOR: "scabaras",
-    LOC_SCABARAS_UNSELECTED: "scabaras",
-    LOC_APMEKEN_DOOR: "apmeken",
-    LOC_APMEKEN_UNSELECTED: "apmeken",
-    LOC_HET_DOOR: "het",
-    LOC_HET_UNSELECTED: "het",
-}
-
-# Zebak entrance corridor → boss arena transition
-LOC_ZEBAK_TELEPORT = 45506          # zebak_teleport ("Teleport crystal", op1=Use)
-ZEBAK_ARENA = (3936, 5408)          # boss arena center (crystal destination)
-
-# Boss teleport crystals — one in each boss room's entrance corridor
-LOC_KEPHRI_CRYSTAL   = 45505        # kephri_teleport
-LOC_BABA_CRYSTAL     = 45754        # baba_teleport
-LOC_AKKHA_CRYSTAL    = 45866        # akkha_teleport
-LOC_WARDENS_CRYSTAL  = 45579        # wardens_teleport
-LOC_CONTINUE_CRYSTAL = 45137        # toa_teleport_crystal_continue (generic)
-LOC_WARDENS_CONTINUE = 45138        # toa_teleport_crystal_continue_wardens
-
-# Crystal loc → boss room key mapping
-CRYSTAL_TO_ROOM = {
-    LOC_ZEBAK_TELEPORT:  "zebak",
-    LOC_KEPHRI_CRYSTAL:  "kephri",
-    LOC_BABA_CRYSTAL:    "baba",
-    LOC_AKKHA_CRYSTAL:   "akkha",
-    LOC_WARDENS_CRYSTAL: "wardens1",
-    LOC_WARDENS_CONTINUE: "wardens1",
-}
-
-# All exit loc IDs across all rooms (generic + per-room)
-ALL_EXIT_LOCS = {
-    45128,  # toa_door_exit (generic)
-    45130,  # toa_door_exit_small
-    45144,  # toa_entrance_kephri_main
-    45844,  # toa_entrance_baba02
-    46055,  # toa_entrance_akkha01
-    45453,  # toa_crondis_exit
-    45543,  # toa_zebak_exit
-    45129,  # toa_door_exit_wardens
-}
-
-# Barrier — blockwalk=yes 1x1 loc, op1=Pass. Divides rooms into sections.
-LOC_BARRIER = 45135                 # toa_path_barrier
-
-
 # ======================================================================
 # Coordinates
 # ======================================================================
@@ -630,40 +568,9 @@ class ToaInstanceScript(InstanceScript):
 
     def configure(self, bus, server):
         self.retrieval = ToaRetrieval(bus, server)
-        self.travel = RaidTravel(bus, self.manager, self._go_to_room, self.default_leave_flow)
+        self.travel = RaidTravel(bus, self.manager, self._go_to_room, self.default_leave_flow,
+                                 self._enter_zebak)
         register_teleport_validator(toa_mechanics.teleport_refusal)
-        for loc_id in DOOR_TO_PATH:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self._on_nexus_door)
-
-        # Wardens door (after all 4 paths cleared)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_DOOR,
-                                self._on_wardens_door)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_OPEN,
-                                self._on_wardens_door)
-
-        for loc_id in ALL_EXIT_LOCS:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self.travel.abandon)
-
-        bus.subscribe_if_absent("loc_op1", LOC_BARRIER,
-                                self._on_barrier_pass)
-
-        # --- Per-room transition locs (teleport crystals) ---
-        bus.subscribe_if_absent("loc_op1", LOC_ZEBAK_TELEPORT,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_KEPHRI_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_BABA_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_AKKHA_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_CONTINUE,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_CONTINUE_CRYSTAL,
-                                self._on_boss_crystal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
         toa_party.init(bus, server)
@@ -822,7 +729,7 @@ class ToaInstanceScript(InstanceScript):
         toa_party.close_raid_hud(player)
         room = raid.get_or_create_room(raid.current_room)
         started = room.stage == toa_scaling.EncounterStage.STARTED
-        unsafe = logout and started and self._in_challenge(instance, room, player)
+        unsafe = logout and started and toa_mechanics.in_challenge(instance, room, player)
         if raid.tombs_failure:
             self.retrieval.store(player, state.protect_item_at_death, logout)
         elif unsafe and raid.permitted_deaths != -1:
@@ -883,96 +790,6 @@ class ToaInstanceScript(InstanceScript):
             self._enter_crondis(session)
         elif room_key == "tomb":
             self.travel.spawn_osmumten(session)
-
-    def _on_nexus_door(self, session, info, **_):
-        inst_session = self.travel.instance_for(session)
-        if inst_session is None:
-            return
-        loc_id = info.get("id") if isinstance(info, dict) else \
-                 getattr(info, "id", None)
-        if loc_id is None:
-            return
-        room_key = DOOR_TO_PATH.get(loc_id)
-        if room_key is None:
-            return
-
-        raid = inst_session.toa_raid
-        raid.current_path = toa_scaling.ROOM_TO_PATH.get(room_key)
-
-        if raid.start_tick == 0:
-            raid.start_tick = self._tick()
-            if raid.time_limit_minutes != -1:
-                for p in self.manager._players_in(inst_session):
-                    self.manager._mes(p,
-                        f"Overall time to beat: "
-                        f"<col=ef1020>"
-                        f"{raid.time_limit_minutes}:00</col>. "
-                        f"The timer has started!")
-
-        self._go_to_room(inst_session, room_key)
-
-    def _on_wardens_door(self, session, info, **_):
-        inst_session = self.travel.instance_for(session)
-        if inst_session is None:
-            return
-        raid = inst_session.toa_raid
-        if not raid.all_paths_cleared():
-            self.manager._mes(
-                session,
-                "You must complete all four paths before "
-                "entering the Wardens' chamber.")
-            return
-        self._go_to_room(inst_session, "wardens1")
-
-    # ------------------------------------------------------------------
-    # Barrier (Pass)
-    # ------------------------------------------------------------------
-    def _walk_barrier(self, session, bx, bz):
-        """Walk 2 tiles through a barrier (same as old pass-through).
-        Source: TOARaidArea.walkBarrier()."""
-        px, pz = session.cur_x, session.cur_z
-        dx, dz = px - bx, pz - bz
-        if abs(dx) >= abs(dz):
-            dest_x = bx - 1 if dx > 0 else bx + 1
-            dest_z = bz
-        else:
-            dest_x = bx
-            dest_z = bz - 1 if dz > 0 else bz + 1
-        run_dx = dest_x - px
-        run_dz = dest_z - pz
-        session.player_info_state.set_run(run_dx, run_dz)
-        session.cur_x = dest_x
-        session.cur_z = dest_z
-
-    def _on_barrier_pass(self, session, info, interaction=None, **_):
-        inst_session = self.travel.instance_for(session)
-        if inst_session is None:
-            return
-        raid = inst_session.toa_raid
-
-        bx = info.get("x") if isinstance(info, dict) else \
-             getattr(info, "x", None)
-        bz = info.get("z") if isinstance(info, dict) else \
-             getattr(info, "z", None)
-        if bx is None or bz is None:
-            return
-
-        room_key = raid.current_room
-        room = raid.get_or_create_room(room_key)
-        inside = self._in_challenge(inst_session, room, session)
-        if room.stage == toa_scaling.EncounterStage.STARTED and inside:
-            self.manager._mes(session, "You can't leave until the challenge is over.")
-        elif room.stage in (toa_scaling.EncounterStage.STARTED, toa_scaling.EncounterStage.COMPLETED):
-            self._walk_barrier(session, bx, bz)
-        elif not inside:
-            def begin():
-                name = toa_mechanics.challenge_name_barrier(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(), name)
-                for p in self.manager._players_in(inst_session):
-                    self.manager._mes(p,
-                        f"Challenge started: {name}")
-                self._walk_barrier(session, bx, bz)
-            self.travel.confirm(session, inst_session, interaction, "Begin the challenge?", begin)
 
     # ------------------------------------------------------------------
     # Crondis puzzle
@@ -1420,55 +1237,6 @@ class ToaInstanceScript(InstanceScript):
                                                 # combat.py owns movement
         self.manager._server.npc_world.step_npc(croc, dx, dz)
 
-    # ------------------------------------------------------------------
-    # Boss teleport crystal (generic for all boss rooms)
-    # ------------------------------------------------------------------
-    def _on_boss_crystal(self, session, info, interaction=None, **_):
-        inst_session = self.travel.instance_for(session)
-        if inst_session is None:
-            return
-
-        loc_id = info.get("id") if isinstance(info, dict) else \
-                 getattr(info, "id", None)
-        room_key = CRYSTAL_TO_ROOM.get(loc_id)
-
-        raid = inst_session.toa_raid
-        if loc_id == LOC_CONTINUE_CRYSTAL and room_key is None:
-            path_idx = toa_scaling.ROOM_TO_PATH.get(raid.current_room)
-            room_key = toa_scaling.PATH_TO_BOSS.get(path_idx)
-        if room_key is None:
-            return
-
-        room = raid.get_or_create_room(room_key)
-        region = self.manager.regions.get(inst_session.id)
-        if region is None:
-            return
-
-        def _do_enter():
-            # Start the room lifecycle if not yet started
-            if room.stage == toa_scaling.EncounterStage.NOT_STARTED:
-                name = toa_mechanics.challenge_name_crystal(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(),
-                                          name)
-                for p in self.manager._players_in(inst_session):
-                    self.manager._mes(p,
-                        f"Challenge started: {name}")
-
-            # Teleport to the boss arena
-            spawn = toa_scaling.CHALLENGE_SPAWNS.get(room_key)
-            if spawn is not None:
-                from engine.game.movement import telejump
-                ix, iz = region.to_instance(spawn[0], spawn[1])
-                telejump(session, ix, iz, spawn[2] if len(spawn) > 2 else 0)
-
-            if room_key == "zebak" and "zebak" not in raid.game_state:
-                self._enter_zebak(inst_session)
-
-        if room_key != "wardens1" and room.stage == toa_scaling.EncounterStage.NOT_STARTED:
-            self.travel.confirm(session, inst_session, interaction, "Begin the challenge?", _do_enter)
-        else:
-            _do_enter()
-
     def _enter_zebak(self, session):
         """Spawn Zebak + tail at arena center.  Initialize fight state
         and start the per-tick controller loop."""
@@ -1888,7 +1656,7 @@ class ToaInstanceScript(InstanceScript):
         for player in self.manager._players_in(session):
             state = raid.player_states.get(player.username.lower())
             if (state and not state.is_ghost and player.logged_in and player.combat.dying_ticks < 0
-                    and self._in_challenge(session, room, player)):
+                    and toa_mechanics.in_challenge(session, room, player)):
                 yield player
 
     def _queue_zebak_hit(self, session, player, damage, *, acid=False):
@@ -2217,7 +1985,7 @@ class ToaInstanceScript(InstanceScript):
                 heal_hitpoints(player, player.max_hp)
             player.invulnerable_ticks = toa_scaling.GRACE_ROOM_COMPLETE
             self._set_ghost(raid, player, False)
-            if spawn and not self._in_challenge(session, room, player):
+            if spawn and not toa_mechanics.in_challenge(session, room, player):
                 x, z, level = spawn
                 self.manager._telejump(player, *session.region.to_instance(x, z), level)
 
@@ -2326,7 +2094,7 @@ class ToaInstanceScript(InstanceScript):
             if not toa_mechanics.is_raid_member(session, player):
                 continue
             state = raid.player_states[player.username.lower()]
-            if not state.is_ghost or self._in_challenge(session, room, player):
+            if not state.is_ghost or toa_mechanics.in_challenge(session, room, player):
                 return
             players.append((player, state))
         if not players:
@@ -2379,8 +2147,3 @@ class ToaInstanceScript(InstanceScript):
         for drop in state.locust_drops:
             self.server.ground_objs.delete(drop)
         state.locust_drops.clear()
-
-    @staticmethod
-    def _in_challenge(session, room, player):
-        x, z = session.region.to_source(player.cur_x, player.cur_z)
-        return toa_scaling.inside_challenge_area(room.room_key, x, z, player.cur_level)

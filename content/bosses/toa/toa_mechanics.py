@@ -22,21 +22,6 @@ from content.bosses.toa.toa_scaling import (
 )
 
 
-# ======================================================================
-# Challenge names
-# ======================================================================
-#
-# Source: TOARaidArea.getCurrentChallengeName(boolean path).
-# Barrier entry (puzzle rooms) → "Path of {name}".
-# Crystal entry (boss rooms) → boss name.
-
-_PATH_CHALLENGE_NAMES = {
-    TOAPath.APMEKEN:  "Path of Apmeken",
-    TOAPath.SCABARAS: "Path of Scabaras",
-    TOAPath.HET:      "Path of Het",
-    TOAPath.CRONDIS:  "Path of Crondis",
-}
-
 _BOSS_CHALLENGE_NAMES = {
     "zebak":    "Zebak",
     "kephri":   "Kephri",
@@ -47,19 +32,9 @@ _BOSS_CHALLENGE_NAMES = {
 }
 
 
-def challenge_name_barrier(room_key):
-    """Challenge name for barrier entry: 'Path of {name}'.
-    Source: getCurrentChallengeName(true)."""
-    path = ROOM_TO_PATH.get(room_key)
-    if path is not None:
-        return _PATH_CHALLENGE_NAMES.get(path, room_key)
-    return _BOSS_CHALLENGE_NAMES.get(room_key, room_key)
-
-
-def challenge_name_crystal(room_key):
-    """Challenge name for crystal entry: boss name.
-    Source: getCurrentChallengeName(false)."""
-    return _BOSS_CHALLENGE_NAMES.get(room_key, room_key)
+def in_challenge(instance, room, player):
+    x, z = instance.region.to_source(player.cur_x, player.cur_z)
+    return inside_challenge_area(room.room_key, x, z, player.cur_level)
 
 
 # ======================================================================
@@ -123,7 +98,6 @@ class RaidState:
         self.room_states = {}
 
         self.paths_cleared = set()
-        self.current_path = None
         self.boss_levels = [0] * TOAPath.COUNT
 
         self.start_tick = 0
@@ -195,27 +169,21 @@ class RaidState:
 # (messages, teleports, music, animations).  The controller reads
 # the return values and state to decide what effects to perform.
 
-def start_room(room, raid, current_tick, challenge_name):
-    """NOT_STARTED → STARTED.  Lock team size, start the clock.
-
-    Args:
-        room: RoomState to transition.
-        raid: RaidState (reads original_players).
-        current_tick: current game cycle.
-        challenge_name: display name (from challenge_name_barrier
-                        or challenge_name_crystal).
-
-    Source: TOARaidArea.startRoom() lines 291-296.
-    """
+def start_room(room, raid, current_tick):
+    if room.stage != EncounterStage.NOT_STARTED or raid.room_states.get(raid.current_room) is not room:
+        return False
+    if room.room_key in PUZZLE_ROOMS:
+        room.name = f"Path of {PATH_NAMES[ROOM_TO_PATH[room.room_key]]}"
+    elif room.room_key in _BOSS_CHALLENGE_NAMES:
+        room.name = _BOSS_CHALLENGE_NAMES[room.room_key]
+    else:
+        return False
     room.challenge_start_tick = current_tick
     room.stage = EncounterStage.STARTED
     room.team_size = len(raid.original_players)
-    room.name = challenge_name
-
-    # Start the raid timer on the first non-nexus room.
-    # Source: TOAManager.enter() lines 260-265.
-    if raid.start_tick == 0 and room.room_key != "nexus":
+    if raid.start_tick == 0:
         raid.start_tick = current_tick
+    return True
 
 
 def complete_room(room, raid, current_tick):

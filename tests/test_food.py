@@ -635,7 +635,7 @@ class FoodTests(unittest.TestCase):
         self.assertIn(encode_varp(3587, 32 << 2, "")[:2], packets)
         self.assertEqual(packets[-1], script_codecs.run_client_script(5931, 4376, 900))
         self.assertEqual(player.run_energy, 75)
-        self.server.bus.publish("loc_op1", 46164, session=player, info={"id": 46164})
+        self.raid_door(46164, 2)
         self.server.bus.publish_unbound("player_tick", session=player, tick=125)
         self.assertEqual(player.varps.get_varbit(14344), 31)
         self.assertEqual(player.run_energy, 100)
@@ -1494,7 +1494,7 @@ class FoodTests(unittest.TestCase):
         ])
         self.assertEqual(self.click((3, 27337)), [])
         self.assertEqual(self.click((3, 27335)), [self.snapshot()])
-        self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+        self.raid_door(46164, 2)
         self.assertEqual(self.manager.session_for_player(self.player).toa_raid.current_room, "het")
         self.player.packet_writer.reset_mock()
         for tick in range(100, 138):
@@ -1556,7 +1556,7 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(self.player.adrenaline_until, self.server.tick + 250)
             self.assertEqual(self.player.potion_delay_until, self.server.tick + 3)
             if result:
-                self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+                self.raid_door(46164, 2)
                 self.assertEqual(instance.toa_raid.current_room, "het")
                 self.assertEqual(self.click((3, 27341)), [])
                 self.assertEqual(self.inv[3], result)
@@ -1857,10 +1857,10 @@ class FoodTests(unittest.TestCase):
     def start_het(self, *invocations):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(*invocations, member=member)
-        self.server.bus.publish("loc_op1", 46164, session=self.player, info={"id": 46164})
+        self.raid_door(46164, 2)
         raid = instance.toa_raid
         room = raid.get_or_create_room("het")
-        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Strength")
+        toa_mechanics.start_room(room, raid, self.server.tick)
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3680, 5280)
         return instance, room, member
 
@@ -1958,13 +1958,113 @@ class FoodTests(unittest.TestCase):
 
         water()
         self.assertEqual(state["water"], 0)
-        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Resourcefulness")
+        toa_mechanics.start_room(room, raid, self.server.tick)
         for _ in range(2):
             water()
         self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
         self.assertFalse(raid.paths_cleared)
         self.raid_door(45397, 2)
         self.assertEqual(raid.current_room, "zebak")
+
+    def test_nexus_selection_checks_leader_room_and_path_before_moving_party(self):
+        self.raid_dialogs()
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        raid = instance.toa_raid
+        raid.original_players.reverse()
+        self.raid_door(46164, 2, member)
+        self.assertEqual(raid.current_room, "nexus")
+        raid.paths_cleared.add(toa_scaling.ROOM_TO_PATH["scabaras"])
+        self.raid_door(46155, 2)
+        self.raid_door(46164)
+        self.assertEqual(raid.current_room, "nexus")
+        self.raid_reply(2)
+        self.assertEqual(raid.start_tick, 0)
+        self.raid_door(46165)
+        self.raid_reply(1)
+        self.assertEqual(raid.current_room, "het")
+        self.assertEqual(raid.start_tick, self.server.tick)
+        region = instance.region
+        self.raid_door(46158, 2)
+        self.assertIs(instance.region, region)
+        self.assertEqual(raid.current_room, "het")
+
+    def test_nexus_promotes_remaining_member_and_requires_all_paths_for_wardens(self):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        raid = instance.toa_raid
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.raid_door(46168, 2, member)
+        self.assertEqual(raid.current_room, "nexus")
+        raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
+        self.raid_door(46168, 2, member)
+        self.assertEqual(raid.current_room, "wardens1")
+
+    def test_crystal_cannot_start_a_different_room(self):
+        self.raid_dialogs()
+        instance, _, _ = self.start_het()
+        for loc in (45506, 45137, 45138, 45579):
+            with self.subTest(loc=loc):
+                self.raid_door(loc)
+                self.assertIsNone(getattr(self.player, "pending_chat", None))
+                self.assertNotIn("zebak", instance.toa_raid.room_states)
+                self.assertNotIn("akkha", instance.toa_raid.room_states)
+                self.assertNotIn("wardens1", instance.toa_raid.room_states)
+
+    def test_crystal_quick_start_invalidates_pending_start_and_allows_join(self):
+        self.raid_dialogs()
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        self.toa._go_to_room(instance, "akkha")
+        room = instance.toa_raid.room_states["akkha"]
+        self.raid_door(45866)
+        self.assertIsNotNone(self.player.pending_chat)
+        self.raid_door(45866, 2, member)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.assertEqual(member.cur_level, 1)
+        started = self.server.tick
+        self.server.tick += 1
+        self.raid_reply(1)
+        self.assertEqual(self.player.cur_level, 0)
+        self.raid_door(45866)
+        self.assertEqual(self.player.cur_level, 1)
+        self.assertEqual(room.challenge_start_tick, started)
+        self.assertEqual(room.team_size, 2)
+        self.assertEqual(room.name, "Akkha")
+
+    def test_crystal_confirmation_and_wardens_arrival(self):
+        self.raid_dialogs()
+        instance = self.enter_toa()
+        raid = instance.toa_raid
+        for key, loc in (("kephri", 45505), ("baba", 45754)):
+            with self.subTest(room=key):
+                self.toa._go_to_room(instance, key)
+                room = raid.room_states[key]
+                self.raid_door(loc)
+                self.raid_reply(2)
+                self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+                self.raid_door(loc)
+                self.raid_reply(1)
+                self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+                self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z),
+                                 toa_scaling.CHALLENGE_SPAWNS[key][:2])
+        self.toa._go_to_room(instance, "wardens1")
+        self.raid_door(45579)
+        self.assertEqual(self.player.cur_level, 1)
+        self.assertEqual(raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
+
+    def test_puzzle_barrier_quick_pass_starts_once_and_prevents_retreat(self):
+        instance = self.enter_toa()
+        self.raid_door(46164, 2)
+        room = instance.toa_raid.room_states["het"]
+        x, z = instance.region.to_instance(3691, 5280)
+        self.player.cur_x, self.player.cur_z = x + 1, z
+        info = {"id": 45135, "x": x, "z": z}
+        for op in (2, 1):
+            self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info=info)
+            self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+            self.assertEqual(self.player.cur_x, x - 1)
+        self.assertEqual(room.name, "Path of Het")
 
     def advance_death(self, ticks):
         combat = self.server.combat_system
@@ -1980,8 +2080,6 @@ class FoodTests(unittest.TestCase):
         instance = self.enter_toa(member=member)
         self.toa._go_to_room(instance, "zebak")
         raid = instance.toa_raid
-        room = raid.get_or_create_room("zebak")
-        toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
         for player in (self.player, member):
             player.npc_info_state = NpcInfoState()
             player.cur_x, player.cur_z = instance.region.to_instance(3934, 5408)
@@ -1989,7 +2087,7 @@ class FoodTests(unittest.TestCase):
         combat.server = self.server
         combat.npc_combat.get.return_value = SimpleNamespace(hitpoints=100, attackrate=4)
         combat.engage_npc.side_effect = lambda npc, player: CombatSystem.engage_npc(combat, npc, player)
-        self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
+        self.raid_door(45506, 2)
         self.player.cur_x, self.player.cur_z = member.cur_x, member.cur_z
         return instance, raid.game_state["zebak"], member
 
@@ -2153,7 +2251,6 @@ class FoodTests(unittest.TestCase):
         instance, hazards, member = self.start_zebak()
         self.toa.default_leave_flow(member)
         raid = instance.toa_raid
-        room = raid.room_states["zebak"]
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
         hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
@@ -2164,8 +2261,7 @@ class FoodTests(unittest.TestCase):
         self.assertNotIn("zebak", raid.game_state)
         self.assertFalse(self.manager.npcs.members(instance.id))
         self.advance_death(3)
-        toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
-        self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
+        self.raid_door(45506, 2)
         self.advance_death(2)
         self.assertEqual(len(self.manager.npcs.members(instance.id)), 2)
         self.assertFalse(raid.game_state["zebak"]["acid_tiles"])
@@ -2461,7 +2557,7 @@ class FoodTests(unittest.TestCase):
         self.toa._go_to_room(instance, "crondis")
         raid = instance.toa_raid
         room = raid.room_states["crondis"]
-        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Resourcefulness")
+        toa_mechanics.start_room(room, raid, self.server.tick)
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3943, 5280)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(12)

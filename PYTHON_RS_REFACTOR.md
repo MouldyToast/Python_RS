@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind challenge entry to the current Tombs of Amascut encounter.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, preserve the active instance when a room cannot be allocated.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,21 +69,23 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Tombs challenge entry
+## Active batch · Instance room replacement
 
-Start with the registered crystal 45506 in [FoodTests](tests/test_food.py).
-Use it during Het and verify that accepting cannot start Zebak in another
-room. Compare ToaRaidScript.teleportCrystal, barrier and confirmBeginChallenge
-with [the controller](content/bosses/toa/instance.py) and
-[RaidTravel](content/bosses/toa/toa_travel.py). Bind entry to the current room,
-share challenge start and announcement, and check normal and quick operations
-against cache 2796. Preserve joining an active challenge without restarting it.
-Verify ghost, wipe, logout, stale replies and concurrent party entry. Check
-Wardens separately before changing its lifecycle.
+Start in [FoodTests](tests/test_food.py) with a completed puzzle. Fail
+allocation on Quick-Enter and check the existing NPCs, boss configuration,
+indexes, region, party positions and encounter. [The controller](content/bosses/toa/instance.py)
+writes the next room's boss and spawn lists before InstanceManager.swap_region
+allocates it. Compare OpenRune ToaRaid.advanceTo, ToaTravel.proceed and
+resolveTarget with InstanceRegionManager._reserve_region. Keep successful
+swaps party-wide. Verify failed Nexus entry leaves the timer alone and
+retries move the party once. Cover stale sessions and partial copies.
 
-Next inspect Nexus path selection and Wardens access against pathDoor,
-wardensDoor and ToaTravel.resolveTarget. Verify leader restrictions, duplicate
-path attempts, completion and membership before changing party movement.
+**Tombs follow-up** · Compare MainHallEncounter with cache 2796 Nexus
+14160. Closed Wardens 46167 lacks operations, open 46168 has both. Check
+the actual scenery replacement and completed path doors before enabling
+more paths. WardensEncounter.beginChallenge needs its own initiator
+(11690), separate from crystal arrival. Compare barrier crossing with
+forcedWalk and Python force_walk before changing movement timing.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

@@ -3,7 +3,7 @@ from functools import partial
 from api.player_output.dialogs import Dialogue
 from content.bosses.toa import toa_mechanics
 from content.bosses.toa.toa_scaling import (
-    CHALLENGE_SPAWNS, EncounterStage, PATH_TO_BOSS, ROOM_TO_PATH,
+    CHALLENGE_SPAWNS, EncounterStage, PATH_NAMES, PATH_TO_BOSS, PUZZLE_ROOMS, ROOM_TO_PATH,
 )
 
 
@@ -19,20 +19,53 @@ OSMUMTEN_LOCATIONS = {
 
 
 NORTH, WEST, EAST = 1, 3, 4
+BARRIER = 45135
+BOSS_CRYSTALS = {45506: "zebak", 45505: "kephri", 45754: "baba", 45866: "akkha"}
+WARDENS_CRYSTAL = 45579
 PUZZLE_EXITS = {45131: "het", 45397: "crondis", 45337: "scabaras", 45500: "apmeken"}
 
 
+ALL_EXIT_LOCS = {
+    45128,  # toa_door_exit (generic)
+    45130,  # toa_door_exit_small
+    45144,  # toa_entrance_kephri_main
+    45844,  # toa_entrance_baba02
+    46055,  # toa_entrance_akkha01
+    45453,  # toa_crondis_exit
+    45543,  # toa_zebak_exit
+    45129,  # toa_door_exit_wardens
+}
+
+NEXUS_DOORS = {
+    "scabaras": (46155, 46156),
+    "apmeken": (46158, 46159),
+    "crondis": (46161, 46162),
+    "het": (46164, 46165),
+    "wardens1": (46168,),
+}
+
+
 class RaidTravel:
-    def __init__(self, bus, manager, advance, leave):
+    def __init__(self, bus, manager, advance, leave, enter_zebak):
         self.manager = manager
         self.advance = advance
         self.leave = leave
+        self.enter_zebak = enter_zebak
+        for loc in ALL_EXIT_LOCS:
+            bus.subscribe_if_absent("loc_op1", loc, self.abandon)
+        for op in (1, 2):
+            event = f"loc_op{op}"
+            for room, doors in NEXUS_DOORS.items():
+                for door in doors:
+                    bus.subscribe_if_absent(event, door, partial(self.nexus, room=room, quick=op == 2))
+            bus.subscribe_if_absent(event, BARRIER, partial(self.barrier, quick=op == 2))
+            for loc, boss in BOSS_CRYSTALS.items():
+                bus.subscribe_if_absent(event, loc, partial(self.crystal, boss=boss, quick=op == 2))
+            for door, puzzle in PUZZLE_EXITS.items():
+                bus.subscribe_if_absent(event, door, partial(self.puzzle_exit, puzzle=puzzle, quick=op == 2))
+        bus.subscribe_if_absent("loc_op1", WARDENS_CRYSTAL, partial(self.crystal, boss="wardens1"))
         for op in (1, 3):
             bus.subscribe_if_absent(f"npc_op{op}", OSMUMTEN_NPC_ID, self.osmumten)
-        for door, puzzle in PUZZLE_EXITS.items():
-            for op in (1, 2):
-                bus.subscribe_if_absent(f"loc_op{op}", door, partial(
-                    self.puzzle_exit, puzzle=puzzle, quick=op == 2))
 
     def instance_for(self, player):
         instance = self.manager.session_for_player(player)
@@ -74,6 +107,44 @@ class RaidTravel:
         self.confirm(session, instance, interaction, "Abandon the raid?", leave,
                      ("Yes, abandon the raid.", "No, I want to stay."))
 
+    def nexus(self, session, *, room, quick, interaction=None, **_):
+        instance = self.instance_for(session)
+        if instance is None or instance.toa_raid.current_room != "nexus":
+            return
+        raid = instance.toa_raid
+        leader = instance.owner
+        if leader not in raid.original_players or leader not in instance.occupants:
+            leader = next(name for name in raid.original_players if name in instance.occupants)
+        if session.username.lower() != leader:
+            self.manager._mes(session, f"Your leader, {leader}, must enter first.")
+            return
+
+        if room == "wardens1":
+            if not raid.all_paths_cleared():
+                self.manager._mes(session, "You must complete all four paths before entering the Wardens' chamber.")
+                return
+            question = "Do you wish to proceed to the lower level?"
+        else:
+            path = ROOM_TO_PATH[room]
+            if path in raid.paths_cleared:
+                self.manager._mes(session, "You have already completed this path.")
+                return
+            question = f"Do you wish to walk the Path of {PATH_NAMES[path]}?"
+
+        def proceed():
+            self.advance(instance, room)
+            if raid.start_tick == 0 and room != "wardens1":
+                raid.start_tick = self.manager._tick()
+                if raid.time_limit_minutes != -1:
+                    self.manager._message_occupants(
+                        instance, f"Overall time to beat: <col=ef1020>{raid.time_limit_minutes}:00</col>. "
+                                  "The timer has started!")
+
+        if quick:
+            proceed()
+        else:
+            self.confirm(session, instance, interaction, question, proceed)
+
     def puzzle_exit(self, session, *, puzzle, quick, interaction=None, **_):
         instance = self.instance_for(session)
         if instance is None or instance.toa_raid.current_room != puzzle:
@@ -110,3 +181,68 @@ class RaidTravel:
         room = raid.room_states.get(raid.current_room)
         if room and room.room_key in PATH_TO_BOSS.values() and room.stage == EncounterStage.COMPLETED:
             self.advance(instance, "nexus")
+
+    def enter_challenge(self, player, instance, interaction, quick, enter):
+        raid = instance.toa_raid
+        room = raid.room_states[raid.current_room]
+        if room.stage != EncounterStage.NOT_STARTED or room.room_key == "wardens1":
+            enter()
+            return
+
+        def begin():
+            if toa_mechanics.start_room(room, raid, self.manager._tick()):
+                self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+                enter()
+
+        if quick:
+            begin()
+        else:
+            self.confirm(player, instance, interaction, "Begin the challenge?", begin)
+
+    def crystal(self, session, *, boss, quick=False, interaction=None, **_):
+        instance = self.instance_for(session)
+        if instance is None or instance.toa_raid.current_room != boss:
+            return
+        raid = instance.toa_raid
+
+        def enter():
+            x, z, level = CHALLENGE_SPAWNS[boss]
+            self.manager._telejump(session, *instance.region.to_instance(x, z), level)
+            if (boss == "zebak" and raid.room_states[boss].stage == EncounterStage.STARTED
+                    and boss not in raid.game_state):
+                self.enter_zebak(instance)
+
+        self.enter_challenge(session, instance, interaction, quick, enter)
+
+    def barrier(self, session, info, *, quick, interaction=None, **_):
+        instance = self.instance_for(session)
+        if instance is None or instance.toa_raid.current_room not in PUZZLE_ROOMS:
+            return
+        raid = instance.toa_raid
+        room = raid.room_states[raid.current_room]
+        if toa_mechanics.in_challenge(instance, room, session):
+            if room.stage == EncounterStage.STARTED:
+                self.manager._mes(session, "You can't leave until the challenge is over.")
+                return
+            if room.stage == EncounterStage.NOT_STARTED:
+                return
+        x = info.get("x") if isinstance(info, dict) else getattr(info, "x", None)
+        z = info.get("z") if isinstance(info, dict) else getattr(info, "z", None)
+        if x is not None and z is not None:
+            self.enter_challenge(session, instance, interaction, quick, partial(self._walk_barrier, session, x, z))
+
+    @staticmethod
+    def _walk_barrier(session, bx, bz):
+        px, pz = session.cur_x, session.cur_z
+        dx, dz = px - bx, pz - bz
+        if abs(dx) >= abs(dz):
+            dest_x = bx - 1 if dx > 0 else bx + 1
+            dest_z = bz
+        else:
+            dest_x = bx
+            dest_z = bz - 1 if dz > 0 else bz + 1
+        run_dx = dest_x - px
+        run_dz = dest_z - pz
+        session.player_info_state.set_run(run_dx, run_dz)
+        session.cur_x = dest_x
+        session.cur_z = dest_z
