@@ -1,13 +1,12 @@
 from api.bank import bank_storage
 from api.bank.bank_storage import TAB_ALL
 from api.config import refs
-from api.player_output.ui_api import confirm_overlay, count_dialog, mes
+from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_modal_button
 from engine.game.inv import INV_BANK, get_inv, inv_send
-from .bank_controls import BANK_MODAL, _ALL, _DIALOG_TITLE
+from .bank_controls import BANK_MODAL, _ALL, _DIALOG_TITLE, confirm_bank_removal
 
 IFACE_BANKMAIN = refs.interfaces.bankmain
-COMP_POPUP = refs.components.bankmain_popup
 
 OBJ_BANK_FILLER = 20594
 
@@ -33,7 +32,7 @@ def _is_filler(obj_id):
     return obj_id == OBJ_BANK_FILLER
 
 
-def _add_fillers(session, server, count):
+def _add_fillers(session, count):
     bank = get_inv(session, INV_BANK)
     capacity = bank_storage.bank_capacity(session)
     free = capacity - bank.occupied_space()
@@ -64,62 +63,37 @@ def _add_fillers(session, server, count):
     inv_send(session, bank)
 
 
-def _clear_fillers(session, server, confirmed):
-    if not confirmed:
-        return
-    bank = get_inv(session, INV_BANK)
-    tabs = set()
-    for slot in range(bank.size):
-        entry = bank[slot]
-        if entry is not None and _is_filler(entry[0]):
-            tabs.add(bank_storage.tab_of_slot(session, bank, slot))
-            bank[slot] = None
-    if not tabs:
-        return
-    removed_tabs = 0
-    for original_tab in sorted(tabs, key=lambda t: (t == TAB_ALL, t)):
-        tab = original_tab - removed_tabs if original_tab != TAB_ALL else TAB_ALL
-        size = bank_storage.tab_size(session, tab)
-        gaps = bank_storage.trim_tab(session, bank, tab)
-        if tab != TAB_ALL and size > 0 and gaps == size:
-            removed_tabs += 1
-    inv_send(session, bank)
-
-
-def _on_remove_fillers(session, server):
-    confirm_overlay(
-        session, COMP_POPUP,
+def _on_remove_fillers(session):
+    confirm_bank_removal(
+        session, _is_filler,
         "Clear all fillers?",
         "This option will clear <col=ffb83f>all</col> the bank "
         "fillers throughout your <col=ffb83f>whole bank</col>."
         "<br><br>Are you sure?",
-        "<col=ff0000>Cancel</col>",
         "<col=0dc10d>Clear them all</col>",
-        lambda ok, _s=session, _sv=server: _clear_fillers(_s, _sv, ok))
+        trim_tabs=True)
 
 
-def _on_filler_confirm(session, server):
+def _on_filler_confirm(session, op):
     mode = session.varps.get_varbit(VARBIT_FILLER_MODE)
     if mode == FILLER_MODE_X:
-        count_dialog(session, _DIALOG_TITLE,
-                     lambda n, _s=session, _sv=server:
-                         _add_fillers(_s, _sv, n))
+        count_dialog(session, _DIALOG_TITLE, lambda count: _add_fillers(session, count))
         return
-    _add_fillers(session, server, _FILLER_COUNTS.get(mode, _ALL))
+    _add_fillers(session, _FILLER_COUNTS.get(mode, _ALL))
 
 
-def on_item_op(session, server, bank, op, sub):
+def on_item_op(session, bank, op, sub):
     if op == OP_FILLER_REMOVE_ONE:
         bank[sub] = None
         bank_storage.bank_slot_freed(session, bank, sub)
         inv_send(session, bank)
     elif op == OP_FILLER_REMOVE_ALL:
-        _on_remove_fillers(session, server)
+        _on_remove_fillers(session)
 
 
-def register_handlers(bus, server):
+def register_handlers(bus):
     for child, mode in COMP_FILLER_MODES.items():
         on_modal_button(bus, (IFACE_BANKMAIN, child), BANK_MODAL,
                         lambda session, op, mode=mode: session.varps.set_varbit(VARBIT_FILLER_MODE, mode))
     on_modal_button(bus, (IFACE_BANKMAIN, COMP_FILLER_CONFIRM), BANK_MODAL,
-                    lambda session, op: _on_filler_confirm(session, server))
+                    _on_filler_confirm)

@@ -292,7 +292,7 @@ class PlayerInputProcess:
     def _handle_resume_countdialog(self, session, count):
         from api.player_output.ui_api import resume_input
 
-        resume_input(session, "count", abs(count))
+        resume_input(session, "count", count)
         _flush_varps(session)
 
     def _handle_public_chat(self, session, message):

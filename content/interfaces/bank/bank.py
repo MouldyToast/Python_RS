@@ -95,7 +95,7 @@ class BankOpenScript(PluginScript):
         bank_controls.register_swap_handler(bus)
         bank_worn.register_handlers(bus, server, equip_ctx, deposit=bank_item_ops.deposit,
                                     refresh_side_ops=bank_side_ops.refresh_side_ops)
-        bank_fillers.register_handlers(bus, server)
+        bank_fillers.register_handlers(bus)
         bank_incinerator.register_handlers(bus, server)
         deposit_box.register_handlers(bus, server, equip_ctx)
         bank_tabs.register_search_handler(bus)

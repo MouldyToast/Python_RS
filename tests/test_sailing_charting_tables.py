@@ -29,6 +29,8 @@ from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output
 from net.browser_widget_actions import BrowserWidgetActions
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
 from net.protocol_defs_r243 import ServerProt
 from tests.bank_fixture import BankPacketTestCase
 from tests.test_sailing_progress_tables import fixture_db, build_row
@@ -126,6 +128,62 @@ class CaptainsLogTests(BankPacketTestCase):
         self.assertEqual(amounts, [3])
         self.assertEqual(self.player.varps.get_varbit(18572), 1)
         self.assertEqual(self.player.open_modal_ifaces, [100])
+
+    def test_empty_requires_exact_confirmation_and_uses_clicked_bucket(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        for answer in (0, -1, 2, -2147483648, 2147483647, 1):
+            with self.subTest(answer=answer):
+                bucket._write(self.player, 1, 6)
+                self.backpack[1] = self.backpack[2] = (22997, 1)
+                self.button((149, 0), 7, 2, 22997)
+                self.assertEqual(self.output[-2][0], ServerProt.RUNCLIENTSCRIPT)
+                self.assertEqual(self.output[-1], interface_output.set_hide(289, 2, True))
+                self.output.clear()
+                self.reply(answer)
+                self.reply(1)
+                self.assertIsNone(self.player.pending_input)
+                self.assertEqual(self.output.count(interface_output.close_sub(161, 18)), 1)
+                self.assertEqual(self.backpack[1], (22997, 1))
+                self.assertEqual(self.backpack[2], (22994 if answer == 1 else 22997, 1))
+                self.assertEqual(bucket._read(self.player), 0 if answer == 1 else (1 << 16) | 6)
+
+    def test_fixed_frame_confirmation_uses_the_mounted_host(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        bucket._write(self.player, 1, 6)
+        self.player.current_toplevel = 548
+        self.backpack[1] = (22997, 1)
+        self.button((149, 0), 7, 1, 22997)
+        self.assertEqual(self.player.ui.get_overlay_target(289), 548 << 16 | 43)
+        self.assertIn((548 << 16 | 43).to_bytes(4), self.output[-2][1])
+        self.reply(0)
+        self.assertEqual(self.output[-1], interface_output.close_sub(548, 43))
+
+    def test_empty_rechecks_source_and_discarded_charges(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        for change in ("slot", "charges", "walk", "logout"):
+            with self.subTest(change=change):
+                bucket._write(self.player, 1, 6)
+                self.backpack[1] = (22997, 1)
+                self.button((149, 0), 7, 1, 22997)
+                self.assertTrue(self.player.ui.contains_overlay(289))
+                self.output.clear()
+                if change == "slot":
+                    self.backpack[1] = (995, 1)
+                elif change == "charges":
+                    bucket._write(self.player, 2, 9)
+                elif change == "walk":
+                    self.player.player_info_state = SimpleNamespace()
+                    self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+                before = self.backpack[1], bucket._read(self.player)
+                self.reply(1)
+                self.assertEqual((self.backpack[1], bucket._read(self.player)), before)
+                self.assertFalse(self.player.ui.contains_overlay(289))
+                self.assertEqual(self.output.count(interface_output.close_sub(161, 18)), int(change != "logout"))
 
     def test_confirmation_replacement_and_stale_reply(self):
         bucket = BottomlessBucketPlugin()

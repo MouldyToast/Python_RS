@@ -246,46 +246,22 @@ def collapse_tab(session, bank, tab):
     compact_empty_tabs(session, tab)
 
 
-def remove_all_placeholders(server, bank):
-    """Clear placeholder slots without trimming any tab or moving any item.
-
-    Whole-bank release intentionally leaves the gaps and tab sizes in
-    place until compress_bank runs on bank reopen. Return the number
-    removed; the interface owns the confirmation and inventory send.
-    """
-    removed = 0
-    for i in range(bank.size):
-        entry = bank[i]
-        if entry is not None and is_placeholder(server, entry[0]):
-            bank[i] = None
-            removed += 1
-    return removed
+def clear_bank_slots(session, bank, slots, *, trim_tabs):
+    tabs = set()
+    for slot in slots:
+        if trim_tabs:
+            tabs.add(tab_of_slot(session, bank, slot))
+        bank[slot] = None
+    for tab in sorted(tabs, reverse=True):
+        trim_tab(session, bank, tab)
 
 
 def remove_tab_placeholders(session, server, bank, tab):
-    """Clear every placeholder inside one tab.
-    [rsmod BankInvScript.removePlaceholders(tab)]
-
-    Distinct from remove_all_placeholders, which covers the whole bank
-    behind a confirmation and leaves gaps until reopen. This one trims
-    immediately and has no prompt or sound —
-    only rsmod's whole-bank overload plays synths.paper_turn.
-
-    Returns False when the tab held none, so the caller can send
-    rsmod's message.
-    """
     start, end = tab_range(session, bank, tab)
-    if end <= start:
+    slots = [slot for slot in range(start, end) if bank[slot] and is_placeholder(server, bank[slot][0])]
+    if not slots:
         return False
-    removed = 0
-    for i in range(start, end):
-        entry = bank[i]
-        if entry is not None and is_placeholder(server, entry[0]):
-            bank[i] = None
-            removed += 1
-    if removed == 0:
-        return False
-    trim_tab(session, bank, tab)
+    clear_bank_slots(session, bank, slots, trim_tabs=True)
     return True
 
 

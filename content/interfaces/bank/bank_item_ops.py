@@ -139,7 +139,7 @@ def on_main_op(session, server, op, sub):
     if bank_fillers._is_filler(entry[0]):
         if op not in (7, 8):
             return False
-        bank_fillers.on_item_op(session, server, bank, op, sub)
+        bank_fillers.on_item_op(session, bank, op, sub)
         return
 
     bus = getattr(server, "bus", None)

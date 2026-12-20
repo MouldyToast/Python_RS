@@ -191,8 +191,7 @@ class BankFillerTests(BankGridTestCase):
         self.click(GRID, op=CLEAR_ALL, sub=6)
         self.assert_popup()
         self.output.clear()
-        # Existing confirmation treats every nonzero count as yes.
-        self.resume(-2)
+        self.resume(1)
         self.assert_contents([PLACEHOLDER, charged, COINS], [1, 1])
         self.assertIs(self.bank[1], charged)
         self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
@@ -287,14 +286,15 @@ class BankFillerTests(BankGridTestCase):
                     self.assertEqual(self.output[1][0], ServerProt.UPDATE_INV_PARTIAL)
                     self.assertFalse(self.player.varps.dirty)
 
-    def test_stale_clear_all_answer_after_last_filler_removed_just_closes_popup(self):
+    def test_clear_one_dismisses_pending_clear_all(self):
         self.seed([FILLER, COINS], [])
         self.click(GRID, op=CLEAR_ALL, sub=0)
         self.click(GRID, op=CLEAR_ONE, sub=0)
         self.assert_contents([COINS], [])
+        self.assertEqual(self.output.count(interface_output.close_sub(*POPUP)), 1)
         self.output.clear()
         self.resume(1)
-        self.assertEqual(self.output, [interface_output.close_sub(*POPUP)])
+        self.assertFalse(self.output)
 
     def test_fillers_hold_capacity_without_changing_ordinary_item_transfers(self):
         self.seed([COINS], [], capacity=2)

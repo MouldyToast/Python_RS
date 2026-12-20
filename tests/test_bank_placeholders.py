@@ -112,8 +112,7 @@ class BankPlaceholderTests(BankGridTestCase):
         self.click(RELEASE_ALL)
         self.assert_popup()
         self.output.clear()
-        # RESUME_P_COUNTDIALOG treats nonzero (including -1) as Yes.
-        self.resume(-1)
+        self.resume(1)
         self.assert_layout([None, charged, None, COINS, None], [1, 2, 1])
         self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 3)
         self.assertIs(self.bank[1], charged)
@@ -151,15 +150,15 @@ class BankPlaceholderTests(BankGridTestCase):
         self.assertEqual(self.output, [])
         self.assert_layout([PLACEHOLDER, COINS], [1])
 
-    def test_stale_confirmation_after_slot_cleared_only_closes_popup(self):
+    def test_single_release_dismisses_pending_release_all(self):
         self.seed([PLACEHOLDER, COINS], [1])
         self.click(RELEASE_ALL)
         self.click(GRID, op=8, sub=0)
         self.assert_layout([COINS], [])
+        self.assertEqual(self.output.count(interface_output.close_sub(*POPUP)), 1)
         self.output.clear()
         self.resume(1)
-        self.assertEqual(self.output, [interface_output.close_sub(*POPUP)])
-        self.assert_layout([COINS], [])
+        self.assertFalse(self.output)
 
     def test_reopened_bank_reuses_freed_capacity_for_existing_transfers(self):
         self.seed([PLACEHOLDER, COINS], [1, 1], selected=2, capacity=2)

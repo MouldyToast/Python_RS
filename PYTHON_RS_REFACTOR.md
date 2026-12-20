@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with binary confirmation replies.**
+**Improve the shared gameplay API and engine first. Start with held-item quantity replies.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,30 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Binary confirmation replies
+## Active batch · Held-item quantity replies
 
-**First change** · Extend CaptainsLogTests.test_confirmation_replacement_and_stale_reply
-in [test_sailing_charting_tables.py](tests/test_sailing_charting_tables.py).
-Use a fresh filled bucket 22997 with six uses for each 149:0 op7 click.
-Through RESUME_P_COUNTDIALOG, reply(0) keeps the bucket and reply(1)
-empties it. Both reply(2) and reply(-1) also discard all six uses.
-CS2 4212 and 5196 bind only 0 and 1. Follow 4208, 4209 and 614.
+**First change** · Extend CaptainsLogTests in
+[test_sailing_charting_tables.py](tests/test_sailing_charting_tables.py).
+Register BottomlessBucketPlugin, put 22994 in slot 1 and 6032 in slot 2,
+then click 149:0 op2 on slot 1. Remove the empty bucket before reply(1).
+The server consumes the compost, returns 1925 and writes 65538 to
+bottomless_charges with no bottomless bucket present. The Fill handlers
+discard the clicked slot and _apply_fill searches for the first bucket.
 
-1. Trace BankInvScript and the pinned confirmOverlay suspension through
-   protected access and dismissal. The pin also checks nonzero. Compare
-   its count decoder with PlayerInputProcess._handle_resume_countdialog,
-   which applies abs before [confirm_overlay](api/player_output/ui_api.py)
-   tests count != 0. Preserve the signed value until the input owner can
-   validate it. Only an explicit 1 should authorise a binary confirmation.
-   Preserve ordinary quantity behaviour and nonbinary overlay replies.
-2. Cover bank filler removal, placeholder release and the bucket through
-   registered clicks. Check cancellation, malformed and duplicate replies,
-   source changes, parent replacement, walking and logout. Verify the
-   target closes once and a stale reply cannot mutate inventory.
-3. Review the bucket's direct IF_SETHIDE for 289:2 after CS2 4212.
-   Compare full-screen and bank hosts before moving presentation into
-   the shared operation. Keep bank side locks and sailing task selection
-   distinct from binary prompts.
+1. Compare the pinned BottomlessMilkBucket.fill slot and resource checks
+   after countDialog with [the compost bucket](content/skills/farming/bottomless_bucket.py).
+   Trace handle_inventory_click, HeldOpScript.use_item and InputDialog.source.
+   Reuse the shared input validation for held quantities where appropriate.
+   Preserve the packed charges, two uses per compost and the current UI.
+2. Verify Fill on 22994 and 22997, both item-use orientations, two matching
+   buckets, moved or replaced items, changed supplies, zero, duplicate replies,
+   walking, delay and logout. Commit only to the selected bucket. A stale
+   answer must leave all resources and charges intact.
+3. Compare live charging callers including Tumeken's shadow, Accursed sceptre
+   and Warped sceptre. Distinguish exact-slot actions from ones which follow
+   the original item when moved. Keep costs, tiers and limits in content.
+   Check bank and sailing replies before changing shared input validation.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

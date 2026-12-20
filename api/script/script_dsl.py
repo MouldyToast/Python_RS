@@ -390,7 +390,7 @@ def _dispatch_modal(session, handler, *args, selection=None, **kwargs):
     if handled is False:
         return
     prompt = getattr(session, "pending_input", None)
-    if isinstance(prompt, InputDialog) and prompt.target is None:
+    if isinstance(prompt, InputDialog) and prompt.cancel_on_action:
         if prompt is previous:
             cancel_input_dialog(session)
         elif selection is not None:

@@ -173,4 +173,6 @@ def decode_obj_dialog(payload):
 
 
 def decode_count_dialog(payload):
-    return int.from_bytes(payload[:4], "big", signed=True)
+    if len(payload) != 4:
+        raise ValueError("RESUME_P_COUNTDIALOG requires a signed 32-bit count")
+    return int.from_bytes(payload, "big", signed=True)

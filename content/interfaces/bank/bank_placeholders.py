@@ -1,13 +1,10 @@
-from api.bank import bank_item_forms, bank_storage
+from api.bank import bank_item_forms
 from api.bank.bank_transactions import VARBIT_LEAVE_PLACEHOLDERS
 from api.config import refs
-from api.player_output.ui_api import confirm_overlay
 from api.script.script_dsl import on_modal_button
-from .bank_controls import BANK_MODAL
-from engine.game.inv import INV_BANK, get_inv, inv_send
+from .bank_controls import BANK_MODAL, confirm_bank_removal
 
 IFACE_BANKMAIN = refs.interfaces.bankmain
-COMP_POPUP = refs.components.bankmain_popup
 
 COMP_PLACEHOLDER_TOGGLE = refs.components.bankmain_placeholder.child
 COMP_RELEASE_PLACEHOLDERS = refs.components.bankmain_release_placeholders.child
@@ -18,27 +15,15 @@ def _on_placeholder_toggle(session, op):
     session.varps.set_varbit(VARBIT_LEAVE_PLACEHOLDERS, 1 - current)
 
 
-def _release_placeholders(session, server, confirmed):
-    if not confirmed:
-        return
-    bank = get_inv(session, INV_BANK)
-    if bank_storage.remove_all_placeholders(server, bank):
-        inv_send(session, bank)
-
-
 def _on_release_placeholders(session, server):
-    bank = get_inv(session, INV_BANK)
-    if not any(item and bank_item_forms.is_placeholder(server, item[0]) for item in bank):
-        return False
-    confirm_overlay(
-        session, COMP_POPUP,
+    return confirm_bank_removal(
+        session, lambda obj: bank_item_forms.is_placeholder(server, obj),
         "Release all placeholders?",
         "This option will release <col=ffb83f>all</col> the "
         "placeholders throughout your <col=ffb83f>whole bank</col>."
         "<br><br>Are you sure?",
-        "<col=ff0000>Cancel</col>",
         "<col=0dc10d>Release them all</col>",
-        lambda confirmed: _release_placeholders(session, server, confirmed))
+        trim_tabs=False)
 
 
 def register_handlers(bus, server):

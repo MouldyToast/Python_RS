@@ -11,6 +11,7 @@ from engine.game.inv import INV_GROUP_STORAGE, INV_PLAYER_TEMP, get_inv
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output, script_codecs
 from net.protocol import encode_if_open_sub, encode_if_set_events
+from net.protocol_defs_r243 import ClientProt
 from tests.bank_fixture import BankPacketTestCase
 
 
@@ -77,6 +78,60 @@ class StorageInputTests(BankPacketTestCase):
                 self.assertEqual(self.output, [interface_output.close_sub(*popup)])
                 self.assertNotIn(906, self.player.ui.events)
                 self.assertFalse(self.player.ui.contains_overlay(906))
+
+    def test_bank_removal_requires_one_reply_and_unchanged_source(self):
+        for entry, action in (((20594, 1), ((12, 12), 8, 0, 20594)),
+                              ((15469, 0), ((12, 140), 1))):
+            for answer in (0, -1, -2, 2, 2147483647, "changed", "replace", 1):
+                with self.subTest(entry=entry, answer=answer):
+                    self.bank[0], self.bank[1] = entry, None
+                    self.open()
+                    self.button(*action)
+                    self.assertTrue(self.player.ui.contains_overlay(289))
+                    self.output.clear()
+                    if answer == "changed":
+                        self.bank[1] = entry
+                    elif answer == "replace":
+                        ui_api.if_open_main(self.player, 100)
+                    self.reply(answer if isinstance(answer, int) else 1)
+                    self.reply(1)
+                    self.assertIsNone(self.player.pending_input)
+                    self.assertFalse(self.player.ui.contains_overlay(289))
+                    self.assertEqual(self.output.count(interface_output.close_sub(12, 109)), 1)
+                    self.assertEqual(self.bank[0], None if answer == 1 else entry)
+                    self.assertEqual(self.bank[1], entry if answer == "changed" else None)
+
+    def test_only_an_accepted_bank_action_dismisses_the_confirmation(self):
+        self.bank[0] = (15469, 0)
+        self.open()
+        self.button((12, 140), 1)
+        prompt = self.player.pending_input
+        self.assertIsNotNone(prompt)
+        self.output.clear()
+        self.button((12, 40), 2)
+        self.assertIs(self.player.pending_input, prompt)
+        self.button((12, 40), 1)
+        self.assertIsNone(self.player.pending_input)
+        self.reply(1)
+        self.assertEqual(self.bank[0], (15469, 0))
+        self.assertEqual(self.output.count(interface_output.close_sub(12, 109)), 1)
+
+    def test_truncated_confirmation_cannot_authorise_removal_in_the_input_tick(self):
+        self.bank[0] = (15469, 0)
+        self.open()
+        self.player.logged_in = True
+        self.inputs.logout_process = PlayerLogoutProcess({}, Mock(), bus=self.bus)
+        self.button((12, 140), 1)
+        self.assertTrue(self.player.ui.contains_overlay(289))
+        self.output.clear()
+        opcode = ClientProt.RESUME_P_COUNTDIALOG[0]
+        self.player.incoming_packets = deque([(opcode, b"\x01"), (opcode, (1).to_bytes(4))])
+        with self.assertLogs("rsprox.input", "ERROR"):
+            self.inputs.process(self.player)
+        self.assertFalse(self.player.logged_in)
+        self.assertIsNone(self.player.pending_input)
+        self.assertEqual(self.bank[0], (15469, 0))
+        self.assertFalse(self.output)
 
     def test_old_editor_reply_cannot_close_replacement_or_release_placeholders(self):
         self.bank[0] = (15469, 0)

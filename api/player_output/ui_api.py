@@ -414,10 +414,11 @@ def _release_busy(session, target=components.chatbox_chatmodal):
 
 
 class InputDialog:
-    def __init__(self, session, kind, callback, target=None):
+    def __init__(self, session, kind, callback, target=None, *, cancel_on_action=True):
         self.session = session
         self.kind = kind
         self.target = target
+        self.cancel_on_action = cancel_on_action
         self.modal = getattr(session, "open_modal_ifaces", None)
         self.callback = callback
         self.source = None
@@ -468,7 +469,7 @@ def resume_input(session, kind, value):
 
 def count_dialog(session, title, callback, *, busy=False):
     clear_chat_dialog(session)
-    session.pending_input = InputDialog(session, "count", callback)
+    session.pending_input = InputDialog(session, "count", lambda value: callback(abs(value)))
     if busy:
         _claim_busy(session)
     _runclientscript(session, 108, title)
@@ -481,14 +482,21 @@ CS2_CONFIRM_OVERLAY = 4212
 def open_input_overlay(session, interface_id, target, callback=None):
     clear_chat_dialog(session)
     if_open_overlay(session, interface_id, target)
-    session.pending_input = InputDialog(session, "count", callback, target)
+    session.pending_input = InputDialog(session, "count", callback, target,
+                                        cancel_on_action=interface_id == POPUPOVERLAY)
 
 
-def confirm_overlay(session, target, title, text, cancel, confirm, callback):
-    open_input_overlay(session, POPUPOVERLAY, target, lambda count: callback(count != 0))
+def confirm_overlay(session, target, title, text, cancel, confirm, on_confirm):
+    def reply(choice):
+        if choice == 1:
+            on_confirm()
+
+    open_input_overlay(session, POPUPOVERLAY, target, reply)
     run_client_script(session, CS2_CONFIRM_OVERLAY,
                       f"{title}|{text}|{cancel}|{confirm}",
-                      pack_combined(*target))
+                      pack_combined(*translate_target(session, *target)))
+    if target == FLOATER:
+        if_set_hide(session, (POPUPOVERLAY, 2), True)
 
 
 def if_set_events(session, comp, start, end, mask, *, send=None):
