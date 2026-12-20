@@ -112,9 +112,10 @@ import logging
 import random
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_held, on_op_held_u, resolve_sym
+from api.script.script_dsl import on_op_held, on_op_held_u
 from content.skills.runecrafting.runecrafting_defs import (PURE_ESSENCE,
                                                            RC_CAPES,
                                                            RUNE_ESSENCE)

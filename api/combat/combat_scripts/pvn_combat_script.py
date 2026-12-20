@@ -1,6 +1,6 @@
 import logging
 
-from api.script.script_dsl import on_op_npc_generic, on_op_npc_t_id
+from api.script.script_dsl import on_op_npc_generic, on_op_npc_t
 from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.combat")
@@ -36,6 +36,6 @@ class PvNCombatScript(PluginScript):
                     return
                 handle_cast_click(npc_combat, session, npc, spell, server.magic_rune_manager, bus, server.tick)
 
-            on_op_npc_t_id(bus, spell.component, cast_npc)
+            on_op_npc_t(bus, spell.component, cast_npc)
 
         logger.info("Registered %d NPC combat spell components", len(combat_spells))

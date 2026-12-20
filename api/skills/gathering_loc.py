@@ -54,6 +54,7 @@ __all__ = ["GatherNode", "GatherTool", "GatheringLocPlugin"]
 import logging
 from dataclasses import dataclass, field
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
@@ -219,12 +220,12 @@ class GatheringLocPlugin(SkillPlugin):
     def _resolve_nodes(self, server):
         nodes = {}
         for node in self.NODES:
-            loc_id = self.resolve(server, node.loc, "loc")
+            loc_id = resolve_sym("loc", node.loc)
             if loc_id in nodes:
                 raise ValueError(
                     f"{type(self).__name__}: duplicate node loc "
                     f"{node.loc!r} (id {loc_id})")
-            depleted_id = self.resolve(server, node.depleted, "loc")
+            depleted_id = resolve_sym("loc", node.depleted)
             models = sum(x is not None for x in (
                 node.deplete_chance, node.despawn_time,
                 node.deplete_range))
@@ -243,8 +244,8 @@ class GatheringLocPlugin(SkillPlugin):
                 node=node,
                 loc_id=loc_id,
                 depleted_id=depleted_id,
-                product_id=self.resolve(server, node.product, "obj"),
-                rates={self.resolve(server, k, "obj"): v
+                product_id=resolve_sym("obj", node.product),
+                rates={resolve_sym("obj", k): v
                        for k, v in node.rates.items()},
             )
             if depleted_id != loc_id:
@@ -254,7 +255,7 @@ class GatheringLocPlugin(SkillPlugin):
     def _resolve_tools(self, server):
         tools = []
         for tool in self.TOOLS:
-            obj_id = self.resolve(server, tool.obj, "obj")
+            obj_id = resolve_sym("obj", tool.obj)
             level = tool.level
             if level is None:
                 defn = server.entity_defs.objs.get(obj_id)

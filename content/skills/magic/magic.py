@@ -26,7 +26,7 @@ from api.player_output.ui_api import (
     if_open_main, if_set_text,
     mes, run_client_script, start_buff_timers,
 )
-from api.script.script_dsl import modal_open, on_op_held_named
+from api.script.script_dsl import modal_open, on_op_held
 from api.spells_autocast.autocast_weapons import set_spellbook
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
@@ -181,7 +181,7 @@ class MagicPlugin(PluginScript):
         self._register_targeted_spells(bus, registry, by_sym, loader)
         self._register_lunar(bus, registry, by_sym)
         self._register_utility(bus, registry, by_sym)
-        on_op_held_named(bus, 1, "death_charge_scroll", read_rite)
+        on_op_held(bus, 1, "death_charge_scroll", read_rite)
 
         production_task.register("magic_task")
         production_task.register("degrime_pending")
@@ -396,17 +396,17 @@ class MagicPlugin(PluginScript):
                 logger.warning("Missing teleport destination for %s", symbol)
                 continue
             handler = partial(self._break_tablet, tele=tele)
-            on_op_held_named(bus, 1, symbol, handler)
+            on_op_held(bus, 1, symbol, handler)
             if 2 in tablet.iops:
-                on_op_held_named(bus, 2, symbol, handler)
+                on_op_held(bus, 2, symbol, handler)
             if tele is standard_defs.HOUSE:
-                on_op_held_named(bus, 3, symbol, handler)
+                on_op_held(bus, 3, symbol, handler)
 
         def diary_locked(session, **_):
             mes(session, "You must complete the medium, hard or elite tier of the Varrock achievement diary "
                          "to use that option.")
 
-        on_op_held_named(bus, 3, "poh_tablet_varrockteleport", diary_locked)
+        on_op_held(bus, 3, "poh_tablet_varrockteleport", diary_locked)
 
     def _break_tablet(self, session, slot, obj_id, tele, op):
         if session.varps.get_varbit(refs.varbits.busy) or not can_teleport(session):

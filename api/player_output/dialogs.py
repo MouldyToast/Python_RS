@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
+from api.parsers.sym_resolve import resolve_sym
 from api.config.refs import SKILLMULTI_ITEMS, SKILLMULTI_ITEM_INDEX, client_scripts, components, interfaces, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps, _send
@@ -64,7 +65,7 @@ def production_count_dialog(session, title, on_select):
 
 
 def bind_make_quantity(bus, interface_name):
-    from api.script.script_dsl import on_main_button, resolve_sym
+    from api.script.script_dsl import on_main_button
 
     def select(session, quantity):
         session.varps.set_varp(varps.makexcrafting, quantity)

@@ -3,8 +3,9 @@ __all__ = ["FiremakingPlugin"]
 import logging
 import random
 
+from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_op_held_u, resolve_sym
+from api.script.script_dsl import on_op_held_u
 
 logger = logging.getLogger("rsprox.firemaking")
 

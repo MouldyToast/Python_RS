@@ -2,9 +2,9 @@ from functools import partial
 import logging
 
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_open_id, on_overlay_button, on_player_login
+from api.script.script_dsl import on_if_open, on_overlay_button, on_player_login
 from api.player_output.interfaces import IfEvent
-from api.parsers.sym_resolve import _load_seq_ids
+from api.parsers.sym_resolve import load_sym_names
 from api.config.refs import components
 from api.player_output.ui_api import if_set_events, mes
 
@@ -88,7 +88,7 @@ class EmotesPlugin(PluginScript):
             logger.warning("emotes: no dumps_loader — disabled")
             return
         L = loader
-        seq_ids = _load_seq_ids(loader)
+        seq_ids = load_sym_names(loader.path, "seq.sym")
 
         contents = components.emote_contents
 
@@ -119,7 +119,7 @@ class EmotesPlugin(PluginScript):
             logger.info(f"[{session.username}] emote {name} → seq {seq}"
                         f"{' (loop)' if seq == loop_id else ''}")
 
-        on_if_open_id(bus, contents.iface, grant_emotes)
+        on_if_open(bus, contents.iface, grant_emotes)
         on_overlay_button(bus, contents, {op: partial(emote, op) for op in (1, 2, 3)}, dynamic=True)
 
         def emote_login(session, send, **_):

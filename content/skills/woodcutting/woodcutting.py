@@ -11,6 +11,7 @@ rsmod equivalent: content/skills/woodcutting/scripts/Woodcutting.kt
 
 __all__ = ["WoodcuttingPlugin"]
 
+from api.parsers.sym_resolve import resolve_sym
 from api.skills.gathering_loc import GatheringLocPlugin
 from api.skills.skill_xp import invisible_levels, xp_modifiers
 from api.stats.stats import STAT_WOODCUTTING
@@ -63,7 +64,7 @@ class WoodcuttingPlugin(GatheringLocPlugin):
         # exist in dump.obj: the Temple Trekking set is ramble_* and
         # the Forestry set is forestry_lumberjack_*.
         xp_modifiers.register_outfit(self.STAT, {
-            self.resolve(server, sym, "obj"): pct
+            resolve_sym("obj", sym): pct
             for sym, pct in (
                 ("ramble_lumberjack_hat", 4),
                 ("forestry_lumberjack_hat", 4),

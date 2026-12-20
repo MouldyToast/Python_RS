@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from functools import partial
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.dialogs import SkillOption, bind_make_quantity, init_make_quantity, make_quantity, skill_menu
 from api.player_output.ui_api import close_modals, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
@@ -100,11 +101,11 @@ class SmithingPlugin(SkillPlugin):
         discipline as the gathering drivers)."""
         nodes = {}
         for sym in ANVILS:
-            lid = self.resolve(server, sym, "loc")
+            lid = resolve_sym("loc", sym)
             nodes[lid] = "anvil"
             self._anvil_ids.add(lid)
         for sym in FURNACES:
-            loc_id = self.resolve(server, sym, "loc")
+            loc_id = resolve_sym("loc", sym)
             if loc_id in nodes:
                 raise ValueError(f"SmithingPlugin: {sym!r} duplicate")
             nodes[loc_id] = "furnace"
@@ -126,11 +127,11 @@ class SmithingPlugin(SkillPlugin):
             return defn.name
 
         for index, bar_sym in BAR_ORDER.items():
-            bar_id = self.resolve(server, bar_sym, "obj")
+            bar_id = resolve_sym("obj", bar_sym)
             bar_name = obj_name(bar_id, bar_sym)
             products = {}
             for child, prod_sym in GRID[bar_sym].items():
-                pid = self.resolve(server, prod_sym, "obj")
+                pid = resolve_sym("obj", prod_sym)
                 try:
                     level = max(1, int(e_level[prod_sym]))
                     bars = int(e_bars[prod_sym])
@@ -154,10 +155,10 @@ class SmithingPlugin(SkillPlugin):
                 products=products)
 
         for bar_sym, level, xp, mats in SMELTABLE:
-            bar_id = self.resolve(server, bar_sym, "obj")
+            bar_id = resolve_sym("obj", bar_sym)
             resolved_mats = []
             for mat_sym, count in mats:
-                mid = self.resolve(server, mat_sym, "obj")
+                mid = resolve_sym("obj", mat_sym)
                 resolved_mats.append((mid, count, obj_name(mid, mat_sym)))
             self._smelt.append(_Smelt(
                 obj_id=bar_id,
@@ -166,17 +167,16 @@ class SmithingPlugin(SkillPlugin):
                 materials=tuple(resolved_mats)))
 
         self._hammer_ids = frozenset(
-            self.resolve(server, s, "obj") for s in HAMMERS)
-        self._ring_id = self.resolve(server, RING_OF_FORGING, "obj")
+            resolve_sym("obj", s) for s in HAMMERS)
+        self._ring_id = resolve_sym("obj", RING_OF_FORGING)
         self._gauntlet_ids = frozenset(
-            (self.resolve(server, GOLDSMITH_GAUNTLETS, "obj"),))
+            (resolve_sym("obj", GOLDSMITH_GAUNTLETS),))
 
         # Cannonball: resolved here, routed in dispatch, never in _smelt.
-        self._cannonball_id = self.resolve(server, CANNONBALL, "obj")
-        self._ammo_mould_id = self.resolve(server, AMMO_MOULD, "obj")
-        self._double_mould_id = self.resolve(server,
-                                             DOUBLE_AMMO_MOULD, "obj")
-        self._steel_bar_id = self.resolve(server, "steel_bar", "obj")
+        self._cannonball_id = resolve_sym("obj", CANNONBALL)
+        self._ammo_mould_id = resolve_sym("obj", AMMO_MOULD)
+        self._double_mould_id = resolve_sym("obj", DOUBLE_AMMO_MOULD)
+        self._steel_bar_id = resolve_sym("obj", "steel_bar")
         steel_name = obj_name(self._steel_bar_id, "steel_bar")
         self._cannonball_smelt = _Smelt(
             obj_id=self._cannonball_id,

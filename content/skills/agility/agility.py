@@ -45,6 +45,7 @@ __all__ = ["AgilityPlugin"]
 
 import logging
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
@@ -137,7 +138,7 @@ class AgilityPlugin(SkillPlugin):
         nodes = {}
         for ob in self.NODES:
             for loc in ob.locs:
-                loc_id = self.resolve(server, loc, "loc")
+                loc_id = resolve_sym("loc", loc)
                 if loc_id in nodes:
                     raise ValueError(
                         f"agility: duplicate loc {loc} "
@@ -174,7 +175,7 @@ class AgilityPlugin(SkillPlugin):
             if not (ob.route_abs or ob.route_rel or ob.route_side):
                 continue
             for loc in ob.locs:
-                loc_id = self.resolve(server, loc, "loc")
+                loc_id = resolve_sym("loc", loc)
                 register_loc_route_goal(loc_id, self._make_goal(ob))
 
     @staticmethod

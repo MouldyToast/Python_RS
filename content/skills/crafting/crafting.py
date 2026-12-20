@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from functools import partial
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.dialogs import (
     SkillOption, bind_make_quantity, init_make_quantity, make_quantity, production_count_dialog, skill_menu,
 )
@@ -124,7 +125,7 @@ class CraftingPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
-        self._resolve_s1(server)
+        self._resolve_s1()
         self._resolve_s2(server)
         self._resolve_s3()
         self._register_s1(bus)
@@ -150,14 +151,6 @@ class CraftingPlugin(PluginScript):
             f"CraftingPlugin S5: {len(TAN_LEATHERS)} tan entries, "
             f"{len(TANNER_NPCS)} tanners, crafting guild door")
 
-    def _resolve(self, server, sym, kind):
-        """sym name (or raw int id) -> numeric id.  KeyError on unknown
-        sym = loud startup failure, never a silent wrong product."""
-        if isinstance(sym, int):
-            return sym
-        from api.script.script_dsl import resolve_sym
-        return resolve_sym(kind, sym)
-
     def _obj_name(self, obj_id):
         defn = self.server.entity_defs.objs.get(obj_id)
         if defn and defn.name:
@@ -166,14 +159,14 @@ class CraftingPlugin(PluginScript):
 
     # ── S1 resolve ──────────────────────────────────────────────
 
-    def _resolve_s1(self, server):
+    def _resolve_s1(self):
         # Gems
         for gem in GEMS:
-            uncut_id = self._resolve(server, gem.uncut, "obj")
+            uncut_id = resolve_sym("obj", gem.uncut)
             prods = []
             names = []
             for sym, count in gem.products:
-                pid = self._resolve(server, sym, "obj")
+                pid = resolve_sym("obj", sym)
                 prods.append((pid, count))
                 names.append(self._obj_name(pid))
             self._gems[uncut_id] = _Gem(
@@ -182,23 +175,22 @@ class CraftingPlugin(PluginScript):
 
         # Amulet stringing
         for astr in AMULET_STRINGS:
-            uid = self._resolve(server, astr.unstrung, "obj")
-            pid = self._resolve(server, astr.product, "obj")
+            uid = resolve_sym("obj", astr.unstrung)
+            pid = resolve_sym("obj", astr.product)
             entry = _AmuletStr(data=astr, unstrung_id=uid, product_id=pid)
             self._amulets.setdefault(uid, []).append(entry)
 
         # Battlestaves
         for battlestaff in BATTLESTAVES:
-            orb_id = self._resolve(server, battlestaff.orb, "obj")
-            prod_id = self._resolve(server, battlestaff.product, "obj")
+            orb_id = resolve_sym("obj", battlestaff.orb)
+            prod_id = resolve_sym("obj", battlestaff.product)
             self._battlestaves[orb_id] = _Bstaff(
                 data=battlestaff, orb_id=orb_id, product_id=prod_id,
                 name=self._obj_name(prod_id))
 
         # Limestone
-        self._limestone_brick_id = self._resolve(
-            server, LIMESTONE_BRICK_ID, "obj")
-        self._rock_id = self._resolve(server, ROCK_ID, "obj")
+        self._limestone_brick_id = resolve_sym("obj", LIMESTONE_BRICK_ID)
+        self._rock_id = resolve_sym("obj", ROCK_ID)
 
     # ── S1 register ─────────────────────────────────────────────
 

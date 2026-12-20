@@ -15,7 +15,7 @@ from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
 from engine.game.movement import toggle_run
 from api.script.script_dsl import (
-    on_if_open_id, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
+    on_if_open, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
 )
 
 logger = logging.getLogger("rsprox.tabs")
@@ -524,7 +524,7 @@ class SettingsPlugin(PluginScript):
         on_modal_button(bus, components.settings_dropdown_close, (IFACE,), close_dropdown)
 
     def register_settings_side(self, bus):
-        on_if_open_id(bus, interfaces.settings_side, _grant_settings)
+        on_if_open(bus, interfaces.settings_side, _grant_settings)
         for panel, button in enumerate((components.settings_side_settings_tab, components.settings_side_audio_tab,
                                         components.settings_side_display_tab)):
             on_overlay_button(bus, button, partial(_select_panel, panel))

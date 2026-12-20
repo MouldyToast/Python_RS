@@ -5,7 +5,7 @@ from api.config.refs import client_scripts, components, interfaces, varbits
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close_sub, if_open_overlay, if_set_events, overlay_at, run_client_script
-from api.script.script_dsl import on_if_open_id, on_overlay_button
+from api.script.script_dsl import on_if_open, on_overlay_button
 from engine.events.event_bus import PluginScript
 
 
@@ -55,9 +55,9 @@ def _select_summary_row(session, row):
 class JournalTabPlugin(PluginScript):
     def startup(self, bus, server):
         bus.subscribe_unbound("session_engine_login", _show_page)
-        on_if_open_id(bus, interfaces.side_journal, _show_page)
-        on_if_open_id(bus, interfaces.account_summary, _open_summary)
-        on_if_open_id(bus, interfaces.questlist, _open_quests)
+        on_if_open(bus, interfaces.side_journal, _show_page)
+        on_if_open(bus, interfaces.account_summary, _open_summary)
+        on_if_open(bus, interfaces.questlist, _open_quests)
         on_overlay_button(bus, components.side_journal_summary_list, partial(_show_page, page=SUMMARY))
         on_overlay_button(bus, components.side_journal_quest_list, partial(_show_page, page=QUESTS))
         on_overlay_button(bus, components.side_journal_task_list, partial(_show_page, page=TASKS))

@@ -9,7 +9,7 @@ from api.player_output import dialogs
 from api.player_output.ui_api import if_close
 from engine.packet_handler_registry import PacketHandlerRegistry
 from api.inv_plugin.held_op_script import HeldOpScript
-from api.script import script_dsl
+from api.parsers import sym_resolve
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
@@ -32,7 +32,6 @@ class RecipeTests(BankTestCase):
         super().setUp()
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
-        script_dsl.init_resolver(self.loader, self.server.entity_defs)
         self.server.combat_system = SimpleNamespace(inv_comp=(149, 0))
         HeldOpScript().startup(self.bus, self.server)
         self.server.packet_registry = PacketHandlerRegistry()
@@ -839,7 +838,7 @@ class RecipeTests(BankTestCase):
         from engine.game.inv import _get_inv
 
         MilkChurningPlugin().startup(self.bus, self.server)
-        churn = script_dsl.resolve_sym("loc", "dairy_churn")
+        churn = sym_resolve.resolve_sym("loc", "dairy_churn")
         other, _ = self.new_player("Churn")
         other.combat = CombatState()
         other.player_info_state = PlayerInfoState(2)

@@ -3,10 +3,11 @@ __all__ = ["MilkChurningPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_loc, resolve_sym
+from api.script.script_dsl import on_op_loc
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
@@ -59,8 +60,7 @@ class MilkChurningPlugin(PluginScript):
         self._bucket_id = resolve_sym("obj", BUCKET_SYM)
         self._names = [self._obj_name(server, product.sym) for product in LADDER]
         for loc_sym in CHURN_LOCS:
-            on_op_loc(bus, 1, resolve_sym("loc", loc_sym),
-                      self._on_churn_op)
+            on_op_loc(bus, 1, loc_sym, self._on_churn_op)
         production_task.bind(bus, "churn_task")
         logger.info(f"MilkChurningPlugin: {len(CHURN_LOCS)} churn "
                     f"loc(s)")

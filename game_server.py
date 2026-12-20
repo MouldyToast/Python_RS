@@ -43,7 +43,7 @@ from engine.game.obj_type_decoder import decode_all_objs, load_spec_energy
 from api.npc.npc_info import NpcInfoState, encode_npc_info_for
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.events.event_bus import EventBus, PluginScan
-from api.script.script_dsl import init_resolver
+from api.parsers.sym_resolve import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs, load_music_regions
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
@@ -592,24 +592,9 @@ class GameServer:
         )
         logger.info(f"osrs-dumps path: {dumps_path}")
         self.varbit_store.load_names(dumps_path)
-        # UI ids come from api/config/refs.py — written down, not traced.
-        # DumpsLoader is still needed for seqs, enums, npc/obj defs and
-        # the script DSL resolver, so it is built here directly.
         from api.parsers.dumps_loader import DumpsLoader
         self.dumps_loader = DumpsLoader(dumps_path).load()
-
-        # Tab content handlers (combat tab, skill guides, journal,
-        # equipment, spellbook, xp orb, logout, settings, emotes) are
-        # content plugins now — registered on the bus by load_plugins
-        # below (Phase 4 of the event-bus migration). The shared UI
-        # primitives live in api/player_output/ui_api.py; gameframe
-        # switching in content/interfaces/gameframe.py (batch 1).
-
-        # Initialize the script DSL name resolver — must happen after
-        # dumps_loader and entity_defs are built, before content plugins.
-        # Uses the same sym files as OpenRune's RSCM resolution.
-        if self.dumps_loader is not None:
-            init_resolver(self.dumps_loader, None)  # entity_defs not built yet
+        init_resolver(self.dumps_loader)
 
         # Huffman codec for public chat (MESSAGE_PUBLIC decode + CHAT
         # extended-info encode). Table: osrs-dumps/binary/huffman.
@@ -826,10 +811,6 @@ class GameServer:
             loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
         )
         del db
-
-        # Reinit resolver now that entity_defs exists (for npc/obj/loc syms)
-        if self.dumps_loader is not None:
-            init_resolver(self.dumps_loader, self.entity_defs)
 
         # Magic spell registry — spells loaded from cache params via the
         # spellbook enums (OpenRune MagicSpellRegistry). Must init before

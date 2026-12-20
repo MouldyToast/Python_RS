@@ -3,10 +3,11 @@ __all__ = ["GnomeCocktailPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_held, resolve_sym
+from api.script.script_dsl import on_op_held
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.gnome_cocktail_defs import (ADD_INGREDS,

@@ -47,9 +47,9 @@ __all__ = ["ContainerPlugin"]
 
 import logging
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.ui_api import mes
-from api.script.script_dsl import (on_op_held, on_op_loc_u_obj,
-                                   resolve_sym)
+from api.script.script_dsl import on_op_held, on_op_loc_u_obj
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                              inv_remove, inv_send)

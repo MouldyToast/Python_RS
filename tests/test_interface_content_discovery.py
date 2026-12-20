@@ -7,7 +7,7 @@ from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
 from api.player_output.interfaces import InterfaceState
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.script import script_dsl
+from api.parsers import sym_resolve
 from content.interfaces import item_picker
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_looting_bag,
@@ -35,9 +35,9 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             magic_spell_registry=SimpleNamespace(combat_spells=lambda: []),
             persistence_registry=PersistenceRegistry(),
         )
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
+        self.enterContext(patch.object(sym_resolve, "_loader", None))
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(server.dumps_loader, None)
+        sym_resolve.init_resolver(server.dumps_loader)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
             self.assertEqual(load_plugins("api", bus, server), 9)

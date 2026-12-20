@@ -3,6 +3,7 @@ __all__ = ["ThievingPickpocketPlugin", "ThievingStallsPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.combat.combat_commons import (ANIM_PRIO_ATTACK, HitType,
                                        IncomingHit)
 from api.config import refs
@@ -77,15 +78,15 @@ class ThievingStallsPlugin(SkillPlugin):
         items_by_kind = {}      # id(StallKind) -> resolved items
         empties = set()
         for node in self.NODES:
-            loc_id = self.resolve(server, node.loc, "loc")
+            loc_id = resolve_sym("loc", node.loc)
             if loc_id in nodes:
                 raise ValueError(
                     f"thieving stalls: duplicate loc {node.loc}")
-            empty_id = self.resolve(server, node.empty, "loc")
+            empty_id = resolve_sym("loc", node.empty)
             items = items_by_kind.get(id(node.kind))
             if items is None:
                 items = tuple(
-                    (self.resolve(server, obj, "obj"), lo, hi, w)
+                    (resolve_sym("obj", obj), lo, hi, w)
                     for obj, lo, hi, w in node.kind.items)
                 items_by_kind[id(node.kind)] = items
             nodes[loc_id] = _ResolvedStall(
@@ -307,12 +308,12 @@ class ThievingPickpocketPlugin(SkillPlugin):
                         "to thieve any more loot.")
 
     def _resolve_nodes(self, server):
-        self._coins_id = self.resolve(server, "coins", "obj")
+        self._coins_id = resolve_sym("obj", "coins")
         self._pouches = {
-            self.resolve(server, sym, "obj"): rng
+            resolve_sym("obj", sym): rng
             for sym, rng in COIN_POUCHES.items()}
         self._rogue_pieces = tuple(
-            (self.resolve(server, sym, "obj"), label)
+            (resolve_sym("obj", sym), label)
             for sym, label in ROGUE_PIECES)
         self._rogue_worn = frozenset(
             pid for pid, _label in self._rogue_pieces)
@@ -320,16 +321,16 @@ class ThievingPickpocketPlugin(SkillPlugin):
         resolved = []
         for node in self.NODES:
             loot = tuple(
-                (self.resolve(server, obj, "obj"), lo, hi, w)
+                (resolve_sym("obj", obj), lo, hi, w)
                 for obj, lo, hi, w in node.loot)
             resolved.append(_ResolvedPocket(
                 pocket=node,
-                pouch_id=(self.resolve(server, node.pouch, "obj")
+                pouch_id=(resolve_sym("obj", node.pouch)
                           if node.pouch else None),
                 loot=loot,
                 total_weight=int(sum(e[3] for e in loot)),
                 pre_rolls=tuple(
-                    (denom, self.resolve(server, obj, "obj"), amt)
+                    (denom, resolve_sym("obj", obj), amt)
                     for denom, obj, amt in node.pre_rolls)))
 
         nodes = {}

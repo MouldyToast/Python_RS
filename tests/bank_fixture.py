@@ -11,7 +11,7 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import count_dialog
-from api.script import script_dsl
+from api.parsers import sym_resolve
 from content.interfaces.bank import bank, bank_controls, bank_item_ops, bank_side_ops
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_LOOTING_BAG, INV_WORN, _get_inv, get_inv
@@ -31,9 +31,9 @@ class BankTestCase(TestCase):
         self.store.defs.update(self.loader.varbit_defs)
         self.store.varp_names = self.loader.varp_ids
         self.store.varbit_names = self.loader.varbit_ids
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
+        self.enterContext(patch.object(sym_resolve, "_loader", None))
         self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.loader, None)
+        sym_resolve.init_resolver(self.loader)
         self.bus = EventBus()
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
         self.server = SimpleNamespace(entity_defs=item_definitions(), bus=self.bus, combat_system=None)

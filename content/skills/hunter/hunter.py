@@ -5,12 +5,13 @@ __all__ = ["HunterPlugin"]
 import logging
 import random
 
+from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
-                                   on_player_logout, resolve_sym)
+                                   on_player_logout)
 
 logger = logging.getLogger("rsprox.hunter")
 
@@ -373,8 +374,7 @@ class HunterPlugin(PluginScript):
             on_op_loc(bus, 2, self._pit_set_id,
                       self._op_pit_dismantle)
             for sym in hd.PIT_FULL_SYMS:
-                on_op_loc(bus, 2, resolve_sym("loc", sym),
-                          self._op_pit_dismantle)
+                on_op_loc(bus, 2, sym, self._op_pit_dismantle)
         except KeyError as e:
             logger.error(f"HunterPlugin: pitfall sym miss {e}")
             errors += 1

@@ -3,6 +3,7 @@ __all__ = ["CookingPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
@@ -71,26 +72,26 @@ class CookingPlugin(SkillPlugin):
         time (same discipline as the gathering drivers)."""
         nodes = {}
         for food in self.NODES:
-            raw_id = self.resolve(server, food.raw, "obj")
+            raw_id = resolve_sym("obj", food.raw)
             if raw_id in nodes:
                 raise ValueError(
                     f"{type(self).__name__}: duplicate raw obj "
                     f"{food.raw!r} (id {raw_id})")
-            cooked_id = self.resolve(server, food.cooked, "obj")
+            cooked_id = resolve_sym("obj", food.cooked)
             nodes[raw_id] = _Food(
                 food=food,
                 raw_id=raw_id,
                 cooked_id=cooked_id,
-                burnt_id=(self.resolve(server, food.burnt, "obj")
+                burnt_id=(resolve_sym("obj", food.burnt)
                           if food.burnt else None),
-                byproduct_id=(self.resolve(server, food.byproduct, "obj")
+                byproduct_id=(resolve_sym("obj", food.byproduct)
                               if food.byproduct else None),
                 name=self._obj_name(server, cooked_id, food.cooked),
             )
         # Variant _Foods share a FOODS raw, so they resolve here but
         # live OUTSIDE the nodes dict (its duplicate-raw check must
         # keep protecting the base table). _offers() merges them in.
-        sinew_id = self.resolve(server, SINEW_SYM, "obj")
+        sinew_id = resolve_sym("obj", SINEW_SYM)
         sinew_name = self._obj_name(server, sinew_id, SINEW_SYM)
         for entry in nodes.values():
             if entry.food.sinew:
@@ -100,23 +101,23 @@ class CookingPlugin(SkillPlugin):
                     cooked_id=sinew_id, burnt_id=entry.burnt_id,
                     byproduct_id=None, name=sinew_name)
         pk = KARAMBWAN_POISON
-        pk_raw = self.resolve(server, pk.raw, "obj")
-        pk_cooked = self.resolve(server, pk.cooked, "obj")
+        pk_raw = resolve_sym("obj", pk.raw)
+        pk_cooked = resolve_sym("obj", pk.cooked)
         self._poison_karambwan = _Food(
             food=pk, raw_id=pk_raw, cooked_id=pk_cooked,
-            burnt_id=self.resolve(server, pk.burnt, "obj"),
+            burnt_id=resolve_sym("obj", pk.burnt),
             byproduct_id=None,
             name=self._obj_name(server, pk_cooked, pk.cooked))
         for surf in SURFACES:
-            loc_id = self.resolve(server, surf.loc, "loc")
+            loc_id = resolve_sym("loc", surf.loc)
             if loc_id in self._surfaces:
                 raise ValueError(
                     f"{type(self).__name__}: duplicate surface loc "
                     f"{surf.loc!r} (id {loc_id})")
             self._surfaces[loc_id] = surf
         self._cape_ids = frozenset(
-            self.resolve(server, s, "obj") for s in CAPE_SYMS)
-        self._gauntlets_id = self.resolve(server, GAUNTLETS_SYM, "obj")
+            resolve_sym("obj", s) for s in CAPE_SYMS)
+        self._gauntlets_id = resolve_sym("obj", GAUNTLETS_SYM)
         return nodes
 
     @staticmethod

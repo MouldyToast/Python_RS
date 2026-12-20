@@ -39,7 +39,7 @@ from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.player.player import Player
 from api.player_output.interfaces import InterfaceState
-from api.parsers.sym_resolve import _load_seq_ids
+from api.parsers.sym_resolve import load_sym_names
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
@@ -327,7 +327,7 @@ class BotScript(PluginScript):
         self.server = server
         self.bus = bus
         self._last_tick = -1
-        seqs = _load_seq_ids(server.dumps_loader)
+        seqs = load_sym_names(server.dumps_loader.path, "seq.sym")
         _EMOTE_SEQS = [seqs[n] for n in EMOTE_NAMES if n in seqs]
         bus.subscribe_unbound("npc_combat_participants", self._add_combatants)
         bus.subscribe_unbound("player_tick", self._on_tick)

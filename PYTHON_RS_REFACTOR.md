@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with script symbol resolution.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with queued NPC target validation.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,8 +71,8 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
-| Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. **Extract** symbol resolution from script_dsl while keeping event registration and button validation with their current owners. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Refactor** NPC target validation in the existing interaction state and processor. Keep routefinding and activity rules separate. |
+| Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
 content. Extend the comparison to skill production and gathering, animation and
@@ -81,31 +81,30 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Script symbol resolution
+## Active batch · Queued NPC target validation
 
-**First change** · Extend [MagicContentDiscoveryTest](tests/test_magic_content_discovery.py)
-beside test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers.
-Use the shared dumps to verify that death_charge_scroll resolves to 30806
-before entity definitions are available. Verify the same binding after
-normal plugin startup and dispatch the held operation through 149:0.
-Keep the wrong-item, delayed, repeated-click and saved-varbit checks.
+**First change** · Extend [FishingActionTest](tests/test_fishing_action.py).
+Queue a spot click and change the spawn generation of the same NPC before
+the next fishing roll. Verify through GameCycle that no further handler,
+animation, reward or roll reaches the replacement life. Also replace the
+world slot before the first dispatch. Keep moving live targets usable.
 
-1. Trace DeathChargeScript.readRite through HeldScriptEventExtensions.onOpHeld1,
-   RSCM.asRSCM and onProtectedEvent. Compare [Magic](content/skills/magic/magic.py),
-   [script_dsl](api/script/script_dsl.py) and [server startup](game_server.py).
-   The server initialises the resolver twice. The resolver stores entity
-   definitions but builds its name maps from the dumps. Check early users
-   and the order of plugin binding and startup before removing duplication.
-2. Compare _load_entity_syms with [sym_resolve](api/parsers/sym_resolve.py)
-   and [DumpsLoader](api/parsers/dumps_loader.py). Establish one owner for
-   exact name lookup and migrate all consumers, including direct resolver
-   users and test setup. Preserve differing dump roots, missing-name errors,
-   component pairs and packed IDs. Keep command display-name searches and
-   special spot animation handling distinct.
-3. Verify named tablet and spell actions, NPC and loc lookups, interface
-   discovery, bank bindings and duplicate event rejection. Keep automatic
-   discovery and numeric registrations intact. Review target validation
-   on delayed movement and one-step location prompts separately.
+1. Trace OpenRune PlayerInteractionProcessor.shouldCancelInteraction,
+   InteractionNpc.isValid, Npc.isValidTarget and clearInteractionRoute.
+   Compare [the dispatcher](engine/interact/interaction_dispatcher.py),
+   [start_npc_attack](engine/interact/interaction_ops.py) and
+   [the interaction processor](engine/interact/interaction_processor.py).
+   NPCs can leave NpcWorld without dying and respawn on the same object.
+   Check world membership, identity, spawn_generation, death and level
+   before and after movement. Preserve live transformations and uninitialised
+   combat HP. Verify cancellation of the old route, facing and combat target.
+2. Consolidate click, bot, retaliation and spell approaches. Preserve
+   client routing, event precedence and re-engagement. Remove redundant
+   fishing checks only once the shared path protects every dispatch.
+   Keep dialogue replies and already launched hits separate.
+3. Review delayed movement and one-step location prompts next. Compare
+   protected execution before and after movement and test replacement
+   and logout through normal input.
 
 ## Outstanding client and interface checks
 

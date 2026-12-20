@@ -2,12 +2,13 @@ __all__ = ["CampfirePlugin"]
 
 import logging
 
+from api.parsers.sym_resolve import load_sym_names, resolve_sym
 from api.player_output.ui_api import mes
 from api.skills import production_task
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_has, inv_remove, inv_send
 from api.script.script_dsl import (
-    resolve_sym, on_op_loc_u_obj, on_op_loc,
+    on_op_loc_u_obj, on_op_loc,
 )
 
 logger = logging.getLogger("rsprox.campfire")
@@ -39,13 +40,10 @@ class CampfirePlugin(PluginScript):
             FIRE_TO_CAMPFIRE, CAMPFIRE_DEFAULT, REST_ANIM_SYM,
         )
         from content.skills.firemaking.firemaking_defs import LOGS
-        from api.parsers.sym_resolve import _load_seq_ids
 
         errors = 0
 
-        # resolve_sym only handles obj/loc/npc/component/interface.
-        # Seq syms use _load_seq_ids (same as emotes.py).
-        seq_ids = _load_seq_ids(server.dumps_loader)
+        seq_ids = load_sym_names(server.dumps_loader.path, "seq.sym")
 
         # {obj.sym: (level, xp)}
         fm_data = {}

@@ -75,6 +75,7 @@ __all__ = ["FarmingPlugin"]
 import logging
 import time
 
+from api.parsers.sym_resolve import resolve_sym
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
@@ -404,7 +405,7 @@ class FarmingPlugin(SkillPlugin):
         nodes = {}
         for p in fd.PATCHES:
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: patch loc {p.loc!r} missing")
                 continue
@@ -427,7 +428,7 @@ class FarmingPlugin(SkillPlugin):
         # keep working with no special case.
         for p in fd.BIN_PATCHES:
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: compost bin loc {p.loc!r} "
                                f"missing")
@@ -446,7 +447,7 @@ class FarmingPlugin(SkillPlugin):
 
         for p in getattr(fd, "BIG_BIN_PATCHES", []):
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: big compost bin loc {p.loc!r} "
                                f"missing")
@@ -466,29 +467,29 @@ class FarmingPlugin(SkillPlugin):
 
         for c in fd.CROPS:
             self._crop_by_name[c.name] = c
-            sid = self.resolve(server, c.seed, "obj")
+            sid = resolve_sym("obj", c.seed)
             self._crop_by_seed[sid] = c
             self._seed_of[c.name] = sid
-            self._products[c.name] = self.resolve(server, c.product, "obj")
+            self._products[c.name] = resolve_sym("obj", c.product)
             if c.log:
-                self._logs[c.name] = self.resolve(server, c.log, "obj")
+                self._logs[c.name] = resolve_sym("obj", c.log)
 
         for name in ("RAKE", "DIBBER", "SPADE", "SECATEURS",
                      "MAGIC_SECATEURS", "PLANT_CURE", "BUCKET",
                      "WEEDS_ITEM", "EMPTY_CAN", "ZEAH_CAN"):
-            self._obj[name] = self.resolve(server, getattr(fd, name), "obj")
+            self._obj[name] = resolve_sym("obj", getattr(fd, name))
         for sym, tier in fd.COMPOSTS.items():
-            self._composts[self.resolve(server, sym, "obj")] = tier
+            self._composts[resolve_sym("obj", sym)] = tier
         prev = self._obj["EMPTY_CAN"]
         for n in range(1, 9):
-            cid = self.resolve(server, f"watering_can_{n}", "obj")
+            cid = resolve_sym("obj", f"watering_can_{n}")
             self._cans[cid] = n
             self._can_down[cid] = prev
             prev = cid
         self._cans[self._obj["ZEAH_CAN"]] = 999
         for sym in ("vial_empty", "plantpot"):     # lenient extras
             try:
-                self._obj[sym] = self.resolve(server, sym, "obj")
+                self._obj[sym] = resolve_sym("obj", sym)
             except KeyError:
                 self._obj[sym] = None
 
@@ -504,24 +505,22 @@ class FarmingPlugin(SkillPlugin):
                              (fd.BIN_COMPOST_EXTRA, self._bin_plain)):
             for sym in syms:
                 try:
-                    target.add(self.resolve(server, sym, "obj"))
+                    target.add(resolve_sym("obj", sym))
                 except KeyError:
                     logger.warning(f"farming: compostable {sym!r} missing")
         self._bin_plain -= self._bin_super         # super wins a tie
         for kind, vals in fd.BIN_VALUES.items():
-            self._bin_product[kind] = self.resolve(
-                server, vals["product"], "obj")
-        self._obj["TOMATO"] = self.resolve(server, fd.BIN_TOMATO, "obj")
-        self._obj["VOLCANIC_ASH"] = self.resolve(
-            server, fd.VOLCANIC_ASH, "obj")
+            self._bin_product[kind] = resolve_sym("obj", vals["product"])
+        self._obj["TOMATO"] = resolve_sym("obj", fd.BIN_TOMATO)
+        self._obj["VOLCANIC_ASH"] = resolve_sym("obj", fd.VOLCANIC_ASH)
 
         # Compost potion (4→3→2→1→vial). Each dose resolves to its
         # next-lower id; the 1-dose resolves to an empty vial.
         vial = self._obj.get("vial_empty")
         for sym, nxt in fd.COMPOST_POTION.items():
             try:
-                pid = self.resolve(server, sym, "obj")
-                nid = self.resolve(server, nxt, "obj") if nxt else vial
+                pid = resolve_sym("obj", sym)
+                nid = resolve_sym("obj", nxt) if nxt else vial
                 self._potion_ids[pid] = nid
             except KeyError:
                 pass
@@ -530,8 +529,8 @@ class FarmingPlugin(SkillPlugin):
         # reached lazily through server.bottomless_bucket in _compost.
         try:
             self._bottomless_ids = frozenset((
-                self.resolve(server, fd.BOTTOMLESS_EMPTY, "obj"),
-                self.resolve(server, fd.BOTTOMLESS_FILLED, "obj"),
+                resolve_sym("obj", fd.BOTTOMLESS_EMPTY),
+                resolve_sym("obj", fd.BOTTOMLESS_FILLED),
             ))
         except KeyError:
             self._bottomless_ids = frozenset()
@@ -542,7 +541,7 @@ class FarmingPlugin(SkillPlugin):
             from content.skills.woodcutting.woodcutting_defs import AXES
             from api.skills.gathering_loc import PARAM_LEVELREQUIRE
             for tool in AXES:
-                oid = self.resolve(server, tool.obj, "obj")
+                oid = resolve_sym("obj", tool.obj)
                 lvl = tool.level
                 if lvl is None:
                     defn = server.entity_defs.objs.get(oid)

@@ -6,7 +6,7 @@ from api.config.refs import client_scripts, components, interfaces, varbits
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _msg, _play_player_anim, _synth_sound
 from api.player_output.ui_api import if_close_overlay, if_open_overlay, if_set_events, overlay_at, run_client_script
-from api.script.script_dsl import on_if_open_id, on_op_loc_generic, on_overlay_button, on_player_login
+from api.script.script_dsl import on_if_open, on_op_loc_generic, on_overlay_button, on_player_login
 from api.stats.player_regen import RAPID_HEAL_VARBIT, restart_health_regen
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, base_level, set_current_level
 from engine.events.event_bus import PluginScript
@@ -67,8 +67,8 @@ class PrayerTabScript(PluginScript):
 
     def startup(self, bus, server):
         self.equipment = server.combat_system.equipment
-        on_if_open_id(bus, PRAYERBOOK_IFACE, _grant_filters)
-        on_if_open_id(bus, interfaces.quickprayer, _grant_picker)
+        on_if_open(bus, PRAYERBOOK_IFACE, _grant_filters)
+        on_if_open(bus, interfaces.quickprayer, _grant_picker)
         for pd in PRAYERS:
             on_overlay_button(bus, (PRAYERBOOK_IFACE, pd.comsub), partial(self._toggle, pd))
         for orb in (components.orbs_prayerbutton, components.orbs_nomap_prayerbutton):

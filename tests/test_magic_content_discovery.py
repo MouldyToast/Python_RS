@@ -42,10 +42,9 @@ from api.stats.stats import (
     heal_hitpoints, init_stats, xp_for_level,
 )
 from api.config.refs import components, varbits
+from api.parsers import sym_resolve
 from api.parsers.entity_defs import EntityDefs
-from api.parsers.sym_resolve import load_sym_names
 from api.sailing.sailing_state import BoatLocation, get_sailing_state, boat_slot_varbit, previous_boat_slot
-from api.script import script_dsl
 from api.skills import production_task
 from api.skills.skill_registry import SkillRegistry
 from api.spells.magic_spell_registry import MagicSpellRegistry
@@ -95,9 +94,11 @@ VARBIT_SPELLBOOK = varbits.spellbook
 class MagicContentDiscoveryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
         dumps = loaded_dumps()
-        defs = EntityDefs(path).load()
+        cls.enterClassContext(patch.object(sym_resolve, "_loader", None))
+        sym_resolve.init_resolver(dumps)
+        cls.early_scroll_id = sym_resolve.resolve_sym("obj", "death_charge_scroll")
+        defs = EntityDefs(dumps.path).load()
         spells = MagicSpellRegistry().init(dumps, defs)
         cls.spells, cls.defs, cls.dumps = spells, defs, dumps
         cls.runes = MagicRuneManager(entity_defs=defs, **init_rune_repositories(dumps, defs))
@@ -116,9 +117,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             magic_rune_manager=self.runes, spell_attack_manager=manager, spell_attack_registry=attacks,
             spell_attack_repo=SpellAttackRepository(attacks),
         )
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
-        script_dsl.init_resolver(self.dumps, self.defs)
 
         self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.server.packet_registry = PacketHandlerRegistry()
@@ -2762,7 +2761,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_freeze_resistance_is_loaded_for_crab_and_moon_bosses(self):
         path = Path(__file__).resolve().parents[1] / "data/rsmod_npcs.toml"
-        defs = NpcCombatDefs(self.defs, path, {}, load_sym_names(self.dumps.path, "obj.sym"))
+        defs = NpcCombatDefs(self.defs, path, {}, sym_resolve.load_sym_names(self.dumps.path, "obj.sym"))
         for npc_id in (14779, 13016, 13017, 13018):
             self.assertEqual(defs.get(npc_id).freeze_resistance, 100)
         self.assertEqual(defs.get(2005).freeze_resistance, 0)
@@ -3584,6 +3583,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(spots.count(effect_codecs.player_spot(1, graphic, 0, 0, 0)), 1)
 
     def test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers(self):
+        self.assertEqual(self.early_scroll_id, 30806)
+        self.assertEqual(sym_resolve.resolve_sym("obj", "death_charge_scroll"), self.early_scroll_id)
+        self.assertTrue(self.bus.contains("held_op1", self.early_scroll_id))
         self.enable_held_input()
         player = self.arceuus_buff_player()
         inv = _get_inv(player)
@@ -3592,6 +3594,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.send_input(player, *client_encoders.if_buttonx(149 << 16, 2, 4, 526))
         delay(player, 1)
         self.send_input(player, *read)
+        self.assertEqual(inv[4:6], [(30806, 1), (30806, 1)])
         self.assertEqual(player.varps.get_varbit(16269), 0)
         self.tick(player)
         self.send_input(player, *read)

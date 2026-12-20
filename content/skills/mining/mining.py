@@ -16,6 +16,7 @@ one-for-one, minus the deferred layers listed in mining_defs.
 
 __all__ = ["MiningPlugin"]
 
+from api.parsers.sym_resolve import resolve_sym
 from api.skills.gathering_loc import GATHER_CYCLE, GatheringLocPlugin
 from api.skills.skill_xp import invisible_levels, xp_modifiers
 from api.stats.stats import STAT_MINING
@@ -111,9 +112,9 @@ class MiningPlugin(GatheringLocPlugin):
 
     def _register_bonuses(self, server):
         self._fast_roll_6 = frozenset(
-            self.resolve(server, sym, "obj") for sym in _FAST_ROLL_6)
+            resolve_sym("obj", sym) for sym in _FAST_ROLL_6)
         self._fast_roll_4 = frozenset(
-            self.resolve(server, sym, "obj") for sym in _FAST_ROLL_4)
+            resolve_sym("obj", sym) for sym in _FAST_ROLL_4)
 
         # Prospector / golden prospector outfit — additive, matching
         # the live game and OpenRune MiningProspectorXpModifiers
@@ -123,7 +124,7 @@ class MiningPlugin(GatheringLocPlugin):
         # xp_modifiers has no set-completion hook (Woodcutting's
         # forestry set bonus is missing for the same reason).
         xp_modifiers.register_outfit(self.STAT, {
-            self.resolve(server, sym, "obj"): pct
+            resolve_sym("obj", sym): pct
             for sym, pct in (
                 ("motherlode_reward_hat", 0.4),
                 ("motherlode_reward_hat_gold", 0.4),

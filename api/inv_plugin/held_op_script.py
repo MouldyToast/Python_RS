@@ -2,7 +2,7 @@ from api.config.refs import components
 from api.inv_plugin.combat_equipment_ops import inventory_blocked
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import if_close, if_set_events, mes
-from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id, on_if_open_id
+from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id, on_if_open
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import _get_inv, inv_send
 from engine.interact.interaction_state import clear_interaction
@@ -32,7 +32,7 @@ class HeldOpScript(PluginScript):
             handle_inventory_click(combat.equip_ctx, **event)
             return True
 
-        on_if_open_id(bus, interface, _grant_inventory)
+        on_if_open(bus, interface, _grant_inventory)
         on_if_buttonx_id(bus, interface, child, click)
         bus.subscribe("if_subop", packed, click)
         on_if_drag_id(bus, packed, packed, self.drag)

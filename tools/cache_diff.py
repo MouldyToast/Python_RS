@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from api.parsers.dumps_loader import DumpsLoader
+from api.parsers.sym_resolve import load_sym_names
 from api.parsers.entity_defs import _parse_config_dump
 from tools.protocol_diff import GitTree
 
@@ -153,7 +154,7 @@ class Snapshot:
         self.loader._load_varbit_defs()
         self.loader._load_interfaces()
         self.inv = _parse_config_dump(self.path / "config/dump.inv")
-        self.inventory_names = {name: int(number) for number, name, *_ in self.loader._sym_lines("inv.sym")}
+        self.inventory_names = load_sym_names(path, "inv.sym")
         self.symbols = {
             "interface": self.loader.interface_names, "component": self.loader.component_ids,
             "varbit": self.loader.varbit_names, "varp": self.loader.varp_names,

@@ -4,11 +4,12 @@ import logging
 import random
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_held_u, on_op_obj, resolve_sym
+from api.script.script_dsl import on_op_held_u, on_op_obj
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.skills.success_rate import stat_random

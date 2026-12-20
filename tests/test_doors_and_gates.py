@@ -16,7 +16,7 @@ from api.parsers.multiloc_builder import build_multiloc_table
 from api.player_output.dialogs import mesbox, register_dialog_packets
 from api.player_output.ui_api import has_chat_dialog
 from api.player_output.interfaces import InterfaceState
-from api.script import script_dsl
+from api.parsers import sym_resolve
 from api.stats.stats import STAT_CRAFTING, init_stats
 from content.skills.construction.construction import House, IF_LOADING
 from content.generic.locs.al_kharid_gate import CLOSED as AL_KHARID
@@ -101,10 +101,10 @@ class DoorAndGateTests(MapTestCase):
             self.enterContext(patch(target))
 
     def start_skills(self):
-        with (patch.object(script_dsl, "_resolver", None),
+        with (patch.object(sym_resolve, "_loader", None),
               patch("content.skills.construction.construction._register_commands"),
               patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS")):
-            script_dsl.init_resolver(self.server.dumps_loader, self.defs)
+            sym_resolve.init_resolver(self.server.dumps_loader)
             PluginScan(("content.skills.construction", "content.skills.crafting")).start(
                 self.bus, self.server)
 

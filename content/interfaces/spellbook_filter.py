@@ -1,7 +1,7 @@
 from api.config.refs import components, interfaces, varbits
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import if_set_events
-from api.script.script_dsl import on_if_open_id, on_overlay_button
+from api.script.script_dsl import on_if_open, on_overlay_button
 from engine.events.event_bus import PluginScript
 
 
@@ -27,5 +27,5 @@ def _toggle_filter(session, sub):
 
 class SpellbookFilterPlugin(PluginScript):
     def startup(self, bus, server):
-        on_if_open_id(bus, interfaces.magic_spellbook, _grant_filters)
+        on_if_open(bus, interfaces.magic_spellbook, _grant_filters)
         on_overlay_button(bus, components.magic_spellbook_filtermenu, _toggle_filter, dynamic=True)

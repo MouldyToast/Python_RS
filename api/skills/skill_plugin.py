@@ -26,6 +26,7 @@ import logging
 import random
 
 from abc import abstractmethod
+from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.skills")
@@ -74,7 +75,7 @@ class SkillPlugin(PluginScript):
         if self.INERT:
             self.registry.register_inert(
                 self.TABLE_KIND,
-                [self.resolve(server, s, self.TABLE_KIND)
+                [resolve_sym(self.TABLE_KIND, s)
                  for s in self.INERT],
                 plugin=self)
 
@@ -127,23 +128,3 @@ class SkillPlugin(PluginScript):
         """
         if self.registry is not None:
             self.registry.note_unresolved(kind, type_id, verb)
-
-    # ── shared helpers ──────────────────────────────────────────
-
-    @staticmethod
-    def resolve(server, sym, kind):
-        """sym name (or already-numeric id) -> numeric id.
-
-        Uses script_dsl's resolver, which is the codebase's existing
-        sym machinery and raises KeyError on an unknown name. NOTE:
-        entity_defs only builds objs_by_sym — there is no locs_by_sym or
-        npcs_by_sym — so do not try to resolve locs through entity_defs.
-
-        A startup failure naming the sym beats a silently wrong product
-        item, and the table validator relies on this raising rather than
-        returning None.
-        """
-        if isinstance(sym, int):
-            return sym
-        from api.script.script_dsl import resolve_sym
-        return resolve_sym(kind, sym)

@@ -42,6 +42,7 @@ __all__ = ["FishingPlugin"]
 
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
@@ -130,7 +131,7 @@ class FishingPlugin(SkillPlugin):
             methods = [(m, self._resolve_method(server, m))
                        for m in spot.methods]
             for sym in spot.npcs:
-                npc_id = self.resolve(server, sym, "npc")
+                npc_id = resolve_sym("npc", sym)
                 t = npc_types.get(npc_id)
                 ops = getattr(t, "ops", None) or {}
                 by_op = {}
@@ -157,7 +158,7 @@ class FishingPlugin(SkillPlugin):
             return rm
 
         fish = tuple(sorted(
-            (_RFish(self.resolve(server, f.product, "obj"), f.name,
+            (_RFish(resolve_sym("obj", f.product), f.name,
                     f.level, f.xp, f.low, f.high, f.plural,
                     f.str_agi_level, f.str_agi_xp)
              for f in m.fish),
@@ -165,7 +166,7 @@ class FishingPlugin(SkillPlugin):
 
         tools = []
         for t in m.tools:
-            obj_id = self.resolve(server, t.sym, "obj")
+            obj_id = resolve_sym("obj", t.sym)
             # obj param_23 is the cache's level requirement, exactly as
             # the pickaxes/axes read it (crystal harpoon carries 71).
             # The defs' explicit level covers tools the cache leaves
@@ -178,7 +179,7 @@ class FishingPlugin(SkillPlugin):
 
         rm = _RMethod(
             fish=fish, tools=tuple(tools),
-            bait=tuple(self.resolve(server, b, "obj") for b in m.bait),
+            bait=tuple(resolve_sym("obj", b) for b in m.bait),
             min_level=min(f.level for f in fish),
             action=m.action, tool_name=m.tool_name, attempt=m.attempt,
             bait_msg=m.bait_msg, count_scaling=m.count_scaling)

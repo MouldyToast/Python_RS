@@ -91,6 +91,7 @@ import logging
 import math
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim,
                                       _synth_sound)
@@ -161,7 +162,7 @@ class RunecraftingPlugin(SkillPlugin):
     def _resolve_nodes(self, server):
         nodes = {}
         for node in self.NODES:
-            altar_id = self.resolve(server, node.altar, "loc")
+            altar_id = resolve_sym("loc", node.altar)
             if altar_id in nodes:
                 raise ValueError(
                     f"RunecraftingPlugin: duplicate altar "
@@ -169,8 +170,8 @@ class RunecraftingPlugin(SkillPlugin):
             nodes[altar_id] = _Resolved(
                 node=node,
                 altar_id=altar_id,
-                product_id=self.resolve(server, node.product, "obj"),
-                essence_ids=tuple(self.resolve(server, e, "obj")
+                product_id=resolve_sym("obj", node.product),
+                essence_ids=tuple(resolve_sym("obj", e)
                                   for e in node.essence),
             )
         return nodes
@@ -184,8 +185,8 @@ class RunecraftingPlugin(SkillPlugin):
             for verb in self.OP_TEXT:
                 self.registry.bind_verb(bus, "loc", op, verb, self)
 
-        plain_tiara_id = self.resolve(server, PLAIN_TIARA, "obj")
-        self._cape_ids = tuple(self.resolve(server, c, "obj")
+        plain_tiara_id = resolve_sym("obj", PLAIN_TIARA)
+        self._cape_ids = tuple(resolve_sym("obj", c)
                                for c in RC_CAPES)
         self._tiara_entries = []    # [(tiara_id, varbit_id)]
 
@@ -194,10 +195,10 @@ class RunecraftingPlugin(SkillPlugin):
 
             # Ruins Enter and portal Use are specific to these loc IDs.
             if node.ruins_enter is not None:
-                self._op1_if_absent(bus, server, node.ruins_enter,
+                self._op1_if_absent(bus, node.ruins_enter,
                                     self._make_enter(node))
             if node.exit_portal is not None:
-                self._op1_if_absent(bus, server, node.exit_portal,
+                self._op1_if_absent(bus, node.exit_portal,
                                     self._make_exit(node))
 
             # Talisman / tiara-in-hand used on the ruins: one
@@ -207,15 +208,15 @@ class RunecraftingPlugin(SkillPlugin):
             # are runecrafting's alone.
             accepted = set()
             if node.talisman is not None:
-                accepted.add(self.resolve(server, node.talisman, "obj"))
+                accepted.add(resolve_sym("obj", node.talisman))
             if node.tiara is not None:
-                tiara_id = self.resolve(server, node.tiara, "obj")
+                tiara_id = resolve_sym("obj", node.tiara)
                 accepted.add(tiara_id)
                 self._tiara_entries.append((tiara_id, node.varbit))
             if node.ruins and accepted:
                 use = self._make_ruins_use(node, frozenset(accepted))
                 for r in node.ruins:
-                    on_op_loc_u(bus, self.resolve(server, r, "loc"),
+                    on_op_loc_u(bus, resolve_sym("loc", r),
                                 use)
 
             # Plain tiara used ON the altar (talisman in inventory)
@@ -225,7 +226,7 @@ class RunecraftingPlugin(SkillPlugin):
             # wired here.
             if node.tiara is not None and node.talisman is not None:
                 on_op_loc_u(bus, entry.altar_id,
-                            self._make_altar_use(server, node,
+                            self._make_altar_use(node,
                                                  plain_tiara_id))
 
         # Tiara-worn varbit sync. The varbit is what flips the ruins
@@ -237,9 +238,9 @@ class RunecraftingPlugin(SkillPlugin):
         on_player_login(bus, self._sync_tiara_varbits)
         on_wearpos_change(bus, self._sync_tiara_varbits)
 
-    def _op1_if_absent(self, bus, server, loc_sym, handler):
+    def _op1_if_absent(self, bus, loc_sym, handler):
         """Register op1 unless another specific loc handler already owns it."""
-        loc_id = self.resolve(server, loc_sym, "loc")
+        loc_id = resolve_sym("loc", loc_sym)
         if not bus.subscribe_if_absent("loc_op1", loc_id, handler):
             logger.debug(f"RunecraftingPlugin: loc_op1 {loc_sym} "
                          f"({loc_id}) already owned")
@@ -346,9 +347,9 @@ class RunecraftingPlugin(SkillPlugin):
             mes(session, self.NOTHING_MSG)
         return _use
 
-    def _make_altar_use(self, server, node, plain_tiara_id):
-        tal_id = self.resolve(server, node.talisman, "obj")
-        out_id = self.resolve(server, node.tiara, "obj")
+    def _make_altar_use(self, node, plain_tiara_id):
+        tal_id = resolve_sym("obj", node.talisman)
+        out_id = resolve_sym("obj", node.tiara)
         tiara_xp = node.tiara_xp
 
         def _use(session=None, info=None, **_):
