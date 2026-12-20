@@ -17,8 +17,7 @@ from content.skills.agility.agility_defs import (
     DIR_E, DIR_N,
 )
 from content.skills.agility.agility_helpers import _anim
-from engine.game.movement import exact_move, force_walk, telejump
-from engine.game.player_queue import queue_action
+from engine.game.movement import exact_move, force_walk, queue_movement, telejump
 
 # ════════════════════════════════════════════════════════════════════
 # Al Kharid rooftop course — Zenyte alkharidrooftop/, 8 obstacles.
@@ -128,7 +127,6 @@ def _s_cable(session, ob, info):
     anim (1995) + short FM east → ropeswing anim (751) + tele + long FM.
     p-dict: runup_dx, mid, end."""
     p = ob.p
-    sx, sz = session.cur_x, session.cur_z
 
     def _runup(s):
         _anim(s, ANIM_RUNNING)
@@ -146,9 +144,9 @@ def _s_cable(session, ob, info):
         end = p["end"]
         telejump(s, end[0], end[1])
 
-    queue_action(session, 2, _runup)
-    queue_action(session, 3, _swing)
-    queue_action(session, 4, _land)
+    queue_movement(session, 2, _runup)
+    queue_movement(session, 3, _swing)
+    queue_movement(session, 4, _land)
 
 
 def _s_zipline(session, ob, info):
@@ -176,12 +174,12 @@ def _s_zipline(session, ob, info):
         telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
 
     def _walk_off(s):
-        force_walk(s, walk[0], walk[1])
+        return force_walk(s, *walk)
 
-    queue_action(session, 1, _grip)
-    queue_action(session, 2, _slide)
-    queue_action(session, 12, _stop)
-    queue_action(session, 13, _walk_off)
+    queue_movement(session, 1, _grip)
+    queue_movement(session, 2, _slide)
+    queue_movement(session, 12, _stop)
+    queue_movement(session, 13, _walk_off)
 
 
 def _s_tropical_tree(session, ob, info):
@@ -219,9 +217,9 @@ def _s_tropical_tree(session, ob, info):
         _anim(s, ANIM_LAND)
         telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
 
-    queue_action(session, 2, _hang)
-    queue_action(session, 4, _swing)
-    queue_action(session, 6, _land)
+    queue_movement(session, 2, _hang)
+    queue_movement(session, 4, _swing)
+    queue_movement(session, 6, _land)
 
 
 SCRIPTS = {

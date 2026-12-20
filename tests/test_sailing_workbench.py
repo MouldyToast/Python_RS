@@ -156,6 +156,28 @@ class WorkbenchTests(TestCase):
         self.assertEqual(inv_count(self.inv, recipe.product), 1)
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
 
+    def test_workbench_uses_deck_position_and_live_vessel_identity(self):
+        recipe = self.definitions.hull[7]
+        boats = {9: SimpleNamespace(allocation=object())}
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", boats))
+        for change in ("board", "leave", "deck", "reallocate", "sail"):
+            with self.subTest(change=change):
+                self.session.invs[INV_INVENTORY] = self.inv = Inv(INV_INVENTORY, len(self.inv))
+                self.give(recipe)
+                self.session.worldentity_ride = None if change == "board" else (9, 100, 200, 0)
+                wb._start_crafting(self.plugin, self.session, recipe, 1)
+                self.ticks(4)
+                if change == "leave":
+                    self.session.worldentity_ride = None
+                elif change == "reallocate":
+                    boats[9] = SimpleNamespace(allocation=object())
+                else:
+                    self.session.worldentity_ride = (9, 101, 200, int(change == "deck"))
+                self.ticks(1)
+                self.assertIsNone(self.session.workbench_task)
+                self.assertEqual(inv_count(self.inv, recipe.product), int(change == "sail"))
+        self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
+
     def test_full_inventory_exchange_cannot_lose_materials(self):
         recipe = self.definitions.kits[-1]
         self.give(recipe, 2)  # one plank freed, other ingredients still held

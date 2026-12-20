@@ -39,7 +39,7 @@ def on_op_npc(bus, op, npc_id, handler):
 
 
 def on_npc_dialogue(bus, op, npc_id, npc_world, script, *args, max_distance=None):
-    from api.player.actions import action_position
+    from engine.game.movement import action_position
     from api.player_output.dialogs import Dialogue
     from engine.interact.interaction_state import NpcTarget
 

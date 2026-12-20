@@ -10,7 +10,7 @@ from typing import Dict
 from api.account.character.persistence_registry import PersistenceSegment
 from api.config import refs
 from api.inv_plugin.inventory_api import inv_exchange
-from api.player.actions import action_position
+from engine.game.movement import action_position
 from api.player_output.dialogs import item_statement
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND, WEARPOS_RIGHTHAND as CARGO_WORN_SLOT
 from engine.game.inv import INV_INVENTORY, INV_WORN, inv_add_all

@@ -12,7 +12,8 @@ from api.player_output.interfaces import InterfaceState
 from content.bosses.kbd.instance import KbdInstanceScript
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
-from engine.game.player_queue import delay
+from engine.game.movement import telejump
+from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -76,6 +77,49 @@ class InstanceMenus(MapTestCase):
         result, session, _ = self.manager.create(owner, "kbd", 100, access=access, code=code)
         self.assertEqual(result, "created")
         return session
+
+    def climb_ice(self):
+        from content.bosses.vorkath.instance import VorkathInstanceScript
+
+        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2240, 4032, 0, 64, 64)
+        self.server.persistence_registry = Mock()
+        self.server.loc_world = Mock()
+        self.server.ground_objs = Mock()
+        VorkathInstanceScript().startup(self.bus, self.server)
+        self.player.cur_x, self.player.cur_z = 2272, 4052
+        self.jump.side_effect = telejump
+        self.bus.publish("loc_op1", 31990, session=self.player, info={})
+        self.assertTrue(is_delayed(self.player))
+        self.assertEqual(self.player.cur_z, 4054)
+        process_queues(self.player)
+        self.jump.assert_not_called()
+
+    def test_vorkath_interruption_releases_only_pending_entry(self):
+        self.climb_ice()
+        telejump(self.player, 2272, 4054)
+        process_queues(self.player)
+        self.assertFalse(self.manager.owner_index)
+        self.assertFalse(self.manager.sessions)
+        self.jump.assert_not_called()
+
+    def test_vorkath_exit_requires_uninterrupted_climb(self):
+        self.climb_ice()
+        process_queues(self.player)
+        player = self.player
+        instance = self.manager.session_for_player(player)
+        self.assertIsNotNone(instance)
+        self.assertEqual((player.cur_x, player.cur_z), (6432, 6422))
+        self.bus.publish("loc_op1", 31990, session=player, info={})
+        telejump(player, 6432, 6423)
+        process_queues(player)
+        process_queues(player)
+        self.assertIs(self.manager.session_for_player(player), instance)
+        self.assertEqual(player.cur_z, 6423)
+        self.bus.publish("loc_op1", 31990, session=player, info={})
+        process_queues(player)
+        process_queues(player)
+        self.assertIsNone(self.manager.session_for_player(player))
+        self.assertEqual((player.cur_x, player.cur_z), (2272, 4052))
 
     def test_edit_cannot_change_a_destroyed_session(self):
         owned = self.create(self.player)

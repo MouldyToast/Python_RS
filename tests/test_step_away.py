@@ -9,12 +9,13 @@ from api.inv_plugin.held_op_script import HeldOpScript
 from api.skills import production_task
 from api.stats.stats import STAT_FIREMAKING, STAT_HUNTER, init_stats
 from content.skills.firemaking.firemaking import FiremakingPlugin
-from content.skills.hunter.hunter import HunterPlugin
+from content.skills.hunter.hunter import HunterPlugin, _Trap
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.loc_world import LocWorld
-from engine.game.movement import process_movement
+from engine.game.movement import process_movement, telejump
+from engine.game.player_queue import is_delayed, process_queues
 from engine.game.npc_world import NpcWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -106,6 +107,35 @@ class StepAwayTest(BankTestCase):
         self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
         self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
         self.assertEqual((player.target_x, player.target_z), (-1, -1))
+
+    def test_pit_jump_only_starts_pursuit_after_landing_on_the_same_trap(self):
+        for change in ("none", "teleport", "replace pit"):
+            with self.subTest(change=change):
+                player = self.setup_tile()
+                hunter = HunterPlugin()
+                hunter.startup(self.bus, self.server)
+                trap = _Trap(player.username, "pitfall", None, *NORTH, 0, 10, 0, [], ())
+                key = (*NORTH, 0, player.username)
+                hunter._pits[key] = trap
+                player._hunter_teased = 7
+                beast = SimpleNamespace(index=7, cur_x=3204, cur_z=3202, dead=False, target_index=1)
+                self.server.npc_world = {7: beast}
+                self.bus.publish("loc_op1", 19228, session=player, tick=100, info={"x": 3204, "z": 3205})
+                self.assertFalse(is_delayed(player))
+                self.assertEqual(player.combat.action_delay, 103)
+                if change == "teleport":
+                    telejump(player, 3200, 3200)
+                elif change == "replace pit":
+                    hunter._pits[key] = _Trap(player.username, "pitfall", None, *NORTH, 0, 10, 0, [], ())
+                process_queues(player)
+                if change == "none":
+                    self.assertEqual((player.cur_x, player.cur_z), (3204, 3207))
+                    self.assertIs(player._hunter_pursuit["trap"], trap)
+                    self.assertIsNone(beast.target_index)
+                else:
+                    self.assertEqual(player.cur_z, 3200 if change == "teleport" else 3204)
+                    self.assertIsNone(getattr(player, "_hunter_pursuit", None))
+                    self.assertEqual(beast.target_index, 1)
 
     def test_snare_tries_south_before_north_and_still_sets_when_blocked(self):
         for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):

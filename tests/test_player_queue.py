@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
+from engine.game.movement import queue_movement, run_movement
 from engine.game.player_queue import (
     advance_recurring_timers, clear_timer, delay, is_delayed, process_queues,
     process_timers, queue_action, set_timer,
@@ -22,6 +23,47 @@ class PlayerQueueTests(TestCase):
         process_queues(self.player)
         self.events.append("player_tick")
         process_timers(self.player)
+
+    def test_nested_movement_on_final_tick_runs_before_finish(self):
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = 1, 2, 0
+
+        def start(player):
+            queue_movement(player, 1, lambda p: queue_movement(p, 1, self.record("land")))
+            queue_movement(player, 2, self.record("turn"))
+
+        run_movement(self.player, 2, start, lambda p, arrived: self.events.append(arrived))
+        self.tick()
+        self.tick()
+        self.assertEqual(self.events, ["player_tick", "turn", "land", True, "player_tick"])
+        self.assertFalse(is_delayed(self.player))
+
+    def test_replacement_revokes_ready_steps_without_dropping_unrelated_work(self):
+        def replace(player):
+            run_movement(player, 1, self.record("replacement"),
+                         lambda p, arrived: self.events.append(("new", arrived)))
+
+        queue_action(self.player, 1, replace)
+        run_movement(self.player, 1, lambda p: queue_movement(p, 1, self.record("stale")),
+                     lambda p, arrived: self.events.append(("old", arrived)))
+        queue_action(self.player, 1, self.record("other"))
+        self.tick()
+        self.assertTrue(is_delayed(self.player))
+        self.tick()
+        self.assertEqual(self.events, [("old", False), "replacement", "other", "player_tick",
+                                       ("new", True), "player_tick"])
+        self.assertFalse(is_delayed(self.player))
+
+    def test_failed_step_releases_protection_and_skips_finish_reward(self):
+        def fail(player):
+            raise ValueError("invalid landing")
+
+        finish = Mock()
+        run_movement(self.player, 2, lambda p: queue_movement(p, 1, fail), finish)
+        with self.assertLogs("rsprox.player_queue", level="ERROR"):
+            self.tick()
+        self.assertFalse(is_delayed(self.player))
+        self.tick()
+        finish.assert_called_once_with(self.player, False)
 
     def test_queue_and_timer_callbacks_start_new_work_on_next_tick(self):
         def queued(player):

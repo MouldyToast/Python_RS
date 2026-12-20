@@ -5,11 +5,6 @@ from engine.game.movement import clear_route
 from engine.interact.interaction_state import clear_interaction
 
 
-def action_position(session):
-    return tuple(getattr(session, field, None)
-                 for field in ("cur_x", "cur_z", "cur_level", "worldentity_ride"))
-
-
 def cancel_target(session):
     session.interaction = None
     cancel(session)

@@ -9,8 +9,7 @@ from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
-from engine.game.movement import exact_move, force_walk, telejump
-from engine.game.player_queue import delay, queue_action
+from engine.game.movement import exact_move, force_walk, queue_movement, run_movement, telejump
 from engine.game.loc_world import send_loc_anim
 
 from content.skills.agility.agility_defs import (
@@ -35,6 +34,7 @@ from content.skills.agility.agility_defs import (
     SUCCESS_BASE, SUCCESS_FLOOR, SUCCESS_LEVEL_DIVISOR, MARK_OF_GRACE,
     VERB_OVERRIDES,
 )
+from content.skills.agility.agility_helpers import _anim, _face_dir, _face_square
 from content.skills.agility.gnome_course import (
     GNOME_COURSE, GNOME_OBSTACLES,
 )
@@ -165,27 +165,23 @@ class AgilityPlugin(SkillPlugin):
 
         script_key = ob.script if success else (ob.fail_script
                                                 or ob.script)
-        try:
-            walk = self._scripts[script_key](session, ob, info)
-        except Exception:
-            logger.exception(f"agility script {script_key} raised")
-            session.player_info_state.set_bas_override(previous_bas)
-            return
-
         active_bas = session.player_info_state.bas_override
 
-        def finish(player, arrived=True):
+        def start(player):
+            nonlocal active_bas
+            try:
+                return self._scripts[script_key](player, ob, info)
+            finally:
+                active_bas = player.player_info_state.bas_override
+
+        def finish(player, arrived):
             state = player.player_info_state
             if active_bas is not previous_bas and state.bas_override is active_bas:
                 state.set_bas_override(previous_bas)
             if arrived:
                 self._finish(player, ob, captured, success, over)
 
-        if walk is None:
-            delay(session, duration)
-            queue_action(session, duration, finish)
-        else:
-            walk.protect(duration, finish)
+        run_movement(session, duration, start, finish)
 
     def _finish(self, session, ob, captured, success, over):
         if ob.end_script:
@@ -238,21 +234,6 @@ class AgilityPlugin(SkillPlugin):
                     receiver=getattr(session, "username", ""),
                     despawn_ticks=10000,
                 )
-
-
-# ════════════════════════════════════════════════════════════════════
-# Visual scripts — Zenyte startSuccess bodies.  Each receives
-# (session, obstacle, info) at tick 0 of the obstacle; the runner has
-# already delayed the player, sent the start message, and applied the
-# BAS override.  Tick offsets via queue_action.
-#
-# Only GENERIC / SHORTCUT scripts live here.  Course-specific scripts
-# live in their course modules (gnome_course.py, alkharid_rooftop.py).
-# ════════════════════════════════════════════════════════════════════
-
-from content.skills.agility.agility_helpers import (
-    _anim, _climb_to, _face_dir, _face_square,
-)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -398,7 +379,7 @@ def _s_stone_hops(session, ob, info):
         exact_move(s, s.cur_x, s.cur_z, far[0], far[1], 15, 35,
                    _face_dir(far[0] - s.cur_x, far[1] - s.cur_z))
 
-    queue_action(session, 2, _second)
+    queue_movement(session, 2, _second)
 
 
 def _s_underwall(session, ob, info):
@@ -411,8 +392,8 @@ def _s_underwall(session, ob, info):
     _anim(session, ANIM_DUCK)
     exact_move(session, sx, sz, dest[0], dest[1], 0, p["cc"],
                DIR_N if north else DIR_S)
-    queue_action(session, 1, lambda s: _anim(s, ANIM_HOLD_INVISIBLE))
-    queue_action(session, 4, lambda s: _anim(s, ANIM_EMERGE))
+    queue_movement(session, 1, lambda s: _anim(s, ANIM_HOLD_INVISIBLE))
+    queue_movement(session, 4, lambda s: _anim(s, ANIM_EMERGE))
 
 
 def _s_pipe_x(session, ob, info):
@@ -431,14 +412,14 @@ def _s_pipe_x(session, ob, info):
     cc = p["cc"]
 
     _anim(session, ANIM_PIPE_SQUEEZE)
-    queue_action(session, 1, lambda s: exact_move(
+    queue_movement(session, 1, lambda s: exact_move(
         s, s.cur_x, s.cur_z, mid[0], mid[1], 0, cc, direction))
 
     def _second(s):
         _anim(s, ANIM_PIPE_SQUEEZE)
         exact_move(s, s.cur_x, s.cur_z, far_x, z, 0, cc, direction)
 
-    queue_action(session, 5, _second)
+    queue_movement(session, 5, _second)
 
 
 def _s_taverley_jumprock(session, ob, info):
@@ -453,13 +434,13 @@ def _s_taverley_jumprock(session, ob, info):
         sx, sz = session.cur_x, session.cur_z
         _anim(session, ANIM_JUMP)
         exact_move(session, sx, sz, rock[0], rock[1], 15, 35, DIR_E)
-        queue_action(session, 1, lambda s: _anim(s, ANIM_JUMP_UP))
+        queue_movement(session, 1, lambda s: _anim(s, ANIM_JUMP_UP))
 
         def _land_top(s):
             _anim(s, ANIM_LAND)
             telejump(s, top[0], top[1], top[2])
 
-        queue_action(session, 2, _land_top)
+        queue_movement(session, 2, _land_top)
     else:
         _anim(session, ANIM_JUMP_DOWN)
 
@@ -472,8 +453,8 @@ def _s_taverley_jumprock(session, ob, info):
             exact_move(s, s.cur_x, s.cur_z, bottom[0], bottom[1],
                        15, 35, DIR_W)
 
-        queue_action(session, 1, _land_rock)
-        queue_action(session, 2, _jump_off)
+        queue_movement(session, 1, _land_rock)
+        queue_movement(session, 2, _jump_off)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -527,8 +508,8 @@ def _s_run_leap(session, ob, info):
         exact_move(s, s.cur_x, s.cur_z, land[0], land[1],
                    0, p.get("jump_cc", 15), direction)
 
-    queue_action(session, 1, _leap)
-    queue_action(session, 2, _jump_fm)
+    queue_movement(session, 1, _leap)
+    queue_movement(session, 2, _jump_fm)
 
 
 def _s_crevice(session, ob, info):
@@ -554,8 +535,8 @@ def _s_crevice(session, ob, info):
         exact_move(s, s.cur_x, s.cur_z, exit_to[0], exit_to[1],
                    0, 60, direction)
 
-    queue_action(session, 2, _invisible)
-    queue_action(session, 7, _emerge)
+    queue_movement(session, 2, _invisible)
+    queue_movement(session, 7, _emerge)
 
 
 def _s_plane_climb(session, ob, info):
@@ -570,8 +551,8 @@ def _s_plane_climb(session, ob, info):
         return
     _face_square(session, lx, lz)
     _anim(session, ANIM_CLIMB)
-    queue_action(session, 1,
-                 lambda s: telejump(s, s.cur_x, s.cur_z, dest_plane))
+    queue_movement(session, 1,
+                   lambda s: telejump(s, s.cur_x, s.cur_z, dest_plane))
 
 
 def _sidestep(session, left):
@@ -640,7 +621,7 @@ def _s_gnome_stronghold_rocks(session, ob, info):
                    0, cc2, DIR_S)
 
     t1 = cc1 // 30  # ticks to arrive at mid
-    queue_action(session, t1, _phase2)
+    queue_movement(session, t1, _phase2)
 
 
 def _s_troll_rock_climb(session, ob, info):
@@ -711,7 +692,7 @@ def _s_pillar_hop(session, ob, info):
         far_x, far_z = s.cur_x + step_dx, s.cur_z + step_dz
         exact_move(s, s.cur_x, s.cur_z, far_x, far_z, 15, 35, direction)
 
-    queue_action(session, 2, _hop2)
+    queue_movement(session, 2, _hop2)
 
 
 def _s_simple_teleport(session, ob, info):
@@ -723,9 +704,9 @@ def _s_simple_teleport(session, ob, info):
     if anim:
         _anim(session, anim)
     dest = p["dest"]
-    queue_action(session, 1,
-                 lambda s: telejump(s, dest[0], dest[1],
-                                     dest[2] if len(dest) > 2 else None))
+    queue_movement(session, 1,
+                   lambda s: telejump(s, dest[0], dest[1],
+                                       dest[2] if len(dest) > 2 else None))
 
 
 def _s_bridge_walk(session, ob, info):
@@ -813,10 +794,10 @@ def _s_rooftop_wall(session, ob, info):
     exact_move(session, sx, sz, mid[0], mid[1],
                p.get("cc1", 30), p.get("cc2", 35),
                p.get("dir", DIR_S))
-    queue_action(session, 1,
-                 lambda s: _anim(s, p.get("anim2", ANIM_JUMP_UP2)))
-    queue_action(session, 2,
-                 lambda s: telejump(s, end[0], end[1]))
+    queue_movement(session, 1,
+                   lambda s: _anim(s, p.get("anim2", ANIM_JUMP_UP2)))
+    queue_movement(session, 2,
+                   lambda s: telejump(s, end[0], end[1]))
 
 
 def _s_rooftop_leap(session, ob, info):
@@ -832,7 +813,7 @@ def _s_rooftop_leap(session, ob, info):
         telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
         _anim(s, ANIM_LAND)
 
-    queue_action(session, 1, _land)
+    queue_movement(session, 1, _land)
 
 
 def _s_rooftop_descent(session, ob, info):
@@ -855,12 +836,12 @@ def _s_rooftop_descent(session, ob, info):
             telejump(s, _x, _z, _l)
             _anim(s, ANIM_LAND)
 
-        queue_action(session, t, _land)
+        queue_movement(session, t, _land)
         t += 1
         if i < len(phases) - 1:
-            queue_action(session, t, lambda s: _anim(s, -1))
+            queue_movement(session, t, lambda s: _anim(s, -1))
             t += 1
-            queue_action(session, t, lambda s: _anim(s, ANIM_JUMP_DOWN))
+            queue_movement(session, t, lambda s: _anim(s, ANIM_JUMP_DOWN))
 
 
 # ════════════════════════════════════════════════════════════════════

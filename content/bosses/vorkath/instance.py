@@ -7,8 +7,7 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from .mechanics import ZOMBIFIED_SPAWN
-from engine.game.movement import exact_move
-from engine.game.player_queue import delay, queue_action
+from engine.game.movement import exact_move, run_movement
 
 
 RISING_VORKATH = 8058
@@ -69,12 +68,14 @@ class VorkathInstanceScript(InstanceScript):
                 landing = instance.region.to_instance(*OUTSIDE_TILE[:2])
                 self._climb(
                     player, landing, SOUTH,
-                    lambda: self._finish_exit(player, instance),
+                    lambda p, arrived: self._finish_exit(p, instance, arrived),
                 )
             else:
                 manager._mes(player, "You are already inside an instance.")
             return
 
+        if player.cur_level != OUTSIDE_TILE[2]:
+            return
         result = manager.create(player, self.key, self._tick())
         if result[0] == "failed":
             self.complete_instance_entry(player, result)
@@ -84,32 +85,28 @@ class VorkathInstanceScript(InstanceScript):
         # instance only after the client has reached the far side.
         self._climb(
             player, INSIDE_TILE, NORTH,
-            lambda: self._finish_entry(player, instance, result),
+            lambda p, arrived: self._finish_entry(p, instance, result, arrived),
         )
 
     @staticmethod
     def _climb(player, landing, direction, finish):
-        player.player_info_state.set_sequence(CLIMB_ANIM)
-        exact_move(player, player.cur_x, player.cur_z, *landing,
-                   15, 45, direction)
-        delay(player, CLIMB_TICKS)
-        queue_action(player, CLIMB_TICKS, lambda _: finish())
+        def climb(session):
+            session.player_info_state.set_sequence(CLIMB_ANIM)
+            exact_move(session, session.cur_x, session.cur_z, *landing, 15, 45, direction)
 
-    def _finish_entry(self, player, instance, result):
+        run_movement(player, CLIMB_TICKS, climb, finish)
+
+    def _finish_entry(self, player, instance, result, arrived):
         manager = self.manager
         if manager.session_for_id(instance.id) is not instance:
             return
-        if (player.hp <= 0
-                or (player.cur_x, player.cur_z, player.cur_level)
-                != (*INSIDE_TILE, OUTSIDE_TILE[2])
-                or manager.session_for_player(player) is not None):
+        if not arrived or player.hp <= 0 or manager.session_for_player(player) is not None:
             manager.cancel_pending_entry(player)
             return
         self.complete_instance_entry(player, result)
 
-    def _finish_exit(self, player, instance):
-        if (player.hp > 0
-                and self.manager.session_for_player(player) is instance):
+    def _finish_exit(self, player, instance, arrived):
+        if arrived and player.hp > 0 and self.manager.session_for_player(player) is instance:
             self.default_leave_flow(player)
 
     def _poke(self, session, npc=None, **_):

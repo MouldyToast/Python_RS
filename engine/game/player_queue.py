@@ -21,7 +21,10 @@ def delay(session, ticks):
 
 def is_delayed(session):
     walk = getattr(session, "_forced_walk", None)
-    return getattr(session, "_delay_ticks", 0) > 0 or (walk is not None and walk.protected)
+    script = getattr(session, "_movement_script", None)
+    return (getattr(session, "_delay_ticks", 0) > 0
+            or (script is not None and script.protected)
+            or (walk is not None and walk.protected))
 
 
 def queue_action(owner, delay, callback):

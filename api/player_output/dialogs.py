@@ -211,7 +211,7 @@ class Dialogue:
 
     @classmethod
     def for_loc(cls, session, interaction, *, valid=None):
-        from api.player.actions import action_position
+        from engine.game.movement import action_position
 
         origin = action_position(session)
         present = interaction.target_is_present if interaction else None

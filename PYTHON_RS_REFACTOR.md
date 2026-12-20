@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with interruption of the Al Kharid zip line.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with cancellation during the shipyard entry fade.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Keep forced walks bound to their routes. Compare delayed exact movements with protected script suspension. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Keep forced walks bound to their routes. Keep scripted movement bound to its steps. Check transitions that also own fades and temporary regions. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,36 +81,35 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Interrupting multi-stage movement
+## Active batch · Cancelling travel during a fade
 
-**First change** · Extend [AgilityRoutes](tests/test_agility_routes.py)
-with Teeth-grip op1 on Al Kharid zip line 14403 at (3302, 3163, 3),
-shape 10, angle 3. Start at (3301, 3163, 3). After advancing three ticks
-including dispatch, the slide puts the server position at (3314, 3163, 1).
-Call telejump to (3300, 3163, 3), then advance twelve ticks. Reproduced
-with cache 2796: the stop and walk-off callbacks return the player to
-(3315, 3163, 1) and grant 48 XP despite leaving. Require no further
-movement, reward or stage credit. Preserve the uninterrupted landing and
-single reward at tick 14 after dispatch.
+**First change** · Extend test_shipyard_uses_recorded_hull_for_boat_moored_here
+in [SailingBoardingTests](tests/test_sailing_boarding.py). Use the real
+player queue. Select the owned slot 2 skiff at Port Sarim (3050, 3193, 0),
+telejump to (3200, 3200, 0) before the next tick and call process_queues.
+Reproduced with a spy on _shipyard_teleport. It still runs once with the
+old return tile and two ticks of delay left. Require no transfer, new
+preview or stale visit state. Release the fade, busy flag and input hold
+only if still owned by that visit.
 
-1. Compare OpenRune ChampionsGuildSteppingStone, ProtectedAccess.exactMove,
-   delay and protected access loss with [_s_zipline](content/skills/agility/alkharid_rooftop.py),
-   [AgilityPlugin.dispatch](content/skills/agility/agility.py),
-   [movement](engine/game/movement.py) and [queue_action](engine/game/player_queue.py).
-   The zip line starts a forced walk only at tick 13. Earlier callbacks
-   include intended telejumps and a 300-cycle visual slide. Distinguish
-   scripted movement from replacement, death, logout and region changes.
-   Check interruption before grip, during the slide and before walk-off.
-2. Trace the other delayed moves and finish callbacks in Agility, including
-   the cable, tropical tree, Gnome pipe, stronghold rocks and shared
-   _climb_to. Verify nested actions, same-tick ordering and cancellation
-   without clearing unrelated queues or affecting launched hits. Keep
-   direct forced walks and gate access rules separate.
-3. Next check [production tasks](api/skills/production_task.py) which
-   anchor only x and z. Extend test_wine_quantity_packet_and_exact_repeat_ticks
-   in [recipe exchanges](tests/test_recipe_exchanges.py) with a floor change
-   between cycles. Compare action_position and the Sailing workbench
-   before deciding how to treat moving vessels and world changes.
+1. Trace the registered boat selection through _shipyard_boat_selected,
+   _shipyard_teleport, _shipyard_arrive and the exit portal in
+   [sailing_shipyard](content/skills/sailing/sailing_shipyard.py).
+   Compare protected suspension and cancellation in OpenRune with
+   [run_movement](engine/game/movement.py). Separate travel from cleanup
+   that must still happen after an interrupted transfer. Trace
+   normalize_shipyard_save and _logout_shipyard before changing ownership.
+2. Cover death, logout, replacement, lost boat ownership and a second
+   selection during the fade. Keep the normal teleport on tick one,
+   reveal on tick two and three-tick input hold. Check failed preview
+   preparation, region release, restoration of the minimap and combat
+   tab, and an unrelated later teleport before saving.
+3. Compare owner and guest fades in
+   [sailing_gangplank](content/skills/sailing/sailing_gangplank.py),
+   including disembarkation, login recovery, capacity and dock checks.
+   A live vessel can change root coordinates without the rider walking.
+   Check RideContext against the shipyard preview, which has no live
+   boat record. Keep inventory, music and vessel access rules in content.
 
 ## Outstanding client and interface checks
 

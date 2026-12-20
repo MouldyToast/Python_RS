@@ -10,6 +10,7 @@ from api.script.script_dsl import (
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_PRAYER, base_level
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from engine.game.inv import _get_inv, inv_send, inv_has, inv_count
 
@@ -28,8 +29,6 @@ from content.skills.prayer.ectofuntus_defs import (
 
 logger = logging.getLogger("rsprox.content.prayer.ectofuntus")
 
-# Slime collection cadence: OpenRune processWithDelay returns 2 →
-# action fires every 3 ticks.
 SLIME_CYCLE = 3
 
 
@@ -68,8 +67,7 @@ class EctofuntusScript(PluginScript):
         for bm_id in BONEMEAL_POTS:
             on_op_held(bus, 1, bm_id, self._empty_bonemeal)
 
-        # ── slime collection tick ─────────────────────────────────
-        bus.subscribe_unbound("player_tick", self._slime_tick)
+        production_task.bind(bus, "slime_task")
 
         # ── ghost disciple NPC ────────────────────────────────────
         from api.script.script_dsl import on_op_npc
@@ -198,30 +196,14 @@ class EctofuntusScript(PluginScript):
             mes(session, "You need an empty bucket to "
                          "collect slime.")
             return
-        session.slime_task = {
-            "anchor": (session.cur_x, session.cur_z),
-            "t": 0,
-        }
-        # First bucket filled immediately
-        self._fill_slime(session)
-
-    def _slime_tick(self, session=None, tick=None, **_):
-        task = getattr(session, "slime_task", None)
-        if task is None:
-            return
-        if (session.cur_x, session.cur_z) != task["anchor"]:
-            session.slime_task = None
-            return
-        task["t"] += 1
-        if task["t"] >= SLIME_CYCLE:
-            task["t"] = 0
-            self._fill_slime(session)
+        production_task.start(session, "slime_task", step=self._fill_slime,
+                              cycle=SLIME_CYCLE, immediate=True)
 
     def _fill_slime(self, session):
         if not inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)]):
-            session.slime_task = None
-            return
+            return False
         self._play_anim(session, SEQ_SLIME_FILL)
+        return inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
 
     # ── worship ────────────────────────────────────────────────────
 

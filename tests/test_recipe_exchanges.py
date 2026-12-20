@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from api.bank import bank_storage, bank_transactions
 from api.combat.combat_commons.types import CombatState
+from api.combat.death.player_death import player_death
 from api.config import refs
 from api.player_output import dialogs
 from api.player_output.ui_api import if_close
@@ -12,6 +13,7 @@ from api.inv_plugin.held_op_script import HeldOpScript
 from api.parsers import sym_resolve
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
+from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_BANK, inv_count
@@ -370,6 +372,46 @@ class RecipeTests(BankTestCase):
                 animate.assert_called_with(self.player, self.player.combat, ANIM_MAKE_WINE, prio=0)
                 effect.assert_called_with(self.player, GFX_MAKE_WINE)
         self.assertIsNone(self.player.wine_task)
+
+    def test_death_stops_production_before_the_next_exchange(self):
+        self.use(1987, 1937)
+        self.ticks(1)
+        player_death(self.player, self.player.combat)
+        self.assertIsNone(self.player.wine_task)
+        self.ticks(1)
+        self.assertEqual(self.backpack[:2], [(1987, 1), (1937, 1)])
+
+    def test_floor_change_stops_repeat_but_preserves_fermentation(self):
+        self.backpack[2:4] = [(1987, 1), (1937, 1)]
+        self.use(1987, 1937)
+        self.reply(2)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 1995), 1)
+        self.player.cur_level += 1
+        self.ticks(1)
+        self.assertIsNone(self.player.wine_task)
+        self.assertEqual(inv_count(self.backpack, 1987), 1)
+        self.assertEqual(inv_count(self.backpack, 1937), 1)
+        self.ticks(19)
+        self.assertEqual(inv_count(self.backpack, 1993), 1)
+
+    def test_slime_pool_fills_immediately_then_every_three_ticks_until_empty(self):
+        EctofuntusScript().startup(self.bus, self.server)
+        self.backpack[:3] = [(1925, 1)] * 3
+        self.bus.publish("loc_u", 17119, session=self.player, info={"obj": 1925})
+        for expected in (1, 1, 1, 2, 2, 2, 3):
+            self.assertEqual(inv_count(self.backpack, 4286), expected)
+            self.ticks(1)
+        self.assertIsNone(self.player.slime_task)
+
+    def test_slime_collection_stops_on_floor_change(self):
+        EctofuntusScript().startup(self.bus, self.server)
+        self.backpack[:2] = [(1925, 1)] * 2
+        self.bus.publish("loc_u", 17119, session=self.player, info={"obj": 1925})
+        self.player.cur_level += 1
+        self.ticks(3)
+        self.assertEqual(inv_count(self.backpack, 4286), 1)
+        self.assertIsNone(self.player.slime_task)
 
     def test_squeeze_restarts_matching_timer_even_on_expiry_tick(self):
         self.mix()

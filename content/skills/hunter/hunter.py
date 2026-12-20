@@ -10,7 +10,7 @@ from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
 from engine.game.ground_obj import GroundObj
-from engine.game.movement import step_away
+from engine.game.movement import run_movement, step_away, telejump
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
@@ -1271,9 +1271,6 @@ class HunterPlugin(PluginScript):
         return "W" if px > ax else "E"
 
     def _op_pit_jump(self, session=None, info=None, tick=None, **_):
-        """PitfallObject.jump: anim 3067, sound, ±3 tiles across via
-        the queued telejump, then the teased beast follows one tick
-        later."""
         from content.skills.hunter import hunter_defs as hd
         trap = self._find_pit(session, info)
         if trap is None or trap.state == "removed":
@@ -1286,23 +1283,19 @@ class HunterPlugin(PluginScript):
         dest = (session.cur_x + dx, session.cur_z + dz)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
-        _play_player_anim(session, session.combat,
-                          hd.ANIM_PLAYER_JUMP, prio=0)
-        _synth_sound(session, hd.PIT_JUMP_SYNTH)
-        session.player_info_state.set_face_square(dest[0], dest[1])
-        session.combat.action_delay = tick + 3
 
-        from engine.game.player_queue import queue_action
-        from engine.game.movement import telejump
+        def jump(player):
+            _play_player_anim(player, player.combat, hd.ANIM_PLAYER_JUMP, prio=0)
+            _synth_sound(player, hd.PIT_JUMP_SYNTH)
+            player.player_info_state.set_face_square(*dest)
+            player.combat.action_delay = tick + 3
 
-        def _land(s):
-            telejump(s, dest[0], dest[1], trap.level)
+        def land(player, completed):
+            if completed and trap.state != "removed" and self._find_pit(player, info) is trap:
+                telejump(player, *dest, trap.level)
+                self._beast_follow(player, trap)
 
-        def _chase(s):
-            self._beast_follow(s, trap)
-
-        queue_action(session, delay=1, callback=_land)
-        queue_action(session, delay=1, callback=_chase)
+        run_movement(session, 1, jump, land, protected=False)
 
     def _op_tease(self, session=None, info=None, tick=None, **_):
         """PitfallNPC.tease: teasing stick required; the beast

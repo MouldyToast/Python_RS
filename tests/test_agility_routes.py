@@ -10,8 +10,8 @@ from api.player_output.interfaces import InterfaceState
 from api.skills.skill_registry import SkillRegistry
 from api.stats.stats import STAT_AGILITY, init_stats, xp_for_level
 from engine.events.event_bus import EventBus, load_plugins
-from engine.game.movement import clear_route, force_walk, set_route
-from engine.game.player_queue import delay, is_delayed
+from engine.game.movement import clear_route, force_walk, set_route, telejump
+from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.process.player_input_process import PlayerInputProcess
@@ -78,6 +78,103 @@ class AgilityRoutes(MapTestCase):
             self.inputs.logout_process.queue_logout.assert_not_called()
             self.tick += 1
             self.inputs.process(self.player)
+
+    def start_zipline(self):
+        player = self.player_at(3301, 3163)
+        player.cur_level = 3
+        player.agility_stage = 3
+        self.assertEqual(self.world.live_loc_is(3302, 3163, 3, 14403), (10, 3))
+        self.click(14403, 3302, 3163)
+        self.advance()
+        self.assertTrue(is_delayed(player))
+        return player
+
+    def test_zipline_rewards_once_after_walk_off(self):
+        player = self.start_zipline()
+        awards = self.reward_tiles(player, 4800)
+        self.advance(2)
+        self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (3314, 3163, 1))
+        self.assertEqual(player.player_info_state.pending_exact_move[5], 300)
+        self.advance(11)
+        self.assertEqual(player.cur_x, 3315)
+        self.assertTrue(is_delayed(player))
+        self.assertEqual(awards, [])
+        self.advance()
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(player.agility_stage, 4)
+        self.advance(2)
+        self.assertEqual(awards, [(3315, 3163)])
+
+    def test_zipline_interruption_discards_remaining_steps_and_reward(self):
+        for elapsed in (2, 0, 1, 12, 13):
+            with self.subTest(elapsed=elapsed):
+                player = self.start_zipline()
+                xp = player.stats[STAT_AGILITY][1]
+                self.advance(elapsed)
+                telejump(player, 3300, 3163, 3)
+                self.advance(14 - elapsed)
+                self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (3300, 3163, 3))
+                self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+                self.assertEqual(player.agility_stage, 3)
+
+    def test_zipline_loses_protection_without_clearing_other_actions(self):
+        for reason in ("route", "death", "logout", "floor", "same tile"):
+            with self.subTest(reason=reason):
+                player = self.start_zipline()
+                self.advance(2)
+                xp = player.stats[STAT_AGILITY][1]
+                other = Mock()
+                queue_action(player, 10, other)
+                if reason == "route":
+                    set_route(player, 3313, 3163)
+                elif reason == "death":
+                    player_death(player, player.combat)
+                elif reason == "logout":
+                    PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
+                elif reason == "floor":
+                    player.cur_level = 2
+                else:
+                    telejump(player, 3314, 3163, 1)
+                delay(player, 15)
+                self.advance()
+                if reason == "floor":
+                    player.cur_level = 1
+                self.advance(11)
+                other.assert_called_once_with(player)
+                self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+                self.assertEqual(player.agility_stage, 3)
+                self.assertTrue(is_delayed(player))
+                self.advance(3)
+                self.assertFalse(is_delayed(player))
+
+    def test_course_steps_land_before_credit_and_discard_interrupted_landings(self):
+        for loc, origin, target, elapsed, duration, end in (
+            (14402, (3266, 3166, 3), (3269, 3166), 2, 9, (3284, 3166, 3)),
+            (14404, (3318, 3165, 1), (3318, 3166), 4, 9, (3317, 3174, 2)),
+            (23138, (2484, 3430, 0), (2484, 3431), 5, 11, (2484, 3437, 0)),
+            (23559, (2473, 3423, 1), (2473, 3422), 0, 1, (2473, 3420, 2)),
+        ):
+            for interrupt in (False, True):
+                with self.subTest(loc=loc, interrupt=interrupt):
+                    player = self.player_at(*origin[:2])
+                    player.cur_level = origin[2]
+                    player.agility_stage = 1
+                    xp = player.stats[STAT_AGILITY][1]
+                    self.click(loc, *target)
+                    self.advance(1 + elapsed)
+                    self.assertTrue(is_delayed(player))
+                    if interrupt:
+                        telejump(player, *origin)
+                        self.assertFalse(is_delayed(player))
+                    self.advance(duration - elapsed)
+                    self.assertFalse(is_delayed(player))
+                    self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
+                                     origin if interrupt else end)
+                    self.assertEqual(player.agility_stage, 1 if interrupt else 2)
+                    if interrupt:
+                        self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+                    else:
+                        self.assertGreater(player.stats[STAT_AGILITY][1], xp)
 
     def test_troll_climb_starts_on_first_stationary_tick_east_of_rock(self):
         player = self.player_at(2843, 3691)

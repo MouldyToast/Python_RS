@@ -3,8 +3,8 @@
 from api.player_output.dialogs import choice_dialog
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.events.event_bus import PluginScript
-from engine.game.movement import clear_route, telejump
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.movement import clear_route, run_movement, telejump
+from engine.game.player_queue import is_delayed
 
 from api.locs.climb_links import (
     CLIMB_MESSAGES, CLIMB_NAMES, DOWN, DOWN_OPTIONS, UP, UP_OPTIONS, ClimbLinks,
@@ -101,8 +101,8 @@ class LadderScript(PluginScript):
         if dest is None or dest == start:
             return
 
-        def arrive(player):
-            if _position(player) != start or not _can_climb(player):
+        def arrive(player, completed):
+            if not completed or not _can_climb(player):
                 return
             message = CLIMB_MESSAGES.get(loc.id)
             if message:
@@ -110,9 +110,11 @@ class LadderScript(PluginScript):
             telejump(player, *dest)
 
         if "stair" in (name or "").lower():
-            arrive(session)
-        else:
-            clear_route(session)
-            session.player_info_state.set_sequence(_CLIMB_UP_ANIM if direction == UP else _CLIMB_DOWN_ANIM, 0)
-            delay(session, 1)
-            queue_action(session, 1, arrive)
+            arrive(session, True)
+            return
+
+        def climb(player):
+            player.player_info_state.set_sequence(_CLIMB_UP_ANIM if direction == UP else _CLIMB_DOWN_ANIM, 0)
+
+        clear_route(session)
+        run_movement(session, 1, climb, arrive)

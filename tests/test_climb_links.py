@@ -13,7 +13,8 @@ from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import _zone_queue
 from engine.game.multiway_areas import MultiwayAreaIndex
-from engine.game.player_queue import process_queues
+from engine.game.movement import set_route
+from engine.game.player_queue import is_delayed, process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from net.packet_framing import JagBuf
@@ -101,6 +102,16 @@ class PackedClimbTests(MapTestCase):
         self.assertEqual(self._position(player), (3105, 3162, 0))
         update_multiway_indicator(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 1)
+
+    def test_route_replacement_at_ladder_start_cancels_climb(self):
+        player = self._session(3105, 3162, 0)
+        self._click(player, 2147, 3104, 3162)
+        self.assertTrue(is_delayed(player))
+        set_route(player, 3106, 3162)
+        process_queues(player)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(self._position(player), (3105, 3162, 0))
+        self.assertEqual(player.target_x, 3106)
 
     def test_lumbridge_top_floor_follows_the_whole_staircase_without_animation(self):
         player = self._session(3205, 3209, 0)

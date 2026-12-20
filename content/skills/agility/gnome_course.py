@@ -15,8 +15,7 @@ from content.skills.agility.agility_defs import (
     DIR_N,
 )
 from content.skills.agility.agility_helpers import _anim, _climb_to
-from engine.game.movement import exact_move, force_walk, telejump
-from engine.game.player_queue import queue_action
+from engine.game.movement import exact_move, force_walk, queue_movement, telejump
 
 # ════════════════════════════════════════════════════════════════════
 # Gnome Stronghold course — Zenyte gnomecourse/, 7 obstacles.
@@ -122,9 +121,9 @@ def _s_gnome_wall_net(session, ob, info):
     # keeps the player's x (they stand at the clicked net's tile).
     x = session.cur_x
     _anim(session, ANIM_CLIMB)
-    queue_action(session, 1,
-                 lambda s: telejump(s, x, GNOME_WALL_NET_Z,
-                                    GNOME_WALL_NET_LEVEL))
+    queue_movement(session, 1,
+                   lambda s: telejump(s, x, GNOME_WALL_NET_Z,
+                                      GNOME_WALL_NET_LEVEL))
 
 
 def _s_gnome_tree_branch_up(session, ob, info):
@@ -142,8 +141,8 @@ def _s_gnome_tree_branch_down(session, ob, info):
 def _s_gnome_standing_net(session, ob, info):
     x = session.cur_x
     _anim(session, ANIM_CLIMB)
-    queue_action(session, 1,
-                 lambda s: telejump(s, x, GNOME_STANDING_NET_Z, 0))
+    queue_movement(session, 1,
+                   lambda s: telejump(s, x, GNOME_STANDING_NET_Z, 0))
 
 
 def _s_gnome_pipe(session, ob, info):
@@ -171,10 +170,10 @@ def _s_gnome_pipe(session, ob, info):
         dx, dz = GNOME_PIPE_EXIT
         telejump(s, ox + dx, oz + dz)
 
-    queue_action(session, 1, _hop1)
-    queue_action(session, 5, _hop2)
-    queue_action(session, 8, _exit_anim)
-    queue_action(session, 10, _exit_pop)
+    queue_movement(session, 1, _hop1)
+    queue_movement(session, 5, _hop2)
+    queue_movement(session, 8, _exit_anim)
+    queue_movement(session, 10, _exit_pop)
 
 
 SCRIPTS = {

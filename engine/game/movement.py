@@ -15,6 +15,7 @@ import logging
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from engine.game.player_queue import queue_action
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import cancel_interaction_action
@@ -48,13 +49,98 @@ class ForcedWalk:
         return self.on_end is not None
 
     def after(self, session, ticks, callback):
-        from engine.game.player_queue import queue_action
-
         def run(player):
             if getattr(player, "_forced_walk", None) is self:
                 callback(player)
 
         queue_action(session, ticks, run)
+
+
+@dataclass(slots=True)
+class _MovementScript:
+    duration: int
+    on_end: Callable
+    protected: bool
+    position: tuple | None = None
+    elapsed: int = 0
+    running: bool = False
+    pending: int = 0
+
+    def valid(self, player):
+        return (self.position == action_position(player)
+                and getattr(player, "logged_in", True)
+                and getattr(getattr(player, "combat", None), "dying_ticks", -1) < 0)
+
+    def run(self, player, callback):
+        self.running = True
+        try:
+            walk = callback(player)
+        except Exception:
+            self.end(player, False)
+            raise
+        finally:
+            self.running = False
+        if player._movement_script is not self:
+            return
+        if isinstance(walk, ForcedWalk):
+            player._movement_script = None
+            # Queued steps run before movement, so a late walk steps this tick.
+            remaining = self.duration - self.elapsed + 1 if self.elapsed else self.duration
+            walk.protect(remaining, self.on_end)
+        else:
+            self.position = action_position(player)
+
+    def end(self, player, arrived):
+        if player._movement_script is self:
+            player._movement_script = None
+            self.on_end(player, arrived)
+
+
+def action_position(session):
+    return tuple(getattr(session, field, None)
+                 for field in ("cur_x", "cur_z", "cur_level", "worldentity_ride"))
+
+
+def _interrupt_movement(player):
+    script = getattr(player, "_movement_script", None)
+    if script and not script.running:
+        script.end(player, False)
+
+
+def run_movement(player, duration, start, on_end, *, protected=True):
+    """Run scripted steps until interrupted, finished or handed to a forced walk."""
+    if previous := getattr(player, "_movement_script", None):
+        previous.end(player, False)
+    script = player._movement_script = _MovementScript(duration, on_end, protected)
+    try:
+        script.run(player, start)
+    except Exception:
+        logger.exception("Movement script failed for %s", getattr(player, "username", None))
+        return
+    if player._movement_script is script:
+        queue_movement(player, duration, None)
+
+
+def queue_movement(player, ticks, callback):
+    """Schedule a step relative to the current step of the same movement."""
+    script = player._movement_script
+    elapsed = script.elapsed + max(1, ticks)
+    script.pending += 1
+
+    def resume(session):
+        if session._movement_script is not script:
+            return
+        if not script.valid(session):
+            script.end(session, False)
+            return
+        script.elapsed = elapsed
+        if callback is not None:
+            script.run(session, callback)
+        script.pending -= 1
+        if not script.pending:
+            script.end(session, True)
+
+    queue_action(player, ticks, resume)
 
 
 def _end_walk(session, arrived=False):
@@ -66,6 +152,9 @@ def _end_walk(session, arrived=False):
 
 
 def process_movement(session, map_loader):
+    script = getattr(session, "_movement_script", None)
+    if script and not script.valid(session):
+        script.end(session, False)
     st = getattr(session, "combat", None)
     walk = getattr(session, "_forced_walk", None)
     if getattr(st, "dying_ticks", -1) >= 0:
@@ -270,6 +359,7 @@ def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1
 
 def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
               *, client_request=False):
+    _interrupt_movement(session)
     _end_walk(session)
     cancel_interaction_action(session)
     session.force_walk_only = False
@@ -287,6 +377,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
 
 
 def clear_route(session):
+    _interrupt_movement(session)
     _end_walk(session)
     _reset_route(session)
 

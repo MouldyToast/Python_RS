@@ -2,6 +2,8 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from engine.game.movement import action_position
+
 _log = logging.getLogger("rsprox.skills")
 _TASK_ATTRS: list[str] = []
 
@@ -46,11 +48,19 @@ def bind(bus, attr):
     bus.subscribe_unbound("player_tick", lambda session, **_: tick(session, attr))
 
 
+def _production_position(session):
+    x, z, level, ride = action_position(session)
+    if ride is not None:
+        from api.sailing.boat_manager import RideContext
+        ride = RideContext.capture(session) or ride
+    return x, z, level, ride
+
+
 def start(session, attr, *, step, cycle, count=None, guard=None, anim=None, sound=None,
           gfx=None, animations=(), first_cycle=None, immediate=False):
     task = _Task(step=step, cycle=cycle, count=count, guard=guard, anim=anim, sound=sound,
                  gfx=gfx, animations=animations, first_cycle=first_cycle, immediate=immediate,
-                 anchor=(session.cur_x, session.cur_z))
+                 anchor=_production_position(session))
     cancel_others(session, keep=attr)
     setattr(session, attr, task)
     if task.immediate:
@@ -61,7 +71,7 @@ def tick(session, task_attr):
     task = getattr(session, task_attr, None)
     if task is None:
         return
-    if task.anchor != (session.cur_x, session.cur_z):
+    if task.anchor != _production_position(session):
         setattr(session, task_attr, None)
         return
     task.elapsed += 1
