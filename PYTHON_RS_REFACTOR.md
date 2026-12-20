@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate room setup from running a challenge.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, make required encounter NPCs safe to start and retry.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,25 +69,23 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Challenge start and retry
+## Active batch · Encounter NPC allocation and retry
 
-Start with Crondis in [FoodTests](tests/test_food.py). Enter through 46161
-and wait beyond CROC_SPAWN_INTERVAL without passing barrier 45135. Check
-for crocodiles before the challenge starts. [The controller](content/bosses/toa/instance.py)
-schedules _croc_tick at room entry and _crondis_active accepts NOT_STARTED.
-Compare ToaEncounter.start, tick and reset with CrondisPuzzleEncounter.onStart,
-onTick, onReset and CrondisCrocodiles.clear/reset. Check how the first
-challenge tick and a retry are anchored for both crocodiles and spears.
-Preserve initial palm, container and scenery setup. Verify a wipe stops
-the old attempt, retries start exactly one loop, and completing or leaving
-the room releases every associated actor and ground item.
+Start with registered 45506 in [FoodTests](tests/test_food.py). Exhaust
+NPC slots for Zebak and then for its tail. [RaidTravel](content/bosses/toa/toa_travel.py)
+still teleports and starts the room before _enter_zebak can fail. Compare
+ZebakEncounter.onBuilt, onFightStart and onReset with ToaBossEncounter.
+Reuse the rollback in InstanceNpcs.spawn_configured. Require one body and
+tail before committing the challenge, starting timers or moving a player.
+Test refusal, successful retry, duplicate entry, wipe and cleanup.
 
-Compare Zebak start and spawn failure with the same lifecycle before
-extracting a shared challenge start operation. Check an exhausted NPC pool
-for the palm, boss, tail and Osmumten, including retry and partial cleanup.
-Keep encounter timing separate from the instance-wide HUD and player death
-callbacks. Verify [the spear timing](content/bosses/toa/crondis_spears.py)
-against all four corridors and retain visible strip cleanup across wipes.
+Check the Crondis palm on entry and stage changes against spawnPalm and
+setPalmStage. Check Osmumten after completion and in the tomb. A full
+pool must not leave a permanent dead end or award credit twice. Compare
+Zulrah resurface and observer identity before replacing any live actor.
+Keep the 27-tick crocodile cadence separate from OpenRune's variable
+wave size and countdown. Check the randomized sides and walls from
+CrondisCoords before adopting those mechanics.
 
 **Tombs follow-up** · Compare MainHallEncounter with cache 2796 Nexus
 14160. Closed Wardens 46167 lacks operations, open 46168 has both. Check

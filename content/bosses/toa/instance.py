@@ -23,7 +23,7 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
+from content.bosses.toa import crondis_crocodiles, toa_mechanics, toa_party, toa_scaling
 from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.toa_travel import RaidTravel
 from content.consumables.consumable_defs import POTIONS
@@ -95,22 +95,12 @@ CRONDIS_WATER_BASE = 175            # tree needs 175 + 125/extra player
 CRONDIS_WATER_PER_EXTRA = 125
 ANIM_WATER_PALM = 827               # player watering animation
 HITMARK_WATER_UP = 11               # water absorbed (green splat)
-HITMARK_WATER_DOWN = 15             # water lost (croc eating)
 
 # Container ground spawns — live positions (verified in-game):
 # one north and one south of the palm.
 CRONDIS_CONTAINER_SPAWNS = [
     (3938, 5287), (3934, 5273),
 ]
-
-# --- Crocodiles (11705: HP=30, size=2, op2=Attack) ---
-CRONDIS_CROC = 11705
-CROC_SPAWN_TILES = [(3923, 5272), (3048, 5272)]  # corridor mouths;
-                                                 # adjust after testing
-CROC_SPAWN_INTERVAL = 27            # ticks between spawn attempts
-CROC_MAX_ALIVE = 2
-CROC_EAT_INTERVAL = 3               # ticks between bites when adjacent
-CROC_EAT_AMOUNT = 8                 # water drained per bite
 
 # ======================================================================
 # Zebak constants (ZebakDetector.java + toa_npc_definitions.txt)
@@ -481,7 +471,7 @@ class ToaInstanceScript(InstanceScript):
     def configure(self, bus, server):
         self.retrieval = ToaRetrieval(bus, server)
         self.travel = RaidTravel(bus, self.manager, self._go_to_room, self.default_leave_flow,
-                                 self._enter_zebak)
+                                 self._start_challenge, self._enter_zebak)
         register_teleport_validator(toa_mechanics.teleport_refusal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
@@ -616,9 +606,12 @@ class ToaInstanceScript(InstanceScript):
                      f"rl={raid.raid_level}, mode={raid.mode}")
         self._start_hp_sync(instance_id)
 
-    def _on_ended(self, instance_id=None, key=None, owner_id=None, **_):
+    def _on_ended(self, instance, instance_id, key, owner_id, **_):
         if key != self.key:
             return
+        puzzle = instance.toa_raid.game_state.get("crondis")
+        if puzzle is not None:
+            self._remove_containers(instance, puzzle, notify=False)
         if owner_id is not None:
             try:
                 toa_party.reset_party_entered(owner_id)
@@ -637,6 +630,8 @@ class ToaInstanceScript(InstanceScript):
         self._set_ghost(raid, player, False)
         state = raid.player_states[username]
         self._clear_locust_drops(state)
+        if raid.current_room == "crondis":
+            raid.game_state["crondis"]["fills"].pop(username, None)
         self._remove_raid_items(player, logout)
         toa_party.close_raid_hud(player)
         room = raid.get_or_create_room(raid.current_room)
@@ -694,6 +689,8 @@ class ToaInstanceScript(InstanceScript):
                     session, "The Tombs of Amascut are unavailable at the moment. Please try again shortly.")
             return False
         raid = session.toa_raid
+        if raid.current_room == "crondis":
+            self._remove_containers(session, raid.game_state.pop("crondis"), notify=False)
         for state in raid.player_states.values():
             self._clear_locust_drops(state)
         raid.current_room = room_key
@@ -708,9 +705,6 @@ class ToaInstanceScript(InstanceScript):
     # Crondis puzzle
     # ------------------------------------------------------------------
     def _enter_crondis(self, session):
-        """Spawn the palm + ground water containers, start the croc
-        spawner.  Water target scales with party size at room entry:
-        175 + 125 per additional occupant (wiki)."""
         raid = session.toa_raid
         occupants = max(1, len(session.occupants))
         rs = raid.game_state["crondis"] = {
@@ -721,6 +715,7 @@ class ToaInstanceScript(InstanceScript):
                              + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
             "fills": {},                # username -> container fill 0-100
             "crocs": set(),
+            "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)
         npc = self.manager.npcs.spawn(
@@ -740,9 +735,33 @@ class ToaInstanceScript(InstanceScript):
         self.manager.schedule(
             2, lambda: self._spawn_crondis_containers(session, rs))
 
-        # Croc spawner — self-rescheduling tick poll (Jad pattern).
-        self.manager.schedule(3,
-                              lambda: self._croc_tick(session, rs, 0))
+    def _start_challenge(self, instance, room):
+        raid = instance.toa_raid
+        if not toa_mechanics.start_room(room, raid, self._tick()):
+            return False
+        if room.room_key == "crondis":
+            state = raid.game_state["crondis"]
+            attempt = raid.team_deaths
+            self.manager.schedule(1, lambda: self._crondis_tick(instance, state, attempt, 0))
+        self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+        return True
+
+    def _remove_containers(self, instance, state, *, notify):
+        players = self.manager._players_in(instance) if self.manager.session_for_id(instance.id) is instance else ()
+        for obj in state["containers"]:
+            self.server.ground_objs.remove_and_send(players if notify else (), obj)
+        state["containers"].clear()
+        for player in players:
+            self._remove_held_containers(player)
+        state["fills"].clear()
+
+    @staticmethod
+    def _remove_held_containers(player):
+        inv = _get_inv(player)
+        count = inv_count(inv, CRONDIS_CONTAINER)
+        if count:
+            inv_remove(inv, CRONDIS_CONTAINER, count)
+            inv_send(player, inv)
 
     def _crondis_active(self, session, rs):
         raid = session.toa_raid
@@ -753,16 +772,16 @@ class ToaInstanceScript(InstanceScript):
     def _spawn_crondis_containers(self, session, rs):
         if not self._crondis_active(session, rs):
             return
-        from engine.game.ground_obj import get_ground_objs
         region = self.manager.regions.get(session.id)
         if region is None:
             return
         players = self.manager._players_in(session)
         for sx, sz in CRONDIS_CONTAINER_SPAWNS:
             ix, iz = region.to_instance(sx, sz)
-            get_ground_objs().spawn_and_send(
+            obj = self.server.ground_objs.spawn_and_send(
                 players, CRONDIS_CONTAINER, 1, ix, iz,
                 despawn_ticks=-1, tick=self._tick())
+            rs["containers"].append(obj)
         rs["spears"].hide()
 
     def _crondis_state(self, session):
@@ -861,9 +880,8 @@ class ToaInstanceScript(InstanceScript):
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
         self._do_complete_room(inst_session, raid, raid.room_states["crondis"])
-        for croc in self.manager.npcs.members(inst_session.id, lives=rs["crocs"]):
-            self.manager.npcs.remove(inst_session, croc)
-        rs["crocs"].clear()
+        crondis_crocodiles.clear(self.manager.npcs, inst_session, rs)
+        self._remove_containers(inst_session, rs, notify=True)
         self.manager._message_occupants(
             inst_session,
             "<col=00ff00>The palm tree is fully restored. "
@@ -871,74 +889,17 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: crondis puzzle complete, "
                      f"session={inst_session.id}")
 
-    # ------------------------------------------------------------------
-    # Crondis crocodiles — walk to the palm and drain its water
-    # ------------------------------------------------------------------
-    def _croc_tick(self, session, rs, tick_no):
-        if not self._crondis_active(session, rs):
+    def _crondis_tick(self, session, rs, attempt, tick_no):
+        raid = session.toa_raid
+        if (not self._crondis_active(session, rs) or raid.team_deaths != attempt
+                or raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED):
             return
-        alive = [npc for npc in self.manager.npcs.members(session.id, lives=rs["crocs"]) if npc.hp]
-        rs["crocs"] = {npc.life_id for npc in alive}
-
-        if (len(alive) < CROC_MAX_ALIVE
-                and tick_no >= CROC_SPAWN_INTERVAL
-                and tick_no % CROC_SPAWN_INTERVAL == 0):
-            region = self.manager.regions.get(session.id)
-            if region is not None:
-                sx, sz = CROC_SPAWN_TILES[tick_no // CROC_SPAWN_INTERVAL
-                                          % len(CROC_SPAWN_TILES)]
-                croc = self.manager.npcs.spawn(
-                    session, CRONDIS_CROC, sx, sz)
-                if croc is not None:
-                    croc.max_hp = croc.max_hp or 30
-                    croc.hp = croc.hp or croc.max_hp
-                    rs["crocs"].add(croc.life_id)
-
-        # Walk / eat + trap volley — one bad actor must not kill the
-        # poll (the reschedule below is the room's heartbeat).
         try:
-            palm = self.manager.npcs.find(session.id, rs["palm"])
-            if palm is not None:
-                for croc in alive:
-                    self._croc_step_or_eat(session, rs, croc, palm,
-                                           tick_no)
             rs["spears"].tick(tick_no)
-        except Exception:
-            logger.exception("toa: crondis tick actor failed")
-
-        self.manager.schedule(1, lambda: self._croc_tick(session, rs, tick_no + 1))
-
-    def _croc_step_or_eat(self, session, rs, croc, palm, tick_no):
-        """One croc tick: adjacent to the palm footprint → bite every
-        CROC_EAT_INTERVAL ticks; else one unvalidated step toward it
-        (the arena floor is open; collision-blind is acceptable v1)."""
-        # Palm is size 5: footprint palm.cur .. palm.cur+4.
-        px0, pz0 = palm.cur_x, palm.cur_z
-        px1, pz1 = px0 + 4, pz0 + 4
-        # croc is size 2 — use its own footprint edge
-        cx0, cz0 = croc.cur_x, croc.cur_z
-        cx1, cz1 = cx0 + 1, cz0 + 1
-        gap_x = max(px0 - cx1, cx0 - px1, 0)
-        gap_z = max(pz0 - cz1, cz0 - pz1, 0)
-        if gap_x <= 1 and gap_z <= 1 and (gap_x + gap_z) > 0 \
-                or (gap_x == 0 and gap_z == 0):
-            if tick_no % CROC_EAT_INTERVAL == 0 and rs["water"] > 0:
-                bite = min(CROC_EAT_AMOUNT, rs["water"])
-                rs["water"] -= bite
-                palm.hitsplats.append((HITMARK_WATER_DOWN, bite, 0))
-                inst_id = self.manager.npcs.instance_id(palm)
-                inst_session = self.manager.session_for_id(inst_id)
-                if inst_session is not None:
-                    self._sync_palm_stage(inst_session, rs)
-            return
-        # Step toward the palm centre, axis-priority on the larger gap
-        tx, tz = px0 + 2, pz0 + 2
-        dx = (tx > croc.cur_x) - (tx < croc.cur_x)
-        dz = (tz > croc.cur_z) - (tz < croc.cur_z)
-        if croc.target_index is not None:
-            return                              # swinging at a player —
-                                                # combat.py owns movement
-        self.manager._server.npc_world.step_npc(croc, dx, dz)
+            crondis_crocodiles.tick(self.manager.npcs, self.server.npc_world, session, rs,
+                                    tick_no + 1, self._sync_palm_stage)
+        finally:
+            self.manager.schedule(1, lambda: self._crondis_tick(session, rs, attempt, tick_no + 1))
 
     def _enter_zebak(self, session):
         """Spawn Zebak + tail at arena center.  Initialize fight state
@@ -1630,7 +1591,7 @@ class ToaInstanceScript(InstanceScript):
                      f"session={inst_id} room={raid.current_room}")
 
         # Crondis croc kill → drop it from the room's tracking set
-        if npc.type_id == CRONDIS_CROC:
+        if npc.type_id == crondis_crocodiles.CROCODILE:
             rs = raid.game_state.get("crondis")
             if rs is not None:
                 rs["crocs"].discard(npc.life_id)
@@ -1793,7 +1754,15 @@ class ToaInstanceScript(InstanceScript):
         for player, _ in players:
             self.manager._mes(player, message)
 
-        if room.room_key == "zebak":
+        if room.room_key == "crondis":
+            state = raid.game_state["crondis"]
+            crondis_crocodiles.clear(self.manager.npcs, session, state)
+            state["fills"].clear()
+            state["water"] = 0
+            self._sync_palm_stage(session, state)
+            for player, _ in players:
+                self._remove_held_containers(player)
+        elif room.room_key == "zebak":
             hazards = raid.game_state.pop("zebak", None)
             if hazards is not None:
                 self._clear_zebak_hazards(session, hazards)

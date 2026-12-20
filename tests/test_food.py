@@ -1942,6 +1942,76 @@ class FoodTests(unittest.TestCase):
                 self.raid_reply(1)
                 self.assertEqual(raid.current_room, boss)
 
+    def enter_crondis(self):
+        instance = self.enter_toa()
+        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.server.map_loader = Mock()
+        self.raid_door(46161, 2)
+        return instance, instance.toa_raid.game_state["crondis"]
+
+    def pass_crondis_barrier(self, instance, op=2):
+        x, z = instance.region.to_instance(3950, 5280)
+        self.player.cur_x, self.player.cur_z = x + 1, z
+        self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
+
+    def test_crondis_waits_for_barrier_and_restarts_after_wipe(self):
+        self.raid_dialogs()
+        instance, state = self.enter_crondis()
+        room = instance.toa_raid.room_states["crondis"]
+        self.advance_death(35)
+        self.assertFalse(state["crocs"])
+        self.assertIsNotNone(self.manager.npcs.find(instance.id, state["palm"]))
+        self.pass_crondis_barrier(instance, 1)
+        self.raid_reply(2)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.pass_crondis_barrier(instance, 1)
+        self.raid_reply(1)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.advance_death(26)
+        self.assertFalse(state["crocs"])
+        self.advance_death(1)
+        self.assertEqual(len(state["crocs"]), 1)
+        croc = self.manager.npcs.find(instance.id, next(iter(state["crocs"])))
+        self.assertTrue(instance.region.contains(croc.cur_x, croc.cur_z))
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        palm = self.manager.npcs.find(instance.id, state["palm"])
+        self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
+        self.assertGreater(state["water"], 0)
+        self.raid_door(45398)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.assertIsNone(self.manager.npcs.instance_id(croc))
+        self.assertEqual(state["water"], 0)
+        self.assertFalse(state["fills"])
+        self.assertEqual(self.manager.npcs.find(instance.id, state["palm"]).type_id, 11700)
+        self.assertNotIn((27295, 1), self.inv)
+        self.advance_death(35)
+        self.assertFalse(state["crocs"])
+        with patch.object(state["spears"], "tick") as tick:
+            self.pass_crondis_barrier(instance)
+            self.pass_crondis_barrier(instance)
+            self.advance_death(27)
+            self.assertEqual([c.args[0] for c in tick.call_args_list], list(range(27)))
+        self.assertEqual(len(state["crocs"]), 1)
+
+    def test_crondis_floor_containers_release_on_room_swap_or_teardown(self):
+        instance, state = self.enter_crondis()
+        self.advance_death(2)
+        ground = self.server.ground_objs
+        tile = instance.region.to_instance(3938, 5287)
+        self.assertIsNotNone(ground.find(27295, *tile))
+        self.toa._go_to_room(instance, "nexus")
+        self.assertIsNone(ground.find(27295, *tile))
+        self.raid_door(46161, 2)
+        self.advance_death(2)
+        tile = instance.region.to_instance(3938, 5287)
+        self.assertIsNotNone(ground.find(27295, *tile))
+        self.server._players.clear()
+        self.manager.destroy(instance)
+        self.assertIsNone(ground.find(27295, *tile))
+
     def test_crondis_palm_completes_only_during_challenge(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
@@ -1958,9 +2028,15 @@ class FoodTests(unittest.TestCase):
 
         water()
         self.assertEqual(state["water"], 0)
-        toa_mechanics.start_room(room, raid, self.server.tick)
+        self.pass_crondis_barrier(instance)
+        self.advance_death(27)
+        self.assertTrue(state["crocs"])
+        self.assertEqual(len(state["containers"]), 2)
         for _ in range(2):
             water()
+        self.assertFalse(state["containers"])
+        self.assertFalse(state["crocs"])
+        self.assertNotIn((27295, 1), self.inv)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
         self.assertFalse(raid.paths_cleared)
         self.raid_door(45397, 2)
@@ -2265,10 +2341,11 @@ class FoodTests(unittest.TestCase):
             self.raid_door(46161, 2)
         raid = instance.toa_raid
         room = raid.room_states["crondis"]
-        toa_mechanics.start_room(room, raid, self.server.tick)
+        self.advance_death(2)
+        self.pass_crondis_barrier(instance)
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3940, 5288)
         loop = self.enterContext(patch("asyncio.get_event_loop")).return_value
-        self.advance_death(3)
+        self.advance_death(1)
         return instance, room, loop
 
     def test_room_swap_cancels_spear_windup(self):
@@ -2342,7 +2419,7 @@ class FoodTests(unittest.TestCase):
         states["crondis"] = previous.copy()
         with patch.object(previous["spears"], "tick") as traps, patch.object(
                 previous["spears"], "hide") as hide:
-            self.toa._croc_tick(instance, previous, 0)
+            self.toa._crondis_tick(instance, previous, 0, 0)
             self.toa._spawn_crondis_containers(instance, previous)
             traps.assert_not_called()
             hide.assert_not_called()

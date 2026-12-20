@@ -486,7 +486,7 @@ class InstanceManager:
         if self.sessions.pop(session.id, None) is None:
             return
         try:
-            self._publish("instance_ended", key=session.key,
+            self._publish("instance_ended", key=session.key, instance=session,
                           instance_id=session.id, owner_id=session.owner)
         except Exception:
             logger.exception(f"instance_ended handler failed "

@@ -46,10 +46,11 @@ NEXUS_DOORS = {
 
 
 class RaidTravel:
-    def __init__(self, bus, manager, advance, leave, enter_zebak):
+    def __init__(self, bus, manager, advance, leave, start_challenge, enter_zebak):
         self.manager = manager
         self.advance = advance
         self.leave = leave
+        self.start_challenge = start_challenge
         self.enter_zebak = enter_zebak
         for loc in ALL_EXIT_LOCS:
             bus.subscribe_if_absent("loc_op1", loc, self.abandon)
@@ -191,8 +192,7 @@ class RaidTravel:
             return
 
         def begin():
-            if toa_mechanics.start_room(room, raid, self.manager._tick()):
-                self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+            if self.start_challenge(instance, room):
                 enter()
 
         if quick:
