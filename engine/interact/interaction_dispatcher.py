@@ -4,6 +4,7 @@ import logging
 
 from api.player.actions import clear_pending_action, replace_action
 from engine.game.inv import INV_INVENTORY
+from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
 
 logger = logging.getLogger("rsprox.interact")
@@ -337,10 +338,8 @@ class InteractionDispatcher:
         exact_goal = (info["x"], info["z"]) if targeted_obj else None
         if kind == "loc":
             info["op"] = op
-            from engine.interact.loc_route_goals import LocRoute, route_goal_for
-            exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
-            if exact_goal is None and self.bus is not None:
-                route = LocRoute(loc_shape, loc_angle, block_access_flags, exact_goal)
+            if self.bus is not None:
+                route = LocRoute(loc_shape, loc_angle, block_access_flags)
                 self.bus.publish_unbound("loc_route", session=session, target=info, route=route)
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
@@ -402,7 +401,6 @@ class InteractionDispatcher:
                         return (_inventory_target_source_matches(session, info)
                                 and (loc_is_present is None or loc_is_present()))
 
-            from engine.interact.interaction_state import InteractionState
             session.interaction = InteractionState(
                 kind=kind,
                 op=op,

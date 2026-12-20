@@ -70,8 +70,7 @@ DRAYNOR_OBSTACLES = (
         script="bas_walk",
         p={"axis": "z", "split": 3265,
            "dest_fwd": (3088, 3261), "dest_back": (3088, 3261),
-           "waypoints_fwd": [(3089, 3264), (3089, 3263),
-                             (3089, 3262), (3088, 3261)],
+           "via_fwd": ((3089, 3262),),
            "start_anim_fwd": ANIM_SIDESTEP_IN_L},
     ),
     # ── 5. Wall (jump-up scramble south) ──

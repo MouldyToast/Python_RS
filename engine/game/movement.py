@@ -251,6 +251,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     (walk click) set session.ctrl_run AFTER calling this.
     """
     cancel_interaction_action(session)
+    session.force_walk_only = False
     session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z
@@ -376,33 +377,16 @@ def exact_move(session, start_x, start_z, end_x, end_z,
         dx1, dz1, 0, 0, delay1, delay2, direction)
 
 
-def force_walk(session, x, z):
-    """Server-driven walk to (x, z) at WALK speed regardless of the
-    run toggle — Zenyte addWalkSteps(..., run=false) + setRunSilent.
-
-    Agility course legs walk ON blockwalk tiles (log balance,
-    tightropes), so neither BFS nor per-step collision validation may
-    run: Zenyte's addWalkSteps(..., check=false) is a collision-
-    ignoring interpolated line.  The route is authored here as that
-    naive line (diagonal toward the target, then straight — one
-    waypoint per tile) and process_movement steps it unvalidated
-    while force_walk_only is set.  set_route still runs first for
-    the target/strategy bookkeeping; the pre-filled _route skips the
-    BFS block (guarded on `_route is None`).
-
-    Does NOT touch session.running or varp 173 (no orb flicker): the
-    override is a per-route flag consumed by process_movement's speed
-    selection and cleared by clear_route when the route ends.
-    """
+def force_walk(session, x, z, *, via=()):
+    """Walk a scripted path at one tile per tick, bypassing collision."""
     set_route(session, x, z)
     route = deque()
     cx, cz = session.cur_x, session.cur_z
-    guard = 0
-    while (cx != x or cz != z) and guard < 64:
-        cx += (x > cx) - (x < cx)
-        cz += (z > cz) - (z < cz)
-        route.append((cx, cz))
-        guard += 1
+    for tx, tz in (*via, (x, z)):
+        while (cx, cz) != (tx, tz) and len(route) < 64:
+            cx += (tx > cx) - (tx < cx)
+            cz += (tz > cz) - (tz < cz)
+            route.append((cx, cz))
     session._route = route
     session.force_walk_only = True
 

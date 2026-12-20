@@ -18,6 +18,14 @@ class NpcTarget:
 
 
 @dataclass
+class LocRoute:
+    shape: int
+    angle: int
+    block_access_flags: int
+    destination: tuple[int, int] | None = None
+
+
+@dataclass
 class InteractionState:
     kind: str
     op: int | str
@@ -35,7 +43,7 @@ class InteractionState:
     loc_angle: int = 0
     block_access_flags: int = 0
 
-    exact_goal: object = None
+    exact_goal: tuple[int, int] | None = None
 
     has_op_trigger: bool = True
     has_ap_trigger: bool = False

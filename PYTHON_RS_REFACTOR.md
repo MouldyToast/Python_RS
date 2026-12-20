@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with exact approach tiles for Agility obstacles.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with scripted crossing completion at the Yanille ledge.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Compare exact approach routing with content arrival checks. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Compare scripted crossing completion with movement and animation cleanup. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,31 +81,33 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Exact approach tiles for Agility
+## Active batch · Scripted crossing completion
 
-**First change** · Add a cache-backed Climb op1 test for Troll rock 16464
-at (2843, 3693). Verify its placement and collision, then approach from
-outside reach on a side other than east. Trace the requested destination
-and interaction through arrival at (2844, 3693) and the first stationary
-tick. Check that changing the target or walking away before arrival cannot
-start an obstacle, even if the player later visits the tile.
+**First change** · Extend [AgilityRoutes](tests/test_agility_routes.py)
+with Walk-across op1 for Yanille ledge 23548 from both sides. Cache 2796
+places the ledges at (2580, 9513) and (2580, 9519), shape 22, angle 2.
+The two bas_full entries in [the obstacle table](content/skills/agility/agility_defs.py)
+are keyed to the walk endpoints at z 9512 and 9520. Neither matches a
+clicked placement. Verify which side determines the animation when the
+far ledge is clicked. Check the entrance sequence against the walking
+override, then verify restoration and a single 22 XP award on completion.
 
-1. Compare OpenRune LumbridgeSteppingStone and ChampionsGuildSteppingStone,
-   onApLoc1 and isWithinApRange with [AgilityPlugin](content/skills/agility/agility.py),
-   [route goals](engine/interact/loc_route_goals.py) and
-   [the dispatcher](engine/interact/interaction_dispatcher.py). Distinguish
-   an approach radius from an exact position. Preserve obstacle rules.
-2. _register_hooks skips obstacles whose only route is in place. Dispatch
-   recomputes the tile and _walk_then can poll for 20 ticks outside the
-   interaction. Check Gnome rocks 16534/16535 against wall collision,
-   refusal at 16545, side-dependent starts and ordinary adjacent climbs.
-   Verify level checks, delays, replacement, logout and one finish reward.
-   Remove polling once the interaction owns each valid approach.
-3. Compare the global goal registry with the loc_route event used by
-   doors and transitions. Check the other registry callers in
-   [Sailing](content/skills/sailing/sailing_gangplank.py) for raft helm
-   59554–59574 and sloop helm 59598–59618. Preserve their different
-   offsets and check independent server startups before consolidating.
+1. Compare OpenRune SwingThrough, ProtectedAccess.forcedWalk and
+   PlayerMovementProcessor with [force_walk](engine/game/movement.py),
+   [AgilityPlugin._finish and _s_bas_walk](content/skills/agility/agility.py).
+   Queues run before movement. Check whether a timer can award XP or
+   clear the override before the final step. Cover replacement, death,
+   logout, a blocked start and a stopped crossing. Preserve run mode.
+2. Compare _s_bridge_walk, Gnome log and rope, Draynor wall, Troll ascent
+   and the Varrock and Al Kharid gate crossings. Distinguish activity
+   duration from arrival. Keep course rewards and gate access in content.
+   Check cancellation and cleanup before changing the shared walk owner.
+3. Next compare BurnLogEvents and firstStepDestination with
+   [Firemaking](content/skills/firemaking/firemaking.py) and
+   [Hunter](content/skills/hunter/hunter.py) _walk_away and the overlap
+   branch in [handle_attack_click](api/combat/combat_scripts/combat_pvn.py).
+   Block west and east to expose differing direction orders. Check all
+   sides blocked and a level change while lighting a fire.
 
 ## Outstanding client and interface checks
 

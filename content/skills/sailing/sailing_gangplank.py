@@ -1142,11 +1142,16 @@ def _logout_free_region(session):
             detach_deck(session)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# PLUGIN — auto-discovered by load_plugins
-# ═══════════════════════════════════════════════════════════════════
+def _helm_route(session, target, route):
+    if route.destination is not None:
+        return
+    loc = target["id"]
+    if 59554 <= loc <= 59574:
+        route.destination = target["x"], target["z"]
+    elif 59598 <= loc <= 59618:
+        route.destination = target["x"] + 1, target["z"] - 1
 
-# ═══════════════════════════════════════════════════════════════════
+
 class SailingGangplankScript(PluginScript):
     """Board/Disembark on dock gangplanks. Registers op1 handlers
     keyed on the multiloc-resolved op text (same pattern as doors.py).
@@ -1183,32 +1188,7 @@ class SailingGangplankScript(PluginScript):
             lambda session, dispatcher, info, **_:
                 _navigate(session, info))
 
-        # Raft helm approach fix: the raft is small enough that
-        # every walkable tile is within centrepiece reach of the
-        # helm, so the handler fires without the player walking
-        # to the helm first. Route goal sends the player to the
-        # helm tile itself (board_dest == helm_tile on the raft).
-        # Raft helm loc IDs: 59554-59574 (7 tiers × 3 variants).
-        from engine.interact.loc_route_goals import register_loc_route_goal
-        for _loc_id in range(59554, 59575):
-            register_loc_route_goal(_loc_id,
-                lambda session, loc_x, loc_z, loc_id:
-                    (loc_x, loc_z))
-
-        # Sloop helm approach fix: the sloop helm locs have
-        # force_approach_flags=0b1011 (only east open), but
-        # board_dest places the player diagonally SE of the helm.
-        # The centrepiece reach strategy rejects diagonals and
-        # walks the player west to a blocked tile. Route goal
-        # sends the player to the board_dest tile (one east, one
-        # south of the helm) — if they're already there it fires
-        # immediately; if they walked away they path back first.
-        # Sloop helm loc IDs: 59598-59618 (7 tiers × 3 variants).
-        for _loc_id in range(59598, 59619):
-            register_loc_route_goal(_loc_id,
-                lambda session, loc_x, loc_z, loc_id:
-                    (loc_x + 1, loc_z - 1))
-
+        bus.subscribe_unbound("loc_route", _helm_route)
         on_op_loc_generic(bus, 1, "Stop-navigating",
             lambda session, dispatcher, info, **_:
                 _stop_navigating(session, info))

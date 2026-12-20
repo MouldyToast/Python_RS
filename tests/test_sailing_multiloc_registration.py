@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
@@ -39,6 +39,51 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         cls.hold_ids = load_cargo_hold_loc_ids(cls.facilities, cls.locs, cls.transforms)
         cls.ledger_ids = load_ledger_loc_ids(DOCK_LIST, cls.locs, cls.transforms)
         cls.task_tables = load_sailing_port_task_tables(db)
+
+    def test_helm_approaches_are_local_to_each_server(self):
+        from content.skills.sailing import sailing_helm
+        from content.skills.sailing.sailing_gangplank import SailingGangplankScript
+        from engine.packet_handler_registry import PacketHandlerRegistry
+
+        for _ in range(2):
+            bus = EventBus()
+            server = MagicMock(packet_registry=PacketHandlerRegistry())
+            with (patch("content.skills.sailing.sailing_charting.register_charting"),
+                  patch("content.skills.sailing.sailing_spyglass.register_spyglass"),
+                  patch.object(sailing_helm, "_navigate") as navigate,
+                  patch.object(sailing_helm, "_stop_navigating") as stop):
+                SailingGangplankScript().startup(bus, server)
+            definitions = {}
+            dispatcher = InteractionDispatcher(SimpleNamespace(locs=definitions), None)
+            dispatcher.bus = bus
+            dispatcher._multiloc_table = self.transforms
+            session = SimpleNamespace(
+                username="Helm", ui=InterfaceState(), player_info_state=Mock(active_face_entity=None),
+                varps=Mock(), cur_level=1, writer=Mock(), packet_writer=Mock(),
+            )
+            for first, goal in ((59554, (6435, 6440)), (59598, (6436, 6439))):
+                for parent in range(first, first + 21, 3):
+                    for state, handler in ((0, navigate), (1, stop)):
+                        with self.subTest(parent=parent, state=state):
+                            visible = self.transforms[parent][2][state]
+                            loc = self.locs[visible]
+                            definitions[visible] = SimpleNamespace(name=loc["name"], ops=loc["ops"],
+                                                                   get_int=loc.get)
+                            session.varps.get_varbit.return_value = state
+                            session.prev_x = session.cur_x = goal[0] - 1
+                            session.prev_z = session.cur_z = goal[1]
+                            info = {"id": parent, "x": 6435, "z": 6440, "subop": 0}
+                            dispatcher._handle_locobj(session, "loc", 1, info)
+                            self.assertEqual((session.target_x, session.target_z), goal)
+                            self.assertEqual(session.interaction.exact_goal, goal)
+                            handler.reset_mock()
+                            with patch("engine.interact.interaction_processor.process_movement"):
+                                process_interaction(session, None, bus, 1)
+                                handler.assert_not_called()
+                                session.prev_x = session.cur_x = goal[0]
+                                process_interaction(session, None, bus, 2)
+                            handler.assert_called_once_with(session, info)
+                            self.assertIsNone(session.interaction)
 
     def test_shared_packed_index_matches_pre_migration_dump_index(self):
         # Fingerprint recorded after comparing all 4,891 actual rows with

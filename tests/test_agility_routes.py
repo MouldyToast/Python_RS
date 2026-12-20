@@ -1,0 +1,228 @@
+import asyncio
+from collections import deque
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import Mock
+
+from api.combat.combat_commons.types import CombatState
+from api.player_output.interfaces import InterfaceState
+from api.skills.skill_registry import SkillRegistry
+from api.stats.stats import STAT_AGILITY, init_stats, xp_for_level
+from engine.events.event_bus import EventBus, load_plugins
+from engine.game.movement import force_walk
+from engine.game.player_queue import delay, is_delayed
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
+from engine.process.player_route_request_process import PlayerRouteRequestProcess
+from engine.routefinder.collision_flags import BLOCK_TILE, WALL_NORTH, WALL_WEST
+from game_server import PlayerSession
+from net import client_encoders, social_codecs
+from net.messages import MoveGameClick
+from net.player_info import PlayerInfoState
+from net.protocol import encode_game_click
+from tests.fixtures import MapTestCase, loaded_dumps
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+
+
+@skipUnless(TEST_CACHE, CACHE_REQUIRED)
+class AgilityRoutes(MapTestCase):
+    def setUp(self):
+        super().setUp()
+        bus = EventBus()
+        server = SimpleNamespace(skill_registry=SkillRegistry())
+        self.assertEqual(load_plugins("content.skills.agility", bus, server), 1)
+        dispatcher = InteractionDispatcher(self.defs, None)
+        dispatcher.bus = bus
+        dispatcher.loc_world = self.world
+        self.inputs = PlayerInputProcess(Mock(), dispatcher, bus, None, Mock())
+        self.routes = PlayerRouteRequestProcess(self.map_loader, self.inputs.logout_process)
+        self.main = PlayerMainProcess(bus, Mock(), self.map_loader, Mock())
+        self.tick = 0
+
+    def player_at(self, x, z):
+        self.map_loader.load_area(x, z, 8)
+        player = self.player = PlayerSession("climber", 1, None, None, None, Mock(), fully_ready=True,
+                                             packet_writer=Mock(), player_info_state=PlayerInfoState(1))
+        player.cur_x, player.cur_z, player.cur_level = x, z, 0
+        player._collision_ref = self.map_loader.collision
+        player.incoming_packets = deque()
+        player.ui = InterfaceState(self.main.bus)
+        player.combat = CombatState()
+        player.stats = init_stats()
+        player.stats[STAT_AGILITY] = [73, xp_for_level(73) * 100]
+        store = VarbitStore()
+        store.defs.update(loaded_dumps().varbit_defs)
+        player.varps = PlayerVarps(store)
+        return player
+
+    def send(self, packet):
+        opcode, payload = packet
+        self.player.incoming_packets.append((opcode[0], payload))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def click(self, loc, x, z):
+        self.assertIsNotNone(self.world.live_loc_is(x, z, self.player.cur_level, loc)[0])
+        self.send(client_encoders.oploc(1, loc, x, z))
+        self.assertIsNotNone(self.player.interaction)
+        return self.player.interaction
+
+    def advance(self, count=1):
+        for _ in range(count):
+            self.routes.process([self.player])
+            asyncio.run(self.main.process(self.player, self.tick))
+            self.inputs.logout_process.queue_logout.assert_not_called()
+            self.tick += 1
+            self.inputs.process(self.player)
+
+    def test_troll_climb_starts_on_first_stationary_tick_east_of_rock(self):
+        player = self.player_at(2843, 3691)
+        self.assertEqual(self.world.live_loc_is(2843, 3693, 0, 16464), (10, 0))
+        self.assertTrue(self.world.collision.get(2843, 3693, 0) & BLOCK_TILE)
+        self.assertFalse(self.world.collision.get(2844, 3693, 0) & BLOCK_TILE)
+        interaction = self.click(16464, 2843, 3693)
+        self.assertEqual((player.target_x, player.target_z), (2844, 3693))
+        self.assertEqual(interaction.exact_goal, (2844, 3693))
+        self.advance(2)
+        self.assertEqual((player.cur_x, player.cur_z), (2844, 3693))
+        self.assertIs(player.interaction, interaction)
+        self.assertFalse(is_delayed(player))
+        self.advance()
+        self.assertIsNone(player.interaction)
+        self.assertTrue(is_delayed(player))
+        self.assertIsNotNone(player.player_info_state.bas_override)
+        self.advance(5)
+        self.assertEqual((player.cur_x, player.cur_z), (2839, 3693))
+        self.assertTrue(is_delayed(player))
+        self.advance()
+        self.assertEqual((player.cur_x, player.cur_z), (2838, 3693))
+        self.assertFalse(is_delayed(player))
+        self.assertIsNone(player.player_info_state.bas_override)
+
+    def test_walk_or_changed_placement_cannot_start_climb_on_later_visit(self):
+        for reason in ("walk", "rotate"):
+            with self.subTest(reason=reason):
+                player = self.player_at(2843, 3691)
+                self.click(16464, 2843, 3693)
+                self.advance()
+                if reason == "walk":
+                    self.send(encode_game_click(MoveGameClick(2843, 3691, 0)))
+                else:
+                    self.world.loc_add(2843, 3693, 0, 16464, 10, 1)
+                self.advance()
+                self.assertIsNone(player.interaction)
+                self.send(encode_game_click(MoveGameClick(2844, 3693, 0)))
+                self.advance(4)
+                self.assertEqual((player.cur_x, player.cur_z), (2844, 3693))
+                self.assertFalse(is_delayed(player))
+                self.assertIsNone(player.player_info_state.bas_override)
+
+    def test_logout_before_arrival_discards_climb(self):
+        player = self.player_at(2843, 3691)
+        self.click(16464, 2843, 3693)
+        self.advance()
+        PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
+        self.assertIsNone(player.interaction)
+        self.assertEqual(player.target_x, -1)
+        self.assertFalse(getattr(player, "_action_queue", None))
+
+    def test_delayed_climb_checks_current_level_at_dispatch(self):
+        player = self.player_at(2843, 3691)
+        interaction = self.click(16464, 2843, 3693)
+        delay(player, 4)
+        self.advance(3)
+        self.assertEqual((player.cur_x, player.cur_z), (2844, 3693))
+        self.assertIs(player.interaction, interaction)
+        player.stats[STAT_AGILITY][0] = 72
+        self.advance()
+        self.assertIsNone(player.interaction)
+        self.assertFalse(is_delayed(player))
+        player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+            "You need an Agility level of at least 73 to use this obstacle."), context="MESSAGE_GAME")
+
+    def test_gnome_climbs_use_walkable_tiles_beside_walls(self):
+        south, north = (2486, 3515), (2489, 3521)
+        for loc, rock, origin, start, wall, phase, end in (
+            (16534, (2487, 3515), (2486, 3514), south, WALL_NORTH, 3, north),
+            (16535, (2489, 3520), (2489, 3522), north, WALL_WEST, 5, south),
+        ):
+            with self.subTest(loc=loc):
+                player = self.player_at(*origin)
+                self.assertTrue(self.world.collision.get(*rock, 0) & BLOCK_TILE)
+                flags = self.world.collision.get(*start, 0)
+                self.assertTrue(flags & wall)
+                self.assertFalse(flags & BLOCK_TILE)
+                self.assertEqual(self.click(loc, *rock).exact_goal, start)
+                self.advance()
+                self.assertEqual((player.cur_x, player.cur_z), start)
+                self.advance()
+                self.assertEqual((player.cur_x, player.cur_z), (2489, 3516))
+                self.assertTrue(is_delayed(player))
+                self.advance(phase)
+                self.assertEqual((player.cur_x, player.cur_z), end)
+                self.advance(8 - phase)
+                self.assertFalse(is_delayed(player))
+
+    def test_wilderness_rocks_refuse_climbing_up(self):
+        player = self.player_at(2951, 3681)
+        self.assertEqual(self.click(16545, 2949, 3680).exact_goal, (2950, 3681))
+        self.advance(2)
+        self.assertEqual((player.cur_x, player.cur_z), (2950, 3681))
+        self.assertFalse(is_delayed(player))
+        player.packet_writer.send_raw.assert_any_call(
+            *social_codecs.game_message("You can't go up that way!"), context="MESSAGE_GAME")
+
+    def test_fence_approach_depends_on_clicked_side(self):
+        for origin, start, landing in ((3332, 3331, 3335), (3337, 3338, 3334)):
+            with self.subTest(origin=origin):
+                player = self.player_at(3240, origin)
+                self.assertEqual(self.click(16518, 3240, 3335).exact_goal, (3240, start))
+                self.advance()
+                self.assertEqual(player.cur_z, start)
+                self.advance(5)
+                self.assertEqual(player.cur_z, landing)
+                self.assertFalse(is_delayed(player))
+
+    def test_adjacent_rocks_use_standard_reach_and_reward_once_on_finish(self):
+        player = self.player_at(2900, 3680)
+        xp = player.stats[STAT_AGILITY][1]
+        self.assertIsNone(self.click(16524, 2901, 3680).exact_goal)
+        self.advance()
+        self.assertEqual((player.cur_x, player.cur_z), (2903, 3680))
+        self.assertTrue(is_delayed(player))
+        self.advance()
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+        self.advance()
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp + 800)
+        self.advance()
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp + 800)
+
+    def test_draynor_balance_turns_only_on_the_last_step(self):
+        player = self.player_at(3089, 3265)
+        player.cur_level = 3
+        player.running = True
+        xp = player.stats[STAT_AGILITY][1]
+        self.assertEqual(self.click(11430, 3089, 3264).exact_goal, (3089, 3265))
+        self.advance()
+        self.assertTrue(is_delayed(player))
+        for tile in ((3089, 3264), (3089, 3263), (3089, 3262), (3088, 3261)):
+            self.advance()
+            self.assertEqual((player.cur_x, player.cur_z), tile)
+            self.assertTrue(player.running)
+        self.assertFalse(player.force_walk_only)
+        self.advance()
+        self.assertIsNone(player.player_info_state.bas_override)
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp + 700)
+
+    def test_client_route_replacing_forced_walk_restores_normal_steps(self):
+        player = self.player_at(2843, 3691)
+        force_walk(player, 2843, 3693)
+        self.assertTrue(player.force_walk_only)
+        self.send(encode_game_click(MoveGameClick(2844, 3693, 0)))
+        self.assertFalse(player.force_walk_only)
+        self.advance(2)
+        self.assertEqual((player.cur_x, player.cur_z), (2844, 3693))

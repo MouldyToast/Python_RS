@@ -611,10 +611,10 @@ SHORTCUTS = (
         verb="Climb", level=37, xp=0.0, duration=8,
         script="gnome_stronghold_rocks",
         place={
-            (2486, 3515): {"route_abs": (2486, 3515)},   # 16534 top
-            (2489, 3521): {"route_abs": (2489, 3521)},   # 16535 bottom
+            (2487, 3515): {"route_abs": (2486, 3515)},
+            (2489, 3520): {"route_abs": (2489, 3521)},
         },
-        p={"mid": (2489, 3516), "top": (2489, 3521), "bottom": (2486, 3515),
+        p={"mid": (2489, 3516), "top": (2486, 3515), "bottom": (2489, 3521),
            "top_id": 16534, "cc_from_top": 90, "cc_from_bottom": 150},
     ),
     # ── Tree Gnome Village loose railing ──
@@ -637,10 +637,14 @@ SHORTCUTS = (
         verb="Climb", level=73, xp=0.0, duration=5,
         script="troll_rock_climb",
         place={
-            (2843, 3693): {"route_abs": (2844, 3693), "duration": 5},
+            (2843, 3693): {
+                "route_abs": (2844, 3693), "duration": 6,
+                "bas_full": (BAS_CLIMBING_READY, BAS_CLIMBING_READY, BAS_CLIMBING,
+                             BAS_CLIMBING, BAS_CLIMBING, BAS_CLIMBING, -1),
+            },
         },
         p={"bottom_obj": (2843, 3693), "face": (2837, 3693),
-           "top_rock": (2839, 3693), "top": (2838, 3693),
+           "top": (2838, 3693),
            "bottom": (2844, 3693)},
     ),
     # ── Troll Stronghold small rock steps ──
