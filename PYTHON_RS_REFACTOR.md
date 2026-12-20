@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis one owner for held water and hazard spills.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, gate Crondis crocodile player targeting and retaliation.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,18 +69,26 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Crondis containers and hazards
+## Active batch · Encounter NPC targeting and retaliation
 
-Start at the registered waterfall, held operations, palm and spear impact
-in tests/test_food.py. Compare CrondisSupport, CrondisPuzzleScript,
-CrondisPuzzleEncounter.hazardHit and spillWater. Consolidate held water
-checks, loss and cleanup outside instance.py. Verify removal before use,
-empty and refill, overlapping spear impacts, cooldown expiry, ghost,
-death, wipe and departure. Keep floor item lifetime separate.
+Start at tests/test_npc_combat_ownership.py and the registered Crondis
+barrier in tests/test_food.py. Compare CrondisPuzzleScript.onRoomNpcHit,
+crocodileRetaliate, CrondisCrocodiles.chooseTarget/mayBite and
+CrondisCrocodileCombat.roomCombatGate with CombatSystem.engage_npc,
+process_retaliates, npc_combat_tick and InstanceManager.record_damage.
+Give the live encounter a way to validate automatic retaliation and
+continued attacks without resetting action_delay on repeated targeting.
+Verify NPC life and player identity, wake, nearby filled container,
+palm priority, empty-container refusal, actual attacker, replacement,
+ghost, logout, wipe, and ordinary non-raid combat. Preserve the existing
+11705 combat definition in content/npcs/crocodile_lvl71.py.
 
-Next trace player targeting and hazard history through CrondisPuzzleScript,
-CrondisCrocodileCombat and onHazardHit. Check retaliation and impact
-ownership before recording hit history. Keep Wardens charging, obelisk
+Next compare delayed bite accuracy, prayer, on-hit water loss and
+CrondisHazards.hit with onHazardHit. Record accepted hits for the
+50-cycle window when the player bite has an impact consumer. Verify
+spear cooldown and history expiry independently. Check repeatable
+ground container pickup, empty confirmation, waterfall depletion and
+item-on-target registration separately. Keep Wardens charging, obelisk
 attacks, phase progression, HP scaling and reward access separate from
 11690 startup.
 

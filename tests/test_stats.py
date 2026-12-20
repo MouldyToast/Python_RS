@@ -162,7 +162,7 @@ class PlayerStatsTests(unittest.TestCase):
                          player_codecs.update_stat(STAT_HITPOINTS, 0, 1154))
 
     def test_trap_death_resends_all_stats_once_including_restored_health(self):
-        from content.bosses.toa.crondis_spears import hit_players
+        from content.bosses.toa.crondis_hazards import CrondisHazards
 
         player = self.player
         player.combat = CombatState()
@@ -170,7 +170,7 @@ class PlayerStatsTests(unittest.TestCase):
         player.varps = Mock()
         player.stats[STAT_PRAYER] = [2, xp_for_level(45) * 100 + 90]
         with patch("random.randint", return_value=10):
-            hit_players([player], [(player.cur_x, player.cur_z)])
+            CrondisHazards(0).hit(player, 1, base=4, cooldown=3)
         self.assertEqual(player.player_info_state.pending_hitsplats, [(16, 2, 0)])
         self.assertEqual(player.combat.dying_ticks, 0)
         player.packet_writer.reset_mock()

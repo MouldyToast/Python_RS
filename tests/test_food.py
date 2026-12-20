@@ -1977,6 +1977,89 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = x + 1, z
         self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
 
+    def test_crondis_water_follows_the_item_and_held_slot(self):
+        instance, state = self.enter_crondis()
+        self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(self.player, self.manager._regions_backend._map_loader)
+        palm = state["palm"]
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        filled = self.inv[0]
+        self.inv[0] = None
+
+        def pour():
+            self.server.bus.publish("npc_op1", palm.npc.type_id, session=self.player, npc=palm.npc, info={})
+
+        pour()
+        self.assertEqual(palm.water, 0)
+        self.inv[0] = (27295, 1)
+        pour()
+        self.assertEqual(palm.water, 0)
+        self.inv[2] = filled
+        with patch("content.bosses.toa.crondis_container.mes") as message:
+            self.click((2, 27295))
+            self.assertIn("100/100", message.call_args.args[1])
+            self.server.bus.publish("held_op2", 27295, session=self.player, slot=0)
+        self.inv[0] = None
+        pour()
+        self.assertEqual(palm.water, 100)
+        self.raid_door(45398)
+        self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 3, 2, 27295))
+        pour()
+        self.assertEqual(palm.water, 100)
+        self.raid_door(45398)
+        pour()
+        self.assertEqual(palm.water, 175)
+        self.assertIsNone(self.inv[2])
+
+    def test_crondis_overlapping_spears_spill_and_drain_once_per_cooldown(self):
+        from api.stats.stats import STAT_AGILITY, STAT_DEFENCE
+
+        instance, _, _ = self.start_spears()
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        raid = instance.toa_raid
+        spears = raid.game_state["crondis"]["spears"]
+        tiles = [(self.player.cur_x, self.player.cur_z)]
+        self.player.stats[STAT_DEFENCE][0] = 20
+        self.player.stats[STAT_AGILITY][0] = 20
+        hp = self.player.hp
+        with patch("random.randint", return_value=5), patch("random.randrange", return_value=1):
+            self.advance_death(4)
+            spears._damage(raid.team_deaths, tiles)
+            self.advance_death(2)
+            spears._damage(raid.team_deaths, tiles)
+        self.assertEqual(self.player.hp, hp - 5)
+        self.assertEqual(self.player.stats[STAT_DEFENCE][0], 14)
+        self.assertEqual(self.player.stats[STAT_AGILITY][0], 17)
+        with patch("content.bosses.toa.crondis_container.mes") as message:
+            self.server.bus.publish("held_op1", 27295, session=self.player, slot=0)
+            self.assertIn("50/100", message.call_args.args[1])
+            self.advance_death(1)
+            with patch("random.randint", return_value=5), patch("random.randrange", return_value=0):
+                spears._damage(raid.team_deaths, tiles)
+            self.server.bus.publish("held_op1", 27295, session=self.player, slot=0)
+            self.assertIn("42/100", message.call_args.args[1])
+        self.assertEqual(self.player.hp, hp - 10)
+
+    def test_crondis_logout_clears_filled_item_and_hazard_before_save(self):
+        instance, _, _ = self.start_spears()
+        state = instance.toa_raid.game_state["crondis"]
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        self.advance_death(4)
+        self.assertIn("tester", state["hazards"].ready_at)
+        saved = []
+
+        def snapshot(player):
+            saved.append((self.inv[0], dict(state["hazards"].ready_at)))
+
+        logout = PlayerLogoutProcess(self.server._players, Mock(), Mock(save=snapshot), self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.assertEqual(saved, [(None, {})])
+
     def test_crondis_waits_for_barrier_and_restarts_after_wipe(self):
         self.enterContext(patch("content.bosses.toa.crondis_crocodiles.randint", return_value=46))
         self.raid_dialogs()
@@ -2015,7 +2098,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
         self.assertIsNone(self.manager.npcs.instance_id(croc))
         self.assertEqual(state["palm"].water, 0)
-        self.assertFalse(state["fills"])
+        self.assertFalse(state["hazards"].ready_at)
         self.assertEqual(state["palm"].npc.type_id, 11700)
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)

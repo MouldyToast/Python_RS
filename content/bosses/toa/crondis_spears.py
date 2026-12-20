@@ -1,8 +1,6 @@
 import asyncio
-import random
 from functools import partial
 
-from api.combat.hit.player_hit_processor import apply_typeless_hit
 from content.bosses.toa.toa_mechanics import challenge_targets
 from content.bosses.toa.toa_scaling import EncounterStage
 from engine.game import loc_world
@@ -24,12 +22,6 @@ RIPPLE = ((0, 5), (1, 6), (2, 7), (3, 8), (4, 9))
 BURST = ((0, 5, 6), (1, 2, 7, 8), (3, 4, 9))
 CONVERGE = ((0, 9), (1, 8), (2, 7), (3, 6), (4, 5))
 PATTERNS = {"sw": (BURST, 2), "se": (CONVERGE, 0), "nw": (RIPPLE, 2), "ne": (RIPPLE, 0)}
-
-
-def hit_players(players, tiles):
-    for player in players:
-        if (player.cur_x, player.cur_z) in tiles:
-            apply_typeless_hit(player, random.randint(4, 9))
 
 
 def pair_corridors(region, statues, strips):
@@ -126,8 +118,11 @@ class CrondisSpears:
         self.manager.schedule(VISIBLE_TICKS, partial(self._reset, statue))
 
     def _damage(self, attempt, tiles):
-        if self._active(attempt):
-            hit_players(challenge_targets(self.manager, self.instance), tiles)
+        if not self._active(attempt):
+            return
+        for player in challenge_targets(self.manager, self.instance):
+            if (player.cur_x, player.cur_z) in tiles:
+                self.state["hazards"].hit(player, self.manager._tick(), base=4, cooldown=3)
 
     def _retract(self, strip):
         if self._current():
