@@ -160,7 +160,7 @@ class InteractionDispatcher:
 
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""
-        from engine.interact.interaction_state import InteractionState
+        from engine.interact.interaction_ops import start_npc_op
 
         npc = self.npc_world.get(info["index"])
         if npc is None:
@@ -179,38 +179,9 @@ class InteractionDispatcher:
 
         info["npc"] = npc
 
-        from engine.interact.interaction_ops import resolve_npc_op_event
-        bus_event, bus_key = resolve_npc_op_event(
-            self.bus, npc.type_id, op, op_text)
-
-        if bus_event is None:
+        if not start_npc_op(session, npc, self.npc_world, self.bus, op, op_text, info, client_request=True):
             self._walk_adjacent(session, npc.cur_x, npc.cur_z)
-            logger.info(f"[{session.username}]   ↳ unhandled "
-                        f"(walk-to only): npc {npc.type_id} '{op_text}'")
             return
-
-        has_approach_trigger = op_text.lower() == "attack"
-
-        interaction = InteractionState(
-            kind="npc",
-            op=op,
-            bus_event=bus_event,
-            bus_key=bus_key,
-            bus_kwargs={"npc": npc, "info": info},
-            pathing_target=npc,
-            target_x=npc.cur_x,
-            target_z=npc.cur_z,
-            target_w=npc.size,
-            target_l=npc.size,
-            has_op_trigger=True,
-            has_ap_trigger=has_approach_trigger,
-        )
-        session.interaction = interaction
-
-        from engine.game.movement import set_route
-        set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=_NPC_REACH_SHAPE, client_request=True)
-
         session.player_info_state.set_face_entity(npc.index)
 
     @staticmethod

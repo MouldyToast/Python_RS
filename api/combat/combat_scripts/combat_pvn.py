@@ -206,14 +206,14 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
             interaction.persist = False
 
 
-def handle_cast_click(npc_combat, session, npc, spell, runes, bus, tick):
+def handle_cast_click(npc_combat, session, npc, spell, runes, world, bus, tick):
     if session.combat.dying_ticks >= 0 or session.hp <= 0 or npc.dead or npc.level != session.cur_level:
         return
     if not runes.can_cast_spell(session, spell):
         return
     if not _select_target(npc_combat, session, npc, tick, spell):
         return
-    if not start_npc_attack(session, npc, bus):
+    if not start_npc_attack(session, npc, world, bus):
         cancel(session)
 
 

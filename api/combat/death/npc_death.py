@@ -6,7 +6,8 @@ __all__ = [
 import logging
 from weakref import ref
 
-from api.combat.combat_commons import ANIM_PRIO_DEATH, FACE_RESET
+from api.combat.combat_commons import ANIM_PRIO_DEATH
+from api.player.actions import cancel_npc_target
 from api.combat.combat_scripts.combat_nvp import _npc_disengage
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from api.player_output.output import _play_npc_anim, _synth_sound
@@ -24,9 +25,7 @@ def start_death(seq_durations, session, st, npc, defs):
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
     if session is not None:
         _synth_sound(session, defs.death_sound)
-        if st.target_index == npc.index:
-            st.target_index = None
-            session.player_info_state.set_face_entity(FACE_RESET)
+        cancel_npc_target(session, npc)
     _npc_disengage(st, npc, face_reset=False)
 
 

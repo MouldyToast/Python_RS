@@ -6,6 +6,7 @@ from api.bosses.runtime.instance_encounter import start_instance_encounter
 from api.combat.combat_commons import HitType, IncomingHit
 from api.mechanics.toxins.player_poison import try_venom
 from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.player.actions import cancel_npc_target
 from api.player_output.output import _send_proj_anim, _synth_sound
 from engine.game.movement import clear_route, exact_move
 from engine.game.player_queue import delay
@@ -93,12 +94,7 @@ class ZulrahFight:
         for hit in self.player.combat.pending_hits:
             if hit.target_index == self.npc.index:
                 hit.delay = max(hit.delay, 7)
-        if self.player.combat.target_index == self.npc.index:
-            self.player.combat.target_index = None
-            self.player.combat.cast_spell = None
-        interaction = self.player.interaction
-        if interaction is not None and interaction.pathing_target is self.npc:
-            self.player.interaction = None
+        cancel_npc_target(self.player, self.npc)
 
     def resurface(self, next_phase):
         npc = self.npc

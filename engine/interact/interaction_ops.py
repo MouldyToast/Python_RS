@@ -1,6 +1,6 @@
 from api.player.actions import replace_action
 from engine.game.movement import set_route
-from engine.interact.interaction_state import InteractionState
+from engine.interact.interaction_state import InteractionState, NpcTarget
 
 
 def start_player_approach(session, target, info, players, bus):
@@ -27,43 +27,34 @@ def start_player_approach(session, target, info, players, bus):
         session.ctrl_run = not session.running
 
 
-def resolve_npc_op_event(bus, npc_type_id, op, op_text):
+def start_npc_op(session, npc, world, bus, op, op_text, info, *, client_request=False):
     if bus is None:
-        return None, None
-    ev = f"npc_op{op}"
-    if bus.contains(ev, npc_type_id):
-        return ev, npc_type_id
-    ev_text = f"npc_op{op}_text"
-    text_key = hash(op_text.lower())
-    if bus.contains(ev_text, text_key):
-        return ev_text, text_key
-    return None, None
-
-
-def start_npc_attack(session, npc, bus):
-    ops = npc.defn.ops if npc.defn else {}
-    op = next((o for o, t in ops.items()
-               if t and t.lower() == "attack"), None)
-    if op is None:
         return False
-    bus_event, bus_key = resolve_npc_op_event(bus, npc.type_id, op, ops[op])
-    if bus_event is None:
-        return False
+    event, key = f"npc_op{op}", npc.type_id
+    if not bus.contains(event, key):
+        event, key = f"{event}_text", hash(op_text.lower())
+        if not bus.contains(event, key):
+            return False
 
-    info = {"index": npc.index, "subop": 0, "npc": npc}
+    target = NpcTarget(npc)
+    session.follow_target = None
     session.interaction = InteractionState(
-        kind="npc",
-        op=op,
-        bus_event=bus_event,
-        bus_key=bus_key,
+        kind="npc", op=op, bus_event=event, bus_key=key,
         bus_kwargs={"npc": npc, "info": info},
-        pathing_target=npc,
-        target_x=npc.cur_x,
-        target_z=npc.cur_z,
-        target_w=npc.size,
-        target_l=npc.size,
-        has_op_trigger=True,
-        has_ap_trigger=True,
+        pathing_target=npc, target_x=npc.cur_x, target_z=npc.cur_z,
+        target_w=npc.size, target_l=npc.size,
+        has_ap_trigger=op_text.lower() == "attack",
+        target_is_present=lambda: target.is_present(world, session.cur_level),
     )
-    set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size, shape=-2)
+    set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size, shape=-2,
+              client_request=client_request)
     return True
+
+
+def start_npc_attack(session, npc, world, bus):
+    ops = npc.defn.ops if npc.defn else {}
+    for op, text in ops.items():
+        if text and text.lower() == "attack":
+            info = {"index": npc.index, "subop": 0, "npc": npc}
+            return start_npc_op(session, npc, world, bus, op, text, info)
+    return False

@@ -32,7 +32,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.player.combat.skill_anim_delay = 101
 
         self.spot = SimpleNamespace(
-            index=1, type_id=42, name="Fishing spot", size=1,
+            index=1, type_id=42, spawn_generation=0, name="Fishing spot", size=1,
             dead=False, level=0, cur_x=3201, cur_z=3200,
             defn=SimpleNamespace(ops={1: "Net", 3: "Bait"}),
         )
@@ -204,6 +204,41 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         ))
         await self.assert_cast_stopped()
         eat.assert_called_once()
+
+    async def test_moving_live_spot_stays_eligible_within_reach(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.spot.cur_x, self.spot.cur_z = 3200, 3201
+        await self.advance(6)
+        self.assertEqual(self.rolls, [5])
+        self.assertEqual(inv_count(self.inv, 3), 9)
+        self.assertIs(self.player.interaction.pathing_target, self.spot)
+
+    async def test_slot_replaced_during_approach_cannot_dispatch(self):
+        self.spot.cur_x += 2
+        self.click_spot()
+
+        def replace_spot(session, loader):
+            session.cur_x = self.spot.cur_x - 1
+            self.spots[1] = SimpleNamespace(**vars(self.spot))
+
+        with patch("engine.interact.interaction_processor.process_movement", replace_spot), \
+                patch.object(EventBus, "publish", wraps=self.bus.publish) as publish:
+            await self.advance(1)
+        self.assertFalse(any(c.args[0] == "npc_op1_text" for c in publish.call_args_list))
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual((self.player.target_x, self.player.target_z), (-1, -1))
+        self.assertEqual(self.animations, [])
+
+    async def test_same_spot_respawn_cancels_before_due_roll(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.spot.spawn_generation += 1
+        with patch.object(EventBus, "publish", wraps=self.bus.publish) as publish:
+            await self.assert_cast_stopped()
+        self.assertFalse(any(c.args[0] == "npc_op3_text" for c in publish.call_args_list))
+        self.assertEqual((self.player.target_x, self.player.target_z), (-1, -1))
+        self.player.player_info_state.set_face_entity.assert_called_with(-1)
 
     async def test_npc_replacement_and_lost_reach_cancel_before_due_roll(self):
         self.click_spot(3)

@@ -97,47 +97,18 @@ def process_retaliates(server, npc_combat, session, st, tick):
 
 def process_player_retaliate(server, equipment, npc_combat,
                              session, st, tick):
-    """Player auto-retaliate — OpenRune PlayerRetaliateScript +
-    PlayerExtensions.combatRetaliate.
-
-    When option_nodef is 0 (auto-retaliate ON) and the player isn't
-    busy (no combat target), target the NPC that hit us.
-
-    Flinch delay (OpenRune PlayerRetaliateScript.flinchDelay):
-      base = weaponSpeed / 2
-      if Rapid ranged: base -= 1
-    Only applied when actionDelay < mapClock (not already delayed —
-    OpenRune combatRetaliate: if actionDelay < mapClock then set it).
-    """
-    if st.dying_ticks >= 0:
+    if st.dying_ticks >= 0 or not st.player_retaliate_queue:
         return
-    if not st.player_retaliate_queue:
+    due = [target for target, ready in st.player_retaliate_queue if ready <= tick]
+    st.player_retaliate_queue = [entry for entry in st.player_retaliate_queue if entry[1] > tick]
+    if not due or session.varps.get_varp(172) or st.target_index is not None:
         return
-    due = [e for e in st.player_retaliate_queue if e[1] <= tick]
-    st.player_retaliate_queue = [
-        e for e in st.player_retaliate_queue if e[1] > tick]
-    if not due:
+    if session.interaction is not None or session.target_x >= 0:
         return
-    # OpenRune: autoRetaliateDisabled = varp option_nodef
-    if session.varps.get_varp(172):  # option_nodef=1 → OFF
+    target = due[-1]
+    if not target.is_present(server.npc_world, session.cur_level):
         return
-    # OpenRune: isBusy2 — already in combat or has a pending interaction
-    if st.target_index is not None:
-        return
-    if session.interaction is not None:
-        return
-    # Don't auto-retaliate if the player actively clicked to move or
-    # interact with something — they chose to disengage.
-    if session.target_x >= 0:
-        return
-    # strongQueue semantics: last queue entry wins.
-    npc_index = due[-1][0]
-    npc = server.npc_world.get(npc_index)
-    if npc is None or npc.dead:
-        return
-    # Flinch delay — OpenRune PlayerRetaliateScript.flinchDelay:
-    #   val attackRate = weaponSpeeds.base(player)
-    #   return (attackRate / 2) - (if (attackStyle == RapidRanged) 1 else 0)
+    npc = target.npc
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
     fx = equipment.weapon_fx(wid)
@@ -146,21 +117,10 @@ def process_player_retaliate(server, equipment, npc_combat,
     flinch = fx.speed // 2
     if style == "rapid":
         flinch = max(0, flinch - 1)
-    # OpenRune combatRetaliate: only set delay when NOT already
-    # delayed (actionDelay < mapClock). If the player swung recently
-    # and has an active delay, keep it.
     if st.action_delay < tick:
         st.action_delay = tick + flinch
-    # OpenRune combatRetaliate → player.opNpc2(npc): create the SAME
-    # Attack interaction a click creates; the interaction processor
-    # fires handle_attack_click, which owns targeting (target_index),
-    # validation, mode/range, and swinging. attack_loop is retired —
-    # setting st.target_index alone no longer swings. Replaces any
-    # current interaction (opNpc2 semantics); the earlier
-    # target_index busy-gate above still stops retaliation from
-    # re-targeting mid-fight.
     from engine.interact.interaction_ops import start_npc_attack
-    if not start_npc_attack(session, npc, server.bus):
+    if not start_npc_attack(session, npc, server.npc_world, server.bus):
         logger.info(f"[{session.username}] auto-retaliate: no Attack "
                     f"handler for {npc.name} (npc {npc.type_id})")
         return
@@ -447,7 +407,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     npc.attacking_player = session.player_index
     st.last_combat = tick
     st.aggressive_npc_index = npc.index
-    st.player_retaliate_queue.append([npc.index, tick + 1])
+    st.queue_retaliation(npc, tick)
     st.incoming_hits.append(IncomingHit(
         source_index=npc.index, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
@@ -484,7 +444,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     npc.attacking_player = session.player_index
     st.last_combat = tick
     st.aggressive_npc_index = npc.index
-    st.player_retaliate_queue.append([npc.index, tick + 1])
+    st.queue_retaliation(npc, tick)
     st.incoming_hits.append(IncomingHit(
         source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))

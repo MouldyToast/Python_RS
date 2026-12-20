@@ -4,6 +4,19 @@ from typing import Callable
 DEFAULT_AP_RANGE = 10
 
 
+class NpcTarget:
+    def __init__(self, npc):
+        self.npc = npc
+        self.index = npc.index
+        self.type_id = npc.type_id
+        self.generation = npc.spawn_generation
+
+    def is_present(self, world, level):
+        npc = self.npc
+        return (world.get(self.index) is npc and npc.spawn_generation == self.generation
+                and npc.type_id == self.type_id and not npc.dead and npc.level == level)
+
+
 @dataclass
 class InteractionState:
     kind: str

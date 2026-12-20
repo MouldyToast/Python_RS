@@ -192,12 +192,12 @@ class FishingPlugin(SkillPlugin):
 
     # ── routing ─────────────────────────────────────────────────
 
-    def dispatch(self, session=None, type_id=None, node=None, npc=None,
+    def dispatch(self, session=None, type_id=None, node=None,
                  info=None, interaction=None, tick=None, **_):
         method = node.by_op.get(interaction.op) if interaction else None
         if method is None:
             return
-        self._fish(session, npc, method, interaction, tick)
+        self._fish(session, method, interaction, tick)
 
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
@@ -209,16 +209,8 @@ class FishingPlugin(SkillPlugin):
 
     # ── the loop ────────────────────────────────────────────────
 
-    def _fish(self, session, npc, method, interaction, tick):
+    def _fish(self, session, method, interaction, tick):
         st = session.combat
-
-        # Spot-gone guard — the npc despawned or died out from under
-        # the interaction. Return without keep_alive: the interaction
-        # completes and the processor clears it.
-        if (npc is None
-                or self.server.npc_world.get(npc.index) is not npc
-                or npc.dead):
-            return
 
         level = session.stats[self.STAT][0]
         if level < method.min_level:

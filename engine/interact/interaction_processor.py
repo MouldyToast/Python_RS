@@ -14,7 +14,7 @@ def process_interaction(session, map_loader, bus, tick):
         return
 
     if not _validate(session, interaction):
-        _clear(session)
+        _abort(session, interaction)
         process_movement(session, map_loader)
         return
 
@@ -36,7 +36,7 @@ def process_interaction(session, map_loader, bus, tick):
             _clear(session)
             return
     elif interaction.action_state is not None:
-        _clear(session)
+        _abort(session, interaction)
         process_movement(session, map_loader)
         return
 
@@ -50,7 +50,7 @@ def process_interaction(session, map_loader, bus, tick):
 
     if not interaction.interacted:
         if not _validate(session, interaction):
-            _clear(session)
+            _abort(session, interaction)
             return
         interaction_step = _step(session, interaction, before_movement=False)
         if interaction_step == "fire_op":
@@ -60,7 +60,7 @@ def process_interaction(session, map_loader, bus, tick):
         elif interaction_step == "unreachable":
             from api.player_output.output import _msg
             _msg(session, "I can't reach that!")
-            _clear(session)
+            _abort(session, interaction)
             return
 
     current_interaction = session.interaction
@@ -192,6 +192,15 @@ def _fire_ap(session, interaction, bus, tick):
         interaction.interacted = False
 
 
+def _abort(session, interaction):
+    if interaction.kind == "npc":
+        from api.player.actions import cancel_npc_target
+
+        cancel_npc_target(session, interaction.pathing_target)
+        return
+    _clear(session)
+
+
 def _validate(session, interaction):
     if interaction.target_is_present is not None and not interaction.target_is_present():
         if interaction.kind in ("obj", "player"):
@@ -199,8 +208,6 @@ def _validate(session, interaction):
         return False
     target = interaction.pathing_target
     if interaction.kind == "npc":
-        if target is None or getattr(target, "dead", False) or target.level != session.cur_level:
-            return False
         interaction.target_w = interaction.target_l = target.size
     if target is not None:
         interaction.target_x, interaction.target_z = target.cur_x, target.cur_z

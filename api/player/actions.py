@@ -15,6 +15,20 @@ def cancel_target(session):
     cancel(session)
 
 
+def cancel_npc_target(session, npc):
+    interaction = getattr(session, "interaction", None)
+    approaching = interaction is not None and interaction.pathing_target is npc
+    if approaching:
+        session.interaction = None
+        if session.target_x >= 0:
+            clear_route(session)
+    combat = getattr(session, "combat", None)
+    if combat is not None and combat.target_index == npc.index:
+        cancel(session)
+    elif approaching:
+        session.player_info_state.set_face_entity(-1)
+
+
 def clear_pending_action(session, bus):
     if_close(session, bus)
     clear_interaction(session)

@@ -304,7 +304,7 @@ class PlayerStatsTests(unittest.TestCase):
         profile = MASTERS[master]
         self.master = SimpleNamespace(
             type_id=profile["npc_ids"][0], name=profile["display"], index=1, size=1, dead=False,
-            level=self.player.cur_level, cur_x=self.player.cur_x + 1, cur_z=self.player.cur_z,
+            level=self.player.cur_level, cur_x=self.player.cur_x + 1, cur_z=self.player.cur_z, spawn_generation=0,
             defn=SimpleNamespace(ops={1: "Talk-to", 3: "Assignment"}),
         )
         self.world = {1: self.master}

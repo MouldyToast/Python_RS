@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with queued NPC target validation.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with delayed interactions around movement.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Refactor** NPC target validation in the existing interaction state and processor. Keep routefinding and activity rules separate. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Compare protected execution around movement before changing dispatch or prompt timing. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,30 +81,34 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Queued NPC target validation
+## Active batch · Delayed interactions around movement
 
-**First change** · Extend [FishingActionTest](tests/test_fishing_action.py).
-Queue a spot click and change the spawn generation of the same NPC before
-the next fishing roll. Verify through GameCycle that no further handler,
-animation, reward or roll reaches the replacement life. Also replace the
-world slot before the first dispatch. Keep moving live targets usable.
+**First change** · Extend [ConstructionPackets](tests/test_construction.py)
+beside test_empty_stairs_interruptions_and_late_replies. Use the setup
+from open_stairs, send op1 for 13497 from one step outside reach and start
+a delay after the request is accepted but before arrival. Drive the player
+tick through arrival and the first eligible stationary tick. Record when
+229 opens, continue into 219 and verify one selection and one payment.
+Compare with an adjacent click and a click received while already delayed.
 
-1. Trace OpenRune PlayerInteractionProcessor.shouldCancelInteraction,
-   InteractionNpc.isValid, Npc.isValidTarget and clearInteractionRoute.
-   Compare [the dispatcher](engine/interact/interaction_dispatcher.py),
-   [start_npc_attack](engine/interact/interaction_ops.py) and
-   [the interaction processor](engine/interact/interaction_processor.py).
-   NPCs can leave NpcWorld without dying and respawn on the same object.
-   Check world membership, identity, spawn_generation, death and level
-   before and after movement. Preserve live transformations and uninitialised
-   combat HP. Verify cancellation of the old route, facing and combat target.
-2. Consolidate click, bot, retaliation and spell approaches. Preserve
-   client routing, event precedence and re-engagement. Remove redundant
-   fishing checks only once the shared path protects every dispatch.
-   Keep dialogue replies and already launched hits separate.
-3. Review delayed movement and one-step location prompts next. Compare
-   protected execution before and after movement and test replacement
-   and logout through normal input.
+1. Trace PlayerInteractionProcessor.process, preMovementInteraction,
+   postMovementInteraction and PlayerMovementProcessor against
+   [PlayerMainProcess](engine/process/player_main_process.py),
+   [the dispatcher](engine/interact/interaction_dispatcher.py) and
+   [process_interaction](engine/interact/interaction_processor.py).
+   OpenRune checks access protection in both phases. Python checks delay
+   on packet receipt and advances queues before interactions. Establish
+   which pending actions should pause, cancel or keep moving. Distinguish
+   player delay from combat action delay and forced movement.
+2. Verify changed placements during delay, walk and interaction replacement,
+   logout, and a handler starting a new delay or interaction. Keep target
+   checks before dispatch and preserve the replacement route. Cover NPC
+   approach and repeat actions as well as static locations. Keep permission
+   and payment checks with ConstructionPlugin._stair_gate and _stair_room.
+3. Compare [Dialogue.for_loc](api/player_output/dialogs.py) with one-step
+   shipyard and house prompts. Review NPC dialogue and repair quote replies
+   separately for reuse of the same NPC object after respawn. Avoid changing
+   launched hits or introducing another action queue.
 
 ## Outstanding client and interface checks
 

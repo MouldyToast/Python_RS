@@ -19,6 +19,7 @@ from content.bosses.zulrah import mechanics as zulrah_mechanics
 from content.bosses.zulrah import spec as zulrah_spec
 from content.bosses.zulrah.instance import LANDING, ZulrahInstanceScript
 from engine.game.npc_world import NpcWorld
+from engine.interact.interaction_state import InteractionState
 
 
 class Shrine:
@@ -162,6 +163,32 @@ class Shrine:
 
 
 class ZulrahRotationTest(unittest.TestCase):
+    def test_dive_drops_only_the_boss_approach_and_delays_in_flight_hits(self):
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            shrine.fight.start()
+            player, boss = shrine.player, shrine.npc
+            player.interaction = InteractionState("npc", 2, "npc_op2", boss.type_id, pathing_target=boss)
+            player.target_x, player.target_z = boss.cur_x, boss.cur_z
+            player.combat.target_index = boss.index
+            player.combat.cast_spell = 172
+            hit = SimpleNamespace(target_index=boss.index, delay=1)
+            player.combat.pending_hits.append(hit)
+            shrine.fight.dive()
+            self.assertIsNone(player.interaction)
+            self.assertIsNone(player.combat.target_index)
+            self.assertIsNone(player.combat.cast_spell)
+            self.assertEqual((player.target_x, player.target_z), (-1, -1))
+            self.assertEqual(player.combat.pending_hits, [hit])
+            self.assertEqual(hit.delay, 7)
+
+            other = InteractionState("npc", 2, "npc_op2", 1, pathing_target=object())
+            player.interaction = other
+            player.target_x, player.target_z = 2264, 3071
+            shrine.fight.dive()
+            self.assertIs(player.interaction, other)
+            self.assertEqual((player.target_x, player.target_z), (2264, 3071))
+
     def test_rotations_match_pre_migration_tick_traces(self):
         # Full event streams from 14d5ab8c, ending 20 ticks after reselection.
         baseline = (

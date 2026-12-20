@@ -34,7 +34,8 @@ class PvNCombatScript(PluginScript):
             def cast_npc(session, npc, info, spell=spell):
                 if bus.contains("if_button", spell.component):
                     return
-                handle_cast_click(npc_combat, session, npc, spell, server.magic_rune_manager, bus, server.tick)
+                handle_cast_click(npc_combat, session, npc, spell, server.magic_rune_manager,
+                                  server.npc_world, bus, server.tick)
 
             on_op_npc_t(bus, spell.component, cast_npc)
 

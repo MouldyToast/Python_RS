@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock, patch
 
 from api.player_output.interfaces import InterfaceState
+from api.combat.combat_commons import CombatState
+from engine.game.npc_world import Npc
 from engine.events.event_bus import EventBus
 from engine.game.movement import set_route
 from engine.process.player_input_process import PlayerInputProcess
@@ -30,8 +32,10 @@ class MovementInput(unittest.TestCase):
             ui=InterfaceState(), packet_writer=Mock(), writer=Mock(),
             username="test", cur_x=1, cur_z=2, running=False, ctrl_run=True,
             target_x=4, target_z=5, _route=[1], route_loc_shape=9,
-            combat=SimpleNamespace(target_index=7, player_retaliate_queue=[7]),
+            combat=CombatState(target_index=7),
             player_info_state=Mock(pending_face_entity=7))
+        self.player.combat.queue_retaliation(Npc(7, 10, None, 1, 3, 0), 0)
+        self.queued = self.player.combat.player_retaliate_queue.copy()
         self.flag = self.enterContext(patch("api.player_output.output.clear_map_flag"))
 
     def click(self, opcode, payload):
@@ -68,7 +72,7 @@ class MovementInput(unittest.TestCase):
                         self.assertEqual(self.flag.call_count, int(delay or helm))
                         self.closed.assert_not_called()
                         self.assertEqual((p.target_x, p.target_z, p._route), (4, 5, [1]))
-                        self.assertEqual(p.combat.player_retaliate_queue, [7])
+                        self.assertEqual(p.combat.player_retaliate_queue, self.queued)
                         self.assertEqual(p.player_info_state.pending_face_entity, 7)
 
     def test_reset_order_and_second_click(self):

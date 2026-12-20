@@ -242,7 +242,7 @@ def _try_fight(b, server, bus):
     for npc in npcs:
         # start_npc_attack returns False when the npc has no Attack op or
         # no registered handler, so no need to pre-filter.
-        if not npc.dead and start_npc_attack(b, npc, bus):
+        if not npc.dead and start_npc_attack(b, npc, server.npc_world, bus):
             return True
     return False
 

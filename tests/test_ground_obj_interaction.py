@@ -8,6 +8,7 @@ from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import _get_inv
+from engine.game.npc_world import Npc
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from net import client_encoders
@@ -58,7 +59,8 @@ class GroundObjInteractionTest(unittest.TestCase):
         player = self.session
         combat = player.combat = CombatState()
         combat.target_index = 7
-        combat.player_retaliate_queue = [[7, 1]]
+        combat.queue_retaliation(Npc(7, 10, None, 3201, 3200, 0), 0)
+        queued = combat.player_retaliate_queue.copy()
         hit = object()
         combat.pending_hits.append(hit)
         player.interaction = player.follow_target = object()
@@ -70,7 +72,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.assertIsNone(player.follow_target)
         self.assertEqual(player.target_x, -1)
         self.assertEqual(combat.target_index, 7)
-        self.assertEqual(combat.player_retaliate_queue, [[7, 1]])
+        self.assertEqual(combat.player_retaliate_queue, queued)
 
         player.cur_x = 3195
         player.follow_target = object()
@@ -93,8 +95,7 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.assertIs(player.follow_target, target)
         self.assertEqual(player.target_x, 3205)
 
-        npc = SimpleNamespace(index=7, type_id=10, name="guide", size=1,
-                              defn=None, cur_x=3204, cur_z=3200)
+        npc = Npc(7, 10, None, 3204, 3200, 0)
         self.dispatcher.npc_world = {7: npc}
         self.dispatcher.bus.subscribe("npc_op1", 10, Mock())
         self.click(*client_encoders.opnpc(1, 7))

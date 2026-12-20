@@ -61,7 +61,8 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             self.assertEqual(take.call_count, 5)
             self.assertTrue(bus.publish("npc_t", spell.component, session=session,
                                         npc=npc, info=info))
-            cast.assert_called_once_with(combat.npc_combat, session, npc, spell, server.magic_rune_manager, bus, 17)
+            cast.assert_called_once_with(combat.npc_combat, session, npc, spell, server.magic_rune_manager,
+                                         server.npc_world, bus, 17)
             # The social logout handler has its own real packet/presence path;
             # an empty player registry leaves it with no recipients.
             bus.publish_unbound("session_logout", session=session, players={})

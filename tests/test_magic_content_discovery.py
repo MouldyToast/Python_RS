@@ -2220,7 +2220,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def target_spell(self, player, child, npc):
         packet = client_encoders.opnpct(218 << 16 | child, -1, -1, npc.index)
-        self.send_input(player, *packet, npc_world={npc.index: npc})
+        self.send_input(player, *packet, npc_world=self.server.npc_world)
 
     def test_mark_refusals(self):
         self.check_buff_refusals(175, self.mark_player, 59)
@@ -2362,6 +2362,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player = self.mark_player()
         target = self.lunar_player(index=2)
         npc = Npc(7, 3106, self.defs.npcs[3106], player.cur_x + 1, player.cur_z, 0, hp=100, max_hp=100)
+        self.server.npc_world.npcs[npc.index] = npc
         before = list(_get_inv(player))
         self.cast(player, 172, target)
         self.target_spell(player, 172, npc)
@@ -2373,6 +2374,36 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIsNone(player.interaction)
         self.assertIsNone(player.combat.target_index)
         self.assertFalse(player.combat.pending_hits)
+
+    def test_stale_npc_spell_approach_clears_target_and_route_without_payment(self):
+        for change in ("deleted", "replaced", "respawned", "dead", "level", "type", "unreachable"):
+            with self.subTest(change=change):
+                player = self.mark_player()
+                npc = self.demon(player)
+                npc.cur_x += 12
+                self.target_spell(player, 172, npc)
+                self.assertEqual(player.combat.target_index, npc.index)
+                self.assertEqual(player.target_x, npc.cur_x)
+                if change == "deleted":
+                    self.server.npc_world.delete(npc)
+                elif change == "replaced":
+                    self.demon(player)
+                elif change == "respawned":
+                    npc.spawn_generation += 1
+                elif change == "dead":
+                    npc.dead = True
+                elif change == "level":
+                    npc.level += 1
+                elif change == "type":
+                    npc.type_id += 1
+                player.prev_x, player.prev_z = player.cur_x, player.cur_z
+                process_interaction(player, Mock(find_path=Mock(return_value=[])), self.bus, self.server.tick)
+                self.assertIsNone(player.interaction)
+                self.assertIsNone(player.combat.cast_spell)
+                self.assertIsNone(player.combat.target_index)
+                self.assertEqual((player.target_x, player.target_z), (-1, -1))
+                self.assertEqual(_get_inv(player)[3], (562, 2))
+                self.assertFalse(player.combat.pending_hits)
 
     def test_mark_cancels_pending_npc_cast_and_its_route(self):
         player = self.mark_player()

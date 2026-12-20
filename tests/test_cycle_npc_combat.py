@@ -123,7 +123,9 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.npc.render_sequence[1:], (600, 0))
             self.assertEqual(self.player.hp, 30)
             self.assertEqual([hit.land_tick for hit in self.player.combat.incoming_hits], [101])
-            self.assertEqual(self.player.combat.player_retaliate_queue, [[1, 101]])
+            [(target, ready)] = self.player.combat.player_retaliate_queue
+            self.assertIs(target.npc, self.npc)
+            self.assertEqual(ready, 101)
             self.assertEqual(self.player.player_info_state.set_sequence.call_args_list,
                              [call(602, 0), call(603, 0)])
             await self.cycle.run_cycle()
@@ -131,6 +133,34 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[:2], [("controller", 100, 600), ("player", 100, 600)])
         self.assertEqual(self.player.hp, 27)
         self.assertEqual(self.player.combat.player_retaliate_queue, [])
+
+    async def test_live_retaliation_binds_original_attacker_and_applies_flinch(self):
+        self.player.varps.get_varp = lambda _: 0
+        self.combat.equipment.weapon_fx.return_value.speed = 4
+        self.npc.defn = SimpleNamespace(ops={2: "Attack"}, name="Attacker", size=1)
+        attack = Mock()
+        self.bus.subscribe("npc_op2", self.npc.type_id, attack)
+        await self.cycle.run_cycle()
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.combat.action_delay, 103)
+        attack.assert_called_once()
+        self.assertIs(attack.call_args.kwargs["npc"], self.npc)
+        self.assertEqual(self.player.hp, 27)
+
+    async def test_retaliation_cannot_target_a_new_life_but_incoming_hit_lands(self):
+        self.player.varps.get_varp = lambda _: 0
+        self.combat.equipment.weapon_fx.return_value.speed = 4
+        self.npc.defn = SimpleNamespace(ops={2: "Attack"}, name="Attacker", size=1)
+        self.bus.subscribe("npc_op2", self.npc.type_id, Mock())
+        await self.cycle.run_cycle()
+        self.assertTrue(self.player.combat.player_retaliate_queue)
+        delay = self.player.combat.action_delay
+        self.npc.spawn_generation += 1
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 27)
+        self.assertEqual(self.player.combat.action_delay, delay)
+        self.assertIsNone(self.player.interaction)
+        self.assertFalse(self.player.combat.player_retaliate_queue)
 
     async def test_projectile_uses_flight_time_for_damage_and_defend_animation(self):
         self.defs.attack_style = "ranged"

@@ -247,7 +247,7 @@ class EffectInterpreter:
         npc.attacking_player = session.player_index
         st.last_combat = self.tick
         st.aggressive_npc_index = npc.index
-        st.player_retaliate_queue.append([npc.index, self.tick + 1])
+        st.queue_retaliation(npc, self.tick)
         hit = IncomingHit(
             source_index=npc.index, damage=damage, land_tick=self.tick + hit_delay,
             hit_type=_ENGINE_HIT_TYPE[spec_type])
