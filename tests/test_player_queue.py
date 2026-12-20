@@ -3,7 +3,8 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from engine.game.player_queue import (
-    clear_timer, delay, is_delayed, process_queues, process_timers, queue_action, set_timer,
+    advance_recurring_timers, clear_timer, delay, is_delayed, process_queues,
+    process_timers, queue_action, set_timer,
 )
 from engine.process.player_logout_process import PlayerLogoutProcess
 
@@ -17,6 +18,7 @@ class PlayerQueueTests(TestCase):
         return lambda _: self.events.append(name)
 
     def tick(self):
+        advance_recurring_timers(self.player)
         process_queues(self.player)
         self.events.append("player_tick")
         process_timers(self.player)
@@ -52,13 +54,43 @@ class PlayerQueueTests(TestCase):
             set_timer(player, "replace", 2, self.record("replacement"))
 
         set_timer(self.player, "first", 1, first)
-        for key in ("cancel", "replace", "independent"):
-            set_timer(self.player, key, 1, self.record(key))
+        for key in ("cancel", "replace"):
+            set_timer(self.player, key, 1, self.record(key), repeat=True)
+        set_timer(self.player, "independent", 1, self.record("independent"))
         self.tick()
         self.tick()
         self.assertEqual(self.events, ["player_tick", "independent", "player_tick"])
         self.tick()
         self.assertEqual(self.events[-1], "replacement")
+
+    def test_repeating_timer_can_replace_itself_then_cancel_while_delayed(self):
+        def replace(player):
+            self.events.append("replace")
+            set_timer(player, "repeat", 2, cancel, repeat=True)
+
+        def cancel(player):
+            self.events.append("cancel")
+            clear_timer(player, "repeat")
+
+        delay(self.player, 10)
+        set_timer(self.player, "repeat", 1, replace, repeat=True)
+        set_timer(self.player, "other", 1, self.record("other"), repeat=True)
+        for _ in range(5):
+            self.tick()
+        self.assertTrue(is_delayed(self.player))
+        self.assertEqual([e for e in self.events if e != "player_tick"],
+                         ["replace", "other", "other", "other", "cancel", "other", "other"])
+
+    def test_input_restart_skips_due_repeat_and_preserves_one_shot_timing(self):
+        set_timer(self.player, "repeat", 1, self.record("stale"), repeat=True)
+        advance_recurring_timers(self.player)
+        set_timer(self.player, "repeat", 1, self.record("new"), repeat=True)
+        set_timer(self.player, "once", 1, self.record("once"))
+        process_queues(self.player)
+        process_timers(self.player)
+        self.assertEqual(self.events, ["once"])
+        self.tick()
+        self.assertEqual(self.events, ["once", "player_tick", "new"])
 
     def test_invalid_restart_preserves_existing_timer(self):
         set_timer(self.player, "test", 1, self.record("original"))
@@ -70,9 +102,9 @@ class PlayerQueueTests(TestCase):
 
     def test_logout_during_timer_dispatch_clears_due_and_future_timers(self):
         logout = PlayerLogoutProcess({}, Mock())
-        set_timer(self.player, "logout", 1, logout.queue_logout)
+        set_timer(self.player, "logout", 1, logout.queue_logout, repeat=True)
         set_timer(self.player, "ready", 1, self.record("ready"))
-        set_timer(self.player, "later", 2, self.record("later"))
+        set_timer(self.player, "later", 2, self.record("later"), repeat=True)
         self.tick()
         self.tick()
         self.assertFalse(self.player.logged_in)

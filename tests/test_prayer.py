@@ -352,18 +352,37 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         corrupt_prayer(player, 101)
         self.assertEqual(player.regen_clock, 5)
 
+    async def test_saved_prayers_resume_drain_and_forced_clear_stops_it(self):
+        from content.bosses.vorkath.mechanics import corrupt_prayer
+
+        self.setup_prayer_tab()
+        player = self.player
+        player.worn = [None] * 14
+        player.stats[STAT_PRAYER] = [10, xp_for_level(10) * 100]
+        player.varps.set_varp(83, 1)
+        self.bus.publish_unbound("session_engine_login", session=player, players={1: player})
+        delay(player, 5)
+        for count in (1, 2):
+            await self.cycle.run_cycle()
+            self.assertEqual(player.prayer_drain_counter, count)
+        corrupt_prayer(player, 100)
+        await self.cycle.run_cycle()
+        self.assertEqual(player.prayer_drain_counter, 0)
+        self.assertFalse(player._timers)
+
     async def test_prayer_button_drain_depletion_and_altar_packet_order(self):
         self.setup_prayer_tab()
         player = self.player
         player.worn = [None] * 14
         xp = xp_for_level(71) * 100 - 1
         player.stats[STAT_PRAYER] = [1, xp]
-        player.prayer_drain_counter = 59
+        player.prayer_drain_counter = 60
         packet, payload = client_encoders.if_buttonx(541 << 16 | 9, 1)
         player.incoming_packets.append((packet[0], payload))
         await self.cycle.run_cycle()
         self.assertEqual(player.varps.get_varp(83), 1)
         self.assertEqual(player.stats[STAT_PRAYER], [1, xp])
+        self.assertEqual(player.prayer_drain_counter, 60)
         player.packet_writer.reset_mock()
         await self.cycle.run_cycle()
         self.assertEqual(player.stats[STAT_PRAYER], [0, xp])

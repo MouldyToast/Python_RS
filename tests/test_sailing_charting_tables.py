@@ -23,7 +23,7 @@ from content.skills.sailing import sailing_charting as charting
 from content.skills.sailing import sailing_spyglass
 from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.events.event_bus import EventBus
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, process_queues, process_timers, queue_action
 from net.player_info import PlayerInfoState
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -31,6 +31,7 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output
 from net.browser_widget_actions import BrowserWidgetActions
 from net.messages import MoveGameClick
+from net.script_codecs import run_client_script
 from net.protocol import encode_game_click
 from net.protocol_defs_r243 import ServerProt
 from tests.bank_fixture import BankPacketTestCase
@@ -356,7 +357,7 @@ class CaptainsLogTests(BankPacketTestCase):
         self.assertEqual(self.player.ui.get_overlay_target(160), 164 << 16 | 33)
         self.assertEqual(self.player.varps.get_varbit(4607), 1)
 
-    def test_map_replacement_stops_markers_and_restores_frame(self):
+    def setup_map(self):
         self.server.packet_registry = PacketHandlerRegistry()
         self.player._gameframe = GameframeLoader()
         self.player.cur_x = self.player.cur_z = 3200
@@ -365,6 +366,75 @@ class CaptainsLogTests(BankPacketTestCase):
         self.player.ui.open_overlay(149, 548, 84)
         self.player.ui.open_overlay(160, 548, 25)
         worldmap.WorldMapPlugin().startup(self.bus, self.server)
+        self.player.incoming_packets = deque()
+
+    def map_cycle(self, tick):
+        self.inputs.process(self.player)
+        process_queues(self.player)
+        self.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+        process_timers(self.player)
+
+    def markers(self):
+        return [(packet, data) for packet, data in self.output
+                if packet == ServerProt.RUNCLIENTSCRIPT and int.from_bytes(data[-4:], "big") == 1749]
+
+    def test_map_samples_after_three_cycles_from_orb_input_even_while_delayed(self):
+        self.setup_map()
+        (opcode, _), payload = client_encoders.if_buttonx(160 << 16 | 55, 2)
+        self.player.incoming_packets.append((opcode, payload))
+        self.map_cycle(0)
+        self.assertEqual(self.markers(), [run_client_script(1749, 3200 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        delay(self.player, 10)
+        for tick in (1, 2, 3):
+            self.player.cur_x += 1
+            self.map_cycle(tick)
+            if tick < 3:
+                self.assertFalse(self.markers())
+        self.assertEqual(self.markers(), [run_client_script(1749, 3203 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        for tick in (4, 5, 6):
+            self.map_cycle(tick)
+        self.player.cur_level = 1
+        for tick in (7, 8):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(9)
+        self.assertEqual(self.markers(), [run_client_script(1749, 1 << 28 | 3203 << 14 | 3200, -1, -1)])
+
+    def test_fullscreen_map_ignores_working_area_and_reopen_restarts_interval(self):
+        self.setup_map()
+        self.button((160, 55), 4)
+        self.player.cur_x = 6400
+        queue_action(self.player, 1, lambda _: self.button((895, 53), 3))
+        self.map_cycle(0)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6400 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        self.player.cur_z += 1
+        for tick in (1, 2, 3):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.player.cur_x = 6399
+        for tick in (4, 5):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(6)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3201, -1, -1)])
+        self.map_cycle(7)
+        self.button((595, 4), 1)
+        self.assertEqual(self.player.current_toplevel, 548)
+        self.button((895, 53), 2)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3201, -1, -1)] * 2)
+        self.output.clear()
+        self.player.cur_z += 1
+        for tick in (8, 9):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(10)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3202, -1, -1)])
+
+    def test_map_replacement_stops_markers_and_restores_frame(self):
+        self.setup_map()
         self.button((149, 0), 4, 0, 31986)
         self.button((160, 55), 4)
         self.button((160, 55), 3)
@@ -382,19 +452,22 @@ class CaptainsLogTests(BankPacketTestCase):
         self.button((595, 38), 1)
         self.button((595, 24), 1)
         self.player.cur_x += 1
-        self.bus.publish_unbound("player_tick", session=self.player, tick=1)
+        for tick in (1, 2, 3):
+            self.map_cycle(tick)
         self.assertFalse(self.output)
         self.button((895, 53), 2)
         self.assertTrue(worldmap.is_open(self.player))
         self.button((595, 4), 1)
         self.assertFalse(worldmap.is_open(self.player))
         self.assertIsNone(self.player._worldmap_marker)
+        self.assertNotIn(worldmap.POSITION_TIMER, self.player._timers)
         self.button((895, 53), 3)
         self.assertEqual(self.player.current_toplevel, 165)
         self.output.clear()
         PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
         self.assertIsNone(self.player._worldmap_marker)
         self.assertIsNone(self.player._worldmap_prev_toplevel)
+        self.assertFalse(self.player._timers)
         self.assertFalse(self.output)
 
 

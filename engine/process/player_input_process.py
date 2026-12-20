@@ -12,6 +12,7 @@ from api.player.actions import replace_action
 from api.player_output.output import _flush_varps
 from engine.events.event_bus import EventBus
 from engine.game.movement import set_route
+from engine.game.player_queue import advance_recurring_timers
 logger = logging.getLogger("rsprox.input")
 
 TAB_GROUPS = frozenset(group for group, _, _ in TAB_OVERLAYS)
@@ -39,6 +40,7 @@ class PlayerInputProcess:
 
     def process(self, session):
         """Snapshot previous coordinates and process this cycle's input in order."""
+        advance_recurring_timers(session)
         session.prev_x = session.cur_x
         session.prev_z = session.cur_z
 

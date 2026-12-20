@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 __all__ = ["queue_action", "set_timer", "clear_timer", "clear_timers",
-           "process_queues", "process_timers", "delay", "is_delayed"]
+           "advance_recurring_timers", "process_queues", "process_timers", "delay", "is_delayed"]
 
 logger = logging.getLogger("rsprox.player_queue")
 
@@ -12,6 +12,7 @@ logger = logging.getLogger("rsprox.player_queue")
 class _Timer:
     remaining: int
     callback: Callable
+    interval: int
 
 
 def delay(session, ticks):
@@ -28,14 +29,14 @@ def queue_action(owner, delay, callback):
     owner._action_queue.append((max(1, int(delay)), callback))
 
 
-def set_timer(player, key, ticks, callback):
-    """Start or restart a one-shot timer that fires after player_tick."""
+def set_timer(player, key, ticks, callback, *, repeat=False):
+    """Fire after player_tick. Repeating intervals count full cycles from registration."""
     if not isinstance(ticks, int) or ticks < 1:
         raise ValueError("Timer duration must be a positive number of ticks")
     if not hasattr(player, "_timers"):
         player._timers = {}
     player._timers.pop(key, None)
-    player._timers[key] = _Timer(ticks, callback)
+    player._timers[key] = _Timer(ticks, callback, ticks if repeat else 0)
 
 
 def clear_timer(player, key):
@@ -48,13 +49,22 @@ def clear_timers(player):
         timers.clear()
 
 
+def advance_recurring_timers(player):
+    """Count elapsed cycles before input can start or replace a repeating timer."""
+    if timers := getattr(player, "_timers", None):
+        for timer in timers.values():
+            if timer.interval:
+                timer.remaining -= 1
+
+
 def process_queues(owner):
     if is_delayed(owner):
         owner._delay_ticks -= 1
 
     if timers := getattr(owner, "_timers", None):
         for timer in timers.values():
-            timer.remaining -= 1
+            if not timer.interval:
+                timer.remaining -= 1
 
     actions = getattr(owner, "_action_queue", None)
     if not actions:
@@ -79,7 +89,10 @@ def process_timers(player):
     for key in tuple(timers):
         timer = timers.get(key)
         if timer is not None and timer.remaining <= 0:
-            del timers[key]
+            if timer.interval:
+                timer.remaining = timer.interval
+            else:
+                del timers[key]
             _run(player, timer.callback)
 
 

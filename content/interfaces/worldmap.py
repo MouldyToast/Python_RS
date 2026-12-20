@@ -2,15 +2,18 @@ import logging
 from functools import partial
 
 from api.config import refs
-from engine.events.event_bus import PluginScript
-from engine.game.movement import telejump
-from api.script.script_dsl import on_overlay_button, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
+from api.instances.instance_region import in_instance_area
+from api.player_output.output import _synth_sound
 from api.player_output.ui_api import (
     if_open_floater, if_open_overlay, if_close_overlay, run_client_script, mes,
 )
+from api.script.script_dsl import on_overlay_button, on_player_login
 from content.interfaces.gameframe import move_gameframe
-from api.player_output.output import _synth_sound
+from engine.events.event_bus import PluginScript
+from engine.game.movement import telejump
+from engine.game.player_queue import clear_timer, set_timer
+from net.effect_codecs import coord_packed
 from net.protocol import register_world_map_handler
 
 logger = logging.getLogger("rsprox.worldmap")
@@ -19,6 +22,8 @@ logger = logging.getLogger("rsprox.worldmap")
 CS2_WORLDMAP_TRANSMITDATA = refs.client_scripts.worldmap_transmitdata
 
 SYNTH_WORLDMAP_CLICK = 2266
+POSITION_TIMER = "worldmap_position"
+POSITION_INTERVAL = 3
 
 # Null coord in CS2 is -1. clue/gravestone markers are unimplemented.
 COORD_NULL = -1
@@ -46,21 +51,16 @@ _X_MIN, _X_MAX = 1024, 4096
 _Z_MIN, _Z_MAX = 1024, 12000
 
 
-def pack_coord(x, z, level):
-    """CS2 coord packing — rsmod CoordGrid.packed.
-
-    Z_BIT_COUNT=14, X_BIT_COUNT=14, LEVEL_BIT_COUNT=2, with
-    Z_BIT_OFFSET=0, so: (level << 28) | (x << 14) | z.
-    """
-    return ((level & 0x3) << 28) | ((x & 0x3FFF) << 14) | (z & 0x3FFF)
+def _send_map_markers(session, *, initial=False):
+    packed = coord_packed(session.cur_level, session.cur_x, session.cur_z)
+    if initial or packed != session._worldmap_marker:
+        run_client_script(session, CS2_WORLDMAP_TRANSMITDATA, packed, COORD_NULL, COORD_NULL)
+        session._worldmap_marker = packed
 
 
-def _send_map_markers(session):
-    packed = pack_coord(session.cur_x, session.cur_z, session.cur_level)
-    run_client_script(session, CS2_WORLDMAP_TRANSMITDATA,
-                      packed, COORD_NULL, COORD_NULL)
-    session._worldmap_marker = (session.cur_x, session.cur_z,
-                                session.cur_level)
+def _update_position(session):
+    if not in_instance_area(session.cur_x):
+        _send_map_markers(session)
 
 
 def is_open(session):
@@ -68,9 +68,12 @@ def is_open(session):
 
 
 def open_floating(session):
-    if not is_open(session):
-        _send_map_markers(session)
-        if_open_floater(session, interfaces.worldmap, on_close=_map_closed)
+    if is_open(session):
+        return
+    _send_map_markers(session, initial=True)
+    if_open_floater(session, interfaces.worldmap, on_close=_map_closed)
+    if is_open(session):
+        set_timer(session, POSITION_TIMER, POSITION_INTERVAL, _update_position, repeat=True)
 
 
 def open_fullscreen(session):
@@ -83,6 +86,7 @@ def open_fullscreen(session):
 
 
 def _map_closed(session):
+    clear_timer(session, POSITION_TIMER)
     session._worldmap_marker = None
     previous = getattr(session, "_worldmap_prev_toplevel", None)
     if previous is not None:
@@ -122,16 +126,6 @@ class WorldMapPlugin(PluginScript):
 
         register_world_map_handler(server.packet_registry, "CLICKWORLDMAP", _handle_click_worldmap)
         register_world_map_handler(server.packet_registry, "TELEPORT", _handle_teleport)
-
-        def tick(session=None, tick=None, **_):
-            if session is None or not is_open(session):
-                return
-            here = (session.cur_x, session.cur_z, session.cur_level)
-            if here == getattr(session, "_worldmap_marker", None):
-                return
-            _send_map_markers(session)
-
-        bus.subscribe_unbound("player_tick", tick)
 
         def login(session=None, send=None, **_):
             if session is None:

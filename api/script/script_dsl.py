@@ -69,7 +69,7 @@ __all__ = [
     # Equipment
     "on_wearpos_change",
     # Timers
-    "on_player_timer", "on_npc_timer", "on_npc_timer_specific",
+    "on_npc_timer", "on_npc_timer_specific",
     # Hits
     "on_modify_npc_hit", "on_npc_hit",
     # Commands
@@ -674,29 +674,6 @@ def on_wearpos_change(bus, handler):
     tracking slots.
     """
     bus.subscribe_unbound("wearpos_change", handler)
-
-
-# ───────────────────────────────────────────────────────────────
-# Player timers (PlayerScriptEventExtensions.kt)
-# ───────────────────────────────────────────────────────────────
-
-def on_player_timer(bus, timer_name, handler):
-    """Named player timer expiry.
-    OpenRune: onPlayerTimer(timer: String, action)
-    Handler signature: handler(session=)
-
-    NOT WIRED: nothing publishes "player_timer".
-    """
-    bus.subscribe("player_timer", hash(timer_name), handler)
-
-
-def on_player_soft_timer(bus, timer_name, handler):
-    """Non-interruptible player timer.
-    OpenRune: onPlayerSoftTimer(timer: String, action)
-
-    NOT WIRED: nothing publishes "player_soft_timer".
-    """
-    bus.subscribe("player_soft_timer", hash(timer_name), handler)
 
 
 # ───────────────────────────────────────────────────────────────

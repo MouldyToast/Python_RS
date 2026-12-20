@@ -14,7 +14,7 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, if_open_overlay, if_set_events, if_set_hide, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.player_queue import clear_timer, delay, is_delayed, queue_action, set_timer
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
@@ -158,6 +158,7 @@ NPC_SHIPYARD_MANAGER_VIS    = 15352        # multinpc variant
 
 # Shop
 SUPPLY_SHOP = (refs.interfaces.shopmain, refs.interfaces.shopside)
+SUPPLY_REFRESH = "shipyard_supply_refresh"
 COMP_SHOP_ITEMS = refs.components.shopmain_items
 COMP_SHOPSIDE_ITEMS = refs.components.shopside_items
 VB_SHOP_QUANTITY = refs.varbits.shop_quantity
@@ -1291,7 +1292,9 @@ def _num_word(n):
 def _open_supply_shop(session, server, **_):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    if_open_main_side_pair(session, *SUPPLY_SHOP, inventory=stock.display())
+    if_open_main_side_pair(session, *SUPPLY_SHOP, inventory=stock.display(),
+                           on_close=partial(clear_timer, key=SUPPLY_REFRESH))
+    set_timer(session, SUPPLY_REFRESH, 1, partial(_refresh_supply_shop, server=server), repeat=True)
     inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
     _set_varbit(session, VB_SHOP_QUANTITY, 0)
     _flush_varps(session)
@@ -1366,7 +1369,6 @@ def _register_supply_shop(bus, server):
     for mode, component in enumerate(SHOP_QUANTITY_BUTTONS):
         on_modal_button(bus, component, SUPPLY_SHOP,
                         lambda session, op, mode=mode: _set_varbit(session, VB_SHOP_QUANTITY, mode))
-    bus.subscribe_unbound("player_tick", lambda session, **_: _refresh_supply_shop(session, server))
 
 
 def _repair_selection_current(session, region, boat_type, boat_slot):

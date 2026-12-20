@@ -1,7 +1,7 @@
 import logging
 from functools import partial
 
-from api.combat.combat_commons.combat_effects import replace_active_prayers
+from api.combat.combat_commons.combat_effects import replace_active_prayers, set_prayer_drain
 from api.config.refs import client_scripts, components, interfaces, varbits
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _msg, _play_player_anim, _synth_sound
@@ -76,7 +76,7 @@ class PrayerTabScript(PluginScript):
         on_overlay_button(bus, components.quickprayer_buttons, self._toggle_qp_selection, dynamic=True)
         on_overlay_button(bus, components.quickprayer_close, _close_qp_setup)
         on_overlay_button(bus, components.prayerbook_filtermenu, _toggle_filter, dynamic=True)
-        bus.subscribe_unbound("player_tick", self._drain_tick)
+        bus.subscribe_unbound("session_engine_login", self._resume_drain)
         on_player_login(bus, self._on_login)
         for op in (1, 2, 3):
             on_op_loc_generic(bus, op, "pray-at", self._altar)
@@ -118,6 +118,7 @@ class PrayerTabScript(PluginScript):
 
         self._clear_collisions(session, pd)
         session.varps.set_varbit(pd.varbit, 1)
+        set_prayer_drain(session, self._drain_tick)
         _synth_sound(session, pd.sound)
         if pd.overhead is not None:
             self._set_overhead(session, pd.overhead)
@@ -136,7 +137,7 @@ class PrayerTabScript(PluginScript):
         if not (session.varps.get_varp(VARP_PRAYER0)
                 & PRAYER_ACTIVE_MASK):
             session.varps.set_varbit(VARBIT_QP_ACTIVE, 0)
-            session.prayer_drain_counter = 0
+            set_prayer_drain(session, None)
         logger.info(f"[{session.username}] prayer OFF: {pd.name}")
 
     def _clear_collisions(self, session, pd):
@@ -173,7 +174,7 @@ class PrayerTabScript(PluginScript):
             session.varps.resync_varbit(VARBIT_QP_ACTIVE)
             return
 
-        replace_active_prayers(session, selected)
+        replace_active_prayers(session, selected, drain=self._drain_tick)
         for pd in PRAYERS:
             if selected & (1 << pd.bit):
                 _synth_sound(session, pd.sound)
@@ -207,14 +208,12 @@ class PrayerTabScript(PluginScript):
         logger.info(f"[{session.username}] quick-prayer selection: "
                     f"{pd.name} -> mask=0x{selected & 0x1FFFFFFF:x}")
 
-    def _drain_tick(self, session=None, tick=0, **_):
-        active = (session.varps.get_varp(VARP_PRAYER0)
-                  & PRAYER_ACTIVE_MASK)
-        if not active:
-            if getattr(session, "prayer_drain_counter", 0):
-                session.prayer_drain_counter = 0
-            return
+    def _resume_drain(self, session, **_):
+        if session.varps.get_varp(VARP_PRAYER0) & PRAYER_ACTIVE_MASK:
+            set_prayer_drain(session, self._drain_tick)
 
+    def _drain_tick(self, session):
+        active = session.varps.get_varp(VARP_PRAYER0) & PRAYER_ACTIVE_MASK
         cur = session.stats[STAT_PRAYER][0]
         if cur <= 0:
             self._deplete(session)

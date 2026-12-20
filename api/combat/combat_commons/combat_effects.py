@@ -1,6 +1,7 @@
 from api.config import refs
 from api.stats.player_regen import RAPID_HEAL_VARBIT, restart_health_regen
 from api.stats.stats import current_level, set_current_level
+from engine.game.player_queue import clear_timer, set_timer
 
 __all__ = [
     "FREEZE_IMMUNITY_TICKS",
@@ -9,6 +10,7 @@ __all__ = [
     "is_freeze_immune",
     "is_frozen",
     "replace_active_prayers",
+    "set_prayer_drain",
     "stat_drain",
     "unfreeze",
 ]
@@ -55,15 +57,24 @@ def stat_drain(session, stat_ids, amount):
         set_current_level(session, stat_id, current_level(session, stat_id) - amount)
 
 
-def replace_active_prayers(session, quick_prayers=0):
+def set_prayer_drain(session, callback):
+    if callback is None:
+        clear_timer(session, "prayer_drain")
+        session.prayer_drain_counter = 0
+    else:
+        set_timer(session, "prayer_drain", 1, callback, repeat=True)
+
+
+def replace_active_prayers(session, quick_prayers=0, *, drain=None):
+    if bool(quick_prayers) != (drain is not None):
+        raise ValueError("Quick prayers and their drain callback must be set together")
     varps = session.varps
     had_rapid_heal = varps.get_varbit(RAPID_HEAL_VARBIT)
     varps.set_varp(refs.varps.prayer0, quick_prayers)
     varps.set_varbit(refs.varbits.quickprayer_active, 1 if quick_prayers else 0)
     if had_rapid_heal or varps.get_varbit(RAPID_HEAL_VARBIT):
         restart_health_regen(session)
-    if not quick_prayers:
-        session.prayer_drain_counter = 0
+    set_prayer_drain(session, drain)
     info = session.player_info_state
     if info.overhead_icon is not None and 0 <= info.overhead_icon <= 5:
         info.overhead_icon = None

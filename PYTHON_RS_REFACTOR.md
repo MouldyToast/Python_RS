@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with recurring player timers.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with exact bank debits.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,6 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Recurring player timers | WorldMapScript, Player.softTimer, PlayerTimerProcessor.processSoftTimers | **Refactor** world map marker polling. Compare recurring expiry against the existing one-shot player timer owner. |
 | Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
 | Inventory transactions | ToaRetrievalScript.unlock, Player.invDel, engine/objtx Transaction | **Refactor** exact bank debits. Compare inv_plan_exchange and bank_storage with the fee and bow callers below. Keep tab repair in the bank API. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. Consider extracting symbol resolution from script_dsl independently of button validation and registration. Verify startup and named bindings before moving code. |
@@ -83,45 +82,7 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Recurring player timers
-
-**First change** · Extend [the map overlay tests](tests/test_sailing_charting_tables.py)
-beside test_map_replacement_stops_markers_and_restores_frame. Open the map
-through the orb, verify the initial marker, move and run the actual player
-timer phases. Check the first two cycles, cycle three, another interval
-without movement, then another move. [WorldMapPlugin](content/interfaces/worldmap.py)
-currently checks every player_tick. The pin's WorldMapScript opens with an
-immediate transmit and schedules POSITION_TIMER every three cycles.
-
-1. Trace Player.softTimer, PlayerTimerProcessor.processSoftTimers and
-   onIfClose against [PlayerMainProcess](engine/process/player_main_process.py)
-   and [player_queue](engine/game/player_queue.py). Establish the first
-   expiry when the map opens during input versus during a tick. Verify
-   movement sampling, delay and the pin's working-area exclusion separately.
-2. Extend [timer tests](tests/test_player_queue.py) for repeated expiry,
-   cancellation and replacement from inside a callback, another due timer
-   and logout. Preserve one-shot expiry, queue order and same-tick restarts.
-   Use the existing timer owner. Do not introduce a second scheduler.
-3. Verify floating and fullscreen maps, close, replacement, reopen and logout.
-   Check both orb layouts and restoration of the previous frame. Closing
-   must stop future sends and reopening must start a fresh interval.
-   Compare other periodic consumers such as prayer drain before deciding
-   whether they share this lifecycle. Keep combat deadlines separate.
-
-## Outstanding shared work
-
-### Compare menu and message sequences
-
-Trace InstanceCreateScript against [instance menus](api/instances/instance_menus.py)
-and the empty staircase room prompts in [construction](content/skills/construction/construction.py).
-Check whether choice-only and message-to-choice sequences can use
-[Dialogue](api/player_output/dialogs.py) without a speaker. Verify instance
-ownership, room identity, payment and replacement before committing a choice.
-Keep one-step prompts, held-item checks and typed input distinct. Native
-pause replies identify a component and row, so two successive identical
-prompts cannot be distinguished by a prompt token.
-
-### Consolidate exact bank debits
+## Active batch · Exact bank debits
 
 **First change** · Extend [bank storage tests](tests/test_bank_storage.py)
 beside test_service_fee_debits_one_container_and_compacts_multiple_stacks.
@@ -144,6 +105,19 @@ the callers' distinct payment rules.
 3. Check add_banked_item on the bow refund path for the same failure
    boundaries, including a full bank, overflow and placeholder reuse.
    Keep price and fee calculation separate.
+
+## Outstanding shared work
+
+### Compare menu and message sequences
+
+Trace InstanceCreateScript against [instance menus](api/instances/instance_menus.py)
+and the empty staircase room prompts in [construction](content/skills/construction/construction.py).
+Check whether choice-only and message-to-choice sequences can use
+[Dialogue](api/player_output/dialogs.py) without a speaker. Verify instance
+ownership, room identity, payment and replacement before committing a choice.
+Keep one-step prompts, held-item checks and typed input distinct. Native
+pause replies identify a component and row, so two successive identical
+prompts cannot be distinguished by a prompt token.
 
 ## Outstanding client and interface checks
 

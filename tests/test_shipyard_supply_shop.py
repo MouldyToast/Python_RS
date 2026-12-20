@@ -11,7 +11,7 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
 from api.cache.inv_type import decode_inv_capacity
 from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import SIDEMODAL, if_close_sub, if_open_main_modal
-from engine.game.player_queue import delay, process_queues
+from engine.game.player_queue import advance_recurring_timers, delay, process_queues, process_timers
 from engine.process.player_logout_process import PlayerLogoutProcess
 from api.sailing.boat_shop import INV_SHIPYARD_SHOP, SHOP_STOCK, load_shipyard_shop
 from content.interfaces import item_picker
@@ -190,13 +190,21 @@ class SupplyShopTests(TestCase):
         if_close_sub(session, SIDEMODAL)
         self.assertNotIn(INV_SHIPYARD_SHOP, session.inv_transmitted)
         self.assertIsNone(session.main_modal_data)
+        self.assertFalse(session._timers)
         click(300, 16, 2, 1, 4819)
         self.assertEqual(inv_count(backpack, 4819), 0)
         self.stock.counts[4819] = 990
         self.server.tick += 1
         send.reset_mock()
-        for player in (session, viewer, viewer):
+
+        def tick(player):
+            advance_recurring_timers(player)
+            process_queues(player)
             bus.publish_unbound("player_tick", session=player)
+            process_timers(player)
+
+        for player in (session, viewer, viewer):
+            tick(player)
         send.assert_called_once_with(viewer, viewer.main_modal_data, force_full=True)
         self.assertEqual(viewer.main_modal_data[0], (4819, 991))
         if_open_main_modal(viewer, 212)
@@ -208,7 +216,10 @@ class SupplyShopTests(TestCase):
         self.assertNotIn(INV_SHIPYARD_SHOP, session.inv_transmitted)
         send.reset_mock()
         self.server.tick += 1
-        bus.publish_unbound("player_tick", session=session)
+        tick(session)
+        tick(viewer)
+        self.assertFalse(session._timers)
+        self.assertFalse(viewer._timers)
         click(300, 16, 2, 1, 4819)
         send.assert_not_called()
         self.assertEqual(old[0], (4819, 99999))
