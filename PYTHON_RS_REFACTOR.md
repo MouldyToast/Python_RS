@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, make encounter completion authoritative for Tombs of Amascut travel.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind challenge entry to the current Tombs of Amascut encounter.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,35 +69,28 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter completion and party travel
+## Active batch · Tombs challenge entry
 
-**Tombs puzzle exits** · Extend [the Het tests](tests/test_food.py). Start Het
-with start_het(), leave the room stage STARTED and the puzzle game state
-absent, then use door 45131. [The continue handler](content/bosses/toa/instance.py)
-checks an optional game-state flag, so missing state can allow travel.
-Verify against ToaRaidScript.puzzleExit and the actual completion callers.
-Use the encounter stage as the authority. Check 45131, 45397, 45337 and
-45500 against cache 2796, including op1 confirmation and op2 quick travel.
-Reject incomplete challenges and stale confirmations after leaving, room
-replacement or a wipe. Prove a completed puzzle advances exactly once.
+Start with the registered crystal 45506 in [FoodTests](tests/test_food.py).
+Use it during Het and verify that accepting cannot start Zebak in another
+room. Compare ToaRaidScript.teleportCrystal, barrier and confirmBeginChallenge
+with [the controller](content/bosses/toa/instance.py) and
+[RaidTravel](content/bosses/toa/toa_travel.py). Bind entry to the current room,
+share challenge start and announcement, and check normal and quick operations
+against cache 2796. Preserve joining an active challenge without restarting it.
+Verify ghost, wipe, logout, stale replies and concurrent party entry. Check
+Wardens separately before changing its lifecycle.
 
-**Osmumten** · Compare ToaRaidScript.osmumten and rewardCrystal with
-_on_osmumten_click, mark_path_cleared and _do_complete_room. The NPC
-handler currently grants path credit and returns to the Nexus without
-checking completion. Verify boss completion, reward-room exit, both
-NPC actions, ghost restrictions and disconnects before changing travel.
-Keep path credit with the verified completion owner.
+Next inspect Nexus path selection and Wardens access against pathDoor,
+wardensDoor and ToaTravel.resolveTarget. Verify leader restrictions, duplicate
+path attempts, completion and membership before changing party movement.
 
-Trace both actions through registration, dialogue, instance membership,
-room replacement and party movement. Compare ToaRaidScript.proceed with
-_travel_instance and _go_to_room. Check who can complete each puzzle
-before enforcing the gate. Identify any missing completion caller and
-keep unsupported rooms explicit. Bind travel to the current encounter
-and verify the clicked NPC belongs to the party's active instance.
-
-Start with the registered Het door action in tests.test_food.FoodTests.
-Group party, instance, dialogue and interaction coverage before choosing
-the final pass under [verification and delivery](AGENTS.md#verification-and-delivery).
+**Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
+producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter
+and ApmekenBaboons with registered content before enabling progress. Only
+Zebak has a path boss completion caller. Wardens and the reward crystal lack
+a verified completion route to the tomb. Keep the individual reward exit
+separate from granting access or loot.
 
 ## Outstanding client and interface checks
 

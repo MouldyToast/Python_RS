@@ -132,42 +132,6 @@ def randomized_outside():
 
 
 # ======================================================================
-# 4. Osmumten teleport NPC
-# ======================================================================
-#
-# Spawned by spawnTeleportNPC() after boss death.  Players use this
-# NPC to leave the boss room and return to the nexus.
-#
-# Source: EncounterType.npcLocation, TOARaidArea.spawnTeleportNPC().
-
-OSMUMTEN_NPC_ID = 11689
-
-OSMUMTEN_LOCATIONS = {
-    "zebak":    (3928, 5408),
-    "kephri":   (3558, 5408),
-    "akkha":    (3673, 5407),
-    "baba":     (3817, 5408),
-    "wardens1": (3808, 5158),
-    # wardens2 has no Osmumten — goes to reward room.
-    # Reward room npcLocation = (3680, 5143) but that's the
-    # chest, not Osmumten.
-}
-
-
-def osmumten_facing(room_key):
-    """Facing direction for the Osmumten NPC.
-
-    EAST if challengeSpawn.x > npcLocation.x, else WEST.
-    Source: TOARaidArea.spawnTeleportNPC().
-    """
-    spawn = CHALLENGE_SPAWNS.get(room_key)
-    npc_loc = OSMUMTEN_LOCATIONS.get(room_key)
-    if spawn is None or npc_loc is None:
-        return 1  # EAST fallback
-    return 1 if spawn[0] > npc_loc[0] else 3   # 1=EAST, 3=WEST
-
-
-# ======================================================================
 # 5. Music tracks + jingles
 # ======================================================================
 #

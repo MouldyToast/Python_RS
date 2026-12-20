@@ -1864,6 +1864,108 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3680, 5280)
         return instance, room, member
 
+    def raid_dialogs(self):
+        self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.server)
+
+    def raid_door(self, loc, op=1, player=None):
+        self.server.bus.publish(f"loc_op{op}", loc, session=player or self.player, info={"id": loc})
+
+    def raid_reply(self, pick):
+        self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, pick))
+
+    def test_incomplete_puzzle_cannot_advance_without_game_state(self):
+        instance, room, _ = self.start_het()
+        raid = instance.toa_raid
+        self.assertNotIn("het", raid.game_state)
+        self.raid_door(45131)
+        self.assertEqual(raid.current_room, "het")
+        raid.game_state["het"] = {"complete": True}
+        for stage in (toa_scaling.EncounterStage.STARTED, toa_scaling.EncounterStage.NOT_STARTED):
+            room.stage = stage
+            self.raid_door(45131, 2)
+            self.assertEqual(raid.current_room, "het")
+
+    def test_puzzle_confirmation_and_party_quick_entry_advance_once(self):
+        self.raid_dialogs()
+        instance, room, member = self.start_het()
+        raid = instance.toa_raid
+        room.stage = toa_scaling.EncounterStage.COMPLETED
+        self.raid_door(45131)
+        self.raid_reply(2)
+        self.assertEqual(raid.current_room, "het")
+        self.raid_door(45131)
+        self.raid_door(45131, 2, member)
+        self.assertEqual(raid.current_room, "akkha")
+        region = instance.region
+        self.raid_reply(1)
+        self.raid_door(45131, 2)
+        self.assertIs(instance.region, region)
+        for player in (member, self.player):
+            self.assertEqual(region.to_source(player.cur_x, player.cur_z), (3680, 5408))
+        self.assertFalse(raid.paths_cleared)
+
+    def test_puzzle_reply_requires_same_attempt_and_member(self):
+        self.raid_dialogs()
+        instance, room, _ = self.start_het()
+        raid = instance.toa_raid
+        room.stage = toa_scaling.EncounterStage.COMPLETED
+        self.raid_door(45131)
+        self.player.cur_x += 1
+        self.raid_reply(1)
+        self.assertEqual(raid.current_room, "het")
+        self.raid_door(45131)
+        raid.record_wipe()
+        self.raid_reply(1)
+        self.assertEqual(raid.current_room, "het")
+        self.raid_door(45131)
+        self.toa._go_to_room(instance, "het")
+        self.raid_reply(1)
+        self.assertEqual(raid.current_room, "het")
+        self.raid_door(45131)
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.raid_reply(1)
+        self.assertEqual(raid.current_room, "het")
+
+    def test_puzzle_doors_require_their_own_encounter(self):
+        self.raid_dialogs()
+        instance = self.enter_toa()
+        raid = instance.toa_raid
+        for key, door, boss in (("het", 45131, "akkha"), ("apmeken", 45500, "baba"),
+                                ("scabaras", 45337, "kephri")):
+            with self.subTest(key=key):
+                self.toa._go_to_room(instance, key)
+                raid.room_states[key].stage = toa_scaling.EncounterStage.COMPLETED
+                self.raid_door(45397, 2)
+                self.raid_door(door)
+                self.assertEqual(raid.current_room, key)
+                self.raid_reply(1)
+                self.assertEqual(raid.current_room, boss)
+
+    def test_crondis_palm_completes_only_during_challenge(self):
+        instance = self.enter_toa()
+        self.server.map_loader = Mock()
+        self.toa._go_to_room(instance, "crondis")
+        raid = instance.toa_raid
+        room = raid.room_states["crondis"]
+        state = raid.game_state["crondis"]
+        self.inv[0] = (27295, 1)
+
+        def water():
+            self.raid_door(45398)
+            palm = self.manager.npcs.find(instance.id, state["palm"])
+            self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
+
+        water()
+        self.assertEqual(state["water"], 0)
+        toa_mechanics.start_room(room, raid, self.server.tick, "Test of Resourcefulness")
+        for _ in range(2):
+            water()
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
+        self.assertFalse(raid.paths_cleared)
+        self.raid_door(45397, 2)
+        self.assertEqual(raid.current_room, "zebak")
+
     def advance_death(self, ticks):
         combat = self.server.combat_system
         combat.server = self.server
@@ -1907,6 +2009,72 @@ class FoodTests(unittest.TestCase):
         self.advance_death(6)
         self.assertTrue(instance.toa_raid.get_player("tester").is_ghost)
         self.assertEqual(instance.toa_raid.total_deaths, 1)
+
+    def osmumten(self, instance):
+        return next(npc for npc in self.manager.npcs.members(instance.id) if npc.type_id == 11689)
+
+    def click_osmumten(self, npc, op=1, player=None):
+        self.server.bus.publish(f"npc_op{op}", 11689, session=player or self.player, npc=npc, info={})
+
+    def test_osmumten_cannot_grant_path_credit(self):
+        instance, _, _ = self.start_het()
+        npc = self.manager.npcs.spawn(instance, 11689, 3680, 5280)
+        self.click_osmumten(npc)
+        self.assertFalse(instance.toa_raid.paths_cleared)
+        self.assertEqual(instance.toa_raid.current_room, "het")
+
+    def test_zebak_death_credits_once_and_proceed_returns_party(self):
+        instance, hazards, member = self.start_zebak()
+        raid = instance.toa_raid
+        boss = self.manager.npcs.find(instance.id, hazards["zebak"])
+        for _ in range(2):
+            self.server.bus.publish_unbound("npc_death", npc=boss)
+        self.assertEqual(raid.paths_cleared, {toa_scaling.ROOM_TO_PATH["zebak"]})
+        self.assertEqual(len(raid.challenge_results), 1)
+        npc = self.osmumten(instance)
+        self.assertEqual(npc.last_direction, 4)
+        raid.get_player("tester").is_ghost = True
+        self.click_osmumten(npc, 3)
+        self.assertEqual(raid.current_room, "zebak")
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.click_osmumten(npc)
+        self.assertEqual(raid.current_room, "zebak")
+        self.click_osmumten(npc, 3, member)
+        self.assertEqual(raid.current_room, "nexus")
+        self.assertEqual(instance.region.to_source(member.cur_x, member.cur_z), (3552, 5152))
+        self.assertIsNone(self.manager.npcs.instance_id(npc))
+
+    def test_osmumten_requires_live_owner_and_completed_path_boss(self):
+        instance, _, _ = self.start_zebak()
+        raid = instance.toa_raid
+        npc = self.manager.npcs.spawn(instance, 11689, 3928, 5408)
+        self.click_osmumten(npc)
+        self.assertEqual(raid.current_room, "zebak")
+        raid.room_states["zebak"].stage = toa_scaling.EncounterStage.COMPLETED
+        other = self.new_player("other", 3)
+        self.server._players[3] = other
+        self.toa.on_enter_object(other)
+        foreign = self.manager.session_for_player(other)
+        self.click_osmumten(self.manager.npcs.spawn(foreign, 11689, 3552, 5152))
+        self.assertEqual(raid.current_room, "zebak")
+        self.manager.npcs.remove(instance, npc)
+        self.click_osmumten(npc)
+        self.assertEqual(raid.current_room, "zebak")
+        self.click_osmumten(self.manager.npcs.spawn(instance, 11689, 3928, 5408))
+        self.assertEqual(raid.current_room, "nexus")
+        self.assertFalse(raid.paths_cleared)
+
+    def test_reward_osmumten_only_exits_the_speaker(self):
+        instance, _, member = self.start_het()
+        self.toa._go_to_room(instance, "tomb")
+        npc = self.osmumten(instance)
+        self.click_osmumten(npc)
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertIs(self.manager.session_for_player(member), instance)
+        self.assertEqual(instance.toa_raid.current_room, "tomb")
+        self.assertFalse(instance.toa_raid.paths_cleared)
+        self.click_osmumten(npc, 3, member)
+        self.assertIsNone(self.manager.session_for_player(member))
 
     def test_only_the_current_zebak_can_clear_the_path(self):
         instance, hazards, _ = self.start_zebak()

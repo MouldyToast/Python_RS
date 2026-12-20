@@ -4,7 +4,7 @@ from content.bosses.toa.toa_scaling import (
     EncounterStage,
     # Encounter metadata
     CHALLENGE_SPAWNS, CHALLENGE_BOUNDS,
-    OUTSIDE_LOCATION, OSMUMTEN_LOCATIONS, OSMUMTEN_NPC_ID,
+    OUTSIDE_LOCATION,
     TELEPORT_GFX, TELEPORT_SOUND,
     FINAL_ENCOUNTER, PUZZLE_ROOMS, BOSS_ROOMS,
     VIEW_DISTANCE_ARENA, VIEW_DISTANCE_NORMAL,
@@ -18,7 +18,7 @@ from content.bosses.toa.toa_scaling import (
     death_point_penalty, compute_completion, format_time,
     get_raid_mode, minutes_to_ticks,
     randomized_entry, randomized_outside,
-    osmumten_facing, inside_challenge_area,
+    inside_challenge_area,
 )
 
 
@@ -219,16 +219,12 @@ def start_room(room, raid, current_tick, challenge_name):
 
 
 def complete_room(room, raid, current_tick):
-    """STARTED → COMPLETED.  Record result.
-
-    Returns a CompleteInfo with everything the controller needs
-    for messages, music, rewards, etc.
-
-    Source: TOARaidArea.completeRoom() lines 298-353.
-    """
+    if room.stage != EncounterStage.STARTED or raid.room_states.get(raid.current_room) is not room:
+        return None
     room.stage = EncounterStage.COMPLETED
+    if room.room_key in PATH_TO_BOSS.values():
+        raid.paths_cleared.add(ROOM_TO_PATH[room.room_key])
 
-    # Record timing
     duration = current_tick - room.challenge_start_tick
     result = ChallengeResult(duration, room.room_key)
     raid.challenge_results.append(result)
@@ -380,18 +376,6 @@ def consumable_refusal(player, *, raid_only, food, restores_hp):
     return None
 
 
-def mark_path_cleared(raid, room_key):
-    """Mark a path as cleared when its boss dies.
-
-    Returns the path index, or None if the room isn't a boss room.
-    """
-    path_index = ROOM_TO_PATH.get(room_key)
-    if path_index is None:
-        return None
-    raid.paths_cleared.add(path_index)
-    return path_index
-
-
 def process_leave(raid, username, *, challenge_logout=False):
     raid.original_players.remove(username)
     raid.player_states.pop(username, None)
@@ -480,16 +464,3 @@ def push_damage(damage_factor):
 # provides the CS2 script ID the controller uses.
 
 ANIM_PRELOAD_CS2 = refs.client_scripts.preload_keyframeset
-
-
-def osmumten_spawn_data(room_key):
-    """Get Osmumten NPC spawn data for post-boss-kill.
-
-    Returns (npc_id, x, z, facing) or None if no Osmumten for
-    this room.
-    """
-    loc = OSMUMTEN_LOCATIONS.get(room_key)
-    if loc is None:
-        return None
-    facing = osmumten_facing(room_key)
-    return (OSMUMTEN_NPC_ID, loc[0], loc[1], facing)
