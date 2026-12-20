@@ -1,7 +1,12 @@
 import random
+from functools import partial
 
+from api.obj_plugin.obj_take import take_ground_obj
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
+from api.script.script_dsl import on_op_held, on_op_obj
+from content.bosses.toa.toa_scaling import EncounterStage
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 
@@ -9,6 +14,32 @@ from engine.game.item import item_meta, item_stack
 CONTAINER = 27295
 CAPACITY = 100
 SPILL_SOUND = 2401
+PICKUP = 827
+SUPPLIES = ((3938, 5287), (3934, 5273))
+
+
+def register(bus, server, instance_for):
+    on_op_obj(bus, 3, CONTAINER, partial(take, server, instance_for))
+    on_op_held(bus, 1, CONTAINER, check)
+    on_op_held(bus, 2, CONTAINER, empty)
+
+
+def take(server, instance_for, session, info, **_):
+    instance = instance_for(session)
+    if instance is None or instance.toa_raid.current_room != "crondis":
+        return
+    raid = instance.toa_raid
+    if raid.room_states["crondis"].stage == EncounterStage.COMPLETED:
+        mes(session, "You don't need a container right now.")
+        return
+    obj = info.get("ground_obj")
+    if not any(source is obj for source in raid.game_state["crondis"]["containers"]):
+        return
+    if held_slot(session) is not None:
+        mes(session, "You already have a container.")
+        return
+    if take_ground_obj(server, session, obj, repeatable=True):
+        session.player_info_state.set_sequence(PICKUP)
 
 
 def held_slot(player):
@@ -43,8 +74,19 @@ def check(session, slot, **_):
 
 
 def empty(session, slot, **_):
-    if set_water(session, slot, 0):
-        mes(session, "You empty the water container.")
+    inv = _get_inv(session)
+    if not inv.matches(slot, CONTAINER):
+        return
+    if water(session, slot) <= 0:
+        mes(session, "It's already empty.")
+        return
+
+    def confirm(current, answer):
+        if answer == 1 and set_water(session, current, 0):
+            mes(session, "You empty your water container.")
+
+    held_choice_dialog(session, inv[slot], "Empty water container",
+                       ("Yes, empty water container.", "No."), confirm)
 
 
 def spill(player):

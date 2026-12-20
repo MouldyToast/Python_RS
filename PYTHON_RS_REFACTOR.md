@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, support repeatable room supplies and confirmed container emptying.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, share NPC crawl timing between routed movement and combat.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,24 +69,22 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Room supplies and container confirmation
+## Active batch · NPC movement speed
 
-Start at tests/test_food.py with the two ground objects spawned by
-ToaInstanceScript._spawn_crondis_containers. Compare CrondisPuzzleScript
-takeContainer and emptyContainer against obj_take.take_ground_obj and
-crondis_container.empty. Keep visibility, space, metadata and inventory
-updates shared. Only a live room source can supply multiple players.
-Check duplicates, full inventory, stale objects, ordinary pickup, wine
-and Telegrab. Confirm emptying through the registered held option and
-reply packet. Do not empty a replacement item.
+Start with tests/test_food.py active_crocodile. Compare the spawnWave
+MoveSpeed.Crawl assignment and NpcMovementProcessor.processMoveSpeed
+with NpcApproach.crawl_to, NpcWorld.step_npc and combat_nvp chase
+and step-away. Reproduce two consecutive steps towards a player and
+test switching between player and palm on consecutive ticks. Move the
+cadence check to the shared movement owner, counting only successful
+steps. Preserve ordinary movement, freeze, collision and life resets.
 
-Then compare CrondisCrocodiles.spawnWave and NpcMovementProcessor:
-NpcApproach.crawl_to limits palm routes but combat chase and step-away
-bypass the previous-step check. Test switching targets between steps.
-Compare waterfall depletion and item-on-target registration separately.
-Trace on_op_npc_u_specific through the dispatcher before using it for palms.
-Keep Wardens charging, obelisk attacks, phase progression, HP scaling
-and reward access separate from 11690 startup.
+Then check CrondisPuzzleScript.fill and drainWaterfall with LocWorld
+temporary swaps. Only 45398 has water. Verify depletion, party-scaled
+refill, wipe, region release and energy. Trace on_op_npc_u_specific
+through the dispatcher before using it for palms. Keep Wardens charging,
+obelisk attacks, phase progression, HP scaling and reward access separate
+from 11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

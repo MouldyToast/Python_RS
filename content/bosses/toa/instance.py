@@ -76,10 +76,6 @@ LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
 
 
 CRONDIS_WATERFALLS = (45398, 45399)
-ANIM_WATER_PALM = 827
-CRONDIS_CONTAINER_SPAWNS = [
-    (3938, 5287), (3934, 5273),
-]
 
 # ======================================================================
 # Zebak constants (ZebakDetector.java + toa_npc_definitions.txt)
@@ -479,8 +475,7 @@ class ToaInstanceScript(InstanceScript):
 
         for loc_id in CRONDIS_WATERFALLS:
             bus.subscribe_if_absent("loc_op1", loc_id, self._on_fill_container)
-        bus.subscribe_if_absent("held_op1", crondis_container.CONTAINER, crondis_container.check)
-        bus.subscribe_if_absent("held_op2", crondis_container.CONTAINER, crondis_container.empty)
+        crondis_container.register(bus, server, self.travel.instance_for)
 
         bus.subscribe_unbound("instance_started", self._on_started)
         bus.subscribe_unbound("instance_ended", self._on_ended)
@@ -751,7 +746,7 @@ class ToaInstanceScript(InstanceScript):
         if region is None:
             return
         players = self.manager._players_in(session)
-        for sx, sz in CRONDIS_CONTAINER_SPAWNS:
+        for sx, sz in crondis_container.SUPPLIES:
             ix, iz = region.to_instance(sx, sz)
             obj = self.server.ground_objs.spawn_and_send(
                 players, crondis_container.CONTAINER, 1, ix, iz,
@@ -774,7 +769,7 @@ class ToaInstanceScript(InstanceScript):
             self.manager._mes(session, "Your container is full.")
             return
         crondis_container.set_water(session, slot, crondis_container.CAPACITY)
-        session.player_info_state.set_sequence(ANIM_WATER_PALM)
+        session.player_info_state.set_sequence(crondis_container.PICKUP)
         self.manager._mes(session, "You fill the water container.")
 
     def _on_water_palm(self, session, npc, info, **_):
@@ -799,7 +794,7 @@ class ToaInstanceScript(InstanceScript):
         if not palm.absorb(npc, fill):
             return
         crondis_container.set_water(session, slot, 0)
-        session.player_info_state.set_sequence(ANIM_WATER_PALM)
+        session.player_info_state.set_sequence(crondis_container.PICKUP)
         if palm.water == palm.goal:
             self._complete_crondis(inst_session, rs)
         else:

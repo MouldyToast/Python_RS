@@ -2165,6 +2165,7 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(croc.targeting)
 
     def test_crondis_water_follows_the_item_and_held_slot(self):
+        self.raid_dialogs()
         instance, state = self.enter_crondis()
         self.pass_crondis_barrier(instance)
         for _ in range(2):
@@ -2193,6 +2194,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(palm.water, 100)
         self.raid_door(45398)
         self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 3, 2, 27295))
+        self.raid_reply(1)
         pour()
         self.assertEqual(palm.water, 100)
         self.raid_door(45398)
@@ -2328,6 +2330,7 @@ class FoodTests(unittest.TestCase):
 
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
     def test_crondis_crocodile_crawls_to_water_and_bites_only_at_an_edge(self):
+        self.raid_dialogs()
         from content.bosses.toa import crondis_crocodiles as crocs
 
         instance = self.enter_toa(cached=True)
@@ -2341,6 +2344,8 @@ class FoodTests(unittest.TestCase):
         state = instance.toa_raid.game_state["crondis"]
         self.enterContext(patch.object(state["spears"], "tick"))
         self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(self.player, self.manager._regions_backend._map_loader)
         self.advance_death(50)
         palm = state["palm"].npc
         croc, = self.manager.npcs.members(instance.id, lives=state["crocs"].actors)
@@ -2389,6 +2394,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(state["palm"].water, 90)
         self.assertIsNone(croc.route_destination)
         self.server.bus.publish("held_op2", 27295, session=self.player, slot=0)
+        self.raid_reply(1)
         state["palm"].drain(88)
         self.advance_death(1)
         self.assertEqual(state["palm"].water, 0)
@@ -2455,6 +2461,75 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(palm.water, 0)
         self.advance_death(1)
         self.assertEqual(palm.npc.hitsplats, [(11, 5, 0), (15, 2, 0), (15, 2, 0), (15, 1, 0)])
+
+    def test_crondis_repeatable_pickup_checks_room_source_and_inventory(self):
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member)
+        self.server.map_loader = Mock()
+        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.raid_door(46161, 2)
+        self.advance_death(2)
+        state = instance.toa_raid.game_state["crondis"]
+        source, other = state["containers"]
+        ground = self.server.ground_objs
+
+        def take(player, obj):
+            self.assertTrue(self.server.bus.publish(
+                "obj_op3", 27295, session=player, info={"ground_obj": obj}))
+
+        self.inv[:] = [(385, 1)] * len(self.inv)
+        take(self.player, source)
+        self.assertNotIn((27295, 1), self.inv)
+        self.inv[0] = self.inv[1] = None
+        self.player.cur_x = self.player.prev_x = source.x - 1
+        self.player.cur_z = self.player.prev_z = source.z
+        dispatcher = InteractionDispatcher(self.defs, self.server.npc_world, ground_objs=ground)
+        dispatcher.bus = self.server.bus
+        packet, payload = client_encoders.opobj(3, 27295, source.x, source.z)
+        self.assertTrue(dispatcher.handle(self.player, packet[0], payload))
+        with patch.object(ground, "send_obj_del") as deleted:
+            process_interaction(self.player, self.manager._regions_backend._map_loader,
+                                self.server.bus, self.server.tick)
+            deleted.assert_not_called()
+        self.assertEqual(self.inv[0], (27295, 1))
+        take(self.player, other)
+        self.assertIsNone(self.inv[1])
+        take(member, source)
+        self.assertIn((27295, 1), member.invs[INV_INVENTORY])
+        self.assertTrue(ground.is_visible(source, self.player.cur_level, self.player.username))
+        self.inv[0] = None
+        self.assertTrue(ground.delete(source))
+        take(self.player, source)
+        self.assertIsNone(self.inv[0])
+        replacement = ground.add(27295, 1, *source.coord_key)
+        take(self.player, replacement)
+        self.assertIsNone(self.inv[0])
+        self.toa._go_to_room(instance, "nexus")
+        take(self.player, other)
+        self.assertNotIn((27295, 1), self.inv)
+
+    def test_crondis_empty_confirmation_tracks_the_original_item(self):
+        from content.bosses.toa import crondis_container as container
+
+        self.raid_dialogs()
+        self.enter_crondis()
+        self.inv[0] = (27295, 1)
+
+        def empty():
+            self.server.bus.publish("held_op2", 27295, session=self.player, slot=0)
+
+        self.raid_door(45398)
+        empty()
+        self.raid_reply(2)
+        self.assertEqual(container.water(self.player, 0), 100)
+        empty()
+        container.set_water(self.player, 0, 45)
+        self.raid_reply(1)
+        self.assertEqual(container.water(self.player, 0), 45)
+        empty()
+        self.inv[1], self.inv[0] = self.inv[0], None
+        self.raid_reply(1)
+        self.assertEqual(container.water(self.player, 1), 0)
 
     def test_crondis_floor_containers_release_on_room_swap_or_teardown(self):
         instance, state = self.enter_crondis()

@@ -22,18 +22,20 @@ def prepare_take(server, session, obj):
     return planned
 
 
-def take_ground_obj(server, session, obj, *, play_sound=True):
+def take_ground_obj(server, session, obj, *, play_sound=True, repeatable=False):
+    """Transfer the visible stack, leaving a repeatable supply in the world."""
     planned = prepare_take(server, session, obj)
     if planned is None:
         return False
     registry = server.ground_objs
-    if not registry.delete(obj):
+    if not repeatable and not registry.delete(obj):
         _msg(session, MSG_TAKEN)
         return False
 
     inv = _get_inv(session)
     inv.apply(planned)
-    registry.send_obj_del(session, obj.obj_id, obj.count, *obj.coord_key)
+    if not repeatable:
+        registry.send_obj_del(session, obj.obj_id, obj.count, *obj.coord_key)
     inv_send(session, inv)
     if play_sound:
         _synth_sound(session, SYNTH_PICK2)
