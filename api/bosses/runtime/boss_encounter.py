@@ -1,48 +1,14 @@
-# api/bosses/runtime/boss_encounter.py — port of OpenRune
-# api/bosses/runtime/BossEncounter.kt (verified against 2026-07-14
-# shallow clone)
-"""BossEncounter — per-NPC live combat state: current phase, ability
-cooldowns, rotation cursor, forced-ability counters, fired triggers.
-
-Adaptations from the Kotlin:
-- npc.hitpoints/baseHitpointsLvl -> npc.hp / max(1, npc.max_hp)
-  (_ensure_npc_hp populates both at engage).
-- transitionTo's engine calls (setIdleAnim / movementLocked /
-  clearFacingLock) have no rsprox equivalents yet — our NPCs only move
-  through the legacy chase/escape steps and carry no idle-anim override.
-  Stubbed with comments; they gain bodies with the sitting-6 boss work.
-- isWithinDistance(target, 1) -> chebyshev distance from the nearest
-  footprint tile <= 1 (the same bounds distance the legacy swing uses).
-- Kotlin Random -> the module-level `random` (seedable in tests).
-- select_weighted_random returns a single available entry WITHOUT
-  consuming randomness (OpenRune rolls Random.nextInt(totalWeight) even
-  for one entry). This keeps the RNG stream of a single-ability template
-  spec identical to the legacy swing path — the sitting-4 parity gate
-  compares the two under one seed.
-- Conditions the Kotlin evaluates to false pending engine support
-  (EveryNTicks, OnPhaseTick, IncomingHitDamageAtLeast, PlayerEnterRange,
-  TargetPraying) do the same here, ported verbatim.
-"""
-
 __all__ = ["BossEncounter"]
 
 import random
 
+from api.combat.combat_position import edge_distance
 from api.bosses.spec.condition import (
     Always, And, Condition, EveryNTicks, HpBelow, HpExact,
     IncomingHitDamageAtLeast, InPhase, Not, OnDeath, OnPhaseTick, OnSpawn,
     Or, PlayerEnterRange, TargetPraying, WithinMeleeRange,
 )
 from api.bosses.spec.selector import Conditional, Rotation, WeightedRandom
-
-
-def _bounds_distance(npc, px, pz):
-    """Chebyshev distance from the player tile to the nearest tile of the
-    NPC's size x size footprint — the legacy swing's dist computation."""
-    size = npc.size
-    nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-    return max(abs(px - nx), abs(pz - nz))
 
 
 class BossEncounter:
@@ -173,8 +139,7 @@ class BossEncounter:
             return False
         if condition is WithinMeleeRange or isinstance(
                 condition, type(WithinMeleeRange)):
-            return (session is not None and _bounds_distance(
-                npc, session.cur_x, session.cur_z) <= 1)
+            return session is not None and edge_distance(session, npc) <= 1
         if isinstance(condition, HpBelow):
             fraction = npc.hp / max(1, npc.max_hp)
             return fraction < condition.fraction

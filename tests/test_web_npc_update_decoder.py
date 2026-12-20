@@ -321,7 +321,7 @@ for (let i = 0; i < 2; i++) {
     def test_combat_lock_late_observer_and_release_follow_native_packets(self):
         from api.combat.combat_commons.types import CombatState
         from api.combat.combat import CombatSystem
-        from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
+        from api.combat.npc_targeting import clear_npc_player_combat
 
         world = NpcWorld()
         world.spawn(2790, 3200, 3200, 0)

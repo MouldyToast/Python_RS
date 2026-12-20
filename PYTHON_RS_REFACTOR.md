@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, gate Crondis crocodile player targeting and retaliation.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, resolve encounter hits and Crondis bite effects on impact.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,28 +69,22 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter NPC targeting and retaliation
+## Active batch · Encounter impacts and Crondis player bites
 
-Start at tests/test_npc_combat_ownership.py and the registered Crondis
-barrier in tests/test_food.py. Compare CrondisPuzzleScript.onRoomNpcHit,
-crocodileRetaliate, CrondisCrocodiles.chooseTarget/mayBite and
-CrondisCrocodileCombat.roomCombatGate with CombatSystem.engage_npc,
-process_retaliates, npc_combat_tick and InstanceManager.record_damage.
-Give the live encounter a way to validate automatic retaliation and
-continued attacks without resetting action_delay on repeated targeting.
-Verify NPC life and player identity, wake, nearby filled container,
-palm priority, empty-container refusal, actual attacker, replacement,
-ghost, logout, wipe, and ordinary non-raid combat. Preserve the existing
-11705 combat definition in content/npcs/crocodile_lvl71.py.
+Start with the registered crocodile melee template in tests/test_food.py
+and the live actor from active_crocodile. Compare CrondisCrocodileCombat,
+CrondisCrocodiles.biteDamage, CrondisPuzzleEncounter.biteWater and
+EffectInterpreter.applyHit with the boss interpreter and player hit queue.
+Keep the ordinary 11705 template. Roll accuracy and protected damage at
+swing, then apply the delayed hit once with current prayer and water.
+Verify misses, player and NPC life, prayer switches, water boundaries,
+shared palm cooldown and accepted hazard hits in a rolling 50-cycle window.
+Check spear cooldown and history expiry independently.
 
-Next compare delayed bite accuracy, prayer, on-hit water loss and
-CrondisHazards.hit with onHazardHit. Record accepted hits for the
-50-cycle window when the player bite has an impact consumer. Verify
-spear cooldown and history expiry independently. Check repeatable
-ground container pickup, empty confirmation, waterfall depletion and
-item-on-target registration separately. Keep Wardens charging, obelisk
-attacks, phase progression, HP scaling and reward access separate from
-11690 startup.
+Check repeatable ground container pickup, empty confirmation, waterfall
+depletion and item-on-target registration separately. Keep Wardens charging,
+obelisk attacks, phase progression, HP scaling and reward access separate
+from 11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

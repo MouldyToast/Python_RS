@@ -374,7 +374,7 @@ def cmd_bot(session, server, args):
 
 @command("botclear", help="Remove all bots.")
 def cmd_botclear(session, server, args):
-    from api.combat.combat_scripts.combat_nvp import disengage_on_logout
+    from api.combat.npc_targeting import disengage_on_logout
 
     for b in _BOTS:
         disengage_on_logout(server.npc_world, b)

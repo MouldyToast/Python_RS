@@ -6,9 +6,7 @@ from config import DATA_DIR, RUNELITE_HOME
 from api.config.refs import components, varbits
 
 from api.combat.combat_weapon.special_attack_energy import add_special_energy
-from api.combat.combat_commons import (
-    COMBAT_ACTIVECOMBAT_DELAY, CombatState, NPC_AGGRESSION_RANGE,
-)
+from api.combat.combat_commons import CombatState
 from engine.game.inv import INV_WORN, get_inv
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.combat.combat_weapon.combat_equipment import (
@@ -19,8 +17,10 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import NpcCombatDefs, SeqDurations
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.combat.combat_scripts.combat_nvp import (
-    _npc_engage, npc_combat_tick, process_player_retaliate,
-    outside_leash, process_retaliates,
+    npc_combat_tick, process_player_retaliate,
+)
+from api.combat.npc_targeting import (
+    engage, process_aggression, process_retaliates,
 )
 from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
@@ -46,36 +46,6 @@ def _spec_energy_regen(session):
         return
     session.spec_regen_clock = SPEC_REGEN_INTERVAL
     add_special_energy(session, _SPEC_REGEN_AMOUNT)
-
-
-def process_aggression(server, npc_combat, session, st, tick):
-    from api.areas.multiway import in_multiway
-
-    if st.dying_ticks >= 0 or not npc_combat.file_cards:
-        return
-    multi = in_multiway(session)
-    if not multi and (st.target_index is not None or st.engaged_npcs
-                      or st.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick):
-        return
-
-    player_level = session.player_info_state.combat_level or combat_level(session.stats)
-    world = server.npc_world
-    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, NPC_AGGRESSION_RANGE):
-        if npc.dead or npc.target_index is not None or npc.escaping:
-            continue
-        card = npc_combat.file_cards.get(npc.type_id)
-        if not card or card.get("aggressive") is not True:
-            continue
-        if not npc.defn or npc.defn.vislevel <= 0 or player_level > npc.defn.vislevel * 2:
-            continue
-        if not multi and npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
-            continue
-        defs = npc_combat.get(npc.type_id)
-        if outside_leash(npc, session, defs):
-            continue
-        _npc_engage(npc_combat, session, st, npc, defs, tick)
-        if not multi:
-            return
 
 
 class CombatSystem:
@@ -137,11 +107,16 @@ class CombatSystem:
             return False
         if npc is None or npc.dead or world.get(npc.index) is not npc:
             return False
+        if npc.targeting is not None and not npc.targeting.allows(npc, player):
+            return False
+        if npc.target_index == player.player_index and npc.target_combat is state.identity:
+            state.engage(npc)
+            return True
         defs = self.npc_combat.get(npc.type_id)
         if defs is None:
             logger.warning("No combat definitions for NPC %s", npc.type_id)
             return False
-        _npc_engage(self.npc_combat, player, state, npc, defs, world.tick)
+        engage(self.npc_combat, player, state, npc, defs, world.tick, explicit=True)
         return True
 
     def _resolve_slot_comps(self, enum_id, iface, fallback):

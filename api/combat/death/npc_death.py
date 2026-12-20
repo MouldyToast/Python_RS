@@ -8,7 +8,7 @@ from weakref import ref
 
 from api.combat.combat_commons import ANIM_PRIO_DEATH
 from api.player.actions import cancel_npc_target
-from api.combat.combat_scripts.combat_nvp import _npc_disengage
+from api.combat.npc_targeting import disengage
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from api.player_output.output import _play_npc_anim, _synth_sound
 
@@ -28,7 +28,7 @@ def start_death(seq_durations, session, st, npc, defs):
     if session is not None:
         _synth_sound(session, defs.death_sound)
         cancel_npc_target(session, npc)
-    _npc_disengage(st, npc, face_reset=False)
+    disengage(st, npc, face_reset=False)
 
 
 def process_deaths(server, npc_combat, sessions, finished_deaths):

@@ -686,7 +686,8 @@ class ToaInstanceScript(InstanceScript):
         rs = raid.game_state["crondis"] = {
             "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world),
             "hazards": CrondisHazards(raid.raid_level),
-            "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world),
+            "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world,
+                                          self.server.combat_system.engage_npc),
             "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)

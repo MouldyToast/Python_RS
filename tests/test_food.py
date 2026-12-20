@@ -1977,6 +1977,84 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = x + 1, z
         self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
 
+    def active_crocodile(self):
+        from api.npc.combat_npc_defs import NpcCombatDef
+
+        self.enterContext(patch("content.bosses.toa.crondis_crocodiles.randint", return_value=46))
+        combat = self.server.combat_system
+        combat.server = self.server
+        combat.npc_combat = {11705: NpcCombatDef(11705, hitpoints=30, attackrate=7)}
+        combat.engage_npc = CombatSystem.engage_npc.__get__(combat)
+        instance, state = self.enter_crondis()
+        self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(self.player, self.manager._regions_backend._map_loader)
+        self.advance_death(46)
+        croc, = self.manager.npcs.members(instance.id, lives=state["crocs"].actors)
+        self.player.cur_x, self.player.cur_z = croc.cur_x + 1, croc.cur_z
+        return instance, state, croc
+
+    def test_crondis_targets_live_water_carrier_then_palm_and_rejects_ghost(self):
+        instance, state, croc = self.active_crocodile()
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        state["palm"].absorb(state["palm"].npc, 30)
+        self.advance_death(3)
+        self.assertIsNone(croc.target_index)
+        self.advance_death(1)
+        self.assertIs(croc.target_combat, self.player.combat.identity)
+        self.assertIsNone(croc.route_destination)
+        self.player.cur_z += 4
+        self.advance_death(1)
+        self.assertIsNone(croc.target_index)
+        self.assertIsNotNone(croc.route_destination)
+        self.player.cur_z -= 1
+        self.advance_death(1)
+        self.assertEqual(croc.target_index, self.player.player_index)
+        instance.toa_raid.get_player("tester").is_ghost = True
+        self.advance_death(1)
+        self.assertIsNone(croc.target_index)
+        self.assertIsNotNone(croc.route_destination)
+
+    def test_crondis_retaliates_only_after_player_hit_without_container(self):
+        from api.combat import npc_targeting
+        from api.combat.combat_commons.types import PendingHit
+        from api.combat.combat_scripts.combat_nvp import npc_combat_tick
+        from api.combat.hit.npc_hit_processor import apply_pending_hits
+
+        instance, state, croc = self.active_crocodile()
+        player = self.player
+        combat = player.combat
+        defs = self.server.combat_system.npc_combat
+        self.advance_death(4)
+
+        def retaliate(tick, hit):
+            combat.queue_npc_retaliation(croc, player.player_index, tick - 1)
+            npc_targeting.process_retaliates(self.server, defs, player, combat, tick)
+            if hit:
+                combat.pending_hits.append(PendingHit(croc, 1, 1))
+                apply_pending_hits(self.server, defs, {}, player, combat, tick)
+            npc_combat_tick(self.server, None, defs, player, combat, tick)
+
+        retaliate(160, False)
+        self.assertIsNone(croc.target_index)
+        self.inv[0] = (27295, 1)
+        retaliate(170, True)
+        self.assertEqual(croc.hp, 29)
+        self.assertIsNone(croc.target_index)
+        self.inv[0] = None
+        retaliate(180, True)
+        self.assertIs(croc.target_combat, combat.identity)
+        self.assertEqual(croc.action_delay, 183)
+        state["palm"].absorb(state["palm"].npc, 30)
+        npc_combat_tick(self.server, None, defs, player, combat, 183)
+        self.assertIsNone(croc.target_index)
+        self.assertFalse(combat.incoming_hits)
+        npc_targeting.disengage_on_logout(self.server.npc_world, player)
+        self.assertFalse(croc.targeting.attackers)
+        self.toa._go_to_room(instance, "nexus")
+        self.assertIsNone(croc.targeting)
+
     def test_crondis_water_follows_the_item_and_held_slot(self):
         instance, state = self.enter_crondis()
         self.pass_crondis_barrier(instance)
@@ -2193,11 +2271,12 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(state["palm"].water, 90)
         self.assertIsNotNone(croc.route_destination)
         croc.cur_z += 1
-        croc.target_index = 1
+        self.player.cur_x, self.player.cur_z = croc.cur_x - 1, croc.cur_z
+        self.raid_door(45398)
         self.advance_death(1)
         self.assertEqual(state["palm"].water, 90)
         self.assertIsNone(croc.route_destination)
-        croc.target_index = None
+        self.server.bus.publish("held_op2", 27295, session=self.player, slot=0)
         state["palm"].drain(88)
         self.advance_death(1)
         self.assertEqual(state["palm"].water, 0)
@@ -2246,7 +2325,9 @@ class FoodTests(unittest.TestCase):
 
         self.enterContext(patch.object(crocs, "randint", side_effect=lambda low, high: low))
         instance, state = self.enter_crondis()
-        instance.toa_raid.original_players.extend(("two", "three"))
+        for name in ("two", "three"):
+            instance.toa_raid.original_players.append(name)
+            instance.toa_raid.get_player(name)
         self.pass_crondis_barrier(instance)
         self.advance_death(46)
         palm = state["palm"]

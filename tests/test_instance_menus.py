@@ -176,6 +176,46 @@ class InstanceMenus(TestCase):
         reset, = npcs.members(instance.id)
         self.assertEqual(reset.type_id, SLEEPING_VORKATH)
 
+    def test_vorkath_spawn_chases_without_automatic_combat(self):
+        from api.combat.npc_targeting import process_aggression, process_retaliates
+        from content.bosses.vorkath import mechanics
+
+        player = self.player
+        self.server._players[1] = player
+        self.server.combat_system = Mock()
+        self.climb_ice()
+        process_queues(player)
+        instance = self.manager.session_for_player(player)
+        boss, = self.manager.npcs.members(instance.id)
+        player.hp = 50
+        player.player_info_state.combat_level = 3
+        effect = SimpleNamespace(session=player, npc=boss, tick=100, encounter=Mock())
+        special = mechanics.VorkathSpecial(effect, self.manager, instance)
+        defs = self.server.combat_system.npc_combat
+        defs.get.return_value.hitpoints = 30
+        defs.file_cards = {8062: {"aggressive": True}}
+        tile = (player.cur_x + 7, player.cur_z)
+        with patch.object(special, "candidate_tiles", return_value=[tile]), patch.object(
+                mechanics, "send_npc_projectile", return_value=30), patch.object(
+                mechanics, "_ground_projectile", return_value=1):
+            special.ice_and_spawn()
+            for tick in range(101, 104):
+                self.server.tick = tick
+                self.manager.tick_reclaim(tick)
+        add, = [n for n in self.manager.npcs.members(instance.id) if n is not boss]
+        add.defn = SimpleNamespace(vislevel=70, size=1)
+        self.assertEqual(add.face_index, player.player_index)
+        process_aggression(self.server, defs, player, player.combat, 104)
+        player.combat.queue_npc_retaliation(add, player.player_index, 104)
+        process_retaliates(self.server, defs, player, player.combat, 105)
+        self.assertIsNone(add.target_index)
+        self.assertEqual(add.action_delay, 0)
+        add.cur_x = player.cur_x + 1
+        self.manager.tick_reclaim(106)
+        self.assertEqual(player.combat.incoming_hits[-1].damage, 47)
+        self.assertIsNone(self.manager.npcs.instance_id(add))
+        self.assertFalse(effect.encounter.invulnerable)
+
     def test_partial_lair_spawn_refunds_and_releases_region(self):
         world = self.server.npc_world
         self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", 1))

@@ -8,7 +8,7 @@ from api.combat.combat_commons import (
     ANIM_PRIO_DEATH, PLAYER_DEATH_ANIM_DELAY, PLAYER_DEATH_FINISH_DELAY,
     SEQ_HUMAN_DEATH, cancel,
 )
-from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
+from api.combat.npc_targeting import clear_npc_player_combat
 from api.config.refs import varbits
 from api.instances.instance_manager import get_instance_manager
 from api.player_output.output import _msg, _play_player_anim, _send

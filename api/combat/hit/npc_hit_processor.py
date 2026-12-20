@@ -89,12 +89,14 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
         splat = (toxin_hitmark or HITMARK_REGULAR_DAMAGE) if damage > 0 else HITMARK_ZERO_DAMAGE
         # The NPC_INFO hitsplat value is a Smart1or2, even on high-HP targets.
         npc.hitsplats.append((splat, min(damage, 0x7FFF), 0))
-    # Instance damage attribution (Wave 4) - no-op unless the NPC
-    # belongs to an instance session.
     from api.instances.instance_manager import get_instance_manager
     _inst_mgr = get_instance_manager()
-    if _inst_mgr is not None and toxin_hitmark is None and session is not None:
-        _inst_mgr.record_damage(npc, session, sum(applied))
+    if toxin_hitmark is None and session is not None:
+        targeting = getattr(npc, "targeting", None)
+        if targeting is not None:
+            targeting.attackers.add(st.identity)
+        if _inst_mgr is not None:
+            _inst_mgr.record_damage(npc, session, sum(applied))
     fill = npc.hp * HEADBAR_SEGMENTS // npc.max_hp
     npc.headbar = (HEADBAR_HEALTH_30, fill)
     defs = npc_combat.get(npc.type_id)

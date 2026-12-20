@@ -3,12 +3,12 @@
 __all__ = [
     "PROJANIM_BY_ID",
     "PROJANIM_BY_NAME",
-    "npc_bounds_distance",
     "resolve_projanim",
     "send_npc_projectile",
     "suppress_attacks",
 ]
 
+from api.combat.combat_position import edge_distance
 from api.player_output.output import _broadcast_proj_anim
 from engine.game.proj_types import (
     ProjAnim,
@@ -16,17 +16,10 @@ from engine.game.proj_types import (
 )
 
 
-def npc_bounds_distance(npc, px, pz):
-    size = npc.size
-    nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-    return max(abs(px - nx), abs(pz - nz))
-
-
 def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
     if source_tile is None:
         src_index, src_x, src_z = npc.index + 1, npc.cur_x, npc.cur_z
-        dist = npc_bounds_distance(npc, session.cur_x, session.cur_z)
+        dist = edge_distance(session, npc)
     else:
         src_index = 0
         src_x, src_z = source_tile

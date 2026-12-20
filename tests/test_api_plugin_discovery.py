@@ -32,7 +32,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.inv_plugin.combat_equipment_ops.handle_worn_click") as worn,
             patch("api.combat.combat_scripts.combat_pvn.handle_attack_click") as attack,
             patch("api.combat.combat_scripts.combat_pvn.handle_cast_click") as cast,
-            patch("api.combat.combat_scripts.combat_nvp.disengage_on_logout") as disengage,
+            patch("api.combat.npc_targeting.disengage_on_logout") as disengage,
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):

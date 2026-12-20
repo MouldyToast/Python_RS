@@ -1,14 +1,9 @@
 __all__ = [
     "_npc_chase_step",
-    "_npc_disengage",
-    "_npc_engage",
     "_npc_escape_step",
-    "_npc_start_escape",
     "_npc_swing",
     "_npc_swing_projectile",
     "_player_block_anim",
-    "outside_leash",
-    "process_retaliates",
     "process_player_retaliate",
     "npc_combat_tick",
     "npc_style_rolls",
@@ -20,12 +15,13 @@ import random
 from engine.game.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
-from api.bosses.runtime.boss_fx import npc_bounds_distance, send_npc_projectile
+from api.bosses.runtime.boss_fx import send_npc_projectile
+from api.combat.combat_position import edge_distance
 from api.bosses.runtime.encounter_registry import encounter_registry
 
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY,
-    FACE_RESET, HitType, IncomingHit,
+    HitType, IncomingHit,
     NPC_MAX_RANGE, SEQ_HUMAN_CASTSTRIKE, SYNTH_SPELLFAIL,
     SYNTH_WINDSTRIKE_CAST, SYNTH_WINDSTRIKE_HIT,
 )
@@ -34,6 +30,7 @@ from api.combat.combat_weapon.combat_equipment import (
     PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB, WEARPOS_LEFTHAND,
     WEARPOS_RIGHTHAND, worn_bonuses,
 )
+from api.combat.npc_targeting import disengage, outside_leash, start_escape
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim,
@@ -62,33 +59,6 @@ NPC_ESCAPE_VALID_DISTANCE = 25
 NPC_ESCAPE_BLOCKED_RESET = 3
 
 logger = logging.getLogger("rsprox.combat")
-
-
-def outside_leash(npc, session, defs):
-    if npc.wander_radius <= 0:
-        return False
-    distance = max(abs(session.cur_x - npc.spawn_x), abs(session.cur_z - npc.spawn_z))
-    return distance > NPC_MAX_RANGE + defs.attack_range
-
-
-def process_retaliates(server, npc_combat, session, st, tick):
-    if st.dying_ticks >= 0:
-        return
-    for npc in st.live_engagements(server.npc_world):
-        if not npc.retaliate_queue:
-            continue
-        pending = [(owner, due) for owner, due in npc.retaliate_queue
-                   if owner is not st.identity or due > tick]
-        if len(pending) == len(npc.retaliate_queue):
-            continue
-        npc.retaliate_queue = pending
-        if (npc.target_index is not None or npc.escaping) and npc.action_delay + COMBAT_ACTIVECOMBAT_DELAY >= tick:
-            continue
-
-        defs = npc_combat.get(npc.type_id)
-        retreat = defs.retreat_hp > 0 and npc.hp <= defs.retreat_hp and npc.dark_lure_until <= tick
-        _npc_engage(npc_combat, session, st, npc, defs, tick,
-                    escape=retreat or outside_leash(npc, session, defs))
 
 
 def process_player_retaliate(server, equipment, npc_combat,
@@ -127,81 +97,6 @@ def process_player_retaliate(server, equipment, npc_combat,
                 f"next_swing=tick {st.action_delay})")
 
 
-def _npc_engage(npc_combat, session, st, npc, defs, tick, *, escape=False):
-    npc.target_combat = st.identity
-    npc.attacking_player = session.player_index
-    npc.action_delay = tick + defs.attackrate // 2
-    if escape:
-        _npc_start_escape(session, st, npc)
-        return
-    _ensure_npc_hp(npc_combat, npc)
-    npc.target_index = session.player_index
-    npc.escaping = False
-    npc.escape_target_index = None
-    npc.blocked_ticks = 0
-    if not npc.no_face_target:
-        npc.face_index = session.player_index
-    st.engage(npc)
-    logger.info(f"[{session.username}] {npc.name} (slot {npc.index}) "
-                f"retaliates: first swing tick {npc.action_delay}, "
-                f"rate {defs.attackrate}")
-
-
-def _npc_disengage(st, npc, face_reset=True):
-    """Drop an NPC out of combat/escape. face_reset=False when the
-    avatar is about to despawn anyway (death removal clears the
-    client-side lock with it)."""
-    npc.target_index = None
-    npc.target_combat = None
-    npc.escaping = False
-    npc.escape_target_index = None
-    npc.blocked_ticks = 0
-    if face_reset:
-        npc.face_index = FACE_RESET
-    if st is not None:
-        st.engaged_npcs.pop(npc.index, None)
-
-
-def clear_npc_player_combat(npc, st, player_index):
-    identity = st.identity if st else None
-    owns_target = npc.target_combat is None or npc.target_combat is identity
-    if owns_target and (npc.target_index == player_index or npc.escape_target_index == player_index):
-        _npc_disengage(st, npc)
-    elif st is not None:
-        st.engaged_npcs.pop(npc.index, None)
-    if owns_target and npc.attacking_player == player_index:
-        npc.attacking_player = -1
-    if npc.aggressive_player == player_index and (npc.aggressive_combat is None or npc.aggressive_combat is identity):
-        npc.aggressive_player = -1
-        npc.aggressive_combat = None
-    if npc.retaliate_queue:
-        npc.retaliate_queue = [entry for entry in npc.retaliate_queue if entry[0] is not identity]
-
-
-def disengage_on_logout(npc_world, session):
-    """Clear references to the departing player before its slot can be reused."""
-    st = getattr(session, "combat", None)
-    for npc in npc_world.npcs.values():
-        clear_npc_player_combat(npc, st, session.player_index)
-    if st is not None:
-        st.engaged_npcs.clear()
-
-
-def _npc_start_escape(session, st, npc):
-    """rsmod playerEscape: stop attacking and retreat away from the
-    player, clamped to the spawn +/- NPC_MAX_RANGE box."""
-    npc.target_index = None
-    npc.escaping = True
-    npc.escape_target_index = session.player_index
-    npc.blocked_ticks = 0
-    npc.face_index = FACE_RESET
-    st.engage(npc)
-
-
-# ------------------------------------------------------------------
-# NPC combat tick
-# ------------------------------------------------------------------
-
 def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
     """Per-tick drive for every engaged NPC: escape steps, the
     spawn leash, chasing (rsmod StepFactory naive single steps),
@@ -224,12 +119,15 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
                 st.engaged_npcs.pop(npc.index, None)
             continue
         npc.last_targeted_tick = tick
+        if npc.targeting is not None and not npc.targeting.allows(npc, session):
+            disengage(st, npc)
+            continue
         if npc.level != session.cur_level:
-            _npc_disengage(st, npc)
+            disengage(st, npc)
             continue
         defs = npc_combat.get(npc.type_id)
         if outside_leash(npc, session, defs):
-            _npc_start_escape(session, st, npc)
+            start_escape(session, st, npc)
             continue
         # R3 — NPC-side single-combat (OpenRune NvPCombatScript.canAttack):
         # if the player is in PvN combat with a different NPC, this one
@@ -242,7 +140,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             if (not npc_in_multiway(npc, session)
                     and st.aggressive_npc_index >= 0
                     and st.aggressive_npc_index != npc.index):
-                _npc_disengage(st, npc)
+                disengage(st, npc)
                 continue
         # Reach — the NPC (size x size) attacking the size-1 player:
         # the mirror of the player-side reachExclusiveRectangle
@@ -261,7 +159,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc.movement_locked:
             pass  # stationary — skip range/reach, fall through to swing
         elif defs.attack_style in ("ranged", "magic"):
-            if npc_bounds_distance(npc, px, pz) > defs.attack_range:
+            if edge_distance(session, npc) > defs.attack_range:
                 _npc_chase_step(server, session, npc, tick)
                 continue
             if collision is not None and not has_line_of_sight(
@@ -315,7 +213,7 @@ def _npc_escape_step(server, session, st, npc, tick):
     px, pz = session.cur_x, session.cur_z
     far = max(abs(px - npc.cur_x), abs(pz - npc.cur_z))
     if far > NPC_ESCAPE_VALID_DISTANCE or npc.level != session.cur_level:
-        _npc_disengage(st, npc)
+        disengage(st, npc)
         return
     # retreatDirection: the quadrant AWAY from the player
     dx = -1 if npc.cur_x <= px else 1
@@ -338,7 +236,7 @@ def _npc_escape_step(server, session, st, npc, tick):
     else:
         npc.blocked_ticks += 1
         if npc.blocked_ticks > NPC_ESCAPE_BLOCKED_RESET:
-            _npc_disengage(st, npc)
+            disengage(st, npc)
 
 
 def npc_style_rolls(equipment, session, npc, defs, hit_type):

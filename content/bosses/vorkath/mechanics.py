@@ -3,9 +3,9 @@
 import random
 from math import floor, hypot
 
-from api.bosses.runtime.boss_fx import (
-    npc_bounds_distance, send_npc_projectile, suppress_attacks,
-)
+from api.bosses.runtime.boss_fx import send_npc_projectile, suppress_attacks
+from api.combat.combat_position import tile_distance
+from api.combat.npc_targeting import EncounterTargeting
 from api.bosses.spec.damage_expr import Fixed
 from api.bosses.spec.effect import Hit, Projectile
 from api.combat.combat_commons import HitType, IncomingHit, combat_effects
@@ -96,7 +96,7 @@ class VorkathSpecial:
             for z in range(4054, 4077):
                 tile = region.to_instance(x, z)
                 if (collision.get(*tile, self.boss.level) == 0
-                        and npc_bounds_distance(self.boss, *tile) > 0):
+                        and tile_distance(self.boss, *tile) > 0):
                     yield tile
 
     def acid_barrage(self):
@@ -109,7 +109,7 @@ class VorkathSpecial:
         candidates = [tile for tile in self.candidate_tiles()
                       if tile != player_tile]
         pools = set(random.sample(candidates, min(74, len(candidates))))
-        if npc_bounds_distance(self.boss, *player_tile) > 0:
+        if tile_distance(self.boss, *player_tile) > 0:
             pools.add(player_tile)
         for tile in pools:
             _ground_projectile(
@@ -215,12 +215,10 @@ class VorkathSpecial:
                     return
                 npc_world = self.server.npc_world
                 _ensure_npc_hp(self.server.combat_system.npc_combat, add)
-                # Drive this NPC's movement explicitly and suppress its
-                # ordinary retaliation attacks throughout the special.
                 add.drops_loot = False
                 add.movement_locked = True
-                add.target_index = self.player.player_index
-                add.action_delay = freeze_until + 1
+                add.targeting = EncounterTargeting()
+                add.face_index = self.player.player_index
 
                 def chase():
                     if add.dead:
@@ -229,7 +227,7 @@ class VorkathSpecial:
                     if not self.active() or npc_world.get(add.index) is not add:
                         finish(add)
                         return
-                    if (npc_bounds_distance(add, *_tile(self.player)) <= 1
+                    if (tile_distance(add, *_tile(self.player)) <= 1
                             or self._tick() >= freeze_until):
                         finish(add, explode=True)
                         return

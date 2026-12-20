@@ -102,6 +102,7 @@ class Npc:
     last_combat: int = 0
     aggressive_player: int = -1
     attacking_player: int = -1
+    targeting: object = None
     target_combat: object = None
     aggressive_combat: object = None
     last_attack: int = 0
@@ -193,6 +194,7 @@ class Npc:
         self.frozen_until = 0
         self.freeze_immune_until = 0
         self.target_index = None
+        self.targeting = None
         self.target_combat = self.aggressive_combat = None
         self.attacking_player = self.aggressive_player = -1
         self.last_attack = self.last_combat = self.action_delay = 0
@@ -379,6 +381,7 @@ class NpcWorld:
             return False
         zone = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
         self._zone_index.get(zone, set()).discard(npc.index)
+        npc.targeting = None
         del self.npcs[npc.index]
         return True
 

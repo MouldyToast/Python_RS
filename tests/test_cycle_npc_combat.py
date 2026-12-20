@@ -116,6 +116,9 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.combat.engage_npc(npc, self.player))
         self.assertEqual((npc.hp, npc.action_delay), (50, 75))
         self.assertIn(npc.index, self.player.combat.engaged_npcs)
+        self.npc_world.pre_tick(73)
+        self.assertTrue(self.combat.engage_npc(npc, self.player))
+        self.assertEqual(npc.action_delay, 75)
         self.npc_world.delete(npc)
         self.assertFalse(self.combat.engage_npc(npc, self.player))
 
@@ -263,7 +266,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replacement.action_delay, 0)
 
     def test_departing_player_cannot_disengage_a_replacement_in_the_same_slot(self):
-        from api.combat.combat_scripts.combat_nvp import disengage_on_logout
+        from api.combat.npc_targeting import disengage_on_logout
 
         other = self.new_player(1)
         self.assertTrue(self.combat.engage_npc(self.npc, other))

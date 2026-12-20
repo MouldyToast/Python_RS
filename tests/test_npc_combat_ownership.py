@@ -2,6 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.combat import npc_targeting
 from api.combat.combat import CombatSystem
 from api.combat.combat_commons.types import CombatState, FACE_RESET
 from api.combat.combat_scripts import combat_nvp
@@ -37,9 +38,42 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         )
 
     def advance_retaliation(self, player, tick):
-        combat_nvp.process_retaliates(
+        npc_targeting.process_retaliates(
             self.server, self.npc_combat, player, player.combat, tick,
         )
+
+    def test_encounter_replacement_cannot_inherit_attackers_or_reset_cooldown(self):
+        npc = self.npc
+        combat = CombatSystem.__new__(CombatSystem)
+        combat.server = self.server
+        combat.npc_combat = self.npc_combat
+        self.npc_world.tick = 100
+        players = [self.first, self.second]
+        for player in players:
+            player.hp = 30
+            player.logged_in = True
+        npc.targeting = npc_targeting.EncounterTargeting(
+            lambda npc: players, priority=lambda npc, player: player is players[0],
+            retaliate=lambda npc, player: True,
+        )
+        npc.action_delay = 107
+        self.assertTrue(npc.targeting.update(npc, combat.engage_npc))
+        self.assertIs(npc.target_combat, self.first.combat.identity)
+        players.reverse()
+        self.assertTrue(npc.targeting.update(npc, combat.engage_npc))
+        self.assertIs(npc.target_combat, self.second.combat.identity)
+        self.assertEqual(npc.action_delay, 107)
+        npc.targeting.attackers.add(self.second.combat.identity)
+        replacement = self.make_player(2)
+        replacement.hp = 30
+        replacement.logged_in = True
+        players[:] = [replacement]
+        npc.targeting.priority = None
+        self.assertFalse(npc.targeting.update(npc, combat.engage_npc))
+        self.assertFalse(combat.engage_npc(npc, replacement))
+        self.assertIsNone(npc.target_index)
+        npc.respawn()
+        self.assertIsNone(npc.targeting)
 
     def test_only_actual_target_can_drive_the_npc_swing(self):
         self.npc.target_index = self.second.player_index
@@ -116,9 +150,9 @@ class NpcCombatOwnershipTest(unittest.TestCase):
                 self.server, self.second, self.second.combat, self.npc, 100,
             )
 
-        combat_nvp.disengage_on_logout(self.npc_world, self.first)
+        npc_targeting.disengage_on_logout(self.npc_world, self.first)
         self.assertTrue(self.npc.escaping)
-        combat_nvp.disengage_on_logout(self.npc_world, self.second)
+        npc_targeting.disengage_on_logout(self.npc_world, self.second)
         self.assertFalse(self.npc.escaping)
         self.assertIsNone(self.npc.escape_target_index)
         self.assertEqual(self.npc.face_index, FACE_RESET)
@@ -134,7 +168,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         CombatSystem.init_session(SimpleNamespace(server=self.server), newcomer)
         self.assertEqual(self.npc.target_index, self.second.player_index)
 
-        combat_nvp.disengage_on_logout(self.npc_world, self.first)
+        npc_targeting.disengage_on_logout(self.npc_world, self.first)
         self.assertEqual(self.npc.target_index, self.second.player_index)
         self.assertEqual(self.npc.attacking_player, self.second.player_index)
         self.assertEqual(self.npc.face_index, self.second.player_index)

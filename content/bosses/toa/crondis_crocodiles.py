@@ -1,7 +1,12 @@
 from dataclasses import dataclass, field
 from random import choice, randint
 
+from api.bosses.runtime.boss_fx import suppress_attacks
+from api.combat.combat_position import edge_distance
+from api.combat.npc_targeting import EncounterTargeting
 from api.npc.approach import NpcApproach
+from content.bosses.toa import crondis_container
+from content.bosses.toa.toa_mechanics import challenge_targets
 
 CROCODILE = 11705
 WALL = 45434
@@ -14,6 +19,7 @@ SIDES = (
 MAX_ALIVE = 8
 WAKE_TICKS = 4
 RESET_SOONER = 10
+AGGRO_RANGE = 3
 ATTACK_RATE = 7
 ATTACK_ANIM = 9804
 ATTACK_SOUND = 386
@@ -22,12 +28,13 @@ ATTACK_SOUND = 386
 @dataclass
 class Crocodile:
     wake_at: int
-    ready_at: int = 0
     approach: NpcApproach = field(default_factory=NpcApproach)
 
 
 class CrondisCrocodiles:
-    def __init__(self, instance, manager, locs):
+    def __init__(self, instance, manager, locs, engage_npc):
+        self.engage_npc = engage_npc
+        self.elapsed = 0
         self.instance = instance
         self.manager = manager
         self.npcs = manager.npcs
@@ -43,6 +50,7 @@ class CrondisCrocodiles:
         for croc in self.npcs.members(self.instance.id, lives=self.actors):
             self.npcs.remove(self.instance, croc)
         self.actors.clear()
+        self.elapsed = 0
 
     def reset(self):
         self.clear()
@@ -50,6 +58,22 @@ class CrondisCrocodiles:
 
     def forget(self, npc):
         self.actors.pop(npc.life_id, None)
+
+    def _candidates(self, npc):
+        actor = self.actors.get(npc.life_id)
+        if (actor is None or self.elapsed < actor.wake_at
+                or self.instance.toa_raid.current_room != "crondis"):
+            return ()
+        return challenge_targets(self.manager, self.instance)
+
+    @staticmethod
+    def _carrying_water(npc, player):
+        return (edge_distance(player, npc) <= AGGRO_RANGE
+                and crondis_container.water(player, crondis_container.held_slot(player)) > 0)
+
+    def _retaliate(self, npc, player):
+        palm = self.instance.toa_raid.game_state["crondis"]["palm"]
+        return not (palm.water and palm.npc is not None) and crondis_container.held_slot(player) is None
 
     def _spawn_wave(self, elapsed, palm):
         size = self.room.team_size
@@ -61,8 +85,12 @@ class CrondisCrocodiles:
             if palm is not None:
                 croc.face_tile(palm.cur_x + palm.size // 2, palm.cur_z + palm.size // 2)
             self.actors[croc.life_id] = Crocodile(elapsed + WAKE_TICKS)
+            croc.targeting = EncounterTargeting(
+                self._candidates, priority=self._carrying_water, retaliate=self._retaliate,
+            )
 
     def tick(self, palm, elapsed):
+        self.elapsed = elapsed
         members = self.npcs.members(self.instance.id, lives=self.actors)
         self.actors = {npc.life_id: self.actors[npc.life_id] for npc in members}
         if elapsed >= self.next_wave:
@@ -74,11 +102,14 @@ class CrondisCrocodiles:
             actor = self.actors[croc.life_id]
             if croc.dead or croc.hp <= 0 or elapsed < actor.wake_at:
                 continue
-            if not actor.approach.crawl_to(croc, palm.npc if palm.water else None):
+            fighting = croc.targeting.update(croc, self.engage_npc)
+            target = palm.npc if palm.water and not fighting else None
+            if not actor.approach.crawl_to(croc, target):
                 continue
-            if elapsed < actor.ready_at:
+            tick = self.manager._tick()
+            if tick < croc.action_delay:
                 continue
-            actor.ready_at = elapsed + ATTACK_RATE
+            suppress_attacks(croc, tick, ATTACK_RATE)
             croc.anim_id = ATTACK_ANIM
             self.locs.play_loc_sound(croc.cur_x, croc.cur_z, croc.level, ATTACK_SOUND,
                                      self.manager._players_in(self.instance), radius=4)

@@ -8,7 +8,7 @@ logger = logging.getLogger("rsprox.combat")
 
 class PvNCombatScript(PluginScript):
     def startup(self, bus, server):
-        from api.combat.combat_scripts.combat_nvp import disengage_on_logout
+        from api.combat.npc_targeting import disengage_on_logout
         from api.combat.combat_scripts.combat_pvn import (
             handle_attack_click, handle_cast_click)
 
