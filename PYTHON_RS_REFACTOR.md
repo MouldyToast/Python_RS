@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with exact bank debits.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with menu and message sequences.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -72,7 +72,7 @@ and completed work in commits and reports.
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
 | Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
-| Inventory transactions | ToaRetrievalScript.unlock, Player.invDel, engine/objtx Transaction | **Refactor** exact bank debits. Compare inv_plan_exchange and bank_storage with the fee and bow callers below. Keep tab repair in the bank API. |
+| Menu and message sequences | InstanceCreateScript.showCreateDialogue, choice4 and choice2 | **Refactor** multi-step choices and messages through Dialogue. Check each pending reply against its original owner and target. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. Consider extracting symbol resolution from script_dsl independently of button validation and registration. Verify startup and named bindings before moving code. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -82,42 +82,30 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Exact bank debits
+## Active batch · Menu and message sequences
 
-**First change** · Extend [bank storage tests](tests/test_bank_storage.py)
-beside test_service_fee_debits_one_container_and_compacts_multiple_stacks.
-With five coins in the bank, requesting seven from
-[remove_banked_item](api/bank/bank_storage.py) removes all five and
-returns None, indistinguishable from success. Live callers currently
-precheck or cap the debit. Reproduce the helper boundary and preserve
-the callers' distinct payment rules.
+**First change** · Extend [ConstructionPackets](tests/test_construction.py)
+beside test_stairs_recheck_the_site_before_accepting_direction. Open an
+empty staircase prompt, continue to the room list and replace the source
+room before choosing. Check that coins, rooms and the displayed room count
+stay unchanged. Both [staircase prompts](content/skills/construction/construction.py)
+check that a house is active but can debit before checking the source room.
 
-1. Compare the pin's Player.invDel, strict transaction deletion and
-   ToaRetrievalScript.unlock with inv_remove, inv_plan_exchange and
-   exchange_banked_items. Check how to reuse stack removal while keeping
-   tab repair in bank_storage.
-2. Trace pay_service_fee, ToaRetrieval.unlock_or_collect and Venator bow
-   configure_charges. Keep single-container fees, split retrieval fees
-   and capped essence charges distinct. Verify positive exact payment,
-   insufficient funds, zero and negative amounts, multiple tabs, metadata
-   and the bow's position after packing. Failed debits must leave balances,
-   tabs and modified slots unchanged.
-3. Check add_banked_item on the bow refund path for the same failure
-   boundaries, including a full bank, overflow and placeholder reuse.
-   Keep price and fee calculation separate.
-
-## Outstanding shared work
-
-### Compare menu and message sequences
-
-Trace InstanceCreateScript against [instance menus](api/instances/instance_menus.py)
-and the empty staircase room prompts in [construction](content/skills/construction/construction.py).
-Check whether choice-only and message-to-choice sequences can use
-[Dialogue](api/player_output/dialogs.py) without a speaker. Verify instance
-ownership, room identity, payment and replacement before committing a choice.
-Keep one-step prompts, held-item checks and typed input distinct. Native
-pause replies identify a component and row, so two successive identical
-prompts cannot be distinguished by a prompt token.
+1. Trace both staircase directions through the message, choice and payment.
+   Check the same active house and source room, build mode, permissions,
+   destination vacancy, level and price at the point of commitment. Verify
+   cancellation, walking, replacement, logout and a successful build that
+   charges once and preserves rotation.
+2. Compare the pin's InstanceCreateScript.showCreateDialogue and manager.create
+   with [instance menus](api/instances/instance_menus.py). Check the access
+   choice, fee confirmation, changed ownership, join code, cancellation and
+   existing-instance paths. Keep the manager’s fee and refund checks and
+   the script’s complete_instance_entry path.
+3. Check how [Dialogue](api/player_output/dialogs.py) can support sequences
+   without a speaker. Migrate matching callers together. Preserve NPC
+   conversations, one-step prompts, held-item checks and typed input.
+   Native pause replies identify a component and row, so two successive
+   identical prompts cannot be distinguished by a prompt token.
 
 ## Outstanding client and interface checks
 

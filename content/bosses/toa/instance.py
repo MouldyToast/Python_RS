@@ -580,16 +580,15 @@ class ToaRetrieval(PersistenceSegment):
             return
         fee = self.fee(session, chest)
         inv = _get_inv(session)
-        bank = get_inv(session, INV_BANK)
-        carried = min(fee, inv_count(inv, self.COINS))
-        if carried + inv_count(bank, self.COINS) < fee:
+        payment = inv.copy()
+        carried = inv_remove(payment, self.COINS, fee)
+        remainder = fee - carried
+        if remainder and not remove_banked_item(session, get_inv(session, INV_BANK), self.COINS, remainder):
             mes(session, f"You need at least {fee:,} coins to unlock your retrieval service.")
             return
         if carried:
-            inv_remove(inv, self.COINS, carried)
+            inv.apply(payment)
             inv_send(session, inv)
-        if fee > carried:
-            remove_banked_item(session, bank, self.COINS, fee - carried)
         self.display_fee(session, 0)
         mes(session, "You've unlocked the contents of the retrieval service.")
 

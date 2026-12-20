@@ -242,7 +242,8 @@ class VenatorBowPlugin(PluginScript):
         if target < 0 or target == current:
             return
         if target > current:
-            remove_banked_item(session, bank, ESSENCE, target - current)
+            if not remove_banked_item(session, bank, ESSENCE, target - current):
+                return
         elif not add_banked_item(session, self.server, bank, ESSENCE, current - target):
             mes(session, "You don't have enough space in your bank account.")
             return

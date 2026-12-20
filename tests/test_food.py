@@ -73,7 +73,7 @@ from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.messages import MoveGameClick
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
-from tests.fixtures import item_definitions
+from tests.fixtures import item_definitions, loaded_dumps
 
 
 class FoodTests(unittest.TestCase):
@@ -2536,12 +2536,16 @@ class FoodTests(unittest.TestCase):
         self.inv[3] = (995, 400)
         bank = get_inv(self.player, 95)
         bank[0] = (995, 599)
+        bank.clear_modified()
         self.claim()
         self.assertEqual(self.player.varps.get_varp(261), 39)
         self.retrieval_click(3, 2, 0, 995)
         self.retrieval_click()
         self.assertEqual(self.inv[3], (995, 400))
         self.assertEqual(bank[0], (995, 599))
+        self.assertFalse(bank.modified)
+        self.assertFalse(self.inv.modified)
+        self.assertTrue(self.player.toa_retrieval_locked)
         bank[0] = (995, 700)
         delay(self.player, 1)
         self.retrieval_click()
@@ -2557,6 +2561,33 @@ class FoodTests(unittest.TestCase):
         self.retrieval_click()
         self.assertEqual(self.inv[3], (995, 100_000))
         self.assertTrue(self.player.invs[525].is_empty())
+
+    def test_retrieval_unlock_debits_exactly_once_from_either_container(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        self.store.defs.update(loaded_dumps().varbit_defs)
+        bank = get_inv(self.player, 95)
+        for carried in (True, False):
+            with self.subTest(carried=carried):
+                chest[0] = (995, 100_000)
+                self.player.toa_retrieval_locked = True
+                self.inv[0] = (995, 1_000) if carried else None
+                bank[:2] = [(995, 400), item_stack(995, 700, {"tag": 1})]
+                bank.clear_modified()
+                self.claim()
+                packets = self.retrieval_click()
+                self.assertFalse(self.player.toa_retrieval_locked)
+                self.assertIsNone(self.inv[0])
+                self.assertEqual(chest[0], (995, 100_000))
+                self.assertEqual(bank[:2], [(995, 400), (995, 700)] if carried else [(995, 100), None])
+                self.assertEqual(item_meta(bank[1 if carried else 0]), {"tag": 1})
+                self.assertEqual(bool(bank.modified), not carried)
+                self.assertEqual(any(p[0] == ServerProt.UPDATE_INV_PARTIAL for p in packets), carried)
+                self.retrieval_click()
+                self.assertTrue(chest.is_empty())
+                self.assertEqual(self.inv[0], (995, 100_000))
+                self.assertEqual(bank[0], (995, 400 if carried else 100))
 
     def test_retrieval_tiers_cap_and_iron_discount(self):
         self.enter_toa()

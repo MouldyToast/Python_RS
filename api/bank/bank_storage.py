@@ -7,11 +7,8 @@ loading an interface plugin.
 
 from api.bank.bank_item_forms import is_placeholder, placeholder_for
 from api.config import refs
-from engine.game.inv import inv_plan_exchange
-from engine.game.item import item_meta, item_stack
-
-# Maximum signed 32-bit item stack; also the interface's "All" quantity.
-MAX_STACK_SIZE = 0x7FFFFFFF
+from engine.game.inv import MAX_STACK_SIZE, inv_plan_removal
+from engine.game.item import item_meta
 
 # rsmod bank_constants.default_capacity.  Capacity is server-only
 # state — rsmod hides it behind a varbit on a SYNTHETIC varp
@@ -350,7 +347,8 @@ def bank_place(session, server, bank, banked_id, capacity, *, separate=False):
 
 
 def add_banked_item(session, server, bank, obj_id, amount):
-    """Add a stackable refund to its existing stack or the selected bank tab."""
+    if not 0 < amount <= MAX_STACK_SIZE:
+        return False
     slot = bank_place(session, server, bank, obj_id, bank_capacity(session))
     return _add_stack(bank, slot, obj_id, amount)
 
@@ -367,7 +365,7 @@ def _add_stack(bank, slot, obj_id, amount):
 
 
 def exchange_banked_items(session, server, bank, costs, outputs):
-    planned = inv_plan_exchange(bank, server, costs, ())
+    planned = inv_plan_removal(bank, costs)
     if planned is None:
         return False
     capacity = bank_capacity(session)
@@ -380,26 +378,20 @@ def exchange_banked_items(session, server, bank, costs, outputs):
             slot = planned.first_free()
         if amount <= 0 or not _add_stack(planned, slot, obj_id, amount):
             return False
-    bank.apply(planned)
-    for slot in sorted(planned.modified, reverse=True):
-        if bank[slot] is None:
-            bank_slot_freed(session, bank, slot)
+    _apply_bank_changes(session, bank, planned)
     return True
 
 
 def remove_banked_item(session, bank, obj_id, amount):
-    """Remove from matching stacks, keeping bank tab counts and slots packed."""
-    changes = []
-    for slot, entry in enumerate(bank):
-        if not amount:
-            break
-        if entry is None or entry[0] != obj_id:
-            continue
-        used = min(entry[1], amount)
-        amount -= used
-        left = entry[1] - used
-        changes.append((slot, item_stack(obj_id, left, item_meta(entry)) if left else None))
-    for slot, item in reversed(changes):
-        bank[slot] = item
-        if item is None:
+    planned = inv_plan_removal(bank, [(obj_id, amount)])
+    if planned is None:
+        return False
+    _apply_bank_changes(session, bank, planned)
+    return True
+
+
+def _apply_bank_changes(session, bank, planned):
+    bank.apply(planned)
+    for slot in sorted(planned.modified, reverse=True):
+        if bank[slot] is None:
             bank_slot_freed(session, bank, slot)

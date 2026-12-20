@@ -135,6 +135,43 @@ class BankStorageTests(unittest.TestCase):
         self.assertTrue(bank_storage.remove_tab_placeholders(self.player, self.server, self.bank, 2))
         self.assert_packed([(SHARK, 4), (COINS, 5)], [1])
 
+    def test_bank_debit_rejects_short_or_nonpositive_payment_without_writes(self):
+        coins = item_stack(COINS, 5, {"source": "reward"})
+        for amount in (7, 0, -1):
+            with self.subTest(amount=amount):
+                self.fill([coins, (SHARK, 1)], [1, 1])
+                self.bank.modified.add(1)
+                paid = bank_storage.remove_banked_item(self.player, self.bank, COINS, amount)
+                self.assertIs(self.bank[0], coins)
+                self.assert_packed([coins, (SHARK, 1)], [1, 1])
+                self.assertEqual(self.bank.modified, {1})
+                self.assertFalse(self.player.varps.dirty)
+                self.assertIs(paid, False)
+
+    def test_bank_debit_packs_emptied_tabs_and_preserves_remaining_metadata(self):
+        tagged = item_stack(COINS, 6, {"source": "reward"})
+        bow = item_stack(1323, 1, {"charges": 3})
+        self.fill([(COINS, 1), (COINS, 2), (COINS, 3), tagged, bow, (SHARK, 2)], [2, 1, 2])
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 3)
+        self.assertIs(bank_storage.remove_banked_item(self.player, self.bank, COINS, 8), True)
+        self.assert_packed([(COINS, 4), bow, (SHARK, 2)], [2])
+        self.assertEqual(item_meta(self.bank[0]), item_meta(tagged))
+        self.assertIs(self.bank[1], bow)
+        self.assertEqual(bank_storage.current_tab(self.player), 0)
+        self.assertIs(bank_storage.remove_banked_item(self.player, self.bank, COINS, 4), True)
+        self.assert_packed([bow, (SHARK, 2)], [1])
+
+    def test_invalid_bank_refund_cannot_open_a_gap_in_a_numbered_tab(self):
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
+        entries = [(SHARK, 1), (COINS, 5)]
+        for amount in (bank_storage.MAX_STACK_SIZE + 1, 0, -1):
+            with self.subTest(amount=amount):
+                self.fill(entries, [1])
+                self.assertFalse(bank_storage.add_banked_item(self.player, self.server, self.bank, 379, amount))
+                self.assert_packed(entries, [1])
+                self.assertFalse(self.bank.modified)
+                self.assertFalse(self.player.varps.dirty)
+
     def test_service_fee_debits_one_container_and_compacts_multiple_stacks(self):
         charged = item_stack(1323, 1, {"charges": 5})
         self.fill([(COINS, 5), (SHARK, 1), (COINS, 4), (COINS, 6), charged], [2, 1])
@@ -146,6 +183,19 @@ class BankStorageTests(unittest.TestCase):
         self.assert_packed([(SHARK, 1), (COINS, 2), (COINS, 6), charged], [1, 1])
         self.assertIs(self.bank[3], charged)
         self.assertEqual(backpack[0], (COINS, 3))
+
+    def test_bank_first_fee_falls_back_to_inventory_without_a_partial_debit(self):
+        self.fill([(COINS, 5), (SHARK, 1)], [1])
+        backpack = _get_inv(self.player)
+        backpack[:2] = [(COINS, 3), (COINS, 4)]
+        for fee in (0, -1):
+            with self.subTest(fee=fee), self.assertRaises(ValueError):
+                pay_service_fee(self.player, fee, bank_first=True)
+        self.assertIs(pay_service_fee(self.player, 7, bank_first=True), backpack)
+        self.assertTrue(backpack.is_empty())
+        self.assert_packed([(COINS, 5), (SHARK, 1)], [1])
+        self.assertFalse(self.bank.modified)
+        self.assertFalse(self.player.varps.dirty)
 
     def test_normal_interface_deposit_withdraw_placeholder_and_refill(self):
         self.fill([(COINS, 20)], [1])

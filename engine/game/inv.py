@@ -36,6 +36,7 @@ __all__ = [
     "inv_add",
     "inv_add_all",
     "inv_plan_exchange",
+    "inv_plan_removal",
     "inv_slots_missing",
     "inv_count",
     "inv_has",
@@ -444,11 +445,18 @@ def inv_slots_missing(inv, server, items):
     return max(0, needed - inv.free_space())
 
 
-def inv_plan_exchange(inv, server, costs, outputs, *, slot=None):
+def inv_plan_removal(inv, costs, *, slot=None):
     planned = inv.copy()
     for obj_id, count in costs:
         if count <= 0 or inv_remove(planned, obj_id, count, slot=slot) != count:
             return None
+    return planned
+
+
+def inv_plan_exchange(inv, server, costs, outputs, *, slot=None):
+    planned = inv_plan_removal(inv, costs, slot=slot)
+    if planned is None:
+        return None
     for item in outputs:
         obj_id, count = item
         if count <= 0 or inv_add(planned, server, obj_id, count, meta=item_meta(item)) != count:
