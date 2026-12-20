@@ -26,8 +26,8 @@ from api.player_output.ui_api import (
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
 from content.consumables.consumable_defs import POTIONS
 from engine.game.inv import (
-    INV_BANK, INV_GRAVESTONE, Inv, _get_inv, get_inv, inv_add, inv_count, inv_has, inv_remove,
-    inv_send,
+    INV_BANK, INV_GRAVESTONE, Inv, InventoryTargets, _get_inv, get_inv, inv_add, inv_count, inv_has,
+    inv_remove, inv_send,
 )
 from engine.game.item import item_meta
 from engine.game.teleport import register_teleport_validator
@@ -635,16 +635,13 @@ class ToaRetrieval(PersistenceSegment):
             mes(session, "You reclaim all of your items from the retrieval service.")
 
     def confirm_discard(self, session, chest, op):
-        if chest.is_empty():
+        contents = InventoryTargets(chest)
+        if not contents.slots:
             return
         if_close_modals(session)
 
-        contents = list(chest)
-
         def confirm(pick):
-            if session.invs.get(INV_GRAVESTONE) is not chest:
-                return
-            if any(before is not after for before, after in zip(contents, chest)):
+            if not contents.is_current(session):
                 return
             if pick == 1:
                 chest.clear()

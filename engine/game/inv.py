@@ -29,6 +29,7 @@ __all__ = [
     "INV_WORN",
     "Inv",
     "InventorySelection",
+    "InventoryTargets",
     "_get_inv",
     "_stackable_ids",
     "get_inv",
@@ -301,6 +302,23 @@ class InventorySelection:
         if current[0] == obj and current[1] != count and count > 0 and current[1] > 0:
             return slot
         return None
+
+
+class InventoryTargets:
+    def __init__(self, inventory, matches=None):
+        self.inventory = inventory
+        self.matches = matches
+        self.slots = self._matching_slots()
+        self._selected = [InventorySelection(inventory, inventory[slot], slot) for slot in self.slots]
+
+    def _matching_slots(self):
+        return tuple(slot for slot, item in enumerate(self.inventory)
+                     if item is not None and (self.matches is None or self.matches(item[0])))
+
+    def is_current(self, session):
+        return (self.inventory.is_current(session)
+                and self._matching_slots() == self.slots
+                and all(selection.current_slot(session) is not None for selection in self._selected))
 
 
 def get_inv(session, inv_id):

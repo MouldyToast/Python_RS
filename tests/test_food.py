@@ -2574,31 +2574,43 @@ class FoodTests(unittest.TestCase):
         register_dialog_packets(self.server)
         self.enter_toa()
         self.toa.default_leave_flow(self.player)
-        for reason in ("death", "chest", "modal", "logout"):
+        for reason in ("metadata", "equal", "reorder", "added", "death", "chest", "modal", "logout"):
             with self.subTest(reason=reason):
                 chest = get_inv(self.player, 525)
-                chest[0] = (995, 100_000)
+                chest[:3] = [item_stack(4151, 1, {"charges": 3}), (995, 100_000), None]
                 self.player.toa_retrieval_locked = True
                 self.claim()
                 self.retrieval_click(10)
+                self.assertTrue(self.player.toa_retrieval_locked)
                 self.assertIsNotNone(self.player.pending_choice_input)
-                if reason == "death":
+                if reason == "metadata":
+                    item_meta(chest[0])["charges"] = 1
+                elif reason == "equal":
+                    chest[0] = item_stack(4151, 1, {"charges": 3})
+                elif reason == "reorder":
+                    chest[0], chest[1] = chest[1], chest[0]
+                elif reason == "added":
+                    chest[2] = (385, 1)
+                elif reason == "death":
                     self.server.bus.publish_unbound("player_death_finish", session=self.player)
                     self.assertTrue(chest.is_empty())
                     chest[0] = (995, 200_000)
                     self.player.toa_retrieval_locked = True
                 elif reason == "chest":
                     del self.player.invs[525]
-                    get_inv(self.player, 525)[0] = chest[0]
+                    get_inv(self.player, 525)[:] = list(chest)
                 elif reason == "modal":
                     if_open_main_modal(self.player, 212)
                 else:
                     PlayerLogoutProcess({}, Mock(), bus=self.server.bus).queue_logout(self.player)
+                current = self.player.invs[525]
+                before = list(current)
                 if reason != "logout":
                     self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
                 self.assertIsNone(self.player.pending_choice_input)
-                self.assertIsNotNone(chest[0])
-                self.assertEqual(self.player.invs[525][0], chest[0])
+                self.assertEqual(list(current), before)
+                if reason == "metadata":
+                    self.assertEqual(item_meta(current[0]), {"charges": 1})
                 self.assertTrue(self.player.toa_retrieval_locked)
 
     def test_retrieval_overflow_and_discard_confirmation(self):
@@ -2622,6 +2634,12 @@ class FoodTests(unittest.TestCase):
         self.retrieval_click(10)
         self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
         self.assertTrue(chest.is_empty())
+        self.assertFalse(self.player.toa_retrieval_locked)
+        chest[0] = (995, 100_000)
+        self.player.toa_retrieval_locked = True
+        self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
+        self.assertEqual(chest[0], (995, 100_000))
+        self.assertTrue(self.player.toa_retrieval_locked)
 
     def test_retrieval_replaces_old_chest_and_normal_death_discards_it(self):
         _, _, member = self.start_het("Hardcore Run")

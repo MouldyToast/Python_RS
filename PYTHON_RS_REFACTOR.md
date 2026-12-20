@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with stale replies to storage removal confirmations.**
+**Improve the shared gameplay API and engine first. Start with exact bank debits.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,27 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Validate storage removal confirmations
+## Active batch · Consolidate exact bank debits
 
-**First change** · Extend the retrieval discard packet tests in
-[tests/test_food.py](tests/test_food.py). Put item_stack(4151, 1, {"charges": 3})
-in locked chest 525, claim it and click 602:10. Change the same item's
-charges to 1 through item_meta, then reply Yes on 219:1, slot 1. This
-clears the changed chest and releases the lock. ToaRetrieval.confirm_discard
-keeps live references, so its identity check misses in-place changes.
+**First change** · Extend [bank storage tests](tests/test_bank_storage.py)
+beside test_service_fee_debits_one_container_and_compacts_multiple_stacks.
+With five coins in the bank, requesting seven from
+[remove_banked_item](api/bank/bank_storage.py) removes all five and
+returns None, indistinguishable from success. Live callers currently
+precheck or cap the debit. Reproduce the helper boundary and preserve
+the callers' distinct payment rules.
 
-1. Compare the pinned ToaRetrievalScript.discardAll and its dialogue
-lifecycle with [retrieval](content/bosses/toa/instance.py). Trace existing
-inventory selection checks for quantity replies before choosing an owner
-for any shared snapshot logic.
-2. Check [confirm_bank_removal](content/interfaces/bank/bank_controls.py)
-and other bulk confirmations. Its target mapping compares tuples by ID
-and count. Establish which targets require the same copy and metadata
-and which are defined by a matching set, including fillers and placeholders.
-3. Verify valid Yes and No, changed metadata, equal replacement, reordered
-slots, chest replacement, death, modal interruption, logout and repeated
-replies. A stale reply must leave current items and lock state intact.
-Keep fee rules and client captures separate.
+1. Compare the pin's Player.invDel, strict transaction deletion and
+   ToaRetrievalScript.unlock with inv_remove, inv_plan_exchange and
+   exchange_banked_items. Check how to reuse stack removal while keeping
+   tab repair in bank_storage.
+2. Trace pay_service_fee, ToaRetrieval.unlock_or_collect and Venator bow
+   configure_charges. Keep single-container fees, split retrieval fees
+   and capped essence charges distinct. Verify positive exact payment,
+   insufficient funds, zero and negative amounts, multiple tabs, metadata
+   and the bow's position after packing. Failed debits must leave balances,
+   tabs and modified slots unchanged.
+3. Check add_banked_item on the bow refund path for the same failure
+   boundaries, including a full bank, overflow and placeholder reuse.
+   Keep price and fee calculation separate.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

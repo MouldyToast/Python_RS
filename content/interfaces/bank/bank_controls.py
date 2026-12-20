@@ -6,7 +6,7 @@ from api.bank.bank_transactions import VARBIT_WITHDRAW_NOTES
 from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import confirm_overlay, count_dialog, mes, meslayer_close
 from api.script.script_dsl import on_modal_button
-from engine.game.inv import INV_BANK, get_inv, inv_send
+from engine.game.inv import INV_BANK, InventoryTargets, get_inv, inv_send
 
 
 VARBIT_INSERT_MODE = refs.varbits.bank_insertmode
@@ -113,16 +113,13 @@ COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
 def confirm_bank_removal(session, matches, title, text, confirm, *, trim_tabs):
     bank = get_inv(session, INV_BANK)
 
-    def targets():
-        return {slot: item for slot, item in enumerate(bank) if item and matches(item[0])}
-
-    selected = targets()
-    if not selected:
+    targets = InventoryTargets(bank, matches)
+    if not targets.slots:
         return False
 
     def remove():
-        if session.invs.get(INV_BANK) is bank and targets() == selected:
-            clear_bank_slots(session, bank, selected, trim_tabs=trim_tabs)
+        if targets.is_current(session):
+            clear_bank_slots(session, bank, targets.slots, trim_tabs=trim_tabs)
             inv_send(session, bank)
 
     confirm_overlay(session, refs.components.bankmain_popup, title, text,

@@ -17,6 +17,10 @@ from net.state_codecs import encode_inv_full, encode_inv_partial
 from tests.bank_fixture import BankPacketTestCase
 
 
+BANK_REMOVALS = (((20594, 1), ((12, 12), 8, 0, 20594)),
+                 ((15469, 0), ((12, 140), 1)))
+
+
 class StorageInputTests(BankPacketTestCase):
     def setUp(self):
         super().setUp()
@@ -82,8 +86,7 @@ class StorageInputTests(BankPacketTestCase):
                 self.assertFalse(self.player.ui.contains_overlay(906))
 
     def test_bank_removal_requires_one_reply_and_unchanged_source(self):
-        for entry, action in (((20594, 1), ((12, 12), 8, 0, 20594)),
-                              ((15469, 0), ((12, 140), 1))):
+        for entry, action in BANK_REMOVALS:
             for answer in (0, -1, -2, 2, 2147483647, "changed", "replace", 1):
                 with self.subTest(entry=entry, answer=answer):
                     self.bank[0], self.bank[1] = entry, None
@@ -102,6 +105,30 @@ class StorageInputTests(BankPacketTestCase):
                     self.assertEqual(self.output.count(interface_output.close_sub(12, 109)), 1)
                     self.assertEqual(self.bank[0], None if answer == 1 else entry)
                     self.assertEqual(self.bank[1], entry if answer == "changed" else None)
+
+    def test_bank_removal_checks_identity_and_metadata_only_on_matching_slots(self):
+        for entry, action in BANK_REMOVALS:
+            for change in ("metadata", "replacement", "unrelated"):
+                with self.subTest(entry=entry, change=change):
+                    marker = item_stack(*entry, {"state": {"value": 3}})
+                    other = item_stack(4151, 1, {"state": {"value": 3}})
+                    self.bank[:3] = [entry, marker, other]
+                    self.open()
+                    self.button(*action)
+                    self.assertTrue(self.player.ui.contains_overlay(289))
+                    if change == "replacement":
+                        marker = self.bank[1] = item_stack(*entry, {"state": {"value": 3}})
+                    else:
+                        item_meta(other if change == "unrelated" else marker)["state"]["value"] = 1
+                    self.reply(1)
+                    self.assertIsNone(self.player.pending_input)
+                    if change != "unrelated":
+                        self.assertIs(self.bank[0], entry)
+                        self.assertIs(self.bank[1], marker)
+                        self.assertIs(self.bank[2], other)
+                    else:
+                        self.assertEqual(self.bank.occupied_space(), 1)
+                        self.assertIs(self.bank[0 if entry[0] == 20594 else 2], other)
 
     def test_only_an_accepted_bank_action_dismisses_the_confirmation(self):
         self.bank[0] = (15469, 0)
