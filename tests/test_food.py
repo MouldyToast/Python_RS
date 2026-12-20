@@ -58,7 +58,8 @@ from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_add,
 from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
-from engine.game.player_queue import delay, process_queues
+from engine.game.movement import process_movement
+from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -1989,6 +1990,9 @@ class FoodTests(unittest.TestCase):
         self.pass_crondis_barrier(instance, 1)
         self.raid_reply(1)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        for x in (3950, 3949):
+            process_movement(self.player, self.manager._regions_backend._map_loader)
+            self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (x, 5280))
         self.advance_death(26)
         self.assertFalse(state["crocs"])
         self.advance_death(1)
@@ -2319,16 +2323,81 @@ class FoodTests(unittest.TestCase):
 
     def test_puzzle_barrier_quick_pass_starts_once_and_prevents_retreat(self):
         instance = self.enter_toa()
+        player = self.player
+        player.running = True
+        for key, bx, bz, step in (("het", 3691, 5280, -1), ("apmeken", 3796, 5280, 1),
+                                  ("scabaras", 3532, 5274, 1)):
+            with self.subTest(room=key):
+                self.toa._go_to_room(instance, key)
+                room = instance.toa_raid.room_states[key]
+                x, z = instance.region.to_instance(bx, bz)
+                player.cur_x, player.cur_z = x - step, z
+                info = {"id": 45135, "x": x, "z": z}
+                self.server.bus.publish("loc_op2", 45135, session=player, info=info)
+                self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+                self.assertEqual(player.cur_x, x - step)
+                self.assertTrue(is_delayed(player))
+                for dest in (x, x + step):
+                    process_movement(player, self.manager._regions_backend._map_loader)
+                    self.assertEqual((player.cur_x, player.cur_z), (dest, z))
+                    self.assertEqual(player.player_info_state.pending_browser_traversal, 1)
+                self.assertFalse(is_delayed(player))
+                self.assertTrue(player.running)
+                self.server.bus.publish("loc_op1", 45135, session=player, info=info)
+                self.assertEqual(player.cur_x, x + step)
+                self.assertFalse(player.force_walk_only)
+                self.assertEqual(room.name, f"Path of {key.title()}")
+                room.stage = toa_scaling.EncounterStage.COMPLETED
+                self.server.bus.publish("loc_op1", 45135, session=player, info=info)
+                self.assertTrue(is_delayed(player))
+                for _ in range(2):
+                    process_movement(player, self.manager._regions_backend._map_loader)
+                self.assertEqual(player.cur_x, x - step)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_repeated_barrier_packet_cannot_reverse_a_crossing(self):
+        instance = self.enter_toa(cached=True)
         self.raid_door(46164, 2)
-        room = instance.toa_raid.room_states["het"]
+        player = self.player
+        world = self.server.loc_world
+        loader = self.manager._regions_backend._map_loader
+        dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
+        dispatcher.bus = self.server.bus
+        dispatcher.loc_world = world
+        player._collision_ref = world.collision
         x, z = instance.region.to_instance(3691, 5280)
-        self.player.cur_x, self.player.cur_z = x + 1, z
-        info = {"id": 45135, "x": x, "z": z}
-        for op in (2, 1):
-            self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info=info)
-            self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
-            self.assertEqual(self.player.cur_x, x - 1)
-        self.assertEqual(room.name, "Path of Het")
+        self.assertEqual(world.live_loc_is(x, z, 0, 45135), (10, 1))
+        player.cur_x = player.prev_x = x + 1
+        player.cur_z = player.prev_z = z
+        packet, payload = client_encoders.oploc(2, 45135, x, z)
+        dispatcher.handle(player, packet[0], payload)
+        process_interaction(player, loader, self.server.bus, 100)
+        self.assertTrue(is_delayed(player))
+        process_interaction(player, loader, self.server.bus, 101)
+        self.assertEqual(player.cur_x, x)
+        dispatcher.handle(player, packet[0], payload)
+        process_interaction(player, loader, self.server.bus, 102)
+        self.assertEqual(player.cur_x, x - 1)
+        self.assertFalse(is_delayed(player))
+        self.assertIsNone(player.interaction)
+        self.assertEqual(instance.toa_raid.room_states["het"].challenge_start_tick, 100)
+
+    def test_barrier_walk_stops_on_death_or_room_swap(self):
+        instance, _ = self.enter_crondis()
+        self.pass_crondis_barrier(instance)
+        loader = self.manager._regions_backend._map_loader
+        process_movement(self.player, loader)
+        self.player.combat.dying_ticks = 1
+        process_movement(self.player, loader)
+        self.assertFalse(is_delayed(self.player))
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3950, 5280))
+        self.player.combat.dying_ticks = -1
+        self.pass_crondis_barrier(instance)
+        self.assertTrue(is_delayed(self.player))
+        self.toa._go_to_room(instance, "nexus")
+        process_movement(self.player, loader)
+        self.assertFalse(is_delayed(self.player))
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3552, 5152))
 
     def advance_death(self, ticks):
         combat = self.server.combat_system
@@ -2602,6 +2671,8 @@ class FoodTests(unittest.TestCase):
         room = raid.room_states["crondis"]
         self.advance_death(2)
         self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(self.player, regions._map_loader)
         self.player.cur_x, self.player.cur_z = instance.region.to_instance(3940, 5288)
         loop = self.enterContext(patch("asyncio.get_event_loop")).return_value
         self.advance_death(1)

@@ -5,6 +5,7 @@ from content.bosses.toa import nexus, toa_mechanics, wardens
 from content.bosses.toa.toa_scaling import (
     CHALLENGE_SPAWNS, EncounterStage, PATH_NAMES, PATH_TO_BOSS, PUZZLE_ROOMS, ROOM_TO_PATH,
 )
+from engine.game.movement import force_walk, run_movement
 
 
 OSMUMTEN_NPC_ID = 11689
@@ -20,6 +21,7 @@ OSMUMTEN_LOCATIONS = {
 
 NORTH, WEST, EAST = 1, 3, 4
 BARRIER = 45135
+BARRIER_STEP = 2
 BOSS_CRYSTALS = {45506: "zebak", 45505: "kephri", 45754: "baba", 45866: "akkha"}
 WARDENS_CRYSTAL = 45579
 PUZZLE_EXITS = {45131: "het", 45397: "crondis", 45337: "scabaras", 45500: "apmeken"}
@@ -239,16 +241,6 @@ class RaidTravel:
 
     @staticmethod
     def _walk_barrier(session, bx, bz):
-        px, pz = session.cur_x, session.cur_z
-        dx, dz = px - bx, pz - bz
-        if abs(dx) >= abs(dz):
-            dest_x = bx - 1 if dx > 0 else bx + 1
-            dest_z = bz
-        else:
-            dest_x = bx
-            dest_z = bz - 1 if dz > 0 else bz + 1
-        run_dx = dest_x - px
-        run_dz = dest_z - pz
-        session.player_info_state.set_run(run_dx, run_dz)
-        session.cur_x = dest_x
-        session.cur_z = dest_z
+        step = -BARRIER_STEP if bx < session.cur_x else BARRIER_STEP
+        session.player_info_state.set_face_square(bx, bz)
+        run_movement(session, BARRIER_STEP, lambda player: force_walk(player, player.cur_x + step, player.cur_z))

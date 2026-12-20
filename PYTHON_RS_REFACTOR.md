@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route puzzle barrier crossings through forced walking.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind timed scenery changes to their region lifetime.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,21 +69,21 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Puzzle barrier movement
+## Active batch · Timed scenery and region reuse
 
-Extend test_puzzle_barrier_quick_pass_starts_once_and_prevents_retreat
-in [FoodTests](tests/test_food.py). Compare ToaRaidScript.walkThroughBarrier
-and ForcedWalk.kt with RaidTravel._walk_barrier and the existing force_walk.
-The script writes a run update and both coordinates immediately. Verify
-45135 Pass and Quick-Pass, two horizontal walking steps on successive
-ticks, refusal from inside, confirmation, repeat input, death and room
-replacement. Keep shared movement and cancellation with their engine owners.
-Check all Crondis barrier helpers and the actual Het, Apmeken, Scabaras
-and Crondis barrier placements before changing timing.
+Start at StepAwayTest.light_logs in [test_step_away](tests/test_step_away.py).
+Free a region after lighting a fire, reuse its slot and process expiry.
+Verify the new scenery remains intact and the previous fire cannot drop ashes.
+Compare BurnLogEvents, CampfireEvents and LocRepository.processDurations
+and isValid with LocWorld.schedule_revert, clear_rect and InstanceRegionManager._release.
+Keep normal expiry, replacement, extension and cancellation distinct.
 
-Then address delayed scenery cleanup below through live fire expiry and
-region reuse. Keep Wardens charging, obelisk attacks, phase progression,
-HP scaling and reward access separate from 11690 startup.
+Check gathering, thieving, single and paired doors and the Al Kharid gate.
+Revert keys have different shapes and are used for cancellation. Ensure
+external door state and campfire timers cannot outlive their locations.
+Next compare Crondis spawning with the pin. Keep Wardens charging, obelisk
+attacks, phase progression, HP scaling and reward access separate from
+11690 startup.
 
 **Crondis follow-up** · Check randomized crocodile sides, side walls,
 wave sizes and cooldowns from CrondisCoords and CrondisCrocodiles before
@@ -226,12 +226,6 @@ the browser item ID and slot path separately before adding support.
 
 These are open questions for later work. Recheck them against the branch
 before acting on them.
-
-**Delayed scenery cleanup** · Trace LocWorld.schedule_revert through
-firemaking and campfire expiry, gathering, thieving and door state. Region
-release clears current scenery but pending reverts have heterogeneous
-keys. Test extinguishing a fire after slot reuse without deleting new
-scenery or dropping ashes in a different party’s room.
 
 **Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,
