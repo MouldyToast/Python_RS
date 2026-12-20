@@ -261,27 +261,41 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
     async def verify_music_tab(self, page, session):
-        async def click(child, slot=None):
-            await page.mouse.click(*await self.widget_point(page, 239, child, slot))
+        async def displayed(row, name):
+            await page.wait_for_function("""([row, name]) => {
+                const client = window.testWidgetsOverlay().client;
+                return client.cs2Vm.varManager.getVarp(3883) === row &&
+                    client.widgetManager.getWidgetByUid((239 << 16) | 4).text === name;
+            }""", arg=[row, name], polling=50)
 
         async with asyncio.timeout(15):
-            await click(15)
+            buttons = await page.wait_for_function("""() => {
+                const overlay = window.testWidgetsOverlay();
+                const {left, top} = overlay.canvas.getBoundingClientRect();
+                const points = [15, 17, 16].map(child => {
+                    const widget = overlay.client.widgetManager.getWidgetByUid((239 << 16) | child);
+                    const rect = overlay.hitRects.find(hit => hit.widget === widget);
+                    if (rect) return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
+                });
+                return points.every(Boolean) && points;
+            }""", polling=50)
+            shuffle, skip, single = await buttons.json_value()
+            await page.mouse.click(*shuffle)
             while session.music_mode != 1 or session.music_track is None:
                 await asyncio.sleep(0.05)
             previous = session.music_track
-            await click(17)
-            while session.music_track is previous:
+            await page.mouse.click(*skip)
+            while session.music_track is previous or session.music_track is None:
                 await asyncio.sleep(0.05)
-            await click(16)
+            skipped = session.music_track
+            await page.mouse.click(*single)
             while session.music_mode != 2:
                 await asyncio.sleep(0.05)
+            # CS2 9290 recreates the jukebox children when varp 3883 changes.
+            await displayed(skipped.dbrow_id, skipped.display_name)
             for slot, row, name in ((810, 7073, "All Aboard"), (3, 2513, "Adventure")):
-                await click(11, slot)
-                await page.wait_for_function("""([row, name]) => {
-                    const client = window.testWidgetsOverlay().client;
-                    return client.cs2Vm.varManager.getVarp(3883) === row &&
-                        client.widgetManager.getWidgetByUid((239 << 16) | 4).text === name;
-                }""", arg=[row, name])
+                await page.mouse.click(*await self.widget_point(page, 239, 11, slot))
+                await displayed(row, name)
                 self.assertEqual(session.music_track.dbrow_id, row)
 
     async def verify_settings_side(self, page, session):

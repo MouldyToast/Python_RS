@@ -1,6 +1,7 @@
 from collections import deque
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
@@ -23,12 +24,11 @@ from game_server import PlayerSession
 from net import client_encoders
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ClientProt
-from tests.fixtures import MapTestCase
+from tests.fixtures import entity_definitions
 
 
-class InstanceMenus(MapTestCase):
+class InstanceMenus(TestCase):
     def setUp(self):
-        super().setUp()
         self.bus = EventBus()
         self.server = SimpleNamespace(bus=self.bus, packet_registry=PacketHandlerRegistry(), tick=100, _players={})
         self.regions = Mock()
@@ -39,7 +39,7 @@ class InstanceMenus(MapTestCase):
         self.script = KbdInstanceScript()
         self.script.startup(self.bus, self.server)
         dialogs.register_dialog_packets(self.server)
-        dispatcher = InteractionDispatcher(self.defs, None)
+        dispatcher = InteractionDispatcher(entity_definitions(), None)
         dispatcher.bus = self.bus
         self.inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock(),
                                          packet_registry=self.server.packet_registry)

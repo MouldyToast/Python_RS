@@ -1,13 +1,16 @@
+from contextlib import closing
 from functools import cache, cached_property
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest import TestCase
 
 from api.cache.cache_store import CacheStore
+from api.cache.db_repository import DbRepository
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.dumps_loader import DumpsLoader
 from api.parsers.entity_defs import EntityDefs, _parse_config_dump
 from engine.game.loc_world import LocWorld
+from engine.game.obj_type_decoder import decode_all_objs
 from engine.map.map_loader import GameMapLoader, load_loc_types
 from tools.browser_test_config import TEST_CACHE
 from web.cache_transport import validate_cache
@@ -29,6 +32,35 @@ def loaded_dumps():
     return DumpsLoader(DUMPS).load()
 
 
+@cache
+def entity_definitions():
+    definitions = EntityDefs(DUMPS).load()
+    for name in ("npcs", "objs", "locs", "invs", "objs_by_sym"):
+        setattr(definitions, name, MappingProxyType(getattr(definitions, name)))
+    return definitions
+
+
+@cache
+def packed_database(path):
+    with closing(CacheStore(path)) as store:
+        return DbRepository(store)
+
+
+@cache
+def packed_objects(path):
+    with closing(CacheStore(path)) as store:
+        return MappingProxyType(decode_all_objs(store))
+
+
+@cache
+def packed_scenery(path):
+    with closing(CacheStore(path)) as store:
+        validate_cache(store)
+        selectors = set(), set()
+        locs = load_loc_types(store, selectors)
+        return MappingProxyType(locs), tuple(map(frozenset, selectors))
+
+
 class WeaponTestCase(TestCase):
     @cached_property
     def equipment(self):
@@ -38,19 +70,17 @@ class WeaponTestCase(TestCase):
 class MapTestCase(TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.defs = EntityDefs(DUMPS).load()
+        cls.defs = entity_definitions()
         cls.cache = CacheStore(TEST_CACHE) if TEST_CACHE else None
         if cls.cache:
             cls.addClassCleanup(cls.cache.close)
-            validate_cache(cls.cache)
-            cls.selectors = set(), set()
-            cls.loc_types = MappingProxyType(load_loc_types(cls.cache, cls.selectors))
+            cls.loc_types, cls.selectors = packed_scenery(cls.cache.cache_dir)
 
     def setUp(self):
         if self.cache:
             self.map_loader = GameMapLoader(self.cache)
             self.map_loader._loc_types = self.loc_types
-            self.map_loader._scenery_selectors = tuple(group.copy() for group in self.selectors)
+            self.map_loader._scenery_selectors = tuple(map(set, self.selectors))
             self.world = LocWorld(self.map_loader.collision, self.loc_types)
             self.world.loc_angles = self.map_loader.loc_angles
             self.world.static_locs = self.map_loader.static_locs

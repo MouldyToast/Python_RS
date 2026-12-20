@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
-from api.cache.db_repository import DbRepository
 from api.instances.instance_region import InstanceRegion
 from api.player.player import Player
 from api.player_output import dialogs, ui_api
@@ -35,8 +34,8 @@ from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
 from content.skills.sailing import sailing_shipyard as yard
 from content.skills.sailing.sailing_defs import SLOOP_TYPE
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
-from engine.game.obj_type_decoder import decode_all_objs
 from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.fixtures import packed_database, packed_objects
 
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
@@ -45,10 +44,10 @@ class PackedBuildLifecycle(unittest.TestCase):
     def setUpClass(cls):
         cls.cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         cls.addClassCleanup(cls.cache.close)
-        cls.db = DbRepository(cls.cache)
+        cls.db = packed_database(cls.cache.cache_dir)
         cls.store = VarbitStore(cls.cache)
         cls.boats = load_sailing_boat_definitions(cls.db)
-        cls.objs = decode_all_objs(cls.cache)
+        cls.objs = packed_objects(cls.cache.cache_dir)
         cls.schematics = load_sailing_schematics(cls.db, obj_types=cls.objs)
         cls.parts = load_sailing_boat_parts(cls.db, cls.boats, schematics=cls.schematics)
         cls.facilities = load_sailing_facility_definitions(cls.db, cls.boats, schematics=cls.schematics)

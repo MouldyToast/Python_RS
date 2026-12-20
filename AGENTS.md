@@ -168,30 +168,72 @@ through its normal entry point when the change crosses modules.
 
 ## Verification and delivery
 
-For documentation-only requests, keep edits within the requested documents.
-Verify links, consistency with the plan and the final diff. Leave the active
-implementation batch unchanged unless the user asks to revise it.
+### Plan once per batch
 
-For implementation work, run focused behavioural tests after each change. Cover the
-normal path and relevant failure or interruption cases. Check packet
-decoding, movement and actor state where affected. Fix failures before
-moving on. For visual changes, verify the affected scene in game or with
-the relevant local profiler when available. Record the reproduction and
-what was observed.
+Record the starting commit, local changes, reference pins and relevant
+dependencies. Check for known failures in available logs. Reproduce the
+affected behaviour before changing it. A clean baseline doesn't require
+an extra full run. Map the shared owner, direct and indirect callers,
+registration, scheduled work and cleanup to their existing tests. Reuse
+that map for implementation, review and verification. Refresh it if code
+or references change.
 
-Review the combined diff and run final regressions once per batch. Choose
-coverage from the combined impact on production paths. For a scoped batch,
-group all affected modules and shared-path regressions in one
-`python -m unittest` invocation. For broad changes, run
-`python -m unittest discover -s tests -t .` and `node --test tests/*.mjs`.
-Full discovery covers the Python subsets. Avoid duplicate runs on unchanged
-code. After fixes, rerun the checks affected by the edits. Report failures,
-skips and unavailable checks.
+When delegating, split independent tracing, implementation and review.
+Give each file one writer. The primary agent owns shared contracts, stable
+references, integration, handover and publication. Share concise findings
+with paths, symbols and risks. Coordinate tests so agents don't repeat runs
+or compete for ports, saves, fixtures or browser resources. Read relevant
+definitions in full, bound searches to relevant paths and inspect the
+specific failures in saved logs. Keep successful output to counts, time
+and skips.
 
-Reuse parsed definitions from `tests.fixtures` and banking setup from
-`tests.bank_fixture`. Treat shared data as read-only. Copy any definition
-you need to change and give each case fresh player, inventory and world
-state. Use named subtests for the same behaviour with different inputs.
+### Select checks by impact
+
+For documentation-only requests, stay within the requested documents.
+Check links, consistency and the final diff. Preserve the active task
+unless the user asks to change it.
+
+After each implementation change, run the smallest behavioural test that
+exercises it. Add a lasting test for each confirmed regression. Exercise
+normal gameplay through registered entry points and check applicable
+boundaries including refusal, duplicate input, tick order, replacement,
+stale callbacks, movement, death, logout, partial failure, rollback,
+resource release, save and reload. Verify state, rewards and packets
+where affected. For visual changes, reproduce the scene in game or with
+the relevant local profiler when available and record the observation.
+
+Review the combined diff before the final pass. Choose the highest risk
+across all changed paths, including shared fixtures and indirect users.
+
+| Impact | Final verification |
+| --- | --- |
+| Isolated content or data | Affected behaviours and their registration or data consumers |
+| Shared operation with bounded callers | Group owner, all affected callers, lifecycle and adjacent integration tests in one run |
+| Broad, uncertain, shared execution, queues, movement, persistence or verification infrastructure | Full Python discovery and all Node tests |
+| Login, protocol, tick order or client compatibility | Full suites plus relevant native and browser integration checks. Confirm they actually ran. |
+
+Use `python -m tools.verify` with dotted unittest names and/or Node test
+files for grouped checks, or `python -m tools.verify --full` for both
+suites. See the [plan](PYTHON_RS_REFACTOR.md#verification-commands) for
+setup. The direct equivalents remain `python -m unittest discover -s tests -t .`
+and `node --test tests/*.mjs`. Keep Playwright isolated from CPU-heavy
+jobs. Independent lightweight checks can run together.
+
+Run the final pass once per integrated batch. Count unchanged focused
+checks toward scoped coverage. Full discovery includes Python subsets.
+After fixes or concurrent edits, rerun all invalidated checks. Repeat the
+full pass if the impact is broad or unclear. Compare test identities when
+changing discovery or fixtures. Never trade an assertion, scenario or
+timeout for speed. Investigate failures and unexpected skips, repair
+setup and report the original result and any isolated rerun. A retry
+alone cannot establish the cause. Publish only verified work.
+
+Reuse parsed definitions from `tests.fixtures` and bank setup from
+`tests.bank_fixture`. Share only read-only inputs. Copy any records you
+change, isolate global registrations and give each case fresh player,
+inventory, world and mutable state. Close cache handles and use temporary
+saves. Keep decoder and startup tests on their real loading paths. Use
+named subtests for the same behaviour with different inputs.
 
 Use the manual `WebGL visible draw` GitHub Actions workflow when the user asks
 for it or when the change needs a repeatable CI capture or benchmark that local

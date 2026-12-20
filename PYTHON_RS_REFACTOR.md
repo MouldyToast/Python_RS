@@ -20,47 +20,35 @@ gameplay needs only a content script, definitions and tests.
    migrate every affected content caller and remove obsolete paths in the
    same change. Run focused gameplay tests, then repeat for related work.
 
-Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
-directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
+## Verification commands
+
+Follow [AGENTS.md](AGENTS.md#verification-and-delivery) for the required
+coverage. Run from the checkout with Python 3.12+, Node and the existing
+test dependencies. In the prepared cloud environment use
+
+```sh
+export OSRS_CACHE_2796=/workspace/openrs2-2796/cache
+export PYTHON_RS_TEST_CACHE="$OSRS_CACHE_2796"
+export HOME=/workspace
+```
+
+Elsewhere point both variables to the same extracted cache. Set
+`PYTHON_RS_CHROMIUM` when using system Chromium. For focused development
+use `python -m unittest` with a dotted case or method. For grouped checks
+and the final pass use [tools.verify](tools/verify.py). It validates
+the cache for Python runs, prints a short summary and saves detailed
+logs and timings under a unique temporary directory. Set `TMPDIR` to an
+existing scratch directory to choose its parent. Check the exit status
+and counts. Empty selection, skips and failures require investigation.
 
 ## Direction and scope
 
-Use OpenRune to identify the small, reusable operations that make gameplay
-easy to write. Content owns rules, choices, rewards and feedback. The API
-gives authors discoverable operations. The engine owns state, validation,
-execution order, suspension, cancellation and cleanup.
-
-Keep Python_RS standalone. Retain the revision 243 protocol and both
-transports, cache 2796 readers, definitions, JSON saves, configuration,
-automatic discovery, launch commands and existing tick loop. Exclude
-OpenRune’s dependency injection, Gradle layout, or-cache, YAML, database
-services and code generation. If a useful operation depends on those
-systems, identify the behaviour and use existing Python facilities.
-Matching revisions do not guarantee matching cache data or gameplay rules.
-Recheck older observations against the new pin before acting on them.
-
-### How to compare each responsibility
-
-1. **OpenRune to Python_RS.** Start at a working content call. Trace its
-   public API into the engine, including ticks, validation, failure,
-   replacement, disconnect and cleanup. Find the Python equivalent by
-   behaviour, including responsibilities hidden inside larger modules.
-2. **Python_RS to OpenRune.** Look for repeated checks, callback chains,
-   private state writes and manual cleanup in production scripts. Trace
-   indirect users through discovery, input handlers and event dispatch.
-   Identify the smallest shared operation that would remove that work.
-3. Choose **Retain** for an adequate owner, **Refactor** for an existing
-   operation needing improvement, **Extract** for a misplaced responsibility,
-   **Implement** for a missing capability with real callers, or **Exclude**
-   for unnecessary infrastructure. Document the evidence and author benefit.
-   Base decisions on behaviour and ownership regardless of file size.
-4. Reuse the natural owner. Extract a named module inside an existing
-   package only when no suitable owner exists. Keep one implementation.
-   Obtain explicit approval before adding a subsystem or top-level package.
-5. For each implementation batch, change the shared operation and **all
-   affected content and other callers together**. Remove superseded paths.
-   Demonstrate the simpler script and verify it through normal gameplay,
-   including interruption and cleanup, before advancing to another area.
+Apply the [Python-first rules](AGENTS.md#python-first-api-and-engine-work)
+and [two-way comparison](AGENTS.md#compare-each-responsibility-in-both-directions)
+to every responsibility. Recheck older observations against the pin.
+Matching revisions do not guarantee matching data or gameplay rules.
+Keep Python_RS standalone and preserve revision 243, cache 2796, JSON
+saves, automatic discovery, both clients and the existing tick loop.
 
 ### Comparison priorities
 
@@ -108,6 +96,16 @@ freed by a failed attempt.
    saved at-sea pose, world entity packet order, rider and observer state,
    and later retry. Follow up with preview hull replacement and static
    ships where they share the same allocation lifecycle.
+
+**Verification order** · Start with the boarding regression, then group
+the owner, login and observer tests during development. Extend the group
+as the caller map grows. Deck entry crosses persistence, login and world
+entity packets, so finish with full discovery including live login.
+
+```sh
+python -m tools.verify tests.test_sailing_boarding tests.test_sailing_persistence tests.test_world_entity_scene tests.test_sailing_static_ships
+python -m tools.verify --full
+```
 
 ## Outstanding client and interface checks
 
@@ -319,16 +317,9 @@ separate and preserve the server's completed-quest defaults.
 
 ## Delivery and handover
 
-- Follow AGENTS.md. Refactor in place, use clearly named owners,
-  migrate all callers and remove obsolete paths. Preserve standalone
-  operation, revision 243, cache 2796, JSON saves and both clients.
-- Review the combined diff. Run one final regression pass for the batch
-  following [AGENTS.md](AGENTS.md#verification-and-delivery). Group affected
-  modules for scoped changes or run the full suites for broad changes.
-- Fetch before publishing. Commit and push the verified batch together
-  to `rev243_refactor` only. Fetch again and verify the remote commit and
-  changed files. Never push or merge into `main` or `rev243_testing`.
-  Use the latter only for individual examples or tests.
+- Follow [verification and delivery](AGENTS.md#verification-and-delivery).
+  Fetch before publishing, push only to `rev243_refactor` and verify the
+  fetched commit and file contents. Preserve concurrent changes.
 - Report `git diff --name-status -M` and `git diff --numstat -M` between
   starting and verified commits. Separate production files and line totals
   (+/−/net) from tests, docs and data. Explain new files, ownership,

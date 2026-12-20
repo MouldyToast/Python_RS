@@ -13,7 +13,6 @@ from api.account.character.character_repository import CharacterRepository
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import CacheStore
-from api.cache.db_repository import DbRepository
 from api.combat.combat_commons.types import CombatState
 from api.combat.death.player_death import player_death
 from api.inv_plugin.combat_equipment_ops import handle_inventory_click
@@ -29,13 +28,13 @@ from content.skills.sailing import sailing_tasks as tasks
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, INV_BANK, get_inv, inv_count
 from engine.game.npc_type_decoder import decode_all_npcs
-from engine.game.obj_type_decoder import decode_all_objs
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output
+from tests.fixtures import packed_database, packed_objects
 
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
@@ -44,9 +43,10 @@ class PackedTaskRewardTests(unittest.TestCase):
     def setUpClass(cls):
         cls.cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         cls.addClassCleanup(cls.cache.close)
-        db = DbRepository(cls.cache)
+        db = packed_database(cls.cache.cache_dir)
         cls.catalog = load_sailing_port_task_tables(db)
-        cls.obj_types = decode_all_objs(cls.cache)
+        cls.obj_types = packed_objects(cls.cache.cache_dir)
+        cls.stackable = frozenset(i for i, typ in cls.obj_types.items() if typ.stackable or typ.certtemplate > 0)
         cls.npc_types = decode_all_npcs(cls.cache)
         cls.docks = load_sailing_dock_definitions(db)
         cls.rewards = load_port_task_rewards(cls.catalog, cls.docks, cls.obj_types,
@@ -73,9 +73,7 @@ class PackedTaskRewardTests(unittest.TestCase):
             stack.enter_context(patch("api.player_output.output." + name))
         self.message = stack.enter_context(patch("api.player_output.ui_api.mes"))
         stack.enter_context(patch("engine.game.inv.inv_send"))
-        stack.enter_context(patch("engine.game.inv._STACKABLE", {
-            i for i, typ in self.obj_types.items() if typ.stackable or typ.certtemplate > 0
-        }))
+        stack.enter_context(patch("engine.game.inv._STACKABLE", self.stackable))
         self.box = stack.enter_context(patch.object(tasks, "item_statement", wraps=tasks.item_statement))
         self.session.ui = InterfaceState(self.bus)
         self.session.logged_in = True

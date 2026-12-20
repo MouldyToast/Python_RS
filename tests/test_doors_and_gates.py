@@ -101,6 +101,7 @@ class DoorAndGateTests(MapTestCase):
             self.enterContext(patch(target))
 
     def start_skills(self):
+        self.enterContext(patch("api.skills.production_task._TASK_ATTRS", []))
         with (patch.object(sym_resolve, "_loader", None),
               patch("content.skills.construction.construction._register_commands"),
               patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS")):

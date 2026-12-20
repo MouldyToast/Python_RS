@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from copy import copy
 from dataclasses import fields, replace
 from hashlib import sha256
 from pathlib import Path
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 from api.account.character.character_repository import CharacterRepository
 from api.account.loader.account_loader import AccountLoader
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
-from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
+from api.cache.db_repository import DbColumn, load_db_row, load_db_table
 from api.config import refs
 from api.player_output.interfaces import InterfaceState
 from api.instances.world_entity_scene import WorldEntityScene
@@ -40,10 +41,10 @@ from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipy
 from engine.game.player_queue import process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.inv import INV_INVENTORY, INV_WORN, INV_SIZES, get_inv
-from engine.game.obj_type_decoder import decode_all_objs
 from engine.game.npc_type_decoder import decode_npc
 from api.stats.stats import STAT_CONSTRUCTION, STAT_SAILING, xp_for_level
 from engine.map.map_loader import decode_locs
+from tests.fixtures import packed_database, packed_objects
 
 
 class DbDecoderTests(unittest.TestCase):
@@ -85,10 +86,15 @@ class DbDecoderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
 class SailingPackedCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        cls.addClassCleanup(cls.cache.close)
+        cls.db = packed_database(cls.cache.cache_dir)
+        cls.varbits = VarbitStore(cls.cache)
+
     def test_saved_slot_varbits_match_the_packed_revision_243_symbols(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        varbits = VarbitStore(cache)
+        varbits = self.varbits
         dumps = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
         symbols = load_sym_names(dumps, "varbit.sym")
         fields = {
@@ -111,10 +117,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertIsNotNone(varbits.get(varbit_id))
 
     def test_shipwright_service_bindings_use_existing_spawns_and_packed_npc_ops(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        definitions = load_sailing_dock_definitions(DbRepository(cache))
-        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 9)
+        definitions = load_sailing_dock_definitions(self.db)
+        files = read_group_files(self.cache, 2, ArchiveIndex.parse(self.cache, 2), 9)
         path = Path(__file__).resolve().parents[1] / "data" / "npc_spawns.json"
         spawns = {row["npc_id"]: row for row in json.loads(path.read_text(encoding="utf-8"))}
         self.assertEqual({npc_id: dock.dbrow for npc_id, dock in DOCK_BY_SHIPWRIGHT_ID.items()},
@@ -133,9 +137,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             validate_shipwright_npcs(invalid)
 
     def test_dock_definitions_and_shore_gangplanks_match_revision_243(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_dock_definitions(db)
         self.assertEqual(len(definitions), 62)
         self.assertEqual(set(definitions) - {dock.dbrow for dock in DOCK_LIST}, {17362})
@@ -147,7 +149,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(len(set(references)), 10)
         self.assertLessEqual(set(references), quests)
         self.assertEqual(set(db.tables[194]), {0, 1, 2, 4, 5, 13})  # Geometry is server-side.
-        index = ArchiveIndex.parse(cache, 5)
+        index = ArchiveIndex.parse(self.cache, 5)
         locations = {}
         for dock in DOCK_LIST:
             with self.subTest(dock=dock.name):
@@ -155,7 +157,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 x, z = dock.loc
                 square = (x >> 6) << 8 | (z >> 6)
                 if square not in locations:
-                    loc_file = read_group_files(cache, 5, index, square)[1]
+                    loc_file = read_group_files(self.cache, 5, index, square)[1]
                     locations[square] = {(loc, lx, lz) for loc, lx, lz, _, _, _ in decode_locs(loc_file)}
                 self.assertIn((dock.gangplank_loc_id, x & 63, z & 63), locations[square])
                 self.assertIs(gangplank._clicked_dock({"x": x, "z": z, "level": dock.level}), dock)
@@ -170,9 +172,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(cavern.return_coords, (2583, 8605, 0))
 
     def test_dock_reader_rejects_invalid_quest_reference(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = copy(self.db)
         rows = db.get_rows(194)
         row = next(row for row in rows if db.get_column(row, 5) is not None)
         invalid = replace(row, columns={**row.columns, 5: DbColumn((74,), ((-1,),))})
@@ -185,13 +185,11 @@ class SailingPackedCacheTests(unittest.TestCase):
                 load_sailing_dock_definitions(db)
 
     def test_guest_disembarking_uses_packed_mooring_requirement(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        docks = load_sailing_dock_definitions(DbRepository(cache))
+        docks = load_sailing_dock_definitions(self.db)
         server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         dock = DOCK_BY_NAME["Buccaneers' Haven"]
         xp = xp_for_level(76) * 100
-        guest = SimpleNamespace(varps=PlayerVarps(VarbitStore(cache)), stats={STAT_SAILING: (99, xp - 1)})
+        guest = SimpleNamespace(varps=PlayerVarps(self.varbits), stats={STAT_SAILING: (99, xp - 1)})
         fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
         record = SimpleNamespace(
             state=SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=dock.level),
@@ -228,9 +226,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             move.assert_called_once_with(guest, 2081, 3689, 0)
 
     def test_guest_can_leave_at_an_already_moored_port_without_level(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        docks = load_sailing_dock_definitions(DbRepository(cache))
+        docks = load_sailing_dock_definitions(self.db)
         server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         dock = DOCK_BY_NAME["Catherby"]
         fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
@@ -238,7 +234,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             state=SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=dock.level),
             rider_session=SimpleNamespace(sailing_dock=dock),
         )
-        guest = SimpleNamespace(varps=PlayerVarps(VarbitStore(cache)), stats={STAT_SAILING: (1, 0)}, sailing_guest_boat=record)
+        guest = SimpleNamespace(varps=PlayerVarps(self.varbits), stats={STAT_SAILING: (1, 0)}, sailing_guest_boat=record)
         with (
             patch("api.player_output.dialogs.mesbox") as message,
             patch("api.sailing.sailing_ui_helpers._fade_to_black"),
@@ -256,9 +252,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             move.assert_called_once_with(guest, *dock.return_coords)
 
     def test_owner_disembark_checks_packed_level_before_and_after_fade(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        docks = load_sailing_dock_definitions(DbRepository(cache))
+        docks = load_sailing_dock_definitions(self.db)
         server = SimpleNamespace(sailing_content=SimpleNamespace(docks=docks))
         previous = DOCK_BY_NAME["Port Sarim"]
         for dock in (DOCK_BY_NAME["Catherby"], DOCK_BY_NAME["Buccaneers' Haven"]):
@@ -269,7 +263,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 bad = (99, xp - 1) if dock.is_mooring_point else (level - 1, xp)
                 fine_x, fine_z, angle = dock_pose(dock, RAFT_TYPE)
                 boat = SimpleNamespace(we_index=1024, fine_x=fine_x, fine_z=fine_z, level=dock.level, angle=angle)
-                owner = SimpleNamespace(username="Owner", varps=PlayerVarps(VarbitStore(cache)), sailing_boat=boat, sailing_dock=previous,
+                owner = SimpleNamespace(username="Owner", varps=PlayerVarps(self.varbits), sailing_boat=boat, sailing_dock=previous,
                                         sailing_data_slot=2, sailing_boat_type=RAFT_TYPE,
                                         stats={STAT_SAILING: bad})
                 state = get_sailing_state(owner)
@@ -325,22 +319,18 @@ class SailingPackedCacheTests(unittest.TestCase):
                     process_queues(owner)
 
     def test_cargo_inventory_sizes_match_the_packed_inv_types(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 5)
+        files = read_group_files(self.cache, 2, ArchiveIndex.parse(self.cache, 2), 5)
         self.assertEqual(tuple(INV_CARGO_HOLD.values()), (963, 964, 965, 966, 967))
         for inv_id in INV_CARGO_HOLD.values():
             self.assertEqual(files[inv_id], b"\x02" + INV_SIZES[inv_id].to_bytes(2, "big") + b"\x00")
 
     def test_revision_243_boat_definitions(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        raw = cache.read_group(255, 2)
+        raw = self.cache.read_group(255, 2)
         self.assertEqual(
             sha256(raw[:container_size(raw)]).hexdigest(),
             "e60bc58e0824bcba3fa217eeb7c25dafbb5e6470ab7a3708a0b151a1c6cc90b4",
         )
-        db = DbRepository(cache)
+        db = self.db
         rows = db.get_rows(166)
         self.assertEqual([row.id for row in rows], [8110, 8111, 8112, 8113, 17348])
         self.assertNotIn(3, rows[0].columns)
@@ -355,9 +345,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         )
 
     def test_fitted_holds_use_cache_stats_and_keep_saved_hotspot_option_order(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         self.assertEqual(len(definitions.facilities), 95)
         self.assertEqual(sum(facility.cargo_capacity is not None for facility in definitions.facilities.values()), 21)
@@ -380,9 +368,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                             self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 1), 0)
 
     def test_cache_facilities_match_the_retired_revision_243_tables(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
         records = {}
         for type_id, hotspots in definitions.hotspots_by_type.items():
@@ -407,13 +393,11 @@ class SailingPackedCacheTests(unittest.TestCase):
         from engine.routefinder.collision_flags import LOC, LOC_PROJ_BLOCKER, LOC_ROUTE_BLOCKER
         from net.zone_codecs import build_loc_add_change
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
-        loader = GameMapLoader(cache)
+        loader = GameMapLoader(self.cache)
         manager = InstanceRegionManager(loader)
-        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 6)
+        files = read_group_files(self.cache, 2, ArchiveIndex.parse(self.cache, 2), 6)
         loc_types = loader._ensure_loc_types()
         collision = loader.collision
         values = {}
@@ -493,11 +477,9 @@ class SailingPackedCacheTests(unittest.TestCase):
         from engine.routefinder.collision_flags import LOC
         from net.zone_codecs import build_loc_add_change
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
-        loader = GameMapLoader(cache)
+        loader = GameMapLoader(self.cache)
         manager = InstanceRegionManager(loader)
         with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
             region = alloc_boat_instance(SKIFF_TYPE)
@@ -557,9 +539,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         from api.instances.instance_region import InstanceRegion
         from api.sailing.boat_scene import instance_coord
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
         server = SimpleNamespace(sailing_content=SimpleNamespace(boats=boats, facilities=definitions, workbench=SimpleNamespace(hammers={29775}, saws={24880})))
@@ -627,9 +607,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         from engine.map.map_loader import GameMapLoader
         from net.client_encoders import oploc
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
         server = SimpleNamespace(
@@ -637,7 +615,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             sailing_content=SimpleNamespace(facilities=definitions, boats=boats, schematics=load_sailing_schematics(db)),
             packet_registry=Mock(),
         )
-        manager = InstanceRegionManager(GameMapLoader(cache))
+        manager = InstanceRegionManager(GameMapLoader(self.cache))
         with patch("api.sailing.boat_scene.get_region_manager", return_value=manager):
             region = alloc_boat_instance(SLOOP_TYPE)
         self.addCleanup(manager.free, region)
@@ -735,12 +713,10 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertEqual(values[second_key], len(second.options) + 1)
 
     def test_cargo_whitelist_matches_packed_items_and_category_members(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        whitelist = load_sailing_cargo_whitelist(DbRepository(cache))
+        whitelist = load_sailing_cargo_whitelist(self.db)
         self.assertEqual(len(whitelist.item_ids), 78)
         self.assertEqual(whitelist.categories, {1176, 2280, 2294, 2295, 2296})
-        objects = decode_all_objs(cache)
+        objects = packed_objects(self.cache.cache_dir)
         for obj_id in (377, 31918, 31932, 31964, 32435, 32822, 32847):
             self.assertTrue(whitelist.allows(obj_id, objects), obj_id)
         for obj_id in (378, 995, 1511):
@@ -749,9 +725,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertFalse(whitelist.allows(32435, objects, category=2296))
 
     def test_fitted_mast_resolves_packed_stats_and_trim_uses_the_active_boat_slot(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         catalog = load_sailing_boat_parts(db, boats)
         parts = catalog[2]
@@ -787,9 +761,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         advance.assert_called_once_with(session, STAT_SAILING, 64)
 
     def test_hull_keel_stats_follow_the_saved_boat_slot(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_boat_parts(db, load_sailing_boat_definitions(db))
         self.assertEqual([len(definitions[type_id].upgrades["hull"]) for type_id in range(3)], [7, 7, 7])
         self.assertEqual([len(definitions[type_id].upgrades["keel"]) for type_id in range(3)], [0, 7, 7])
@@ -812,10 +784,8 @@ class SailingPackedCacheTests(unittest.TestCase):
                          definitions[2].fitted(varps, 1))
 
     def test_saved_names_and_health_survive_first_acquisition_relog_guest_and_preview(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
-        varbits = VarbitStore(cache)
+        db = self.db
+        varbits = self.varbits
         boats = load_sailing_boat_definitions(db)
         appearance = load_sailing_appearance_tables(db)
         facilities = load_sailing_facility_definitions(db, boats)
@@ -910,10 +880,8 @@ class SailingPackedCacheTests(unittest.TestCase):
 
     def test_existing_supplemental_references_resolve_in_packed_indexes(self):
         """Check reference existence, not visual or animation parity."""
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        configs = ArchiveIndex.parse(cache, 2).group_file_ids
-        sounds = ArchiveIndex.parse(cache, 4).group_file_ids
+        configs = ArchiveIndex.parse(self.cache, 2).group_file_ids
+        sounds = ArchiveIndex.parse(self.cache, 4).group_file_ids
         for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
             with self.subTest(boat=boat.key):
                 sequences = set(boat.preload_anims)
@@ -935,9 +903,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertLessEqual(synths, sounds.keys())
 
     def test_boarding_uses_fitted_cache_stats_without_mutating_supplemental_stats(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         for boat in (RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE):
@@ -962,9 +928,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                 self.assertIs(boat.stats, supplemental)
 
     def test_shipyard_repairs_only_the_selected_boat_to_its_fitted_maximum(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         definitions = load_sailing_boat_parts(db, load_sailing_boat_definitions(db))
         server = SimpleNamespace(sailing_content=SimpleNamespace(boat_parts=definitions))
         first_hp_bit, _ = boat_hp_varbits(1)
@@ -1004,9 +968,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(values[VB_SIDEPANEL_HP], 360)
 
     def test_shipyard_sail_build_spends_cache_materials_and_updates_only_the_selected_boat(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         facilities = load_sailing_facility_definitions(db, boats)
@@ -1083,9 +1045,7 @@ class SailingPackedCacheTests(unittest.TestCase):
         from api.sailing.boat_scene import _place_deck_locs
         from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         definitions = load_sailing_facility_definitions(db, boats)
         parts = load_sailing_boat_parts(db, boats)
@@ -1154,9 +1114,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                     self.assertNotIn(boat_slot_varbit(slot, _SLOT_OWNED), guest_values)
 
     def test_fitted_underside_parts_use_packed_placement_and_preserve_deck_order(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         records = {}
@@ -1196,15 +1154,13 @@ class SailingPackedCacheTests(unittest.TestCase):
         from api.sailing.boat_collision import BoatHull
         from api.sailing.boat_scene import instance_coord, make_zone_lookup
 
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
-        entities = WorldEntityRepository(cache)
+        entities = WorldEntityRepository(self.cache)
         boat_rows = {row.id: row for row in db.get_rows(166)}
         hull_rows = {row.id: row for row in db.get_rows(178)}
-        index = ArchiveIndex.parse(cache, 5)
+        index = ArchiveIndex.parse(self.cache, 5)
         varps = SimpleNamespace(get_varbit=lambda _: 0)
         region = SimpleNamespace(base_x=6432, base_z=32)
         for type_id, (base, expected_hull, expected_board) in enumerate((
@@ -1217,7 +1173,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertIsNone(db.get_column(boat_rows[boats[type_id].row_id], 33))
             bx, bz = base.subscene_base
             group = (bx >> 6) << 8 | (bz >> 6)
-            static_locs = decode_locs(read_group_files(cache, 5, index, group)[1])
+            static_locs = decode_locs(read_group_files(self.cache, 5, index, group)[1])
             # These supplemental placements are not baked into the map template.
             for loc in base.deck_locs:
                 self.assertNotIn((loc.loc_id, loc.x & 63, loc.z & 63, loc.level, loc.shape, loc.rotation), static_locs)
@@ -1249,9 +1205,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                                          (fitted.template_zone[0], fitted.template_zone[1] + 1, 1, 0))
 
     def test_all_rig_options_use_packed_placements_and_animation_anchors(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         rows = {table: {row.id: row for row in db.get_rows(table)} for table in (179, 181, 230)}
@@ -1299,9 +1253,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                         self.assertEqual(len(updated.deck_locs), len(fitted.deck_locs))
 
     def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(
@@ -1404,9 +1356,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                          parts[1].upgrades["steering"][1].rapid_resistance)
 
     def test_shipyard_persists_cosmetics_and_preserves_the_fitted_mast(self):
-        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
-        self.addCleanup(cache.close)
-        db = DbRepository(cache)
+        db = self.db
         boats = load_sailing_boat_definitions(db)
         parts = load_sailing_boat_parts(db, boats)
         server = SimpleNamespace(

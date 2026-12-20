@@ -15,7 +15,7 @@ from api.stats.stats import STAT_CONSTRUCTION
 from content.skills.sailing import sailing_shipyard_workbench as wb
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, INV_WORN, Inv, get_inv, inv_add, inv_count, inv_remove
-from engine.game.obj_type_decoder import decode_all_objs
+from tests.fixtures import packed_objects
 
 
 @skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
@@ -24,7 +24,7 @@ class WorkbenchTests(TestCase):
     def setUpClass(cls):
         cls.cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         cls.addClassCleanup(cls.cache.close)
-        cls.types = decode_all_objs(cls.cache)
+        cls.types = packed_objects(cls.cache.cache_dir)
         cls.dumps = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
         cls.definitions = load_workbench_definitions(cls.cache, cls.types, cls.dumps)
 
