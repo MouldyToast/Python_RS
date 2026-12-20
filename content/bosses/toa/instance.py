@@ -1054,39 +1054,30 @@ class ToaInstanceScript(InstanceScript):
     # ------------------------------------------------------------------
     # Crondis puzzle
     # ------------------------------------------------------------------
-    # Mechanics (CrondisPuzzleDetector.java + dump.npc):
-    #   One palm tree (size=5) at room center, visual stages 11700-11704.
-    #   11700-11703 have op1=Water.  11704 (fully watered) has no ops.
-    #   On live: player fills jug at waterfall tiles, waters tree,
-    #   hitsplat shows amount absorbed (max 100), crocodiles attack.
-    #   Simplified for sitting 2: each Water click advances one stage.
-    #   Full jug/waterfall/crocodile mechanics are additive future work.
-
     def _enter_crondis(self, session):
         """Spawn the palm + ground water containers, start the croc
         spawner.  Water target scales with party size at room entry:
         175 + 125 per additional occupant (wiki)."""
         raid = session.toa_raid
         occupants = max(1, len(session.occupants))
-        raid.game_state["crondis"] = {
+        rs = raid.game_state["crondis"] = {
             "stage": 0,
             "complete": False,
-            "palm_npc_index": None,
+            "palm": None,
             "water": 0,
             "water_needed": (CRONDIS_WATER_BASE
                              + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
             "fills": {},                # username -> container fill 0-100
-            "crocs": set(),             # live croc npc indexes
+            "crocs": set(),
             "trap_statues": [],         # (x, z, shape, angle, anim)
             "trap_strips": [],          # (x, z, shape, angle, [tiles])
         }
-        self._discover_crondis_traps(session,
-                                     raid.game_state["crondis"])
+        self._discover_crondis_traps(session, rs)
         npc = self.manager.npcs.spawn(
             session, PALM_STAGES[0], *PALM_SPAWN)
         if npc is not None:
             npc.movement_locked = True
-            raid.game_state["crondis"]["palm_npc_index"] = npc.index
+            rs["palm"] = npc.life_id
             self._mark_npc_collision(npc)
             logger.info(f"toa: crondis palm spawned, npc_index={npc.index}")
         else:
@@ -1097,20 +1088,19 @@ class ToaInstanceScript(InstanceScript):
         # players' REBUILD from the swap_region telejump lands this
         # same tick — anything sent now is wiped client-side.
         self.manager.schedule(
-            2, lambda: self._spawn_crondis_containers(session))
+            2, lambda: self._spawn_crondis_containers(session, rs))
 
         # Croc spawner — self-rescheduling tick poll (Jad pattern).
         self.manager.schedule(3,
-                              lambda: self._croc_tick(session, 0))
+                              lambda: self._croc_tick(session, rs, 0))
 
-    def _spawn_crondis_containers(self, session):
-        """Post-rebuild container spawn (obj 27295, op3=Take rides the
-        generic ground-item take path)."""
-        if session.id not in self.manager.sessions:
-            return
+    def _crondis_active(self, session, rs):
         raid = session.toa_raid
-        rs = raid.game_state.get("crondis")
-        if rs is None or raid.current_room != "crondis":
+        return (self.manager.session_for_id(session.id) is session and raid.current_room == "crondis"
+                and raid.game_state.get("crondis") is rs and not rs["complete"])
+
+    def _spawn_crondis_containers(self, session, rs):
+        if not self._crondis_active(session, rs):
             return
         from engine.game.ground_obj import get_ground_objs
         region = self.manager.regions.get(session.id)
@@ -1182,7 +1172,7 @@ class ToaInstanceScript(InstanceScript):
         inst_session, raid, rs = self._crondis_state(session)
         if rs is None or rs["complete"]:
             return
-        if npc.index != rs.get("palm_npc_index"):
+        if npc.life_id != rs["palm"]:
             return
         uname = session.username.lower()
         fill = rs["fills"].get(uname, 0)
@@ -1215,9 +1205,7 @@ class ToaInstanceScript(InstanceScript):
                      // max(1, rs["water_needed"]))
         if target == rs["stage"]:
             return
-        npc = next((n for n in self.manager.npcs.members(
-                        inst_session.id)
-                    if n.index == rs["palm_npc_index"]), None)
+        npc = self.manager.npcs.find(inst_session.id, rs["palm"])
         if npc is None:
             return
         palm_x, palm_z = npc.cur_x, npc.cur_z
@@ -1228,7 +1216,7 @@ class ToaInstanceScript(InstanceScript):
         rs["stage"] = target
         if next_npc is not None:
             next_npc.movement_locked = True
-            rs["palm_npc_index"] = next_npc.index
+            rs["palm"] = next_npc.life_id
             self._mark_npc_collision(next_npc)
 
     def _complete_crondis(self, inst_session, rs):
@@ -1240,11 +1228,8 @@ class ToaInstanceScript(InstanceScript):
         if room.stage == toa_scaling.EncounterStage.STARTED:
             self._do_complete_room(inst_session, raid, room)
         # Despawn remaining crocs; spawner self-terminates on complete.
-        for idx in list(rs["crocs"]):
-            croc = next((n for n in self.manager.npcs.members(
-                             inst_session.id) if n.index == idx), None)
-            if croc is not None:
-                self.manager.npcs.remove(inst_session, croc)
+        for croc in self.manager.npcs.members(inst_session.id, lives=rs["crocs"]):
+            self.manager.npcs.remove(inst_session, croc)
         rs["crocs"].clear()
         self.manager._message_occupants(
             inst_session,
@@ -1450,24 +1435,12 @@ class ToaInstanceScript(InstanceScript):
                 apply_typeless_hit(
                     p, random.randint(TRAP_DAMAGE_MIN, TRAP_DAMAGE_MAX))
 
-    def _croc_tick(self, session, tick_no):
-        """Self-rescheduling per-tick croc AI (Jad healer pattern):
-        spawn up to CROC_MAX_ALIVE, step each croc one tile toward the
-        palm, bite (drain water) when adjacent to the palm's 5x5."""
-        if session.id not in self.manager.sessions:
-            return                              # instance gone
-        raid = session.toa_raid
-        rs = raid.game_state.get("crondis")
-        if (rs is None or rs["complete"]
-                or raid.current_room != "crondis"):
-            return                              # spawner terminates
-        alive = {}
-        for n in self.manager.npcs.members(session.id):
-            if n.index in rs["crocs"] and n.hp != 0:
-                alive[n.index] = n
-        rs["crocs"] = set(alive)
+    def _croc_tick(self, session, rs, tick_no):
+        if not self._crondis_active(session, rs):
+            return
+        alive = [npc for npc in self.manager.npcs.members(session.id, lives=rs["crocs"]) if npc.hp]
+        rs["crocs"] = {npc.life_id for npc in alive}
 
-        # Spawn
         if (len(alive) < CROC_MAX_ALIVE
                 and tick_no >= CROC_SPAWN_INTERVAL
                 and tick_no % CROC_SPAWN_INTERVAL == 0):
@@ -1480,24 +1453,21 @@ class ToaInstanceScript(InstanceScript):
                 if croc is not None:
                     croc.max_hp = croc.max_hp or 30
                     croc.hp = croc.hp or croc.max_hp
-                    rs["crocs"].add(croc.index)
+                    rs["crocs"].add(croc.life_id)
 
         # Walk / eat + trap volley — one bad actor must not kill the
         # poll (the reschedule below is the room's heartbeat).
         try:
-            palm = next((n for n in self.manager.npcs.members(
-                             session.id)
-                         if n.index == rs.get("palm_npc_index")), None)
+            palm = self.manager.npcs.find(session.id, rs["palm"])
             if palm is not None:
-                for croc in alive.values():
+                for croc in alive:
                     self._croc_step_or_eat(session, rs, croc, palm,
                                            tick_no)
             self._trap_tick(session, rs, tick_no)
         except Exception:
             logger.exception("toa: crondis tick actor failed")
 
-        self.manager.schedule(1, lambda: self._croc_tick(session,
-                                                         tick_no + 1))
+        self.manager.schedule(1, lambda: self._croc_tick(session, rs, tick_no + 1))
 
     def _croc_step_or_eat(self, session, rs, croc, palm, tick_no):
         """One croc tick: adjacent to the palm footprint → bite every
@@ -1611,9 +1581,9 @@ class ToaInstanceScript(InstanceScript):
         path_level = raid.boss_levels[toa_scaling.TOAPath.CRONDIS]
         _, _, damage_factor, _ = toa_scaling.compute_scaling_factors(raid.raid_level, min(6, path_level))
         rs = raid.game_state["zebak"] = {
-            "zebak_index": npc.index,
+            "zebak": npc.life_id,
             "damage_factor": damage_factor,
-            "tail_index": tail.index if tail else None,
+            "tail": tail.life_id if tail else None,
             "last_anim": None,
             # Special-attack tracking
             "threshold_idx": 0,
@@ -1626,11 +1596,9 @@ class ToaInstanceScript(InstanceScript):
             "pending_acid": [],
             # Acid pools: [(instance_x, instance_z), ...]
             "acid_tiles": [],
-            # Active sub-NPC indices
-            "boulder_indices": [],
-            "jug_indices": [],
-            "jug_pushes": {},
-            "wave_indices": [],
+            "boulders": set(),
+            "jugs": set(),
+            "waves": set(),
             "wave_direction": 1,
         }
 
@@ -1700,14 +1668,8 @@ class ToaInstanceScript(InstanceScript):
     # ------------------------------------------------------------------
 
     def _zebak_npc(self, session, rs):
-        """Return (zebak, tail) NPC objects or (None, None)."""
-        zebak = tail = None
-        for n in self.manager.npcs.members(session.id):
-            if n.index == rs.get("zebak_index"):
-                zebak = n
-            elif n.index == rs.get("tail_index"):
-                tail = n
-        return zebak, tail
+        npcs = self.manager.npcs
+        return npcs.find(session.id, rs["zebak"]), npcs.find(session.id, rs["tail"])
 
     def _zebak_active(self, session, rs):
         raid = session.toa_raid
@@ -1754,7 +1716,7 @@ class ToaInstanceScript(InstanceScript):
                 self._acid_damage(session, rs)
 
             # 4) Wave NPC movement
-            if rs["wave_indices"]:
+            if rs["waves"]:
                 self._wave_step(session, rs)
 
         except Exception:
@@ -1970,7 +1932,7 @@ class ToaInstanceScript(InstanceScript):
                 session, ZEBAK_BOULDER, sx, sz)
             if npc is not None:
                 npc.movement_locked = True
-                rs["boulder_indices"].append(npc.index)
+                rs["boulders"].add(npc.life_id)
                 self._mark_npc_collision(npc)
                 # Travel projectile: boulder flies from Zebak to
                 # landing site (2172 zebak_safespot_travel)
@@ -1982,7 +1944,7 @@ class ToaInstanceScript(InstanceScript):
                 self._send_ground_spotanim(
                     session, SPOT_DUST_FALL,
                     npc.cur_x, npc.cur_z)
-        logger.info(f"toa: {len(rs['boulder_indices'])} boulders "
+        logger.info(f"toa: {len(rs['boulders'])} boulders "
                      f"spawned")
 
     def _spawn_jugs(self, session, rs):
@@ -1994,15 +1956,14 @@ class ToaInstanceScript(InstanceScript):
                 session, ZEBAK_JUG, sx, sz)
             if npc is not None:
                 npc.movement_locked = True
-                rs["jug_indices"].append(npc.index)
-                rs["jug_pushes"][npc.index] = 0
+                rs["jugs"].add(npc.life_id)
                 # Travel projectile: jug flies from Zebak to
                 # landing site (2173 zebak_waterjug_travel)
                 if zebak is not None:
                     self._send_ground_proj(
                         session, zebak, SPOT_JUG_TRAVEL,
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
-        logger.info(f"toa: {len(rs['jug_indices'])} jugs spawned")
+        logger.info(f"toa: {len(rs['jugs'])} jugs spawned")
 
     def _challenge_targets(self, session):
         raid = session.toa_raid
@@ -2030,8 +1991,7 @@ class ToaInstanceScript(InstanceScript):
         self.manager.schedule(1, land)
 
     def _roar_damage_check(self, session, rs):
-        boulders = [npc for npc in self.manager.npcs.members(session.id)
-                    if npc.index in rs["boulder_indices"]]
+        boulders = self.manager.npcs.members(session.id, lives=rs["boulders"])
         for player in self._challenge_targets(session):
             if any(player.cur_z == rock.cur_z and 0 <= player.cur_x - rock.cur_x <= ROAR_SAFE_DIST
                    for rock in boulders):
@@ -2042,11 +2002,10 @@ class ToaInstanceScript(InstanceScript):
 
     def _cleanup_boulders(self, session, rs):
         """Despawn all active boulders after roar resolves."""
-        for n in self.manager.npcs.members(session.id):
-            if n.index in rs["boulder_indices"]:
-                self._clear_npc_collision(n)
-                self.manager.npcs.remove(session, n)
-        rs["boulder_indices"].clear()
+        for boulder in self.manager.npcs.members(session.id, lives=rs["boulders"]):
+            self._clear_npc_collision(boulder)
+            self.manager.npcs.remove(session, boulder)
+        rs["boulders"].clear()
 
     def _acid_damage(self, session, rs):
         tiles = set(rs["acid_tiles"])
@@ -2091,7 +2050,7 @@ class ToaInstanceScript(InstanceScript):
     def _on_jug_push(self, session, npc, info, **_):
         """op1=Push — move jug 1 tile away from the player."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         dx = (npc.cur_x > session.cur_x) - (npc.cur_x < session.cur_x)
         dz = (npc.cur_z > session.cur_z) - (npc.cur_z < session.cur_z)
@@ -2102,7 +2061,7 @@ class ToaInstanceScript(InstanceScript):
     def _on_jug_pull(self, session, npc, info, **_):
         """op3=Pull — move jug 1 tile toward the player."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         dx = (session.cur_x > npc.cur_x) - (session.cur_x < npc.cur_x)
         dz = (session.cur_z > npc.cur_z) - (session.cur_z < npc.cur_z)
@@ -2112,14 +2071,12 @@ class ToaInstanceScript(InstanceScript):
         """op2=Attack or op4=Hit — break jug immediately.
         Post-Sep 2022: jugs only need to be attacked once to break."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         self._jug_break(inst_session, rs, npc)
 
     def _jug_move(self, session, rs, npc, dx, dz):
         """Move a jug 1 tile.  If it lands on acid, break + clear."""
-        pushes = rs["jug_pushes"].get(npc.index, 0) + 1
-        rs["jug_pushes"][npc.index] = pushes
         new_x = npc.cur_x + dx
         new_z = npc.cur_z + dz
         self.manager._server.npc_world.step_npc(npc, dx, dz)
@@ -2136,9 +2093,7 @@ class ToaInstanceScript(InstanceScript):
         cleared = self._clear_acid_area(
             session, rs, npc.cur_x, npc.cur_z)
         self.manager.npcs.remove(session, npc)
-        if npc.index in rs["jug_indices"]:
-            rs["jug_indices"].remove(npc.index)
-        rs["jug_pushes"].pop(npc.index, None)
+        rs["jugs"].discard(npc.life_id)
         logger.info(f"toa: jug broke at ({npc.cur_x},{npc.cur_z}), "
                      f"cleared {cleared} acid tiles")
         if cleared > 0:
@@ -2192,10 +2147,10 @@ class ToaInstanceScript(InstanceScript):
                 session, ZEBAK_WAVE, sx, spawn_z)
             if npc is not None:
                 npc.movement_locked = True
-                rs["wave_indices"].append(npc.index)
+                rs["waves"].add(npc.life_id)
 
         logger.info(f"toa: tidal wave — "
-                     f"{len(rs['wave_indices'])} wave NPCs, "
+                     f"{len(rs['waves'])} wave NPCs, "
                      f"dir={'N' if direction > 0 else 'S'}")
 
     def _process_tidal_wave(self, session, rs, zebak, elapsed):
@@ -2209,9 +2164,7 @@ class ToaInstanceScript(InstanceScript):
         targets = list(self._challenge_targets(session))
         minimum = toa_scaling.get_max_hit(WAVE_DAMAGE_MIN, rs["damage_factor"])
         maximum = toa_scaling.get_max_hit(WAVE_DAMAGE_MAX, rs["damage_factor"])
-        for wave in self.manager.npcs.members(session.id):
-            if wave.index not in rs["wave_indices"]:
-                continue
+        for wave in self.manager.npcs.members(session.id, lives=rs["waves"]):
             for player in targets:
                 if (player.cur_x, player.cur_z) == (wave.cur_x, wave.cur_z):
                     self._queue_zebak_hit(session, player, random.randint(minimum, maximum))
@@ -2219,14 +2172,13 @@ class ToaInstanceScript(InstanceScript):
             _, z = session.region.to_source(wave.cur_x, wave.cur_z)
             if z > WAVE_Z_NORTH + 2 or z < WAVE_Z_SOUTH - 2:
                 self.manager.npcs.remove(session, wave)
-                rs["wave_indices"].remove(wave.index)
+                rs["waves"].remove(wave.life_id)
 
     def _cleanup_waves(self, session, rs):
         """Despawn all remaining wave NPCs."""
-        for n in self.manager.npcs.members(session.id):
-            if n.index in rs["wave_indices"]:
-                self.manager.npcs.remove(session, n)
-        rs["wave_indices"].clear()
+        for npc in self.manager.npcs.members(session.id, lives=rs["waves"]):
+            self.manager.npcs.remove(session, npc)
+        rs["waves"].clear()
 
     # ------------------------------------------------------------------
     # Zebak death cleanup
@@ -2271,11 +2223,9 @@ class ToaInstanceScript(InstanceScript):
 
         self._cleanup_boulders(session, rs)
 
-        for n in self.manager.npcs.members(session.id):
-            if n.index in rs.get("jug_indices", []):
-                self.manager.npcs.remove(session, n)
-        rs["jug_indices"] = []
-        rs["jug_pushes"] = {}
+        for npc in self.manager.npcs.members(session.id, lives=rs["jugs"]):
+            self.manager.npcs.remove(session, npc)
+        rs["jugs"].clear()
 
         self._cleanup_waves(session, rs)
 
@@ -2311,16 +2261,17 @@ class ToaInstanceScript(InstanceScript):
         if npc.type_id == CRONDIS_CROC:
             rs = raid.game_state.get("crondis")
             if rs is not None:
-                rs["crocs"].discard(npc.index)
+                rs["crocs"].discard(npc.life_id)
             return
 
         # Zebak kill → lifecycle completion + death cleanup
         if npc.type_id in ZEBAK_BOSS_IDS:
-            toa_mechanics.mark_path_cleared(raid, "zebak")
             rs = raid.game_state.get("zebak")
-            if rs is not None:
-                _, tail = self._zebak_npc(session, rs)
-                self._zebak_death_cleanup(session, rs, tail)
+            if rs is None or npc.life_id != rs["zebak"]:
+                return
+            toa_mechanics.mark_path_cleared(raid, "zebak")
+            _, tail = self._zebak_npc(session, rs)
+            self._zebak_death_cleanup(session, rs, tail)
             # Room lifecycle completion
             room = raid.get_or_create_room("zebak")
             if room.stage == toa_scaling.EncounterStage.STARTED:
@@ -2338,17 +2289,16 @@ class ToaInstanceScript(InstanceScript):
         # Zebak jug death → clear acid around it
         if npc.type_id == ZEBAK_JUG:
             rs = raid.game_state.get("zebak")
-            if rs is not None:
+            if rs is not None and npc.life_id in rs["jugs"]:
                 self._jug_break(session, rs, npc)
             return
 
         # Zebak boulder death (shouldn't happen, handle gracefully)
         if npc.type_id == ZEBAK_BOULDER:
             rs = raid.game_state.get("zebak")
-            if rs is not None and npc.index in rs.get(
-                    "boulder_indices", []):
+            if rs is not None and npc.life_id in rs["boulders"]:
                 self._clear_npc_collision(npc)
-                rs["boulder_indices"].remove(npc.index)
+                rs["boulders"].remove(npc.life_id)
             return
 
     # ------------------------------------------------------------------

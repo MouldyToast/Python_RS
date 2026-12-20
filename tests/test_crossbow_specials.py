@@ -77,7 +77,7 @@ class CrossbowSpecialTests(WeaponTestCase):
         self.assertEqual(self.state.pending_hits[0].delay, 3)
         self.assertEqual(self.state.action_delay, 105)
         self.assertEqual(self.accuracy.call_args.kwargs["special_multiplier"], 2.0)
-        self.assertEqual(self.npc.retaliate_queue, [(0, 103)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.state.identity, 103)])
 
     def test_armadyl_eye_doubles_opal_chance_on_the_last_bolt(self):
         self.equip(23611, 27192)  # LMS copies of the weapon and Opal dragon bolts (e).

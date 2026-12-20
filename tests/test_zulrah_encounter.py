@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from api.bosses.runtime.boss_combat import register
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.runtime.encounter_registry import EncounterRegistry
-from api.combat.combat_commons.types import CombatState
+from api.combat.combat_commons.types import CombatState, PendingHit
 from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.instances.instance_manager import InstanceManager
 from content.bosses.vorkath import mechanics as vorkath_mechanics
@@ -170,7 +170,7 @@ class ZulrahRotationTest(unittest.TestCase):
             player.target_x, player.target_z = boss.cur_x, boss.cur_z
             player.combat.target_index = boss.index
             player.combat.cast_spell = 172
-            hit = SimpleNamespace(target_index=boss.index, delay=1)
+            hit = PendingHit(boss, 3, 1)
             player.combat.pending_hits.append(hit)
             shrine.fight.dive()
             self.assertIsNone(player.interaction)
@@ -281,7 +281,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 elif reason == "despawn":
                     shrine.world.npcs.pop(shrine.npc.index)
                 else:
-                    shrine.registry.remove(shrine.npc.index)
+                    shrine.registry.remove_current(shrine.registry.current(shrine.npc))
                     entry = shrine.registry.lookup(shrine.npc.type_id)
                     replacement = shrine.registry.of(shrine.npc, entry)
                     replacement.invulnerable = True

@@ -14,7 +14,7 @@ NPC_GREEN_HITMARK = 66
 class NpcToxin:
     npc: object
     generation: int
-    owner: str
+    owner: object
     venom: bool
     severity: int
     next_tick: int
@@ -44,14 +44,14 @@ class NpcToxins:
             if current.venom or (not venom and severity <= current.severity):
                 return False
             next_tick = current.next_tick
-        self._active[npc.index] = NpcToxin(npc, npc.spawn_generation, session.username.lower(),
+        self._active[npc.index] = NpcToxin(npc, npc.spawn_generation, session.combat.identity,
                                            venom, severity, next_tick)
         return True
 
     def process(self, server, npc_combat, seq_durations, sessions, tick):
         if not self._active:
             return
-        online = {session.username.lower(): session for session in sessions if session.logged_in}
+        online = {session.combat.identity: session for session in sessions if session.logged_in}
 
         for index, status in list(self._active.items()):
             npc = status.npc

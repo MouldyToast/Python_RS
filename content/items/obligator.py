@@ -135,8 +135,7 @@ class Obligator(MeleeWeapon):
                                 for kind in ("stab", "slash"))
                 damage_percent = 100 + 20 * (min(npc.size, 3) - 1)
             queue_melee_swing(equipment, npc_combat, session, combat, npc, tick,
-                              "crush", style, rolls=rolls, damage_percent=damage_percent,
-                              bind_target=True)
+                              "crush", style, rolls=rolls, damage_percent=damage_percent)
 
         if charged and session.worn[WEARPOS_RIGHTHAND] is weapon:
             session.worn[WEARPOS_RIGHTHAND] = with_charges(weapon, count - 1)

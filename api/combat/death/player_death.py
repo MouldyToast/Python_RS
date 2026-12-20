@@ -57,10 +57,8 @@ def finish_death(server, session, st):
     bus = getattr(server, "bus", None)
     if bus is not None:
         bus.publish_unbound("player_death_finish", session=session)
-    for idx in list(st.engaged_npcs):
-        npc = server.npc_world.get(idx)
-        if npc is not None:
-            clear_npc_player_combat(npc, st, session.player_index)
+    for npc in st.live_engagements(server.npc_world):
+        clear_npc_player_combat(npc, st, session.player_index)
     st.engaged_npcs.clear()
     st.incoming_hits = []
     st.player_retaliate_queue = []

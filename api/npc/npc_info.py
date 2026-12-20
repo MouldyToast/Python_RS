@@ -12,17 +12,19 @@ class NpcInfoState:
     """Per-player NPC tracking state. Create one per session at login."""
 
     def __init__(self, render_distance=RENDER_DISTANCE):
-        self.high_res = []          # [npc_index] in client slot order
-        self.combat_targets = {}
         self.render_distance = render_distance
+        self.browser_replacements = None
+        self.reset()
 
     def reset(self):
-        """After REBUILD teleports etc. — next packet re-adds everything."""
         self.high_res = []
-        self.combat_targets.clear()
+        self.combat_targets = {}
+        self.identities = {}
 
-    # ------------------------------------------------------------------
-    def encode_tick(self, player_x, player_z, player_level, npc_world, *, pending=None):
+    def tracks(self, npc):
+        return self.identities.get(npc.index) == (npc.life_id, npc.type_id)
+
+    def encode_tick(self, player_x, player_z, player_level, npc_world, *, pending=None, browser_tick=None):
         """Build this player's NPC info payload for the current tick.
 
         Returns the payload and the small or large packet for this revision.
@@ -30,7 +32,7 @@ class NpcInfoState:
         rd = self.render_distance
         in_range = npc_world.npcs_in_range(player_x, player_z,
                                            player_level, rd)
-        in_range_ids = {n.index for n in in_range}
+        visible = {npc.index: npc for npc in in_range}
 
         # Keep wire slot order. A missing entry denotes removal, including
         # teleporting NPCs that may be selected again below.
@@ -38,8 +40,8 @@ class NpcInfoState:
         tracked = []
         combat_targets = {}
         for idx in self.high_res:
-            npc = npc_world.get(idx)
-            if npc is None or idx not in in_range_ids or npc.teleport_jump is not None:
+            npc = visible.get(idx)
+            if npc is None or not self.tracks(npc) or npc.teleport_jump is not None:
                 tracked.append(None)
                 continue
             kept.append(idx)
@@ -68,8 +70,15 @@ class NpcInfoState:
             kept.append(npc.index)
 
         packet = encode_updates(player_x, player_z, tracked, additions)
+        identities = {idx: (visible[idx].life_id, visible[idx].type_id) for idx in kept}
 
         def commit():
+            if browser_tick is not None and self.browser_replacements is not None:
+                replaced = [npc.index for npc, _ in additions
+                            if npc.index in self.identities and self.identities[npc.index] != identities[npc.index]]
+                if replaced:
+                    self.browser_replacements[browser_tick] = replaced
+            self.identities = identities
             self.high_res = kept
             self.combat_targets = combat_targets
 
@@ -97,8 +106,9 @@ def encode_npc_info_for(session, npc_world,
     state = getattr(session, "npc_info_state", None)
     if state is None or npc_world is None:
         return empty_update()
+    browser_tick = session.player_info_state.tick_count + 1 if state.browser_replacements is not None else None
     return state.encode_tick(
         at_x if at_x is not None else session.cur_x,
         at_z if at_z is not None else session.cur_z,
         at_level if at_level is not None else session.cur_level,
-        npc_world, pending=pending)
+        npc_world, pending=pending, browser_tick=browser_tick)

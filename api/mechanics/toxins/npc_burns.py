@@ -19,7 +19,7 @@ class Burn:
     npc: object
     generation: int
     next_tick: int
-    stacks: list[tuple[str, int]] = field(default_factory=list)
+    stacks: list[tuple[object, int]] = field(default_factory=list)
 
 
 class NpcBurns:
@@ -41,7 +41,7 @@ class NpcBurns:
             burn = self._active[npc.index] = Burn(npc, npc.spawn_generation, tick + INTERVAL)
         if len(burn.stacks) >= MAX_STACKS:
             return False
-        burn.stacks.append((attacker.username.lower(), tick + max(1, damage) * INTERVAL))
+        burn.stacks.append((attacker.combat.identity, tick + max(1, damage) * INTERVAL))
         return True
 
     def consume(self, npc):
@@ -55,7 +55,7 @@ class NpcBurns:
     def process(self, server, npc_combat, seq_durations, sessions, tick):
         if not self._active:
             return
-        online = {session.username.lower(): session for session in sessions if session.logged_in}
+        online = {session.combat.identity: session for session in sessions if session.logged_in}
 
         for index, burn in list(self._active.items()):
             npc = burn.npc

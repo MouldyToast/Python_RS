@@ -62,7 +62,7 @@ __all__ = [
     "is_wind_spell",
 ]
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import Enum, IntEnum
 from typing import Callable, Optional
 
@@ -163,45 +163,44 @@ class HitType:
 
 @dataclass
 class PendingHit:
-    """A player hit queued against an NPC (player → NPC).
-    OpenRune: queueHit(source, delay, HitType, damage, modifier)."""
-    target_index: int           # NPC world-slot index
-    damage: int                 # rolled damage (may be modified at landing)
-    delay: int                  # server ticks until landing (1 for melee)
+    target: InitVar[object]
+    damage: int
+    delay: int
     hit_type: int = HitType.MELEE
-    source_index: int = -1      # player index (for loot attribution)
     on_land: Optional[Callable] = None
-                                # landing-time effect hook fired by
-                                # apply_pending_hits AFTER _land_hit:
-                                #   on_land(session, st, npc, damage,
-                                #           tick)
-                                # `damage` is the APPLIED damage (the
-                                # roll capped to the hp the target had
-                                # at landing). Never fires on fizzled
-                                # hits (target dead/despawned before
-                                # landing) — OSRS landing-time
-                                # semantics for freeze/drain/heal.
-    venom_target: tuple | None = None  # NPC and life captured at launch
-    target_life: tuple | None = None   # Fired hit cannot land on a reused slot
-    splash: bool = False            # Resolve magic effects without a damage splat
+    venomous: bool = False
+    splash: bool = False
     extra_splats: tuple[int, ...] = ()
     on_splats_land: Optional[Callable] = None
-    poison_severity: int = 0        # Enchanted bolt poison, in severity points
+    poison_severity: int = 0
     defend_on_impact: bool = False
+    target_index: int = field(init=False)
+    target_life: tuple = field(init=False)
+
+    def __post_init__(self, target):
+        self.target_index = target.index
+        self.target_life = (target, getattr(target, "spawn_generation", 0))
+
+    def targets(self, npc):
+        target, generation = self.target_life
+        return target is npc and generation == getattr(npc, "spawn_generation", 0)
 
 
 @dataclass
 class IncomingHit:
-    """An NPC hit queued against the player (NPC → player).
-    OpenRune: queueHit(source, delay, HitType, damage)."""
-    source_index: int           # NPC world-slot index
-    damage: int                 # rolled damage
-    land_tick: int              # absolute tick when the hit can land
+    source: object
+    damage: int
+    land_tick: int
     hit_type: int = HitType.MELEE
+    generation: int = field(init=False)
+
+    def __post_init__(self):
+        self.generation = getattr(self.source, "spawn_generation", 0)
 
 
 @dataclass
 class CombatState:
+    identity: object = field(default_factory=object, init=False, repr=False, compare=False)
     target_index: int = None
     action_delay: int = 0       # absolute tick of next allowed swing
                                 # (OpenRune: player.actionDelay)
@@ -213,7 +212,7 @@ class CombatState:
                                 # instead of restarting each swing.
     pending_hits: list = field(default_factory=list)   # [PendingHit, ...]
     incoming_hits: list = field(default_factory=list)   # [IncomingHit, ...]
-    engaged_npcs: set = field(default_factory=set)
+    engaged_npcs: dict = field(default_factory=dict)
     player_retaliate_queue: list = field(default_factory=list)
     anim_prio: int = 0
     ascension_last_shot_right: bool = False
@@ -234,6 +233,24 @@ class CombatState:
     soulreaper_stacks: int = 0
     soulreaper_decay_tick: int = 0
     damage_taken: int = 0
+
+    def engage(self, npc):
+        self.engaged_npcs[npc.index] = (npc, getattr(npc, "spawn_generation", 0))
+
+    def live_engagements(self, world):
+        for index, (npc, generation) in list(self.engaged_npcs.items()):
+            if world.get(index) is not npc or npc.dead or npc.spawn_generation != generation:
+                del self.engaged_npcs[index]
+            else:
+                yield npc
+
+    def queue_npc_retaliation(self, npc, player_index, tick, delay=1, *, combat=True):
+        self.engage(npc)
+        npc.retaliate_queue.append((self.identity, tick + delay))
+        npc.aggressive_player = player_index
+        npc.aggressive_combat = self.identity
+        if combat:
+            npc.last_combat = max(npc.last_combat, tick)
 
     def queue_retaliation(self, npc, tick):
         from engine.interact.interaction_state import NpcTarget

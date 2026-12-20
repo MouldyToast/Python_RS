@@ -112,7 +112,7 @@ class RangedSpecialTimingTests(WeaponTestCase):
         self.assertEqual(self.varps[301], 0)
         self.assertEqual(self.player.combat.action_delay, 104)
         self.assertEqual([hit.delay for hit in self.player.combat.pending_hits], [2, 3])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 102)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 102)])
         maximum = (320 + 109 * (self.equipment.param(892, PARAM_RANGED_STRENGTH) + 64)) // 640
         self.assertEqual([hit.damage for hit in self.player.combat.pending_hits], [maximum] * 2)
         self.assertEqual([call.kwargs["special_multiplier"] for call in
@@ -150,4 +150,4 @@ class RangedSpecialTimingTests(WeaponTestCase):
         self.assertEqual(self.varps[300], 350)
         self.assertEqual(self.player.combat.action_delay, 106)
         self.assertEqual([(hit.damage, hit.delay) for hit in self.player.combat.pending_hits], [(0, 4)])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 104)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 104)])

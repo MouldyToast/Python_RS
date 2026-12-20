@@ -143,16 +143,12 @@ class SpellAttackManager:
             hit_delay = 1 + (client_delay // 30)
         if retaliation_delay is None:
             retaliation_delay = hit_delay
-        target.retaliate_queue.append(
-            (session.player_index, tick + retaliation_delay))
-        st.engaged_npcs.add(target.index)
+        st.queue_npc_retaliation(target, session.player_index, tick, retaliation_delay)
         st.pending_hits.append(PendingHit(
-            target_index=target.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.MAGIC, source_index=session.player_index,
-            target_life=(target, target.spawn_generation), on_land=on_land,
+            target, damage=damage, delay=hit_delay,
+            hit_type=HitType.MAGIC,
+            on_land=on_land,
             splash=splash, defend_on_impact=defend_on_impact))
-        target.aggressive_player = session.player_index
-        target.last_combat = max(target.last_combat, tick)
         if not defend_on_impact:
             defs = self.npc_combat.get(target.type_id)
             _play_npc_anim(st, target, defs.block_anim, ANIM_PRIO_DEFEND, delay=client_delay)

@@ -77,13 +77,13 @@ class InteractionDispatcher:
         return self._dispatch(session, packet.kind, packet.op, info, packet.name)
 
     def _dispatch(self, session, kind, op, info, packet_name):
-        if kind == "npc" and op == "t":
+        if kind == "npc" and op != "examine":
             npc = self.npc_world.get(info["index"])
-            if npc is None:
-                logger.info(f"[{session.username}] {packet_name} index="
-                            f"{info['index']} — no such NPC")
+            observer = getattr(session, "npc_info_state", None)
+            if npc is None or (observer is not None and not observer.tracks(npc)):
                 return True
             info["npc"] = npc
+        if kind == "npc" and op == "t":
             logger.info(
                 f"[{session.username}] {packet_name} {npc.name} "
                 f"(npc {npc.type_id}, slot {npc.index}) — component "
@@ -163,11 +163,7 @@ class InteractionDispatcher:
         """Queue an NPC action for the interaction processor."""
         from engine.interact.interaction_ops import start_npc_op
 
-        npc = self.npc_world.get(info["index"])
-        if npc is None:
-            logger.info(f"[{session.username}] OPNPC{op} index={info['index']}"
-                        f" — no such NPC (stale click?)")
-            return
+        npc = info["npc"]
         op_text = (npc.defn.ops.get(op) if npc.defn else None) or f"op{op}"
         logger.info(
             f"[{session.username}] OPNPC{op} {npc.name} "
@@ -177,8 +173,6 @@ class InteractionDispatcher:
         )
 
         replace_action(session, self.bus)
-
-        info["npc"] = npc
 
         if not start_npc_op(session, npc, self.npc_world, self.bus, op, op_text, info, client_request=True):
             self._walk_adjacent(session, npc.cur_x, npc.cur_z)

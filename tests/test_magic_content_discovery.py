@@ -2538,7 +2538,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, npc = self.prepare_lure()
         with patch.object(self.server.spell_attack_manager, "roll_splash", return_value=True):
             self.cast_lure(player, npc)
-        self.assertEqual(npc.retaliate_queue, [(1, 101)])
+        self.assertEqual(npc.retaliate_queue, [(player.combat.identity, 101)])
         hit, = player.combat.pending_hits
         self.assertEqual((hit.damage, hit.delay), (0, 3))
         self.assertIn(effect_codecs.npc_spot(1, 85, 124, 86, 0),

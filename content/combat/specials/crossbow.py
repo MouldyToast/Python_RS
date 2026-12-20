@@ -94,13 +94,9 @@ class CrossbowSpecial:
         # The same-plane special hits use two ticks plus NPC processing order.
         hit_delay = 3
         state.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index,
+            npc, damage=damage, delay=hit_delay,
+            hit_type=HitType.RANGED,
             on_land=on_land, poison_severity=bolt.poison_severity,
-            target_life=(npc, npc.spawn_generation),
         ))
-        npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-        state.engaged_npcs.add(npc.index)
-        npc.aggressive_player = session.player_index
-        npc.last_combat = max(npc.last_combat, tick)
+        state.queue_npc_retaliation(npc, session.player_index, tick, hit_delay)
         return True

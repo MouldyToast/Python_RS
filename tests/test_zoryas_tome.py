@@ -104,8 +104,7 @@ class ZoryasTomeTest(WeaponTestCase):
         self.server.npc_world = Mock(get=Mock(return_value=self.npc))
         effect = Mock()
         state = self.player.combat
-        state.pending_hits.append(PendingHit(self.npc.index, 0, 1, on_land=effect,
-                                             target_life=(self.npc, 1), splash=True))
+        state.pending_hits.append(PendingHit(self.npc, 0, 1, on_land=effect, splash=True))
         with patch("api.combat.hit.npc_hit_processor.land_hit") as land:
             apply_pending_hits(self.server, Mock(), {}, self.player, state, 10)
         land.assert_not_called()

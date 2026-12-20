@@ -74,15 +74,11 @@ def outside_leash(npc, session, defs):
 def process_retaliates(server, npc_combat, session, st, tick):
     if st.dying_ticks >= 0:
         return
-    for npc_index in list(st.engaged_npcs):
-        npc = server.npc_world.get(npc_index)
-        if npc is None or npc.dead:
-            st.engaged_npcs.discard(npc_index)
-            continue
+    for npc in st.live_engagements(server.npc_world):
         if not npc.retaliate_queue:
             continue
         pending = [(owner, due) for owner, due in npc.retaliate_queue
-                   if owner != session.player_index or due > tick]
+                   if owner is not st.identity or due > tick]
         if len(pending) == len(npc.retaliate_queue):
             continue
         npc.retaliate_queue = pending
@@ -132,6 +128,7 @@ def process_player_retaliate(server, equipment, npc_combat,
 
 
 def _npc_engage(npc_combat, session, st, npc, defs, tick, *, escape=False):
+    npc.target_combat = st.identity
     npc.attacking_player = session.player_index
     npc.action_delay = tick + defs.attackrate // 2
     if escape:
@@ -144,7 +141,7 @@ def _npc_engage(npc_combat, session, st, npc, defs, tick, *, escape=False):
     npc.blocked_ticks = 0
     if not npc.no_face_target:
         npc.face_index = session.player_index
-    st.engaged_npcs.add(npc.index)
+    st.engage(npc)
     logger.info(f"[{session.username}] {npc.name} (slot {npc.index}) "
                 f"retaliates: first swing tick {npc.action_delay}, "
                 f"rate {defs.attackrate}")
@@ -155,28 +152,30 @@ def _npc_disengage(st, npc, face_reset=True):
     avatar is about to despawn anyway (death removal clears the
     client-side lock with it)."""
     npc.target_index = None
+    npc.target_combat = None
     npc.escaping = False
     npc.escape_target_index = None
     npc.blocked_ticks = 0
     if face_reset:
         npc.face_index = FACE_RESET
     if st is not None:
-        st.engaged_npcs.discard(npc.index)
+        st.engaged_npcs.pop(npc.index, None)
 
 
 def clear_npc_player_combat(npc, st, player_index):
-    """Clear one player's engagement and retaliation entries on an NPC."""
-    if npc.target_index == player_index or npc.escape_target_index == player_index:
+    identity = st.identity if st else None
+    owns_target = npc.target_combat is None or npc.target_combat is identity
+    if owns_target and (npc.target_index == player_index or npc.escape_target_index == player_index):
         _npc_disengage(st, npc)
     elif st is not None:
-        st.engaged_npcs.discard(npc.index)
-    if npc.attacking_player == player_index:
+        st.engaged_npcs.pop(npc.index, None)
+    if owns_target and npc.attacking_player == player_index:
         npc.attacking_player = -1
-    if npc.aggressive_player == player_index:
+    if npc.aggressive_player == player_index and (npc.aggressive_combat is None or npc.aggressive_combat is identity):
         npc.aggressive_player = -1
+        npc.aggressive_combat = None
     if npc.retaliate_queue:
-        npc.retaliate_queue = [entry for entry in npc.retaliate_queue
-                               if entry[0] != player_index]
+        npc.retaliate_queue = [entry for entry in npc.retaliate_queue if entry[0] is not identity]
 
 
 def disengage_on_logout(npc_world, session):
@@ -196,7 +195,7 @@ def _npc_start_escape(session, st, npc):
     npc.escape_target_index = session.player_index
     npc.blocked_ticks = 0
     npc.face_index = FACE_RESET
-    st.engaged_npcs.add(npc.index)
+    st.engage(npc)
 
 
 # ------------------------------------------------------------------
@@ -211,21 +210,18 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         return
     world = server.npc_world
     px, pz = session.cur_x, session.cur_z
-    for idx in list(st.engaged_npcs):
-        npc = world.get(idx)
-        if npc is None or npc.dead:
-            st.engaged_npcs.discard(idx)
-            continue
-        if npc.escaping and npc.escape_target_index == session.player_index:
+    for npc in st.live_engagements(world):
+        owns_target = npc.target_combat is None or npc.target_combat is st.identity
+        if owns_target and npc.escaping and npc.escape_target_index == session.player_index:
             npc.last_targeted_tick = tick
             _npc_escape_step(server, session, st, npc, tick)
             continue
-        if npc.target_index != session.player_index:
+        if not owns_target or npc.target_index != session.player_index:
             # Keep scanning while this player's projectile is in flight.
-            if any(owner == session.player_index for owner, _ in npc.retaliate_queue):
+            if any(owner is st.identity for owner, _ in npc.retaliate_queue):
                 npc.last_targeted_tick = tick
             else:
-                st.engaged_npcs.discard(idx)
+                st.engaged_npcs.pop(npc.index, None)
             continue
         npc.last_targeted_tick = tick
         if npc.level != session.cur_level:
@@ -396,7 +392,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     st.aggressive_npc_index = npc.index
     st.queue_retaliation(npc, tick)
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, land_tick=tick + 1,
+        npc, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
     _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND)
     logger.info(f"[{session.username}] {npc.name} swings ({defs.attack_type}) "
@@ -433,7 +429,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     st.aggressive_npc_index = npc.index
     st.queue_retaliation(npc, tick)
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
+        npc, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
 
     _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND, delay=end_time)

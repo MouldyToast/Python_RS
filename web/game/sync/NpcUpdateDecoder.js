@@ -71,7 +71,7 @@ export class NpcUpdateDecoder {
         this.typeIds = new Map();
     }
 
-    decode(buffer, { large, localTileX, localTileY, level, clientCycle = 0, worldViewId = -1 }) {
+    decode(buffer, { large, localTileX, localTileY, level, clientCycle = 0, worldViewId = -1, replacedSlots = [] }) {
         const s = new BitStream(buffer);
         const count = s.byte();
         if (count > this.npcIndices.length) throw new Error("NPC_INFO observer slot mismatch");
@@ -109,7 +109,7 @@ export class NpcUpdateDecoder {
         const updateBlocks = new Map(pending.map(id => [id, readBlock(s, clientCycle)]));
         if (s.remaining) throw new Error("Trailing NPC_INFO bytes");
         const readded = new Set(spawns.filter(n => this.typeIds.get(n.npcId) === n.typeId).map(n => n.npcId));
-        const removed = removals.filter(id => !readded.has(id));
+        const removed = removals.filter(id => !readded.has(id) || replacedSlots.includes(id));
         for (const id of removed) this.typeIds.delete(id);
         for (const n of spawns) this.typeIds.set(n.npcId, n.typeId);
         this.npcIndices = localNpcIds.slice();

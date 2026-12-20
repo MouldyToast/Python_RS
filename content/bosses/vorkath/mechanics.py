@@ -71,7 +71,7 @@ def _ground_projectile(
 def _hit(player, boss, damage, tick):
     # Controller callbacks already wait for the impact tick.
     player.combat.incoming_hits.append(
-        IncomingHit(boss.index, damage, tick, HitType.TYPELESS))
+        IncomingHit(boss, damage, tick, HitType.TYPELESS))
 
 
 class VorkathSpecial:

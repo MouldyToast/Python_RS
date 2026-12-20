@@ -193,8 +193,8 @@ class PlayerStatsTests(unittest.TestCase):
     def test_blocked_hit_still_shows_zero_splat_without_repeating_hp(self):
         self.player.varps = Mock(get_varbit=lambda _: 1)
         server = Mock()
-        server.npc_world.get.return_value = Mock(dead=False, hp=10)
-        state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
+        npc = server.npc_world.get.return_value = Mock(index=1, dead=False, hp=10)
+        state = CombatState(incoming_hits=[IncomingHit(npc, 4, 10)])
         apply_incoming_hits(server, self.player, state, 10)
         self.assertEqual(self.player.hp, 10)
         self.assertEqual(self.player.player_info_state.pending_hitsplats, [(12, 0, 0)])
@@ -271,12 +271,12 @@ class PlayerStatsTests(unittest.TestCase):
         self.player.varps.set_varbit(4103, 1)
         self.player.regen_clock = 1
         server = Mock()
-        npc = Mock(dead=False, hp=10, max_hp=10, hitsplats=[])
+        npc = Mock(index=1, dead=False, hp=10, max_hp=10, hitsplats=[])
         server.npc_world.get.return_value = npc
         server.combat_system.npc_combat.file_cards = {}
         server.combat_system.npc_combat.get.return_value.defend_sound = None
         self.player.varps.set_varbit(2450, 1)
-        state = CombatState(incoming_hits=[IncomingHit(1, 4, 10)])
+        state = CombatState(incoming_hits=[IncomingHit(npc, 4, 10)])
         apply_incoming_hits(server, self.player, state, 10)
         self.assertEqual(npc.hp, 7)
         self.assertEqual(npc.hitsplats, [(16, 3, 0)])

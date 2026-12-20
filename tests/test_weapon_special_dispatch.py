@@ -103,12 +103,12 @@ class WeaponSpecialDispatchTests(WeaponTestCase):
     def test_dagger_keeps_two_independent_hits(self):
         hits = self.melee(1215, [11, 8])
         self.assertEqual([hit.damage for hit in hits], [11, 8])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101), (3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 101), (self.player.combat.identity, 101)])
 
     def test_claws_keep_existing_four_hit_distribution(self):
         hits = self.melee(13652, 20)
         self.assertEqual([hit.damage for hit in hits], [20, 10, 5, 5])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 101)])
 
     def test_saradomin_heals_from_rolled_damage_not_applied_damage(self):
         hit, = self.melee(11806, 40)

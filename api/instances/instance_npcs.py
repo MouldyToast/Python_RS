@@ -16,8 +16,15 @@ class InstanceNpcs:
             return owner[1]
         return None
 
-    def members(self, instance_id):
-        return tuple(self._members.get(instance_id, {}).values())
+    def members(self, instance_id, *, lives=None):
+        members = self._members.get(instance_id, {}).values()
+        if lives is None:
+            return tuple(members)
+        return tuple(npc for npc in members if npc.life_id in lives)
+
+    def find(self, instance_id, life_id):
+        return next((npc for npc in self._members.get(instance_id, {}).values()
+                     if npc.life_id == life_id), None)
 
     def spawn_configured(self, session, tick, *, replace=False):
         previous = self.members(session.id) if replace else ()

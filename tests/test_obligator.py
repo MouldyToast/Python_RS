@@ -5,7 +5,7 @@ from api.account.loader.account_loader import AccountLoader
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
-from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack
+from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, queue_melee_swing
 from api.player.player import Player
 from content.items.obligator import (
     CHARGES_KEY, LEGACY_CHARGES_KEY, OBLIGATOR, UNCHARGED, ObligatorPlugin, charges, with_charges,
@@ -31,11 +31,25 @@ class ObligatorTests(WeaponTestCase):
         self.bus = EventBus()
         self.plugin.startup(self.bus, self.server)
         self.session = SimpleNamespace(
-            combat=CombatState(), obj_charges={}, invs={}, worn=[None] * 14,
+            combat=CombatState(), player_index=1, username="tester", obj_charges={}, invs={}, worn=[None] * 14,
             player_info_state=SimpleNamespace(gender=1),
             cur_x=3200, cur_z=3200, cur_level=0,
             varps=Mock(get_varp=lambda _: 1),
         )
+
+    def melee_swing(self):
+        self.enterContext(patch("api.combat.combat_scripts.combat_pvn._play_npc_anim"))
+        self.enterContext(patch("api.combat.combat_scripts.combat_pvn.add_combat_xp"))
+        self.enterContext(patch("api.combat.combat_scripts.combat_pvn.melee_rolls", return_value=(1, 1, 1)))
+        return patch("content.items.obligator.queue_melee_swing", wraps=queue_melee_swing)
+
+    def assert_bound_hits(self, *targets):
+        hits = self.session.combat.pending_hits
+        self.assertEqual(len(hits), len(targets))
+        for hit, target in zip(hits, targets):
+            self.assertTrue(hit.targets(target))
+            target.spawn_generation += 1
+            self.assertFalse(hit.targets(target))
 
     def test_thrust_pierces_two_npcs_and_spends_only_one_charge(self):
         self.session.worn[3] = with_charges((OBLIGATOR, 1), 1)
@@ -50,7 +64,7 @@ class ObligatorTests(WeaponTestCase):
         defs.defence_bonus.side_effect = {"stab": 30, "slash": 10, "crush": 20}.get
         with (
             patch("content.items.obligator.npc_in_multiway", return_value=True),
-            patch("content.items.obligator.queue_melee_swing") as swing,
+            self.melee_swing() as swing,
             patch("content.items.obligator._play_player_anim") as anim,
             patch("content.items.obligator._send_player_spotanim") as graphic,
             patch("content.items.obligator.mes"),
@@ -65,10 +79,11 @@ class ObligatorTests(WeaponTestCase):
         graphic.assert_called_once_with(self.session, 4425)
         self.assertEqual([call.args[4].index for call in swing.call_args_list], [1, 2, 3])
         self.assertEqual([call.kwargs for call in swing.call_args_list], [
-            {"rolls": 3, "damage_percent": 120, "bind_target": True},
-            {"rolls": 3, "damage_percent": 100, "bind_target": True},
-            {"rolls": 4, "damage_percent": 140, "bind_target": True},
+            {"rolls": 3, "damage_percent": 120},
+            {"rolls": 3, "damage_percent": 100},
+            {"rolls": 4, "damage_percent": 140},
         ])
+        self.assert_bound_hits(primary, near, far)
         self.assertEqual(charges(self.session.worn[3]), 0)
         self.assertEqual(self.session.worn[3], (UNCHARGED, 1))
 
@@ -76,17 +91,19 @@ class ObligatorTests(WeaponTestCase):
         self.session.worn[3] = with_charges((OBLIGATOR, 1), 2)
         self.session.varps.get_varp = lambda _: 2
         with (
-            patch("content.items.obligator.queue_melee_swing") as swing,
+            self.melee_swing() as swing,
             patch("content.items.obligator._play_player_anim") as anim,
             patch("content.items.obligator._send_player_spotanim") as graphic,
         ):
-            self.assertTrue(self.attack(self.npc(1, 3201)))
+            primary = self.npc(1, 3201)
+            self.assertTrue(self.attack(primary))
+        self.assert_bound_hits(primary)
         self.assertEqual(self.session.combat.action_delay, 103)
         self.assertEqual(charges(self.session.worn[3]), 2)
         self.assertEqual(anim.call_args.args[2], 15130)
         graphic.assert_not_called()
         swing.assert_called_once()
-        self.assertEqual(swing.call_args.kwargs, {"rolls": 1, "damage_percent": 100, "bind_target": True})
+        self.assertEqual(swing.call_args.kwargs, {"rolls": 1, "damage_percent": 100})
         self.assertEqual(resolve_defend_anim(OBLIGATOR, None), 15133)
 
     def test_uncharged_thrust_still_pierces_in_multiway(self):
@@ -95,14 +112,15 @@ class ObligatorTests(WeaponTestCase):
         self.server.npc_world.npcs_in_range.return_value = [primary, secondary]
         with (
             patch("content.items.obligator.npc_in_multiway", return_value=True) as multiway,
-            patch("content.items.obligator.queue_melee_swing") as swing,
+            self.melee_swing() as swing,
             patch("content.items.obligator._play_player_anim"),
             patch("content.items.obligator._send_player_spotanim") as graphic,
         ):
             self.assertTrue(self.attack(primary))
             self.assertEqual(swing.call_count, 2)
-            self.assertTrue(all(call.kwargs == {"rolls": 1, "damage_percent": 100, "bind_target": True}
+            self.assertTrue(all(call.kwargs == {"rolls": 1, "damage_percent": 100}
                                 for call in swing.call_args_list))
+            self.assert_bound_hits(primary, secondary)
             graphic.assert_called_once_with(self.session, 4426)
             swing.reset_mock()
             multiway.return_value = False
@@ -181,6 +199,7 @@ class ObligatorTests(WeaponTestCase):
     @staticmethod
     def npc(index, x, size=1, op="Attack"):
         return SimpleNamespace(
-            index=index, type_id=42, cur_x=x, cur_z=3200, size=size,
+            index=index, name="Target", type_id=42, spawn_generation=0,
+            retaliate_queue=[], last_combat=0, cur_x=x, cur_z=3200, size=size,
             level=0, dead=False, hp=100, max_hp=100, defn=SimpleNamespace(ops={2: op}),
         )

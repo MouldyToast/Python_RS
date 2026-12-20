@@ -106,7 +106,8 @@ class BlowpipeTests(WeaponTestCase):
             self.assertEqual((values[300], values[301]), (500, 0))
             self.assertEqual(sounds.call_args_list, [call(session, 2696), call(session, 800, delay=32)])
             self.assertEqual(state.action_delay, 102)
-            self.assertEqual(state.pending_hits[0].venom_target, (npc, 0))
+            self.assertTrue(state.pending_hits[0].venomous)
+            self.assertEqual(state.pending_hits[0].target_life, (npc, 0))
             self.assertEqual(defs._pvn_ranged_accuracy.roll_ranged_accuracy.call_args.kwargs["special_multiplier"], 2.0)
             self.assertEqual(animation.call_args.args[2], 876)
             shot = projectile.call_args.args[1]
@@ -149,5 +150,5 @@ class BlowpipeTests(WeaponTestCase):
         hit, = state.pending_hits
         self.assertEqual((hit.damage, hit.delay), (1, 2))
         self.assertEqual(hit.target_life, (npc, 4))
-        self.assertEqual(hit.venom_target, (npc, 4))
+        self.assertTrue(hit.venomous)
         self.assertIsNone(hit.on_land)

@@ -7,6 +7,7 @@ from api.bosses.runtime.effect_interpreter import EffectInterpreter, NpcRoll
 from api.bosses.spec.damage_expr import Accuracy, Fixed
 from api.bosses.spec.effect import Hit, Projectile
 from api.combat.combat import CombatSystem
+from api.combat.combat_manager.special_attack_manager import _finish_melee_hit
 from api.combat.combat_formulas.combat_formulas import hit_chance
 from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.combat.combat_weapon.combat_equipment import PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED
@@ -56,7 +57,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.combat.seq_durations = {601: 2}
         self.combat.equipment = Mock(stance_type_style=lambda *_: (0, "accurate"))
         self.player = self.new_player(1)
-        self.player.combat.engaged_npcs.add(1)
+        self.player.combat.engage(self.npc)
         self.players = {1: self.player}
         self.cycle = GameCycle(
             self.npc_world, Mock(), Mock(), Mock(),
@@ -222,11 +223,59 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
                     defs.attack_style = "melee"
                     effect.run(Projectile(1, travel=travel, hit=Hit(NpcRoll(), style)))
                     effect.run(Hit(Accuracy(Fixed(9), Fixed(2)), style))
-                    expected = IncomingHit(npc.index, damage, landing, hit_type)
+                    expected = IncomingHit(npc, damage, landing, hit_type)
                     self.assertEqual(player.combat.incoming_hits, [
-                        expected, expected, IncomingHit(npc.index, 9 if damage else 2, 101, hit_type)])
+                        expected, expected, IncomingHit(npc, 9 if damage else 2, 101, hit_type)])
                     self.assertEqual(rng.call_args_list, [call(0, maximum)] * (2 if damage else 0))
                     player.combat.incoming_hits.clear()
+
+    async def test_delayed_special_cannot_hit_a_respawn(self):
+        effect = Mock()
+        with patch("api.combat.combat_manager.special_attack_manager.add_combat_xp"):
+            _finish_melee_hit(self.combat.equipment, self.player, self.player.combat,
+                              self.npc, 13576, 10, delay=2, on_land=effect)
+        self.npc_world.despawn(self.npc, 1)
+        await self.cycle.run_cycle()
+        await self.cycle.run_cycle()
+        self.assertIs(self.npc_world.get(1), self.npc)
+        self.assertEqual(self.npc.spawn_generation, 1)
+        self.assertEqual(self.npc.hp, 10)
+        self.assertFalse(self.npc.dead)
+        effect.assert_not_called()
+
+    async def test_replacement_npc_cannot_inherit_engagement_or_projectile(self):
+        self.defs.attack_style = "ranged"
+        self.player.cur_x = 3207
+        await self.cycle.run_cycle()
+        hit, = self.player.combat.incoming_hits
+        self.npc_world.delete(self.npc)
+        self.npc_world._next_index = self.npc.index
+        replacement = self.npc_world.spawn(42, 3200, 3200, 0)
+        self.assertEqual(replacement.index, self.npc.index)
+        replacement.hp = replacement.max_hp = 10
+        replacement.target_index = self.player.player_index
+        replacement.movement_locked = True
+        while self.cycle.tick <= hit.land_tick:
+            await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 30)
+        self.assertFalse(self.player.combat.engaged_npcs)
+        self.assertFalse(self.player.combat.incoming_hits)
+        self.assertEqual(replacement.action_delay, 0)
+
+    def test_departing_player_cannot_disengage_a_replacement_in_the_same_slot(self):
+        from api.combat.combat_scripts.combat_nvp import disengage_on_logout
+
+        other = self.new_player(1)
+        self.assertTrue(self.combat.engage_npc(self.npc, other))
+        self.player.combat.queue_npc_retaliation(self.npc, 1, 100)
+        other.combat.queue_npc_retaliation(self.npc, 1, 101)
+        disengage_on_logout(self.npc_world, self.player)
+        self.assertEqual(self.npc.target_index, other.player_index)
+        self.assertEqual(self.npc.attacking_player, other.player_index)
+        self.assertIs(self.npc.aggressive_combat, other.combat.identity)
+        self.assertEqual(self.npc.retaliate_queue, [(other.combat.identity, 102)])
+        disengage_on_logout(self.npc_world, other)
+        self.assertIsNone(self.npc.target_index)
 
     async def test_deleting_projectile_source_before_impact_cancels_damage(self):
         self.defs.attack_style = "ranged"
@@ -242,7 +291,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_other_players_queued_hit_kills_before_npc_swing(self):
         other = self.new_player(2)
         self.players[2] = other
-        other.combat.pending_hits.append(PendingHit(1, 10, 1))
+        other.combat.pending_hits.append(PendingHit(self.npc, 10, 1))
         sequences = []
         self.bus.subscribe_unbound("player_tick", lambda **_: sequences.append(self.npc.anim_id))
 
@@ -266,11 +315,21 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.player.varps = PlayerVarps(store)
         self.player.varps.set_varp(439, 194)
 
+    async def test_incoming_damage_cannot_reflect_or_apply_poison_from_a_new_life(self):
+        self.prepare_vengeance()
+        self.player.combat.incoming_hits.append(IncomingHit(self.npc, 4, 100))
+        self.npc.spawn_generation += 1
+        with patch("api.mechanics.toxins.player_poison.try_poison_from_npc") as poison:
+            await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 26)
+        self.assertEqual(self.npc.hp, 10)
+        poison.assert_not_called()
+
     async def test_vengeance_survives_blocked_hits_but_one_damage_consumes_it_without_reflection(self):
         self.prepare_vengeance()
         self.player.varps.set_varbit(4118, 1)
         self.player.combat.incoming_hits = [
-            IncomingHit(1, 5, 100), IncomingHit(1, 1, 101), IncomingHit(1, 4, 101),
+            IncomingHit(self.npc, 5, 100), IncomingHit(self.npc, 1, 101), IncomingHit(self.npc, 4, 101),
         ]
         await self.cycle.run_cycle()
         self.assertEqual(self.player.varps.get_varbit(2450), 1)
@@ -284,7 +343,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.prepare_vengeance()
         self.npc.hp = 2
         self.player.combat.incoming_hits = [
-            IncomingHit(1, 0, 100), IncomingHit(1, 4, 101), IncomingHit(1, 4, 101),
+            IncomingHit(self.npc, 0, 100), IncomingHit(self.npc, 4, 101), IncomingHit(self.npc, 4, 101),
         ]
         await self.cycle.run_cycle()
         self.assertEqual(self.player.varps.get_varbit(2450), 1)
@@ -338,7 +397,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.npc_world.spawn(42, 3200, 3201, 0, stationary=True)
         second = self.npc_world.get(2)
         second.hp = second.max_hp = 10
-        self.player.combat.pending_hits = [PendingHit(1, 10, 1), PendingHit(2, 10, 1)]
+        self.player.combat.pending_hits = [PendingHit(self.npc, 10, 1), PendingHit(second, 10, 1)]
         listener = Mock(side_effect=[RuntimeError("failed listener"), None])
         self.bus.subscribe_unbound("npc_death", listener)
         await self.cycle.run_cycle()
@@ -357,7 +416,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             await self.cycle.run_cycle()
         death.assert_not_called()
-        self.assertEqual(self.npc_world._respawn_queue, [])
+        self.assertFalse(self.npc_world._respawn_queue)
 
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110
@@ -385,7 +444,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_bot_participates_in_npc_combat_without_entering_player_output(self):
         bot = self.new_player(1900)
         bot.idle = 1
-        bot.combat.engaged_npcs.add(1)
+        bot.combat.engage(self.npc)
         self.npc.target_index = bot.player_index
         script = BotScript()
         script.server = SimpleNamespace(

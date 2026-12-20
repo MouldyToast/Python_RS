@@ -157,7 +157,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         def tracker():
             state = NpcInfoState()
-            state.high_res.append(npc.index)
+            state.encode_tick(x, z, 0, world)
             return state
 
         expected = tracker().encode_tick(x, z, 0, world)

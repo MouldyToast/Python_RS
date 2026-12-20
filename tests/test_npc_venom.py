@@ -33,7 +33,7 @@ class NpcVenomTests(unittest.TestCase):
     def test_last_shot_uses_its_fired_snapshot_and_venom_keeps_its_schedule(self):
         self.player.worn = [None] * 14
         self.player.combat.pending_hits.append(PendingHit(
-            self.npc.index, 3, 1, venom_target=(self.npc, self.npc.spawn_generation)))
+            self.npc, 3, 1, venomous=True))
         with patch("api.combat.hit.npc_hit_processor._synth_sound"):
             apply_pending_hits(self.server, self.npc_combat, self.durations, self.player,
                                self.player.combat, 100, toxins=self.toxins)
@@ -62,9 +62,12 @@ class NpcVenomTests(unittest.TestCase):
         self.roll.return_value = 1
         self.assertFalse(self.toxins.try_blowpipe_venom(self.npc, self.player, 100))
         self.roll.return_value = 0
+        stale = PendingHit(self.npc, 5, 1, venomous=True)
+        self.npc.spawn_generation += 1
         self.player.combat.pending_hits.extend([
-            PendingHit(self.npc.index, 0, 1, venom_target=(self.npc, self.npc.spawn_generation)),
-            PendingHit(self.npc.index, 1, 1, venom_target=(self.npc, self.npc.spawn_generation - 1)),
+            stale,
+            PendingHit(self.npc, 0, 1, venomous=True),
+            PendingHit(self.npc, 1, 1),
         ])
         with patch("api.combat.hit.npc_hit_processor._synth_sound"):
             apply_pending_hits(self.server, self.npc_combat, self.durations, self.player,
@@ -79,11 +82,12 @@ class NpcVenomTests(unittest.TestCase):
     def test_poison_rejects_nonpositive_equal_and_weaker_severity_without_changing_owner(self):
         self.assertFalse(self.toxins.apply(self.npc, self.player, 90, 0))
         self.assertTrue(self.toxins.apply(self.npc, self.player, 100, 10))
-        other = SimpleNamespace(username="other")
+        other = SimpleNamespace(username="other", combat=CombatState())
         for severity in (10, 9, 5):
             self.assertFalse(self.toxins.apply(self.npc, other, 120, severity))
         status = self.toxins._active[self.npc.index]
-        self.assertEqual((status.owner, status.severity, status.next_tick), ("archer", 10, 130))
+        self.assertIs(status.owner, self.player.combat.identity)
+        self.assertEqual((status.severity, status.next_tick), (10, 130))
 
     def test_toxin_death_finishes_after_the_shooter_logs_out(self):
         self.npc.hp = 6

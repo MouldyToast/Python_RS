@@ -11,10 +11,16 @@ class NpcTarget:
         self.type_id = npc.type_id
         self.generation = npc.spawn_generation
 
+    def resolve(self, world):
+        npc = world.get(self.index)
+        if (npc is self.npc and npc.spawn_generation == self.generation
+                and npc.type_id == self.type_id and not npc.dead):
+            return npc
+        return None
+
     def is_present(self, world, level):
-        npc = self.npc
-        return (world.get(self.index) is npc and npc.spawn_generation == self.generation
-                and npc.type_id == self.type_id and not npc.dead and npc.level == level)
+        npc = self.resolve(world)
+        return npc is not None and npc.level == level
 
 
 @dataclass

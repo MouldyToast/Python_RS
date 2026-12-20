@@ -36,13 +36,9 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
             _send_npc_spotanim(attacker, target.index, spec.target_spotanim_id)
 
         state.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=1, hit_type=HitType.MAGIC,
-            source_index=session.player_index, on_land=on_land,
-            target_life=(npc, npc.spawn_generation)))
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    state.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+            npc, damage=damage, delay=1, hit_type=HitType.MAGIC,
+            on_land=on_land))
+    state.queue_npc_retaliation(npc, session.player_index, tick)
     return True
 
 

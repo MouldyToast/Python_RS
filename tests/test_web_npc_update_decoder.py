@@ -8,7 +8,8 @@ from api.npc.npc_info import NpcInfoState
 from net.npc_codecs import _write_add
 from net.packet_framing import JagBuf
 from engine.game.npc_type_decoder import NpcTypeData
-from engine.game.npc_world import Npc, NpcWorld, NpcUpdateSnapshot, MOVE_WALK
+from engine.game.npc_updates import NpcUpdateSnapshot
+from engine.game.npc_world import Npc, NpcWorld, MOVE_WALK
 from net.browser_server import resolve_npc_type
 from net.protocol_defs_r243 import ServerProt
 

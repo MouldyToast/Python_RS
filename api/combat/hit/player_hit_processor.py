@@ -57,9 +57,10 @@ def apply_incoming_hits(server, session, st, tick):
         if tick < hit.land_tick:
             remaining.append(hit)
             continue
-        npc = world.get(hit.source_index)
-        if npc is None or npc.dead or npc.hp <= 0:
+        npc = hit.source
+        if world.get(npc.index) is not npc or npc.dead or npc.hp <= 0:
             continue
+        same_life = hit.generation == getattr(npc, "spawn_generation", 0)
         protection = _PROTECT_VARBIT.get(hit.hit_type)
         damage = hit.damage
         protected = protection is not None and session.varps.get_varbit(protection)
@@ -80,7 +81,7 @@ def apply_incoming_hits(server, session, st, tick):
         if damage > 0 and session.varps.get_varbit(varbits.vengeance_rebound):
             session.varps.set_varbit(varbits.vengeance_rebound, 0)
             reflected = damage * 3 // 4
-            if reflected:
+            if reflected and same_life:
                 combat = server.combat_system
                 land_hit(combat.npc_combat, combat.seq_durations, session, st, npc, reflected)
                 _msg(session, "Taste vengeance!")
@@ -97,7 +98,7 @@ def apply_incoming_hits(server, session, st, tick):
                 session.hp * HEADBAR_SEGMENTS // session.max_hp)
             replace_active_prayers(session)
             _msg(session, "Your Redemption prayer heals you.")
-        if damage > 0 and session.hp > 0:
+        if damage > 0 and session.hp > 0 and same_life:
             from api.mechanics.toxins.player_poison import (
                 try_poison_from_npc)
             try_poison_from_npc(server, session, npc, tick)

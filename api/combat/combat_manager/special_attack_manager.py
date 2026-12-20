@@ -82,8 +82,8 @@ def _generic_melee_spec(equipment, npc_combat, session, st, npc,
 
     # Queue hit (delay 1 — lands next tick)
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=1,
-        hit_type=HitType.MELEE, source_index=session.player_index))
+        npc, damage=damage, delay=1,
+        hit_type=HitType.MELEE))
 
     return True  # continue combat
 
@@ -140,10 +140,7 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
 
     # 5. NPC retaliation + defend anim
     # OpenRune queueCombatRetaliate (delay=1 — fires the tick the hit lands)
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+    st.queue_npc_retaliation(npc, session.player_index, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
     # 6. Roll accuracy
@@ -208,8 +205,8 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
     _, style = equipment.stance_type_style(weapon_id, com_mode)
     add_combat_xp(session, style, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=delay,
-        hit_type=HitType.MELEE, source_index=session.player_index,
+        npc, damage=damage, delay=delay,
+        hit_type=HitType.MELEE,
         on_land=on_land))
 
 
@@ -344,14 +341,11 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     for damage in rolled:
         add_ranged_xp(session, rstyle, min(damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
+            npc, damage=damage, delay=hit_delay,
+            hit_type=HitType.RANGED))
 
     # retaliation + defend anim (once)
-    npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+    st.queue_npc_retaliation(npc, session.player_index, tick, hit_delay)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                    delay=end_time)
 

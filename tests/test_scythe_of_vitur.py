@@ -59,7 +59,7 @@ class ScytheOfViturTests(WeaponTestCase):
         self.assertEqual([call.args[1] for call in roll.call_args_list], [47, 23, 11])
         self.assertEqual([(hit.damage, hit.delay, hit.target_life) for hit in self.player.combat.pending_hits],
                          [(47, 1, (target, 3)), (13, 1, (target, 3)), (0, 1, (target, 3))])
-        self.assertEqual(target.retaliate_queue, [(3, 101)])
+        self.assertEqual(target.retaliate_queue, [(self.player.combat.identity, 101)])
         self.assertEqual(self.player.worn[3][0], 25738)
         self.assertEqual(item_meta(self.player.worn[3]), {"copy": 2})
         self.assertEqual(anim.call_args.args[2], 8056)

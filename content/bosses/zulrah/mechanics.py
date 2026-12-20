@@ -92,7 +92,7 @@ class ZulrahFight:
         self.npc.face_index = -1
         self.run.encounter.invulnerable = True
         for hit in self.player.combat.pending_hits:
-            if hit.target_index == self.npc.index:
+            if hit.targets(self.npc):
                 hit.delay = max(hit.delay, 7)
         cancel_npc_target(self.player, self.npc)
 
@@ -177,7 +177,7 @@ class ZulrahFight:
 
     def damage(self, amount):
         self.player.combat.incoming_hits.append(
-            IncomingHit(self.npc.index, amount, self.manager._tick(), HitType.TYPELESS)
+            IncomingHit(self.npc, amount, self.manager._tick(), HitType.TYPELESS)
         )
 
     def spit(self, kind, coords):

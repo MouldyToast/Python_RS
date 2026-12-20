@@ -22,10 +22,12 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.second = self.make_player(2)
 
     def make_player(self, index):
+        state = CombatState()
+        state.engage(self.npc)
         return SimpleNamespace(
             player_index=index, username=f"player{index}",
             cur_x=3200 + index, cur_z=3200, cur_level=0,
-            combat=CombatState(engaged_npcs={self.npc.index}),
+            combat=state,
             player_info_state=Mock(),
         )
 
@@ -53,11 +55,11 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertNotIn(self.npc.index, self.first.combat.engaged_npcs)
 
     def test_processing_a_non_target_preserves_another_players_due_retaliation(self):
-        self.npc.retaliate_queue = [(self.second.player_index, 100)]
+        self.npc.retaliate_queue = [(self.second.combat.identity, 100)]
 
         self.advance_retaliation(self.first, 100)
         self.advance_attack(self.first, 100)
-        self.assertEqual(self.npc.retaliate_queue, [(self.second.player_index, 100)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.second.combat.identity, 100)])
         self.assertNotIn(self.npc.index, self.first.combat.engaged_npcs)
 
         self.advance_retaliation(self.second, 100)
@@ -67,7 +69,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
 
     def test_in_flight_retaliation_keeps_the_players_engagement(self):
         self.npc.target_index = self.second.player_index
-        self.npc.retaliate_queue = [(self.first.player_index, 103)]
+        self.npc.retaliate_queue = [(self.first.combat.identity, 103)]
         self.first.cur_level = 1
 
         self.advance_retaliation(self.first, 100)
@@ -75,7 +77,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
 
         self.assertIn(self.npc.index, self.first.combat.engaged_npcs)
         self.assertEqual(self.npc.target_index, self.second.player_index)
-        self.assertEqual(self.npc.retaliate_queue, [(self.first.player_index, 103)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.first.combat.identity, 103)])
 
     def test_dark_lure_routes_large_npc_to_an_adjacent_edge_from_each_diagonal(self):
         self.npc.defn = SimpleNamespace(size=3)
@@ -95,14 +97,14 @@ class NpcCombatOwnershipTest(unittest.TestCase):
                 self.npc.target_index = None
                 self.npc.escaping = False
                 self.first.cur_x = self.npc.spawn_x + distance
-                self.npc.retaliate_queue = [(1, tick)]
+                self.npc.retaliate_queue = [(self.first.combat.identity, tick)]
                 self.advance_retaliation(self.first, tick)
                 self.assertEqual(self.npc.escaping, escapes)
                 self.assertEqual(self.npc.target_index, None if escapes else 1)
 
     def test_escape_is_driven_by_the_player_that_triggered_it(self):
         self.defs.retreat_hp = self.npc.hp
-        self.npc.retaliate_queue = [(self.second.player_index, 100)]
+        self.npc.retaliate_queue = [(self.second.combat.identity, 100)]
         self.advance_retaliation(self.second, 100)
         self.assertTrue(self.npc.escaping)
 
@@ -126,7 +128,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.npc.face_index = self.second.player_index
         self.npc.attacking_player = self.second.player_index
         self.npc.aggressive_player = self.first.player_index
-        self.npc.retaliate_queue = [(1, 101), (2, 103)]
+        self.npc.retaliate_queue = [(self.first.combat.identity, 101), (self.second.combat.identity, 103)]
 
         newcomer = SimpleNamespace(invs={}, player_info_state=Mock())
         CombatSystem.init_session(SimpleNamespace(server=self.server), newcomer)
@@ -137,5 +139,5 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertEqual(self.npc.attacking_player, self.second.player_index)
         self.assertEqual(self.npc.face_index, self.second.player_index)
         self.assertEqual(self.npc.aggressive_player, -1)
-        self.assertEqual(self.npc.retaliate_queue, [(2, 103)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.second.combat.identity, 103)])
         self.assertFalse(self.first.combat.engaged_npcs)

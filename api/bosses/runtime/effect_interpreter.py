@@ -249,7 +249,7 @@ class EffectInterpreter:
         st.aggressive_npc_index = npc.index
         st.queue_retaliation(npc, self.tick)
         hit = IncomingHit(
-            source_index=npc.index, damage=damage, land_tick=self.tick + hit_delay,
+            npc, damage=damage, land_tick=self.tick + hit_delay,
             hit_type=_ENGINE_HIT_TYPE[spec_type])
         st.incoming_hits.append(hit)
         _play_player_anim(session, st,

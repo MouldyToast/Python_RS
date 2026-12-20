@@ -204,13 +204,6 @@ class ThievingStallsPlugin(SkillPlugin):
         return None
 
     def _check_guards(self, session, st, tick):
-        """StallThieving.checkGuards: the nearest guard within 5 tiles
-        with an Attack op and line of sight shouts and engages.
-
-        Engagement is the retaliate idiom (the exact triple the hit
-        path uses — see attack_manager.queue_magic_hit): queue entry +
-        engaged_npcs + aggressive_player, and process_retaliates does
-        the rest next tick."""
         world = self.server.npc_world
         collision = world.collision
         for npc in world.npcs_in_range(session.cur_x, session.cur_z,
@@ -230,10 +223,7 @@ class ThievingStallsPlugin(SkillPlugin):
                     session.cur_x, session.cur_z,
                     npc.size, npc.size, 1, 1):
                 continue
-            npc.aggressive_player = session.player_index
-            npc.retaliate_queue.append(
-                (session.player_index, tick + 1))
-            st.engaged_npcs.add(npc.index)
+            st.queue_npc_retaliation(npc, session.player_index, tick, combat=False)
             npc.say_text = (GUARD_SHOUT_DOG if "dog" in name
                             else GUARD_SHOUT)
             return
@@ -470,7 +460,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
         mes(session, "You have been stunned.")
         combat.thief_stun_until = tick + pocket.stun_ticks
         combat.incoming_hits.append(IncomingHit(
-            source_index=npc.index,
+            npc,
             damage=self.rng.randint(*pocket.dmg),
             land_tick=tick + 1, hit_type=HitType.TYPELESS))
 

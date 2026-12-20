@@ -10,6 +10,17 @@ def cancel_target(session):
     cancel(session)
 
 
+def current_npc_target(session):
+    interaction = session.interaction
+    if interaction is None or interaction.kind != "npc":
+        return None
+    npc = interaction.pathing_target
+    if (npc is not None and npc.index == session.combat.target_index
+            and interaction.target_is_present and interaction.target_is_present()):
+        return npc
+    return None
+
+
 def cancel_npc_target(session, npc):
     interaction = getattr(session, "interaction", None)
     approaching = interaction is not None and interaction.pathing_target is npc

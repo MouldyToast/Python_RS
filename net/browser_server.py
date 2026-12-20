@@ -802,9 +802,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))
+            replaced = None
             if world == 0:
                 x, z = base[0] + x, base[1] + z
+                updates = getattr(getattr(session, "npc_info_state", None), "browser_replacements", None)
+                if updates:
+                    replaced = updates.pop(player_info_tick, None)
             server_packets.append({
+                **({"replacedSlots": replaced} if replaced else {}),
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
                 "localTileX": x, "localTileY": z, "level": level,
@@ -911,7 +916,8 @@ async def authenticate(ws, upstream_port, modulus):
 def visible_browser_npc(session, game, index):
     if type(index) is not int or not 0 < index < 65535 or index not in session.npc_info_state.high_res:
         return None
-    return game.npc_world.get(index)
+    npc = game.npc_world.get(index)
+    return npc if npc is not None and session.npc_info_state.tracks(npc) else None
 
 
 def visible_browser_obj(session, game, uid, *, for_action=False):
@@ -1220,6 +1226,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if session is not None:
             session.browser_client = True
             session.player_info_state.browser_chat_updates = {}
+            session.npc_info_state.browser_replacements = {}
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
@@ -1249,6 +1256,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if session is not None:
             session.browser_client = False
             session.player_info_state.browser_chat_updates = None
+            session.npc_info_state.browser_replacements = None
         if native is not None:
             await asyncio.gather(native.close(), return_exceptions=True)
 

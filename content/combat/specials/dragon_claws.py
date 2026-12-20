@@ -56,10 +56,7 @@ def attack(server, equipment, npc_combat, session, st, npc,
         _synth_sound(session, spec.attack_synth_id)
 
     # --- Retaliation + defend anim ---
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+    st.queue_npc_retaliation(npc, session.player_index, tick)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
     # --- Accuracy + damage setup ---

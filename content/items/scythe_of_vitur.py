@@ -135,14 +135,10 @@ class ScytheOfVitur(MeleeWeapon):
             for damage in hits:
                 add_combat_xp(session, style, damage)
                 state.pending_hits.append(PendingHit(
-                    target_index=npc.index, damage=damage, delay=1,
-                    hit_type=HitType.MELEE, source_index=session.player_index,
-                    target_life=(npc, npc.spawn_generation),
+                    npc, damage=damage, delay=1,
+                    hit_type=HitType.MELEE,
                 ))
-            npc.retaliate_queue.append((session.player_index, tick + 1))
-            state.engaged_npcs.add(npc.index)
-            npc.aggressive_player = session.player_index
-            npc.last_combat = max(npc.last_combat, tick)
+            state.queue_npc_retaliation(npc, session.player_index, tick)
         return True
 
 

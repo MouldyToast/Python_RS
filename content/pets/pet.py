@@ -1,95 +1,50 @@
-"""content/pets/pet.py — Pet follower runtime.
-
-PluginScript that wires summon (OPHELD5 intercept), pick-up (OPNPC),
-call-follower (equipment tab button), metamorphosis, follower NPC
-movement, login restore, and death cleanup.
-
-Lifecycle:
-    Drop pet item → spawn the follower beside the player, remove one
-    item and set varp 447 to the new NPC's world slot index.
-
-    Pick-up (OPNPC3 or 4 per pet) → despawn follower, add item back
-    to inventory, clear varp 447.
-
-    Player death → follower despawns; if insured, reclaimable from
-    Probita. If not insured, pet is lost.
-
-    Login → if save has active_pet, re-summon.
-
-Protocol notes:
-    - varp 447 (follower_npc, clientcode cc=17): the NPC world slot
-      INDEX of the active pet. The client's addNpcToMenu checks
-      Client.followerIndex == npc.worldSlotIndex; clientcode 17 stores
-      this varp value directly as followerIndex. Must be explicitly sent
-      (clientcode varp — VARP_RESET does NOT trigger the handler).
-    - varp 5612 (follower_npc_secondary): secondary pet slot (unused
-      in base OSRS; wired but no content sets it).
-    - varbit 5599 (followerops_deprioritised): client-side toggle for
-      setfolloweropslowpriority. Settings tab case 50.
-    - Follower NPCs carry follower=yes (opcode 122) and typically
-      lowpriorityops=yes in the cache.
-
-Movement:
-    Each game tick, the follower takes one validated step toward the
-    owner (same naive diagonal→horiz→vert as NvP chase). If the
-    follower falls >15 tiles behind, it teleports to the owner.
-"""
 import logging
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
-from typing import Optional, Union
+from typing import Union
 
 from api.config.refs import components
 from api.script.script_dsl import on_overlay_button
+from content.pets.pet_defs import PetDef
 from engine.events.event_bus import PluginScript
+from engine.interact.interaction_state import NpcTarget
 
 logger = logging.getLogger("rsprox.content.pets")
 
-# Distance threshold: if follower is this many tiles away, teleport
-# it to the owner instead of walking.
 TELEPORT_DISTANCE = 15
 
 
-# ── Per-session pet state ──────────────────────────────────────────────
-
 @dataclass
 class PetState:
-    """Attached to session as session._pet."""
-    active_item_sym: Optional[str] = None   # item sym of summoned pet
-    active_item_id:  int = 0                # item obj id
-    active_npc_id:   int = 0                # follower NPC type id
-    npc_index:       int = -1               # world slot of the follower
-    metamorph_group: Optional[str] = None   # enum key for cycling
-    varp_pending:    bool = False            # deferred varp send (login)
+    form: PetDef | None = None
+    target: NpcTarget | None = None
+    varp_pending: bool = False
 
 
 def _pet(session) -> PetState:
-    """Get or create the per-session pet state."""
     st = getattr(session, "_pet", None)
     if st is None:
-        st = PetState()
-        session._pet = st
+        st = session._pet = PetState()
     return st
 
 
-# ── Helpers ────────────────────────────────────────────────────────────
-
 def _set_follower_varp(session, npc_slot_index: int):
-    """Set varp 447 (follower_npc) to the NPC world slot index.
-
-    The client's addNpcToMenu checks: followerIndex == npc.worldSlotIndex.
-    Clientcode 17 stores this varp directly as Client.followerIndex.
-    Pass npc.index (world slot), NOT the NPC type id.
-    Pass 0 to clear (no follower).
-    """
     from api.config.refs import varps
-    pv = session.varps if hasattr(session, "varps") else session
+
+    pv = getattr(session, "varps", session)
     pv.set_varp(varps.follower_npc, npc_slot_index)
 
 
-def _has_pet_out(session) -> bool:
-    return _pet(session).npc_index >= 0
+def _follower(session, server):
+    state = _pet(session)
+    if state.target is None:
+        return None
+    npc = state.target.resolve(server.npc_world)
+    if npc is None:
+        state.target = None
+        _set_follower_varp(session, 0)
+    return npc
 
 
 # ── Spawn placement ──────────────────────────────────────────────────
@@ -167,26 +122,11 @@ def _spawn_beside_owner(world, session, npc_id, *, behind=True):
     return _spawn_follower(world, session, npc_id, x, z, getattr(session, "cur_level", 0))
 
 
-def _apply_pet_state(session, pet_def, npc_index, *, defer_varp=False):
-    st = _pet(session)
-    st.active_item_sym = pet_def.item
-    st.active_item_id = pet_def.item_id
-    st.active_npc_id = pet_def.npc_id
-    st.metamorph_group = pet_def.metamorph_group
-    st.npc_index = npc_index
-    st.varp_pending = defer_varp
+def _apply_pet_state(session, pet_def, npc, *, defer_varp=False):
+    target = NpcTarget(npc) if npc is not None else None
+    session._pet = PetState(pet_def, target, defer_varp)
     if not defer_varp:
-        _set_follower_varp(session, npc_index)
-
-
-def _clear_pet_state(st):
-    """Reset all PetState fields to idle defaults."""
-    st.active_item_sym = None
-    st.active_item_id = 0
-    st.active_npc_id = 0
-    st.npc_index = -1
-    st.metamorph_group = None
-    st.varp_pending = False
+        _set_follower_varp(session, npc.index if npc is not None else 0)
 
 
 def _replace_follower(session, server, old_npc, new_def, msg="Your pet transforms!"):
@@ -204,7 +144,7 @@ def _replace_follower(session, server, old_npc, new_def, msg="Your pet transform
     pi = getattr(session, "player_info_state", None)
     if pi is not None:
         pi.set_face_entity(-1)
-    _apply_pet_state(session, new_def, new_npc.index)
+    _apply_pet_state(session, new_def, new_npc)
     mes(session, msg)
     logger.info(f"[{session.username}] pet → "
                 f"{new_def.display_name} (npc {new_def.npc_id})")
@@ -215,7 +155,7 @@ def summon_pet(session, server, pet_def, slot: int):
     from engine.game.inv import _get_inv, inv_remove, inv_send
     from api.player_output.ui_api import mes
 
-    if _has_pet_out(session):
+    if _pet(session).form is not None:
         mes(session, "You already have a follower.")
         return
 
@@ -229,7 +169,7 @@ def summon_pet(session, server, pet_def, slot: int):
 
     inv_remove(inv, pet_def.item_id, slot=slot)
     inv_send(session, inv)
-    _apply_pet_state(session, pet_def, npc.index)
+    _apply_pet_state(session, pet_def, npc)
     mes(session, "You drop your pet and it begins to follow you.")
     logger.info(f"[{session.username}] summoned pet "
                 f"{pet_def.display_name} (npc {pet_def.npc_id}, "
@@ -238,15 +178,15 @@ def summon_pet(session, server, pet_def, slot: int):
 
 def pickup_pet(session, server, npc):
     """Despawn follower NPC, return item to inventory, clear varp."""
-    from engine.game.inv import _get_inv, inv_add, inv_send, INV_INVENTORY
+    from engine.game.inv import _get_inv, inv_add, inv_send
     from api.player_output.ui_api import mes
 
     st = _pet(session)
-    if st.npc_index < 0 or st.npc_index != npc.index:
+    if npc is None or _follower(session, server) is not npc:
         return
 
     inv = _get_inv(session)
-    added = inv_add(inv, server, st.active_item_id, 1)
+    added = inv_add(inv, server, st.form.item_id, 1)
     if not added:
         mes(session, "You don't have enough inventory space.")
         return
@@ -265,7 +205,7 @@ def pickup_pet(session, server, npc):
     display = npc.name if npc.defn else f"npc_{npc.type_id}"
     logger.info(f"[{session.username}] picked up pet {display}")
 
-    _clear_pet_state(st)
+    session._pet = PetState()
     _set_follower_varp(session, 0)
 
 
@@ -273,16 +213,8 @@ def call_follower(session, server):
     """Teleport the follower NPC to the player's tile."""
     from api.player_output.ui_api import mes
 
-    st = _pet(session)
-    if st.npc_index < 0:
-        mes(session, "You do not have a follower.")
-        return
-
-    npc = server.npc_world.get(st.npc_index)
+    npc = _follower(session, server)
     if npc is None:
-        # NPC was lost somehow — clean up state
-        _clear_pet_state(st)
-        _set_follower_varp(session, 0)
         mes(session, "You do not have a follower.")
         return
 
@@ -294,8 +226,7 @@ def _recall_follower(session, world, npc):
     if replacement is None:
         return
     world.delete(npc)
-    _pet(session).npc_index = replacement.index
-    _set_follower_varp(session, replacement.index)
+    _apply_pet_state(session, _pet(session).form, replacement)
 
 
 def metamorphose(session, server, npc):
@@ -306,11 +237,11 @@ def metamorphose(session, server, npc):
     from api.player_output.ui_api import mes
 
     st = _pet(session)
-    if st.npc_index != npc.index or not st.metamorph_group:
+    if npc is None or _follower(session, server) is not npc or not st.form.metamorph_group:
         return
 
     next_item = next_unlocked_metamorph(
-        st.active_item_sym, st.metamorph_group, session)
+        st.form.item, st.form.metamorph_group, session)
     if next_item is None:
         mes(session, "You haven't unlocked any other forms.")
         return
@@ -322,29 +253,20 @@ def metamorphose(session, server, npc):
 
 
 def dismiss_pet(session, server):
-    """Despawn the follower without returning an item (death, logout)."""
-    st = _pet(session)
-    if st.npc_index < 0:
-        return
-    npc = server.npc_world.get(st.npc_index)
+    npc = _follower(session, server)
     if npc is not None:
         server.npc_world.delete(npc)
-    st.npc_index = -1
-    _set_follower_varp(session, 0)
+        _pet(session).target = None
+        _set_follower_varp(session, 0)
 
 
 def process_follower(session, server):
-    """Called once per tick for sessions with an active pet.
-    One validated step toward the owner, or teleport if too far."""
     st = _pet(session)
-    if st.npc_index < 0:
-        return
-
-    npc = server.npc_world.get(st.npc_index)
+    npc = _follower(session, server)
+    if st.varp_pending:
+        _set_follower_varp(session, npc.index if npc is not None else 0)
+        st.varp_pending = False
     if npc is None:
-        # NPC vanished (region unload, etc.) — clean up
-        st.npc_index = -1
-        _set_follower_varp(session, 0)
         return
 
     dx_abs = abs(npc.cur_x - session.cur_x)
@@ -376,8 +298,8 @@ def process_follower(session, server):
 def save_pet_state(session) -> dict:
     """Return the pet segment for the save dict."""
     st = _pet(session)
-    if st.active_item_sym:
-        return {"active_pet_item": st.active_item_sym}
+    if st.form is not None:
+        return {"active_pet_item": st.form.item}
     return {}
 
 
@@ -394,7 +316,7 @@ def load_pet_state(session, server, data: dict):
         return
     npc = _spawn_beside_owner(server.npc_world, session, pet_def.npc_id)
     # Saved varps are restored after player_login, so publish the slot on the first tick.
-    _apply_pet_state(session, pet_def, npc.index if npc is not None else -1, defer_varp=True)
+    _apply_pet_state(session, pet_def, npc, defer_varp=True)
     if npc is None:
         return
     logger.info(f"[{session.username}] restored pet "
@@ -447,7 +369,7 @@ def _handle_morph_item(session, server, npc, info):
 
     # Must be the player's active follower
     st = _pet(session)
-    if st.npc_index < 0 or st.npc_index != npc.index:
+    if npc is None or _follower(session, server) is not npc:
         return  # not our pet — don't consume the event
 
     # ── Path 1: morph unlock items (consumed) ────────────────────
@@ -455,7 +377,7 @@ def _handle_morph_item(session, server, npc, info):
     if morph_entry is not None:
         target_group, varbit_ids = morph_entry
 
-        if st.metamorph_group != target_group:
+        if st.form.metamorph_group != target_group:
             mes(session, "Nothing interesting happens.")
             return
 
@@ -497,12 +419,12 @@ def _handle_morph_item(session, server, npc, info):
         return
 
     # The target variant must be in this pet's metamorph group
-    if not st.metamorph_group or target_def.metamorph_group != st.metamorph_group:
+    if not st.form.metamorph_group or target_def.metamorph_group != st.form.metamorph_group:
         mes(session, "Nothing interesting happens.")
         return
 
     # Already in this form?
-    if st.active_item_sym == target_sym:
+    if st.form.item == target_sym:
         mes(session, "Your pet already looks like that.")
         return
 
@@ -532,19 +454,16 @@ def _do_resource_transform(session, server, target_sym):
         return False
 
     st = _pet(session)
-    if st.npc_index < 0:
+    npc = _follower(session, server)
+    if npc is None:
         return False
 
     # Must be the right metamorph group
-    if not st.metamorph_group or target_def.metamorph_group != st.metamorph_group:
+    if not st.form.metamorph_group or target_def.metamorph_group != st.form.metamorph_group:
         return False
 
     # Already this form
-    if st.active_item_sym == target_sym:
-        return False
-
-    npc = server.npc_world.get(st.npc_index)
-    if npc is None:
+    if st.form.item == target_sym:
         return False
 
     return _replace_follower(session, server, npc, target_def)
@@ -559,7 +478,8 @@ def _owns_pet(session, pet_item_id: int) -> bool:
     from engine.game.inv import _get_inv, get_inv, inv_has, INV_BANK
 
     st = _pet(session)
-    if st.active_item_id == pet_item_id:
+    active_item_id = st.form.item_id if st.form else None
+    if active_item_id == pet_item_id:
         return True
 
     inv = _get_inv(session)
@@ -580,7 +500,7 @@ def _owns_pet(session, pet_item_id: int) -> bool:
             vd = BY_ITEM_SYM.get(variant_sym)
             if vd is None or vd.item_id == pet_item_id:
                 continue
-            if (st.active_item_id == vd.item_id
+            if (active_item_id == vd.item_id
                     or inv_has(inv, vd.item_id)
                     or inv_has(bank, vd.item_id)):
                 return True
@@ -616,10 +536,10 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
         return "already_owned"
 
     # ── No follower out → spawn as follower ─────────────────────
-    if not _has_pet_out(session):
+    if _pet(session).form is None:
         npc = _spawn_beside_owner(server.npc_world, session, pet_def.npc_id)
         if npc is not None:
-            _apply_pet_state(session, pet_def, npc.index)
+            _apply_pet_state(session, pet_def, npc)
             mes(session, "You have a funny feeling like you're "
                          "being followed.")
             return "spawned"
@@ -795,10 +715,7 @@ class PetScript(PluginScript):
         st = getattr(session, "_pet", None)
         if st is None:
             return
-        if st.varp_pending:
-            _set_follower_varp(session, max(0, st.npc_index))
-            st.varp_pending = False
-        if st.npc_index >= 0:
+        if st.varp_pending or st.target is not None:
             process_follower(session, self.server)
 
     def _on_death(self, session=None, **_):
@@ -807,15 +724,15 @@ class PetScript(PluginScript):
         if session is None:
             return
         st = getattr(session, "_pet", None)
-        if st is None or st.npc_index < 0:
+        if st is None or _follower(session, self.server) is None:
             return
         from api.player_output.ui_api import mes
         # Save what pet was lost (for insurance reclaim)
-        lost_sym = st.active_item_sym
+        lost_sym = st.form.item
         dismiss_pet(session, self.server)
         # The item is NOT returned to inventory — it's lost.
         # If insured, Probita will have it.
-        _clear_pet_state(st)
+        session._pet = PetState()
         if lost_sym:
             mes(session, "Your pet has been lost.")
             logger.info(f"[{session.username}] pet {lost_sym} lost "

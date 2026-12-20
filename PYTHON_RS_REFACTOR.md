@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, distinguish NPC lives in observer updates before recycling world slots.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, make encounter completion authoritative for Tombs of Amascut travel.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,43 +69,35 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · NPC identity and slot lifetime
+## Active batch · Encounter completion and party travel
 
-**First change** · Extend [ObserverTests](tests/test_protocol_observers.py)
-beside test_npc_failed_add_can_retry. Give two observers NPC 2790 in slot
-42 at (3200, 3200, 0). Replace it with a different NPC in the same slot
-and tile before the next snapshot. [NpcInfoState](api/npc/npc_info.py)
-currently sends 0100 even when the new type is 3105. That is the same
-payload as an unchanged NPC. Cover same-type replacement and a new life
-of the same NPC. Require removal and a fresh add with the new initial
-state. Commit each observer’s baseline only after delivery. Check failed
-writes, retry, reset, and retained NPCs with unchanged packet vectors.
+**Tombs puzzle exits** · Extend [the Het tests](tests/test_food.py). Start Het
+with start_het(), leave the room stage STARTED and the puzzle game state
+absent, then use door 45131. [The continue handler](content/bosses/toa/instance.py)
+checks an optional game-state flag, so missing state can allow travel.
+Verify against ToaRaidScript.puzzleExit and the actual completion callers.
+Use the encounter stage as the authority. Check 45131, 45397, 45337 and
+45500 against cache 2796, including op1 confirmation and op2 quick travel.
+Reject incomplete challenges and stale confirmations after leaving, room
+replacement or a wipe. Prove a completed puzzle advances exactly once.
 
-1. Trace OpenRune NpcRepository and NpcRegistry.add, del, despawn and
-   respawn through NpcList and EntityList.nextFreeSlot. Separate identity
-   from visibility. Compare [NpcWorld and NpcUpdateSnapshot](engine/game/npc_world.py)
-   with [NpcTarget](engine/interact/interaction_state.py), which already
-   checks object identity and spawn_generation. Keep snapshots immutable.
-   Verify the native producer and browser decoder before changing packets.
-2. Keep monotonic allocation until it is safe to reuse slots. Despawn
-   removes the NPC from the live map while _process_respawns writes back
-   to its original index. Reserve queued slots through return or delete.
-   Test [instance teardown](tests/test_instance_menus.py), stale deletes,
-   zone membership, full capacity, wrap and the 0xffff wire terminator.
-   Distinguish the existing test’s forced end of sequence from a full world.
-3. Follow [NPC combat](tests/test_cycle_npc_combat.py) through targeting,
-   engaged_npcs, delayed impact, retaliation, death and respawn. Check
-   attacks and rewards cannot cross lives or replacement players. Review
-   instance and boss callers separately from startup spawns.
+**Osmumten** · Compare ToaRaidScript.osmumten and rewardCrystal with
+_on_osmumten_click, mark_path_cleared and _do_complete_room. The NPC
+handler currently grants path credit and returns to the Nexus without
+checking completion. Verify boss completion, reward-room exit, both
+NPC actions, ghost restrictions and disconnects before changing travel.
+Keep path credit with the verified completion owner.
 
-**Verification order** · Start with the observer regression and group
-delivery, combat, interaction and instance callers. Changes to NPC
-snapshots or allocation require full suites and live login.
+Trace both actions through registration, dialogue, instance membership,
+room replacement and party movement. Compare ToaRaidScript.proceed with
+_travel_instance and _go_to_room. Check who can complete each puzzle
+before enforcing the gate. Identify any missing completion caller and
+keep unsupported rooms explicit. Bind travel to the current encounter
+and verify the clicked NPC belongs to the party's active instance.
 
-```sh
-python -m tools.verify tests.test_protocol_observers tests.test_cycle_npc_combat tests.test_instance_menus
-python -m tools.verify --full
-```
+Start with the registered Het door action in tests.test_food.FoodTests.
+Group party, instance, dialogue and interaction coverage before choosing
+the final pass under [verification and delivery](AGENTS.md#verification-and-delivery).
 
 ## Outstanding client and interface checks
 
@@ -230,23 +222,6 @@ the browser item ID and slot path separately before adding support.
 
 These are open questions for later work. Recheck them against the branch
 before acting on them.
-
-**Tombs puzzle exits** · Extend [the Het tests](tests/test_food.py). Start Het
-with start_het(), leave the room stage STARTED and the puzzle game state
-absent, then use door 45131. [The continue handler](content/bosses/toa/instance.py)
-checks an optional game-state flag, so missing state can allow travel.
-Verify against ToaRaidScript.puzzleExit and the actual completion callers.
-Use the encounter stage as the authority. Check 45131, 45397, 45337 and
-45500 against cache 2796, including op1 confirmation and op2 quick travel.
-Reject incomplete challenges and stale confirmations after leaving, room
-replacement or a wipe. Prove a completed puzzle advances exactly once.
-
-**Osmumten** · Compare ToaRaidScript.osmumten and rewardCrystal with
-_on_osmumten_click, mark_path_cleared and _do_complete_room. The NPC
-handler currently grants path credit and returns to the Nexus without
-checking completion. Verify boss completion, reward-room exit, both
-NPC actions, ghost restrictions and disconnects before changing travel.
-Keep path credit with the verified completion owner.
 
 **Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,

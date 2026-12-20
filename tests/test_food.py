@@ -695,10 +695,10 @@ class FoodTests(unittest.TestCase):
         player = self.player
         self.inv[3] = (2448, 1)
         self.click((3, 2448))
-        npc = SimpleNamespace(type_id=poison_scorpion.npc_ids[0], hp=10, dead=False)
+        npc = SimpleNamespace(index=1, type_id=poison_scorpion.npc_ids[0], hp=10, dead=False)
         self.server.npc_world = {1: npc}
         self.server.combat_system.npc_combat.file_cards = {npc.type_id: {"poisonous": poison_scorpion.poisonous}}
-        player.combat.incoming_hits = [IncomingHit(1, 1, 699), IncomingHit(1, 1, 700)]
+        player.combat.incoming_hits = [IncomingHit(npc, 1, 699), IncomingHit(npc, 1, 700)]
         apply_incoming_hits(self.server, player, player.combat, 699)
         self.assertEqual((player.hp, player.varps.get_varp(102)), (19, 0))
         apply_incoming_hits(self.server, player, player.combat, 700)
@@ -1908,22 +1908,63 @@ class FoodTests(unittest.TestCase):
         self.assertTrue(instance.toa_raid.get_player("tester").is_ghost)
         self.assertEqual(instance.toa_raid.total_deaths, 1)
 
+    def test_only_the_current_zebak_can_clear_the_path(self):
+        instance, hazards, _ = self.start_zebak()
+        npcs = self.manager.npcs
+        boss = npcs.find(instance.id, hazards["zebak"])
+        npcs.remove(instance, boss)
+        self.server.npc_world._next_index = boss.index
+        other = npcs.spawn(instance, boss.type_id, 3934, 5408)
+        self.toa._on_npc_death(other)
+        self.assertFalse(instance.toa_raid.paths_cleared)
+        self.assertEqual(instance.toa_raid.room_states["zebak"].stage,
+                         toa_scaling.EncounterStage.STARTED)
+
+    def test_crondis_callbacks_stop_after_room_replacement(self):
+        instance = self.enter_toa()
+        self.server.map_loader = Mock()
+        self.toa._go_to_room(instance, "crondis")
+        states = instance.toa_raid.game_state
+        previous = states["crondis"]
+        states["crondis"] = previous.copy()
+        with patch.object(self.toa, "_trap_tick") as traps, patch.object(
+                self.toa, "_hide_trap_spears") as hide:
+            self.toa._croc_tick(instance, previous, 0)
+            self.toa._spawn_crondis_containers(instance, previous)
+            traps.assert_not_called()
+            hide.assert_not_called()
+
+    def test_zebak_wave_never_moves_or_deletes_a_reused_slot(self):
+        instance, hazards, member = self.start_zebak()
+        npcs = self.manager.npcs
+        wave = npcs.spawn(instance, 11738, 3934, 5408)
+        hazards["waves"].add(wave.life_id)
+        npcs.remove(instance, wave)
+        self.server.npc_world._next_index = wave.index
+        replacement = npcs.spawn(instance, 11738, 3934, 5408)
+        self.assertEqual(replacement.index, wave.index)
+        self.advance_death(3)
+        self.assertEqual((self.player.hp, member.hp), (20, 20))
+        self.assertEqual(replacement.cur_z, self.player.cur_z)
+        self.toa._cleanup_waves(instance, hazards)
+        self.assertIs(self.server.npc_world.get(wave.index), replacement)
+
     def test_zebak_wave_hits_stacked_players_before_moving(self):
         instance, hazards, member = self.start_zebak()
         wave = self.manager.npcs.spawn(instance, 11738, 3934, 5408)
-        hazards["wave_indices"].append(wave.index)
+        hazards["waves"].add(wave.life_id)
         self.advance_death(3)
         for player in (self.player, member):
             self.assertIn(player.hp, range(10, 15))
             self.assertEqual(len(player.player_info_state.pending_hitsplats), 1)
         self.assertEqual(wave.cur_z, self.player.cur_z - 2)
-        self.assertIn(wave.index, hazards["wave_indices"])
+        self.assertIn(wave.life_id, hazards["waves"])
 
     def test_zebak_roar_shelters_only_the_strip_east_of_a_boulder(self):
         instance, hazards, member = self.start_zebak()
         member.cur_z += 1
         boulder = self.manager.npcs.spawn(instance, 11737, 3931, 5408)
-        hazards["boulder_indices"].append(boulder.index)
+        hazards["boulders"].add(boulder.life_id)
         hazards.update(special_active=True, special_kind=0, special_tick=-11)
         member.hp = 60
         self.advance_death(3)

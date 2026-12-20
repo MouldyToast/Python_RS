@@ -123,7 +123,7 @@ class InstanceMenus(TestCase):
         world.despawn(stale, 1)
         self.assertFalse(world._respawn_queue)
         world.delete(stale)
-        world._next_index = 0xFFFF
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(world.npcs)))
         with self.assertLogs("rsprox.npcworld", level="WARNING"):
             self.assertIsNone(npcs.spawn(instance, 239, 2271, 4694))
         self.assertEqual(npcs.members(instance.id), (boss,))
@@ -178,7 +178,7 @@ class InstanceMenus(TestCase):
 
     def test_partial_lair_spawn_refunds_and_releases_region(self):
         world = self.server.npc_world
-        world._next_index = 0xFFFE
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", 1))
         spec = instance_settings.get_settings("kbd")
         with patch.object(spec, "npc_spawns", spec.npc_spawns * 2):
             self.open()
@@ -194,7 +194,7 @@ class InstanceMenus(TestCase):
     def test_failed_rejoin_preserves_previous_roster(self):
         instance = self.create(self.player)
         boss, = self.manager.npcs.members(instance.id)
-        self.server.npc_world._next_index = 0xFFFF
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.server.npc_world.npcs)))
         with self.assertLogs("rsprox.npcworld", level="WARNING"):
             result = self.manager.join(self.player, instance, 101)
         self.assertEqual(result[0], "failed")

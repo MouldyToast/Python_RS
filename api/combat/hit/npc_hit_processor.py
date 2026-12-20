@@ -19,13 +19,6 @@ logger = logging.getLogger("rsprox.combat")
 
 def apply_pending_hits(server, npc_combat, seq_durations,
                        session, st, tick=0, *, toxins=None):
-    """Tick down pending hits; land when delay reaches 0.
-
-    on_land sitting: a hit's on_land callback (landing-time effects -
-    freeze / drain / heal) fires AFTER land_hit with the APPLIED
-    damage (the roll capped to the hp the target had at landing).
-    Fizzled hits never fire it, so effects can't touch a target that
-    died or despawned before the hit arrived."""
     world = server.npc_world
     remaining = []
     for hit in st.pending_hits:
@@ -34,12 +27,8 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             remaining.append(hit)
             continue
         npc = world.get(hit.target_index)
-        if npc is None or npc.dead:
-            continue                # target despawned/dying - hit fizzles
-        if hit.target_life is not None:
-            fired_at, generation = hit.target_life
-            if npc is not fired_at or npc.spawn_generation != generation:
-                continue
+        if npc is None or npc.dead or not hit.targets(npc):
+            continue
         if hit.defend_on_impact and npc.hp > hit.damage:
             block_anim = npc_combat.get(npc.type_id).block_anim
             if block_anim >= 0:
@@ -52,10 +41,8 @@ def apply_pending_hits(server, npc_combat, seq_durations,
         else:
             splats = (land_hit(npc_combat, seq_durations, session, st, npc, hit.damage),)
         applied = sum(splats)
-        if toxins is not None and hit.venom_target is not None and applied > 0 and not npc.dead:
-            fired_at, generation = hit.venom_target
-            if npc is fired_at and npc.spawn_generation == generation:
-                toxins.try_blowpipe_venom(npc, session, tick)
+        if toxins is not None and hit.venomous and applied > 0 and not npc.dead:
+            toxins.try_blowpipe_venom(npc, session, tick)
         if toxins is not None and hit.poison_severity:
             toxins.apply(npc, session, tick, hit.poison_severity)
         if hit.on_land is not None:

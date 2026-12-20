@@ -76,7 +76,7 @@ class EnchantedBoltTests(WeaponTestCase):
         self.session.worn[WEARPOS_QUIVER] = (9242, 1)
         self.defs._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
         self.defs._pvn_ranged_max_hit.get_max_hit.return_value = 20
-        state = CombatState()
+        state = self.session.combat = CombatState()
         server = SimpleNamespace(npc_world=SimpleNamespace(get=lambda _: self.npc))
         combat_pvn = "api.combat.combat_scripts.combat_pvn"
         with (
@@ -109,7 +109,7 @@ class EnchantedBoltTests(WeaponTestCase):
         self.session.worn[WEARPOS_QUIVER] = (9241, 1)
         self.defs._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = True
         self.defs._pvn_ranged_max_hit.get_max_hit.return_value = 0
-        state = CombatState()
+        state = self.session.combat = CombatState()
         server = SimpleNamespace(npc_world=SimpleNamespace(get=lambda _: self.npc))
         toxins = NpcToxins()
         combat_pvn = "api.combat.combat_scripts.combat_pvn"

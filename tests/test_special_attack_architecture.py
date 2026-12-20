@@ -98,7 +98,7 @@ class SpecialAttackArchitectureTests(WeaponTestCase):
         self.assertEqual(xp.call_args.args[2], 10)
         hit, = state.pending_hits
         self.assertEqual((hit.damage, hit.delay, hit.hit_type), (10, 1, HitType.MELEE))
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(state.identity, 101)])
 
     def test_crystal_halberd_sweep_uses_direction_after_item_override(self):
         self.player.worn[WEARPOS_RIGHTHAND] = (23987, 1)
@@ -140,5 +140,5 @@ class SpecialAttackArchitectureTests(WeaponTestCase):
         hit, = state.pending_hits
         consume.assert_called_once_with(self.player, self.npc, WEARPOS_QUIVER, 102)
         self.assertEqual((hit.damage, hit.hit_type, hit.delay), (10, HitType.RANGED, 2))
-        self.assertEqual(self.npc.retaliate_queue, [(3, 100 + hit.delay)])
+        self.assertEqual(self.npc.retaliate_queue, [(state.identity, 100 + hit.delay)])
         self.assertIsNotNone(hit.on_land)

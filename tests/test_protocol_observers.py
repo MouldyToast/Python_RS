@@ -2,7 +2,8 @@
 import unittest
 
 from api.npc.npc_info import NpcInfoState
-from engine.game.npc_world import Npc, NpcUpdateSnapshot
+from engine.game.npc_updates import NpcUpdateSnapshot
+from engine.game.npc_world import Npc
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
 
@@ -51,6 +52,40 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(tick(), [bytes.fromhex(prefix) + block for prefix in
                                   ("c0217fec", "00c07fec", "00c07fec")])
         self.assertEqual(tick(), [bytes.fromhex("00217fec")] * 3)
+
+    def test_replacement_requires_a_fresh_add_per_delivered_observer(self):
+        from net.npc_codecs import encode_updates
+
+        for change in ("different type", "same type", "respawn", "transform"):
+            with self.subTest(change=change):
+                npc = Npc(42, 2790, None, 3200, 3200, 0)
+                npc.target_index = 9
+                first, second = NpcInfoState(), NpcInfoState()
+                before = snapshot(npc)
+                for observer in (first, second):
+                    observer.encode_tick(3200, 3200, 0, before)
+                if change == "respawn":
+                    npc.spawn_generation += 1
+                elif change == "transform":
+                    npc.type_id = 3105
+                else:
+                    npc = Npc(42, 3105 if change == "different type" else 2790, None, 3200, 3200, 0)
+                npc.target_index = 9
+                npc.say_text = "New"
+                after = snapshot(npc)
+                npc.clear_tick_state()
+                expected = encode_updates(3200, 3200, [None], [(after.get(42), 9)])
+                pending = []
+                self.assertEqual(first.encode_tick(3200, 3200, 0, after, pending=pending), expected)
+                pending.clear()
+                self.assertEqual(second.encode_tick(3200, 3200, 0, after), expected)
+                self.assertEqual(first.encode_tick(3200, 3200, 0, after, pending=pending), expected)
+                pending.pop()()
+                for observer in (first, second):
+                    self.assertEqual(observer.encode_tick(3200, 3200, 0, snapshot(npc))[0], b"\x01\x00")
+                    observer.reset()
+                    self.assertEqual(observer.encode_tick(3200, 3200, 0, after),
+                                     NpcInfoState().encode_tick(3200, 3200, 0, after))
 
     def test_npc_failed_add_can_retry(self):
         npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)

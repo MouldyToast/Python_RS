@@ -117,9 +117,11 @@ class StepAwayTest(BankTestCase):
                 trap = _Trap(player.username, "pitfall", None, *NORTH, 0, 10, 0, [], ())
                 key = (*NORTH, 0, player.username)
                 hunter._pits[key] = trap
-                player._hunter_teased = 7
-                beast = SimpleNamespace(index=7, cur_x=3204, cur_z=3202, dead=False, target_index=1)
-                self.server.npc_world = {7: beast}
+                player.player_index = 1
+                self.server.npc_world = NpcWorld()
+                beast = self.server.npc_world.spawn(2908, 3204, 3202, 0)
+                _get_inv(player)[0] = (10029, 1)
+                self.bus.publish("npc_op1", 2908, session=player, tick=98, info={"npc": beast})
                 self.bus.publish("loc_op1", 19228, session=player, tick=100, info={"x": 3204, "z": 3205})
                 self.assertFalse(is_delayed(player))
                 self.assertEqual(player.combat.action_delay, 103)
@@ -136,6 +138,83 @@ class StepAwayTest(BankTestCase):
                     self.assertEqual(player.cur_z, 3200 if change == "teleport" else 3204)
                     self.assertIsNone(getattr(player, "_hunter_pursuit", None))
                     self.assertEqual(beast.target_index, 1)
+
+    def test_pit_pursuit_cannot_take_over_a_reused_slot(self):
+        player = self.setup_tile()
+        player.player_index = 1
+        world = self.server.npc_world = NpcWorld()
+        hunter = HunterPlugin()
+        hunter.startup(self.bus, self.server)
+        trap = _Trap(player.username, "pitfall", hunter._pit_by_base[19259], *NORTH, 0, 10, 0, [], ())
+        hunter._pits[(*NORTH, 0, player.username)] = trap
+        beast = world.spawn(2908, 3204, 3202, 0)
+        _get_inv(player)[0] = (10029, 1)
+        self.bus.publish("npc_op1", 2908, session=player, tick=98, info={"npc": beast})
+        self.bus.publish("loc_op1", 19228, session=player, tick=100, info={"x": 3204, "z": 3205})
+        process_queues(player)
+        self.assertIs(player._hunter_pursuit["trap"], trap)
+        world.delete(beast)
+        world._next_index = beast.index
+        other = world.spawn(2908, 3204, 3202, 0)
+        self.assertEqual(other.index, beast.index)
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        self.assertIsNone(player._hunter_pursuit)
+        self.assertIsNone(player._hunter_teased)
+        self.assertEqual((other.cur_x, other.cur_z), (3204, 3202))
+        self.assertIsNone(other.target_index)
+
+    def test_logout_releases_only_the_original_hunters_tease(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                player = self.setup_tile()
+                player.player_index = 7
+                world = self.server.npc_world = NpcWorld()
+                HunterPlugin().startup(self.bus, self.server)
+                beast = world.spawn(2908, 3204, 3202, 0)
+                _get_inv(player)[0] = (10029, 1)
+                self.bus.publish("npc_op1", 2908, session=player, tick=98, info={"npc": beast})
+                owner = player
+                if replace:
+                    owner, _ = self.new_player("replacement")
+                    owner.player_index = 7
+                    owner.player_info_state = PlayerInfoState(7)
+                    owner.combat = CombatState()
+                    _get_inv(owner)[0] = (10029, 1)
+                    self.bus.publish("npc_op1", 2908, session=owner, tick=99, info={"npc": beast})
+                self.assertEqual(beast.target_index, 7)
+                self.bus.publish_unbound("session_logout", session=player)
+                self.assertIsNone(player._hunter_teased)
+                self.assertEqual(beast.target_index, 7 if replace else None)
+                self.assertIs(beast.target_combat, owner.combat.identity if replace else None)
+
+    def test_snare_cannot_catch_a_respawned_bird(self):
+        player = self.setup_tile()
+        world = self.server.npc_world = NpcWorld()
+        hunter = HunterPlugin()
+        hunter.startup(self.bus, self.server)
+        hunter.rng = Mock(randrange=Mock(return_value=0), random=Mock(return_value=0))
+        _get_inv(player)[0] = (10006, 1)
+        self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, 10006))
+        self.bus.publish_unbound("player_tick", session=player, tick=103)
+        trap, = hunter._by_owner[player.username]
+        bird = world.spawn(5549, trap.x, trap.z, 0, stationary=True)
+        for tick in range(104, 121):
+            self.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertEqual(trap.engagement["phase"], "animated")
+        world.despawn(bird, 1)
+        world.pre_tick(1)
+        world.process_tick()
+        self.bus.publish_unbound("player_tick", session=player, tick=121)
+        self.assertIs(world.get(bird.index), bird)
+        self.assertEqual(trap.state, "active")
+        self.assertIsNone(trap.prey)
+        self.assertFalse(hunter._engaged)
+        for tick in range(122, 125):
+            self.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertIsNone(world.get(bird.index))
+        self.assertEqual(trap.state, "collapsed")
+        self.assertEqual(trap.prey.npc_id, bird.type_id)
+        self.assertFalse(hunter._engaged)
 
     def test_snare_tries_south_before_north_and_still_sets_when_blocked(self):
         for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):

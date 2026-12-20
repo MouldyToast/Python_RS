@@ -53,11 +53,52 @@ class PetSpawnTest(unittest.TestCase):
         self.assertEqual((morphed.cur_x, morphed.cur_z), (original.cur_x, original.cur_z))
         self.assertIs(self.world.get(other.index), other)
 
+    def test_pickup_returns_only_the_active_form_once(self):
+        self.enterContext(patch("engine.game.inv._STACKABLE", set()))
+        self.drop()
+        original = self.follower()
+        self.bus.publish("npc_op3", self.pet.npc_id, session=self.player, npc=original)
+        current = self.follower()
+        for npc in (original, current, current):
+            self.bus.publish("npc_op4", npc.type_id, session=self.player, npc=npc)
+        self.assertEqual([item for item in self.inv if item], [(BY_ITEM_SYM["kqpet_flying"].item_id, 1)])
+        self.assertFalse(self.world.npcs)
+        self.assertEqual(save_pet_state(self.player), {})
+        self.assertEqual(self.player.varps.get_varp(varps.follower_npc), 0)
+
+    def test_reused_slot_does_not_transfer_pet_or_grant_item(self):
+        self.drop()
+        original = self.follower()
+        self.world.delete(original)
+        self.world._next_index = original.index
+        other = self.world.spawn(self.pet.npc_id, 3100, 3100, 2)
+        self.assertEqual(other.index, original.index)
+        self.bus.publish("npc_op4", self.pet.npc_id, session=self.player, npc=other)
+        self.assertTrue(self.inv.is_empty())
+        self.bus.publish("npc_op3", self.pet.npc_id, session=self.player, npc=other)
+        call_follower(self.player, self.server)
+        self.bus.publish_unbound("session_logout", session=self.player)
+        self.assertIs(self.world.get(original.index), other)
+        self.assertEqual(self.player.varps.get_varp(varps.follower_npc), 0)
+        self.assertEqual(save_pet_state(self.player), {"active_pet_item": self.pet.item})
+
+    def test_login_does_not_publish_or_dismiss_a_respawned_follower(self):
+        self.player._pet_save_data = {"active_pet_item": self.pet.item}
+        self.bus.publish_unbound("player_login", session=self.player)
+        follower, = self.world.npcs.values()
+        self.world.despawn(follower, 1)
+        self.world.pre_tick(1)
+        self.world.process_tick()
+        self.bus.publish_unbound("player_tick", session=self.player)
+        self.assertEqual(self.player.varps.get_varp(varps.follower_npc), 0)
+        self.bus.publish_unbound("session_logout", session=self.player)
+        self.assertIs(self.world.get(follower.index), follower)
+
     def test_exhausted_drop_preserves_stack_and_unrelated_same_type_npc(self):
         other = self.world.spawn(self.pet.npc_id, 3100, 3100, 0)
         other.face_index = 19
         self.inv[4] = (self.pet.item_id, 2)
-        self.world._next_index = 0xFFFF
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.world.npcs)))
         with self.assertLogs("rsprox.npcworld", level="WARNING"):
             self.drop()
         self.assertEqual(self.inv[4], (self.pet.item_id, 2))
@@ -69,7 +110,7 @@ class PetSpawnTest(unittest.TestCase):
     def test_exhaustion_keeps_follower_through_call_distance_and_morph(self):
         self.drop()
         original = self.follower()
-        self.world._next_index = 0xFFFF
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.world.npcs)))
         self.player.cur_x += 30
         with self.assertLogs("rsprox", level="WARNING"):
             call_follower(self.player, self.server)
@@ -81,7 +122,7 @@ class PetSpawnTest(unittest.TestCase):
     def test_exhausted_login_preserves_saved_pet_for_next_login(self):
         data = {"active_pet_item": self.pet.item}
         self.player._pet_save_data = data
-        self.world._next_index = 0xFFFF
+        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.world.npcs)))
         with self.assertLogs("rsprox.npcworld", level="WARNING"):
             self.bus.publish_unbound("player_login", session=self.player)
         self.player.varps.set_varp(varps.follower_npc, 42)

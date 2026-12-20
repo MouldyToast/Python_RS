@@ -10,6 +10,7 @@ from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
 from engine.game.ground_obj import GroundObj
+from engine.interact.interaction_state import NpcTarget
 from engine.game.movement import run_movement, step_away, telejump
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
@@ -196,11 +197,10 @@ class HunterPlugin(PluginScript):
         self._big_bones_id = None
         self._stick_id = None
         self._pits = {}             # {(x, z, level, owner): _Trap}
-        self._beast_last_pit = {}   # {npc_index: (x, z)} — no
-                                    #   back-to-back same-pit jumps
+        self._beast_last_pit = {}
         self._by_owner = {}         # {username: [_Trap, ...]}
         self._at = {}               # {(x, z, level): _Trap}
-        self._engaged = {}          # {npc_index: _Trap}
+        self._engaged: dict[int, NpcTarget] = {}
 
     # ── startup ──────────────────────────────────────────────────
 
@@ -891,7 +891,8 @@ class HunterPlugin(PluginScript):
             prey = self._candidate(trap, npc)
             if prey is None:
                 continue
-            if npc.dead or npc.index in self._engaged:
+            claim = self._engaged.get(npc.index)
+            if npc.dead or (claim is not None and claim.resolve(nw) is npc):
                 continue
             if npc.target_index is not None:
                 continue            # busy fighting someone
@@ -904,11 +905,11 @@ class HunterPlugin(PluginScript):
                                          prey.d.never_fail,
                                          prey.d.rate))
             trap.state = "processing"
-            trap.engagement = {"npc": npc.index, "prey": prey,
+            target = NpcTarget(npc)
+            trap.engagement = {"target": target, "prey": prey,
                                "success": success, "phase": "walk",
-                               "start": tick, "blocked": 0,
-                               "despawned": False}
-            self._engaged[npc.index] = trap
+                               "start": tick, "blocked": 0}
+            self._engaged[npc.index] = target
             return                  # one prey per trap
 
     def _candidate(self, trap, npc):
@@ -944,13 +945,14 @@ class HunterPlugin(PluginScript):
         from content.skills.hunter import hunter_defs as hd
         eng = trap.engagement
         nw = self.server.npc_world
-        npc = nw.get(eng["npc"]) if eng else None
-        if (npc is None or npc.dead) and not eng.get("despawned"):
-            self._clear_engagement(trap)
-            trap.state = "active"
-            return
-        if npc is not None and not eng.get("despawned"):
-            npc.last_targeted_tick = tick   # hold the wander loop off
+        target = eng["target"]
+        npc = target.resolve(nw) if target else None
+        if target is not None:
+            if npc is None:
+                self._clear_engagement(trap)
+                trap.state = "active"
+                return
+            npc.last_targeted_tick = tick
 
         if eng["phase"] == "walk":
             if tick - eng["start"] > hd.ENGAGE_TIMEOUT_TICKS:
@@ -1000,11 +1002,7 @@ class HunterPlugin(PluginScript):
             # NetTrapHunterNPC.walkOnNet: no animation; on success
             # the salamander vanishes as it touches the net.
             if eng["success"]:
-                trap.prey = prey
-                self._engaged.pop(npc.index, None)
-                self.server.npc_world.despawn(
-                    npc, hd.PREY_RESPAWN_TICKS)
-                eng["despawned"] = True
+                self._capture(trap, npc)
         elif trap.style == "deadfall":
             npc.anim_id = (hd.ANIM_KEBBIT_DIVE if eng["success"]
                            else hd.ANIM_KEBBIT_RETREAT)
@@ -1026,7 +1024,6 @@ class HunterPlugin(PluginScript):
         the creature sound on success only."""
         from content.skills.hunter import hunter_defs as hd
         from api.player_output.output import _synth_sound
-        nw = self.server.npc_world
         prey = eng["prey"]
         success = eng["success"]
         style = trap.style
@@ -1038,16 +1035,12 @@ class HunterPlugin(PluginScript):
                 trapping = self._trapping_id(npc, trap, prey)
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, trapping)])
-                nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
-                trap.prey = prey
+                self._capture(trap, npc)
             elif style == "deadfall":
                 falling = self._falling_id(npc, trap, prey)
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, falling)])
-                nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
-                trap.prey = prey
+                self._capture(trap, npc)
             else:                   # net — prey vanished at the dive
                 ax, az = trap.collapse_anchor
                 self._swap_placed(trap,
@@ -1124,19 +1117,29 @@ class HunterPlugin(PluginScript):
                 return True
         return False
 
+    def _capture(self, trap, npc):
+        from content.skills.hunter.hunter_defs import PREY_RESPAWN_TICKS
+
+        trap.prey = trap.engagement["prey"]
+        trap.engagement["target"] = None
+        self._engaged.pop(npc.index, None)
+        self.server.npc_world.despawn(npc, PREY_RESPAWN_TICKS)
+
     def _clear_engagement(self, trap, flee=False):
         from content.skills.hunter.hunter_defs import ANIM_BIRD_RISE
         eng = trap.engagement
         if eng is None:
             return
-        self._engaged.pop(eng["npc"], None)
-        if (flee and trap.style == "portable"
-                and not trap.kind.d.box_style):
-            npc = self.server.npc_world.get(eng["npc"])
-            if npc is not None and not npc.dead:
+        trap.engagement = None
+        target = eng["target"]
+        if target is None or self._engaged.get(target.index) is not target:
+            return
+        del self._engaged[target.index]
+        if flee and trap.style == "portable" and not trap.kind.d.box_style:
+            npc = target.resolve(self.server.npc_world)
+            if npc is not None:
                 npc.anim_id = ANIM_BIRD_RISE
                 npc.anim_delay = 0
-        trap.engagement = None
 
     # ── pitfalls (Phase 3) ───────────────────────────────────────
 
@@ -1298,13 +1301,9 @@ class HunterPlugin(PluginScript):
         run_movement(session, 1, jump, land, protected=False)
 
     def _op_tease(self, session=None, info=None, tick=None, **_):
-        """PitfallNPC.tease: teasing stick required; the beast
-        force-targets the player in real combat until a pit is
-        jumped."""
         from content.skills.hunter import hunter_defs as hd
         if info is None:
             return
-        nw = self.server.npc_world
         npc = info.get("npc")
         if npc is None or npc.dead:
             return
@@ -1315,13 +1314,7 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_TEASING_FMT.format(
                 name=rp.name))
             return
-        # Re-teasing: release the previous beast.
-        old = getattr(session, "_hunter_teased", None)
-        if old is not None and old != npc.index:
-            prev = nw.get(old)
-            if prev is not None and prev.target_index == \
-                    session.player_index:
-                prev.target_index = None
+        self._release_teased(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat,
@@ -1329,9 +1322,27 @@ class HunterPlugin(PluginScript):
         npc.anim_id = hd.ANIM_BEAST_TEASE
         npc.anim_delay = 0
         _synth_sound(session, hd.PIT_TEASE_SYNTH)
-        session._hunter_teased = npc.index
+        session._hunter_teased = NpcTarget(npc)
+        npc.target_combat = session.combat.identity
         npc.target_index = session.player_index
         session.combat.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
+
+    def _teased_beast(self, session):
+        target = getattr(session, "_hunter_teased", None)
+        if target is None:
+            return None
+        npc = target.resolve(self.server.npc_world)
+        if npc is None or npc.target_combat is not session.combat.identity:
+            session._hunter_teased = None
+            return None
+        return npc
+
+    def _release_teased(self, session):
+        npc = self._teased_beast(session)
+        if npc is not None:
+            npc.target_index = None
+            npc.target_combat = None
+            session._hunter_teased = None
 
     def _beast_follow(self, session, trap):
         """PitfallHunterNPC.follow: route the teased beast to the
@@ -1341,12 +1352,8 @@ class HunterPlugin(PluginScript):
             return
         if getattr(session, "_hunter_pursuit", None) is not None:
             return
-        idx = getattr(session, "_hunter_teased", None)
-        if idx is None:
-            return
-        npc = self.server.npc_world.get(idx)
-        if npc is None or npc.dead:
-            session._hunter_teased = None
+        npc = self._teased_beast(session)
+        if npc is None:
             return
         ax, az = trap.x, trap.z
         if (trap.angle & 1) == 1:               # E/W axis
@@ -1366,14 +1373,14 @@ class HunterPlugin(PluginScript):
         if max(abs(npc.cur_x - edge[0]),
                abs(npc.cur_z - edge[1])) > hd.MAX_FOLLOW_DISTANCE:
             return
-        if self._beast_last_pit.get(npc.index) == (ax, az):
+        if self._beast_last_pit.get(npc.index) == (npc.life_id, ax, az):
             _mes(session, hd.MSG_SAME_PIT_FMT.format(
                 name=self._pitprey_by_npc[npc.type_id].name
                 .split()[-1]))
             return
-        npc.target_index = None                 # combat.reset()
+        npc.target_index = None
         session._hunter_pursuit = {
-            "npc": npc.index, "trap": trap, "phase": "approach",
+            "target": session._hunter_teased, "trap": trap, "phase": "approach",
             "edge": edge, "t0": self.server.tick, "dir": None}
 
     def _process_pursuit(self, session, tick):
@@ -1382,17 +1389,18 @@ class HunterPlugin(PluginScript):
         pur = session._hunter_pursuit
         trap = pur["trap"]
         nw = self.server.npc_world
-        npc = nw.get(pur["npc"])
+        npc = self._teased_beast(session)
+        if npc is None or session._hunter_teased is not pur["target"]:
+            session._hunter_pursuit = None
+            if trap.state == "processing":
+                trap.state = "active"
+            return
         rp = trap.kind.prey
 
-        def _abort(retarget=True):
+        def _abort():
             session._hunter_pursuit = None
-            if retarget and npc is not None and not npc.dead:
-                npc.target_index = session.player_index
+            npc.target_index = session.player_index
 
-        if npc is None or npc.dead:
-            _abort(retarget=False)
-            return
         if trap.state == "removed" and pur["phase"] in ("approach",):
             _abort()
             return
@@ -1479,7 +1487,7 @@ class HunterPlugin(PluginScript):
                     nw.step_npc(npc, sx, sz)
                 return
             if dt >= 3:
-                self._beast_last_pit[npc.index] = (trap.x, trap.z)
+                self._beast_last_pit[npc.index] = (npc.life_id, trap.x, trap.z)
                 session._hunter_pursuit = None
                 if trap.state == "processing":
                     trap.state = "active"
@@ -1802,7 +1810,7 @@ class HunterPlugin(PluginScript):
         session._hunter_build = None
         session._hunter_relay = None
         session._hunter_pursuit = None
-        session._hunter_teased = None
+        self._release_teased(session)
         if not traps:
             return
         registry = get_ground_objs()

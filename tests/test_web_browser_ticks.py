@@ -482,6 +482,68 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         cmd_pnpc(session, game, ["-1"])
         self.assertEqual(info._build_appearance(), original)
 
+    async def test_same_type_replacement_clears_effects_but_teleport_keeps_them(self):
+        from api.npc.npc_info import NpcInfoState, encode_npc_info_for
+        from engine.game.npc_world import NpcWorld
+
+        world = NpcWorld(npc_types={2790: NpcTypeData(2790)})
+        game = SimpleNamespace(npc_world=world, ground_objs=SimpleNamespace(_by_uid={}))
+        state = NpcInfoState()
+        state.browser_replacements = {}
+        player = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
+                                 player_info_state=PlayerInfoState(1), npc_info_state=state, invs={}, varps=None)
+        player.player_info_state.browser_chat_updates = {}
+        old = world.spawn(2790, 3200, 3200, 0)
+        old.say_text = "Old"
+        packets = []
+
+        def stage():
+            pending = []
+            payload, prot = encode_npc_info_for(player, world.prepare_updates(), pending=pending)
+            return pending, (prot[0], payload)
+
+        def send():
+            pending, packet = stage()
+            for commit in pending:
+                commit()
+            player.player_info_state.tick_count += 1
+            packets.extend([(ServerProt.PLAYER_INFO_V2[0], b""), packet, (ServerProt.SERVER_TICK_END[0], b"")])
+            world.post_tick()
+
+        send()
+        world.telejump(old, 3201, 3200)
+        send()
+        world.delete(old)
+        world._next_index = old.index
+        world.spawn(2790, 3201, 3200, 0)
+        stage()
+        self.assertEqual(state.browser_replacements, {})
+        send()
+        packets.append((ServerProt.LOGOUT[0], b""))
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(npc_build_base=(3200, 3200), receive=AsyncMock(side_effect=packets))
+        await relay_ticks(socket, native, player, game)
+        frames = [next(p for p in json.loads(call.args[0])["serverPackets"] if "large" in p)
+                  for call in socket.send.await_args_list]
+        self.assertEqual(state.browser_replacements, {})
+        script = """
+import assert from 'node:assert/strict';
+import {OsrsClient} from './web/game/OsrsClient.js';
+const client = new OsrsClient();
+const [first, teleport, replacement] = JSON.parse(process.argv[1]);
+client.applyServerPacket(first, 0, 1);
+const actor = () => client.npcEcs.actors.get(1);
+const initial = actor().spawn;
+client.applyServerPacket(teleport, 20, 2);
+assert.equal(actor().spawn, initial);
+assert.equal(actor().overheadText.text, 'Old');
+client.applyServerPacket(replacement, 40, 3);
+assert.notEqual(actor().spawn, initial);
+assert.equal(actor().overheadText, undefined);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(frames)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())
         session = SimpleNamespace(

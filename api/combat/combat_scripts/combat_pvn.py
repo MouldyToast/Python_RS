@@ -336,17 +336,10 @@ def _swing(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
 
 
 def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style,
-                      *, rolls=1, damage_percent=100, special_state=None, bind_target=False):
+                      *, rolls=1, damage_percent=100, special_state=None):
     """Roll a melee hit and queue the target's normal defend and retaliation."""
-    # 3. Queue NPC retaliation (OpenRune queueCombatRetaliate,
-    #    delay=1 — fires the tick the hit lands).
     defs = npc_combat.get(npc.type_id)
-    # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
-    npc.retaliate_queue.append((session.player_index, tick + 1))
-    st.engaged_npcs.add(npc.index)  # ensure process_retaliates scans it
-    # R3 — OpenRune NpcExtensions.queueCombatRetaliate vars
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+    st.queue_npc_retaliation(npc, session.player_index, tick)
 
     # 4. NPC defend anim NOW (OpenRune combatPlayDefendAnim at
     #    swing time — the splat appears when the hit lands, but
@@ -367,7 +360,6 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     if hooks.melee_damage:
         damage = hooks.melee_damage(equipment, session, tick, atype, atk_roll, def_roll, max_hit, special_state)
     if damage is not None:
-        bind_target = True
         damage = min(npc.hp, damage)
     else:
         damage = max(random.randint(0, max_hit) if random.random() < chance else 0
@@ -377,11 +369,7 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     #    capped to the target's remaining HP).
     add_combat_xp(session, style, min(damage, npc.hp))
 
-    # 7. Queue the hit (delay 1 — lands next tick).
-    st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=1,
-        hit_type=HitType.MELEE, source_index=session.player_index,
-        target_life=(npc, npc.spawn_generation) if bind_target else None))
+    st.pending_hits.append(PendingHit(npc, damage, delay=1))
 
     logger.info(f"[{session.username}] swing ({atype}/{style}) vs {npc.name}: "
                 f"atk={atk_roll} def={def_roll} "
@@ -615,26 +603,20 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         accurate = accurate or second_accurate
     on_land = None
     poison_severity = 0
-    bind_hit_to_target = effects.ranged_impact is not None or effects.cap_to_hp or after_hits is not None or special is not None
     bolt_chance = bolt_effect_chance_multiplier(wid, interface)
     if bolt_chance and ammo_slot == WEARPOS_QUIVER:
         damage, on_land, poison_severity = registry.roll_bolt_effect(
             equipment, npc_combat, session, npc, wid, ammo[0], max_hit, accurate, damage, bolt_chance)
         damage = min(damage, npc.hp)
-        bind_hit_to_target = on_land is not None or poison_severity > 0
     if effects.ranged_impact and accurate:
         on_land = effects.ranged_impact(session, burns)
     if special and accurate and hooks.ranged_impact:
         on_land = hooks.ranged_impact(damage)
     add_ranged_xp(session, rstyle, min(damage, npc.hp) + sum(extra_splats))
-    venom_target = ((npc, getattr(npc, "spawn_generation", 0))
-                    if pipe is not None and pipe.venomous and accurate and damage > 0 else None)
-    target_life = (npc, getattr(npc, "spawn_generation", 0)) if bind_hit_to_target else None
     st.pending_hits.append(PendingHit(
-        target_index=npc.index, damage=damage, delay=hit_delay,
-        hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
-        venom_target=venom_target,
-        target_life=target_life,
+        npc, damage=damage, delay=hit_delay,
+        hit_type=HitType.RANGED, on_land=on_land,
+        venomous=pipe is not None and pipe.venomous and accurate and damage > 0,
         poison_severity=poison_severity,
         extra_splats=extra_splats,
         on_splats_land=hooks.splat_effect(npc_combat, accurate) if special and hooks.splat_effect else None))
@@ -645,14 +627,14 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         remaining_hp -= next_damage
         add_ranged_xp(session, rstyle, next_damage)
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=next_damage, delay=hit_delay + offset,
-            hit_type=HitType.RANGED, source_index=session.player_index, target_life=target_life))
+            npc, damage=next_damage, delay=hit_delay + offset,
+            hit_type=HitType.RANGED))
     for _, next_delay in launches[1:]:
         _, next_damage, _ = _roll_shot()
         add_ranged_xp(session, rstyle, min(next_damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=next_damage, delay=next_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
+            npc, damage=next_damage, delay=next_delay,
+            hit_type=HitType.RANGED))
 
     if after_hits is not None:
         after_hits(session, st, npc, style, tick, end_time, hit_delay)
@@ -676,12 +658,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         if quiver_pipe or effects.recheck_ammo:
             ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
 
-    # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
-    npc.retaliate_queue.append((session.player_index, tick + hit_delay))
-    st.engaged_npcs.add(npc.index)  # ensure process_retaliates scans it
-    # R3 — OpenRune NpcExtensions.queueCombatRetaliate vars
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+    st.queue_npc_retaliation(npc, session.player_index, tick, hit_delay)
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                         delay=end_time)
     logger.info(f"[{session.username}] shoot "
