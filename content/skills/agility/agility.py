@@ -151,7 +151,7 @@ class AgilityPlugin(SkillPlugin):
 
         duration = over.get("duration", ob.duration)
 
-        delay(session, duration)
+        previous_bas = session.player_info_state.bas_override
         msg = ob.start_msg
         if msg:
             mes(session, msg)
@@ -166,24 +166,30 @@ class AgilityPlugin(SkillPlugin):
         script_key = ob.script if success else (ob.fail_script
                                                 or ob.script)
         try:
-            self._scripts[script_key](session, ob, info)
+            walk = self._scripts[script_key](session, ob, info)
         except Exception:
             logger.exception(f"agility script {script_key} raised")
-            delay(session, 0)
-            if ob.bas_walk or bas:
-                session.player_info_state.set_bas_override(None)
+            session.player_info_state.set_bas_override(previous_bas)
             return
 
-        queue_action(session, duration,
-                     lambda s: self._finish(s, ob, captured, success,
-                                            over))
+        active_bas = session.player_info_state.bas_override
 
-    def _finish(self, session, ob, captured, success, over=None):
-        over = over or {}
+        def finish(player, arrived=True):
+            state = player.player_info_state
+            if active_bas is not previous_bas and state.bas_override is active_bas:
+                state.set_bas_override(previous_bas)
+            if arrived:
+                self._finish(player, ob, captured, success, over)
+
+        if walk is None:
+            delay(session, duration)
+            queue_action(session, duration, finish)
+        else:
+            walk.protect(duration, finish)
+
+    def _finish(self, session, ob, captured, success, over):
         if ob.end_script:
             self._scripts[ob.end_script](session, ob, {})
-        if ob.bas_walk or over.get("bas_full", ob.bas_full):
-            session.player_info_state.set_bas_override(None)
         if ob.end_msg:
             mes(session, ob.end_msg)
 
@@ -568,6 +574,13 @@ def _s_plane_climb(session, ob, info):
                  lambda s: telejump(s, s.cur_x, s.cur_z, dest_plane))
 
 
+def _sidestep(session, left):
+    ready, walk = ((BAS_SIDESTEP_L_READY, BAS_SIDESTEP_L_WALK) if left
+                   else (BAS_SIDESTEP_READY, BAS_SIDESTEP_WALK))
+    session.player_info_state.set_bas_override(
+        {0: ready, 1: ready, 2: walk, 3: walk, 4: walk, 5: walk, 6: -1})
+
+
 def _s_bas_walk(session, ob, info):
     p = ob.p
     position = session.cur_z if p["axis"] == "z" else session.cur_x
@@ -577,7 +590,9 @@ def _s_bas_walk(session, ob, info):
     start_anim = p.get(f"start_anim_{direction}")
     if start_anim:
         _anim(session, start_anim)
-    queue_action(session, 1, lambda s: force_walk(s, *dest, via=via))
+        if start_anim in (ANIM_SIDESTEP_IN_L, ANIM_SIDESTEP_IN_R):
+            _sidestep(session, start_anim == ANIM_SIDESTEP_IN_L)
+    return force_walk(session, *dest, via=via)
 
 
 def _s_bas_walk_end(session, ob, info):
@@ -599,7 +614,7 @@ def _s_monkey_bars(session, ob, info):
     dest_x = lx + p.get("dx", 1)
     _face_square(session, dest_x, dest_z)
     _anim(session, ANIM_MONKEYBARS_ON)
-    force_walk(session, dest_x, dest_z)
+    return force_walk(session, dest_x, dest_z)
 
 
 def _s_gnome_stronghold_rocks(session, ob, info):
@@ -632,7 +647,7 @@ def _s_troll_rock_climb(session, ob, info):
     p = ob.p
     _face_square(session, *p["face"])
     if (info["x"], info["z"]) == p["bottom_obj"]:
-        force_walk(session, *p["top"])
+        return force_walk(session, *p["top"])
     else:
         _anim(session, ANIM_FALL_CLIMB)
         exact_move(session, session.cur_x, session.cur_z,
@@ -714,44 +729,26 @@ def _s_simple_teleport(session, ob, info):
 
 
 def _s_bridge_walk(session, ob, info):
-    """Rellekka broken bridge — BAS sidestep walk across.
-    Direction-dependent BAS + enter/exit anims.
-    (Zenyte RellekkaBridge)."""
-    p = ob.p
-    sx, sz = session.cur_x, session.cur_z
-    is_east = (sx, sz) == tuple(p["east_start"])
-    direction_obj = -1 if is_east else 1  # west vs east
-    # Optional start anim (from west side only)
-    if not is_east:
+    east = (session.cur_x, session.cur_z) == ob.p["east_start"]
+    if not east:
         _anim(session, ANIM_SIDESTEP_IN_L)
+    previous_bas = session.player_info_state.bas_override
+    _sidestep(session, not east)
+    crossing_bas = session.player_info_state.bas_override
+    walk = force_walk(session, session.cur_x + (-3 if east else 3), session.cur_z)
 
-    def _start_walk(s):
-        # Set BAS and walk 2 tiles
-        if is_east:
-            s.player_info_state.set_bas_override(
-                {0: BAS_SIDESTEP_READY, 1: BAS_SIDESTEP_READY,
-                 2: BAS_SIDESTEP_WALK, 3: BAS_SIDESTEP_WALK,
-                 4: BAS_SIDESTEP_WALK, 5: BAS_SIDESTEP_WALK, 6: -1})
-        else:
-            s.player_info_state.set_bas_override(
-                {0: BAS_SIDESTEP_L_READY, 1: BAS_SIDESTEP_L_READY,
-                 2: BAS_SIDESTEP_L_WALK, 3: BAS_SIDESTEP_L_WALK,
-                 4: BAS_SIDESTEP_L_WALK, 5: BAS_SIDESTEP_L_WALK, 6: -1})
-        dest_x = sx + (direction_obj * 2)
-        force_walk(s, dest_x, sz)
+    def pause(player):
+        walk.pause_ticks = 2
 
-    def _end_walk(s):
-        if is_east:
-            _anim(s, ANIM_SIDESTEP_OUT_R)
-        s.player_info_state.set_bas_override(None)
+    def dismount(player):
+        if east:
+            _anim(player, ANIM_SIDESTEP_OUT_R)
+        if player.player_info_state.bas_override is crossing_bas:
+            player.player_info_state.set_bas_override(previous_bas)
 
-    def _final_step(s):
-        dest_x = sx + (direction_obj * 3)
-        force_walk(s, dest_x, sz)
-
-    queue_action(session, 1, _start_walk)
-    queue_action(session, 4, _end_walk)
-    queue_action(session, 5, _final_step)
+    walk.after(session, 3, pause)
+    walk.after(session, 4, dismount)
+    return walk
 
 
 def _s_troll_path_rocks(session, ob, info):

@@ -20,7 +20,8 @@ def delay(session, ticks):
 
 
 def is_delayed(session):
-    return getattr(session, "_delay_ticks", 0) > 0
+    walk = getattr(session, "_forced_walk", None)
+    return getattr(session, "_delay_ticks", 0) > 0 or (walk is not None and walk.protected)
 
 
 def queue_action(owner, delay, callback):
@@ -58,7 +59,7 @@ def advance_recurring_timers(player):
 
 
 def process_queues(owner):
-    if is_delayed(owner):
+    if getattr(owner, "_delay_ticks", 0) > 0:
         owner._delay_ticks -= 1
 
     if timers := getattr(owner, "_timers", None):

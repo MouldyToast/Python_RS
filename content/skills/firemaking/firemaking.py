@@ -2,9 +2,13 @@ __all__ = ["FiremakingPlugin"]
 
 import logging
 import random
+from dataclasses import dataclass
 
+from api.combat.combat_commons.combat_effects import is_frozen
+from engine.game.ground_obj import GroundObj, get_ground_objs
 from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
+from engine.game.movement import step_away
 from api.script.script_dsl import on_op_held_u
 
 logger = logging.getLogger("rsprox.firemaking")
@@ -180,20 +184,6 @@ class FiremakingPlugin(PluginScript):
             return False
         return True
 
-    def _walk_away(self, session, x, z, level):
-        """Try to walk the player 1 tile from (x, z). OpenRune order:
-        west, east, north, south. Uses set_route for a 1-tile walk."""
-        from engine.game.step_validator import can_travel
-        from engine.game.movement import set_route
-        collision = self.server.loc_world.collision
-        for dx, dz in ((-1, 0), (1, 0), (0, 1), (0, -1)):
-            if can_travel(collision, level, x, z, dx, dz):
-                set_route(session, x + dx, z + dz)
-                return True
-        return False
-
-    # ── held_u callback ──────────────────────────────────────────
-
     def _on_use(self, session=None, first_obj=None, first_slot=None,
                 second_obj=None, second_slot=None, **_):
         """Item-on-item: logs + tinderbox/bow. Identify which is the
@@ -251,7 +241,6 @@ class FiremakingPlugin(PluginScript):
         inv[log_slot] = None
         inv_send(session, inv)
 
-        from engine.game.ground_obj import get_ground_objs
         gobj = get_ground_objs().spawn_and_send(
             session, log.obj_id, 1, x, z, level=level,
             receiver=getattr(session, "username", ""),
@@ -285,61 +274,30 @@ class FiremakingPlugin(PluginScript):
             else:
                 delay = self.rng.choice(SLOW_DELAY_OPTIONS)
 
-        # 4. Store the pending action on the session
-        session._fm_task = _FmTask(
-            log=log,
-            tool=tool,
-            gobj=gobj,
-            fire_x=x, fire_z=z, fire_level=level,
-            target_tick=current_tick + delay,
-        )
-
-    # ── tick loop ────────────────────────────────────────────────
+        session._fm_task = _FmTask(log, gobj, current_tick + delay)
 
     def _action_tick(self, session=None, tick=None, **_):
-        """player_tick: check if a pending firemaking action is ready."""
         task = getattr(session, "_fm_task", None)
         if task is None:
             return
-
-        # Movement cancels the action (same as cooking)
-        if (session.cur_x, session.cur_z) != (task.fire_x, task.fire_z):
+        if (session.cur_x, session.cur_z, session.cur_level) != task.gobj.coord_key:
             session._fm_task = None
-            return
-
-        if tick < task.target_tick:
-            return  # not ready yet
-
-        # ── light the fire ───────────────────────────────────────
-        session._fm_task = None
-        self._light(session, task, tick)
+        elif tick >= task.target_tick:
+            session._fm_task = None
+            self._light(session, task, tick)
 
     def _light(self, session, task, tick):
         """Success: remove floor logs, place fire, walk away, XP."""
-        from engine.game.ground_obj import get_ground_objs
         from content.skills.firemaking.firemaking_defs import (
             FIRE_LOC_TYPE, FIRE_LOC_ROTATION, FIRE_DURATION_TICKS,
             MSG_LIT, MSG_LIT_KINDLING,
         )
 
-        x, z, level = task.fire_x, task.fire_z, task.fire_level
-
-        # Verify the floor item is still there (someone may have
-        # picked it up)
+        x, z, level = task.gobj.coord_key
         registry = get_ground_objs()
-        gobj = registry.find(task.log.obj_id, x, z, level=level,
-                             receiver=getattr(session, "username", ""))
-        if gobj is None:
-            # Also try the original gobj ref in case find doesn't match
-            gobj = task.gobj
-            if gobj is None or gobj.uid not in registry._by_uid:
-                return
-
-        # Remove the floor logs
-        if not registry.remove_and_send(session, gobj):
+        if not registry.remove_and_send(session, task.gobj):
             return
 
-        # Place fire LOC
         lworld = self.server.loc_world
         fire_loc_id = task.log.fire_loc_id
         shape = FIRE_LOC_TYPE       # 10
@@ -366,10 +324,8 @@ class FiremakingPlugin(PluginScript):
         lworld.schedule_revert(revert_key, _fire_expire,
                                ticks=FIRE_DURATION_TICKS)
 
-        # Walk away (try west → east → north → south)
-        self._walk_away(session, x, z, level)
-
-        # Face the fire after walking
+        if not is_frozen(session.combat, tick):
+            step_away(session, lworld.collision, directions=((-1, 0), (1, 0), (0, 1), (0, -1)))
         session.player_info_state.set_face_square(x, z)
 
         # Award XP
@@ -402,24 +358,12 @@ class _ResolvedLog:
         self.is_kindling = is_kindling
 
 
+@dataclass(slots=True)
 class _FmTask:
-    """Pending firemaking action on a session."""
-    __slots__ = ("log", "tool", "gobj",
-                 "fire_x", "fire_z", "fire_level",
-                 "target_tick")
+    log: _ResolvedLog
+    gobj: GroundObj
+    target_tick: int
 
-    def __init__(self, log, tool, gobj,
-                 fire_x, fire_z, fire_level, target_tick):
-        self.log = log
-        self.tool = tool
-        self.gobj = gobj
-        self.fire_x = fire_x
-        self.fire_z = fire_z
-        self.fire_level = fire_level
-        self.target_tick = target_tick
-
-
-# ── message helpers ──────────────────────────────────────────────
 
 def _mes(session, text):
     from api.player_output.ui_api import mes

@@ -13,7 +13,10 @@ position and sets the appropriate walk/run encoding on PlayerInfoState.
 """
 import logging
 from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
 from engine.game.step_factory import validated_step
+from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import cancel_interaction_action
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from api.config.refs import varps
@@ -28,51 +31,64 @@ class MoveSpeed:
     RUN = 2
 
 
+@dataclass(slots=True)
+class ForcedWalk:
+    destination: tuple[int, int, int]
+    minimum_ticks: int = 0
+    pause_ticks: int = 0
+    on_end: Callable | None = None
+
+    def protect(self, minimum_ticks, on_end):
+        """Hold input until arrival and the minimum duration, or until cancelled."""
+        self.minimum_ticks = minimum_ticks
+        self.on_end = on_end
+
+    @property
+    def protected(self):
+        return self.on_end is not None
+
+    def after(self, session, ticks, callback):
+        from engine.game.player_queue import queue_action
+
+        def run(player):
+            if getattr(player, "_forced_walk", None) is self:
+                callback(player)
+
+        queue_action(session, ticks, run)
+
+
+def _end_walk(session, arrived=False):
+    walk = getattr(session, "_forced_walk", None)
+    if walk is not None:
+        session._forced_walk = None
+        if walk.on_end:
+            walk.on_end(session, arrived)
+
+
 def process_movement(session, map_loader):
-    """
-    Process one tick of movement for a player session.
-
-    Ported from rsmod PlayerMovementProcessor.process() +
-    processMoveSpeed() + move().
-
-    Updates session.cur_x/cur_z and sets the appropriate
-    walk/run encoding on session.player_info_state.
-
-    Args:
-        session: PlayerSession with cur_x, cur_z, target_x, target_z,
-                 running, _route (deque of waypoints), _path (BFS output),
-                 _path_idx, cur_level, player_info_state
-        map_loader: GameMapLoader for pathfinding and collision
-    """
-    # Dying players are input-locked (rsmod PlayerDeath.kt: the death
-    # sequence runs in a protected-access queue whose delay() blocks
-    # movement until the respawn teleport).
     st = getattr(session, "combat", None)
-    if st is not None and getattr(st, "dying_ticks", -1) >= 0:
+    walk = getattr(session, "_forced_walk", None)
+    if getattr(st, "dying_ticks", -1) >= 0:
         clear_route(session)
         return
 
-    # Nothing to do if no target
+    if walk:
+        if not getattr(session, "logged_in", True) or session.cur_level != walk.destination[2]:
+            clear_route(session)
+            return
+        walk.minimum_ticks -= 1
+        if walk.pause_ticks:
+            walk.pause_ticks -= 1
+            return
+        if session.target_x < 0:
+            _arrive(session, walk)
+            return
     if session.target_x < 0:
         return
-    # Coordinate-equality arrival applies ONLY to plain walks
-    # (shape -1). For strategy destinations the target coord is the
-    # TARGET'S tile (an NPC's position, a loc's SW corner) — a tile
-    # the player may be standing ON without being "arrived": the
-    # exclusive-rectangle case (NPC on the player's tile) requires a
-    # step OFF it, which only the strategy-terminated BFS below can
-    # produce. This guard was declaring arrival and clearing the
-    # route before find_route ever ran, re-creating "I can't reach
-    # that!" on same-tile NPC clicks even after the src==dest early
-    # return was removed from find_route. Non-exclusive strategy
-    # dests reach the same cleared-route outcome through the BFS
-    # (source pops first, reached() src==dest short-circuits, empty
-    # route -> clear_route below) — behaviour-identical, so only
-    # plain walks keep the cheap shortcut.
     if (getattr(session, 'route_loc_shape', -1) == -1
             and session.cur_x == session.target_x
             and session.cur_z == session.target_z):
-        clear_route(session)
+        _arrive(session, walk)
         return
 
     if getattr(session, '_route', None) is None:
@@ -215,10 +231,18 @@ def process_movement(session, map_loader):
         f"sent={opcode_used} route_remaining={len(route) if route else 0}"
     )
 
-    # Clear target if route is exhausted or we arrived
-    if not route or (session.cur_x == session.target_x and
-                     session.cur_z == session.target_z):
+    if not route or (session.cur_x, session.cur_z) == (session.target_x, session.target_z):
+        _arrive(session, walk)
+
+
+def _arrive(session, walk):
+    if walk is None or (session.cur_x, session.cur_z, session.cur_level) != walk.destination:
         clear_route(session)
+        return
+    if session.target_x >= 0:
+        _reset_route(session)
+    if walk.minimum_ticks <= 0:
+        _end_walk(session, arrived=True)
 
 
 def resolve_route(session, map_loader):
@@ -235,21 +259,18 @@ def resolve_route(session, map_loader):
     session._route = deque(path)
 
 
+def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1))):
+    """Request a normal walk to the first open neighbour in preference order."""
+    x, z = session.cur_x, session.cur_z
+    for dx, dz in directions:
+        if collision is None or can_travel(collision, session.cur_level, x, z, dx, dz):
+            set_route(session, x + dx, z + dz)
+            return
+
+
 def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
               *, client_request=False):
-    """THE route-write API (audit v4 move #24). Every producer of a
-    movement destination calls this; nothing outside movement.py may
-    write target_x/z or the route_* strategy fields directly. Setting
-    all fields atomically makes the stale-field bug class (§59)
-    unrepresentable — a producer physically cannot set a target
-    without setting the strategy.
-
-    shape: -1 plain walk, -2 pathing entity (exclusive rectangle),
-    >= 0 loc shape. w/l/angle/access mirror find_path's dest params.
-    Nulls _path/_route (forces BFS recompute) and consumes any
-    pending ctrl_run one-shot; callers that want a ctrl override
-    (walk click) set session.ctrl_run AFTER calling this.
-    """
+    _end_walk(session)
     cancel_interaction_action(session)
     session.force_walk_only = False
     session.client_route_requested = client_request
@@ -266,6 +287,11 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
 
 
 def clear_route(session):
+    _end_walk(session)
+    _reset_route(session)
+
+
+def _reset_route(session):
     session.client_route_requested = False
     session.target_x = -1
     session.target_z = -1
@@ -389,6 +415,8 @@ def force_walk(session, x, z, *, via=()):
             route.append((cx, cz))
     session._route = route
     session.force_walk_only = True
+    walk = session._forced_walk = ForcedWalk((x, z, session.cur_level))
+    return walk
 
 
 def sync_run_varp_login(session):

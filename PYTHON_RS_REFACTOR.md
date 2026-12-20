@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with scripted crossing completion at the Yanille ledge.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with interruption of the Al Kharid zip line.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -71,7 +71,7 @@ and completed work in commits and reports.
 
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
-| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Compare scripted crossing completion with movement and animation cleanup. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** shared target validation and routefinding. Keep movement running during player delay and revalidate before dispatch. Keep forced walks bound to their routes. Compare delayed exact movements with protected script suspension. |
 | Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan, EventBus, script_dsl registration and exact lookup in sym_resolve. |
 
 Review remaining shared interactions, dialogues and interfaces through live
@@ -81,33 +81,36 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Scripted crossing completion
+## Active batch · Interrupting multi-stage movement
 
 **First change** · Extend [AgilityRoutes](tests/test_agility_routes.py)
-with Walk-across op1 for Yanille ledge 23548 from both sides. Cache 2796
-places the ledges at (2580, 9513) and (2580, 9519), shape 22, angle 2.
-The two bas_full entries in [the obstacle table](content/skills/agility/agility_defs.py)
-are keyed to the walk endpoints at z 9512 and 9520. Neither matches a
-clicked placement. Verify which side determines the animation when the
-far ledge is clicked. Check the entrance sequence against the walking
-override, then verify restoration and a single 22 XP award on completion.
+with Teeth-grip op1 on Al Kharid zip line 14403 at (3302, 3163, 3),
+shape 10, angle 3. Start at (3301, 3163, 3). After advancing three ticks
+including dispatch, the slide puts the server position at (3314, 3163, 1).
+Call telejump to (3300, 3163, 3), then advance twelve ticks. Reproduced
+with cache 2796: the stop and walk-off callbacks return the player to
+(3315, 3163, 1) and grant 48 XP despite leaving. Require no further
+movement, reward or stage credit. Preserve the uninterrupted landing and
+single reward at tick 14 after dispatch.
 
-1. Compare OpenRune SwingThrough, ProtectedAccess.forcedWalk and
-   PlayerMovementProcessor with [force_walk](engine/game/movement.py),
-   [AgilityPlugin._finish and _s_bas_walk](content/skills/agility/agility.py).
-   Queues run before movement. Check whether a timer can award XP or
-   clear the override before the final step. Cover replacement, death,
-   logout, a blocked start and a stopped crossing. Preserve run mode.
-2. Compare _s_bridge_walk, Gnome log and rope, Draynor wall, Troll ascent
-   and the Varrock and Al Kharid gate crossings. Distinguish activity
-   duration from arrival. Keep course rewards and gate access in content.
-   Check cancellation and cleanup before changing the shared walk owner.
-3. Next compare BurnLogEvents and firstStepDestination with
-   [Firemaking](content/skills/firemaking/firemaking.py) and
-   [Hunter](content/skills/hunter/hunter.py) _walk_away and the overlap
-   branch in [handle_attack_click](api/combat/combat_scripts/combat_pvn.py).
-   Block west and east to expose differing direction orders. Check all
-   sides blocked and a level change while lighting a fire.
+1. Compare OpenRune ChampionsGuildSteppingStone, ProtectedAccess.exactMove,
+   delay and protected access loss with [_s_zipline](content/skills/agility/alkharid_rooftop.py),
+   [AgilityPlugin.dispatch](content/skills/agility/agility.py),
+   [movement](engine/game/movement.py) and [queue_action](engine/game/player_queue.py).
+   The zip line starts a forced walk only at tick 13. Earlier callbacks
+   include intended telejumps and a 300-cycle visual slide. Distinguish
+   scripted movement from replacement, death, logout and region changes.
+   Check interruption before grip, during the slide and before walk-off.
+2. Trace the other delayed moves and finish callbacks in Agility, including
+   the cable, tropical tree, Gnome pipe, stronghold rocks and shared
+   _climb_to. Verify nested actions, same-tick ordering and cancellation
+   without clearing unrelated queues or affecting launched hits. Keep
+   direct forced walks and gate access rules separate.
+3. Next check [production tasks](api/skills/production_task.py) which
+   anchor only x and z. Extend test_wine_quantity_packet_and_exact_repeat_ticks
+   in [recipe exchanges](tests/test_recipe_exchanges.py) with a floor change
+   between cycles. Compare action_position and the Sailing workbench
+   before deciding how to treat moving vessels and world changes.
 
 ## Outstanding client and interface checks
 

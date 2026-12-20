@@ -1,0 +1,191 @@
+from functools import partial
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from api.combat.combat_commons.types import CombatState
+from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.skills import production_task
+from api.stats.stats import STAT_FIREMAKING, STAT_HUNTER, init_stats
+from content.skills.firemaking.firemaking import FiremakingPlugin
+from content.skills.hunter.hunter import HunterPlugin
+from engine.events.event_bus import EventBus
+from engine.game.ground_obj import GroundObjRegistry
+from engine.game.inv import INV_WORN, _get_inv, get_inv
+from engine.game.loc_world import LocWorld
+from engine.game.movement import process_movement
+from engine.game.npc_world import NpcWorld
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
+from engine.map.map_loader import GameMapLoader
+from engine.process.player_input_process import PlayerInputProcess
+from engine.routefinder.collision_flags import BLOCK_TILE
+from engine.routefinder.collision_map import CollisionFlagMap
+from net import client_encoders
+from net.player_info import PlayerInfoState
+from tests.bank_fixture import BankTestCase
+
+
+WEST, EAST, SOUTH, NORTH = (3203, 3204), (3205, 3204), (3204, 3203), (3204, 3205)
+BLOCKED = (WEST, EAST, SOUTH, NORTH)
+
+
+class StepAwayTest(BankTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
+        self.enterContext(patch("engine.game.loc_world._zone_queue"))
+        self.server.tick = 100
+        self.server.varbit_store = self.store
+        self.server.combat_system = SimpleNamespace(equip_ctx=SimpleNamespace(server=self.server))
+
+    def setup_tile(self, blocked=()):
+        self.ground = self.enterContext(patch("engine.game.ground_obj._registry", GroundObjRegistry()))
+        self.bus = self.server.bus = EventBus()
+        HeldOpScript().startup(self.bus, self.server)
+        collision = CollisionFlagMap()
+        collision.set(3204, 3204, 0, 0)
+        for tile in blocked:
+            collision.set(*tile, 0, BLOCK_TILE)
+        self.server.loc_world = LocWorld(collision, {})
+        interactions = InteractionDispatcher(SimpleNamespace(locs={}), None)
+        interactions.bus = self.bus
+        interactions.loc_world = self.server.loc_world
+        self.inputs = PlayerInputProcess(Mock(), interactions, self.bus, self.loader, Mock())
+        player, _ = self.new_player("walker")
+        player._collision_ref = collision
+        player.cur_x = player.cur_z = 3204
+        player.player_info_state = PlayerInfoState(1)
+        player.combat = CombatState()
+        player.stats = init_stats()
+        player.worn = get_inv(player, INV_WORN)
+        return player
+
+    def assert_step(self, player, dest):
+        self.assertEqual((player.target_x, player.target_z), dest)
+        start = (player.cur_x, player.cur_z)
+        loader = SimpleNamespace(collision=self.server.loc_world.collision)
+        loader.find_path = partial(GameMapLoader.find_path, loader)
+        process_movement(player, loader)
+        self.assertEqual((player.cur_x, player.cur_z), start if dest == (-1, -1) else dest)
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+
+    def send(self, player, packet):
+        (opcode, _), payload = packet
+        self.inputs._handle_client_packet(player, opcode, payload)
+
+    def light_logs(self, player):
+        FiremakingPlugin().startup(self.bus, self.server)
+        _get_inv(player)[:2] = [(1511, 1), (590, 1)]
+        player._fm_last_light_tick = 99
+        self.send(player, client_encoders.if_buttont(149 << 16, 0, 1, 1511, 590))
+        self.assertIsNone(_get_inv(player)[0])
+        self.assertIsNotNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+
+    def test_fire_tries_north_before_south_and_still_lights_when_blocked(self):
+        for blocked, dest in (((), WEST), ((WEST,), EAST), ((WEST, EAST), NORTH),
+                              ((WEST, EAST, NORTH), SOUTH), (BLOCKED, (-1, -1))):
+            with self.subTest(blocked=blocked):
+                player = self.setup_tile(blocked)
+                self.light_logs(player)
+                self.bus.publish_unbound("player_tick", session=player, tick=101)
+                self.assert_step(player, dest)
+                self.assertEqual(self.server.loc_world.live_loc_is(3204, 3204, 0, 5249)[0], 10)
+                self.assertGreater(player.stats[STAT_FIREMAKING][1], 0)
+                self.assertIsNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+
+    def test_changing_floor_during_ignition_leaves_logs_on_original_tile(self):
+        player = self.setup_tile()
+        self.light_logs(player)
+        player.cur_level = 1
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        player.cur_level = 0
+        self.bus.publish_unbound("player_tick", session=player, tick=102)
+        self.assertIsNotNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+        self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
+        self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+
+    def test_snare_tries_south_before_north_and_still_sets_when_blocked(self):
+        for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):
+            with self.subTest(blocked=blocked):
+                player = self.setup_tile(blocked)
+                HunterPlugin().startup(self.bus, self.server)
+                _get_inv(player)[0] = (10006, 1)
+                self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, 10006))
+                self.bus.publish_unbound("player_tick", session=player, tick=103)
+                self.assert_step(player, dest)
+                self.assertEqual(self.server.loc_world.live_loc_is(3204, 3204, 0, 9345)[0], 10)
+
+    def test_changing_floor_abandons_snare_setup(self):
+        player = self.setup_tile()
+        HunterPlugin().startup(self.bus, self.server)
+        _get_inv(player)[0] = (10006, 1)
+        self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, 10006))
+        player.cur_level = 1
+        self.bus.publish_unbound("player_tick", session=player, tick=103)
+        self.assertIsNone(player._hunter_lay)
+        self.assertIsNotNone(self.ground.find(10006, 3204, 3204, receiver=player.username))
+        self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
+        self.assert_step(player, (-1, -1))
+
+    def test_net_build_steps_only_a_player_standing_on_the_net(self):
+        for start, dest in (((3204, 3204), WEST), ((3205, 3203), (-1, -1))):
+            with self.subTest(start=start):
+                player = self.setup_tile()
+                player.cur_x, player.cur_z = player.prev_x, player.prev_z = start
+                player.stats[STAT_HUNTER][0] = 29
+                HunterPlugin().startup(self.bus, self.server)
+                _get_inv(player)[:2] = [(954, 1), (303, 1)]
+                world = self.server.loc_world
+                world.loc_add(3204, 3203, 0, 9341, 10, 0)
+                self.send(player, client_encoders.oploc(1, 9341, 3204, 3203))
+                process_interaction(player, None, self.bus, 100)
+                self.bus.publish_unbound("player_tick", session=player, tick=101)
+                self.assertEqual(world.live_loc_is(3204, 3204, 0, 9343)[0], 10)
+                self.assert_step(player, dest)
+
+    def test_overlapping_attack_tries_south_before_north_without_swinging(self):
+        self.server.magic_spell_registry = SimpleNamespace(combat_spells=lambda: ())
+        self.server.combat_system = SimpleNamespace(
+            equipment=EquipmentDefs(self.server.entity_defs), autocast_slot_to_child={}, seq_durations={},
+            npc_combat=None)
+        for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):
+            with self.subTest(blocked=blocked):
+                player = self.setup_tile(blocked)
+                PvNCombatScript().startup(self.bus, self.server)
+                world = self.server.npc_world = NpcWorld(self.server.loc_world.collision)
+                world._spawn(42, 3204, 3204, 0, stationary=True)
+                npc = world.get(1)
+                player.combat.target_index = npc.index
+                self.assertTrue(self.bus.publish("npc_op2_text", hash("attack"), session=player,
+                                                 npc=npc, info={"npc": npc}))
+                self.assert_step(player, dest)
+                self.assertFalse(player.combat.pending_hits)
+
+    def test_replacing_a_ground_item_cannot_complete_the_old_action(self):
+        for item in (1511, 10006):
+            with self.subTest(item=item):
+                player = self.setup_tile()
+                if item == 1511:
+                    self.light_logs(player)
+                else:
+                    HunterPlugin().startup(self.bus, self.server)
+                    _get_inv(player)[0] = (item, 1)
+                    self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, item))
+                old = self.ground.find(item, 3204, 3204, receiver=player.username)
+                self.assertTrue(self.ground.delete(old))
+                new = self.ground.add(item, 1, 3204, 3204, receiver=player.username)
+                self.bus.publish_unbound("player_tick", session=player, tick=103)
+                self.assertIs(self.ground.find(item, 3204, 3204, receiver=player.username), new)
+                self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
+                self.assert_step(player, (-1, -1))
+
+    def test_frozen_firemaker_lights_without_stepping(self):
+        player = self.setup_tile()
+        self.light_logs(player)
+        player.combat.frozen_until = 102
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        self.assertGreater(player.stats[STAT_FIREMAKING][1], 0)
+        self.assert_step(player, (-1, -1))

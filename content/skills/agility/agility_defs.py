@@ -531,6 +531,7 @@ SHORTCUTS = (
     Obstacle(
         key="rellekka_bridge", locs=(4615, 4616),
         verb="Cross", level=1, xp=0.0, duration=6,
+        route_side=("x", (2595, 3608), (2598, 3608)),
         script="bridge_walk",
         p={"east_start": (2598, 3608)},
     ),
@@ -739,16 +740,6 @@ SHORTCUTS = (
            "dest_fwd": (2580, 9520), "dest_back": (2580, 9512),
            "start_anim_fwd": ANIM_SIDESTEP_IN_L,
            "start_anim_back": ANIM_SIDESTEP_IN_R},
-        place={
-            (2580, 9520): {"bas_full": (BAS_SIDESTEP_L_READY,
-                           BAS_SIDESTEP_L_READY,
-                           BAS_SIDESTEP_L_WALK, BAS_SIDESTEP_L_WALK,
-                           BAS_SIDESTEP_L_WALK, BAS_SIDESTEP_L_WALK, -1)},
-            (2580, 9512): {"bas_full": (BAS_SIDESTEP_READY,
-                           BAS_SIDESTEP_READY,
-                           BAS_SIDESTEP_WALK, BAS_SIDESTEP_WALK,
-                           BAS_SIDESTEP_WALK, BAS_SIDESTEP_WALK, -1)},
-        },
     ),
     # ── Yanille dungeon monkey bars ──
     Obstacle(

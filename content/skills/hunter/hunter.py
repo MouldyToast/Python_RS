@@ -4,10 +4,13 @@ __all__ = ["HunterPlugin"]
 
 import logging
 import random
+from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
+from engine.game.ground_obj import GroundObj
+from engine.game.movement import step_away
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
@@ -136,19 +139,12 @@ class _RPitPrey:
         self.name = name
 
 
+@dataclass(slots=True)
 class _LayTask:
-    """Pending PORTABLE trap set-up (ItemTrapSetupAction)."""
-    __slots__ = ("kind", "x", "z", "level", "gobj", "done_tick",
-                 "stand")
-
-    def __init__(self, kind, x, z, level, gobj, done_tick, stand):
-        self.kind = kind
-        self.x = x
-        self.z = z
-        self.level = level
-        self.gobj = gobj
-        self.done_tick = done_tick
-        self.stand = stand          # (x, z) the player must hold
+    kind: _RKind
+    gobj: GroundObj
+    done_tick: int
+    stand: tuple[int, int, int]
 
 
 class _BuildTask:
@@ -486,9 +482,9 @@ class HunterPlugin(PluginScript):
         _mes(session, hd.MSG_BEGIN_LAY)
 
         session._hunter_lay = _LayTask(
-            kind=rk, x=x, z=z, level=lvl, gobj=gobj,
+            kind=rk, gobj=gobj,
             done_tick=self.server.tick + hd.SETUP_TICKS,
-            stand=(session.cur_x, session.cur_z))
+            stand=(session.cur_x, session.cur_z, lvl))
 
     def _finish_lay(self, session, task):
         """ItemTrapSetupAction.processWithDelay: the tile survived
@@ -497,34 +493,26 @@ class HunterPlugin(PluginScript):
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
         from engine.game.ground_obj import get_ground_objs
 
-        if not self._tile_free(task.x, task.z, task.level):
+        x, z, level = task.gobj.coord_key
+        if not self._tile_free(x, z, level):
             return
-        registry = get_ground_objs()
-        gobj = registry.find(task.kind.item_id, task.x, task.z,
-                             level=task.level,
-                             receiver=getattr(session, "username", ""))
-        if gobj is None:
-            return                  # picked back up mid-setup
-        if not registry.remove_and_send(session, gobj):
+        if not get_ground_objs().remove_and_send(session, task.gobj):
             return
 
         rk = task.kind
         self.server.loc_world.place_loc(
-            task.x, task.z, task.level, rk.active_id,
+            x, z, level, rk.active_id,
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
 
         trap = _Trap(getattr(session, "username", ""), "portable",
-                     rk, task.x, task.z, task.level,
+                     rk, x, z, level,
                      TRAP_LOC_SHAPE, TRAP_LOC_ANGLE,
-                     placed=[(task.x, task.z, rk.active_id)],
-                     tiles=((task.x, task.z),))
+                     placed=[(x, z, rk.active_id)],
+                     tiles=((x, z),))
         self._index_trap(trap)
 
-        # Step off the trap (Zenyte HunterUtils.walkAway: W,E,S,N),
-        # only if we are actually standing on it (a Reset relay lays
-        # the trap on a tile we are merely adjacent to).
-        if (session.cur_x, session.cur_z) == (task.x, task.z):
-            self._walk_away(session, task.x, task.z, task.level)
+        if (session.cur_x, session.cur_z) == (x, z):
+            step_away(session, self.server.loc_world.collision)
 
     # ── anchored building (Phase 2) ──────────────────────────────
 
@@ -752,18 +740,14 @@ class HunterPlugin(PluginScript):
                      net_tile=(nx, nz))
         self._index_trap(trap)
 
-        # Moving off of the net tile is done a tick later (Zenyte
-        # schedules the same check).
-        if (session.cur_x, session.cur_z) == (nx, nz):
-            self._walk_away(session, nx, nz, bt.level)
-
-    # ── the owner tick ───────────────────────────────────────────
+        if (session.cur_x, session.cur_z, session.cur_level) == (nx, nz, bt.level):
+            step_away(session, lw.collision)
 
     def _tick(self, session=None, tick=None, **_):
         # 1. pending portable lay
         task = getattr(session, "_hunter_lay", None)
         if task is not None:
-            if (session.cur_x, session.cur_z) != task.stand:
+            if (session.cur_x, session.cur_z, session.cur_level) != task.stand:
                 session._hunter_lay = None      # moved — abandon;
                                                 # the floor item stays
             elif tick >= task.done_tick:
@@ -789,7 +773,7 @@ class HunterPlugin(PluginScript):
         relay = getattr(session, "_hunter_relay", None)
         if relay is not None:
             style, kref, x, z, lvl, due, stand = relay
-            if (session.cur_x, session.cur_z) != stand:
+            if session.cur_level != lvl or (session.cur_x, session.cur_z) != stand:
                 session._hunter_relay = None
             elif tick >= due:
                 session._hunter_relay = None
@@ -1898,16 +1882,6 @@ class HunterPlugin(PluginScript):
         if lworld.collision.get(x, z, level) & BLOCK_WALK:
             return False
         return True
-
-    def _walk_away(self, session, x, z, level):
-        """HunterUtils.walkAway order: west, east, south, north."""
-        from engine.game.step_validator import can_travel
-        from engine.game.movement import set_route
-        collision = self.server.loc_world.collision
-        for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            if can_travel(collision, level, x, z, dx, dz):
-                set_route(session, x + dx, z + dz)
-                return
 
     def _rewards(self, trap, *, maximum=False):
         yield from self._style_returns(trap)

@@ -11,7 +11,6 @@ from content.skills.agility.agility_defs import (
     Obstacle, Course,
     ANIM_CLIMB, ANIM_SIDESTEP_IN_L,
     BAS_LOG_BALANCE,
-    BAS_SIDESTEP_L_READY, BAS_SIDESTEP_L_WALK,
 )
 
 # ════════════════════════════════════════════════════════════════════
@@ -64,9 +63,6 @@ DRAYNOR_OBSTACLES = (
         verb="Balance", level=10, xp=7.0, duration=5,
         course="draynor", index=4,
         route_abs=(3089, 3265),
-        bas_full=(BAS_SIDESTEP_L_READY, BAS_SIDESTEP_L_READY,
-                  BAS_SIDESTEP_L_WALK, BAS_SIDESTEP_L_WALK,
-                  BAS_SIDESTEP_L_WALK, BAS_SIDESTEP_L_WALK, -1),
         script="bas_walk",
         p={"axis": "z", "split": 3265,
            "dest_fwd": (3088, 3261), "dest_back": (3088, 3261),

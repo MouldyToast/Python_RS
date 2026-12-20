@@ -114,7 +114,7 @@ GNOME_STANDING_NET_Z = 3427              # keep player x, plane 0
 # ════════════════════════════════════════════════════════════════════
 
 def _s_gnome_log_balance(session, ob, info):
-    force_walk(session, *GNOME_LOG_DEST)
+    return force_walk(session, *GNOME_LOG_DEST)
 
 
 def _s_gnome_wall_net(session, ob, info):
@@ -132,7 +132,7 @@ def _s_gnome_tree_branch_up(session, ob, info):
 
 
 def _s_gnome_balancing_rope(session, ob, info):
-    force_walk(session, *GNOME_ROPE_DEST)
+    return force_walk(session, *GNOME_ROPE_DEST)
 
 
 def _s_gnome_tree_branch_down(session, ob, info):

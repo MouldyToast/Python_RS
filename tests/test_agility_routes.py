@@ -5,11 +5,12 @@ from unittest import skipUnless
 from unittest.mock import Mock
 
 from api.combat.combat_commons.types import CombatState
+from api.combat.death.player_death import player_death
 from api.player_output.interfaces import InterfaceState
 from api.skills.skill_registry import SkillRegistry
 from api.stats.stats import STAT_AGILITY, init_stats, xp_for_level
 from engine.events.event_bus import EventBus, load_plugins
-from engine.game.movement import force_walk
+from engine.game.movement import clear_route, force_walk, set_route
 from engine.game.player_queue import delay, is_delayed
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -19,7 +20,7 @@ from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from engine.routefinder.collision_flags import BLOCK_TILE, WALL_NORTH, WALL_WEST
 from game_server import PlayerSession
-from net import client_encoders, social_codecs
+from net import client_encoders, player_codecs, social_codecs
 from net.messages import MoveGameClick
 from net.player_info import PlayerInfoState
 from net.protocol import encode_game_click
@@ -213,6 +214,7 @@ class AgilityRoutes(MapTestCase):
             self.advance()
             self.assertEqual((player.cur_x, player.cur_z), tile)
             self.assertTrue(player.running)
+            self.assertEqual(player.player_info_state.bas_override[2], 756)
         self.assertFalse(player.force_walk_only)
         self.advance()
         self.assertIsNone(player.player_info_state.bas_override)
@@ -226,3 +228,179 @@ class AgilityRoutes(MapTestCase):
         self.assertFalse(player.force_walk_only)
         self.advance(2)
         self.assertEqual((player.cur_x, player.cur_z), (2844, 3693))
+
+    def reward_tiles(self, player, centi_xp):
+        level, xp = player.stats[STAT_AGILITY]
+        reward = player_codecs.update_stat(STAT_AGILITY, level, (xp + centi_xp) // 100)
+        tiles = []
+
+        def record_packet(*packet, **kwargs):
+            if packet == reward:
+                tiles.append((player.cur_x, player.cur_z))
+
+        player.packet_writer.send_raw.side_effect = record_packet
+        return tiles
+
+    def test_yanille_crossing_uses_start_side_and_rewards_only_at_destination(self):
+        for start, end, entrance, ready, walk in (
+            (9512, 9520, 753, 757, 756),
+            (9520, 9512, 752, 755, 754),
+        ):
+            for ledge in (9513, 9519):
+                with self.subTest(start=start, ledge=ledge):
+                    player = self.player_at(2580, start)
+                    player.running = True
+                    xp = player.stats[STAT_AGILITY][1]
+                    awards = self.reward_tiles(player, 2200)
+                    self.assertEqual(self.world.live_loc_is(2580, ledge, 0, 23548), (22, 2))
+                    self.assertEqual(self.click(23548, 2580, ledge).exact_goal, (2580, start))
+                    self.advance()
+                    state = player.player_info_state
+                    self.assertEqual(state.pending_seq, (entrance, 0))
+                    self.assertEqual(player.cur_z, start)
+                    step = 1 if end > start else -1
+                    for z in range(start + step, end, step):
+                        self.advance()
+                        self.assertEqual(player.cur_z, z)
+                        self.assertTrue(player.running)
+                        self.assertTrue(is_delayed(player))
+                        self.assertEqual(state.bas_override, {
+                            0: ready, 1: ready, 2: walk, 3: walk, 4: walk, 5: walk, 6: -1,
+                        })
+                        self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+                    self.advance()
+                    self.assertEqual((player.cur_x, player.cur_z), (2580, end))
+                    self.assertTrue(player.running)
+                    self.assertFalse(is_delayed(player))
+                    self.assertFalse(player.force_walk_only)
+                    self.assertIsNone(state.bas_override)
+                    self.assertEqual(awards, [(2580, end)])
+                    self.advance(2)
+                    self.assertEqual(player.stats[STAT_AGILITY][1], xp + 2200)
+
+    def test_yanille_blocked_approach_does_not_launch_crossing(self):
+        player = self.player_at(2580, 9511)
+        xp = player.stats[STAT_AGILITY][1]
+        self.world.collision.add(2580, 9512, 0, BLOCK_TILE)
+        self.click(23548, 2580, 9519)
+        self.advance(10)
+        self.assertIsNone(player.interaction)
+        self.assertIsNone(player.player_info_state.pending_seq)
+        self.assertIsNone(player.player_info_state.bas_override)
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+
+    def test_interrupted_yanille_crossing_does_not_resume_or_pay(self):
+        for reason in ("stop", "replace", "death", "logout"):
+            for elapsed in (1, 4):
+                with self.subTest(reason=reason, elapsed=elapsed):
+                    player = self.player_at(2580, 9512)
+                    xp = player.stats[STAT_AGILITY][1]
+                    self.click(23548, 2580, 9513)
+                    self.advance(elapsed)
+                    self.assertTrue(is_delayed(player))
+                    expected = player.cur_x, player.cur_z
+                    if reason == "stop":
+                        clear_route(player)
+                    elif reason == "replace":
+                        expected = 2580, player.cur_z - 1
+                        set_route(player, *expected)
+                    elif reason == "death":
+                        player_death(player, player.combat)
+                    else:
+                        PlayerLogoutProcess({1: player}, Mock()).queue_logout(player)
+                    self.assertFalse(player.force_walk_only)
+                    self.assertFalse(is_delayed(player))
+                    self.assertIsNone(player.player_info_state.bas_override)
+                    self.advance(10)
+                    self.assertEqual((player.cur_x, player.cur_z), expected)
+                    self.assertFalse(is_delayed(player))
+                    self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+
+    def test_gnome_log_and_rope_require_both_arrival_and_course_duration(self):
+        for loc, plane, origin, target, end, stage in (
+            (23145, 0, (2474, 3436), (2474, 3435), (2474, 3429), 0),
+            (23557, 2, (2477, 3420), (2478, 3420), (2483, 3420), 3),
+        ):
+            with self.subTest(loc=loc):
+                player = self.player_at(*origin)
+                player.cur_level = plane
+                player.agility_stage = stage
+                awards = self.reward_tiles(player, 750)
+                self.click(loc, *target)
+                self.advance(2)
+                self.assertEqual(player.player_info_state.bas_override[2], 762)
+                self.advance(5)
+                self.assertTrue(is_delayed(player))
+                self.assertEqual(player.agility_stage, stage)
+                self.assertEqual(awards, [])
+                self.advance()
+                self.assertEqual((player.cur_x, player.cur_z), end)
+                self.assertIsNone(player.player_info_state.bas_override)
+                self.assertFalse(is_delayed(player))
+                self.assertEqual(player.agility_stage, stage + 1)
+                self.assertEqual(awards, [end])
+
+    def test_rellekka_bridge_routes_to_the_correct_end_before_crossing(self):
+        for origin, loc, target, start, end, walk in (
+            (2594, 4615, 2596, 2595, 2598, 756),
+            (2599, 4616, 2598, 2598, 2595, 754),
+        ):
+            with self.subTest(loc=loc):
+                player = self.player_at(origin, 3608)
+                self.assertEqual(self.click(loc, target, 3608).exact_goal, (start, 3608))
+                self.advance()
+                self.assertEqual(player.cur_x, start)
+                self.advance(2)
+                self.assertTrue(is_delayed(player))
+                self.assertEqual(player.player_info_state.bas_override[2], walk)
+                self.advance(5)
+                self.assertEqual((player.cur_x, player.cur_z), (end, 3608))
+                self.assertFalse(is_delayed(player))
+                self.assertIsNone(player.player_info_state.bas_override)
+
+    def test_stopping_at_bridge_pause_prevents_last_step(self):
+        player = self.player_at(2595, 3608)
+        self.click(4615, 2596, 3608)
+        self.advance(3)
+        self.assertEqual(player.cur_x, 2597)
+        clear_route(player)
+        self.advance(5)
+        self.assertEqual(player.cur_x, 2597)
+        self.assertIsNone(player.player_info_state.bas_override)
+        self.assertFalse(is_delayed(player))
+
+    def test_floor_change_aborts_crossing_without_releasing_another_delay(self):
+        player = self.player_at(2580, 9512)
+        previous = {2: 762}
+        player.player_info_state.set_bas_override(previous)
+        xp = player.stats[STAT_AGILITY][1]
+        self.click(23548, 2580, 9513)
+        self.advance(2)
+        delay(player, 3)
+        player.cur_level = 1
+        self.advance()
+        self.assertIs(player.player_info_state.bas_override, previous)
+        self.assertTrue(is_delayed(player))
+        self.assertFalse(player.force_walk_only)
+        self.advance(8)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(player.cur_z, 9513)
+        self.assertEqual(player.stats[STAT_AGILITY][1], xp)
+
+    def test_gnome_rope_replacement_after_arrival_cancels_pending_finish(self):
+        player = self.player_at(2477, 3420)
+        player.cur_level = 2
+        player.agility_stage = 3
+        awards = self.reward_tiles(player, 750)
+        self.click(23557, 2478, 3420)
+        self.advance(7)
+        self.assertEqual((player.cur_x, player.cur_z), (2483, 3420))
+        self.assertTrue(is_delayed(player))
+        replacement = {2: 755}
+        player.player_info_state.set_bas_override(replacement)
+        clear_route(player)
+        self.advance(2)
+        self.assertFalse(is_delayed(player))
+        self.assertIs(player.player_info_state.bas_override, replacement)
+        self.assertEqual(player.agility_stage, 3)
+        self.assertEqual(awards, [])

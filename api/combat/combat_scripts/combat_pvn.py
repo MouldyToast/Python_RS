@@ -13,7 +13,6 @@ __all__ = [
 import logging
 import random
 
-from engine.game.step_validator import can_travel
 from engine.interact.interaction_ops import start_npc_attack
 
 from api.areas.multiway import in_multiway
@@ -61,7 +60,7 @@ from api.combat.combat_formulas.combat_formulas import (
 )
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide, melee_reached
-from engine.game.movement import clear_route, set_route
+from engine.game.movement import clear_route, step_away
 from api.combat.combat_formulas.prayer_bonuses import (
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
@@ -127,11 +126,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     px, pz = session.cur_x, session.cur_z
     collision = server.npc_world.collision
     if bounds_collide(px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size):
-        for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            if collision is None or can_travel(
-                    collision, session.cur_level, px, pz, dx, dz):
-                set_route(session, px + dx, pz + dz)
-                break
+        step_away(session, collision)
         if interaction is not None:
             interaction.set_ap_range(approach_range)
         return
