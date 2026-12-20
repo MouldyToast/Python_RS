@@ -5,6 +5,8 @@ from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_ranged
 from api.combat.weapon_profile import ranged_profile
+from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank as banking
 from content.items import venator_bow as venator
@@ -192,23 +194,40 @@ class VenatorBowTests(WeaponTestCase):
         inv[:] = [(995, 1)] * inv.size
         inv[0] = (venator.SHARD, 6)
         module = "content.items.venator_bow."
-        with (patch(module + "mesbox") as warning, patch(module + "choice_dialog") as chooser,
-              patch(module + "mes") as message, patch(module + "inv_send"),
+        self.player.ui = InterfaceState(self.bus)
+        self.player.packet_writer = self.player.writer = Mock()
+        self.player.varps.flush_changed.return_value = ()
+
+        def combine():
+            self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
+            self.assertTrue(self.player.ui.contains_modal(229))
+            dialogs.handle_resume_pausebutton(self.player, (229, 4, -1), {})
+            self.assertTrue(self.player.ui.contains_modal(219))
+
+        def confirm(pick):
+            dialogs.handle_resume_pausebutton(self.player, (219, 1, pick), {})
+
+        with (patch(module + "mes") as message, patch(module + "inv_send"),
               patch(module + "_synth_sound") as sound, patch(module + "item_statement") as result,
               patch("engine.game.inv._stackable_ids", return_value={venator.SHARD})):
-            self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
-            warning.call_args.args[2]()
-            confirm = chooser.call_args.args[3]
+            combine()
             confirm(2)
+            confirm(1)
             self.assertEqual(inv[0], (venator.SHARD, 6))
+            message.assert_not_called()
+            combine()
             confirm(1)
             self.assertEqual(inv[0], (venator.SHARD, 6))
             message.assert_called_once()
             sound.assert_not_called()
-            self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
-            warning.call_args.args[2]()
+            combine()
+            with patch.object(self.player, "invs", {}):
+                confirm(1)
+            sound.assert_not_called()
+            combine()
             inv[0] = (venator.SHARD, 5)
-            chooser.call_args.args[3](1)
+            confirm(1)
+            confirm(1)
             self.assertEqual(inv[0], (venator.VENATOR_BOW_UNCHARGED, 1))
             sound.assert_called_once_with(self.player, 6647)
             self.assertEqual(result.call_args.args[1], venator.VENATOR_BOW_UNCHARGED)

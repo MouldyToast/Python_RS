@@ -180,16 +180,17 @@ def _continue_chat(interface, session, child, sub):
         prompt.callback()
 
 
-def choice_dialog(session, title, options, callback, *, busy=False, on_close=None, deferred_busy_if=None):
+def choice_dialog(session, title, options, callback, *, busy=False, deferred_busy_if=None):
     from api.player_output.ui_api import _defer_busy, if_set_events, run_client_script
 
     _open_chat_menu(session, CHATMENU_INTERFACE, unclamp=1, busy=busy)
     run_client_script(session, CS2_CHATBOX_MULTI_INIT, title, "|".join(options))
     if_set_events(session, CHATMENU_OPTIONS, start=1, end=len(options), mask=EV_PAUSEBUTTON)
-    pending = session.pending_chat = _ChatPrompt(CHATMENU_OPTIONS, callback, len(options), on_close)
+    pending = session.pending_chat = _ChatPrompt(CHATMENU_OPTIONS, callback, len(options))
     if deferred_busy_if is not None:
         _defer_busy(session, CHAT_MODAL,
-                    lambda player: player.pending_chat is pending and deferred_busy_if(player))
+                    lambda player: player.pending_chat is pending and deferred_busy_if())
+    return pending
 
 
 def held_choice_dialog(session, item, title, options, callback, *, slot=None, busy=False):
@@ -202,52 +203,75 @@ def held_choice_dialog(session, item, title, options, callback, *, slot=None, bu
 
 @dataclass(slots=True)
 class Dialogue:
-    """Yield player lines, NPC lines and one-based choices from a conversation."""
-
     session: object
-    npc_id: int
-    name: str
+    npc_id: int | None = None
+    name: str | None = None
     valid: Callable[[], bool] | None = None
+
+    @classmethod
+    def for_loc(cls, session, interaction, *, valid=None):
+        from api.player.actions import action_position
+
+        origin = action_position(session)
+        present = interaction.target_is_present if interaction else None
+
+        def current():
+            return (action_position(session) == origin and (present is None or present())
+                    and (valid is None or valid()))
+
+        return cls(session, valid=current)
 
     def player(self, text, *, expression=567):
         return partial(player_dialogue, self.session, text, expression=expression)
 
     def npc(self, text, *, expression=567):
+        if self.npc_id is None:
+            raise ValueError("An NPC line requires a speaker")
         return partial(npc_dialogue, self.session, self.npc_id, self.name, text, expression=expression)
 
-    def choice(self, title, options):
-        return partial(choice_dialog, self.session, title, options)
+    def message(self, text):
+        return partial(mesbox, self.session, text)
+
+    def choice(self, title, options, *, busy=False, defer_busy=False):
+        return partial(choice_dialog, self.session, title, options, busy=busy,
+                       deferred_busy_if=self._can_resume if defer_busy else None)
+
+    def string(self, title):
+        return partial(string_dialog, self.session, title)
 
     def start(self, script, *args):
         self._advance(script(self, *args))
 
-    def _advance(self, conversation, pick=None):
+    def _can_resume(self):
         combat = getattr(self.session, "combat", None)
-        if (not getattr(self.session, "logged_in", True) or is_delayed(self.session)
-                or getattr(combat, "dying_ticks", -1) >= 0
-                or (self.valid is not None and not self.valid())):
+        return (getattr(self.session, "logged_in", True) and not is_delayed(self.session)
+                and getattr(combat, "dying_ticks", -1) < 0
+                and (self.valid is None or self.valid()))
+
+    def _advance(self, conversation, reply=None):
+        if not self._can_resume():
             conversation.close()
             return
         try:
-            prompt = conversation.send(pick)
+            prompt = conversation.send(reply)
         except StopIteration:
             return
-        prompt(partial(self._advance, conversation))
-        self.session.pending_chat.on_cancel = conversation.close
+        pending = prompt(partial(self._advance, conversation))
+        pending.on_cancel = conversation.close
 
 
 def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):
     head = components.chat_left_head
-    _head_dialogue(session, interfaces.chat_left, head, components.chat_left_name,
-                   components.chat_left_text, components.chat_left_continue,
-                   interface_output.set_npc_head(*head, npc_id), name, text, callback, expression)
+    return _head_dialogue(session, interfaces.chat_left, head, components.chat_left_name,
+                          components.chat_left_text, components.chat_left_continue,
+                          interface_output.set_npc_head(*head, npc_id), name, text, callback, expression)
 
 
 def player_dialogue(session, text, callback=None, *, expression=567):
     head = components.chat_right_head
-    _head_dialogue(session, interfaces.chat_right, head, components.chat_right_name,
-                   components.chat_right_text, components.chat_right_continue,
-                   interface_output.set_player_head(*head), session.username, text, callback, expression)
+    return _head_dialogue(session, interfaces.chat_right, head, components.chat_right_name,
+                          components.chat_right_text, components.chat_right_continue,
+                          interface_output.set_player_head(*head), session.username, text, callback, expression)
 
 
 def _head_dialogue(session, iface, head, name_component, text_component, continue_component,
@@ -267,6 +291,7 @@ def _head_dialogue(session, iface, head, name_component, text_component, continu
     if_set_events(session, continue_component, -1, -1, EV_PAUSEBUTTON)
     if_set_text(session, continue_component, "Click here to continue")
     session.pending_chat = _ChatPrompt(continue_component, callback)
+    return session.pending_chat
 
 
 MESSAGEBOX_INTERFACE = 229
@@ -291,6 +316,7 @@ def mesbox(session, text, callback):
     if_set_text(session, MESSAGEBOX_CONTINUE, "Click here to continue")
     run_client_script(session, 1508, "0")
     session.pending_chat = _ChatPrompt(MESSAGEBOX_CONTINUE, callback)
+    return session.pending_chat
 
 
 OBJECTBOX_INTERFACE = 193
@@ -349,6 +375,7 @@ def string_dialog(session, title, callback):
     clear_chat_dialog(session)
     session.pending_input = InputDialog(session, "string", callback)
     run_client_script(session, CS2_MESLAYER_MODE9, title, 0)
+    return session.pending_input
 
 
 def name_dialog(session, title, callback):

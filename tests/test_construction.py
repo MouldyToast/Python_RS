@@ -9,7 +9,7 @@ from api.config.refs import interfaces
 from api.instances import instance_region
 from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
-from api.stats.stats import init_stats
+from api.stats.stats import STAT_CONSTRUCTION, init_stats
 from content.skills.construction.construction import ActiveHouse, ConstructionPlugin, FurnitureItem, House, Room
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
@@ -39,6 +39,10 @@ class ConstructionPackets(MapTestCase):
         self.server = SimpleNamespace(packet_registry=PacketHandlerRegistry(), persistence_registry=Mock(),
                                       map_loader=Mock(loc_angles={}), loc_world=Mock(loc_angles={}), _players={})
         dialogs.register_dialog_packets(self.server)
+        self.climb_up = Mock()
+        self.climb_down = Mock()
+        self.bus.subscribe("loc_op1", 13497, self.climb_up)
+        self.bus.subscribe("loc_op3", 13503, self.climb_down)
         self.plugin = ConstructionPlugin()
         self.plugin.startup(self.bus, self.server)
         self.dispatcher = dispatcher = InteractionDispatcher(self.defs, None)
@@ -118,6 +122,166 @@ class ConstructionPackets(MapTestCase):
         self.pick(219, 1, 1)
         self.assertIsNone(getattr(self.player, "poh_build_task", None))
 
+    def open_stairs(self, loc=13497, op=1):
+        self.room.kind = "SKILL_HALL"
+        self.room.rot = 2
+        self.player.stats[STAT_CONSTRUCTION][0] = 70
+        _get_inv(self.player)[0] = (995, 50000)
+        self.click(loc, op)
+        self.assertTrue(self.player.ui.contains_modal(229))
+        self.pick(229, 4, -1)
+        self.assertTrue(self.player.ui.contains_modal(219))
+
+    def test_occupied_stairs_use_the_registered_climb_without_a_build_prompt(self):
+        house = self.player.poh_active.house
+        house.rooms.extend([Room("SKILL_HALL", 1, 1, level, 0) for level in (0, 2)])
+        house.build_mode = False
+        self.click(13497, 1)
+        self.climb_up.assert_called_once()
+        self.click(13503, 1)
+        self.pick(219, 1, 2)
+        self.climb_down.assert_called_once()
+        self.assertIsNone(self.player.pending_chat)
+        self.click(4529, 1)
+        self.assertEqual(self.player.cur_level, 0)
+        self.assertEqual(_get_inv(self.player)[0], (995, 5000))
+
+    def test_removed_stair_placement_invalidates_room_selection(self):
+        present = Mock(return_value=True)
+        with patch.object(self.dispatcher, "_loc_presence_check", return_value=present):
+            self.open_stairs()
+            present.return_value = False
+            self.pick(219, 1, 1)
+        self.assertEqual(self.player.poh_active.house.rooms, [self.room])
+        self.assertEqual(_get_inv(self.player)[0], (995, 50000))
+
+    def test_empty_stairs_reject_replaced_source_room(self):
+        self.open_stairs()
+        house = self.player.poh_active.house
+        replacement = Room("SKILL_HALL", 1, 1, 1, 2)
+        house.rooms[:] = [replacement]
+        with patch("content.skills.construction.construction.if_set_text") as update, \
+                patch.object(self.plugin, "enter_house") as enter:
+            self.pick(219, 1, 1)
+        self.assertEqual(_get_inv(self.player)[0], (995, 50000))
+        self.assertEqual(house.rooms, [replacement])
+        update.assert_not_called()
+        enter.assert_not_called()
+
+    def test_empty_stairs_require_current_site_level_and_payment(self):
+        active = self.player.poh_active
+        house = active.house
+        for reason in ("active", "house", "owner", "mode", "destination", "level", "coins", "floor"):
+            with self.subTest(reason=reason):
+                self.open_stairs(13498)
+                if reason == "active":
+                    self.player.poh_active = ActiveHouse(active.owner, house, active.region, 5, 0)
+                elif reason == "house":
+                    active.house = House(rooms=[self.room])
+                elif reason == "owner":
+                    active.owner = "Visitor"
+                elif reason == "mode":
+                    house.build_mode = False
+                elif reason == "destination":
+                    house.rooms.append(Room("QUEST_HALL", 1, 1, 0, 0))
+                elif reason == "level":
+                    self.player.stats[STAT_CONSTRUCTION][0] = 24
+                elif reason == "coins":
+                    _get_inv(self.player)[0] = (995, 14999)
+                else:
+                    self.player.cur_level = 2
+                balance = _get_inv(self.player)[0]
+                rooms = list(house.rooms)
+                with patch.object(self.plugin, "enter_house") as enter:
+                    self.pick(219, 1, 1)
+                enter.assert_not_called()
+                self.assertEqual(_get_inv(self.player)[0], balance)
+                self.assertEqual(house.rooms, rooms)
+                self.assertIsNone(self.player.pending_chat)
+                self.player.poh_active = active
+                active.house = house
+                active.owner = self.player.username
+                house.build_mode = True
+                house.rooms[:] = [self.room]
+                self.player.cur_level = 1
+
+    def test_spiral_and_message_revalidate_before_next_prompt(self):
+        self.click(13503, 1)
+        self.assertTrue(self.player.ui.contains_modal(219))
+        active = self.player.poh_active
+        active.house.rooms.clear()
+        self.pick(219, 1, 1)
+        self.assertIsNone(self.player.pending_chat)
+        active.house.rooms.append(self.room)
+        self.click(13503, 1)
+        self.pick(219, 1, 2)
+        self.assertTrue(self.player.ui.contains_modal(229))
+        active.house.build_mode = False
+        self.pick(229, 4, -1)
+        self.assertIsNone(self.player.pending_chat)
+
+    def test_empty_stairs_interruptions_and_late_replies(self):
+        for reason in ("cancel", "walk", "replace", "delay", "logout"):
+            with self.subTest(reason=reason):
+                self.open_stairs()
+                if reason == "cancel":
+                    self.pick(219, 1, 3)
+                elif reason == "walk":
+                    self.send(encode_game_click(MoveGameClick(3214, 3212, 0)))
+                elif reason == "replace":
+                    dialogs.mesbox(self.player, "Replacement", None)
+                elif reason == "delay":
+                    delay(self.player, 1)
+                    self.pick(219, 1, 1)
+                    delay(self.player, 0)
+                else:
+                    PlayerLogoutProcess({1: self.player}, Mock()).queue_logout(self.player)
+                self.pick(219, 1, 1)
+                if reason == "replace":
+                    self.assertTrue(self.player.ui.contains_modal(229))
+                    self.pick(229, 4, -1)
+                self.assertIsNone(self.player.pending_chat)
+                self.assertEqual(_get_inv(self.player)[0], (995, 50000))
+                self.assertEqual(self.player.poh_active.house.rooms, [self.room])
+
+    def test_stairs_charge_once_preserve_rotation_and_connect_the_destination_hall(self):
+        house = self.player.poh_active.house
+        self.room.furniture.append(FurnitureItem("SKILL_HALL_STAIRCASE", "OAK_STAIRCASE", 3, 4, 10, 1))
+        for loc, op, pick, plane, kind, cost in (
+            (13497, 1, 2, 2, "QUEST_HALL_DS", 25000),
+            (13498, 1, 1, 0, "SKILL_HALL", 15000),
+            (4529, 1, 3, 0, "DUNGEON_STAIRS_ROOM", 7500),
+            (13503, 2, 1, 2, "SKILL_HALL_DS", 15000),
+            (13503, 3, 2, 0, "QUEST_HALL", 25000),
+        ):
+            with self.subTest(loc=loc, op=op):
+                self.open_stairs(loc, op)
+                with patch.object(self.plugin, "enter_house") as enter:
+                    self.pick(219, 1, pick)
+                    self.pick(219, 1, pick)
+                enter.assert_called_once_with(self.player, True, spawn=(1, 1, 7, 4, 1))
+                self.assertEqual(_get_inv(self.player)[0], (995, 50000 - cost))
+                room = house.room_at(1, 1, plane)
+                self.assertEqual((room.kind, room.rot), (kind, 2))
+                if plane == 2:
+                    upper, = room.furniture
+                    self.assertEqual(upper.space, kind.removesuffix("_DS") + "_STAIRCASE_DS")
+                    self.assertEqual((upper.furniture, upper.x, upper.z, upper.rot), ("OAK_STAIRCASE_DS", 3, 4, 1))
+                house.rooms.remove(room)
+
+    def test_building_stairs_into_existing_quest_hall_uses_its_upper_hotspot(self):
+        self.room.kind = "SKILL_HALL"
+        upper = Room("QUEST_HALL", 1, 1, 2, 0)
+        self.player.poh_active.house.rooms.append(upper)
+        self.click(15380)
+        self.pick(458, 2, 1)
+        self.pick(219, 1, 1)
+        with patch.object(self.plugin, "enter_house") as enter:
+            self.ticks(10)
+        enter.assert_called_once()
+        self.assertEqual(upper.kind, "QUEST_HALL_DS")
+        self.assertEqual(upper.furniture[0].space, "QUEST_HALL_STAIRCASE_DS")
+
     def test_chair_rechecks_materials_and_charges_each_swing_once(self):
         self.player.poh_free_build = False
         inv = _get_inv(self.player)
@@ -194,15 +358,46 @@ class ConstructionPackets(MapTestCase):
         self.pick(219, 1, 3)
         self.assertEqual(self.player.poh_active.house.rooms, [self.room])
 
-    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
-    def test_build_rotate_pay_and_recompose_from_cached_garden(self):
+    def cached_house(self):
         self.addCleanup(_zone_queue.clear_pending)
         self.server.loc_world = self.dispatcher.loc_world = self.world
         self.server.map_loader = self.map_loader
         regions = instance_region.InstanceRegionManager(self.map_loader)
         self.enterContext(patch.object(instance_region, "_manager", regions))
+        self.player.poh_active = None
+        return regions
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_cached_stairs_recompose_both_halls_on_the_same_tile(self):
+        regions = self.cached_house()
         player = self.player
-        player.poh_active = None
+        player.stats[STAT_CONSTRUCTION][0] = 70
+        _get_inv(player)[0] = (995, 50000)
+        stair = FurnitureItem("SKILL_HALL_STAIRCASE", "OAK_STAIRCASE", 3, 4, 10, 1)
+        room = Room("SKILL_HALL", 5, 5, 1, 2, [stair])
+        player.poh_house = House(rooms=[room])
+        self.assertTrue(self.plugin.enter_house(player, True))
+        active = player.poh_active
+        self.bus.publish_unbound("map_build_complete", session=player)
+        x, z, _, shape, angle = next(tile for tile in self.plugin._room_tiles(active, room) if tile[2] == 13497)
+        player.cur_x, player.cur_z = x - 1, z
+        player.build_center_x, player.build_center_z = x, z
+        self.send(client_encoders.oploc(1, 13497, x, z))
+        process_interaction(player, self.map_loader, self.bus, 100)
+        self.pick(229, 4, -1)
+        self.pick(219, 1, 2)
+        self.pick(219, 1, 2)
+        self.assertIsNot(active, player.poh_active)
+        self.assertEqual(regions.region_count, 1)
+        self.assertEqual(_get_inv(player)[0], (995, 25000))
+        upper = player.poh_house.room_at(5, 5, 2)
+        self.assertEqual((upper.kind, upper.rot), ("QUEST_HALL_DS", 2))
+        self.assertEqual(self.world.live_loc_is(x, z, 2, 13498), (shape, angle))
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_build_rotate_pay_and_recompose_from_cached_garden(self):
+        regions = self.cached_house()
+        player = self.player
         player.poh_house = House()
         self.assertTrue(self.plugin.enter_house(player, True))
         active = player.poh_active

@@ -422,6 +422,7 @@ class InputDialog:
         self.modal = getattr(session, "open_modal_ifaces", None)
         self.callback = callback
         self.selection = None
+        self.on_cancel = None
 
     def finish(self, *, cancelled):
         session = self.session
@@ -429,7 +430,10 @@ class InputDialog:
             return False
         session.pending_input = None
         _release_busy(session)
-        if not getattr(session, "logged_in", True):
+        logged_in = getattr(session, "logged_in", True)
+        if (cancelled or not logged_in) and self.on_cancel is not None:
+            self.on_cancel()
+        if not logged_in:
             return False
         if self.target is not None:
             if_close_sub(session, self.target)
@@ -441,11 +445,12 @@ class InputDialog:
         if not self.finish(cancelled=False):
             return
         session = self.session
-        if is_delayed(session) or self.modal is not getattr(session, "open_modal_ifaces", None):
+        if (is_delayed(session) or self.modal is not getattr(session, "open_modal_ifaces", None)
+                or (self.selection is not None
+                    and self.selection.current_slot(session, allow_count_change=self.kind == "count") is None)):
+            if self.on_cancel is not None:
+                self.on_cancel()
             return
-        if self.selection is not None:
-            if self.selection.current_slot(session, allow_count_change=self.kind == "count") is None:
-                return
         if self.callback is not None:
             self.callback(value)
 

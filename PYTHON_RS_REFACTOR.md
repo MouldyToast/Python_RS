@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with menu and message sequences.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with script symbol resolution.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -72,8 +72,7 @@ and completed work in commits and reports.
 | Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
 | --- | --- | --- |
 | Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
-| Menu and message sequences | InstanceCreateScript.showCreateDialogue, choice4 and choice2 | **Refactor** multi-step choices and messages through Dialogue. Check each pending reply against its original owner and target. |
-| Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. Consider extracting symbol resolution from script_dsl independently of button validation and registration. Verify startup and named bindings before moving code. |
+| Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. **Extract** symbol resolution from script_dsl while keeping event registration and button validation with their current owners. |
 
 Review remaining shared interactions, dialogues and interfaces through live
 content. Extend the comparison to skill production and gathering, animation and
@@ -82,30 +81,31 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Menu and message sequences
+## Active batch · Script symbol resolution
 
-**First change** · Extend [ConstructionPackets](tests/test_construction.py)
-beside test_stairs_recheck_the_site_before_accepting_direction. Open an
-empty staircase prompt, continue to the room list and replace the source
-room before choosing. Check that coins, rooms and the displayed room count
-stay unchanged. Both [staircase prompts](content/skills/construction/construction.py)
-check that a house is active but can debit before checking the source room.
+**First change** · Extend [MagicContentDiscoveryTest](tests/test_magic_content_discovery.py)
+beside test_death_charge_rite_consumes_only_clicked_scroll_and_persists_without_timers.
+Use the shared dumps to verify that death_charge_scroll resolves to 30806
+before entity definitions are available. Verify the same binding after
+normal plugin startup and dispatch the held operation through 149:0.
+Keep the wrong-item, delayed, repeated-click and saved-varbit checks.
 
-1. Trace both staircase directions through the message, choice and payment.
-   Check the same active house and source room, build mode, permissions,
-   destination vacancy, level and price at the point of commitment. Verify
-   cancellation, walking, replacement, logout and a successful build that
-   charges once and preserves rotation.
-2. Compare the pin's InstanceCreateScript.showCreateDialogue and manager.create
-   with [instance menus](api/instances/instance_menus.py). Check the access
-   choice, fee confirmation, changed ownership, join code, cancellation and
-   existing-instance paths. Keep the manager’s fee and refund checks and
-   the script’s complete_instance_entry path.
-3. Check how [Dialogue](api/player_output/dialogs.py) can support sequences
-   without a speaker. Migrate matching callers together. Preserve NPC
-   conversations, one-step prompts, held-item checks and typed input.
-   Native pause replies identify a component and row, so two successive
-   identical prompts cannot be distinguished by a prompt token.
+1. Trace DeathChargeScript.readRite through HeldScriptEventExtensions.onOpHeld1,
+   RSCM.asRSCM and onProtectedEvent. Compare [Magic](content/skills/magic/magic.py),
+   [script_dsl](api/script/script_dsl.py) and [server startup](game_server.py).
+   The server initialises the resolver twice. The resolver stores entity
+   definitions but builds its name maps from the dumps. Check early users
+   and the order of plugin binding and startup before removing duplication.
+2. Compare _load_entity_syms with [sym_resolve](api/parsers/sym_resolve.py)
+   and [DumpsLoader](api/parsers/dumps_loader.py). Establish one owner for
+   exact name lookup and migrate all consumers, including direct resolver
+   users and test setup. Preserve differing dump roots, missing-name errors,
+   component pairs and packed IDs. Keep command display-name searches and
+   special spot animation handling distinct.
+3. Verify named tablet and spell actions, NPC and loc lookups, interface
+   discovery, bank bindings and duplicate event rejection. Keep automatic
+   discovery and numeric registrations intact. Review target validation
+   on delayed movement and one-step location prompts separately.
 
 ## Outstanding client and interface checks
 
@@ -144,6 +144,10 @@ meslayer_close before enabling other inputs. Verify keyboard submit,
 Escape, replacement and walking with cache 2796 and the TSPS client.
 Native count replies contain only the amount, so a late packet after a
 second count opens cannot be distinguished by a prompt ID.
+
+**Chat reply limitation** · Native pause replies carry a component and
+row. Two successive identical prompts cannot be distinguished by a token.
+Verify the visible menu and reply order on both clients.
 
 **Browser chat follow-up** · Thammaron's dismantle starts with objectbox
 193 before the confirmation. Check CS2 2868 and 2869, IF_SETOBJECT and

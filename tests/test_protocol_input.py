@@ -92,33 +92,6 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
 
-    def test_instance_code_superseded_by_name_and_main_modal(self):
-        from api.instances.instance_menus import join_by_code
-
-        dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
-        script = Mock(key="raid")
-        script.manager.sessions_for_key.return_value = [SimpleNamespace(access="code", access_code="ABC")]
-        player = self.player
-        player.ui = InterfaceState()
-        player.writer = player.packet_writer = Mock()
-        name = Mock()
-        join_by_code(script, player)
-        dialogs.name_dialog(player, "Player", name)
-        self.send(11, "61626300")
-        prot, payload = client_encoders.resume_namedialog("Owner")
-        for _ in range(2):
-            self.inputs._handle_client_packet(player, prot[0], payload)
-        name.assert_called_once_with("Owner")
-        join_by_code(script, player)
-        ui_api.if_open_main(player, 446)
-        self.send(11, "61626300")
-        script.manager.join.assert_not_called()
-        join_by_code(script, player)
-        for _ in range(2):
-            self.send(11, "61626300")
-        script.manager.join.assert_called_once_with(player, script.manager.sessions_for_key.return_value[0],
-                                                    script._tick.return_value, code="ABC")
-
     def test_modal_and_unknown_registry_fallback(self):
         with patch("api.player_output.ui_api.if_close") as close:
             self.send(7, "")

@@ -1,38 +1,3 @@
-"""
-api/instances/instance_script.py — base class for per-boss instance
-content scripts (Wave 3, Layer 5).
-
-Port of OpenRune's InstanceScript.kt, minus the dialog-driven
-create/join menu (defaultInstanceEntry's choice dialog) — rsprox-py has
-no chatbox choice-dialog system yet, so the menu-driven flows land in
-Wave 5 alongside the rest of the multiplayer UX.  What ships now:
-
-  - enter_public_room():   join (create-on-first-use) the server-owned
-                           public room — OpenRune enterPublicRoom.
-                           This is KBD's op1 lever path, dialog-free
-                           in OpenRune too.
-  - default_instance_entry(): dialog-free reduction of OpenRune's
-                           flow — rejoin your owned instance if you
-                           have one, otherwise create a private one.
-  - default_leave_flow():  leave + telejump to the exit coord.
-  - complete_instance_entry(): apply a create/join result — run the
-                           enter transition hook, telejump, then
-                           finalize_entry (AFTER the jump, supporting
-                           enter cinematics — design decision #3).
-  - peek_public_room():    occupant-count message (KBD op2 lever).
-
-Their InstanceObjectHookRegistry is DI plumbing for routing dialog
-actions per-key; with the bus's keyed subscription doing that job
-already, it's folded away — enter/exit locs from the settings row are
-subscribed directly in startup().
-
-Subclass contract:
-    class KbdInstanceScript(InstanceScript):
-        key = "kbd"
-        def on_enter_object(self, player):   # default: public room
-        def on_exit_object(self, player):    # default: leave flow
-        def enter_transition(self, player, done):  # default: done()
-"""
 import logging
 
 from abc import abstractmethod
@@ -118,11 +83,10 @@ class InstanceScript(PluginScript):
         result = mgr.join(player, session, self._tick(), force_access=True)
         self.complete_instance_entry(player, result)
 
-    def default_instance_entry(self, player):
-        """Dialog-driven create/join/edit menu (Wave 5) — OpenRune
-        defaultInstanceEntry via InstanceCreateScript flows."""
+    def default_instance_entry(self, session, interaction=None, **_):
         from api.instances.instance_menus import instance_entry
-        instance_entry(self, player)
+
+        instance_entry(self, session, interaction)
 
     def default_leave_flow(self, player):
         mgr = self.manager

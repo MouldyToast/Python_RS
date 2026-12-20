@@ -1070,31 +1070,28 @@ def _sidepanel_hotspot_varbit(hotspot):
     return VB_SIDEPANEL_HOTSPOTS_ALL[hotspot] if 0 <= hotspot < len(VB_SIDEPANEL_HOTSPOTS_ALL) else None
 
 
-def _handle_facility_op5(session, info, server):
-    from api.player_output.dialogs import choice_dialog
+def _handle_facility_op5(session, info, server, interaction=None):
+    from api.player_output.dialogs import Dialogue
 
     edit = _clicked_hotspot(session, info, server, 5)
     if edit is None:
         return
 
-    def current(player):
-        return _facility_edit_current(player, edit, server)
+    def current():
+        return _facility_edit_current(session, edit, server)
 
-    def choose(pick):
-        if not current(session):
-            return
+    def modify(dialogue):
+        pick = yield dialogue.choice("How would you like to modify this facility?",
+                                     ("Completely remove it.", "Replace it.", "Do nothing."),
+                                     defer_busy=True)
         if pick == 1:
-            choice_dialog(session, "Really remove it?", ("Yes.", "No."), confirm, busy=True)
+            confirm = yield dialogue.choice("Really remove it?", ("Yes.", "No."), busy=True)
+            if confirm == 1:
+                _do_remove(session, edit, server)
         elif pick == 2:
             _open_customisation(session, server, edit, busy=True)
 
-    def confirm(pick):
-        if pick == 1 and current(session):
-            _do_remove(session, edit, server)
-
-    choice_dialog(session, "How would you like to modify this facility?",
-                  ("Completely remove it.", "Replace it.", "Do nothing."),
-                  choose, deferred_busy_if=current)
+    Dialogue.for_loc(session, interaction, valid=current).start(modify)
 
 
 def _do_remove(session, edit, server):
@@ -1930,7 +1927,7 @@ class SailingShipyardScript(PluginScript):
         for _fac_loc in sorted(facility_locs):
             on_op_loc(bus, 5, _fac_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
-                    _handle_facility_op5(session, info or kw, _s))
+                    _handle_facility_op5(session, info or kw, _s, kw.get("interaction")))
 
         # Register OPLOC1 on exit portal (leave shipyard)
         on_op_loc(bus, 1, LOC_SHIPYARD_PORTAL_EXIT,

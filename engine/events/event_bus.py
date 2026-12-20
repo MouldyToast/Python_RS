@@ -31,6 +31,7 @@ import importlib
 import inspect
 import logging
 from abc import ABC, abstractmethod
+from functools import partial
 from pathlib import Path
 
 logger = logging.getLogger("rsprox.events")
@@ -95,6 +96,12 @@ class EventBus:
             self._keyed[slot] = handler
             return True
         return False
+
+    def wrap(self, event_type, key, handler):
+        slot = (event_type, int(key))
+        wrapped = partial(handler, self._keyed.get(slot))
+        self._keyed[slot] = wrapped
+        return wrapped
 
     def publish(self, event_type, key, **kwargs):
         """Fire the keyed handler for (event_type, key).

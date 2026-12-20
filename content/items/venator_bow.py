@@ -9,7 +9,7 @@ from api.combat.ranged.ranged_data import (
 )
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
-from api.player_output.dialogs import choice_dialog, item_statement, mesbox
+from api.player_output.dialogs import Dialogue, item_statement, mesbox
 from api.player_output.output import _broadcast_proj_anim, _synth_sound
 from api.player_output.ui_api import count_dialog, held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
@@ -261,18 +261,15 @@ class VenatorBowPlugin(PluginScript):
                             f"You need {NUMBER_WORDS[missing]} more.", None)
             return
 
-        def confirm(choice):
-            if choice == 1 and inv.is_current(session):
-                self.create_bow(session, inv)
+        Dialogue(session, valid=lambda: inv.is_current(session)).start(self._assemble, inv)
 
-        def prompt():
-            if inv.is_current(session):
-                choice_dialog(session, "Do you wish to create a venator bow?", ("Yes.", "No."), confirm)
-
-        mesbox(session, "Do you wish to use five venator shards to create a venator bow?"
-                        "<br>This process is non-reversible.", prompt)
-
-    def create_bow(self, session, inv):
+    def _assemble(self, dialogue, inv):
+        yield dialogue.message("Do you wish to use five venator shards to create a venator bow?"
+                               "<br>This process is non-reversible.")
+        pick = yield dialogue.choice("Do you wish to create a venator bow?", ("Yes.", "No."))
+        if pick != 1:
+            return
+        session = dialogue.session
         if inv_count(inv, SHARD) < SHARDS_PER_BOW:
             return
         first = next(item for item in inv if item is not None and item[0] == SHARD)
