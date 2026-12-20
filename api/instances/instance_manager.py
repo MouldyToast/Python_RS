@@ -332,6 +332,9 @@ class InstanceManager:
     # Room swap (multi-room raids)
     # ------------------------------------------------------------------
     def swap_region(self, session, room: InstanceRoom, *, src_levels=(0,)) -> bool:
+        x, z, level = room.enter_coord
+        if level not in src_levels:
+            raise ValueError("Room entry level must be included in the copied levels")
         old_region = session.region
         if (self.sessions.get(session.id) is not session or session.state != ACTIVE
                 or self.regions.get(session.id) is not old_region
@@ -351,9 +354,9 @@ class InstanceManager:
         self.regions[session.id] = region
         self.region_to_instance[region.uid] = session.id
         session.region = region
-        session.spec.enter_coord = room.enter_coord
+        session.spec.enter_coord = (x, z)
         session.spec.region_ids = list(room.region_ids)
-        session.spec.src_level = region.src_level
+        session.spec.src_level = level
         session.spec.boss_npcs = list(room.boss_npcs)
         session.spec.npc_spawns = []
 
@@ -629,7 +632,7 @@ class InstanceManager:
     # ------------------------------------------------------------------
     def _enter_coord(self, session):
         x, z = session.region.to_instance(*session.spec.enter_coord)
-        return (x, z, 0)                 # instances live at level 0
+        return x, z, session.spec.src_level
 
     def _start_session(self, session, current_tick):
         session.damage_contributions.clear()
@@ -683,6 +686,20 @@ class InstanceManager:
         if session is not None:
             session.damage_contributions.record_player(
                 player.username, damage)
+
+    def spawn_room_npcs(self, session, spawns, ready, *, valid):
+        spawns = tuple(spawns)
+
+        def attempt():
+            if not session.occupants or session.state != ACTIVE or not valid():
+                return
+            actors = self.npcs.spawn_group(session, spawns)
+            if actors is None:
+                self.schedule_in_region(session, 2, attempt)
+            else:
+                ready(actors)
+
+        attempt()
 
     def schedule_in_region(self, session, delay_ticks, fn):
         region = session.region

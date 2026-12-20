@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, preserve playable upper floors during room changes.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route puzzle barrier crossings through forced walking.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,23 +69,21 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Upper-floor rooms and Wardens startup
+## Active batch · Puzzle barrier movement
 
-Extend the cached Nexus door test in [FoodTests](tests/test_food.py).
-After Quick-Enter on 46168, check the party arrives in the level 1 lobby
-near (3807, 5176) and can operate crystal 45579 at (3808, 5172, 1).
-Compare ToaRoomsTable, ToaRaid.instanceSpec and ToaRaidScript.teleportCrystal
-with InstanceRoom, InstanceManager._enter_coord and _copy_square. The
-zone map includes both floors but collision and loc indexes only copy
-level 0. Preserve bridge resolution, cleanup and shared party movement.
-Check Akkha and Wardens second room as other upper-floor consumers.
+Extend test_puzzle_barrier_quick_pass_starts_once_and_prevents_retreat
+in [FoodTests](tests/test_food.py). Compare ToaRaidScript.walkThroughBarrier
+and ForcedWalk.kt with RaidTravel._walk_barrier and the existing force_walk.
+The script writes a run update and both coordinates immediately. Verify
+45135 Pass and Quick-Pass, two horizontal walking steps on successive
+ticks, refusal from inside, confirmation, repeat input, death and room
+replacement. Keep shared movement and cancellation with their engine owners.
+Check all Crondis barrier helpers and the actual Het, Apmeken, Scabaras
+and Crondis barrier placements before changing timing.
 
-Then compare WardensScript and WardensEncounter.spawnRoom, beginChallenge
-and onFightStart with InstanceNpcs. Crystal arrival must leave the fight
-idle. Verify 11690 actions 1 and 3, level, party and challenge bounds,
-complete actor groups, retry, duplicate input, wipe and teardown. Keep
-later combat phases and completion separate. Compare barrier crossing
-with forcedWalk and Python force_walk before changing movement timing.
+Then address delayed scenery cleanup below through live fire expiry and
+region reuse. Keep Wardens charging, obelisk attacks, phase progression,
+HP scaling and reward access separate from 11690 startup.
 
 **Crondis follow-up** · Check randomized crocodile sides, side walls,
 wave sizes and cooldowns from CrondisCoords and CrondisCrocodiles before

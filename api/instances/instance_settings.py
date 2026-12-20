@@ -34,7 +34,7 @@ SERVER_OWNER_ID = "@server"         # OpenRune SERVER_OWNER_ID = 0L
 @dataclass(frozen=True, slots=True)
 class InstanceRoom:
     region_ids: tuple[int, ...]
-    enter_coord: tuple[int, int]
+    enter_coord: tuple[int, int, int]
     boss_npcs: tuple[int, ...] = ()
 
 

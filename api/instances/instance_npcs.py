@@ -26,6 +26,10 @@ class InstanceNpcs:
         return next((npc for npc in self._members.get(instance_id, {}).values()
                      if npc.life_id == life_id), None)
 
+    def live_group(self, session, actors):
+        return all(not npc.dead and self.instance_id(npc) == session.id
+                   and self._world.get(npc.index) is npc for npc in actors)
+
     def spawn_configured(self, session, tick, *, replace=False):
         previous = self.members(session.id) if replace else ()
         if self.spawn_group(session, session.spec.npc_spawns, tick=tick) is None:
@@ -54,7 +58,7 @@ class InstanceNpcs:
     def spawn_at(self, session, type_id, x, z, *, tick=None):
         if self._sessions.get(session.id) is not session or session.state == GRACE:
             return None
-        npc = self._world.spawn(type_id, x, z, 0, stationary=True)
+        npc = self._world.spawn(type_id, x, z, session.spec.src_level, stationary=True)
         if npc is None:
             return None
         self._members.setdefault(session.id, {})[npc.index] = npc

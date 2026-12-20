@@ -23,7 +23,7 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import crondis_crocodiles, toa_mechanics, toa_party, toa_scaling
+from content.bosses.toa import crondis_crocodiles, toa_mechanics, toa_party, toa_scaling, wardens
 from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
@@ -40,18 +40,18 @@ logger = logging.getLogger("rsprox.content.bosses.toa")
 
 
 ROOMS = {
-    "nexus":    InstanceRoom((14160,), (3552, 5152)),
-    "crondis":  InstanceRoom((15698,), (3955, 5280)),
-    "zebak":    InstanceRoom((15444, 15700), (3960, 5408), (11730, 11732)),
-    "scabaras": InstanceRoom((14162,), (3522, 5280)),
-    "kephri":   InstanceRoom((14164,), (3534, 5408), (11719, 11720, 11721)),
-    "apmeken":  InstanceRoom((15186,), (3792, 5280)),
-    "baba":     InstanceRoom((15188,), (3808, 5408), (11778,)),
-    "het":      InstanceRoom((14674,), (3698, 5280)),
-    "akkha":    InstanceRoom((14676,), (3680, 5408), (11789, 11790, 11791, 11792)),
-    "wardens1": InstanceRoom((15184,), (3808, 5152), (11751, 11752)),
-    "wardens2": InstanceRoom((15696,), (3936, 5152)),
-    "tomb":     InstanceRoom((14672,), (3680, 5152)),
+    "nexus":    InstanceRoom((14160,), (3552, 5152, 0)),
+    "crondis":  InstanceRoom((15698,), (3955, 5280, 0)),
+    "zebak":    InstanceRoom((15444, 15700), (3960, 5408, 0), (11730, 11732)),
+    "scabaras": InstanceRoom((14162,), (3522, 5280, 0)),
+    "kephri":   InstanceRoom((14164,), (3534, 5408, 0), (11719, 11720, 11721)),
+    "apmeken":  InstanceRoom((15186,), (3792, 5280, 0)),
+    "baba":     InstanceRoom((15188,), (3808, 5408, 0), (11778,)),
+    "het":      InstanceRoom((14674,), (3698, 5280, 0)),
+    "akkha":    InstanceRoom((14676,), toa_scaling.ENTRY_SPAWNS["akkha"][:3], (11789, 11790, 11791, 11792)),
+    "wardens1": InstanceRoom((15184,), toa_scaling.ENTRY_SPAWNS["wardens1"][:3], (11751, 11752)),
+    "wardens2": InstanceRoom((15696,), toa_scaling.ENTRY_SPAWNS["wardens2"][:3]),
+    "tomb":     InstanceRoom((14672,), (3680, 5152, 0)),
 }
 
 # ======================================================================
@@ -694,12 +694,15 @@ class ToaInstanceScript(InstanceScript):
             self._remove_containers(session, raid.game_state.pop("crondis"), notify=False)
         for state in raid.player_states.values():
             self._clear_locust_drops(state)
+        raid.game_state.pop("wardens1", None)
         raid.current_room = room_key
         raid.get_or_create_room(room_key)
         if room_key == "nexus":
             build_nexus(session, self.manager, self.server.loc_world)
         elif room_key == "crondis":
             self._enter_crondis(session)
+        elif room_key == "wardens1":
+            wardens.build(self.manager, session)
         elif room_key == "tomb":
             self.travel.spawn_osmumten(session)
         return True
@@ -741,7 +744,7 @@ class ToaInstanceScript(InstanceScript):
         self._mark_npc_collision(palm)
         return True
 
-    def _start_challenge(self, instance, room, enter):
+    def _start_challenge(self, instance, room, enter=None):
         raid = instance.toa_raid
         if not toa_mechanics.can_start_room(room, raid):
             return False
@@ -758,12 +761,15 @@ class ToaInstanceScript(InstanceScript):
 
         toa_mechanics.start_room(room, raid, self._tick())
         self.manager._message_occupants(instance, f"Challenge started: {room.name}")
-        enter()
+        if enter is not None:
+            enter()
         if room.room_key == "crondis":
             attempt = raid.team_deaths
             self.manager.schedule(1, lambda: self._crondis_tick(instance, state, attempt, 0))
         elif room.room_key == "zebak":
             self._enter_zebak(instance, *actors)
+        elif room.room_key == "wardens1":
+            wardens.activate(self.manager, instance, self.server.npc_world)
         return True
 
     def _remove_containers(self, instance, state, *, notify):
@@ -1753,6 +1759,8 @@ class ToaInstanceScript(InstanceScript):
             self._sync_palm_stage(session, state)
             for player, _ in players:
                 self._remove_held_containers(player)
+        elif room.room_key == "wardens1" and not raid.tombs_failure:
+            wardens.build(self.manager, session)
         elif room.room_key == "zebak":
             hazards = raid.game_state.pop("zebak", None)
             if hazards is not None:

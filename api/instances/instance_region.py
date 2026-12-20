@@ -82,7 +82,7 @@ class InstanceRegion:
 
     def to_instance(self, x, z):
         """Translate a static-map coord inside the source block to its
-        instance coord.  Level is always 0 at the destination."""
+        instance coord."""
         return self.base_x + (x - self.src_base_x), self.base_z + (z - self.src_base_z)
 
     def to_source(self, x, z):
@@ -275,71 +275,28 @@ class InstanceRegionManager:
         return slot
 
     def _copy_square(self, msx, msz, src_levels, dest_x, dest_z, region):
-        """Copy one source mapsquare to (dest_x, dest_z).
-
-        src_levels: list of source levels to copy.  Each src level N is
-        mapped to dest level N in the zone-copy map (client renders all).
-        Collision and loc indexes are copied from level 0 only — the
-        player walks on level 0 and LINK_BELOW already folds higher-level
-        collision down to 0 in the static map."""
         collision = self._collision
         loader = self._map_loader
-        src_x0 = msx * MAP_SQUARE_TILES
-        src_z0 = msz * MAP_SQUARE_TILES
-
-        # 1. Zone-copy map — register zones for EACH requested level.
-        #    Client needs all levels to composite the room visuals.
+        src_x = msx * MAP_SQUARE_TILES
+        src_z = msz * MAP_SQUARE_TILES
         for level in src_levels:
-            for zdx in range(ZONES_PER_SQUARE):
-                for zdz in range(ZONES_PER_SQUARE):
-                    src_zx = (src_x0 >> 3) + zdx
-                    src_zz = (src_z0 >> 3) + zdz
-                    dest_key = ((dest_x >> 3) + zdx, (dest_z >> 3) + zdz, level)
-                    self._zone_copy[dest_key] = (src_zx, src_zz, level, 0)
-                    region.zone_keys.append(dest_key)
+            for dx in range(0, MAP_SQUARE_TILES, 8):
+                for dz in range(0, MAP_SQUARE_TILES, 8):
+                    x, z = src_x + dx, src_z + dz
+                    key = ((dest_x + dx) >> 3, (dest_z + dz) >> 3, level)
+                    self._zone_copy[key] = (x >> 3, z >> 3, level, 0)
+                    region.zone_keys.append(key)
+                    if collision.is_zone_allocated(x, z, level):
+                        for tx in range(8):
+                            for tz in range(8):
+                                flags = collision.get(x + tx, z + tz, level)
+                                collision.set(dest_x + dx + tx, dest_z + dz + tz, level, flags)
 
-        # 2. Collision snapshot — always from source level 0 to dest level 0.
-        #    Higher levels are visual only (LINK_BELOW already folds their
-        #    collision into level 0 during static map loading).
-        col_level = 0
-        copied_zones = 0
-        for zdx in range(ZONES_PER_SQUARE):
-            for zdz in range(ZONES_PER_SQUARE):
-                szx = src_x0 + (zdx << 3)
-                szz = src_z0 + (zdz << 3)
-                if not collision.is_zone_allocated(szx, szz, col_level):
-                    continue
-                dzx = dest_x + (zdx << 3)
-                dzz = dest_z + (zdz << 3)
-                for tx in range(8):
-                    for tz in range(8):
-                        flags = collision.get(szx + tx, szz + tz, col_level)
-                        collision.set(dzx + tx, dzz + tz, 0, flags)
-                copied_zones += 1
-
-        # 3. Loc lookup indexes — translate level-0 entries only.
-        #    Locs at higher levels with LINK_BELOW are already indexed
-        #    at visual_level=0 by the map loader.
-        src_x1, src_z1 = src_x0 + MAP_SQUARE_TILES, src_z0 + MAP_SQUARE_TILES
-        copied_locs = 0
-        for (x, z, level, loc_id), val in list(loader.loc_angles.items()):
-            if level != 0 or not (src_x0 <= x < src_x1 and src_z0 <= z < src_z1):
-                continue
-            dx = dest_x + (x - src_x0)
-            dz = dest_z + (z - src_z0)
-            loader.loc_angles[(dx, dz, 0, loc_id)] = val
-            copied_locs += 1
-        for (x, z, level, loc_id), val in list(loader.static_locs.items()):
-            if level != 0 or not (src_x0 <= x < src_x1 and src_z0 <= z < src_z1):
-                continue
-            dx = dest_x + (x - src_x0)
-            dz = dest_z + (z - src_z0)
-            loader.static_locs[(dx, dz, 0, loc_id)] = val
-
-        logger.info(
-            f"_copy_square ({msx},{msz}) L{src_levels} → ({dest_x},{dest_z}) L0: "
-            f"{copied_zones} collision zones, {copied_locs} loc entries"
-        )
+        for index in (loader.loc_angles, loader.static_locs):
+            for (x, z, level, loc_id), value in list(index.items()):
+                if (level in src_levels and src_x <= x < src_x + MAP_SQUARE_TILES
+                        and src_z <= z < src_z + MAP_SQUARE_TILES):
+                    index[dest_x + x - src_x, dest_z + z - src_z, level, loc_id] = value
 
     def _compose_zone(self, src_zx, src_zz, src_level,
                       dest_zx, dest_zz, dest_level, rot, region, src_locs):

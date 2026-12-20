@@ -1923,7 +1923,8 @@ class FoodTests(unittest.TestCase):
         self.raid_door(45131, 2)
         self.assertIs(instance.region, region)
         for player in (member, self.player):
-            self.assertEqual(region.to_source(player.cur_x, player.cur_z), (3680, 5408))
+            self.assertEqual(region.to_source(player.cur_x, player.cur_z), (3698, 5406))
+            self.assertEqual(player.cur_level, 1)
         self.assertFalse(raid.paths_cleared)
 
     def test_puzzle_reply_requires_same_attempt_and_member(self):
@@ -2210,9 +2211,11 @@ class FoodTests(unittest.TestCase):
         started = self.server.tick
         self.server.tick += 1
         self.raid_reply(1)
-        self.assertEqual(self.player.cur_level, 0)
+        self.assertEqual(self.player.cur_level, 1)
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3698, 5406))
         self.raid_door(45866)
         self.assertEqual(self.player.cur_level, 1)
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3689, 5408))
         self.assertEqual(room.challenge_start_tick, started)
         self.assertEqual(room.team_size, 2)
         self.assertEqual(room.name, "Akkha")
@@ -2237,6 +2240,82 @@ class FoodTests(unittest.TestCase):
         self.raid_door(45579)
         self.assertEqual(self.player.cur_level, 1)
         self.assertEqual(raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
+
+    def test_wardens_begin_requires_live_room_and_resets_after_wipe(self):
+        instance = self.enter_toa()
+        self.toa._go_to_room(instance, "wardens1")
+        raid = instance.toa_raid
+        room = raid.room_states["wardens1"]
+        actors = self.manager.npcs.members(instance.id)
+        self.assertEqual([actor.type_id for actor in actors], [11690, 11750, 11746, 11747])
+        self.assertEqual([(*instance.region.to_source(n.cur_x, n.cur_z), n.level) for n in actors],
+                         [(3808, 5158, 1), (3807, 5153, 1), (3792, 5152, 1), (3820, 5152, 1)])
+        ghost = actors[0]
+
+        def begin(npc):
+            self.server.bus.publish("npc_op3", 11690, session=self.player, npc=npc)
+
+        begin(ghost)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.raid_door(45579)
+        state = raid.get_player("tester")
+        state.is_ghost = True
+        begin(ghost)
+        state.is_ghost = False
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
+        dispatcher.bus = self.server.bus
+        self.player.cur_x, self.player.cur_z = ghost.cur_x, ghost.cur_z + 1
+        for op in (1, 3):
+            packet, payload = client_encoders.opnpc(op, ghost.index)
+            dispatcher.handle(self.player, packet[0], payload)
+            process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
+            if op == 1:
+                self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+                self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+                    "Osmumten is ready. Select 'Begin' to start the challenge."), context="INSTANCE_MES")
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.assertEqual([actor.type_id for actor in actors], [11690, 11751, 11748, 11749])
+        self.assertEqual(ghost.anim_id, 5546)
+        self.advance_death(1)
+        begin(ghost)
+        self.assertEqual(room.challenge_start_tick, 100)
+        self.assertEqual(self.manager.npcs.instance_id(ghost), instance.id)
+        self.advance_death(1)
+        self.assertIsNone(self.manager.npcs.instance_id(ghost))
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(12)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        retry = self.manager.npcs.members(instance.id)
+        self.assertEqual([actor.type_id for actor in retry], [11690, 11750, 11746, 11747])
+        self.raid_door(45579)
+        begin(ghost)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
+        begin(retry[0])
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.assertFalse(raid.challenge_results)
+        self.manager.handle_logout(self.player, self.server.tick)
+        self.advance_death(2)
+        self.assertFalse(self.manager.npcs.members(instance.id))
+
+    def test_wardens_group_retries_partial_allocation_and_rejects_missing_actor(self):
+        instance = self.enter_toa()
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", 3):
+            self.toa._go_to_room(instance, "wardens1")
+            self.assertFalse(self.manager.npcs.members(instance.id))
+        self.advance_death(2)
+        actors = self.manager.npcs.members(instance.id)
+        self.assertEqual(len(actors), 4)
+        self.raid_door(45579)
+        self.manager.npcs.remove(instance, actors[-1])
+        self.server.bus.publish("npc_op3", 11690, session=self.player, npc=actors[0])
+        self.assertEqual(instance.toa_raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.assertEqual(actors[1].type_id, 11750)
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", 2):
+            self.toa._go_to_room(instance, "wardens1")
+        self.toa._go_to_room(instance, "nexus")
+        self.advance_death(3)
+        self.assertFalse(self.manager.npcs.members(instance.id))
 
     def test_puzzle_barrier_quick_pass_starts_once_and_prevents_retreat(self):
         instance = self.enter_toa()
@@ -2413,6 +2492,25 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(instance.toa_raid.current_room, "wardens1")
         self.assertEqual(member.cur_x, self.player.cur_x)
         self.assertEqual(world.live_loc_is(x, z, 0, 46168), (None, None))
+        for player in (self.player, member):
+            self.assertEqual(player.cur_level, 1)
+            self.assertEqual(instance.region.to_source(player.cur_x, player.cur_z), (3807, 5176))
+        cx, cz = instance.region.to_instance(3808, 5172)
+        self.assertEqual(world.live_loc_is(cx, cz, 1, 45579), (10, 1))
+        self.assertEqual(world.live_loc_is(cx, cz, 0, 45579), (None, None))
+        self.assertEqual(world.collision.get(cx, cz, 1), world.collision.get(3808, 5172, 1))
+        self.player.prev_x = self.player.cur_x = cx
+        self.player.prev_z = self.player.cur_z = cz + 2
+        packet, payload = client_encoders.oploc(1, 45579, cx, cz)
+        dispatcher.handle(self.player, packet[0], payload)
+        process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
+        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3808, 5166))
+        self.assertEqual(instance.toa_raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
+        self.assertTrue(self.toa._go_to_room(instance, "wardens2"))
+        self.assertEqual(instance.region.to_source(member.cur_x, member.cur_z), (3935, 5168))
+        self.assertEqual(member.cur_level, 1)
+        self.assertEqual(world.live_loc_is(cx, cz, 1, 45579), (None, None))
+        self.assertFalse(world.collision.is_zone_allocated(cx, cz, 1))
         self.manager._regions_backend.free(other)
 
     def test_osmumten_requires_live_owner_and_completed_path_boss(self):

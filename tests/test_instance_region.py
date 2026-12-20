@@ -11,6 +11,28 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
+    def test_square_copy_preserves_requested_floors_and_releases_upper_collision(self):
+        loader = new_loader()
+        manager = InstanceRegionManager(loader)
+        for level in range(3):
+            loader.collision.set(65, 65, level, 100 + level)
+            loader.loc_angles[65, 65, level, 12] = (0, level)
+            loader.static_locs[65, 65, level, 12] = dict(shape=0, angle=level)
+        region = manager.allocate([257], src_levels=(0, 1))
+        x, z = region.to_instance(65, 65)
+        for level in (0, 1):
+            with self.subTest(level=level):
+                self.assertEqual(loader.collision.get(x, z, level), 100 + level)
+                self.assertEqual(loader.loc_angles[x, z, level, 12], (0, level))
+                self.assertEqual(loader.static_locs[x, z, level, 12]["angle"], level)
+                self.assertEqual(manager.zone_copy_at(x >> 3, z >> 3, level), (8, 8, level, 0))
+        self.assertFalse(loader.collision.is_zone_allocated(x, z, 2))
+        self.assertNotIn((x, z, 2, 12), loader.loc_angles)
+        manager.free(region)
+        self.assertFalse(loader.collision.is_zone_allocated(x, z, 1))
+        self.assertNotIn((x, z, 1, 12), loader.static_locs)
+        self.assertEqual(loader.collision.get(65, 65, 1), 101)
+
     def test_free_discards_only_local_scenery_and_pending_events(self):
         self.addCleanup(_zone_queue.clear_pending)
         loader = new_loader()

@@ -1,7 +1,7 @@
 from functools import partial
 
 from api.player_output.dialogs import Dialogue
-from content.bosses.toa import nexus, toa_mechanics
+from content.bosses.toa import nexus, toa_mechanics, wardens
 from content.bosses.toa.toa_scaling import (
     CHALLENGE_SPAWNS, EncounterStage, PATH_NAMES, PATH_TO_BOSS, PUZZLE_ROOMS, ROOM_TO_PATH,
 )
@@ -59,6 +59,12 @@ class RaidTravel:
         bus.subscribe_if_absent("loc_op1", WARDENS_CRYSTAL, partial(self.crystal, boss="wardens1"))
         for op in (1, 3):
             bus.subscribe_if_absent(f"npc_op{op}", OSMUMTEN_NPC_ID, self.osmumten)
+            bus.subscribe_if_absent(f"npc_op{op}", wardens.OSMUMTEN, partial(self.wardens_ghost, begin=op == 3))
+
+    def wardens_ghost(self, session, npc, *, begin, **_):
+        instance = self.instance_for(session)
+        if instance is not None:
+            wardens.interact(self.manager, instance, session, npc, begin, self.start_challenge)
 
     def instance_for(self, player):
         instance = self.manager.session_for_player(player)
@@ -162,25 +168,21 @@ class RaidTravel:
         raid = instance.toa_raid
         key = raid.current_room
         room = raid.room_states[key]
+        x, z = OSMUMTEN_LOCATIONS[key]
 
-        def spawn():
-            if (instance.toa_raid is not raid or raid.room_states.get(raid.current_room) is not room
-                    or not instance.occupants):
-                return
-            if key != "tomb" and room.stage != EncounterStage.COMPLETED:
-                return
-            x, z = OSMUMTEN_LOCATIONS[key]
-            npc = self.manager.npcs.spawn(instance, OSMUMTEN_NPC_ID, x, z)
-            if npc is None:
-                self.manager.schedule_in_region(instance, 2, spawn)
-                return
+        def valid():
+            return (instance.toa_raid is raid and raid.room_states.get(raid.current_room) is room
+                    and (key == "tomb" or room.stage == EncounterStage.COMPLETED))
+
+        def ready(actors):
+            npc, = actors
             npc.movement_locked = True
             if key == "tomb":
                 npc.last_direction = NORTH
             else:
                 npc.last_direction = EAST if CHALLENGE_SPAWNS[key][0] > x else WEST
 
-        spawn()
+        self.manager.spawn_room_npcs(instance, ((OSMUMTEN_NPC_ID, x, z),), ready, valid=valid)
 
     def osmumten(self, session, npc, **_):
         instance = self.instance_for(session)
